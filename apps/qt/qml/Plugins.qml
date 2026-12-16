@@ -29,7 +29,7 @@ Item {
             return []
         return [{ divider: true }].concat(list.map(action => ({
             label: action.ask ? action.label + "…" : action.label,
-            icon: "extension",
+            icon: "extension", plugin: action.plugin, pluginId: action.id,
             action: () => plugins.run(action, target)
         })))
     }

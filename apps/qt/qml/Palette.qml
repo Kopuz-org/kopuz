@@ -13,16 +13,18 @@ Popup {
     modal: true
     focus: true
     padding: 0
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: Popup.CloseOnPressOutside | (targetRow ? Popup.NoAutoClose : Popup.CloseOnEscape)
 
     property string query: ""
     property var results: ({})
     property var suggestions: []
     property bool loading: false
     property bool failed: false
+    property var targetRow: null
+    property var playlistActions: []
     property string heldKey: ""
     readonly property var prefixes: ({ ">": "commands", "@": "artists", "#": "albums", ":": "playlists" })
-    readonly property string mode: prefixes[query.trim().charAt(0)] || ""
+    readonly property string mode: targetRow ? "" : prefixes[query.trim().charAt(0)] || ""
     readonly property string needle: mode ? query.trim().slice(1).trim() : query.trim()
     readonly property bool stale: results.query !== needle
     property int current: 0
@@ -31,6 +33,44 @@ Popup {
     function searchAction(text) {
         return { label: Api.t("palette_all_results", { query: text }), icon: "search",
             run: () => { Nav.go("search"); Nav.query = text }, key: "q:" + text }
+    }
+
+    Connections {
+        target: CatalogCache
+        function onSourceChanged() { if (box.targetRow) box.close() }
+    }
+
+    function drill() {
+        const row = picks[current]
+        if (targetRow || !row?.menu) return
+        const actions = row.menu().filter(item => item.action && !item.disabled)
+        const target = { label: row.label, actions }
+        targetRow = target
+        field.text = query = ""
+        loading = false
+        current = 0
+        if (row.catalog?.kind === "CATALOG_ITEM_PLAYLIST") {
+            CatalogCache.get(row.catalog.kind, row.catalog.id, detail => {
+                if (box.targetRow === target && detail.privacy)
+                    box.playlistActions = Nav.catalogPlaylistMenu(detail)
+            }, () => {})
+        }
+    }
+    function back() {
+        if (!targetRow) {
+            close()
+            return
+        }
+        targetRow = null
+        playlistActions = []
+        field.text = query = ""
+        current = 0
+        field.forceActiveFocus()
+    }
+
+    onClosed: {
+        targetRow = null
+        playlistActions = []
     }
 
     function show(seed) {
@@ -131,13 +171,22 @@ Popup {
             Store.playTracks(tracks, index)
     }
 
+    function catalogActions(hit) {
+        const entries = Nav.catalogMenu(hit)
+        if (hit.kind === "CATALOG_ITEM_ARTIST")
+            entries.push(...Plugins.menuEntries("ACTION_PLACE_ARTIST", { artist: hit.id }))
+        if (hit.kind === "CATALOG_ITEM_ALBUM")
+            entries.push(...Plugins.menuEntries("ACTION_PLACE_ALBUM", { album: hit.id }))
+        return entries
+    }
+
     function suggestion(item) {
         const hit = item.item
         if (!hit)
             return { label: item.text, key: "suggest:" + item.text, icon: item.fromHistory ? "history" : "search",
                 run: () => { Nav.query = item.text; Nav.go("search") } }
-        return { label: hit.title, detail: hit.subtitle, key: "suggest:" + hit.kind + ":" + hit.id, art: hit.artwork,
-            run: () => hit.track ? box.playHit([hit.track], 0, hit.kind) : Nav.openItem(hit), menu: () => Nav.catalogMenu(hit) }
+        return { label: hit.title, detail: hit.subtitle, key: "suggest:" + hit.kind + ":" + hit.id, art: hit.artwork, catalog: hit,
+            run: () => hit.track ? box.playHit([hit.track], 0, hit.kind) : Nav.openItem(hit), menu: () => box.catalogActions(hit) }
     }
 
     readonly property var rows: {
@@ -147,6 +196,17 @@ Popup {
                 return
             out.push({ head: title, busy: loading })
             out.push(...items.slice(0, limit))
+        }
+        if (targetRow) {
+            const actions = targetRow.actions.concat(playlistActions).map((entry, index) => ({
+                label: entry.label, icon: entry.icon, run: entry.action, danger: !!entry.destructive,
+                detail: entry.plugin, key: entry.plugin ? "plugin:" + entry.plugin + ":" + entry.pluginId : "action:" + index
+            }))
+            add(targetRow.label, rank(actions.filter(row => !row.detail)), actions.length)
+            add(Api.t("plugins"), rank(actions.filter(row => row.detail)), 4)
+            if (!out.length)
+                out.push({ head: Api.t("no_results_found", { query: needle }) })
+            return out
         }
         const all = !mode
         const commands = Commands.list.filter(command => command.palette !== false && Commands.applies(command))
@@ -190,12 +250,12 @@ Popup {
         if ((all && needle) || mode === "albums")
             add(Api.t("albums"), (results.albums || []).map(album => ({
                 label: album.title, detail: album.artist, art: album.artwork, inert: box.stale,
-                run: () => Nav.openAlbum(album.id, album.title), menu: () => Nav.albumMenu(album), key: "a:" + album.id
+                run: () => Nav.openAlbum(album.id, album.title), menu: () => album.kind ? box.catalogActions(album) : Nav.albumMenu(album), key: "a:" + album.id
             })), 8)
         if ((all && needle) || mode === "artists")
             add(Api.t("artists"), (results.artists || []).map(artist => ({
                 label: artist.name, icon: "person", art: artist.artwork, inert: box.stale,
-                run: () => Nav.openArtist(artist.key, artist.name), menu: () => Nav.artistMenu(artist), key: "r:" + artist.key
+                run: () => Nav.openArtist(artist.key, artist.name), menu: () => artist.catalog ? box.catalogActions(artist.catalog) : Nav.artistMenu(artist), key: "r:" + artist.key
             })), 8)
         if ((all && needle) || mode === "playlists") {
             const playlists = Store.playlists.map(playlist => ({
@@ -210,6 +270,10 @@ Popup {
             add(Api.t("playlists"), rank(playlists.concat(folders)), 8)
         }
         if (all && needle) {
+            add(Api.t("playlists"), (results.playlists || []).map(hit => ({
+                label: hit.title, detail: hit.subtitle, art: hit.artwork, inert: box.stale, catalog: hit,
+                run: () => Nav.openItem(hit), menu: () => box.catalogActions(hit), key: "catalog:" + hit.id
+            })), 8)
             add(Api.t("palette_navigate"), rank(destinations), 4)
             add(Api.t("settings"), rank(settings.map(item => ({ label: item.label, detail: Api.t("settings"),
                 icon: "settings", run: () => { Nav.settings = item.id; Nav.go("settings") }, key: "s:" + item.id }))), 4)
@@ -234,9 +298,10 @@ Popup {
         heldKey = ""
         current = 0
         suggestions = []
-        loading = !mode && !!needle
+        loading = !targetRow && !mode && !!needle
         failed = false
-        debounce.restart()
+        if (targetRow) debounce.stop()
+        else debounce.restart()
     }
 
     Timer {
@@ -281,15 +346,18 @@ Popup {
                 return
             const artists = new Map()
             const albums = (reply.albums || []).slice()
+            const playlists = []
             const tracks = (reply.tracks || []).slice()
             const kinds = new Array(tracks.length)
             const actions = new Array(tracks.length)
             for (const shelf of reply.shelves || []) {
                 for (const item of shelf.items || []) {
                     if (item.kind === "CATALOG_ITEM_ARTIST")
-                        artists.set(item.id, { key: item.id, name: item.title, artwork: item.artwork })
+                        artists.set(item.id, { key: item.id, name: item.title, artwork: item.artwork, catalog: item })
                     else if (item.kind === "CATALOG_ITEM_ALBUM")
                         albums.push(item)
+                    else if (item.kind === "CATALOG_ITEM_PLAYLIST")
+                        playlists.push(item)
                     else if (item.track) {
                         tracks.push(item.track)
                         kinds.push(item.kind)
@@ -301,7 +369,7 @@ Popup {
                 for (const credit of track.credits || [])
                     if (credit.key && !artists.has(credit.key) && box.score(credit.name, text) !== null)
                         artists.set(credit.key, credit)
-            box.results = { query: text, tracks, kinds, actions, albums, artists: Array.from(artists.values()) }
+            box.results = { query: text, tracks, kinds, actions, albums, playlists, artists: Array.from(artists.values()) }
             box.loading = false
         }, () => {
             if (mine === box.serial) {
@@ -326,7 +394,7 @@ Popup {
             fetch()
             return
         }
-        if (UiPrefs.values.history) {
+        if (!targetRow && UiPrefs.values.history) {
             const key = row.key.startsWith("c:") ? row.key : query.trim() ? "q:" + query.trim() : row.key
             if (key.startsWith("q:") || key.startsWith("c:")) {
                 const older = UiPrefs.values.recentActions.filter(item => item !== key)
@@ -358,10 +426,12 @@ Popup {
 
             Icon { name: "search"; size: 22; color: Theme.m3onSurfaceVariant }
             Chip {
-                visible: !!box.mode
-                text: box.mode ? Api.t("palette_mode_" + box.mode) : ""
+                visible: !!box.mode || !!box.targetRow
+                Layout.maximumWidth: box.width / 3
+                text: box.targetRow ? box.targetRow.label : box.mode ? Api.t("palette_mode_" + box.mode) : ""
                 icon: "close"
                 onClicked: {
+                    if (box.targetRow) { box.back(); return }
                     field.text = box.needle
                     box.query = field.text
                     field.forceActiveFocus()
@@ -385,8 +455,9 @@ Popup {
                 }
                 Keys.onDownPressed: box.move(1)
                 Keys.onUpPressed: box.move(-1)
-                Keys.onTabPressed: box.move(1)
-                Keys.onBacktabPressed: box.move(-1)
+                Keys.onTabPressed: box.drill()
+                Keys.onEscapePressed: box.back()
+                Keys.onBacktabPressed: if (box.targetRow) box.back(); else box.move(-1)
                 Keys.onReturnPressed: event => {
                     const row = box.picks[box.current]
                     if (row && row.menu && (event.modifiers & Qt.ShiftModifier)) {
@@ -432,7 +503,9 @@ Popup {
             Layout.rightMargin: 18
             spacing: 18
             Repeater {
-                model: [{ keys: "↑↓", label: qsTr("move") }, { keys: "↵", label: qsTr("run") }, { keys: "⇧↵", label: qsTr("more") }, { keys: "Esc", label: qsTr("close") }]
+                model: [{ keys: "↑↓", label: Api.t("palette_hint_move") }, { keys: "↵", label: Api.t("palette_hint_open") }]
+                    .concat(box.picks[box.current]?.menu ? [{ keys: "Tab", label: Api.t("palette_hint_actions") }] : [])
+                    .concat([{ keys: "Esc", label: Api.t(box.targetRow ? "go_back" : "palette_hint_close") }])
                 delegate: RowLayout {
                     required property var modelData
                     spacing: 6

@@ -36,6 +36,69 @@ TestCase {
         box.close()
     }
 
+    function test_drill_data() { return test_modes_data() }
+    function test_drill(data) {
+        Theme.forced = data.tag
+        Store.capabilities = {rate:true, save:true, follow:true, removeFromHistory:true}
+        Plugins.actions = [{ id:"boost", label:"Amplify", plugin:"Mixer", places:["ACTION_PLACE_TRACK"] }]
+        const box = createTemporaryObject(palette, test)
+        box.show("Winter")
+        tryCompare(box, "opened", true)
+        box.fetch()
+        Api.waiting.pop().done({ shelves:[{items:[{
+            kind:"CATALOG_ITEM_TRACK", title:"Winter", track:{key:"t",title:"Winter"},
+            actions:{rateRef:"t", saveRef:"s", followRef:"f", historyToken:"h"}
+        }]}] })
+        box.current = box.picks.findIndex(row => row.key === "t:t")
+        verify(box.current >= 0)
+        keyClick(Qt.Key_Tab)
+        compare(box.targetRow?.label, "Winter")
+        verify(box.picks.some(row => row.label === "catalog_like"))
+        verify(box.picks.some(row => row.label === "catalog_dislike"))
+        verify(box.picks.some(row => row.label === "catalog_follow"))
+        verify(box.picks.some(row => row.label === "Remove from History"))
+        box.query = "ampf"
+        compare(box.picks.length, 1)
+        compare(box.picks[0].detail, "Mixer")
+        box.picks[0].run()
+        compare(Api.waiting.pop().request.trackKeys, ["t"])
+        keyClick(Qt.Key_Escape)
+        verify(box.opened)
+        compare(box.targetRow, null)
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !box.visible)
+    }
+    function test_ownedPlaylist() {
+        Store.capabilities = {playlistDetails:true, playlists:"PLAYLIST_CAPABILITY_REORDER"}
+        CatalogCache.clear()
+        const box = createTemporaryObject(palette, test)
+        box.show("Weekend")
+        box.fetch()
+        const playlist = {kind:"CATALOG_ITEM_PLAYLIST", title:"Weekend", id:"p"}
+        Api.waiting.pop().done({ shelves:[{items:[playlist]}] })
+        box.current = box.picks.findIndex(row => row.key === "catalog:p")
+        box.drill()
+        const call = Api.waiting.pop()
+        compare(call.name, "GetCatalogDetail")
+        call.done(Object.assign({}, playlist, {privacy:"PLAYLIST_PRIVACY_PRIVATE"}))
+        verify(box.picks.some(row => row.label === "playlist_edit_details"))
+        verify(box.picks.some(row => row.label === "delete_playlist" && row.danger))
+        box.close()
+    }
+
+    function test_sourceReady() {
+        Store.activeSource = null
+        const box = createTemporaryObject(palette, test)
+        box.show(":Summer")
+        tryCompare(box, "opened", true)
+        Store.activeSource = {id:"local"}
+        verify(box.opened)
+        box.drill()
+        verify(!!box.targetRow)
+        Store.activeSource = {id:"remote"}
+        tryVerify(() => !box.visible)
+    }
+
     function test_fuzzy() {
         const box = createTemporaryObject(palette, test)
         verify(box.score("Summer mix", "smx") !== null)
