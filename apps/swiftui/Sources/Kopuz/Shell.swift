@@ -331,6 +331,19 @@ final class Shell {
     private var browsePath: [Route] = []
     private var searchPath: [Route] = []
     var focusFilter = false
+    @ObservationIgnored var sidebarFocused = false
+
+    /// Option-Up and Option-Down on the playlist selected in a focused sidebar list move it, the
+    /// way GPUI's panel moves its cursor row.
+    func sidebarShortcut(_ event: NSEvent) -> Bool {
+        guard sidebarFocused, case .playlist(let id)? = section, let window = event.window,
+              window === PlayerWindow.library, window.attachedSheet == nil,
+              let delta = Pins.movement(event) else { return false }
+        let daemon = Daemon.shared
+        let layout = SidebarLayout.shared
+        return layout.move(playlist: id, by: delta,
+                           panel: layout.panelIDs(playlists: daemon.playlists, folders: daemon.folders), pins: .shared)
+    }
 
     func libraryShortcut(_ event: NSEvent) -> Bool {
         let sections: [Destination] = [.playlists, .library, .albums, .artists]

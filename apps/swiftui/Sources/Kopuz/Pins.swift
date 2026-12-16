@@ -72,11 +72,12 @@ final class Pins {
         }
     }
 
-    static func movement(for key: KeyEquivalent, modifiers: EventModifiers) -> Int? {
-        guard modifiers.intersection([.command, .option, .control, .shift]) == .option else { return nil }
-        switch key {
-        case .upArrow: return -1
-        case .downArrow: return 1
+    /// Option-Up or Option-Down: one place up or down.
+    static func movement(_ event: NSEvent) -> Int? {
+        guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option else { return nil }
+        switch event.keyCode {
+        case 126: return -1
+        case 125: return 1
         default: return nil
         }
     }
@@ -190,12 +191,6 @@ struct PinnedSection: View {
                 Section(fluent("pinned"), isExpanded: $shell.pinnedExpanded) {
                     ForEach(pins.pins) { pin in
                         row(pin)
-                            .focusable()
-                            .onKeyPress(keys: [.upArrow, .downArrow]) { event in
-                                guard let delta = Pins.movement(for: event.key, modifiers: event.modifiers) else { return .ignored }
-                                pins.move(pin, by: delta)
-                                return .handled
-                            }
                             .accessibilityAction(named: Strings.label("move_up", "Move Up")) { pins.move(pin, by: -1) }
                             .accessibilityAction(named: Strings.label("move_down", "Move Down")) { pins.move(pin, by: 1) }
                     }

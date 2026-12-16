@@ -6,10 +6,6 @@ import Testing
     #expect(AppDelegate.opensGuide("?", modifiers: .shift, editing: false))
     #expect(!AppDelegate.opensGuide("?", modifiers: [], editing: true))
     #expect(!AppDelegate.opensGuide("?", modifiers: .command, editing: false))
-    #expect(Pins.movement(for: .upArrow, modifiers: [.option, .numericPad]) == -1)
-    #expect(Pins.movement(for: .downArrow, modifiers: .option) == 1)
-    #expect(Pins.movement(for: .upArrow, modifiers: [.option, .command]) == nil)
-    #expect(Pins.movement(for: .upArrow, modifiers: []) == nil)
     #expect(Pins.reordered(["a", "b"], moving: "b", by: -1) == ["b", "a"])
     #expect(Pins.reordered(["a", "b"], moving: "a", by: -1) == nil)
 }

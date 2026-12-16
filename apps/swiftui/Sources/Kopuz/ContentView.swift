@@ -266,6 +266,7 @@ private struct PlaylistColumn: View {
             Divider()
             List(selection: $shell.section) { PlaylistSections() }
                 .listStyle(.sidebar)
+                .sidebarFocus()
                 .frame(width: min(CGFloat(SidebarLayout.shared.width), room.width * 0.29))
         }
     }
@@ -336,6 +337,7 @@ struct Sidebar: View {
             if layout.panel && !separate { PlaylistSections() }
         }
         .listStyle(.sidebar)
+        .sidebarFocus()
         .contextMenu {
             ForEach(layout.destinations, id: \.self) { page in
                 Toggle(page.title, isOn: layout.visible(page))
@@ -382,6 +384,21 @@ struct Sidebar: View {
     static let activity: [Destination] = [.downloads, .stats]
 }
 
+/// Tells the shell while a sidebar list has keyboard focus, for the keys that move its rows.
+private struct SidebarFocus: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .onChange(of: focused) { _, focused in Shell.shared.sidebarFocused = focused }
+    }
+}
+
+private extension View {
+    func sidebarFocus() -> some View { modifier(SidebarFocus()) }
+}
+
 private struct PlaylistSections: View {
     private enum Item: Identifiable {
         case folder(Kopuz_V1_PlaylistFolderInfo)
@@ -389,8 +406,8 @@ private struct PlaylistSections: View {
 
         var id: String {
             switch self {
-            case .folder(let folder): "folder:" + folder.id
-            case .playlist(let playlist): "playlist:" + playlist.id
+            case .folder(let folder): SidebarLayout.row(folder: folder.id)
+            case .playlist(let playlist): SidebarLayout.row(playlist: playlist.id)
             }
         }
     }
@@ -401,11 +418,13 @@ private struct PlaylistSections: View {
     @State private var expandedFolders: Set<String> = []
 
     private var items: [Item] {
-        let filed = Set(daemon.folders.flatMap(\.playlistIds))
-        let all = daemon.folders.map(Item.folder) + daemon.playlists.filter { !filed.contains($0.id) }.map(Item.playlist)
-        guard !layout.panelOrder.isEmpty else { return all }
-        let rank = Dictionary(layout.panelOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
-        return all.sorted { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
+        let all = daemon.folders.map(Item.folder) + daemon.playlists.map(Item.playlist)
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return layout.panelIDs(playlists: daemon.playlists, folders: daemon.folders).compactMap { byID[$0] }
+    }
+
+    private func move(_ id: String, in rows: [String], by delta: Int) {
+        if let order = Pins.reordered(rows, moving: id, by: delta) { layout.panelOrder = order }
     }
 
     var body: some View {
@@ -422,14 +441,8 @@ private struct PlaylistSections: View {
                         case .playlist(let playlist): PlaylistRow(playlist: playlist, covers: layout.covers)
                         }
                     }
-                    .focusable()
-                    .onKeyPress(keys: [.upArrow, .downArrow]) { event in
-                        guard let delta = Pins.movement(for: event.key, modifiers: event.modifiers) else { return .ignored }
-                        if let order = Pins.reordered(rows.map(\.id), moving: item.id, by: delta) {
-                            layout.panelOrder = order
-                        }
-                        return .handled
-                    }
+                    .accessibilityAction(named: Strings.label("move_up", "Move Up")) { move(item.id, in: rows.map(\.id), by: -1) }
+                    .accessibilityAction(named: Strings.label("move_down", "Move Down")) { move(item.id, in: rows.map(\.id), by: 1) }
                 }
                 .onMove { from, to in
                     var ids = rows.map(\.id)
@@ -442,7 +455,9 @@ private struct PlaylistSections: View {
                     Spacer(minLength: 4)
                     if !layout.panelOrder.isEmpty {
                         Menu(fluent("mac_playlist_options"), systemImage: "ellipsis.circle") {
-                            Button(fluent("mac_reset_order")) { layout.resetPanelOrder() }
+                            Button(Strings.label("panel_reset_order", "Reset Sidebar Order"), systemImage: "clock.arrow.circlepath") {
+                                layout.resetPanelOrder()
+                            }
                         }.menuIndicator(.hidden)
                     }
                     if daemon.capabilities.folders {

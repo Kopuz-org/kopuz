@@ -82,7 +82,7 @@ struct ShellLibraryTests {
         layout.panelOrder = ["playlist:b", "playlist:a"]
         layout.resetPanelOrder()
         #expect(layout.panelOrder.isEmpty)
-        let notice = try #require(Daemon.shared.notices.visible.first { $0.text == fluent("mac_playlist_order_reset") })
+        let notice = try #require(Daemon.shared.notices.visible.first { $0.text == fluent("panel_order_reset") })
         let undo = try #require(notice.undo)
         undo()
         #expect(layout.panelOrder == ["playlist:b", "playlist:a"])

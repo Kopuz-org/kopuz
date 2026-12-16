@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Shell.shared.showingShortcuts = true
                 return nil
             }
-            return Self.keepForText(event) || PlayerWindow.escape(event) || Shell.shared.libraryShortcut(event) || Self.playPause(on: event) ? nil : event
+            return Self.keepForText(event) || PlayerWindow.escape(event) || Shell.shared.libraryShortcut(event) || Shell.shared.sidebarShortcut(event) || Self.playPause(on: event) ? nil : event
         }
         ScrollActivity.start()
         // All player windows share one subscription, including when the library is closed.

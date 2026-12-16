@@ -46,10 +46,34 @@ final class SidebarLayout {
         order = roots.map(\.key)
     }
 
+    /// The panel's rows: folders, then the playlists outside them, in the order the user set.
+    func panelIDs(playlists: [Playlist], folders: [Kopuz_V1_PlaylistFolderInfo]) -> [String] {
+        let filed = Set(folders.flatMap(\.playlistIds))
+        let ids = folders.map { Self.row(folder: $0.id) } + playlists.filter { !filed.contains($0.id) }.map { Self.row(playlist: $0.id) }
+        guard !panelOrder.isEmpty else { return ids }
+        let rank = Dictionary(panelOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        return ids.sorted { rank[$0, default: .max] < rank[$1, default: .max] }
+    }
+
+    nonisolated static func row(folder id: String) -> String { "folder:" + id }
+    nonisolated static func row(playlist id: String) -> String { "playlist:" + id }
+
+    /// Move the playlist one row up or down the panel, or among the pins when the panel does not
+    /// list it. False when it is in neither.
+    func move(playlist id: String, by delta: Int, panel ids: [String], pins: Pins) -> Bool {
+        if ids.contains(Self.row(playlist: id)) {
+            if let order = Pins.reordered(ids, moving: Self.row(playlist: id), by: delta) { panelOrder = order }
+            return true
+        }
+        guard let pin = pins.pins.first(where: { $0.kind == .playlist && $0.rawID == id }) else { return false }
+        pins.move(pin, by: delta)
+        return true
+    }
+
     func resetPanelOrder() {
         let saved = panelOrder
         panelOrder = []
-        Daemon.shared.raise(.init(level: .info, text: fluent("mac_playlist_order_reset")) { [weak self] in
+        Daemon.shared.raise(.init(level: .info, text: fluent("panel_order_reset")) { [weak self] in
             self?.panelOrder = saved
         })
     }
@@ -106,7 +130,9 @@ struct SidebarSettings: View {
                 ForEach([200, 260, 320, 380], id: \.self) { width in Text("\(width) pt").tag(width) }
             }
             if pins.pins.isEmpty {
-                Text(fluent("mac_no_pinned_items")).foregroundStyle(.secondary)
+                LabeledContent(fluent("pinned")) {
+                    Text(fluent("interface_panel_no_pins")).foregroundStyle(.secondary)
+                }
             } else {
                 ForEach(pins.pins) { pin in
                     HStack {
@@ -114,7 +140,9 @@ struct SidebarSettings: View {
                         Text(pin.kind.displayName).foregroundStyle(.secondary)
                         Spacer()
                         moves(first: pin == pins.pins.first, last: pin == pins.pins.last) { pins.move(pin, by: $0) }
-                        Button(fluent("mac_unpin"), systemImage: "pin.slash") { pins.toggle(pin) }.labelStyle(.iconOnly)
+                        Button(Strings.label("unpin_from_sidebar", "Unpin from Sidebar"), systemImage: "pin.slash") { pins.toggle(pin) }
+                            .labelStyle(.iconOnly)
+                            .help(Strings.label("unpin_from_sidebar", "Unpin from Sidebar"))
                     }
                 }
             }
