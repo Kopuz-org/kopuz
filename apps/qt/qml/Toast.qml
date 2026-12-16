@@ -1,113 +1,101 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
-Rectangle {
-    id: toast
-    property var current: null
-    property var waiting: []
-    property bool shown: false
-    readonly property bool error: !!current && current.level === "NOTICE_LEVEL_ERROR"
+Column {
+    id: stack
+    width: Math.min(Theme.minimumPageWidth, parent.width - Theme.spacing.large * 2)
+    spacing: Theme.spacing.small
+    property var records: []
 
-    width: Math.min(560, Math.max(240, label.implicitWidth + 64 + (action.visible ? action.implicitWidth + 12 : 0)))
-    height: Math.max(52, label.height + 24)
-    radius: Theme.rounding.normal
-    color: toast.error ? Theme.errorContainer : Theme.inverseSurface
-    opacity: shown ? 1 : 0
-    scale: shown ? 1 : 0.9
-    visible: opacity > 0
-
-    Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
-    Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
-
-    function present(notice) {
-        current = notice
-        shown = true
-        hide.interval = notice.action?.timeout || (notice.level === "NOTICE_LEVEL_ERROR" || notice.action ? 7000 : 4200)
-        hide.restart()
+    function dismiss(record) {
+        records = records.filter(item => item !== record)
     }
-
-    function dismiss() {
-        hide.stop()
-        if (waiting.length > 0) {
-            const next = waiting[0]
-            waiting = waiting.slice(1)
-            present(next)
-        } else {
-            shown = false
-        }
+    function present(record) {
+        const keep = records.filter(item => item.text !== record.text && !(record.kind === "track" && item.kind === "track"))
+        records = [Object.assign({ at: Date.now() }, record)].concat(keep)
     }
-
     Connections {
         target: Store
-        function onNoticeSerialChanged() {
-            const notice = { text: Store.notice, level: Store.noticeLevel, action: Store.noticeAction }
-            if (!UiPrefs.values.errors && notice.level === "NOTICE_LEVEL_ERROR")
-                return
-            if (toast.shown && !notice.action && toast.current && toast.current.text === notice.text)
-                hide.restart()
-            else if (toast.shown)
-                toast.waiting = toast.waiting.filter(item => item.text !== notice.text).concat([notice]).slice(-4)
-            else
-                toast.present(notice)
-        }
+        function onToastRequested(record) { stack.present(record) }
+        function onRetracted(kind) { stack.records = stack.records.filter(item => item.kind !== kind) }
     }
-
-    Timer {
-        id: hide
-        interval: 4200
-        onTriggered: toast.dismiss()
-    }
-
-    RowLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 18
-        anchors.rightMargin: 8
-        spacing: 12
-        AppText {
-            id: label
-            Layout.fillWidth: true
-            Layout.maximumWidth: 420
-            text: toast.current ? toast.current.text : ""
-            color: toast.error ? Theme.m3onErrorContainer : Theme.inverseOnSurface
-            font.pixelSize: Theme.font.normal
-            wrapMode: Text.Wrap
-            maximumLineCount: 3
-            elide: Text.ElideRight
-        }
-        TextButton {
-            id: action
-            visible: !!toast.current && !!toast.current.action
-            kind: "text"
-            textColor: toast.error ? Theme.m3onErrorContainer : Theme.inversePrimary
-            text: toast.current && toast.current.action ? toast.current.action.label : ""
-            onClicked: {
-                if (!toast.current || !toast.current.action)
+    Repeater {
+        model: Math.min(3, stack.records.length)
+        delegate: Rectangle {
+            id: toast
+            required property int index
+            readonly property var record: stack.records[index] || null
+            readonly property bool error: record?.level === "NOTICE_LEVEL_ERROR"
+            readonly property color ink: error ? Theme.m3onErrorContainer : Theme.inverseOnSurface
+            readonly property string glyph: error || record?.level === "NOTICE_LEVEL_WARNING" ? "error"
+                : record?.kind === "track" ? "note" : "info"
+            width: Math.min(stack.width, body.implicitWidth + Theme.spacing.larger * 2)
+            height: body.implicitHeight + Theme.spacing.small * 2
+            x: (stack.width - width) / 2
+            radius: Theme.rounding.normal
+            color: error ? Theme.errorContainer : Theme.inverseSurface
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: record?.text || ""
+            onRecordChanged: {
+                fade.stop()
+                opacity = 1
+                expire.stop()
+                if (!record || record.level === "NOTICE_LEVEL_ERROR" || record.kind === "spotify_pairing")
                     return
-                const run = toast.current.action.run
-                toast.dismiss()
-                run()
+                expire.interval = Math.max(1, (record.action?.timeout || 4200) - (Date.now() - record.at))
+                expire.restart()
+            }
+            Timer {
+                id: expire
+                onTriggered: fade.start()
+            }
+            NumberAnimation {
+                id: fade
+                target: toast
+                property: "opacity"
+                to: 0
+                duration: Theme.anim.small
+                onFinished: stack.dismiss(toast.record)
+            }
+            RowLayout {
+                id: body
+                anchors.centerIn: parent
+                width: parent.width - Theme.spacing.larger * 2
+                spacing: Theme.spacing.smaller
+                Icon {
+                    name: toast.glyph
+                    size: Theme.font.large
+                    color: toast.ink
+                }
+                AppText {
+                    Layout.fillWidth: true
+                    text: toast.record?.text || ""
+                    color: toast.ink
+                    font.pixelSize: Theme.font.normal
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                }
+                TextButton {
+                    visible: !!toast.record?.action
+                    kind: "text"
+                    textColor: toast.error ? toast.ink : Theme.inversePrimary
+                    text: toast.record?.action?.label || ""
+                    onClicked: {
+                        const run = toast.record.action.run
+                        stack.dismiss(toast.record)
+                        run()
+                    }
+                }
+                IconButton {
+                    icon: "close"
+                    size: Theme.toolbarButton
+                    tip: Api.t("close")
+                    iconColor: toast.ink
+                    onClicked: stack.dismiss(toast.record)
+                }
             }
         }
-        AppText {
-            visible: toast.waiting.length > 0
-            text: "+" + toast.waiting.length
-            color: toast.error ? Theme.m3onErrorContainer : Theme.inverseOnSurface
-            font.pixelSize: Theme.font.small
-            opacity: 0.7
-        }
-        IconButton {
-            icon: "close"
-            size: 36
-            tip: qsTr("Dismiss")
-            iconColor: toast.error ? Theme.m3onErrorContainer : Theme.inverseOnSurface
-            onClicked: toast.dismiss()
-        }
-    }
-
-    MouseArea {
-        anchors.fill: parent
-        z: -1
-        hoverEnabled: true
-        onContainsMouseChanged: containsMouse ? hide.stop() : hide.restart()
     }
 }

@@ -25,9 +25,7 @@ Item {
 
     function toggleAlbum() {
         const target = !liked
-        for (const track of tracks)
-            if (Store.isFavorite(track.key) !== target)
-                Store.setFavorite(track.key, target)
+        Store.setFavorites(tracks.map(track => track.key), target)
     }
     function menu(x, y) {
         if (album) Nav.menu(Nav.albumMenu(album), hero, x, y)

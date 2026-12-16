@@ -38,7 +38,12 @@ ApplicationWindow {
     readonly property real floatingInset: Nav.nowPlaying ? 0 : Math.ceil(Math.max(
         picked.visible ? picked.height + picked.anchors.bottomMargin - bottomInset : 0,
         jobs.visible && jobs.height > 0 ? jobs.height + jobs.anchors.bottomMargin - bottomInset : 0) / uiScale)
-    Binding { target: Nav; property: "floatingInset"; value: window.floatingInset }
+    Binding {
+        target: Nav
+        property: "floatingInset"
+        value: window.floatingInset + (!Nav.nowPlaying && toasts.height > 0
+            ? (toasts.height + Theme.spacing.larger) / window.uiScale : 0)
+    }
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
     flags: Qt.Window | (Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
     font.family: Theme.interfaceFont
@@ -969,9 +974,12 @@ ApplicationWindow {
     }
 
     Toast {
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Nav.nowPlaying ? (Store.config.fullscreenUsePlayerBar ? window.bottomInset : 0) + 24 : window.bottomInset + 16 + (Nav.selectionCount > 0 ? 56 + 12 : 0)
-        Behavior on anchors.bottomMargin { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
+        id: toasts
+        parent: scene
+        anchors.top: Nav.nowPlaying ? parent.top : undefined
+        anchors.topMargin: Theme.spacing.larger + (window.topPlayer && Store.config.fullscreenUsePlayerBar ? window.playerHeight * window.uiScale : 0)
+        anchors.bottom: Nav.nowPlaying ? undefined : parent.bottom
+        anchors.bottomMargin: window.bottomInset + Theme.spacing.larger + window.floatingInset * window.uiScale
         anchors.horizontalCenter: parent.horizontalCenter
         z: 20
     }

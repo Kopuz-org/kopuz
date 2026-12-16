@@ -81,7 +81,8 @@ Item {
 
     property string notice: ""
     property string noticeLevel: "NOTICE_LEVEL_INFO"
-    property int noticeSerial: 0
+    signal toastRequested(var record)
+    signal retracted(string kind)
 
     readonly property real durationMs: track && track.durationMs ? track.durationMs : 0
 
@@ -107,13 +108,21 @@ Item {
     property var notices: []
     property int unreadNotices: 0
     property var noticeAction: null
-    function raise(text, level, action) {
+    function raise(text, level, action, kind = "") {
         notice = text
         noticeLevel = level || "NOTICE_LEVEL_INFO"
         noticeAction = action || null
-        notices = [{ text: text, level: noticeLevel, at: Date.now() }].concat(notices).slice(0, 50)
-        unreadNotices = Math.min(99, unreadNotices + 1)
-        noticeSerial += 1
+        const previous = notices.find(item => item.text === text)
+        const record = { text, level: noticeLevel, at: Date.now(), kind, repeats: (previous?.repeats || 0) + 1 }
+        notices = [record].concat(notices.filter(item => item.text !== text)).slice(0, 100)
+        unreadNotices = Math.min(notices.length, unreadNotices + 1)
+        if ((record.level !== "NOTICE_LEVEL_ERROR" || UiPrefs.values.errors) && !UiPrefs.values.mutedJobs.includes(kind))
+            toastRequested(Object.assign({ action: noticeAction }, record))
+    }
+    function retract(kind) {
+        notices = notices.filter(item => item.kind !== kind)
+        unreadNotices = Math.min(unreadNotices, notices.length)
+        retracted(kind)
     }
 
     Connections {
@@ -128,8 +137,10 @@ Item {
             store.handle(event)
         }
         function onConnectedChanged() {
-            if (Daemon.connected)
+            if (Daemon.connected) {
+                store.retract("daemon_gone")
                 store.reload()
+            }
         }
         function onBaseChanged() {
             if (Daemon.connected)
@@ -139,8 +150,8 @@ Item {
 
     Connections {
         target: Api
-        function onFailed(message) {
-            store.raise(message, "NOTICE_LEVEL_ERROR")
+        function onFailed(message, code) {
+            store.raise(message, "NOTICE_LEVEL_ERROR", null, code === 14 ? "daemon_gone" : "")
         }
     }
 
@@ -183,11 +194,19 @@ Item {
             if (job.kind === "JOB_KIND_DOWNLOAD")
                 refreshDownloads()
             const kind = UiPrefs.jobKinds.find(item => item.id === job.kind)
-            if (kind && !job.automatic && !UiPrefs.values.mutedJobs.includes(job.kind))
-                raise((job.ok ? qsTr("%1 finished") : qsTr("%1 failed")).arg(kind.label), job.ok ? "NOTICE_LEVEL_INFO" : "NOTICE_LEVEL_ERROR")
+            if (kind && !job.automatic)
+                raise(Api.t(job.ok ? "job_finished" : "job_failed", { job: kind.label }),
+                      job.ok ? "NOTICE_LEVEL_INFO" : "NOTICE_LEVEL_ERROR", null, job.kind)
         } else if (event.notice) {
-            const label = Api.t(event.notice.code)
-            raise(event.notice.message ? label + ": " + event.notice.message : label, event.notice.level)
+            const { code, message, level } = event.notice
+            if (code === "spotify_pairing_done") {
+                retract("spotify_pairing")
+                return
+            }
+            const label = Api.t(code)
+            const text = message || (label === code ? Api.t("error_code_internal", { detail: code.replace(/_/g, " ") }) : label)
+            const action = code === "spotify_pairing" ? { label: Api.t("cancel"), run: () => Api.call("Stop", {}) } : null
+            raise(text, level, action, code)
         } else if (event.update) {
             update = event.update
         } else if (event.networkStatus) {
@@ -438,13 +457,38 @@ Item {
     }
 
     function setFavorite(key, favorite) {
+        setFavorites([key], favorite)
+    }
+    function setFavorites(keys, favorite) {
+        const changed = Array.from(new Set(keys)).filter(key => isFavorite(key) !== favorite)
+        if (!changed.length)
+            return
         const next = Object.assign({}, favorites)
-        if (favorite)
-            next[key] = true
-        else
-            delete next[key]
+        for (const key of changed) {
+            if (favorite)
+                next[key] = true
+            else
+                delete next[key]
+        }
         favorites = next
-        Api.call("SetFavorite", { key, favorite }, () => syncHeart(key, favorite), () => loadFavorites())
+        const removed = []
+        let pending = changed.length
+        let rejected = false
+        function complete(key, ok) {
+            if (ok) {
+                syncHeart(key, favorite)
+                if (!favorite) removed.push(key)
+            } else {
+                rejected = true
+            }
+            if (--pending) return
+            if (rejected) loadFavorites()
+            if (removed.length)
+                raise(Api.t("unfavorited_count", { count: removed.length }), "NOTICE_LEVEL_INFO",
+                      { label: Api.t("undo"), timeout: 6000, run: () => store.setFavorites(removed, true) })
+        }
+        for (const key of changed)
+            Api.call("SetFavorite", { key, favorite }, () => complete(key, true), () => complete(key, false))
     }
 
     property string catalogPending: ""
@@ -497,8 +541,10 @@ Item {
                 }
                 if (!keys.length)
                     next()
+                else if (first)
+                    replaceQueue({ mode: "QUEUE_MODE_REPLACE", context: { tracks: { keys } } }, next, fail)
                 else
-                    Api.call("SetQueue", { mode: first ? "QUEUE_MODE_REPLACE" : "QUEUE_MODE_APPEND", context: { tracks: { keys } } }, next, fail)
+                    Api.call("SetQueue", { mode: "QUEUE_MODE_APPEND", context: { tracks: { keys } } }, next, fail)
             }
             if (cursor)
                 Api.call("GetCatalogDetail", request, ready, fail)
@@ -517,7 +563,24 @@ Item {
             request.startIndex = index
         if (shuffled !== undefined && shuffled !== null)
             request.shuffle = shuffled
-        Api.call("SetQueue", request)
+        replaceQueue(request)
+    }
+
+    function replaceQueue(request, done, fail) {
+        const offered = queueLength > 0
+        Api.call("SetQueue", request, () => {
+            if (offered)
+                raise(Api.t("queue_replaced"), "NOTICE_LEVEL_INFO", {
+                    label: Api.t("undo"), timeout: 6000,
+                    run: () => {
+                        ++store.catalogSerial
+                        store.catalogPending = ""
+                        store.catalogPlaying = ""
+                        Api.call("EditQueue", { undoReplace: {} })
+                    }
+                })
+            if (done) done()
+        }, fail)
     }
 
     function playTracks(tracks, index, shuffled) {
@@ -590,7 +653,7 @@ Item {
         const previous = UiPrefs.values.panelOrder
         UiPrefs.set("panelOrder", [])
         raise(Api.t("panel_order_reset"), "NOTICE_LEVEL_INFO", {
-            label: Api.t("undo"), run: () => UiPrefs.set("panelOrder", previous)
+            label: Api.t("undo"), timeout: 6000, run: () => UiPrefs.set("panelOrder", previous)
         })
     }
 

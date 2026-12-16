@@ -37,6 +37,10 @@ pub mod qobject {
         fn update_tray(self: &Daemon, menu: &QString) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "notifyTrack"]
+        fn notify_track(self: &Daemon, title: &QString, artist: &QString);
+
+        #[qinvokable]
         fn t(self: &Daemon, key: &QString, args: &QString) -> QString;
 
         #[qinvokable]
@@ -177,6 +181,22 @@ fn report(thread: &CxxQtThread<qobject::Daemon>, connected: bool, status: &str) 
 }
 
 impl qobject::Daemon {
+    fn notify_track(&self, title: &QString, artist: &QString) {
+        let Some(link) = link() else { return };
+        let (title, artist) = (title.to_string(), artist.to_string());
+        link.runtime.spawn_blocking(move || {
+            let result = notify_rust::Notification::new()
+                .appname(config::flavor::Flavor::current().display_name())
+                .summary(&title)
+                .body(&artist)
+                .icon("audio-x-generic")
+                .show();
+            if let Err(error) = result {
+                tracing::warn!(%error, "could not show track notification");
+            }
+        });
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn update_tray(&self, menu: &QString) -> bool {
         let thread = self.qt_thread();

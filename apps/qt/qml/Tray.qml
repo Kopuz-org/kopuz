@@ -82,12 +82,12 @@ QtObject {
         target: Store
         function onTrackChanged() {
             const track = Store.track
-            if (track && tray.lastTrack && track.key !== tray.lastTrack) {
+            if (track && track.key !== tray.lastTrack) {
                 const mode = UiPrefs.values.trackToast
-                if (mode === "desktop" && tray.fallback?.available && tray.fallback.supportsMessages)
-                    tray.fallback.showMessage(track.title, track.artist)
-                else if (mode !== "off")
-                    Store.raise(tray.track)
+                if (mode === "desktop")
+                    Daemon.notifyTrack(track.title || "", track.artist || "")
+                else if (mode === "app")
+                    Store.toastRequested({ text: [track.title, track.artist].filter(Boolean).join(" · "), kind: "track" })
             }
             tray.lastTrack = track?.key || ""
         }
@@ -98,7 +98,7 @@ QtObject {
     }
     readonly property var fallback: platform.item
     property Loader platform: Loader {
-        active: (tray.wanted && !tray.useNative) || UiPrefs.values.trackToast === "desktop"
+        active: tray.wanted && !tray.useNative
         sourceComponent: Platform.SystemTrayIcon {
             visible: tray.wanted && !tray.useNative && available
             icon.source: "../assets/logo.png"

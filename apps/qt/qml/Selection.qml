@@ -203,7 +203,7 @@ QtObject {
         if (event.key === Qt.Key_D) {
             perform(items => {
                 const favorite = items.some(item => !Store.isFavorite(item.key))
-                items.forEach(item => Store.setFavorite(item.key, favorite))
+                Store.setFavorites(items.map(item => item.key), favorite)
             }, index)
         } else {
             removeSelected(index)

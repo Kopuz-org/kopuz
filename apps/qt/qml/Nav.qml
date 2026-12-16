@@ -184,7 +184,7 @@ QtObject {
         function finish() {
             if (removed.length)
                 Store.raise(Api.t("tracks_removed_from_playlist", { count: removed.length }),
-                    "NOTICE_LEVEL_INFO", { label: Api.t("undo"), run: undo })
+                    "NOTICE_LEVEL_INFO", { label: Api.t("undo"), timeout: 6000, run: undo })
         }
         // Each removal shifts the later slots. Work backwards even when keys repeat.
         function next(i) {
@@ -289,12 +289,12 @@ QtObject {
         Store.unreadNotices = 0
         if (Store.notices.length === 0)
             return [{ label: Api.t("notifications_empty"), icon: "notifications" }]
-        const entries = Store.notices.slice(0, 20).map(notice => ({
-            label: Qt.formatTime(new Date(notice.at), "hh:mm") + "  " + notice.text,
-            icon: notice.level === "NOTICE_LEVEL_ERROR" ? "error" : "info",
+        const entries = Store.notices.map(notice => ({
+            label: (notice.repeats > 1 ? "×" + notice.repeats + "  " : "") + notice.text,
+            icon: notice.level === "NOTICE_LEVEL_INFO" ? "info" : "error",
             action: () => nav.copy(notice.text, qsTr("Copied"))
         }))
-        entries.push({ divider: true }, { label: qsTr("Clear All"), icon: "clear_all", action: () => Store.notices = [] })
+        entries.unshift({ label: Api.t("clear"), icon: "clear_all", action: () => Store.notices = [] }, { divider: true })
         return entries
     }
 
@@ -813,8 +813,8 @@ QtObject {
             { label: Api.t("play_next"), icon: "queue", action: () => { Store.enqueue(tracks, true); done() } },
             { label: Api.t("add_to_queue"), icon: "playlist", action: () => { Store.enqueue(tracks, false); done() } },
             { divider: true },
-            { label: Api.t("add_to_favorites"), icon: "favorite", action: () => { keys.forEach(key => Store.setFavorite(key, true)); done() } },
-            { label: Api.t("remove_from_favorites"), icon: "favorite_border", action: () => { keys.forEach(key => Store.setFavorite(key, false)); done() } }
+            { label: Api.t("add_to_favorites"), icon: "favorite", action: () => { Store.setFavorites(keys, true); done() } },
+            { label: Api.t("remove_from_favorites"), icon: "favorite_border", action: () => { Store.setFavorites(keys, false); done() } }
         ]
         if (Store.canEditPlaylists)
             entries.push({ label: Api.t("add_to_playlist"), icon: "playlist_add", submenu: true, action: () => nav.addToPlaylist(tracks) })

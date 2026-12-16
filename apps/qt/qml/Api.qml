@@ -5,7 +5,7 @@ import Kopuz
 QtObject {
     id: api
 
-    signal failed(string message)
+    signal failed(string message, int code)
 
     property var waiting: []
     property Connections endpoint: Connections {
@@ -60,7 +60,7 @@ QtObject {
             if (fail)
                 api.settle(fail, error)
             else
-                api.failed(error.message)
+                api.failed(error.message, error.code || 0)
         }
         xhr.open("POST", Daemon.base + "/call/" + name)
         xhr.setRequestHeader("Content-Type", "application/json")
@@ -84,7 +84,7 @@ QtObject {
             if (fail)
                 api.settle(fail, error)
             else
-                api.failed(error.message)
+                api.failed(error.message, error.code || 0)
         }
         xhr.open("POST", Daemon.base + "/upload")
         xhr.setRequestHeader("Content-Type", "application/json")

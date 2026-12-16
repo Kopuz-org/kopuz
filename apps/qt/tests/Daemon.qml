@@ -13,6 +13,8 @@ QtObject {
     property bool connected: false
     signal received(string json)
     signal trayAction(string action)
+    property var desktopNotice: null
+    function notifyTrack(title, artist) { desktopNotice = { title, artist } }
     property string trayMenu: ""
     function updateTray(json) { trayMenu = json; return !!json }
     function t(key, args) { return key }
