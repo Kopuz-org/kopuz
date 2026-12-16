@@ -369,25 +369,34 @@ private struct PlaylistSections: View {
                     layout.panelOrder = ids
                 }
             } header: {
-                HStack(spacing: 8) {
-                    Text(fluent("playlists"))
-                    Spacer()
+                HStack(spacing: 2) {
+                    Text(fluent("playlists")).lineLimit(1)
+                    Spacer(minLength: 4)
                     if !layout.panelOrder.isEmpty {
                         Menu("Playlist Options", systemImage: "ellipsis.circle") {
                             Button("Reset Order") { layout.resetPanelOrder() }
                         }.menuIndicator(.hidden)
                     }
                     if daemon.capabilities.folders {
-                        Button("New Folder", systemImage: "folder.badge.plus") { daemon.newFolder() }
-                            .help("New Folder")
+                        Button { daemon.newFolder() } label: {
+                            Label("New Folder", systemImage: "folder.badge.plus")
+                                .frame(minWidth: 24, minHeight: 24).contentShape(.rect)
+                        }
+                        .help("New Folder")
                     }
                     if daemon.capabilities.playlists != .none {
-                        Button("New Playlist", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
-                            .help("New Playlist")
+                        Button { shell.prompt = .newPlaylist([]) } label: {
+                            Label("New Playlist", systemImage: "plus")
+                                .frame(minWidth: 24, minHeight: 24).contentShape(.rect)
+                        }
+                        .help("New Playlist")
                     }
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
+                .controlSize(.regular)
+                .tint(.secondary)
+                .padding(.trailing, 12)
             }
         }
     }
