@@ -109,38 +109,36 @@ struct VolumeWheel {
     }
 }
 
+/// Only participate in wheel hit testing. Clicks and drags belong to the control below.
 struct VolumeScroll: NSViewRepresentable {
     func makeNSView(context: Context) -> Receiver { Receiver() }
-    func updateNSView(_ view: Receiver, context: Context) {}
+    func updateNSView(_ view: Receiver, context: Context) { view.enabled = context.environment.isEnabled }
 
     final class Receiver: NSView {
-        private var monitor: Any?
+        var enabled = true
+        var eventType: () -> NSEvent.EventType? = { NSApp.currentEvent?.type }
+        var step: () -> Float = { Preferences.shared.config.volumeScrollStep }
+        var adjust: (Float) -> Void = { delta in
+            let daemon = Daemon.shared
+            daemon.setVolume((daemon.muted ? 0 : daemon.volume) + delta)
+        }
         private var wheel = VolumeWheel()
 
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                let handled = MainActor.assumeIsolated { self?.scroll(event) ?? false }
-                return handled ? nil : event
-            }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            // SwiftUI can report the entire hosting window as this view's visibleRect.
+            guard enabled, eventType() == .scrollWheel, step() > 0,
+                  bounds.contains(convert(point, from: superview)) else { return nil }
+            return super.hitTest(point)
         }
 
-        private func scroll(_ event: NSEvent) -> Bool {
-            guard let window, event.window === window, !isHiddenOrHasHiddenAncestor,
-                  visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return false }
-            let step = Preferences.shared.config.volumeScrollStep
-            guard step > 0, event.scrollingDeltaY != 0 else { return false }
-            let delta = wheel.change(event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, step: step)
-            if delta != 0 {
-                let daemon = Daemon.shared
-                daemon.setVolume((daemon.muted ? 0 : daemon.volume) + delta)
+        override func scrollWheel(with event: NSEvent) {
+            let increment = step()
+            guard enabled, increment > 0, event.scrollingDeltaY != 0 else {
+                super.scrollWheel(with: event)
+                return
             }
-            return true
+            let delta = wheel.change(event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, step: increment)
+            if delta != 0 { adjust(delta) }
         }
     }
 }

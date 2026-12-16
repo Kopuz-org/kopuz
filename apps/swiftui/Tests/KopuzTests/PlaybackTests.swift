@@ -908,3 +908,51 @@ import SwiftUI
     #expect(session.keys == ["song"])
     #expect(session.message == nil)
 }
+
+@MainActor
+@Test func scrollingAListNeverAdjustsVolume() throws {
+    // Record delivery synchronously without AppKit's animated scrolling or a visible window.
+    final class ListView: NSView {
+        var offset: CGFloat = 0
+        override func scrollWheel(with event: NSEvent) { offset -= event.scrollingDeltaY }
+    }
+
+    _ = NSApplication.shared
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 360))
+    let list = NSScrollView(frame: root.bounds)
+    list.hasVerticalScroller = true
+    let rows = ListView(frame: NSRect(x: 0, y: 0, width: 400, height: 1800))
+    list.documentView = rows
+    root.addSubview(list)
+    let receiver = VolumeScroll.Receiver(frame: NSRect(x: 340, y: 20, width: 140, height: 24))
+    root.addSubview(receiver)
+    root.layoutSubtreeIfNeeded()
+    var volume: Float = 0.6
+    receiver.adjust = { volume += $0 }
+    receiver.step = { 0.05 }
+    let control = NSPoint(x: 380, y: 31)
+    let row = NSPoint(x: 150, y: 210)
+    receiver.eventType = { .leftMouseDown }
+    #expect(root.hitTest(control) !== receiver)
+    receiver.eventType = { .scrollWheel }
+    for precise in [false, true] {
+        let raw = try #require(CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line,
+                                       wheelCount: 1, wheel1: precise ? -60 : -1, wheel2: 0, wheel3: 0))
+        let event = try #require(NSEvent(cgEvent: raw))
+        let before = volume
+        let initialOffset = rows.offset
+        let target = try #require(root.hitTest(row))
+        #expect(target !== receiver)
+        target.scrollWheel(with: event)
+        let scrolled = rows.offset
+        #expect(scrolled > initialOffset)
+        #expect(volume == before)
+        let hit = try #require(root.hitTest(control))
+        #expect(hit === receiver)
+        hit.scrollWheel(with: event)
+        #expect(abs(volume - (before - 0.05)) < 0.0001)
+        #expect(rows.offset == scrolled)
+    }
+    receiver.step = { 0 }
+    #expect(root.hitTest(control) !== receiver)
+}

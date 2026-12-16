@@ -468,7 +468,7 @@ private struct VolumeRow: View {
                 .frame(width: 22)
                 .accessibilityHidden(true)
         }
-        .background(VolumeScroll())
+        .overlay { VolumeScroll() }
         .font(.system(size: 12))
         .foregroundStyle(.primary.opacity(0.9))
     }

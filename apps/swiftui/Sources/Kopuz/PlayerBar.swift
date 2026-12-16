@@ -439,7 +439,7 @@ private struct Extras: View {
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 if showVolume {
                     Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.volumeSymbol) { daemon.toggleMute() }
-                        .background(VolumeScroll())
+                        .overlay { VolumeScroll() }
                         .buttonStyle(BarButton(size: 28))
                         .contentTransition(.symbolEffect(.replace))
                         .help(daemon.muted ? "Unmute" : "Mute")
@@ -457,7 +457,7 @@ private struct Extras: View {
                 )
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 5)
-                .background(VolumeScroll())
+                .overlay { VolumeScroll() }
             }
         }
         // Sized by the buttons, so the slider under them spans exactly their row.
