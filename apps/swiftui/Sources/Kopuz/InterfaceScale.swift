@@ -4,9 +4,13 @@ import UniformTypeIdentifiers
 
 struct InterfaceScale: ViewModifier {
     static let values = [80, 90, 100, 110, 125, 140]
-    @WindowSetting("interface.scale") private var percent = 100
+    @WindowSetting private var percent: Int
     @WindowSetting("appearance.font") private var family = ""
     @State private var font: Font?
+
+    init(scaleKey: String = "interface.scale") {
+        _percent = WindowSetting(wrappedValue: 100, scaleKey)
+    }
 
     private struct Choice: Equatable {
         let family: String
@@ -23,12 +27,30 @@ struct InterfaceScale: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        // Writing even the existing controlSize makes it explicit. Toolbars need automatic sizing.
         let ratio = Self.values.contains(percent) ? CGFloat(percent) / 100 : 1
         let choice = Choice(family: family, path: Preferences.shared.window.fontPath, size: NSFont.systemFontSize * ratio)
         // Keep the navigation stack and the Settings scroll position when a font changes.
-        scale(content)
-            .font(font)
+        let size = Self.overrideSize(at: percent)
+        let dynamic: DynamicTypeSize? = switch percent {
+        case 80: .small
+        case 90: .medium
+        case 110: .xLarge
+        case 125: .xxLarge
+        case 140: .xxxLarge
+        default: nil
+        }
+        content
+            .transformEnvironment(\.self) { environment in
+                // Mutate only overridden fields. Writing controlSize back at 100% opts
+                // the entire toolbar out of automatic sizing, even with its inherited value.
+                if let size { environment.controlSize = size }
+                if let dynamic {
+                    environment.dynamicTypeSize = dynamic
+                    environment.defaultMinListRowHeight *= ratio
+                    if font == nil { environment.font = .system(size: choice.size) }
+                }
+                if let font { environment.font = font }
+            }
             .task(id: choice) {
                 if let installed = InterfaceFont.installed(choice.family, size: choice.size) {
                     font = Font(installed)
@@ -43,24 +65,6 @@ struct InterfaceScale: ViewModifier {
                     font = nil
                 }
             }
-    }
-
-    @ViewBuilder private func scale(_ content: some View) -> some View {
-        if percent == 100 || !Self.values.contains(percent) {
-            content
-        } else {
-            let ratio = CGFloat(percent) / 100
-            let scaled = content
-                .transformEnvironment(\.font) { font in
-                    if font == nil { font = .system(size: NSFont.systemFontSize * ratio) }
-                }
-                .transformEnvironment(\.defaultMinListRowHeight) { $0 *= ratio }
-            if let size = Self.overrideSize(at: percent) {
-                scaled.controlSize(size)
-            } else {
-                scaled
-            }
-        }
     }
 }
 
