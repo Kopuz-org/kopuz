@@ -14,11 +14,14 @@ struct LocalizationTests {
 
     @Test func visibleLabelsHaveEntriesInEachUnmergedCatalog() throws {
         let files = try FileManager.default.contentsOfDirectory(at: Self.sources, includingPropertiesForKeys: nil)
-        let lookup = #/\b(?:fluent|Strings.label)\("([\w-]+)"/#
+        let lookup = #/\b(?:fluent|Strings\.label)\("([\w-]+)"/#
         let literal = #/\b(?:Button|Text|Label|Toggle|LabeledContent|Picker|TextField|SecureField|Section|Tab|Menu|ContentUnavailableView|ProgressView|help|accessibilityLabel|accessibilityValue|navigationTitle|confirmationDialog|alert|GroupBox|DisclosureGroup|Stepper|navigationSubtitle|ColorPicker|Link|ToolbarPopover|TableColumn)\(\s*"([A-Za-z][^"]*)"/#
         let names = ["Kopuz", "Kopuz Hub", "Discord", "https://public-sync.kopuz.moe"]
         var keys = Set(CountNoun.allCases.map(\.rawValue))
         keys.formUnion(ThemeColors.keys)
+        for preset in ThemeColors.builtIns where preset.id != "kettek16" {
+            keys.insert(ThemeColors.titleKey(preset.id))
+        }
         keys.formUnion(["albums", "artists", "playlists", "playlist_imported", "playlist_imported_partly",
                         "now_playing", "home_continue", "radio_top_stations", "radio_search_results", "radio_pin", "radio_unpin"])
         for file in files where file.pathExtension == "swift" && !file.lastPathComponent.hasPrefix("Perf") {

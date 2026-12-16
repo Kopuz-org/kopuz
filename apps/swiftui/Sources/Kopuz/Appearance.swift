@@ -391,15 +391,22 @@ struct ArtworkBackground: View {
 
 extension ThemeColors {
     static func title(_ id: String) -> String {
+        if id == "kettek16" { return "Kettek16" }
+        return fluent(titleKey(id))
+    }
+
+    static func titleKey(_ id: String) -> String {
         switch id {
-        case "amoled": "AMOLED Black"
-        case "gruvbox": "Gruvbox Material"
-        case "catppuccin": "Catppuccin Mocha"
-        case "onedarkpro": "One Dark Pro"
-        case "rosepine": "Rose Pine"
-        case "rosepine-dawn": "Rose Pine Dawn"
-        case "gruvbox-light": "Gruvbox Light Soft"
-        default: id.replacingOccurrences(of: "-", with: " ").capitalized
+        case "system": "theme_mode_system"
+        case "live": "mac_live_theme"
+        case "album-art": "mac_album_artwork"
+        case "default", "default-dark": "default_theme"
+        case "amoled": "amoled_black"
+        case "gruvbox": "gruvbox_material"
+        case "catppuccin": "catppuccin_mocha"
+        case "onedarkpro": "one_dark_pro"
+        case "gruvbox-light": "gruvbox_light_soft"
+        default: id.replacingOccurrences(of: "-", with: "_")
         }
     }
 
