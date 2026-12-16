@@ -286,6 +286,7 @@ private struct GeneralSettings: View {
             NowPlayingSettings()
             HomeSettings()
             NotificationSettings()
+            PaletteSettings()
             Section("Updates") {
                 Toggle("Check for updates automatically", isOn: preferences.binding(\.autoCheckUpdates) { .autoCheckUpdates($0) })
                     .setting(.autoCheckUpdates)

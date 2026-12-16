@@ -194,7 +194,7 @@ struct AddToPlaylistMenu: View {
     }
 }
 
-private struct RatingMenu: View {
+struct RatingMenu: View {
     private var daemon: Daemon { .shared }
     let keys: [String]
 
@@ -208,7 +208,7 @@ private struct RatingMenu: View {
         }
     }
 
-    private func rate(_ stars: UInt32) {
+    func rate(_ stars: UInt32) {
         let keys = keys
         Task {
             for key in keys {
@@ -247,7 +247,7 @@ struct CatalogRateItems: View {
         }
     }
 
-    private func rate(_ rating: Kopuz_V1_Rating) {
+    func rate(_ rating: Kopuz_V1_Rating) {
         let ref = item.actions.rateRef
         Task {
             if await daemon.perform({ try await $0.rate(.with {
@@ -422,7 +422,7 @@ struct FolderMenu: View {
         Button("Delete Folder…", systemImage: "trash", role: .destructive, action: delete)
     }
 
-    private func rename() {
+    func rename() {
         let alert = NSAlert()
         alert.messageText = String(localized: "Rename Folder")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
@@ -445,7 +445,7 @@ struct FolderMenu: View {
         }
     }
 
-    private func delete() {
+    func delete() {
         let alert = NSAlert()
         alert.messageText = String(localized: "Delete \u{201C}\(folder.name)\u{201D}?")
         alert.informativeText = String(localized: "The playlists in it are kept.")

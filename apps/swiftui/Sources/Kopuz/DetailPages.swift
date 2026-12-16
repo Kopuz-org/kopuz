@@ -696,20 +696,24 @@ struct PlaylistActions: View {
             Button("Rename Playlist…", systemImage: "pencil") { shell.prompt = .rename(playlist) }
             Divider()
             Button("Delete Playlist…", systemImage: "trash", role: .destructive) {
-                let alert = NSAlert()
-                alert.messageText = String(localized: "Delete \u{201C}\(playlist.name)\u{201D}?")
-                alert.informativeText = String(localized: "The songs stay in your library.")
-                alert.addButton(withTitle: String(localized: "Delete"))
-                alert.addButton(withTitle: String(localized: "Cancel"))
-                alert.buttons.first?.hasDestructiveAction = true
-                guard alert.runModal() == .alertFirstButtonReturn else { return }
-                if shell.section == .playlist(playlist.id) { shell.section = .playlists }
-                daemon.delete(playlist)
+                confirmDelete()
             }
         }
     }
 
-    private func songs() async -> [Track] {
+    func confirmDelete() {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Delete \u{201C}\(playlist.name)\u{201D}?")
+        alert.informativeText = String(localized: "The songs stay in your library.")
+        alert.addButton(withTitle: String(localized: "Delete"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if shell.section == .playlist(playlist.id) { shell.section = .playlists }
+        daemon.delete(playlist)
+    }
+
+    func songs() async -> [Track] {
         if let tracks { return tracks }
         let keys = playlist.trackKeys
         guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return [] }
@@ -718,7 +722,7 @@ struct PlaylistActions: View {
     }
 
     /// Into `folder`, or out of every folder when it is nil.
-    private func move(to folder: String?) {
+    func move(to folder: String?) {
         let id = playlist.id
         Task {
             _ = await daemon.perform { try await $0.movePlaylist(.with {
@@ -730,7 +734,7 @@ struct PlaylistActions: View {
     }
 
     /// An `.m3u8` of the playlist: a local song by its path, any other as a comment with its key.
-    private func exportM3U() {
+    func exportM3U() {
         let panel = NSSavePanel()
         let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|")
         let cleaned = playlist.name.unicodeScalars.map { unsafe.contains($0) ? "_" : String($0) }.joined()

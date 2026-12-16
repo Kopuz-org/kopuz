@@ -62,6 +62,18 @@ struct QueueContents {
         duration = items.reduce(0) { $0 + $1.track.durationMs }
     }
 
+    static func read(_ api: KopuzClient) async throws -> [Kopuz_V1_QueueItem] {
+        var loaded: [Kopuz_V1_QueueItem] = []
+        repeat {
+            let offset = UInt32(loaded.count)
+            let batch = try await api.getQueue(.with { $0.offset = offset; $0.limit = 500 })
+            try Task.checkCancellation()
+            loaded.append(contentsOf: batch.items)
+            if loaded.count >= batch.total || batch.items.isEmpty { break }
+        } while true
+        return loaded
+    }
+
     mutating func move(_ from: UInt32, to: UInt32) {
         let start = Int(from), end = Int(to)
         guard items.indices.contains(start), items.indices.contains(end), start != end else { return }
@@ -197,14 +209,7 @@ struct QueuePane<Header: View>: View {
         guard let api = daemon.api else { return }
         error = nil
         do {
-            var loaded: [Kopuz_V1_QueueItem] = []
-            repeat {
-                let offset = UInt32(loaded.count)
-                let batch = try await api.getQueue(.with { $0.offset = offset; $0.limit = 500 })
-                try Task.checkCancellation()
-                loaded.append(contentsOf: batch.items)
-                if loaded.count >= batch.total || batch.items.isEmpty { break }
-            } while true
+            let loaded = try await QueueContents.read(api)
             let snapshot = QueueContents(loaded)
             selection = selection.filter { index in
                 let at = Int(index)

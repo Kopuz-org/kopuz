@@ -28,6 +28,7 @@ extension Daemon {
 /// Downloads from a link or a search, the songs the source keeps offline, and what came before.
 struct DownloadsPage: View {
     private var daemon: Daemon { .shared }
+    @FocusState private var linkFocused: Bool
     @State private var url = ""
     @State private var format = ""
     @State private var formats: [Kopuz_V1_ChoiceOption] = []
@@ -84,6 +85,13 @@ struct DownloadsPage: View {
                 HStack {
                     TextField("Link", text: $url, prompt: Text("Paste a link to a song, video or playlist"))
                         .textFieldStyle(.roundedBorder)
+                        .focused($linkFocused)
+                        .task(id: Shell.shared.focusDownloadURL) {
+                            if Shell.shared.focusDownloadURL {
+                                linkFocused = true
+                                Shell.shared.focusDownloadURL = false
+                            }
+                        }
                         .onSubmit { start(url) }
                     if !formats.isEmpty {
                         Picker("Format", selection: $format) {

@@ -5,28 +5,96 @@ import SwiftUI
 @MainActor
 @Observable
 final class Palette {
-    static let shared = Palette()
+    static let shared = Palette(defaults: .standard)
+    private let defaults: UserDefaults
 
     var isOpen = false
-    /// Commands run from the palette, most recent first, so they lead the list next time.
-    private(set) var recent: [String] = UserDefaults.standard.stringArray(forKey: "palette.recent") ?? []
+    var history: Bool {
+        didSet {
+            defaults.set(history, forKey: "palette.history")
+            if !history { recent = []; searches = [] }
+        }
+    }
+    var limit: Int {
+        didSet {
+            defaults.set(limit, forKey: "palette.limit")
+            recent = Array(recent.prefix(limit))
+            searches = Array(searches.prefix(limit))
+        }
+    }
+    var currentFirst: Bool { didSet { defaults.set(currentFirst, forKey: "palette.currentFirst") } }
+    private(set) var recent: [String] { didSet { defaults.set(recent, forKey: "palette.recent") } }
+    private(set) var searches: [String] { didSet { defaults.set(searches, forKey: "palette.searches") } }
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        history = defaults.object(forKey: "palette.history") as? Bool ?? true
+        currentFirst = defaults.object(forKey: "palette.currentFirst") as? Bool ?? true
+        let storedLimit = defaults.integer(forKey: "palette.limit")
+        let count = [3, 5, 10, 20].contains(storedLimit) ? storedLimit : 5
+        limit = count
+        recent = Array((defaults.stringArray(forKey: "palette.recent") ?? []).prefix(count))
+        searches = Array((defaults.stringArray(forKey: "palette.searches") ?? []).prefix(count))
+    }
 
     func remember(_ id: String) {
-        recent.removeAll { $0 == id }
-        recent.insert(id, at: 0)
-        recent = Array(recent.prefix(6))
-        UserDefaults.standard.set(recent, forKey: "palette.recent")
+        guard history else { return }
+        recent = [id] + recent.filter { $0 != id }.prefix(limit - 1)
+    }
+
+    func rememberSearch(_ query: String) {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard history, !term.isEmpty else { return }
+        searches = [term] + searches.filter { $0.caseInsensitiveCompare(term) != .orderedSame }.prefix(limit - 1)
+    }
+}
+
+struct PaletteSettings: View {
+    var body: some View {
+        @Bindable var palette = Palette.shared
+        Section("Command Palette") {
+            Toggle("Remember history", isOn: $palette.history).settingTarget("paletteHistory")
+            Picker("Recent items kept", selection: $palette.limit) {
+                ForEach([3, 5, 10, 20], id: \.self) { count in Text("\(count)").tag(count) }
+            }
+            .disabled(!palette.history).settingTarget("paletteLimit")
+            Toggle("Current track first", isOn: $palette.currentFirst).settingTarget("paletteCurrent")
+        }
+    }
+}
+
+struct PaletteQuery: Equatable {
+    let section: PaletteItem.Section?
+    let text: String
+
+    init(_ raw: String) {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch value.first {
+        case ">": section = .commands
+        case "@": section = .artists
+        case "#": section = .albums
+        case ":": section = .playlists
+        default: section = nil
+        }
+        text = section == nil ? value : String(value.dropFirst()).trimmingCharacters(in: .whitespaces)
+    }
+
+    var needsSearch: Bool {
+        section != .commands && !text.isEmpty
     }
 }
 
 /// One row: a command, a place, a setting, or something from the library.
 struct PaletteItem: Identifiable {
     enum Section: Int, CaseIterable {
-        case recent, songs, albums, artists, playlists, commands, places, settings, search
+        case current, recent, searches, commands, suggestions, songs, albums, artists, playlists, places, settings, search
 
         var title: LocalizedStringKey {
             switch self {
-            case .recent: "Recent"
+            case .current: "Current Song"
+            case .recent: "Recent Commands"
+            case .searches: "Recent Searches"
+            case .suggestions: "Suggestions"
             case .songs: "Songs"
             case .albums: "Albums"
             case .artists: "Artists"
@@ -50,6 +118,10 @@ struct PaletteItem: Identifiable {
     /// Extra words the filter matches, such as "pause" for Play.
     var keywords: [String] = []
     var remembered = false
+    var target: PaletteTarget?
+    var submenu: PaletteTarget?
+    var staysOpen = false
+    var inactive = false
     let run: () -> Void
 }
 
@@ -63,9 +135,15 @@ struct PaletteView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @State private var query = ""
-    @State private var selection = 0
+    @State private var selection: String?
+    @State private var drill: PaletteTarget?
+    @State private var actionFilter = ""
+    @State private var suggestions: [Kopuz_V1_SearchSuggestion] = []
+    @State private var artists: [Kopuz_V1_ArtistInfo] = []
+    @State private var retry = 0
+    @State private var failed = false
     @State private var results: Kopuz_V1_SearchResults?
-    @State private var searchedFor = ""
+    @State private var searchedFor: PaletteQuery?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -78,7 +156,7 @@ struct PaletteView: View {
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
                 field(items)
-                if !items.isEmpty || !trimmed.isEmpty {
+                if !items.isEmpty || !query.isEmpty {
                     Divider()
                     list(items)
                     Divider()
@@ -96,19 +174,29 @@ struct PaletteView: View {
             try? await Task.sleep(for: .milliseconds(60))
             focused = true
         }
-        .task(id: trimmed) { await search() }
-        .onChange(of: trimmed) { selection = 0 }
+        .task(id: "\(retry):\(query)") { await search() }
+        .onChange(of: query) { selection = nil }
+        .onChange(of: actionFilter) { selection = nil }
         .accessibilityAddTraits(.isModal)
     }
 
-    private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
+    private var parsed: PaletteQuery { PaletteQuery(query) }
+    private var trimmed: String { parsed.text }
 
     private func field(_ items: [PaletteItem]) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "magnifyingglass")
                 .font(.title2)
                 .foregroundStyle(.secondary)
-            TextField("Search or type a command", text: $query)
+            if let drill {
+                Button("Back", systemImage: "chevron.backward") { leaveDrill() }
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                Text(drill.name).lineLimit(1).font(.headline)
+            } else if let section = parsed.section {
+                Text(section.title).font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(.tint.opacity(0.15), in: .capsule)
+            }
+            TextField("Search or type a command", text: drill == nil ? $query : $actionFilter)
                 .textFieldStyle(.plain)
                 .font(.title2)
                 .focused($focused)
@@ -121,12 +209,21 @@ struct PaletteView: View {
                     move(-1, in: items)
                     return .handled
                 }
-                .onKeyPress(.escape) {
-                    if query.isEmpty { close() } else { query = "" }
+                .onKeyPress(.tab) {
+                    if drill != nil { leaveDrill() }
+                    else if let target = selected(items)?.target { enter(target) }
+                    else { return .ignored }
                     return .handled
                 }
-            if !query.isEmpty {
-                Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
+                .onKeyPress(.escape) {
+                    if drill != nil { leaveDrill() }
+                    else if query.isEmpty { close() } else { query = "" }
+                    return .handled
+                }
+            if !(drill == nil ? query : actionFilter).isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") {
+                    if drill == nil { query = "" } else { actionFilter = "" }
+                }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
                     .foregroundStyle(.tertiary)
@@ -137,22 +234,40 @@ struct PaletteView: View {
     }
 
     private func list(_ items: [PaletteItem]) -> some View {
-        let selectedID = items.indices.contains(selection) ? items[selection].id : nil
+        let selectedID = selected(items)?.id
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(sections(items), id: \.section) { (group: Rows) in
-                        Text(group.section.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 10)
-                            .padding(.bottom, 4)
-                        ForEach(group.rows, id: \.item.id) { (entry: Rows.Entry) in
-                            row(entry.item, selected: entry.item.id == selectedID)
-                                .id(entry.item.id)
-                                .onTapGesture { run(entry.item) }
-                                .onHover { if $0 { selection = entry.index } }
+                        HStack {
+                            if group.section == .current, let name = daemon.track?.title {
+                                Text("Current Song: \(name)").lineLimit(1)
+                            } else {
+                                Text(group.section.title)
+                            }
+                            if group.section == .songs, searching {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 10)
+                        .padding(.bottom, 4)
+                        ForEach(group.rows) { item in
+                            HStack(spacing: 0) {
+                                Button { run(item) } label: { row(item, selected: item.id == selectedID) }
+                                    .buttonStyle(.plain)
+                                if let target = item.target {
+                                    Button("Actions for \(target.name)", systemImage: "chevron.forward") { enter(target) }
+                                        .buttonStyle(.borderless).labelStyle(.iconOnly)
+                                        .help("Show Actions (Tab)").padding(.trailing, 16)
+                                }
+                            }
+                            .disabled(item.inactive)
+                            .opacity(item.inactive ? 0.45 : 1)
+                            .id(item.id)
+                            .onHover { if $0 && !item.inactive { selection = item.id } }
                         }
                     }
                     if items.isEmpty {
@@ -173,25 +288,18 @@ struct PaletteView: View {
     }
 
     private struct Rows {
-        struct Entry {
-            let index: Int
-            let item: PaletteItem
-        }
-
         let section: PaletteItem.Section
-        let rows: [Entry]
+        let rows: [PaletteItem]
     }
 
     private func sections(_ items: [PaletteItem]) -> [Rows] {
-        var groups: [Rows] = []
-        for section in PaletteItem.Section.allCases {
-            var rows: [Rows.Entry] = []
-            for (index, item) in items.enumerated() where item.section == section {
-                rows.append(Rows.Entry(index: index, item: item))
-            }
-            if !rows.isEmpty { groups.append(Rows(section: section, rows: rows)) }
+        let grouped = Dictionary(grouping: items, by: \.section)
+        var order = items.map(\.section)
+        if searching, parsed.section == nil, grouped[.songs] == nil {
+            order.insert(.songs, at: order.firstIndex { $0.rawValue > PaletteItem.Section.songs.rawValue } ?? order.count)
         }
-        return groups
+        var seen = Set<PaletteItem.Section>()
+        return order.filter { seen.insert($0).inserted }.map { Rows(section: $0, rows: grouped[$0] ?? []) }
     }
 
     private func row(_ item: PaletteItem, selected: Bool) -> some View {
@@ -242,7 +350,8 @@ struct PaletteView: View {
         HStack(spacing: 16) {
             hint("\u{21A9}", "Open")
             hint("\u{2191}\u{2193}", "Move")
-            hint("esc", "Close")
+            hint("tab", "Actions")
+            hint("esc", drill == nil ? "Close" : "Back")
             Spacer()
             Text("\u{2318}K")
                 .foregroundStyle(.tertiary)
@@ -264,20 +373,47 @@ struct PaletteView: View {
         }
     }
 
-    private var searching: Bool { trimmed.count >= 2 && searchedFor != trimmed }
+    private var searching: Bool { drill == nil && parsed.needsSearch && searchedFor != parsed }
+
+    private func selected(_ items: [PaletteItem]) -> PaletteItem? {
+        items.first { $0.id == selection && !$0.inactive } ?? items.first { !$0.inactive }
+    }
 
     private func move(_ step: Int, in items: [PaletteItem]) {
-        guard !items.isEmpty else { return }
-        selection = (selection + step + items.count) % items.count
+        let active = items.filter { !$0.inactive }
+        guard let current = selected(active), let index = active.firstIndex(where: { $0.id == current.id }) else { return }
+        selection = active[(index + step + active.count) % active.count].id
     }
 
     private func activate(_ items: [PaletteItem]) {
-        guard items.indices.contains(selection) else { return }
-        run(items[selection])
+        if let item = selected(items) { run(item) }
+    }
+
+    private func enter(_ target: PaletteTarget) {
+        actionFilter = ""
+        drill = target
+        selection = nil
+        focused = true
+    }
+
+    private func leaveDrill() {
+        drill = nil
+        selection = nil
+        focused = true
     }
 
     private func run(_ item: PaletteItem) {
+        guard !item.inactive else { return }
+        if let next = item.submenu { enter(next); return }
+        if item.staysOpen {
+            item.run()
+            focused = true
+            return
+        }
         if item.remembered { palette.remember(item.id) }
+        if drill != nil || [.suggestions, .songs, .artists, .albums, .playlists, .search].contains(item.section) {
+            palette.rememberSearch(query)
+        }
         close()
         item.run()
     }
@@ -287,43 +423,79 @@ struct PaletteView: View {
     }
 
     private func search() async {
-        let text = trimmed
-        guard text.count >= 2 else {
+        let request = parsed
+        failed = false
+        guard request.needsSearch else {
             results = nil
-            searchedFor = text
+            artists = []
+            suggestions = []
+            searchedFor = request
             return
         }
-        try? await Task.sleep(for: .milliseconds(180))
-        guard !Task.isCancelled, let api = daemon.api else { return }
-        let answer = try? await api.search(.with { $0.query = text })
+        try? await Task.sleep(for: .milliseconds(150))
         guard !Task.isCancelled else { return }
-        results = answer
-        searchedFor = text
+        guard let api = daemon.api else {
+            failed = true
+            searchedFor = request
+            return
+        }
+        let text = request.text
+        async let answer = try? api.search(.with { $0.query = text })
+        async let people = try? api.getArtists(.with { $0.query.search = text; $0.page.limit = 5 })
+        let hints = request.section == nil ? try? await api.getSearchSuggestions(.with { $0.query = text }) : nil
+        let (found, names) = await (answer, people)
+        guard !Task.isCancelled else { return }
+        results = found
+        artists = names?.artists ?? []
+        suggestions = Array((hints?.suggestions ?? []).prefix(8))
+        failed = found == nil
+        searchedFor = request
     }
 
     private var visibleItems: [PaletteItem] {
-        let fixed = commands + places + settings
-        guard !trimmed.isEmpty else {
+        let request = parsed
+        let text = drill == nil ? request.text : actionFilter.trimmingCharacters(in: .whitespaces)
+        func matches(_ rows: [PaletteItem]) -> [PaletteItem] {
+            guard !text.isEmpty else { return rows }
+            return rows.compactMap { item -> (Int, PaletteItem)? in
+                let words = [item.title] + item.keywords + [item.subtitle ?? ""]
+                guard let score = words.compactMap({ Self.score($0, text) }).max() else { return nil }
+                return (score, item)
+            }.sorted { $0.0 > $1.0 }.prefix(12).map(\.1)
+        }
+
+        if let drill { return matches(drill.actions()) }
+        if let mode = request.section, mode != .commands {
+            return library.filter { $0.section == mode }
+        }
+        var current: [PaletteItem] = []
+        if palette.currentFirst, let track = daemon.track {
+            current = matches(PaletteTarget.track(track).actions()).map {
+                var item = $0
+                item.section = .current
+                return item
+            }
+        }
+        let actions = commands
+        if request.section == .commands { return current + matches(actions) }
+        let destinations = places
+        let preferences = settings
+        if text.isEmpty {
+            let fixed = actions + destinations + preferences
             let recent = palette.recent.compactMap { id in fixed.first { $0.id == id } }
                 .map { item -> PaletteItem in
                     var item = item
                     item.section = .recent
                     return item
                 }
+            let searches = palette.searches.map { term in
+                PaletteItem(id: "recent-\(term)", section: .searches, title: term,
+                            symbol: "clock.arrow.circlepath", staysOpen: true) { query = term }
+            }
             let shown = Set(recent.map(\.id))
-            let suggested = commands.filter { !shown.contains($0.id) }.prefix(6)
-            return recent + suggested
+            return current + recent + searches + (destinations + actions).filter { !shown.contains($0.id) }
         }
-        let scored = fixed.compactMap { item -> (Int, PaletteItem)? in
-            let words = [item.title] + item.keywords + [item.subtitle ?? ""]
-            guard let score = words.compactMap({ Self.score($0, trimmed) }).max() else { return nil }
-            return (score, item)
-        }
-        let matched = scored.sorted { $0.0 > $1.0 }.prefix(12).map(\.1)
-        let ordered = library + matched + [searchEverywhere]
-        var seen = Set<String>()
-        let unique = ordered.filter { seen.insert($0.id).inserted }
-        return PaletteItem.Section.allCases.flatMap { section in unique.filter { $0.section == section } }
+        return current + matches(actions) + library + matches(destinations) + matches(preferences) + [searchEverywhere]
     }
 
     private var searchEverywhere: PaletteItem {
@@ -335,44 +507,89 @@ struct PaletteView: View {
     }
 
     private var library: [PaletteItem] {
-        guard let results, searchedFor == trimmed else { return [] }
-        var items: [PaletteItem] = []
-        let tracks = Array(results.tracks.prefix(4))
-        for (index, track) in tracks.enumerated() {
-            items.append(PaletteItem(id: "track-\(track.key)", section: .songs, title: track.title, subtitle: track.artist, symbol: "music.note", artwork: track.hasArtwork ? track.artwork : nil) {
-                daemon.play(tracks: tracks, at: index)
+        let text = trimmed
+        var rows: [PaletteItem] = []
+        if failed && !searching {
+            rows.append(PaletteItem(id: "retry", section: parsed.section ?? .songs,
+                                    title: String(localized: "Search failed. Retry"), symbol: "arrow.clockwise", staysOpen: true) {
+                searchedFor = nil
+                retry += 1
             })
         }
-        for album in results.albums.prefix(3) {
-            items.append(PaletteItem(id: "album-\(album.id)", section: .albums, title: album.title, subtitle: album.artist, symbol: "square.stack", artwork: album.hasArtwork ? album.artwork : nil) {
-                shell.fullPlayer = false
-                shell.open(.album(id: album.id, title: album.title))
-            })
+        if !failed || searching {
+            for hint in suggestions {
+                let item = hint.hasItem ? hint.item : nil
+                rows.append(PaletteItem(id: "suggestion-\(item?.id ?? hint.text)", section: .suggestions,
+                                        title: item?.title ?? hint.text,
+                                        symbol: item?.kind.symbol ?? (hint.fromHistory ? "clock.arrow.circlepath" : "magnifyingglass"),
+                                        target: item.map { .catalog($0) }) {
+                    shell.fullPlayer = false
+                    if let item {
+                        if item.hasTrack { Playback.shared.playSong(item.track, radio: daemon.capabilities.searchRadio) }
+                        else { shell.open(item) }
+                    } else { shell.query = hint.text }
+                })
+            }
+            let tracks = results?.tracks ?? []
+            for (index, track) in tracks.prefix(8).enumerated() {
+                rows.append(PaletteItem(id: "track-\(track.key)", section: .songs, title: track.title, subtitle: track.artist,
+                                        symbol: "music.note", artwork: track.hasArtwork ? track.artwork : nil, target: .track(track)) {
+                    if daemon.capabilities.searchRadio { Playback.shared.playSong(track, radio: true) }
+                    else { daemon.play(tracks: tracks, at: index) }
+                })
+            }
+            for album in results?.albums.prefix(5) ?? [] {
+                rows.append(PaletteItem(id: "album-\(album.id)", section: .albums, title: album.title, subtitle: album.artist,
+                                        symbol: "square.stack", artwork: album.hasArtwork ? album.artwork : nil,
+                                        target: .album(album.id, album.title)) {
+                    shell.fullPlayer = false
+                    shell.open(.album(id: album.id, title: album.title))
+                })
+            }
+            for artist in artists {
+                rows.append(PaletteItem(id: "artist-\(artist.key)", section: .artists, title: artist.name,
+                                        subtitle: counted(artist.trackCount, "song"), symbol: "music.microphone",
+                                        artwork: artist.hasArtwork ? artist.artwork : nil, round: true, target: .artist(artist.key, artist.name)) {
+                    shell.fullPlayer = false
+                    shell.open(.artist(key: artist.key, name: artist.name))
+                })
+            }
+            let catalog = results?.shelves.flatMap(\.items) ?? []
+            for item in catalog {
+                let section: PaletteItem.Section
+                switch item.kind {
+                case .album: section = .albums
+                case .artist: section = .artists
+                case .playlist: section = .playlists
+                default: continue
+                }
+                guard rows.lazy.filter({ $0.section == section }).count < 5 else { continue }
+                rows.append(PaletteItem(id: "catalog-\(item.kind)-\(item.id)", section: section, title: item.title,
+                                        subtitle: item.subtitle, symbol: item.kind.symbol, artwork: item.hasArtwork ? item.artwork : nil,
+                                        round: item.kind == .artist, target: .catalog(item)) {
+                    shell.fullPlayer = false
+                    shell.open(item)
+                })
+            }
         }
-        let catalog = results.shelves.flatMap(\.items)
-        for item in catalog.filter({ $0.kind == .artist }).prefix(3) {
-            items.append(PaletteItem(id: "artist-\(item.id)", section: .artists, title: item.title, subtitle: item.hasSubtitle ? item.subtitle : nil, symbol: "music.microphone", artwork: item.hasArtwork ? item.artwork : nil, round: true) {
-                shell.open(item)
-            })
+        if searching {
+            for index in rows.indices { rows[index].inactive = true }
         }
-        for item in catalog.filter({ $0.kind == .album }).prefix(results.albums.isEmpty ? 3 : 0) {
-            items.append(PaletteItem(id: "calbum-\(item.id)", section: .albums, title: item.title, subtitle: item.hasSubtitle ? item.subtitle : nil, symbol: "square.stack", artwork: item.hasArtwork ? item.artwork : nil) {
-                shell.open(item)
-            })
-        }
-        for item in catalog.filter({ $0.kind == .playlist }).prefix(3) {
-            items.append(PaletteItem(id: "cplaylist-\(item.id)", section: .playlists, title: item.title, subtitle: item.hasSubtitle ? item.subtitle : nil, symbol: "music.note.list", artwork: item.hasArtwork ? item.artwork : nil) {
-                shell.open(item)
-            })
-        }
-        let local = daemon.playlists.filter { Self.score($0.name, trimmed) != nil }.prefix(3)
-        for playlist in local {
-            items.append(PaletteItem(id: "playlist-\(playlist.id)", section: .playlists, title: playlist.name, subtitle: String(localized: "Your playlist"), symbol: "music.note.list", artwork: playlist.hasArtwork ? playlist.artwork : nil) {
-                shell.fullPlayer = false
+        for playlist in daemon.playlists.lazy.filter({ text.isEmpty || Self.score($0.name, text) != nil }).prefix(5) {
+            rows.append(PaletteItem(id: "playlist-\(playlist.id)", section: .playlists, title: playlist.name,
+                                    subtitle: counted(playlist.trackKeys.count, "song"), symbol: "music.note.list",
+                                    artwork: playlist.hasArtwork ? playlist.artwork : nil, target: .playlist(playlist)) {
                 shell.select(.playlist(playlist.id))
             })
         }
-        return items
+        for folder in daemon.folders.lazy.filter({ text.isEmpty || Self.score($0.name, text) != nil }).prefix(5) {
+            rows.append(PaletteItem(id: "folder-\(folder.id)", section: .playlists, title: folder.name,
+                                    symbol: "folder", target: .folder(folder), staysOpen: true) {
+                enter(.folder(folder))
+            })
+        }
+        var seen = Set<String>()
+        return rows.filter { seen.insert($0.id).inserted }.sorted { $0.section.rawValue < $1.section.rawValue }
     }
 
     private var commands: [PaletteItem] {
@@ -388,7 +605,7 @@ struct PaletteView: View {
         }
         add("shuffle", daemon.shuffle ? String(localized: "Turn Off Shuffle") : String(localized: "Turn On Shuffle"), "shuffle", keywords: ["random"]) { daemon.toggleShuffle() }
         add("repeat", String(localized: "Change Repeat"), daemon.loop == .track ? "repeat.1" : "repeat", shortcut: Shortcuts.shared.label(.loop), keywords: ["loop"]) { daemon.cycleLoop() }
-        if let track {
+        if let track, !palette.currentFirst {
             let favorite = daemon.isFavorite(track.key)
             add("favorite", favorite ? String(localized: "Remove Current Song from Favorites") : String(localized: "Add Current Song to Favorites"), favorite ? "heart.slash" : "heart", keywords: ["like", "love", "heart"], subtitle: track.title) {
                 daemon.setFavorite(track.key, !favorite)
@@ -408,6 +625,43 @@ struct PaletteView: View {
                     daemon.play(.trackRadio(track.key))
                 }
             }
+        }
+        for command in [Command.seekForward, .seekBack, .volumeUp, .volumeDown, .back, .forward] {
+            let symbol: String
+            switch command {
+            case .seekForward: symbol = "goforward.5"
+            case .seekBack: symbol = "gobackward.5"
+            case .volumeUp: symbol = "speaker.plus"
+            case .volumeDown: symbol = "speaker.minus"
+            case .back: symbol = "chevron.backward"
+            default: symbol = "chevron.forward"
+            }
+            let aliases: [String] = switch command {
+            case .seekForward: ["seek forward"]
+            case .seekBack: ["seek backward"]
+            case .volumeUp: ["volume up"]
+            case .volumeDown: ["volume down"]
+            default: []
+            }
+            add("command-\(command.rawValue)", command.title, symbol, shortcut: Shortcuts.shared.label(command), keywords: aliases) { command.run() }
+        }
+        items.append(PaletteItem(id: "palette", section: .commands, title: String(localized: "Command Palette"),
+                                 shortcut: Shortcuts.shared.label(.palette), staysOpen: true) { query = "" })
+        add("settings", String(localized: "Settings"), "gearshape", shortcut: "⌘,") { openSettings() }
+        add("url", String(localized: "Add URL Download"), "link") {
+            shell.select(.downloads)
+            shell.focusDownloadURL = true
+        }
+        if daemon.capabilities.mixRadio, daemon.queueLength > 0 {
+            add("mix", String(localized: "Mix from Queue"), "dot.radiowaves.left.and.right") {
+                Task {
+                    guard let items = await daemon.perform({ try await QueueContents.read($0) }), !items.isEmpty else { return }
+                    daemon.play(.with { $0.mixRadio.keys = items.map(\.track.key) })
+                }
+            }
+        }
+        if !SidebarLayout.shared.panelOrder.isEmpty {
+            add("pins", String(localized: "Reset Pin Order"), "arrow.counterclockwise") { SidebarLayout.shared.resetPanelOrder() }
         }
         add("shortcuts", String(localized: "Keyboard Shortcuts"), "keyboard", shortcut: "?") {
             shell.showingShortcuts = true
@@ -449,16 +703,10 @@ struct PaletteView: View {
 
     private var places: [PaletteItem] {
         let destinations = Sidebar.listen(daemon.capabilities) + Sidebar.library(daemon.capabilities) + [.playlists]
-        var items = destinations.map { destination in
+        let items = destinations.map { destination in
             PaletteItem(id: "go-\(destination)", section: .places, title: String(localized: destination.resource), symbol: destination.symbol, keywords: ["go", "open", "page"], remembered: true) {
                 shell.fullPlayer = false
                 shell.select(destination)
-            }
-        }
-        items += daemon.playlists.map { playlist in
-            PaletteItem(id: "go-playlist-\(playlist.id)", section: .places, title: playlist.name, subtitle: String(localized: "Playlist"), symbol: "music.note.list", artwork: playlist.hasArtwork ? playlist.artwork : nil, keywords: ["playlist"]) {
-                shell.fullPlayer = false
-                shell.select(.playlist(playlist.id))
             }
         }
         return items
@@ -467,6 +715,7 @@ struct PaletteView: View {
     private var settings: [PaletteItem] {
         let tabs: [(String, String.LocalizationValue, String, [String])] = [
             ("appearance", "Appearance Settings", "paintpalette", ["theme", "language", "colors"]),
+            ("shortcuts", "Keyboard Shortcut Settings", "keyboard", ["keys"]),
             ("general", "General Settings", "gearshape", ["updates", "library", "offline", "cache"]),
             ("playback", "Playback Settings", "play.circle", ["output", "device", "crossfade", "quality"]),
             ("sound", "Sound Settings", "slider.vertical.3", ["equalizer", "eq", "replaygain", "volume"]),

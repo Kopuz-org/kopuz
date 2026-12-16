@@ -790,3 +790,47 @@ import SwiftUI
     #expect(String(describing: Kopuz_V1_SettingKey.lyricsOffsetMs) == "lyricsOffsetMs")
     #expect(Kopuz_V1_ConfigEdit.OneOf_Edit.lyricsOffsetMs(50).settingKey == .lyricsOffsetMs)
 }
+
+@Test func palettePrefixesOnlyNarrowAtTheBeginning() {
+    #expect(PaletteQuery(" >  play ").section == .commands)
+    #expect(!PaletteQuery(">play").needsSearch)
+    #expect(PaletteQuery(" # Coastal  ").text == "Coastal")
+    #expect(PaletteQuery("#Coastal").section == .albums)
+    #expect(PaletteQuery("@First").section == .artists)
+    #expect(PaletteQuery(":mix").section == .playlists)
+    #expect(PaletteQuery("Live @ home").section == nil)
+    #expect(PaletteQuery("Live @ home").text == "Live @ home")
+}
+
+@Test @MainActor func paletteHistorySeparatesCommandsAndSearchesAndHonorsOptOut() throws {
+    let name = "KopuzPaletteTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let palette = Palette(defaults: defaults)
+    for value in ["next", "previous", "queue", "next", "mini"] { palette.remember(value) }
+    for value in ["#Coast", "TRACK", " track ", "@artist", "  "] { palette.rememberSearch(value) }
+    palette.limit = 3
+    palette.currentFirst = false
+    let restored = Palette(defaults: defaults)
+    #expect(restored.limit == 3)
+    #expect(!restored.currentFirst)
+    #expect(restored.recent == ["mini", "next", "queue"])
+    #expect(restored.searches == ["@artist", "track", "#Coast"])
+    restored.history = false
+    restored.remember("toggle")
+    restored.rememberSearch("private")
+    let reopened = Palette(defaults: defaults)
+    #expect(reopened.recent.isEmpty && reopened.searches.isEmpty)
+    #expect(!reopened.history)
+}
+
+@Test @MainActor func paletteActionsStayScopedToTheirTarget() {
+    let song = Track.with { $0.key = "first"; $0.title = "First" }
+    let actions = PaletteTarget.track(song).actions()
+    #expect(actions.contains { $0.id == "action-enqueue" })
+    #expect(!actions.contains { $0.id == "action-artist" || $0.id == "action-album" })
+    let playlist = Playlist.with { $0.id = "p"; $0.name = "Empty" }
+    let empty = PaletteTarget.playlist(playlist).actions()
+    #expect(!empty.contains { $0.id == "action-play" || $0.id == "action-export" })
+    #expect(empty.contains { $0.id == "action-pin" })
+}
