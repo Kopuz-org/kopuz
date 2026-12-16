@@ -17,6 +17,7 @@ private final class PrivateLibrary {
     var music: URL { root.appending(path: "Music") }
     var settings: URL { root.appending(path: "settings.toml") }
     var registry: URL { root.appending(path: "radio.json") }
+    var database: URL { root.appending(path: "test.db") }
     private var socket: String { root.appending(path: "test.sock").path }
     private var marketplace: URL { root.appending(path: "index.json") }
 
@@ -248,6 +249,52 @@ struct PrivateLibraryTests {
             })
             let integration = try await api.getIntegrations(.init()).integrations.first { $0.id == "discord" }
             #expect(integration?.fields.first { $0.key == "presence" }?.value == String(enabled))
+        }
+    }
+}
+
+extension PrivateLibraryTests {
+    @Test func homeRanksArtistsBySummedPlaysAndDropsUnplayedOnes() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        try FileManager.default.createDirectory(at: library.music, withIntermediateDirectories: true)
+        for (name, artist) in [("One", "Alba Rivers"), ("Two", "Alba Rivers"), ("Three", "Breakwater"), ("Four", "Clover Field")] {
+            try taggedWave(title: name, artist: artist, album: "\(artist) Album", genre: "Jazz")
+                .write(to: library.music.appending(path: "\(name).wav"))
+        }
+        var api = try await library.start()
+        let source = try await library.addMusic()
+        let job = try await api.startJob(.with { $0.kind = .scan })
+        try await eventually { library.player.finishedJobs.contains { $0.id == job.jobID && $0.success } }
+        let keys = Dictionary(try await api.getTracks(.init()).items.map { ($0.title, $0.key) }, uniquingKeysWith: { first, _ in first })
+        let one = try #require(keys["One"]), two = try #require(keys["Two"]), three = try #require(keys["Three"])
+        library.stop()
+        let rows = [(one, 1), (two, 2), (three, 2)].map { "('\(source)','\($0.0)',\($0.1),0)" }.joined(separator: ",")
+        let sqlite = Process()
+        sqlite.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        sqlite.arguments = [library.database.path, "INSERT INTO listen_counts (source, track_key, count, last_played_at) VALUES \(rows)"]
+        try sqlite.run()
+        sqlite.waitUntilExit()
+        try #require(sqlite.terminationStatus == 0)
+        api = try await library.start()
+        let played = try await api.getTracks(.with { $0.filter.sort = .playCount; $0.page.limit = 200 })
+        let stats = try await api.getStats(.init())
+        let ranks = HomePage.Feed.ranked(played.items, counts: stats.listenCounts)
+        #expect(ranks.map(\.name) == ["Alba Rivers", "Breakwater"])
+        #expect(ranks.map(\.plays) == [3, 2])
+    }
+
+    @Test func missingArtistAndAlbumReadAsNotFound() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let api = try await library.start()
+        _ = try await library.addMusic()
+        #expect(try await !api.getAlbum(.with { $0.id = "missing-album" }).hasAlbum)
+        do {
+            _ = try await api.getArtist(.with { $0.key = "missing-artist" })
+            Issue.record("The daemon answered for an artist it does not have")
+        } catch let error as RPCError {
+            #expect(error.code == .notFound)
         }
     }
 }
