@@ -64,9 +64,12 @@ ApplicationWindow {
     }
     function remapFrame() {
         if (visibility === Window.Windowed || visibility === Window.Maximized) {
-            const state = visibility
+            const maximized = visibility === Window.Maximized
             hide()
-            visibility = state
+            if (maximized)
+                showMaximized()
+            else
+                showNormal()
         }
     }
 
