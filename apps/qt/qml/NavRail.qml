@@ -7,7 +7,16 @@ Rectangle {
     id: rail
     readonly property bool iconsOnly: height < 142 + 58 * (Nav.visibleDestinations.length + 1)
     readonly property bool expanded: UiPrefs.values.railExpanded
-    implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : 94
+    FontMetrics {
+        id: metrics
+        font.family: Theme.interfaceFont
+        font.pixelSize: Theme.font.smaller
+        font.weight: Font.Bold
+    }
+    readonly property int compactWidth: Math.min(150, Math.max(94,
+        ...strip.model.map(item => Math.ceil(metrics.advanceWidth(item.label)) + 24),
+        Nav.hasBar ? 0 : Math.ceil(metrics.advanceWidth(Api.t("settings"))) + 16))
+    implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : iconsOnly ? 94 : compactWidth
     implicitHeight: railLayout.implicitHeight + Theme.spacing.normal * 2
     Behavior on implicitWidth { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
     readonly property bool panel: expanded && UiPrefs.values.panel
@@ -30,7 +39,7 @@ Rectangle {
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: rail.expanded ? 8 : 0
             icon: Nav.hasBar ? (rail.expanded ? "back" : "chevron_right") : "menu"
-            tip: rail.expanded ? qsTr("Collapse navigation") : qsTr("Expand navigation")
+            tip: rail.expanded ? Api.t("qt_collapse") : Api.t("qt_expand")
             size: 44
             onClicked: UiPrefs.set("railExpanded", !rail.expanded)
         }

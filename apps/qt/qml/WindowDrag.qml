@@ -10,11 +10,11 @@ Item {
             return
         }
         Nav.menu([
-            { label: qsTr("Minimize"), action: () => host.showMinimized() },
-            { label: host.visibility === Window.Maximized ? qsTr("Restore") : qsTr("Maximize"),
+            { label: Api.t("minimize"), action: () => host.showMinimized() },
+            { label: host.visibility === Window.Maximized ? Api.t("restore_window") : Api.t("maximize"),
                 action: () => host.toggleMaximized() },
             { divider: true },
-            { label: qsTr("Close"), action: () => host.close() }
+            { label: Api.t("close"), action: () => host.close() }
         ], grip, x, y)
     }
 

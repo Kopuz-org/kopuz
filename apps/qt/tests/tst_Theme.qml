@@ -299,7 +299,8 @@ TestCase {
         for (const error of ["unreadable", "malformed", "unrecognized"]) {
             Daemon.paletteRead(first, "file.json", "", error)
             compare(Theme.surface, Qt.color("#182635"))
-            verify(row.subtitle.endsWith("file.json") && row.subtitle !== "file.json")
+            const key = { unreadable: "qt_read", malformed: "qt_json", unrecognized: "qt_no_colors" }[error]
+            compare(row.subtitle, Api.t(key, { path: "file.json" }))
         }
         Daemon.paletteRead(first, "file.json", JSON.stringify({ vars: { bg: "#252535", accent: "#88bbff" }, roles: {} }), "")
         compare(row.subtitle, "file.json")

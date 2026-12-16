@@ -66,11 +66,11 @@ SettingsPane {
 
     // InstallPlugin.network carries both hosts and the grants from PluginInfo::consent().
     readonly property var grants: [
-        { key: "$playback:control", field: "controlsPlayback", label: qsTr("Controls playback") },
-        { key: "$library:read", field: "readsLibrary", label: qsTr("Reads your library") },
-        { key: "$audio:read", field: "readsAudio", label: qsTr("Reads audio") },
-        { key: "$storage:own", field: "keepsStorage", label: qsTr("Keeps its own data") },
-        { key: "$folders:read", field: "readsFolders", label: qsTr("Reads music folders") }
+        { key: "$playback:control", field: "controlsPlayback", label: Api.t("mac_controls_playback") },
+        { key: "$library:read", field: "readsLibrary", label: Api.t("mac_reads_your_library") },
+        { key: "$audio:read", field: "readsAudio", label: Api.t("mac_reads_audio") },
+        { key: "$storage:own", field: "keepsStorage", label: Api.t("mac_keeps_its_own_data") },
+        { key: "$folders:read", field: "readsFolders", label: Api.t("mac_reads_music_folders") }
     ]
 
     function consent(plugin, update) {
@@ -135,7 +135,7 @@ SettingsPane {
         const hosts = permissions.filter(value => !grants.some(grant => grant.key === value))
         const labels = []
         if (hosts.length > 0)
-            labels.push(qsTr("Connects to %1").arg(hosts.map(host => host === "$server" ? Api.t("plugin_your_server") : host).join(", ")))
+            labels.push(Api.t("plugin_reaches", { hosts: hosts.map(host => host === "$server" ? Api.t("plugin_your_server") : host).join(", ") }))
         for (const grant of grants) {
             if (permissions.includes(grant.key))
                 labels.push(grant.label)
@@ -145,7 +145,7 @@ SettingsPane {
 
     function permissions(plugin) {
         const parts = (plugin.services || []).concat(accessLabels(consent(plugin, null)))
-        if (!plugin.sandboxed) parts.push(qsTr("Not sandboxed"))
+        if (!plugin.sandboxed) parts.push(Api.t("mac_not_sandboxed"))
         return parts.join("  ·  ")
     }
 
@@ -327,7 +327,7 @@ SettingsPane {
                                 }
                                 AppText {
                                     visible: !!row.plugin.homepage
-                                    text: qsTr("Website")
+                                    text: Api.t("mac_website")
                                     color: Theme.primaryText
                                     font.pixelSize: Theme.font.smaller
                                     font.underline: true
@@ -384,8 +384,8 @@ SettingsPane {
         objectName: "pluginConsent"
         icon: "extension"
         title: !pane.pending ? "" : pane.pending.update
-            ? qsTr("Allow additional access for %1?").arg(pane.pending.name)
-            : qsTr("Allow access for %1?").arg(pane.pending.name)
+            ? Api.t("qt_additional", { name: pane.pending.name })
+            : Api.t("mac_allow_these_permissions_for_arg1_question", { v1: pane.pending.name })
         onClosed: pane.pending = null
         AppText {
             objectName: "pluginAccess"
@@ -401,7 +401,7 @@ SettingsPane {
             TextButton { kind: "text"; text: Api.t("cancel"); onClicked: allow.close() },
             TextButton {
                 objectName: "allowPlugin"
-                text: qsTr("Allow")
+                text: Api.t("mac_allow")
                 disabled: !pane.pending || !allow.opened
                 onClicked: {
                     if (!pane.pending)

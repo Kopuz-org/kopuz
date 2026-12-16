@@ -49,7 +49,7 @@ Dialog {
     Native.ColorDialog {
         id: picker
         property string token
-        title: Api.t(token === "seed" ? "theme_seed_color" : token)
+        title: token ? Api.t(token === "seed" ? "theme_seed_color" : token) : ""
         onAccepted: draft.change(token,selectedColor.toString())
     }
 
@@ -236,12 +236,12 @@ Dialog {
                     kind: "tonal"
                     text: Api.t("export")
                     onClicked: Nav.fileRequested({title:text,name:draft.fileName,save:true,
-                        nameFilters:["Kopuz (*.kopuz-theme.json)"],done:path => draft.exportTo(path)})
+                        nameFilters:[Api.t("ui_style_kopuz") + " (*.kopuz-theme.json)"],done:path => draft.exportTo(path)})
                 }
                 TextButton {
                     kind: "tonal"
                     text: Api.t("import")
-                    onClicked: Nav.fileRequested({title:text,nameFilters:["JSON (*.json)"],done:path => draft.importFrom(path)})
+                    onClicked: Nav.fileRequested({title:text,nameFilters:[Api.t("qt_json_format") + " (*.json)"],done:path => draft.importFrom(path)})
                 }
                 TextButton {
                     kind: "text"

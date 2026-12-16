@@ -496,11 +496,11 @@ ApplicationWindow {
                 visible: window.customTitle && !Desktop.gnome && !Desktop.plasma
                 Layout.rightMargin: 8
                 spacing: 4
-                IconButton { icon: "remove"; size: 32; tip: qsTr("Minimize"); onClicked: window.showMinimized() }
+                IconButton { icon: "remove"; size: 32; tip: Api.t("minimize"); onClicked: window.showMinimized() }
                 IconButton {
                     icon: "open_full"
                     size: 32
-                    tip: window.visibility === Window.Maximized ? qsTr("Restore") : qsTr("Maximize")
+                    tip: window.visibility === Window.Maximized ? Api.t("restore_window") : Api.t("maximize")
                     onClicked: window.toggleMaximized()
                 }
                 IconButton {
@@ -509,7 +509,7 @@ ApplicationWindow {
                     filledColor: containsMouse ? Theme.errorFill : Theme.secondaryContainer
                     iconColor: containsMouse ? Theme.m3onError : Theme.m3onSecondaryContainer
                     size: 32
-                    tip: qsTr("Close")
+                    tip: Api.t("close")
                     onClicked: window.close()
                 }
             }
@@ -628,6 +628,8 @@ ApplicationWindow {
 
                     PageHost {
                         id: stack
+                        LayoutMirroring.enabled: contentArea.rtl
+                        LayoutMirroring.childrenInherit: true
                         objectName: "pageHost"
                         sections: window.sectionPages
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -1186,7 +1188,7 @@ ApplicationWindow {
             },
             TextButton { kind: "text"; text: Api.t("cancel"); onClicked: prompt.close() },
             TextButton {
-                text: prompt.spec.confirm || qsTr("OK")
+                text: prompt.spec.confirm || Api.t("qt_ok")
                 disabled: !!prompt.spec.input && promptField.text.trim().length === 0
                 onClicked: prompt.accept()
             }
@@ -1233,7 +1235,7 @@ ApplicationWindow {
             TextButton { kind: "text"; text: Api.t("cancel"); onClicked: ask.close() },
             TextButton {
                 id: send
-                text: qsTr("Run")
+                text: Api.t("mac_run")
                 disabled: answer.text.length === 0
                 onClicked: {
                     if (answer.text.length === 0)

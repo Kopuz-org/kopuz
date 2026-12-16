@@ -29,7 +29,7 @@ QtObject {
             mix: Api.t("for_you"), hero: Api.t("home_section_hero"), jump: Api.t("jump_back_in"),
             listen: Api.t("listen_now"), added: Api.t("recently_added"), releases: Api.t("new_releases"),
             genre: Api.t("made_for_you"), artists: Api.t("top_artists"), lists: Api.t("home_section_playlists"),
-            recent: Api.t("recently_played"), catalog: Api.t("home_section_catalog"), dial: qsTr("Quick dial")
+            recent: Api.t("recently_played"), catalog: Api.t("home_section_catalog"), dial: Api.t("qt_dial")
         }
         const ids = catalog ? ["mix", "catalog", "lists", "jump", "added", "genre", "artists", "recent", "dial"]
             : ["mix", "hero", "jump", "listen", "added", "releases", "genre", "artists", "lists", "recent", "dial"]
@@ -69,9 +69,9 @@ QtObject {
     readonly property int pageLimit: values.pageWidth === "standard" ? 1400 : values.pageWidth === "wide" ? 1920 : 100000
     readonly property string quality: {
         const track = Store.track
-        return track ? [track.format, track.bitDepth ? track.bitDepth + "-bit" : "",
-            track.khz ? (track.khz / 1000).toFixed(1).replace(/\.0$/, "") + " kHz" : "",
-            track.bitrate ? track.bitrate + " kbps" : ""].filter(part => !!part).join(" · ") : ""
+        return track ? [track.format, track.bitDepth ? Api.t("bit_depth_bits", { bits: track.bitDepth }) : "",
+            track.khz ? Api.t("sample_rate_khz", { khz: track.khz / 1000 }) : "",
+            track.bitrate ? Api.t("bitrate_kbps", { kbps: track.bitrate }) : ""].filter(part => !!part).join(" · ") : ""
     }
 
     property int shortcutRevision: 0

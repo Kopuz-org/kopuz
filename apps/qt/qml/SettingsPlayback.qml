@@ -22,20 +22,20 @@ SettingsPane {
         }
         SettingSwitch {
             visible: pane.outputs.exclusive
-            title: qsTr("Exclusive access")
-            subtitle: qsTr("Take the device for Kopuz alone, so nothing else mixes into the signal.")
+            title: Api.t("mac_exclusive_access")
+            subtitle: Api.t("mac_take_the_device_for_kopuz_alone")
             setting: "exclusiveOutput"
         }
         SettingChoice {
             title: Api.t("sample_rate")
             setting: "sampleRateMode"
             options: [
-                { value: "SAMPLE_RATE_MODE_SYSTEM", label: qsTr("Follow the system") },
-                { value: "SAMPLE_RATE_MODE_SOURCE", label: qsTr("Match each track") }
+                { value: "SAMPLE_RATE_MODE_SYSTEM", label: Api.t("mac_follow_the_system") },
+                { value: "SAMPLE_RATE_MODE_SOURCE", label: Api.t("mac_match_each_track") }
             ]
         }
         SettingChoice {
-            title: qsTr("When the output device changes")
+            title: Api.t("mac_when_the_output_device_changes")
             setting: "deviceChangeBehavior"
             options: [
                 { value: "DEVICE_CHANGE_BEHAVIOR_RESUME", label: Api.t("device_change_resume") },
@@ -43,43 +43,43 @@ SettingsPane {
             ]
         }
         SettingChoice {
-            title: qsTr("Channels")
+            title: Api.t("mac_channels")
             setting: "channelMode"
             options: [
                 { value: "CHANNEL_MODE_STEREO", label: Api.t("channel_mode_stereo") },
                 { value: "CHANNEL_MODE_MONO", label: Api.t("channel_mode_mono") },
                 { value: "CHANNEL_MODE_LEFT_ONLY", label: Api.t("channel_mode_left_only") },
                 { value: "CHANNEL_MODE_RIGHT_ONLY", label: Api.t("channel_mode_right_only") },
-                { value: "CHANNEL_MODE_SWAP_LEFT_RIGHT", label: qsTr("Swap left and right") }
+                { value: "CHANNEL_MODE_SWAP_LEFT_RIGHT", label: Api.t("mac_swap_left_and_right") }
             ]
         }
     }
 
     SettingsCard {
-        title: qsTr("Transitions")
+        title: Api.t("mac_transitions")
         SettingSlider {
             title: Api.t("crossfade")
-            subtitle: qsTr("Overlap the end of one song with the start of the next.")
+            subtitle: Api.t("mac_overlap_the_end_of_one_song")
             setting: "crossfadeSeconds"
             from: 0
             to: 12
             step: 1
             value: Store.config.crossfadeSeconds || 0
-            format: value => value === 0 ? Api.t("crossfade_off") : qsTr("%1 s").arg(value)
+            format: value => value === 0 ? Api.t("crossfade_off") : Api.t("qt_seconds", { seconds: value })
             onCommitted: value => Store.queueSetting("crossfadeSeconds", value)
         }
         SettingSwitch {
             title: Api.t("smart_crossfade")
-            subtitle: qsTr("Skip the fade inside an album and over silence.")
+            subtitle: Api.t("mac_skip_the_fade_inside_an_album_and_over_silence")
             setting: "smartCrossfade"
             disabled: !Store.config.crossfadeSeconds
         }
         SettingChoice {
-            title: qsTr("Previous button")
+            title: Api.t("mac_previous_button")
             setting: "backBehavior"
             options: [
-                { value: "BACK_BEHAVIOR_REWIND_THEN_PREV", label: qsTr("Rewind, then go back") },
-                { value: "BACK_BEHAVIOR_ALWAYS_PREV", label: qsTr("Always go back") }
+                { value: "BACK_BEHAVIOR_REWIND_THEN_PREV", label: Api.t("mac_rewind_then_go_back") },
+                { value: "BACK_BEHAVIOR_ALWAYS_PREV", label: Api.t("mac_always_go_back") }
             ]
         }
         SettingSlider {
@@ -111,8 +111,8 @@ SettingsPane {
             ]
         }
         SettingSwitch {
-            title: qsTr("Autoplay")
-            subtitle: qsTr("Keep playing similar music when the queue ends.")
+            title: Api.t("mac_autoplay")
+            subtitle: Api.t("mac_keep_playing_similar_music_when_the_queue_ends")
             setting: "autoplayRadio"
         }
         SettingSwitch {
@@ -122,13 +122,13 @@ SettingsPane {
         }
         SettingSwitch {
             visible: !!Store.capabilities.explicitFlags
-            title: qsTr("Skip explicit songs")
+            title: Api.t("mac_skip_explicit_songs")
             setting: "skipExplicit"
         }
         SettingSwitch {
             visible: !!Store.capabilities.watchHistory
-            title: qsTr("Pause listening history")
-            subtitle: qsTr("Don't add what you play to your history on the service.")
+            title: Api.t("mac_pause_listening_history")
+            subtitle: Api.t("mac_don_t_add_what_you_play")
             setting: "pauseWatchHistory"
         }
     }
@@ -148,7 +148,7 @@ SettingsPane {
         onAction: ArtworkSettings.refresh()
     }
     SchemaForm {
-        title: qsTr("Artwork")
+        title: Api.t("mac_artwork")
         visible: !ArtworkSettings.loading && !ArtworkSettings.failure && ArtworkSettings.fields.length > 0
         fields: ArtworkSettings.fields
         answers: ArtworkSettings.answers

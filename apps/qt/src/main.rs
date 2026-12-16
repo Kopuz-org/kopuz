@@ -2,6 +2,8 @@ mod daemon;
 mod hyprland;
 mod launch;
 mod link;
+#[cfg(test)]
+mod localization;
 mod palette;
 #[cfg(target_os = "linux")]
 mod portal;
@@ -22,7 +24,7 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    i18n::init(&language());
+    i18n::init("auto");
     if let Some(base) = directories::BaseDirs::new() {
         let dir = base
             .cache_dir()
@@ -47,13 +49,4 @@ fn main() {
     let code = unsafe { kopuz_exec(c"qrc:/qt/qml/Kopuz/qml/Main.qml".as_ptr(), payload.as_ptr()) };
     daemon::pause_on_quit();
     std::process::exit(code);
-}
-
-fn language() -> String {
-    ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .find(|value| !value.is_empty() && value != "C" && value != "POSIX")
-        .map(|value| value.split('.').next().unwrap_or("en").replace('_', "-"))
-        .unwrap_or_else(|| "en".to_owned())
 }

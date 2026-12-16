@@ -163,7 +163,7 @@ async fn video(link: &'static Link, request: &Request) -> Result<Response, Failu
         .query
         .get("key")
         .cloned()
-        .ok_or_else(|| Failure::invalid("a video request without a key".to_owned()))?;
+        .ok_or_else(|| Failure::invalid(i18n::t("qt_video")))?;
     let (start, end) = request
         .range
         .as_deref()
@@ -397,7 +397,7 @@ struct NewAlbum {
 
 async fn inspect_upload(body: &[u8]) -> Result<String, Failure> {
     let paths: Vec<String> = serde_json::from_slice(body)
-        .map_err(|error| Failure::invalid(format!("invalid selection: {error}")))?;
+        .map_err(|error| Failure::invalid(format!("{}: {error}", i18n::t("qt_selection"))))?;
     let mut files = Vec::new();
     for path in paths {
         let metadata = tokio::fs::metadata(&path).await;
@@ -439,7 +439,7 @@ async fn read_upload(path: &str, room: usize, album: bool) -> Result<Vec<u8>, Fa
 async fn upload(link: &'static Link, body: &[u8]) -> Result<(), Failure> {
     use api::SourceApi as _;
     let request: UploadRequest = serde_json::from_slice(body)
-        .map_err(|error| Failure::invalid(format!("a malformed upload: {error}")))?;
+        .map_err(|error| Failure::invalid(format!("{}: {error}", i18n::t("qt_upload"))))?;
     let api = grpc(link)?;
     let mut files = Vec::with_capacity(request.files.len());
     let mut room = api::MAX_MUSIC_UPLOAD_BYTES;

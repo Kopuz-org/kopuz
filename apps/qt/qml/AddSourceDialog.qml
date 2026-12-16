@@ -4,7 +4,7 @@ Dialog {
     id: dialog
     signal added(string id)
     width: Math.min(680, (parent ? parent.width : 700) - 48)
-    title: form.service ? qsTr("Add %1").arg(Api.text(form.service.name)) : qsTr("Add a Source")
+    title: form.service ? Api.t("qt_add", { name: Api.text(form.service.name) }) : Api.t("mac_add_a_source")
     function startOffer(offer) {
         if (visible) {
             Store.raise(Api.t("link_unknown"), "NOTICE_LEVEL_ERROR")
@@ -35,7 +35,7 @@ Dialog {
         TextButton { kind: "text"; text: Api.t("cancel"); onClicked: dialog.close() },
         TextButton {
             visible: !!form.service
-            text: form.signIn === "SIGN_IN_KIND_BROWSER" ? qsTr("Add and Sign In") : Api.t("add")
+            text: form.signIn === "SIGN_IN_KIND_BROWSER" ? Api.t("mac_add_and_sign_in") : Api.t("add")
             disabled: !form.canSubmit
             onClicked: form.submit()
         }

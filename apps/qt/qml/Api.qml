@@ -82,7 +82,7 @@ QtObject {
                 api.settle(done, reply)
                 return
             }
-            let error = { code: 14, message: qsTr("Kopuz isn't answering") }
+            let error = { code: 14, message: t("daemon_unreachable") }
             try {
                 error = JSON.parse(xhr.responseText)
             } catch (ignored) {
@@ -155,9 +155,10 @@ QtObject {
         xhr.send()
     }
 
+    readonly property string language: Store.config.language || "auto"
     readonly property var translate: {
-        if (Store.config.language)
-            Daemon.setLanguage(Store.config.language)
+        if (language)
+            Daemon.setLanguage(language)
         return (key, args) => Daemon.t(key, args)
     }
 
@@ -219,8 +220,7 @@ QtObject {
         return name ? glyphs[name] : fallback
     }
 
-    readonly property var locale: !Store.config.language || Store.config.language === "auto"
-        ? Qt.locale() : Qt.locale(Store.config.language)
+    readonly property var locale: language === "auto" ? Qt.locale() : Qt.locale(language === "gr" ? "el" : language)
     function timestamp(unix) {
         return unix > 0 ? new Date(unix * 1000).toLocaleString(locale, Locale.ShortFormat) : ""
     }
@@ -246,13 +246,13 @@ QtObject {
 
     function bytes(count) {
         const units = ["B", "KB", "MB", "GB", "TB"]
-        let value = count || 0
+        let value = Number(count || 0)
         let unit = 0
         while (value >= 1000 && unit < units.length - 1) {
             value /= 1000
             unit += 1
         }
-        return (unit === 0 || value >= 10 ? Math.round(value) : value.toFixed(1)) + " " + units[unit]
+        return value.toLocaleString(locale, "f", unit === 0 || value >= 10 ? 0 : 1) + " " + units[unit]
     }
 
     function duration(seconds) {
@@ -260,10 +260,10 @@ QtObject {
         const hours = Math.floor((seconds % 86400) / 3600)
         const minutes = Math.floor((seconds % 3600) / 60)
         if (days > 0)
-            return qsTr("%1 d %2 h").arg(days).arg(hours)
+            return t("qt_days_hours", { days, hours })
         if (hours > 0)
-            return qsTr("%1 h %2 min").arg(hours).arg(minutes)
-        return qsTr("%1 min").arg(minutes)
+            return t("duration_hours_minutes", { hours, minutes })
+        return t("duration_minutes", { minutes })
     }
 
     function clock(ms) {

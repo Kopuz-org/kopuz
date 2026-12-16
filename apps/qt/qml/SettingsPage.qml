@@ -243,7 +243,7 @@ Item {
             AppText {
                 visible: list.count === 0
                 anchors.centerIn: parent
-                text: qsTr("No matching settings")
+                text: Api.t("qt_no_settings")
                 color: Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.larger
             }

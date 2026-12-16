@@ -137,7 +137,7 @@ TestCase {
         verify(!remove.visible)
     }
     function test_name() {
-        compare(Nav.imageFileName("  ./?"), "artwork.png")
+        compare(Nav.imageFileName("  ./?"), Api.t("mac_artwork") + ".png")
         compare(Nav.imageFileName("海".repeat(90)), "海".repeat(66) + ".png")
         compare(Nav.imageMenu(null, "Missing").length, 0)
     }

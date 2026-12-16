@@ -12,7 +12,8 @@ Window {
     readonly property string current: activeIndex >= 0 && activeIndex < lines.length ? lines[activeIndex].text : ""
     readonly property string upcoming: activeIndex + 1 >= 0 && activeIndex + 1 < lines.length ? lines[activeIndex + 1].text : ""
 
-    title: "Kopuz lyrics overlay"
+    title: Application.displayName + " · " + Api.t("qt_lyrics")
+    onTitleChanged: if (visible) place()
     width: Math.min(1100, Math.round(Screen.width * 0.7))
     height: 150
     color: "transparent"

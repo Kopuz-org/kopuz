@@ -56,7 +56,7 @@ TestCase {
         verify(box.picks.some(row => row.label === "catalog_like"))
         verify(box.picks.some(row => row.label === "catalog_dislike"))
         verify(box.picks.some(row => row.label === "catalog_follow"))
-        verify(box.picks.some(row => row.label === "Remove from History"))
+        verify(box.picks.some(row => row.label === Api.t("catalog_remove_history")))
         box.query = "ampf"
         compare(box.picks.length, 1)
         compare(box.picks[0].detail, "Mixer")

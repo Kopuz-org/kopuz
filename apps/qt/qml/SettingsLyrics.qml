@@ -21,7 +21,7 @@ SettingsPane {
     }
 
     SettingsCard {
-        title: qsTr("Timing")
+        title: Api.t("mac_timing")
         SettingSwitch {
             title: Api.t("lyrics_offset_auto")
             subtitle: Api.t("lyrics_offset_auto_description", {latency: Math.round(Store.latencyMs)})
@@ -42,7 +42,7 @@ SettingsPane {
     }
 
     SettingsCard {
-        title: qsTr("Look")
+        title: Api.t("appearance")
         SettingSwitch {
             title: Api.t("lyrics_depth_blur")
             setting: "lyricsDepthBlur"

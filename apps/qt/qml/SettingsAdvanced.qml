@@ -9,15 +9,15 @@ SettingsPane {
     Component.onCompleted: Api.retryRead("GetStatus", {}, reply => pane.status = reply)
 
     SettingsCard {
-        title: qsTr("Remote access")
-        footer: qsTr("Let other devices reach this Kopuz at an address like 0.0.0.0:7878. Leave it empty to keep Kopuz on this computer only.")
+        title: Api.t("mac_remote_access")
+        footer: Api.t("listen_address_description")
         SettingRow {
-            title: qsTr("Address")
+            title: Api.t("mac_address")
             setting: "listenAddress"
             TextInputField {
                 Layout.preferredWidth: 220
                 text: Store.config.listenAddress || ""
-                placeholder: qsTr("Local only")
+                placeholder: Api.t("qt_local")
                 onCommitted: value => Store.setConfig("listenAddress", value)
             }
         }
@@ -47,7 +47,7 @@ SettingsPane {
         SettingRow {
             title: Api.t("open_logs_folder")
             TextButton {
-                text: qsTr("Open")
+                text: Api.t("palette_hint_open")
                 kind: "tonal"
                 onClicked: {
                     const error = Daemon.openLogs()
@@ -59,7 +59,7 @@ SettingsPane {
         SettingRow {
             title: Api.t("export_logs")
             TextButton {
-                text: qsTr("Export")
+                text: Api.t("export")
                 kind: "tonal"
                 onClicked: Nav.fileRequested({
                     title: Api.t("export_logs"), save: true, name: "kopuz-logs.txt",
@@ -91,11 +91,11 @@ SettingsPane {
         SettingRow {
             visible: !!pane.status
             title: Api.t("daemon_version")
-            subtitle: pane.status ? pane.status.version || qsTr("Unknown") : ""
+            subtitle: pane.status ? pane.status.version || Api.t("library_group_unknown") : ""
         }
         SettingRow {
             visible: !!pane.status
-            title: qsTr("Running for")
+            title: Api.t("daemon_uptime")
             subtitle: pane.status ? Api.duration(pane.status.uptimeSecs || 0) : ""
         }
     }

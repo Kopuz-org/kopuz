@@ -19,9 +19,9 @@ SettingsPane {
     property int read: 0
     property int syncRead: 0
     readonly property var providers: [
-        {id:"HUB_OAUTH_PROVIDER_APPLE", label:"Apple"},
-        {id:"HUB_OAUTH_PROVIDER_GOOGLE", label:"Google"},
-        {id:"HUB_OAUTH_PROVIDER_FACEBOOK", label:"Facebook"}
+        {id:"HUB_OAUTH_PROVIDER_APPLE", label:Api.t("qt_apple")},
+        {id:"HUB_OAUTH_PROVIDER_GOOGLE", label:Api.t("qt_google")},
+        {id:"HUB_OAUTH_PROVIDER_FACEBOOK", label:Api.t("qt_facebook")}
     ]
     readonly property string account: JSON.stringify([Hub.signedIn, Hub.isPublic, Store.config.hubUrl, Hub.status?.hubUrl, Hub.status?.user?.userId])
     readonly property string linked: (Hub.status?.user?.linkedIdentities || []).map(identity =>

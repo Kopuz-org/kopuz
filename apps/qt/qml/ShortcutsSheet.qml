@@ -213,7 +213,7 @@ Dialog {
         Layout.alignment: Qt.AlignTop
         spacing: 4
         AppText {
-            text: qsTr("Lists")
+            text: Api.t("qt_lists")
             color: Theme.primaryText
             font.pixelSize: Theme.font.normal
             font.weight: Font.DemiBold
@@ -221,14 +221,14 @@ Dialog {
         }
         Repeater {
             model: [
-                { label: qsTr("Play the focused song"), keys: "Enter" },
-                { label: qsTr("Play it next"), keys: "Shift+Enter" },
-                { label: qsTr("Add it to the queue"), keys: "Ctrl+Enter" },
-                { label: qsTr("Open its menu"), keys: "Menu" },
-                { label: qsTr("Select a range"), keys: "Shift+Click" },
-                { label: qsTr("Add to the selection"), keys: "Ctrl+Click" },
-                { label: qsTr("Select everything"), keys: "Ctrl+A" },
-                { label: qsTr("Clear the selection"), keys: "Escape" }
+                { label: Api.t("qt_focus"), keys: "Enter" },
+                { label: Api.t("play_next"), keys: "Shift+Enter" },
+                { label: Api.t("add_to_queue"), keys: "Ctrl+Enter" },
+                { label: Api.t("qt_menu"), keys: "Menu" },
+                { label: Api.t("qt_range"), keys: "Shift+Click" },
+                { label: Api.t("qt_extend"), keys: "Ctrl+Click" },
+                { label: Api.t("select_all"), keys: "Ctrl+A" },
+                { label: Api.t("deselect_all_tracks"), keys: "Escape" }
             ]
             delegate: RowLayout {
                 required property var modelData
@@ -252,7 +252,7 @@ Dialog {
     actions: [
         TextButton {
             kind: "text"
-            text: qsTr("Reset All")
+            text: Api.t("qt_reset")
             visible: Object.keys(UiPrefs.values.shortcuts).length > 0
             onClicked: Commands.reset("")
         },

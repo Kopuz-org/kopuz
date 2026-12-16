@@ -1311,8 +1311,19 @@ listen_link_invalid = That Kopuz link is broken or from a newer version
 listen_link_no_source = That link plays from a source you haven't added
 listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
-playlist_imported = Imported { $matched } songs.
-playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
+playlist_imported =
+    { $matched ->
+        [one] Imported { $matched } song.
+       *[other] Imported { $matched } songs.
+    }
+playlist_imported_partly =
+    { $matched ->
+        [one] Imported { $matched } song.
+       *[other] Imported { $matched } songs.
+    } { $missing ->
+        [one] { $missing } is missing from your library.
+       *[other] { $missing } are missing from your library.
+    }
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
@@ -1339,7 +1350,11 @@ sleep_timer_minutes = { $count } minutes
 sleep_timer_end_of_track = End of track
 sleep_timer_left = Sleeping in { $minutes } min
 export_m3u = Export as M3U
-playlist_exported = Saved { $count } songs to the playlist file.
+playlist_exported =
+    { $count ->
+        [one] Saved { $count } song to the playlist file.
+       *[other] Saved { $count } songs to the playlist file.
+    }
 interface_notifications_track = Now playing
 interface_notifications_track_description = Say which song started when the track changes.
 interface_notifications_track_in_app = In the app

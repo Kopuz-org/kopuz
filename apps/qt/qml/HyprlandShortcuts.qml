@@ -11,8 +11,8 @@ QtObject {
     readonly property var list: commands.map(id => Commands.get(id)).filter(command => !!command)
         .map(command => ({ id: command.id, description: command.label }))
         .concat([
-            { id: "app.window", description: qsTr("Show or Hide Kopuz") },
-            { id: "hyprland.lyrics", description: qsTr("Show or Hide Lyrics on the Desktop") }
+            { id: "app.window", description: Api.t("tray_show_hide") },
+            { id: "hyprland.lyrics", description: Api.t("qt_toggle_lyrics") }
         ])
 
     function name(id) {

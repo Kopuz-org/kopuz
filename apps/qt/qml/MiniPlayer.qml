@@ -12,7 +12,7 @@ Window {
     transientParent: null
     flags: Qt.Window | Qt.WindowStaysOnTopHint | (UiPrefs.values.miniFrameless ? Qt.FramelessWindowHint : 0)
     color: Theme.surfaceContainer
-    title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
+    title: Store.track ? Store.track.title + " · " + Store.track.artist : Application.displayName
 
     signal expand()
     Shortcut { sequence: "Escape"; enabled: mini.visible; onActivated: mini.expand() }

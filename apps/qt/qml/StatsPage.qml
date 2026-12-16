@@ -50,7 +50,7 @@ PagedList {
 
     function elapsed(seconds) {
         return seconds < 3600 ? Api.t("listening_minutes", {count: Math.floor(seconds / 60)})
-            : Api.t("listening_hours", {hours:(seconds / 3600).toLocaleString(Qt.locale(), "f", 1)})
+            : Api.t("listening_hours", {hours:(seconds / 3600).toLocaleString(Api.locale, "f", 1)})
     }
 
     inlineEmpty: true
@@ -206,7 +206,7 @@ PagedList {
                                 height: columns.height
                                 function date(day) {
                                     const local = new Date(day * 86400000)
-                                    return new Date(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+                                    return new Date(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()).toLocaleDateString(Api.locale, Locale.ShortFormat)
                                 }
                                 Accessible.role: Accessible.StaticText
                                 Accessible.name: date(modelData.day) + (modelData.last === modelData.day ? "" : " – " + date(modelData.last))

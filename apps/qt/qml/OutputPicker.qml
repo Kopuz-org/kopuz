@@ -154,7 +154,7 @@ Controls.Popup {
         ListItem {
             Layout.fillWidth: true
             visible: !popup.remote && Qt.platform.os === "osx"
-            title: qsTr("AirPlay and Sound Settings")
+            title: Api.t("mac_airplay_and_sound_settings")
             icon: "open_new"
             onClicked: {
                 popup.close()

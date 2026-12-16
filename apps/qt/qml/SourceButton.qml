@@ -39,7 +39,7 @@ Item {
         StateLayer {
             id: area
             radius: card.radius
-            label: button.active ? button.active.name : qsTr("No source")
+            label: button.active ? button.active.name : Api.t("mac_no_source")
             onActivated: menu.visible ? menu.close() : menu.show(button)
             Tooltip { text: area.label; shown: button.railOnly && (area.containsMouse || area.activeFocus) }
         }
@@ -71,7 +71,7 @@ Item {
         }
         AppText {
             Layout.maximumWidth: 160
-            text: button.active ? button.active.name : qsTr("No source")
+            text: button.active ? button.active.name : Api.t("mac_no_source")
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.normal
             font.weight: Font.DemiBold
@@ -110,7 +110,7 @@ Item {
             spacing: 1
             AppText {
                 Layout.fillWidth: true
-                text: button.active ? button.active.name : qsTr("No source")
+                text: button.active ? button.active.name : Api.t("mac_no_source")
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.normal
                 font.weight: Font.DemiBold
@@ -124,7 +124,7 @@ Item {
                     Layout.fillWidth: true
                     text: button.stateName === "SOURCE_STATE_OFFLINE" ? Api.t("offline_mark")
                         : button.stateName === "SOURCE_STATE_AUTH_EXPIRED" ? Api.t("playback_sign_in_again")
-                        : button.stateName === "SOURCE_STATE_CHECKING" ? qsTr("Connecting")
+                        : button.stateName === "SOURCE_STATE_CHECKING" ? Api.t("mac_connecting")
                         : button.service ? Api.text(button.service.name) : ""
                     color: Theme.m3onSurfaceVariant
                     font.pixelSize: Theme.font.smaller

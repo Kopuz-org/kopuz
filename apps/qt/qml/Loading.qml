@@ -7,7 +7,7 @@ Item {
     property color color: Theme.primaryIndicator
 
     Accessible.role: Accessible.ProgressBar
-    Accessible.name: qsTr("Loading")
+    Accessible.name: Api.t("mac_loading")
     implicitWidth: size
     implicitHeight: size
 

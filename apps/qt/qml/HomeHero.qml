@@ -50,8 +50,9 @@ Item {
         radius: Theme.rounding.large
         gradient: Gradient {
             orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: Theme.alpha(Theme.scrim, hero.LayoutMirroring.enabled ? 0.2 : 0.95) }
             GradientStop { position: 0.5; color: Theme.alpha(Theme.scrim, 0.95) }
-            GradientStop { position: 1; color: Theme.alpha(Theme.scrim, 0.2) }
+            GradientStop { position: 1; color: Theme.alpha(Theme.scrim, hero.LayoutMirroring.enabled ? 0.95 : 0.2) }
         }
         StateLayer {
             id: area
@@ -75,6 +76,7 @@ Item {
             id: title
             Layout.fillWidth: true
             text: hero.album?.title || Api.t("featured_album")
+            horizontalAlignment: Text.AlignLeft
             color: hero.ink
             font.pixelSize: hero.compact ? Theme.font.headline : Theme.font.display
             font.weight: Font.DemiBold
@@ -87,6 +89,7 @@ Item {
             Layout.fillWidth: true
             visible: !!hero.album?.artist && hero.height > title.implicitHeight + actions.implicitHeight + implicitHeight + Theme.spacing.large * 4
             text: Api.t("by_artist_full", { artist: hero.album?.artist || "" })
+            horizontalAlignment: Text.AlignLeft
             color: Theme.alpha(hero.ink, 0.88)
             font.pixelSize: Theme.font.large
             font.weight: Font.Medium

@@ -5,7 +5,7 @@ Item {
     property real value: -1
     readonly property bool indeterminate: value < 0
     Accessible.role: Accessible.ProgressBar
-    Accessible.name: indeterminate ? qsTr("Loading") : Math.round(value * 100) + "%"
+    Accessible.name: indeterminate ? Api.t("mac_loading") : Math.round(value * 100) + "%"
     implicitHeight: 4
 
     Rectangle {

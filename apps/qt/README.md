@@ -168,8 +168,10 @@ include the blur mask rendering test.
 
 Strings resolve through `apps/common/i18n` (Fluent, 28 locales, `en.ftl` the baseline), the same
 crate the other desktop frontends use. The daemon also sends `Text` values that are either a key or
-a literal, so lookups happen at runtime. QML gets them through an invokable `t(key, args)` on a
-small bridge object.
+a literal. Use `Api.t("key", { count: number })` for QML labels and `Api.text(value)`
+for daemon text. The bridge passes numbers to Fluent for plural selection and refreshes
+bindings when the language changes. Only Qt's built-in actions use the source-text
+translator. Run `cargo test localization` to check QML keys and page labels.
 
 ## Open questions
 

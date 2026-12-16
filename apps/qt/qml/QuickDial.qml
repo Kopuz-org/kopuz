@@ -17,14 +17,14 @@ ColumnLayout {
     Shelf {
         id: shelf
         Layout.fillWidth: true
-        title: qsTr("Quick dial")
+        title: Api.t("qt_dial")
         rowHeight: tileWidth * (dial.items.length > dial.columns ? 2 : 1)
             + (dial.items.length > dial.columns ? Theme.spacing.normal : 0)
         tileWidth: Math.max(0, Math.floor((pageWidth - Theme.spacing.normal * (dial.columns - 1)) / dial.columns))
         actions: TextButton {
             visible: dial.showHistory
             kind: "outlined"
-            text: qsTr("History")
+            text: Api.t("queue_history")
             onClicked: Nav.go("stats")
         }
         model: dial.pageCount

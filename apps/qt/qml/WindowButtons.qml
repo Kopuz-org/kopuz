@@ -23,8 +23,8 @@ RowLayout {
             Layout.preferredWidth: 32
             Layout.preferredHeight: 32
             display: AbstractButton.IconOnly
-            text: modelData === "close" ? qsTr("Close") : modelData === "minimize" ? qsTr("Minimize")
-                : restore ? qsTr("Restore") : qsTr("Maximize")
+            text: modelData === "close" ? Api.t("close") : modelData === "minimize" ? Api.t("minimize")
+                : restore ? Api.t("restore_window") : Api.t("maximize")
             readonly property string actionName: restore ? "restore" : modelData
             readonly property string symbol: "window-" + actionName + (Desktop.plasma ? "" : "-symbolic")
             readonly property bool themed: !!Desktop.hints.windowIcons?.includes(symbol)

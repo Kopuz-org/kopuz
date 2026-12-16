@@ -122,7 +122,7 @@ impl Link {
         self.service
             .methods()
             .find(|method| method.name() == name)
-            .ok_or_else(|| Failure::invalid(format!("kopuzd has no call named {name}")))
+            .ok_or_else(|| Failure::invalid(i18n::t_with("qt_method", &[("method", name.into())])))
     }
 
     fn request(method: &MethodDescriptor, json: &str) -> Result<DynamicMessage, Failure> {
@@ -175,7 +175,7 @@ impl Link {
                 .await?
                 .into_inner();
             let first = stream.message().await?;
-            return first.ok_or_else(|| Failure::invalid("the stream ended before a reply"));
+            return first.ok_or_else(|| Failure::invalid(i18n::t("qt_stream")));
         }
         Ok(grpc
             .unary(tonic::Request::new(request), path, codec)

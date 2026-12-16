@@ -174,7 +174,7 @@ ListView {
             if (!list.done)
                 list.loadedRows = []
             if (list.rows.length === 0)
-                list.failure = error.message || qsTr("Something went wrong")
+                list.failure = error.message || Api.t("qt_error")
             else
                 Store.raise(error.message, "NOTICE_LEVEL_ERROR")
         })
@@ -212,9 +212,9 @@ ListView {
         visible: !list.inlineEmpty && list.rows.length === 0 && !list.loading && (list.done || list.failure !== "")
         error: list.failure !== ""
         icon: list.emptyIcon
-        title: list.failure !== "" ? qsTr("Couldn't load this") : list.emptyTitle
+        title: list.failure !== "" ? Api.t("settings_read_failed") : list.emptyTitle
         detail: list.failure !== "" ? list.failure : list.emptyDetail
-        actionLabel: list.failure !== "" ? qsTr("Try Again") : list.emptyActionLabel
+        actionLabel: list.failure !== "" ? Api.t("update_retry") : list.emptyActionLabel
         onAction: list.failure !== "" ? list.reset() : list.emptyAction()
     }
 }

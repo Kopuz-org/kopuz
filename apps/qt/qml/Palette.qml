@@ -111,10 +111,10 @@ Popup {
         { label: Api.t("albums"), icon: "album", go: () => box.library("albums") },
         { label: Api.t("artists"), icon: "person", go: () => box.library("artists") },
         { label: Api.t("playlists"), icon: "playlist", go: () => box.library("playlists") },
-        { label: qsTr("Genres"), icon: "category", go: () => box.library("genres") },
-        { label: qsTr("Folders"), icon: "folder", go: () => box.library("folders"), when: () => !!Store.capabilities.scanFolders },
+        { label: Api.t("genres"), icon: "category", go: () => box.library("genres") },
+        { label: Api.t("folders"), icon: "folder", go: () => box.library("folders"), when: () => !!Store.capabilities.scanFolders },
         { label: Api.t("radio"), icon: "radio", go: () => Nav.go("radio") },
-        { label: qsTr("Listening Stats"), icon: "stats", go: () => Nav.go("stats") },
+        { label: Api.t("listening_show_stats"), icon: "stats", go: () => Nav.go("stats") },
         { label: Api.t("downloads"), icon: "download", go: () => Nav.go("downloads") }
     ]
 
@@ -401,6 +401,8 @@ Popup {
     }
 
     contentItem: ColumnLayout {
+        LayoutMirroring.enabled: Api.locale.textDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
         spacing: 0
 
         ScrollHeader {

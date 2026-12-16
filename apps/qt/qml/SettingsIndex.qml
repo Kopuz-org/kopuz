@@ -17,32 +17,32 @@ QtObject {
         { id: "general", icon: "settings", label: Api.t("settings_general"), page: "SettingsGeneral.qml" },
         { id: "interface", icon: "tune", label: Api.t("settings_interface"), page: "SettingsInterface.qml" },
         { id: "playback", icon: "play", label: Api.t("settings_group_playback"), page: "SettingsPlayback.qml" },
-        { id: "sound", icon: "tune", label: qsTr("Sound"), page: "SettingsSound.qml" },
+        { id: "sound", icon: "tune", label: Api.t("mac_sound"), page: "SettingsSound.qml" },
         { id: "lyrics", icon: "lyrics", label: Api.t("lyrics"), page: "SettingsLyrics.qml" },
         { id: "sources", icon: "library", label: Api.t("sources"), page: "SettingsSources.qml" },
         { id: "account", icon: "person", label: Api.t("source_account"), page: "SettingsAccount.qml" },
-        { id: "integrations", icon: "link", label: qsTr("Integrations"), page: "SettingsIntegrations.qml" },
+        { id: "integrations", icon: "link", label: Api.t("mac_integrations"), page: "SettingsIntegrations.qml" },
         { id: "plugins", icon: "extension", label: Api.t("marketplace"), page: "SettingsPlugins.qml" },
-        { id: "advanced", icon: "build", label: qsTr("Advanced"), page: "SettingsAdvanced.qml" }
-    ].concat(Hyprland.available ? [{ id: "hyprland", icon: "graphic_eq", label: "Hyprland", page: "SettingsHyprland.qml" }] : [])
+        { id: "advanced", icon: "build", label: Api.t("mac_advanced"), page: "SettingsAdvanced.qml" }
+    ].concat(Hyprland.available ? [{ id: "hyprland", icon: "graphic_eq", label: Api.t("qt_hyprland"), page: "SettingsHyprland.qml" }] : [])
 
     // The palette can search settings without constructing every page or starting its reads.
     readonly property var labels: ({
         general: [
-            Api.t("theme_editor"), Api.t("appearance"), Api.t("language"), Api.t("ui_style"), qsTr("Theme source"),
+            Api.t("theme_editor"), Api.t("appearance"), Api.t("language"), Api.t("ui_style"), Api.t("qt_theme_source"),
             (Theme.source === "palette") && Api.t("settings_group_theme"),
             (Theme.source === "live") && Api.t("live_theme_file"), Api.t("custom_font"),
             (Theme.supportsBackdrop) && Api.t("cover_art_background"),
             (Theme.supportsBackdrop) && Api.t("custom_background"),
             (Theme.backdrop) && Api.t("cover_art_darkening"), (Theme.backdrop) && Api.t("cover_art_blur"),
-            qsTr("Setup"), qsTr("Updates"), qsTr("Check for updates automatically"), Api.t("library"),
-            qsTr("Fetch missing artwork automatically"),
+            Api.t("mac_setup"), Api.t("mac_updates"), Api.t("mac_check_for_updates_automatically"), Api.t("library"),
+            Api.t("mac_fetch_missing_artwork_automatically"),
             (Store.capabilities.sync || Store.capabilities.scanFolders) && Api.t("sync_interval"),
-            (Store.capabilities.sync || Store.capabilities.scanFolders) && qsTr("Refresh the library"),
-            qsTr("Network"), qsTr("Work offline"), Api.t("offline_cache"), Api.t("offline_cache_enabled"),
+            (Store.capabilities.sync || Store.capabilities.scanFolders) && Api.t("refresh_music_library"),
+            Api.t("mac_network"), Api.t("mac_work_offline"), Api.t("offline_cache"), Api.t("offline_cache_enabled"),
             Api.t("offline_cache_max_size"), Api.t("library_column_quality"), Api.t("menu_window"),
-            qsTr("Minimize to tray"), qsTr("Now Playing size"), Api.t("interface_motion"),
-            qsTr("Reduce animations")
+            Api.t("minimize_to_tray"), Api.t("qt_player_size"), Api.t("interface_motion"),
+            Api.t("reduce_animations")
         ],
         interface: [
             Api.t("interface_general"), Api.t("interface_motion"), Api.t("interface_accent"),
@@ -62,53 +62,53 @@ QtObject {
             Api.t("interface_player_quality"), Api.t("interface_player_mini_frameless"),
             Api.t("interface_player_mini_hides_main"), Api.t("interface_player_tray_lyrics"),
             Api.t("interface_sheet"), Api.t("fullscreen_use_player_bar"), Api.t("interface_sheet_tab"),
-            Api.t("interface_sheet_side"), Api.t("interface_queue_side"), qsTr("Queue width"),
-            qsTr("Lyrics width"), Api.t("interface_queue_style"), Api.t("interface_lyrics_size"),
-            Api.t("interface_sheet_backdrop"), qsTr("Now Playing cover size"), Api.t("interface_library"),
+            Api.t("interface_sheet_side"), Api.t("interface_queue_side"), Api.t("qt_queue_width"),
+            Api.t("qt_lyrics_width"), Api.t("interface_queue_style"), Api.t("interface_lyrics_size"),
+            Api.t("interface_sheet_backdrop"), Api.t("interface_player_cover"), Api.t("interface_library"),
             Api.t("library_density"), Api.t("library_default_view"), Api.t("library_tile_size"), Api.t("home"),
             Api.t("interface_palette"), Api.t("palette_history"), Api.t("palette_recents"),
             Api.t("palette_current_track_first"), Api.t("interface_notifications"),
             Api.t("interface_notifications_errors"), Api.t("interface_notifications_track"),
-            qsTr("Recent notifications")
+            Api.t("notifications")
         ].concat(Theme.sectioned ? [] : Nav.destinations.map(item => item.label), UiPrefs.home.map(item => item.label),
             UiPrefs.jobKinds.map(item => item.label), Store.pins.map(item => item.title)),
         playback: [
             Api.t("settings_group_output"), Api.t("output_device"),
-            (Store.config.outputDevice || Store.config.exclusiveOutput) && qsTr("Exclusive access"),
-            Api.t("sample_rate"), qsTr("When the output device changes"), qsTr("Channels"), qsTr("Transitions"),
-            Api.t("crossfade"), Api.t("smart_crossfade"), qsTr("Previous button"), Api.t("volume_scroll_step"),
+            (Store.config.outputDevice || Store.config.exclusiveOutput) && Api.t("mac_exclusive_access"),
+            Api.t("sample_rate"), Api.t("mac_when_the_output_device_changes"), Api.t("mac_channels"), Api.t("mac_transitions"),
+            Api.t("crossfade"), Api.t("smart_crossfade"), Api.t("mac_previous_button"), Api.t("volume_scroll_step"),
             Api.t("settings_group_streaming"),
-            (Store.capabilities.streamQuality) && Api.t("library_column_quality"), qsTr("Autoplay"),
-            Api.t("skip_sponsors"), (Store.capabilities.explicitFlags) && qsTr("Skip explicit songs"),
-            (Store.capabilities.watchHistory) && qsTr("Pause listening history")
+            (Store.capabilities.streamQuality) && Api.t("library_column_quality"), Api.t("mac_autoplay"),
+            Api.t("skip_sponsors"), (Store.capabilities.explicitFlags) && Api.t("mac_skip_explicit_songs"),
+            (Store.capabilities.watchHistory) && Api.t("mac_pause_listening_history")
         ],
         sound: [
-            Api.t("replay_gain"), qsTr("Mode"), Api.t("replay_gain_prevent_clipping"),
-            qsTr("Normalize streamed music"), Api.t("replay_gain_preamp"), qsTr("Gain for untagged songs"),
+            Api.t("replay_gain"), Api.t("qt_mode"), Api.t("replay_gain_prevent_clipping"),
+            Api.t("mac_normalize_streamed_music"), Api.t("replay_gain_preamp"), Api.t("mac_gain_for_untagged_songs"),
             Api.t("equalizer"), Api.t("eq_preset"), Api.t("eq_preamp")
         ],
         lyrics: [
             Api.t("lyrics"), Api.t("prefer_word_synced_lyrics"), Api.t("prefer_local_lyrics"),
-            Api.t("romanize_lyrics"), qsTr("Timing"), Api.t("lyrics_offset_auto"), Api.t("lyrics_offset"),
-            qsTr("Look"), Api.t("lyrics_depth_blur"), Api.t("lyrics_depth_blur_strength")
+            Api.t("romanize_lyrics"), Api.t("mac_timing"), Api.t("lyrics_offset_auto"), Api.t("lyrics_offset"),
+            Api.t("appearance"), Api.t("lyrics_depth_blur"), Api.t("lyrics_depth_blur_strength")
         ],
         advanced: [
-            qsTr("Remote access"), qsTr("Address"), Api.t("logs"),
+            Api.t("mac_remote_access"), Api.t("mac_address"), Api.t("logs"),
             Api.t("enable_tracing"), Api.t("open_logs_folder"), Api.t("export_logs"), Api.t("track_version"),
-            Api.t("daemon_version"), qsTr("Running for")
+            Api.t("daemon_version"), Api.t("daemon_uptime")
         ],
         hyprland: [
-            qsTr("Only available on Hyprland"), qsTr("Match Hyprland's corner rounding"),
-            qsTr("Use Hyprland's border color as the accent"), qsTr("Lyrics on the desktop"),
-            qsTr("Show synced lyrics over the desktop"), qsTr("Position"), qsTr("Global shortcuts"),
-            qsTr("Offer global shortcuts"), (UiPrefs.values.hyprShortcuts) && qsTr("All of them"),
-            qsTr("Colors for your setup"), qsTr("Share Kopuz's colors"),
-            (UiPrefs.values.hyprExport) && qsTr("Hyprland"), (UiPrefs.values.hyprExport) && qsTr("Hyprlock"),
-            (UiPrefs.values.hyprExport) && qsTr("Waybar")
+            Api.t("qt_hypr"), Api.t("qt_rounding"),
+            Api.t("qt_accent"), Api.t("qt_lyrics"),
+            Api.t("qt_synced"), Api.t("mac_position"), Api.t("qt_shortcuts"),
+            Api.t("qt_enable"), (UiPrefs.values.hyprShortcuts) && Api.t("search_filter_all"),
+            Api.t("qt_colors"), Api.t("qt_share"),
+            (UiPrefs.values.hyprExport) && Api.t("qt_hyprland"), (UiPrefs.values.hyprExport) && Api.t("qt_hyprlock"),
+            (UiPrefs.values.hyprExport) && Api.t("qt_waybar")
         ],
-        sources: Store.activeSource ? [qsTr("Service"), qsTr("Status"),
+        sources: Store.activeSource ? [Api.t("mac_service"), Api.t("mac_status"),
             Store.activeSource.capabilities?.uploads && Api.t("upload_music"),
-            !Store.activeSource.permanent && qsTr("Remove this source")] : [],
+            !Store.activeSource.permanent && Api.t("mac_remove_the_selected_source")] : [],
         account: [Api.t("hub_account"), Api.t("hub_server_url"), Api.t("hub_sync_enabled"),
             Api.t("hub_remote_control_enabled"), Hub.signedIn && !Hub.isPublic && Api.t("hub_passkeys"),
             Hub.signedIn && Api.t("hub_key_title"), Hub.signedIn && Api.t("hub_devices")]

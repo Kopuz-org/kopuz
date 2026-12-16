@@ -96,9 +96,9 @@ ScrollPage {
         visible: page.broken
         error: page.failure !== ""
         icon: "album"
-        title: page.failure !== "" ? qsTr("Couldn't load this album") : Api.t("album_not_found")
-        detail: page.failure !== "" ? page.failure : qsTr("It may have been removed from the library or the source.")
-        actionLabel: page.failure !== "" ? qsTr("Try Again") : qsTr("Go Back")
+        title: page.failure !== "" ? Api.t("qt_album_load") : Api.t("album_not_found")
+        detail: page.failure !== "" ? page.failure : Api.t("qt_missing")
+        actionLabel: page.failure !== "" ? Api.t("update_retry") : Api.t("go_back")
         onAction: page.failure !== "" ? page.load() : Nav.back()
     }
 
@@ -158,7 +158,7 @@ ScrollPage {
             id: more
             icon: Theme.material ? "more" : "more_horiz"
             kind: "outlined"
-            tip: qsTr("More")
+            tip: Api.t("more_options")
             onClicked: Nav.menu(Nav.albumMenu(page.album || { id: page.albumId }), more, 0, more.height)
         }
     }

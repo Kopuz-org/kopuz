@@ -199,7 +199,7 @@ ColumnLayout {
             SettingRow {
                 id: dirHeader
                 title: row.label
-                subtitle: list.paths.length === 0 ? qsTr("No folders yet") : row.help
+                subtitle: list.paths.length === 0 ? Api.t("no_folders_yet") : row.help
                 lockKey: row.field.configKey || ""
                 TextButton {
                     kind: "tonal"

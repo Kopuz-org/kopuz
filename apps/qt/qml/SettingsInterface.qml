@@ -154,7 +154,7 @@ SettingsPane {
                 Store.setConfig("titlebarMode", choice === "auto" ? "TITLEBAR_MODE_CUSTOM" : choice)
             }
             options: [
-                { value: "auto", label: qsTr("Follow system") },
+                { value: "auto", label: Api.t("mac_follow_the_system") },
                 { value: "TITLEBAR_MODE_CUSTOM", label: Api.t("titlebar_custom") },
                 { value: "TITLEBAR_MODE_SYSTEM", label: Api.t("titlebar_system") },
                 { value: "TITLEBAR_MODE_OFF", label: Api.t("titlebar_off") }
@@ -168,7 +168,7 @@ SettingsPane {
         SettingRow {
             title: Api.t("shortcuts_editor_hint")
             TextButton {
-                text: qsTr("Edit")
+                text: Api.t("edit")
                 kind: "tonal"
                 onClicked: Nav.shortcutsRequested()
             }
@@ -286,14 +286,14 @@ SettingsPane {
         SettingChoice { title: Api.t("interface_sheet_side"); preference: "sheetSide"; options: pane.sides }
         SettingChoice { title: Api.t("interface_queue_side"); preference: "queueSide"; options: pane.sides }
         SettingSlider {
-            title: qsTr("Queue width")
+            title: Api.t("qt_queue_width")
             preference: "queueWidth"
             from: 300
             to: 600
             step: 10
         }
         SettingSlider {
-            title: qsTr("Lyrics width")
+            title: Api.t("qt_lyrics_width")
             preference: "lyricsWidth"
             from: 300
             to: 800
@@ -325,7 +325,7 @@ SettingsPane {
             ]
         }
         SettingChoice {
-            title: qsTr("Now Playing cover size")
+            title: Api.t("interface_player_cover")
             preference: "heroSize"
             options: [{ value: "auto", label: Api.t("replay_gain_mode_auto") }].concat(pane.sizes, [
                 { value: "xl", label: Api.t("interface_player_cover_extra_large") }
@@ -339,7 +339,7 @@ SettingsPane {
             title: Api.t("library_density")
             preference: "density"
             options: [
-                { value: "system", label: qsTr("Follow system") },
+                { value: "system", label: Api.t("mac_follow_the_system") },
                 { value: "comfortable", label: Api.t("library_density_comfortable") },
                 { value: "compact", label: Api.t("library_density_compact") }
             ]
@@ -386,12 +386,12 @@ SettingsPane {
             ]
         }
         SettingRow {
-            title: qsTr("Recent notifications")
+            title: Api.t("notifications")
             TextButton {
                 kind: "tonal"
-                text: qsTr("View")
+                text: Api.t("view")
                 disabled: Store.notices.length === 0
-                onClicked: Nav.prompt({ title: qsTr("Recent notifications"),
+                onClicked: Nav.prompt({ title: Api.t("notifications"),
                     text: Store.notices.map(entry => new Date(entry.at).toLocaleTimeString() + "  " + entry.text).join("\n\n") })
             }
         }

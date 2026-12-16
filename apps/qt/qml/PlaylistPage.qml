@@ -94,7 +94,7 @@ ScrollPage {
         }, error => {
             if (!page || mine !== page.serial)
                 return
-            page.failure = error.message || qsTr("Something went wrong")
+            page.failure = error.message || Api.t("qt_error")
             page.loaded = true
         })
     }
@@ -105,9 +105,9 @@ ScrollPage {
         visible: page.loaded && (page.failure !== "" || !page.playlist)
         error: page.failure !== ""
         icon: "playlist"
-        title: page.failure !== "" ? qsTr("Couldn't load this playlist") : Api.t("playlist_not_found")
-        detail: page.failure !== "" ? page.failure : qsTr("It may have been deleted here or on the source.")
-        actionLabel: page.failure !== "" ? qsTr("Try Again") : qsTr("Go Back")
+        title: page.failure !== "" ? Api.t("qt_playlist_load") : Api.t("playlist_not_found")
+        detail: page.failure !== "" ? page.failure : Api.t("qt_missing")
+        actionLabel: page.failure !== "" ? Api.t("update_retry") : Api.t("go_back")
         onAction: page.failure !== "" ? page.load() : Nav.back()
     }
 
@@ -160,7 +160,7 @@ ScrollPage {
             id: more
             visible: !!page.playlist
             icon: "more"
-            tip: qsTr("More")
+            tip: Api.t("more_options")
             onClicked: Nav.menu(Nav.headerMenu(Nav.playlistMenu(page.playlist)), more, 0, more.height + 4)
         }
     }
@@ -191,9 +191,9 @@ ScrollPage {
         extraMenu: page.editable ? (track, index) => {
             const entries = []
             if (page.reorderable && index > 0)
-                entries.push({ label: qsTr("Move Up"), icon: "arrow_up", action: () => page.move(index, index - 1) })
+                entries.push({ label: Api.t("move_up"), icon: "arrow_up", action: () => page.move(index, index - 1) })
             if (page.reorderable && index < page.tracks.length - 1)
-                entries.push({ label: qsTr("Move Down"), icon: "arrow_down", action: () => page.move(index, index + 1) })
+                entries.push({ label: Api.t("move_down"), icon: "arrow_down", action: () => page.move(index, index + 1) })
             entries.push({
                 label: Api.t("remove_from_playlist"), icon: "remove",
                 action: () => page.removeTracks([index])
@@ -227,7 +227,7 @@ ScrollPage {
         icon: "playlist"
         actionLabel: page.canRefresh ? Api.t("refresh") : ""
         onAction: page.refresh()
-        title: page.unavailable > 0 ? qsTr("These songs aren't in your library yet") : Api.t("playlist_empty")
-        detail: page.unavailable > 0 ? qsTr("They show up once the library has synced.") : page.editable ? qsTr("Add songs to it from anywhere in the library.") : ""
+        title: page.unavailable > 0 ? Api.t("playlist_tracks_unavailable") : Api.t("playlist_empty")
+        detail: page.unavailable > 0 ? Api.t("playlist_tracks_unavailable_detail") : page.editable ? Api.t("playlist_empty_detail") : ""
     }
 }

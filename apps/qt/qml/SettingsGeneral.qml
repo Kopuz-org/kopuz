@@ -91,14 +91,14 @@ SettingsPane {
         }
         SettingChoice {
             objectName: "themeSource"
-            title: qsTr("Theme source")
+            title: Api.t("qt_theme_source")
             preference: "themeSource"
             lockKey: "theme"
             value: Theme.source
             options: [
-                { value: "desktop", label: qsTr("Follow system") },
-                { value: "palette", label: qsTr("Kopuz themes") },
-                { value: "cover", label: qsTr("Album artwork") },
+                { value: "desktop", label: Api.t("mac_follow_the_system") },
+                { value: "palette", label: Api.t("qt_themes") },
+                { value: "cover", label: Api.t("mac_album_artwork") },
                 { value: "gradient", label: Api.t("album_art_gradient") },
                 { value: "live", label: Api.t("live_theme") }
             ]
@@ -106,8 +106,8 @@ SettingsPane {
                 if (choice === "cover" || choice === "desktop" || choice === "live")
                     UiPrefs.set("accent", "auto")
             }
-            subtitle: Theme.system ? qsTr("Use the desktop palette, accent and system font.")
-                : Theme.source === "live" ? qsTr("Colors update when the palette file changes.") : ""
+            subtitle: Theme.system ? Api.t("qt_desktop")
+                : Theme.source === "live" ? Api.t("mac_reload_a_theme_file_when_it_changes") : ""
         }
         SettingRow {
             id: picker
@@ -129,7 +129,7 @@ SettingsPane {
             setting: "liveThemePath"
             actionText: Api.t("choose_palette")
             subtitle: Theme.paletteStatus
-            filter: "JSON (*.json)"
+            filter: Api.t("qt_json_format") + " (*.json)"
         }
         PathRow {
             title: Api.t("custom_font")
@@ -137,7 +137,7 @@ SettingsPane {
                 ? Api.t("custom_font_overridden", { font: Theme.namedFont }) : Store.config.customFontPath || ""
             actionText: Api.t("choose_font")
             setting: "customFontPath"
-            filter: "Fonts (*.ttf *.otf *.woff *.woff2)"
+            filter: Api.t("qt_fonts") + " (*.ttf *.otf *.woff *.woff2)"
         }
         SettingSwitch { visible: Theme.supportsBackdrop; title: Api.t("cover_art_background"); subtitle: Api.t("cover_art_background_description"); setting: "coverArtBackground" }
         PathRow {
@@ -145,7 +145,7 @@ SettingsPane {
             title: Api.t("custom_background")
             actionText: Api.t("choose_image")
             setting: "customBackgroundPath"
-            filter: "Images (*.jpg *.jpeg *.png *.webp *.avif)"
+            filter: Api.t("qt_images") + " (*.jpg *.jpeg *.png *.webp *.avif)"
         }
         SettingSlider {
             visible: Theme.backdrop
@@ -166,29 +166,29 @@ SettingsPane {
             onCommitted: value => Store.queueSetting("coverArtBlur", value)
         }
         SettingRow {
-            title: qsTr("Setup")
-            subtitle: qsTr("Go through the first-run choices again.")
+            title: Api.t("mac_setup")
+            subtitle: Api.t("qt_setup")
             TextButton {
                 kind: "tonal"
-                text: qsTr("Run Setup")
+                text: Api.t("onboarding_run_again")
                 onClicked: Nav.setupRequested()
             }
         }
     }
 
     SettingsCard {
-        title: qsTr("Updates")
+        title: Api.t("mac_updates")
         SettingSwitch {
-            title: qsTr("Check for updates automatically")
+            title: Api.t("mac_check_for_updates_automatically")
             setting: "autoCheckUpdates"
         }
         SettingRow {
-            title: pane.update.available ? qsTr("Version %1 is available").arg(pane.update.available.version)
-                : pane.update.downloading ? qsTr("Downloading %1").arg(pane.update.downloading.version)
+            title: pane.update.available ? Api.t("update_banner_message", { version: pane.update.available.version })
+                : pane.update.downloading ? Api.t("update_downloading", { version: pane.update.downloading.version })
                 : pane.update.ready !== undefined ? Api.t("update_restarting")
-                : pane.update.failed ? qsTr("Couldn't update to %1").arg(pane.update.failed.version)
-                : qsTr("Up to date")
-            subtitle: qsTr("Kopuz checks its releases on GitHub.")
+                : pane.update.failed ? Api.t("update_failed", { version: pane.update.failed.version })
+                : Api.t("mac_up_to_date")
+            subtitle: Api.t("mac_kopuz_asks_github_for_the_latest_release")
             TextButton {
                 visible: !!pane.update.available && pane.update.available.installable
                 text: Api.t("plugin_install")
@@ -203,7 +203,7 @@ SettingsPane {
             TextButton {
                 visible: !pane.update.available && pane.update.ready === undefined && !pane.update.downloading
                 kind: "tonal"
-                text: pane.checking ? qsTr("Checking") : qsTr("Check Now")
+                text: pane.checking ? Api.t("source_state_checking") : Api.t("mac_check_now")
                 disabled: !!pane.checking
                 onClicked: {
                     pane.checking = "yes"
@@ -218,9 +218,9 @@ SettingsPane {
 
     SettingsCard {
         title: Api.t("library")
-        footer: pane.job ? qsTr("%1: %2").arg(pane.jobTitle(pane.job.kind)).arg(pane.job.message || (pane.job.total ? qsTr("%1 of %2").arg(pane.job.current || 0).arg(pane.job.total) : pane.job.phase)) : ""
+        footer: pane.job ? Api.t("qt_status", { label: pane.jobTitle(pane.job.kind), value: pane.job.message || (pane.job.total ? Api.t("first_run_progress", { current: pane.job.current || 0, total: pane.job.total }) : pane.job.phase) }) : ""
         SettingSwitch {
-            title: qsTr("Fetch missing artwork automatically")
+            title: Api.t("mac_fetch_missing_artwork_automatically")
             setting: "autoFetchCovers"
         }
         SettingChoice {
@@ -243,19 +243,19 @@ SettingsPane {
         }
         SettingRow {
             visible: !!Store.capabilities.scanFolders || !!Store.capabilities.sync
-            title: qsTr("Refresh the library")
-            subtitle: qsTr("Look again for songs that were added, changed or removed.")
+            title: Api.t("refresh_music_library")
+            subtitle: Api.t("qt_rescan")
             disabled: !!pane.job
             TextButton {
                 visible: !!Store.capabilities.scanFolders
                 kind: "tonal"
-                text: qsTr("Rescan")
+                text: Api.t("mac_rescan")
                 onClicked: Store.startJob("JOB_KIND_SCAN")
             }
             TextButton {
                 visible: !!Store.capabilities.sync
                 kind: "tonal"
-                text: qsTr("Sync Now")
+                text: Api.t("hub_sync_now")
                 onClicked: Store.startJob("JOB_KIND_LIBRARY_SYNC")
             }
         }
@@ -270,11 +270,11 @@ SettingsPane {
     }
 
     SettingsCard {
-        title: qsTr("Network")
+        title: Api.t("mac_network")
         SettingSwitch {
-            title: qsTr("Work offline")
-            subtitle: Store.network.internetDown ? qsTr("The internet is unreachable. Kopuz plays what it has offline until it's back.")
-                : qsTr("Play only music that's on this computer or saved for offline listening.")
+            title: Api.t("mac_work_offline")
+            subtitle: Store.network.internetDown ? Api.t("mac_the_internet_is_unreachable_kopuz_plays")
+                : Api.t("offline_mode_description")
             value: Store.network.offlineMode === "OFFLINE_MODE_REQUESTED"
             onToggled: value => Api.call("SetOffline", { offline: value }, reply => Store.network = reply)
         }
@@ -303,12 +303,12 @@ SettingsPane {
             title: Api.t("library_column_quality")
             setting: "offlineQuality"
             options: [
-                { value: "OFFLINE_QUALITY_KBPS128", label: qsTr("128 kbps") },
-                { value: "OFFLINE_QUALITY_KBPS160", label: qsTr("160 kbps") },
-                { value: "OFFLINE_QUALITY_KBPS192", label: qsTr("192 kbps") },
-                { value: "OFFLINE_QUALITY_KBPS256", label: qsTr("256 kbps") },
-                { value: "OFFLINE_QUALITY_KBPS320", label: qsTr("320 kbps") },
-                { value: "OFFLINE_QUALITY_ORIGINAL", label: qsTr("Original") }
+                { value: "OFFLINE_QUALITY_KBPS128", label: Api.t("bitrate_kbps", { kbps: 128 }) },
+                { value: "OFFLINE_QUALITY_KBPS160", label: Api.t("bitrate_kbps", { kbps: 160 }) },
+                { value: "OFFLINE_QUALITY_KBPS192", label: Api.t("bitrate_kbps", { kbps: 192 }) },
+                { value: "OFFLINE_QUALITY_KBPS256", label: Api.t("bitrate_kbps", { kbps: 256 }) },
+                { value: "OFFLINE_QUALITY_KBPS320", label: Api.t("bitrate_kbps", { kbps: 320 }) },
+                { value: "OFFLINE_QUALITY_ORIGINAL", label: Api.t("offline_quality_original") }
             ]
         }
         SettingRow {
@@ -336,13 +336,13 @@ SettingsPane {
     SettingsCard {
         title: Api.t("menu_window")
         SettingSwitch {
-            title: qsTr("Minimize to tray")
-            subtitle: qsTr("Closing the window hides Kopuz to the tray, so playback keeps running.")
+            title: Api.t("minimize_to_tray")
+            subtitle: Api.t("qt_tray")
             setting: "minimizeToTray"
         }
         SettingSlider {
-            title: qsTr("Now Playing size")
-            subtitle: qsTr("The cover, title and lyrics in the full player. Ctrl+= and Ctrl+- change it there too.")
+            title: Api.t("qt_player_size")
+            subtitle: Api.t("qt_zoom")
             from: 0.7
             to: 1.8
             step: 0.05
@@ -355,22 +355,22 @@ SettingsPane {
     SettingsCard {
         title: Api.t("interface_motion")
         SettingSwitch {
-            title: qsTr("Reduce animations")
+            title: Api.t("reduce_animations")
             setting: "reduceAnimations"
-            subtitle: on ? Api.t("interface_motion_overridden") : qsTr("Turn off transitions and animated playback indicators.")
+            subtitle: on ? Api.t("interface_motion_overridden") : Api.t("reduce_animations_description")
         }
     }
 
     function jobTitle(kind) {
         switch (kind) {
-        case "JOB_KIND_SCAN": return qsTr("Scanning")
-        case "JOB_KIND_LIBRARY_SYNC": return qsTr("Syncing the library")
-        case "JOB_KIND_FAVORITES_SYNC": return qsTr("Syncing favorites")
-        case "JOB_KIND_PLAYLIST_SYNC": return qsTr("Syncing playlists")
-        case "JOB_KIND_DOWNLOAD": return qsTr("Downloading")
-        case "JOB_KIND_URL_DOWNLOAD": return qsTr("Downloading")
-        case "JOB_KIND_AUDIO_RIP": return qsTr("Ripping audio")
-        default: return qsTr("Working")
+        case "JOB_KIND_SCAN": return Api.t("job_scan")
+        case "JOB_KIND_LIBRARY_SYNC": return Api.t("job_library_sync")
+        case "JOB_KIND_FAVORITES_SYNC": return Api.t("job_favorites_sync")
+        case "JOB_KIND_PLAYLIST_SYNC": return Api.t("job_playlist_sync")
+        case "JOB_KIND_DOWNLOAD": return Api.t("downloading")
+        case "JOB_KIND_URL_DOWNLOAD": return Api.t("downloading")
+        case "JOB_KIND_AUDIO_RIP": return Api.t("job_audio_rip")
+        default: return Api.t("plugin_working")
         }
     }
 }

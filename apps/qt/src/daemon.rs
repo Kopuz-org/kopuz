@@ -420,7 +420,8 @@ impl qobject::Daemon {
     }
 
     fn build_info(&self) -> QString {
-        QString::from(utils::build_info::summary())
+        use utils::build_info::{COMMIT, VERSION};
+        QString::from(format!("Kopuz {VERSION}\nGit · {COMMIT}"))
     }
 
     fn open_logs(&self) -> QString {

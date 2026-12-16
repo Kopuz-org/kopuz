@@ -83,7 +83,7 @@ GridLayout {
                 { label: bell.tip, icon: bell.icon, submenu: true, action: () => Nav.submenu(Nav.noticesMenu()) }
             ]
             if (!UiPrefs.values.hiddenNav.includes("stats"))
-                entries.push({ label: qsTr("Listening"), icon: "stats", action: () => Nav.go("stats") })
+                entries.push({ label: Api.t("mac_listening"), icon: "stats", action: () => Nav.go("stats") })
             entries.push({ divider: true }, { label: Api.t("settings"), icon: "settings", action: () => Nav.go("settings") })
             Nav.menu(entries, primaryMenu, 0, height + Theme.unit)
         }

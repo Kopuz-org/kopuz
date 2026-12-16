@@ -63,7 +63,7 @@ GridView {
     AppText {
         anchors.centerIn: parent
         visible: grid.count === 0
-        text: qsTr("No genres")
+        text: Api.t("mac_no_genres")
         color: Theme.m3onSurfaceVariant
         font.pixelSize: Theme.font.larger
     }

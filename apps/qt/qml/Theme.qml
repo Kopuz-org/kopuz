@@ -16,7 +16,7 @@ Item {
     readonly property var styles: [
         { value: "UI_STYLE_NORMAL", label: Api.t("ui_style_kopuz") },
         { value: "UI_STYLE_VAXRY", label: Api.t("ui_vaxry") },
-        { value: "UI_STYLE_MATERIAL3", label: qsTr("Material 3 Expressive") }
+        { value: "UI_STYLE_MATERIAL3", label: Api.t("qt_material") }
     ]
     property string forced: ""
     readonly property string themeName: Store.config.theme || "default"
@@ -56,11 +56,11 @@ Item {
     property string paletteError: ""
     readonly property string paletteStatus: {
         if (paletteError === "unrecognized")
-            return qsTr("No colors recognized in %1").arg(paletteFile)
+            return Api.t("qt_no_colors", { path: paletteFile })
         if (paletteError === "malformed")
-            return qsTr("Invalid JSON in %1").arg(paletteFile)
+            return Api.t("qt_json", { path: paletteFile })
         if (paletteError)
-            return qsTr("Could not read %1").arg(paletteFile)
+            return Api.t("qt_read", { path: paletteFile })
         return paletteFile || livePath
     }
 

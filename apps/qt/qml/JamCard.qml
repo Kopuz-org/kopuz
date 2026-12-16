@@ -8,9 +8,9 @@ ColumnLayout {
     property bool seed: true
     readonly property var room: Hub.room
     readonly property var policies: [
-        { value: "JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE", label: qsTr("Host controls playback, everyone adds songs") },
-        { value: "JAM_CONTROL_POLICY_EVERYONE", label: qsTr("Everyone controls playback") },
-        { value: "JAM_CONTROL_POLICY_HOST_ONLY", label: qsTr("Only the host controls anything") }
+        { value: "JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE", label: Api.t("mac_host_controls_playback_everyone_adds_songs") },
+        { value: "JAM_CONTROL_POLICY_EVERYONE", label: Api.t("mac_everyone_controls_playback") },
+        { value: "JAM_CONTROL_POLICY_HOST_ONLY", label: Api.t("mac_only_the_host_controls_anything") }
     ]
 
     Layout.fillWidth: true
@@ -23,7 +23,7 @@ ColumnLayout {
         SettingRow {
             visible: !!jam.room
             title: jam.room ? jam.room.name || Api.t("hub_jam") : ""
-            subtitle: jam.room ? qsTr("Invite code %1").arg(jam.room.inviteCode) : ""
+            subtitle: jam.room ? Api.t("qt_invite", { code: jam.room.inviteCode }) : ""
             TextButton {
                 kind: "tonal"
                 text: Api.t("hub_jam_copy_invite")
@@ -37,13 +37,13 @@ ColumnLayout {
         }
         SettingRow {
             visible: !!jam.room
-            title: qsTr("Control")
+            title: Api.t("mac_control")
             subtitle: jam.room ? (jam.policies.find(item => item.value === jam.room.policy) || jam.policies[0]).label : ""
         }
         SettingRow {
             visible: !!jam.room
             title: Api.t("hub_jam_members")
-            subtitle: jam.room ? (jam.room.members || []).map(member => member.isHost ? member.displayName + " (" + qsTr("host") + ")" : member.displayName).join(", ") : ""
+            subtitle: jam.room ? (jam.room.members || []).map(member => member.isHost ? member.displayName + " (" + Api.t("jam_host") + ")" : member.displayName).join(", ") : ""
         }
 
         SettingRow {
@@ -52,12 +52,12 @@ ColumnLayout {
             TextInputField {
                 id: roomName
                 Layout.preferredWidth: 240
-                placeholder: qsTr("Optional")
+                placeholder: Api.t("mac_optional")
             }
         }
         SettingChoice {
             visible: !jam.room
-            title: qsTr("Control")
+            title: Api.t("mac_control")
             value: jam.policy
             options: jam.policies
             onChosen: value => jam.policy = value
@@ -106,7 +106,7 @@ ColumnLayout {
         readonly property bool canQueue: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
         readonly property var queue: jam.room && jam.room.playback && jam.room.playback.queue ? jam.room.playback.queue : []
         title: Api.t("hub_jam_queue")
-        footer: jam.room && queue.length === 0 ? qsTr("Nothing queued") : ""
+        footer: jam.room && queue.length === 0 ? Api.t("mac_nothing_queued") : ""
         Repeater {
             model: jam.room && jam.room.playback && jam.room.playback.queue ? jam.room.playback.queue : []
             delegate: SettingRow {

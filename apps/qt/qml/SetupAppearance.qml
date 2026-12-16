@@ -25,8 +25,8 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.spacing.larger
         StyleCard {
-            title: qsTr("Kopuz")
-            note: qsTr("The original look: a top bar, flat panes and your theme's colors.")
+            title: Api.t("ui_style_kopuz")
+            note: Api.t("qt_classic")
             chosen: !Theme.material && !Theme.sectioned
             material: false
             onPicked: look.pickStyle("UI_STYLE_NORMAL")
@@ -39,8 +39,8 @@ ColumnLayout {
             onPicked: look.pickStyle("UI_STYLE_VAXRY")
         }
         StyleCard {
-            title: qsTr("Material 3 Expressive")
-            note: qsTr("A side rail, rounded panes and colors drawn from the cover that's playing.")
+            title: Api.t("qt_material")
+            note: Api.t("qt_expressive")
             chosen: Theme.material
             material: true
             onPicked: look.pickStyle("UI_STYLE_MATERIAL3")

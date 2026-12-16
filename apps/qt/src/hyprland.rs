@@ -213,7 +213,7 @@ impl qobject::Hyprland {
 
     fn export_colors(&self, colors: &QString) -> QString {
         let Some(dir) = colors_dir() else {
-            return QString::from("no cache directory");
+            return QString::from(i18n::t("qt_cache"));
         };
         let colors: std::collections::BTreeMap<String, String> =
             serde_json::from_str(&colors.to_string()).unwrap_or_default();

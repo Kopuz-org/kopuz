@@ -59,7 +59,7 @@ TestCase {
         Theme.forced = data.tag
         Hub.status = {signedIn:true,user}
         const pane = createTemporaryObject(settings,test)
-        compare(pane.linked,"Apple")
+        compare(pane.linked, Api.t("qt_apple"))
         verify(findChild(pane,"hubJam").visible)
         verify(findChild(pane,"hubPasskeys").visible)
         verify(findChild(pane,"hubIdentities").visible)

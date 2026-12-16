@@ -1386,7 +1386,7 @@ sleep_timer_minutes = { $count } min
 sleep_timer_end_of_track = Koniec utworu
 sleep_timer_left = Zatrzyma za { $minutes } min
 export_m3u = Eksportuj jako M3U
-playlist_exported = Zapisano { $count } utworów do pliku.
+playlist_exported = Utwory zapisane w pliku: { $count }.
 interface_notifications_track = Teraz odtwarzane
 interface_notifications_track_description = Pokazuje, jaki utwór się zaczął po zmianie.
 interface_notifications_track_in_app = W aplikacji
@@ -1721,7 +1721,11 @@ canvas_remove = Usuń wideo okładki
 qt_add = Dodaj { $name }
 qt_album_load = Nie udało się wczytać albumu
 qt_missing = Element mógł zostać usunięty z biblioteki lub źródła.
-qt_days_hours = { $days } dni { $hours } godz.
+qt_days_hours =
+    { $days ->
+        [one] { $days } dzień { $hours } godz.
+       *[other] { $days } dni { $hours } godz.
+    }
 qt_error = Coś poszło nie tak
 qt_artist_load = Nie udało się wczytać wykonawcy
 qt_mix = Miks

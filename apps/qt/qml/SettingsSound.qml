@@ -24,7 +24,7 @@ SettingsPane {
     }
 
     function decibels(value) {
-        return (value > 0 ? "+" : "") + value.toFixed(1) + " dB"
+        return (value > 0 ? "+" : "") + value.toLocaleString(Api.locale, "f", 1) + " dB"
     }
 
     function setGain(field, value) {
@@ -42,13 +42,13 @@ SettingsPane {
         footer: Store.lockFor("replayGain")
         enabled: !Store.lockFor("replayGain")
         SettingChoice {
-            title: qsTr("Mode")
+            title: Api.t("qt_mode")
             value: pane.gain.mode || "REPLAY_GAIN_MODE_OFF"
             options: [
                 { value: "REPLAY_GAIN_MODE_OFF", label: Api.t("replay_gain_mode_off") },
-                { value: "REPLAY_GAIN_MODE_TRACK", label: qsTr("Track gain") },
-                { value: "REPLAY_GAIN_MODE_ALBUM", label: qsTr("Album gain") },
-                { value: "REPLAY_GAIN_MODE_AUTO", label: qsTr("Album gain for albums, track gain otherwise") }
+                { value: "REPLAY_GAIN_MODE_TRACK", label: Api.t("mac_track_gain") },
+                { value: "REPLAY_GAIN_MODE_ALBUM", label: Api.t("mac_album_gain") },
+                { value: "REPLAY_GAIN_MODE_AUTO", label: Api.t("mac_album_gain_for_albums_track_gain_otherwise") }
             ]
             onChosen: value => pane.setGain("mode", value)
         }
@@ -59,8 +59,8 @@ SettingsPane {
             onToggled: value => pane.setGain("preventClipping", value)
         }
         SettingSwitch {
-            title: qsTr("Normalize streamed music")
-            subtitle: qsTr("Level songs from streaming services by their loudness, even without tags.")
+            title: Api.t("mac_normalize_streamed_music")
+            subtitle: Api.t("mac_level_songs_from_streaming_services_by")
             value: pane.gain.normalizeLoudness === undefined ? true : pane.gain.normalizeLoudness
             onToggled: value => pane.setGain("normalizeLoudness", value)
         }
@@ -76,7 +76,7 @@ SettingsPane {
             onCommitted: value => pane.setGain("preampDb", value)
         }
         SettingSlider {
-            title: qsTr("Gain for untagged songs")
+            title: Api.t("mac_gain_for_untagged_songs")
             disabled: pane.gainOff
             from: -15
             to: 15
@@ -90,7 +90,7 @@ SettingsPane {
 
     SettingsCard {
         title: Api.t("equalizer")
-        footer: Store.lockFor("equalizer") || (pane.equalizer.enabled ? qsTr("Moving a band switches the preset to Custom.") : Api.t("eq_applies_when_on"))
+        footer: Store.lockFor("equalizer") || (pane.equalizer.enabled ? Api.t("mac_moving_a_band_switches_the_preset_to_custom") : Api.t("eq_applies_when_on"))
         enabled: !Store.lockFor("equalizer")
         SettingSwitch {
             title: Api.t("equalizer")

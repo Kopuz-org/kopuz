@@ -185,13 +185,13 @@ Dialog {
         if (track.khz) fact("sample_rate", Api.t("sample_rate_khz", {khz:track.khz / 1000}))
         if (track.bitDepth) fact("bit_depth", Api.t("bit_depth_bits", {bits:track.bitDepth}))
         if (track.bitrate) fact("bitrate", Api.t("bitrate_kbps", {kbps:track.bitrate}))
-        if (track.format) rows.push([qsTr("Format"), track.format])
+        if (track.format) rows.push([Api.t("library_column_format"), track.format])
         fact("plays", track.plays)
         fact("musicbrainz_release", track.musicbrainzReleaseId)
         fact("musicbrainz_recording", track.musicbrainzRecordingId)
         fact("musicbrainz_track", track.musicbrainzTrackId)
         const flags = [track.offline ? Api.t("library_chip_downloaded") : "", track.cached ? Api.t("cached_mark") : "", track.explicit ? Api.t("explicit") : ""].filter(Boolean)
-        if (flags.length) rows.push([qsTr("Status"), flags.join(" · ")])
+        if (flags.length) rows.push([Api.t("mac_status"), flags.join(" · ")])
         return rows
     }
 
@@ -323,7 +323,7 @@ Dialog {
         }
         AppText {
             Layout.fillWidth: true
-            text: sheet.batch ? qsTr("Blank fields keep each track’s tags. Changes are written directly to the files and cannot be undone.") : Api.t("metadata_edit_warning")
+            text: sheet.batch ? Api.t("qt_tags") : Api.t("metadata_edit_warning")
             color: Theme.m3onSurfaceVariant
             font.pixelSize: Theme.font.small
             font.italic: true
@@ -353,7 +353,7 @@ Dialog {
                     anchors.fill: parent
                     enabled: index % 2 === 1
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: Nav.copy(parent.text, qsTr("Copied"))
+                    onClicked: Nav.copy(parent.text, Api.t("qt_copied"))
                 }
             }
         }
@@ -362,7 +362,7 @@ Dialog {
     FileDialog {
         id: picker
         title: Api.t("choose_image")
-        nameFilters: [qsTr("Images (*.jpg *.jpeg *.png *.webp *.gif *.avif *.bmp)")]
+        nameFilters: [Api.t("qt_images") + " (*.jpg *.jpeg *.png *.webp *.gif *.avif *.bmp)"]
         onAccepted: sheet.cover = Api.localPath(selectedFile)
     }
 

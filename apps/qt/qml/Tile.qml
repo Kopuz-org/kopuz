@@ -167,7 +167,7 @@ Item {
         size: 32
         kind: tile.asRow ? "standard" : "tonal"
         icon: "more_horiz"
-        tip: qsTr("More")
+        tip: Api.t("more_options")
         focusable: false
         opacity: tile.hovered || tile.focusedCard ? 1 : 0
         visible: opacity > 0

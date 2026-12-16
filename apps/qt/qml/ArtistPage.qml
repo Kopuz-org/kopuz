@@ -117,7 +117,7 @@ ScrollPage {
             if (error.code === 5)
                 page.missing = true
             else
-                page.failure = error.message || qsTr("Something went wrong")
+                page.failure = error.message || Api.t("qt_error")
             page.loading = false
         })
         about = null
@@ -179,9 +179,9 @@ ScrollPage {
         visible: page.broken && (page.failure !== "" || !Store.capabilities.discover)
         error: page.failure !== ""
         icon: "person"
-        title: page.failure !== "" ? qsTr("Couldn't load this artist") : Api.t("artist_not_found")
-        detail: page.failure !== "" ? page.failure : qsTr("They may have been removed from the library or the source.")
-        actionLabel: page.failure !== "" ? qsTr("Try Again") : qsTr("Go Back")
+        title: page.failure !== "" ? Api.t("qt_artist_load") : Api.t("artist_not_found")
+        detail: page.failure !== "" ? page.failure : Api.t("qt_missing")
+        actionLabel: page.failure !== "" ? Api.t("update_retry") : Api.t("go_back")
         onAction: page.failure !== "" ? page.load() : Nav.back()
     }
 
@@ -225,7 +225,7 @@ ScrollPage {
         IconButton {
             id: more
             icon: "more"
-            tip: qsTr("More")
+            tip: Api.t("more_options")
             onClicked: Nav.menu(Nav.headerMenu(Nav.artistMenu({ key: page.artistKey, name: page.info ? page.info.name : page.name })), more, 0, more.height + 4)
         }
     }

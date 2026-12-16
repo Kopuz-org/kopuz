@@ -64,7 +64,14 @@ Popup {
             Qt.callLater(action)
     }
 
-    width: 248
+    FontMetrics {
+        id: metrics
+        font.family: Theme.interfaceFont
+        font.pixelSize: Theme.font.normal
+    }
+    width: Math.min(Overlay.overlay ? Overlay.overlay.width - 2 * margins : 440, 440,
+        Math.max(248, ...entries.map(item => Math.ceil(metrics.advanceWidth(item.label || "")) + 48
+            + (item.icon ? 32 : 0) + (item.checked ? 30 : 0) + (item.submenu ? 30 : 0))))
     padding: 8
     modal: false
     focus: true
@@ -93,6 +100,8 @@ Popup {
 
     contentItem: Flickable {
         id: scroller
+        LayoutMirroring.enabled: Api.locale.textDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
         implicitHeight: column.implicitHeight
         contentHeight: column.implicitHeight
         clip: true
@@ -195,7 +204,7 @@ Popup {
                 }
                 Icon {
                     visible: !!option.submenu
-                    name: "chevron_right"
+                    name: LayoutMirroring.enabled ? "back" : "chevron_right"
                     size: 18
                     color: Theme.m3onSurfaceVariant
                 }

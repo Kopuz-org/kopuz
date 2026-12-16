@@ -72,7 +72,7 @@ SettingsCard {
             }
             AppText {
                 Layout.fillWidth: true
-                text: card.integration.configured ? qsTr("Connected") : qsTr("Not connected")
+                text: card.integration.configured ? Api.t("mac_connected") : Api.t("mac_not_connected")
                 color: card.integration.configured ? Theme.primaryText : Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.smaller
             }
@@ -80,7 +80,7 @@ SettingsCard {
         TextButton {
             visible: !!card.integration.configured && card.integration.connect !== "CONNECT_KIND_NONE"
             kind: "outlined"
-            text: qsTr("Disconnect")
+            text: Api.t("integration_disconnect")
             onClicked: card.run("ClearIntegration", { id: card.integration.id })
         }
         TextButton {

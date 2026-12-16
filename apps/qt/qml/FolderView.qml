@@ -66,7 +66,7 @@ ScrollPage {
         visible: page.path.length > 0
         spacing: 4
         Chip {
-            text: qsTr("All folders")
+            text: Api.t("mac_all_folders")
             onClicked: page.path = ""
         }
         Repeater {
@@ -113,7 +113,7 @@ ScrollPage {
                 id: folder
                 required property string modelData
                 function showMenu(x, y) {
-                    Nav.menu([{ label: qsTr("Show in Files"), icon: "open_new", action: () => Qt.openUrlExternally(Api.fileUrl(folder.modelData)) }], folder, x, y)
+                    Nav.menu([{ label: Api.t("qt_files"), icon: "open_new", action: () => Qt.openUrlExternally(Api.fileUrl(folder.modelData)) }], folder, x, y)
                 }
                 Layout.fillWidth: true
                 implicitHeight: 56
@@ -168,14 +168,14 @@ ScrollPage {
         }
         AppText {
             Layout.alignment: Qt.AlignHCenter
-            text: qsTr("No music folders")
+            text: Api.t("mac_no_music_folders")
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.title
             font.weight: Font.DemiBold
         }
         AppText {
             Layout.alignment: Qt.AlignHCenter
-            text: qsTr("Add folders to this source in Settings.")
+            text: Api.t("mac_add_folders_to_this_source_in_settings")
             color: Theme.m3onSurfaceVariant
             font.pixelSize: Theme.font.normal
         }

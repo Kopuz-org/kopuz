@@ -72,7 +72,7 @@ TestCase {
     }
     function test_filter() {
         const page = createTemporaryObject(settings, test)
-        findChild(page,"settingsSearch").text = "next song"
+        findChild(page,"settingsSearch").text = Api.t("mac_next_song")
         const hit = page.entries.find(entry => entry.shortcutQuery)
         verify(hit)
         page.choose(hit)

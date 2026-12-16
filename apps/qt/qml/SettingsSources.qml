@@ -62,7 +62,7 @@ SettingsPane {
             icon: "person",
             checked: item.active,
             action: () => Api.call("SwitchSourceAccount", item.id ? { id: pane.source.id, account: item.id } : { id: pane.source.id }, () => {
-                Store.raise(qsTr("Switched to %1").arg(item.name))
+                Store.raise(Api.t("qt_switched", { name: item.name }))
                 Store.loadSources()
                 Store.reload()
                 pane.loadAccounts()
@@ -90,10 +90,10 @@ SettingsPane {
 
     function stateTitle(state) {
         switch (state) {
-        case "SOURCE_STATE_ONLINE": return qsTr("Online")
-        case "SOURCE_STATE_AUTH_EXPIRED": return qsTr("Signed out")
+        case "SOURCE_STATE_ONLINE": return Api.t("source_state_online")
+        case "SOURCE_STATE_AUTH_EXPIRED": return Api.t("mac_signed_out")
         case "SOURCE_STATE_OFFLINE": return Api.t("offline_mark")
-        case "SOURCE_STATE_CHECKING": return qsTr("Checking")
+        case "SOURCE_STATE_CHECKING": return Api.t("source_state_checking")
         default: return ""
         }
     }
@@ -116,10 +116,10 @@ SettingsPane {
                 passed: check.outcome === "CHECK_OUTCOME_PASSED",
                 failed: check.outcome === "CHECK_OUTCOME_FAILED",
                 text: ({
-                    CHECK_STEP_REACH: qsTr("Reach the server"),
-                    CHECK_STEP_SESSION: qsTr("Session"),
-                    CHECK_STEP_SIGNED_IN_PLAYBACK: qsTr("Playback when signed in"),
-                    CHECK_STEP_ANONYMOUS_PLAYBACK: qsTr("Playback when signed out"),
+                    CHECK_STEP_REACH: Api.t("mac_reach_the_server"),
+                    CHECK_STEP_SESSION: Api.t("mac_session"),
+                    CHECK_STEP_SIGNED_IN_PLAYBACK: Api.t("mac_playback_when_signed_in"),
+                    CHECK_STEP_ANONYMOUS_PLAYBACK: Api.t("mac_playback_when_signed_out"),
                     CHECK_STEP_PLAYBACK_TOKEN: Api.t("connection_step_playback_token")
                 }[check.step] || "") + (check.detail ? ": " + check.detail : "")
             }))
@@ -211,7 +211,7 @@ SettingsPane {
                             }
                             AppText {
                                 Layout.fillWidth: true
-                                text: card.modelData.active ? qsTr("Playing from here") : (pane.stateTitle(card.modelData.state) || Api.text(card.modelData.service.name))
+                                text: card.modelData.active ? Api.t("qt_current") : (pane.stateTitle(card.modelData.state) || Api.text(card.modelData.service.name))
                                 color: card.chosen ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
                                 font.pixelSize: Theme.font.smaller
                                 elide: Text.ElideRight
@@ -227,7 +227,7 @@ SettingsPane {
         visible: !!pane.source
         title: pane.source ? pane.source.name : ""
         SettingRow {
-            title: qsTr("Service")
+            title: Api.t("mac_service")
             subtitle: pane.source && pane.source.service ? Api.text(pane.source.service.name) + (pane.source.detail ? "  ·  " + pane.source.detail : "") : ""
             TextButton {
                 visible: !!pane.source && !pane.source.active
@@ -246,18 +246,18 @@ SettingsPane {
             }
         }
         SettingRow {
-            title: qsTr("Status")
-            subtitle: pane.source ? pane.stateTitle(pane.source.state) || qsTr("Unknown") : ""
+            title: Api.t("mac_status")
+            subtitle: pane.source ? pane.stateTitle(pane.source.state) || Api.t("library_group_unknown") : ""
             IconButton {
                 icon: "refresh"
                 size: 36
-                tip: qsTr("Check again")
+                tip: Api.t("source_validate")
                 disabled: pane.validating
                 onClicked: pane.validate()
             }
             TextButton {
                 kind: "outlined"
-                text: pane.testing ? qsTr("Testing") : qsTr("Test Connection")
+                text: pane.testing ? Api.t("connection_testing") : Api.t("connection_test")
                 disabled: pane.testing
                 onClicked: pane.test()
             }
@@ -289,11 +289,11 @@ SettingsPane {
             visible: Store.canSignIn(pane.source) || ["SIGN_IN_KIND_BROWSER", "SIGN_IN_KIND_PASSWORD"].includes(pane.source?.reauth)
             readonly property bool signedIn: !!pane.source?.authenticated && pane.source.state !== "SOURCE_STATE_AUTH_EXPIRED"
             title: Api.t("source_account")
-            subtitle: signedIn ? Api.t("signed_in") : qsTr("Not signed in")
+            subtitle: signedIn ? Api.t("signed_in") : Api.t("mac_signed_out")
             TextButton {
                 visible: account.signedIn
                 kind: "outlined"
-                text: qsTr("Sign Out")
+                text: Api.t("sign_out")
                 onClicked: Api.call("ClearCredentials", { id: pane.source.id }, () => Store.loadSources())
             }
             TextButton {
@@ -305,19 +305,19 @@ SettingsPane {
         }
         SettingRow {
             visible: pane.accounts.length > 1
-            title: qsTr("Using account")
+            title: Api.t("source_account")
             subtitle: pane.activeAccount ? pane.activeAccount.name + (pane.activeAccount.handle ? " · " + pane.activeAccount.handle : "") : ""
             TextButton {
                 id: accountSwitch
                 kind: "outlined"
-                text: qsTr("Switch Account")
+                text: Api.t("qt_account")
                 onClicked: pane.switchAccount()
             }
         }
         SettingRow {
             visible: !!pane.source && !pane.source.permanent
-            title: qsTr("Remove this source")
-            subtitle: qsTr("Its library goes with it. Music files and accounts on the service stay as they are.")
+            title: Api.t("mac_remove_the_selected_source")
+            subtitle: Api.t("mac_its_library_goes_with_it_music")
             TextButton {
                 kind: "outlined"
                 icon: "delete"
@@ -329,10 +329,10 @@ SettingsPane {
 
     SettingsCard {
         visible: !!pane.quota && pane.quota.quotaBytes > 0
-        title: qsTr("Storage")
+        title: Api.t("mac_storage")
         SettingRow {
-            title: pane.quota ? qsTr("%1 of %2 used").arg(Api.bytes(pane.quota.usedBytes)).arg(Api.bytes(pane.quota.quotaBytes)) : ""
-            subtitle: pane.quota ? qsTr("%1 free").arg(Api.bytes(pane.quota.remainingBytes)) : ""
+            title: pane.quota ? Api.t("offline_cache_used", { used: Api.bytes(pane.quota.usedBytes), max: Api.bytes(pane.quota.quotaBytes) }) : ""
+            subtitle: pane.quota ? Api.t("qt_free", { size: Api.bytes(pane.quota.remainingBytes) }) : ""
             LinearProgress {
                 Layout.preferredWidth: 200
                 value: pane.quota && pane.quota.quotaBytes ? pane.quota.usedBytes / pane.quota.quotaBytes : 0
@@ -360,7 +360,7 @@ SettingsPane {
         spacing: 8
         TextButton {
             kind: "text"
-            text: qsTr("Revert")
+            text: Api.t("undo")
             onClicked: pane.answers = pane.saved
         }
         TextButton {
@@ -375,10 +375,10 @@ SettingsPane {
     Dialog {
         id: removeDialog
         icon: "delete"
-        title: pane.source ? qsTr("Remove \"%1\"?").arg(pane.source.name) : ""
+        title: pane.source ? Api.t("qt_remove", { name: pane.source.name }) : ""
         AppText {
             Layout.fillWidth: true
-            text: qsTr("Its library goes with it. Music files on disk and accounts on the service stay as they are.")
+            text: Api.t("mac_its_library_goes_with_it_music")
             color: Theme.m3onSurfaceVariant
             font.pixelSize: Theme.font.larger
             wrapMode: Text.Wrap

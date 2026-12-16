@@ -2021,6 +2021,7 @@ dependencies = [
  "prost",
  "prost-reflect",
  "qt-build-utils",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

@@ -104,12 +104,12 @@ Item {
             Row {
                 visible: row.controls
                 Repeater {
-                    model: [{ icon: "arrow_up", label: "move_up", step: -1 }, { icon: "arrow_down", label: "move_down", step: 1 },
-                        { icon: "close", label: "remove_from_queue", step: 0 }]
+                    model: [{ icon: "arrow_up", label: Api.t("move_up"), step: -1 }, { icon: "arrow_down", label: Api.t("move_down"), step: 1 },
+                        { icon: "close", label: Api.t("remove_from_queue"), step: 0 }]
                     IconButton {
                         required property var modelData
                         icon: modelData.icon
-                        tip: Api.t(modelData.label)
+                        tip: modelData.label
                         size: Theme.spacing.extraLarge + Theme.spacing.smaller
                         focusable: false
                         disabled: row.position + modelData.step < 0 || row.position + modelData.step >= row.pane.total

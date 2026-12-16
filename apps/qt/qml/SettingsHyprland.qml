@@ -4,51 +4,51 @@ import Kopuz
 // Listed only while Hyprland is running: everything here talks to its IPC.
 SettingsPane {
     SettingsCard {
-        title: qsTr("Only available on Hyprland")
-        footer: qsTr("These options are only available on Hyprland. Kopuz found it running and talks to it over its IPC socket; on any other desktop this section is hidden and none of this runs.")
+        title: Api.t("qt_hypr")
+        footer: Api.t("qt_ipc")
 
         SettingSwitch {
-            title: qsTr("Match Hyprland's corner rounding")
-            subtitle: qsTr("Round corners like your windows, %1 px in your Hyprland config. Follows the config when Hyprland reloads it.").arg(Hyprland.rounding)
+            title: Api.t("qt_rounding")
+            subtitle: Api.t("qt_radius", { radius: Hyprland.rounding })
             preference: "hyprRounding"
         }
         SettingSwitch {
-            title: qsTr("Use Hyprland's border color as the accent")
+            title: Api.t("qt_accent")
             subtitle: Hyprland.accent
-                ? qsTr("Take the accent from the first color of general:col.active_border, %1 now. Replaces the cover's accent.").arg(Hyprland.accent)
-                : qsTr("Your general:col.active_border has no color Kopuz can read.")
+                ? Api.t("qt_border", { color: Hyprland.accent })
+                : Api.t("qt_no_border")
             preference: "hyprAccent"
             disabled: !Hyprland.accent
         }
     }
 
     SettingsCard {
-        title: qsTr("Lyrics on the desktop")
-        footer: qsTr("Hyprland floats and pins the line through a window rule Kopuz adds while it is shown, and adds again when Hyprland reloads its config. Clicks go through to what's underneath.")
+        title: Api.t("qt_lyrics")
+        footer: Api.t("qt_overlay")
 
         SettingSwitch {
-            title: qsTr("Show synced lyrics over the desktop")
-            subtitle: qsTr("The line being sung, on every workspace, while a song with synced lyrics plays.")
+            title: Api.t("qt_synced")
+            subtitle: Api.t("qt_workspaces")
             preference: "hyprLyrics"
         }
         SettingChoice {
-            title: qsTr("Position")
+            title: Api.t("mac_position")
             preference: "hyprLyricsEdge"
             disabled: !UiPrefs.values.hyprLyrics
             options: [
-                { value: "bottom", label: qsTr("Bottom of the screen") },
-                { value: "top", label: qsTr("Top of the screen") }
+                { value: "bottom", label: Api.t("position_bottom") },
+                { value: "top", label: Api.t("position_top") }
             ]
         }
     }
 
     SettingsCard {
-        title: qsTr("Global shortcuts")
-        footer: qsTr("Kopuz offers these to Hyprland through the desktop portal; they do nothing until you bind a key to them in your Hyprland config. Copy a line and pick the key.")
+        title: Api.t("qt_shortcuts")
+        footer: Api.t("qt_bind")
 
         SettingSwitch {
-            title: qsTr("Offer global shortcuts")
-            subtitle: qsTr("Listed by hyprctl globalshortcuts while Kopuz runs.")
+            title: Api.t("qt_enable")
+            subtitle: Api.t("qt_list")
             preference: "hyprShortcuts"
         }
         Repeater {
@@ -58,20 +58,20 @@ SettingsPane {
                 title: modelData.description
                 subtitle: HyprlandShortcuts.name(modelData.id)
                 TextButton {
-                    text: qsTr("Copy bind")
+                    text: Api.t("copy")
                     kind: "text"
-                    onClicked: Nav.copy(HyprlandShortcuts.bindLine(modelData.id), qsTr("Copied the line for hyprland.lua"))
+                    onClicked: Nav.copy(HyprlandShortcuts.bindLine(modelData.id), Api.t("qt_copied"))
                 }
             }
         }
         SettingRow {
             visible: UiPrefs.values.hyprShortcuts
-            title: qsTr("All of them")
+            title: Api.t("search_filter_all")
             TextButton {
-                text: qsTr("Copy all binds")
+                text: Api.t("qt_copy_all")
                 kind: "tonal"
                 onClicked: Nav.copy(HyprlandShortcuts.list.map(entry => HyprlandShortcuts.bindLine(entry.id)).join("\n"),
-                    qsTr("Copied the lines for hyprland.lua"))
+                    Api.t("qt_copied"))
             }
         }
     }
@@ -79,44 +79,44 @@ SettingsPane {
     SettingsCard {
         id: colors
         readonly property string dir: Hyprland.colorsDir()
-        title: qsTr("Colors for your setup")
+        title: Api.t("qt_colors")
         footer: UiPrefs.values.hyprExport
-            ? qsTr("Written to %1 whenever Kopuz's colors change: colors.json, colors.css for Waybar, hyprland.conf for Hyprlock and hyprland.lua for Hyprland.").arg(colors.dir)
+            ? Api.t("qt_write", { path: colors.dir })
             : ""
 
         SettingSwitch {
-            title: qsTr("Share Kopuz's colors")
-            subtitle: qsTr("The colors Kopuz is using, including the ones taken from the playing cover, as files your bar, lock screen and Hyprland config can read.")
+            title: Api.t("qt_share")
+            subtitle: Api.t("qt_export")
             preference: "hyprExport"
         }
         SettingRow {
             visible: UiPrefs.values.hyprExport
-            title: qsTr("Hyprland")
+            title: Api.t("qt_hyprland")
             subtitle: 'local kopuz = dofile("' + colors.dir + '/hyprland.lua")'
             TextButton {
-                text: qsTr("Copy")
+                text: Api.t("copy")
                 kind: "text"
-                onClicked: Nav.copy('local kopuz = dofile("' + colors.dir + '/hyprland.lua")', qsTr("Copied"))
+                onClicked: Nav.copy('local kopuz = dofile("' + colors.dir + '/hyprland.lua")', Api.t("qt_copied"))
             }
         }
         SettingRow {
             visible: UiPrefs.values.hyprExport
-            title: qsTr("Hyprlock")
+            title: Api.t("qt_hyprlock")
             subtitle: "source = " + colors.dir + "/hyprland.conf"
             TextButton {
-                text: qsTr("Copy")
+                text: Api.t("copy")
                 kind: "text"
-                onClicked: Nav.copy("source = " + colors.dir + "/hyprland.conf", qsTr("Copied"))
+                onClicked: Nav.copy("source = " + colors.dir + "/hyprland.conf", Api.t("qt_copied"))
             }
         }
         SettingRow {
             visible: UiPrefs.values.hyprExport
-            title: qsTr("Waybar")
+            title: Api.t("qt_waybar")
             subtitle: '@import "' + colors.dir + '/colors.css";'
             TextButton {
-                text: qsTr("Copy")
+                text: Api.t("copy")
                 kind: "text"
-                onClicked: Nav.copy('@import "' + colors.dir + '/colors.css";', qsTr("Copied"))
+                onClicked: Nav.copy('@import "' + colors.dir + '/colors.css";', Api.t("qt_copied"))
             }
         }
     }

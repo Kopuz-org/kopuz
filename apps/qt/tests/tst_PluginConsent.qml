@@ -47,9 +47,9 @@ TestCase {
             readsLibrary: true, readsAudio: true, keepsStorage: true }
         clickAction(plugin, "installPlugin")
         const labels = findChild(dialog.contentItem, "pluginAccess").text
-        verify(labels.includes("Reads your library"))
-        verify(labels.includes("Reads audio"))
-        verify(labels.includes("Keeps its own data"))
+        verify(labels.includes(Api.t("mac_reads_your_library")))
+        verify(labels.includes(Api.t("mac_reads_audio")))
+        verify(labels.includes(Api.t("mac_keeps_its_own_data")))
         verify(!labels.includes("$"))
         compare(confirm(), { id: plugin.id, network: ["$server", "$library:read", "$audio:read", "$storage:own"] })
         compare(plugin.network, ["$server"])
@@ -61,8 +61,8 @@ TestCase {
         clickAction(plugin, "updatePlugin")
         const labels = findChild(dialog.contentItem, "pluginAccess").text
         verify(labels.includes("new.test") && !labels.includes("old.test"))
-        verify(labels.includes("Controls playback") && labels.includes("Reads music folders"))
-        verify(!labels.includes("Reads your library"))
+        verify(labels.includes(Api.t("mac_controls_playback")) && labels.includes(Api.t("mac_reads_music_folders")))
+        verify(!labels.includes(Api.t("mac_reads_your_library")))
         compare(confirm(), { id: plugin.id, network: ["new.test", "$playback:control", "$library:read", "$storage:own", "$folders:read"] })
     }
 

@@ -613,7 +613,7 @@ Item {
             return Api.t("setting_locked_by_dropin", {path:lock.dropIn})
         if (lock.envVar)
             return Api.t("setting_locked_by_env", {var:lock.envVar})
-        return qsTr("Locked")
+        return Api.t("mac_locked")
     }
 
     function startJob(kind) {
@@ -915,9 +915,9 @@ Item {
         const request = minutes < 0 ? { endOfTrack: {} } : minutes > 0 ? { afterMs: minutes * 60000 } : {}
         Api.call("SetSleepTimer", request, () => {
             if (minutes > 0)
-                raise(qsTr("Pausing in %1 min").arg(minutes))
+                raise(Api.t("sleep_timer_left", { minutes }))
             else if (minutes < 0)
-                raise(qsTr("Pausing after this song"))
+                raise(Api.t("qt_sleep"))
         })
     }
 
@@ -1018,11 +1018,11 @@ Item {
             : (playlists.find(item => item.id === pin.id) ? Nav.playlistMenu(playlists.find(item => item.id === pin.id)) : [])
         const own = []
         if (index > 0)
-            own.push({ label: qsTr("Move Up"), icon: "arrow_up", action: () => store.movePin(index, index - 1) })
+            own.push({ label: Api.t("move_up"), icon: "arrow_up", action: () => store.movePin(index, index - 1) })
         if (index < pins.length - 1)
-            own.push({ label: qsTr("Move Down"), icon: "arrow_down", action: () => store.movePin(index, index + 1) })
+            own.push({ label: Api.t("move_down"), icon: "arrow_down", action: () => store.movePin(index, index + 1) })
         if (!entries.length)
-            own.push({ label: qsTr("Unpin from Sidebar"), icon: "star", action: () => store.togglePin(pin) })
+            own.push({ label: Api.t("unpin_from_sidebar"), icon: "star", action: () => store.togglePin(pin) })
         return own.length > 0 ? own.concat([{ divider: true }], entries) : entries
     }
 

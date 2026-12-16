@@ -93,7 +93,7 @@ Rectangle {
             size: 32
             toggle: true
             checked: Nav.section === "stats"
-            tip: Commands.tip("nav.stats", qsTr("Listening"))
+            tip: Commands.tip("nav.stats", Api.t("mac_listening"))
             onClicked: Nav.go("stats")
         }
         PanelToggle {}

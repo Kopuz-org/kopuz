@@ -180,7 +180,7 @@ Item {
         }
         TextButton {
             visible: !!(page.detail && page.detail.mixRadio)
-            text: qsTr("Mix")
+            text: Api.t("qt_mix")
             icon: "radio"
             kind: "outlined"
             onClicked: Store.play({ playlistRadio: { id: page.detail.mixRadio } })
@@ -204,7 +204,7 @@ Item {
         IconButton {
             id: options
             icon: "more"
-            tip: qsTr("More")
+            tip: Api.t("more_options")
             visible: entries.length > 0
             readonly property var entries: {
                 if (!page.detail)
@@ -212,13 +212,13 @@ Item {
                 const list = Nav.catalogEntries(page.detail.actions).filter(entry => entry.icon !== "person"
                     && (page.playlist ? entry.icon !== "check" : !["add", "check"].includes(entry.icon)))
                 if (page.detail.artistKey)
-                    list.push({ label: qsTr("Go to Artist"), icon: "person", action: () => Nav.openArtist(page.detail.artistKey, page.detail.subtitle) })
+                    list.push({ label: Api.t("go_to_artist"), icon: "person", action: () => Nav.openArtist(page.detail.artistKey, page.detail.subtitle) })
                 if (page.tracks.length > 0 && Store.canEditPlaylists)
                     list.push({ label: Api.t("add_to_playlist"), icon: "playlist_add", submenu: true, action: () => Nav.addToPlaylist(page.tracks) })
                 if (page.tracks.length > 0 && Store.capabilities.downloads)
                     list.push({ label: Api.t("downloader_download"), icon: "download", action: () => Nav.download(page.tracks) })
                 if (page.detail.webUrl)
-                    list.push({ divider: true }, { label: qsTr("Copy Link"), icon: "link", action: () => Nav.copy(page.detail.webUrl, qsTr("Copied")) })
+                    list.push({ divider: true }, { label: Api.t("mac_copy_link"), icon: "link", action: () => Nav.copy(page.detail.webUrl, Api.t("qt_copied")) })
                 if (page.playlist)
                     list.push(...Nav.catalogPlaylistMenu(page.detail))
                 return list

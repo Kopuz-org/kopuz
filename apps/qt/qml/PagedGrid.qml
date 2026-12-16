@@ -204,7 +204,7 @@ GridView {
             if (!grid.done)
                 grid.rows = []
             if (grid.rows.length === 0)
-                grid.failure = error.message || qsTr("Something went wrong")
+                grid.failure = error.message || Api.t("qt_error")
             else
                 Store.raise(error.message, "NOTICE_LEVEL_ERROR")
         })
@@ -272,9 +272,9 @@ GridView {
         visible: grid.rows.length === 0 && !grid.loading && (grid.done || grid.failure !== "")
         error: grid.failure !== ""
         icon: grid.emptyIcon
-        title: grid.failure !== "" ? qsTr("Couldn't load this") : grid.emptyTitle
+        title: grid.failure !== "" ? Api.t("settings_read_failed") : grid.emptyTitle
         detail: grid.failure !== "" ? grid.failure : grid.emptyDetail
-        actionLabel: grid.failure !== "" ? qsTr("Try Again") : grid.emptyActionLabel
+        actionLabel: grid.failure !== "" ? Api.t("update_retry") : grid.emptyActionLabel
         onAction: grid.failure !== "" ? (grid.call ? grid.reset() : Store.loadPlaylists()) : grid.emptyAction()
     }
 }
