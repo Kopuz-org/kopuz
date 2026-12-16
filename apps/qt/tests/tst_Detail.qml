@@ -31,6 +31,52 @@ TestCase {
         Api.waiting = []
     }
 
+    SignalSpy { id: menus; target: Nav; signalName: "menuRequested" }
+
+    function test_track_actions() {
+        const song = { key: "a", title: "First" }
+        Plugins.actions = [{ places: ["ACTION_PLACE_TRACK"], plugin: "one", id: "two", label: "Send" }]
+        try {
+            const library = Nav.trackMenu(song)
+            verify(!library.some(item => item.destructive || item.icon === "play"))
+            compare(library[library.length - 1].pluginId, "two")
+            const queue = Nav.trackMenu(song, { jump: () => QueueState.jump(1) })
+            compare(queue[0].icon, "play")
+            verify(!queue.some(item => item.pluginId || item.destructive))
+            const detail = Nav.trackMenu(song, { canDelete: true })
+            verify(detail.some(item => item.destructive))
+            const picked = Nav.tracksMenu([song, songs[1]])
+            compare(picked[0].label, "First +1")
+            verify(!picked.some(item => item.destructive))
+        } finally {
+            Plugins.actions = []
+        }
+    }
+
+    function test_folder_destinations() {
+        const mix = Store.playlists[0]
+        const menu = () => Nav.playlistMenu(mix)
+        const move = () => menu().find(item => item.label === Api.t("move_to_folder"))
+        verify(!move())
+        verify(!menu().some(item => item.label === Api.t("add_all_to_queue")))
+        Store.capabilities = { folders: true }
+        Store.playlistFolders = [{ id: "one", name: "One", playlistIds: ["mix"] }]
+        try {
+            menus.clear()
+            move().action()
+            const current = menus.signalArguments[0][0][0]
+            verify(current.checked)
+            current.action()
+            compare(Api.waiting.length, 0)
+            Store.playlistFolders = []
+            move().action()
+            verify(menus.signalArguments[1][0][0].disabled)
+            compare(menus.signalArguments[1][0][1].icon, "add")
+        } finally {
+            Store.playlistFolders = []
+        }
+    }
+
     function test_album_data() {
         return [{ tag: "kopuz" }, { tag: "material" }]
     }

@@ -181,6 +181,7 @@ ScrollPage {
     }
     TrackColumn {
         primaryList: true
+        menuDelete: !!Store.capabilities.deleteFromDisk
         table: listing
         reorder: page.reorderable ? page.move : null
         removeRows: page.editable ? indices => page.removeTracks(indices) : null

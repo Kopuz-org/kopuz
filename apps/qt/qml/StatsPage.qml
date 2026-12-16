@@ -79,7 +79,7 @@ PagedList {
         table: page.table
         selection: page.selection
         onPlay: page.whole ? Store.playTracks(page.rows, index, false) : Store.play({ filter:page.filter }, index)
-        onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData, () => song.play()), song, x, y)
+        onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData), song, x, y)
     }
 
     header: ColumnLayout {

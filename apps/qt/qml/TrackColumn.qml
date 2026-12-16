@@ -18,6 +18,7 @@ ColumnLayout {
     property var actions: []
     property bool primaryList: false
     property bool canDelete: false
+    property bool menuDelete: canDelete
     property var removeRows: null
     property var reorder: null
     property Selection selection: Selection {
@@ -25,6 +26,7 @@ ColumnLayout {
         selectable: column.selectable
         active: selectable && column.visible && column.primaryList && column.tracks.length > 0
         canDelete: column.canDelete
+        menuDelete: column.menuDelete
         remove: column.removeRows
         onCursor: index => {
             column.forceActiveFocus()
@@ -138,7 +140,7 @@ ColumnLayout {
                 keyed: column.activeFocus && column.current === entry.index
                 onPlay: column.playAt(entry.index)
                 onMenu: (x, y) => {
-                    let entries = Nav.trackMenu(entry.modelData, () => column.playAt(entry.index), column.actions[entry.index] || null)
+                    let entries = Nav.trackMenu(entry.modelData, { actions: column.actions[entry.index], canDelete: column.menuDelete })
                     if (column.extraMenu)
                         entries = entries.concat([{ divider: true }], column.extraMenu(entry.modelData, entry.index))
                     Nav.menu(entries, row, x, y)

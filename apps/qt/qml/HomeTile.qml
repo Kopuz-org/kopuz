@@ -28,7 +28,7 @@ Tile {
     }
     onMenu: (x, y) => {
         const entries = playlist ? Nav.playlistMenu(entry) : song || entry.via
-            ? Nav.trackMenu(entry.via || entry, () => tile.playOrPause()) : Nav.albumMenu(entry)
+            ? Nav.trackMenu(entry.via || entry) : Nav.albumMenu(entry)
         Nav.menu(entries, tile, x, y)
     }
 }

@@ -351,10 +351,12 @@ QtObject {
         const context = { playlist: { id: playlist.id } }
         const entries = [
             { label: Api.t("play"), icon: "play", hero: true, action: () => Store.play(context) },
-            { label: Api.t("shuffle"), icon: "shuffle", hero: true, action: () => Store.play(context, null, true) },
-            { label: Api.t("play_next"), icon: "queue", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_PLAY_NEXT", context: context }) },
-            { label: Api.t("add_to_queue"), icon: "playlist", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_APPEND", context: context }) }
+            { label: Api.t("shuffle"), icon: "shuffle", hero: true, action: () => Store.play(context, null, true) }
         ]
+        if (playlist.trackKeys?.length) {
+            entries.push({ label: Api.t("play_next"), icon: "queue", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_PLAY_NEXT", context }) },
+                { label: Api.t("add_all_to_queue"), icon: "playlist", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_APPEND", context }) })
+        }
         if (Store.capabilities.playlistRadio)
             entries.push({ label: qsTr("Start Station"), icon: "radio", hero: true, action: () => Store.play({ playlistRadio: { id: playlist.id } }) })
         entries.push({ divider: true }, { label: Store.isPinned("playlist", playlist.id) ? qsTr("Unpin from Sidebar") : qsTr("Pin to Sidebar"), icon: "star", action: () => Store.togglePin({ kind: "playlist", id: playlist.id, title: playlist.name }) })
@@ -364,14 +366,20 @@ QtObject {
             entries.push({ label: qsTr("Export as M3U…"), icon: "save", action: () => nav.exportPlaylist(playlist) })
         if (Store.capabilities.sync)
             entries.push({ label: Api.t("refresh"), icon: "refresh", action: () => Api.call("RefreshPlaylist", { id: playlist.id }, () => Store.raise(qsTr("Refreshing %1").arg(playlist.name))) })
-        if (Store.canEditPlaylists) {
+        if (Store.capabilities.folders) {
             const folder = nav.folderOf(playlist.id)
-            const moves = Store.playlistFolders.filter(item => !folder || item.id !== folder.id)
-                .map(item => ({ label: item.name, icon: "folder", action: () => Api.call("MovePlaylist", { playlistId: playlist.id, folderId: item.id }) }))
+            const moves = Store.playlistFolders.map(item => ({
+                label: item.name, icon: "folder", checked: item.id === folder?.id,
+                action: () => { if (item.id !== folder?.id) Api.call("MovePlaylist", { playlistId: playlist.id, folderId: item.id }) }
+            }))
+            if (!moves.length)
+                moves.push({ label: Api.t("no_folders_yet"), disabled: true })
             moves.push({ label: qsTr("New Folder…"), icon: "add", action: () => nav.newPlaylistFolder(playlist) })
             entries.push({ label: Api.t("move_to_folder"), icon: "folder", submenu: true, action: () => nav.submenu(moves) })
             if (folder)
                 entries.push({ label: qsTr("Remove from %1").arg(folder.name), icon: "remove", action: () => Api.call("MovePlaylist", { playlistId: playlist.id }) })
+        }
+        if (Store.canEditPlaylists) {
             entries.push({ divider: true })
             if (Store.capabilities.playlistDetails)
                 entries.push({ label: qsTr("Edit Details…"), icon: "edit", action: () => nav.detailsRequested(playlist) })
@@ -429,7 +437,7 @@ QtObject {
 
     function catalogMenu(item) {
         if (item.track && (item.kind === "CATALOG_ITEM_TRACK" || item.kind === "CATALOG_ITEM_EPISODE" || item.kind === "CATALOG_ITEM_VIDEO"))
-            return trackMenu(item.track, null, item.actions)
+            return trackMenu(item.track, { actions: item.actions })
         const entries = [{ label: Api.t("palette_hint_open"), icon: "open_full", action: () => nav.openItem(item) }]
         const own = catalogEntries(item.actions)
         if (own.length > 0)
@@ -439,12 +447,13 @@ QtObject {
         return entries
     }
 
-    function trackMenu(track, play, actions) {
+    function trackMenu(track, options = {}) {
         const entries = [
-            { label: Api.t("play"), icon: "play", action: play || (() => Store.playTracks([track], 0)) },
             { label: Api.t("play_next"), icon: "queue", action: () => Store.enqueue([track], true) },
             { label: Api.t("add_to_queue"), icon: "playlist", action: () => Store.enqueue([track], false) }
         ]
+        if (options.jump)
+            entries.unshift({ label: Api.t("play"), icon: "play", action: options.jump })
         if (Store.capabilities.trackRadio)
             entries.push({ label: qsTr("Start Station"), icon: "radio", action: () => Store.play({ trackRadio: { key: track.key } }) })
         if (Store.capabilities.sonicPath) {
@@ -461,7 +470,7 @@ QtObject {
         entries.push({ divider: true })
         const favorite = Store.isFavorite(track.key)
         entries.push({ label: favorite ? Api.t("remove_from_favorites") : Api.t("add_to_favorites"), icon: favorite ? "favorite" : "favorite_border", action: () => Store.setFavorite(track.key, !favorite) })
-        entries.push(...catalogEntries(actions || track.actions))
+        entries.push(...catalogEntries(options.actions || track.actions))
         if (Store.capabilities.ratings)
             entries.push({ label: Api.t("library_column_rating"), icon: "star", submenu: true, action: () => nav.rate(track) })
         if (Store.canEditPlaylists)
@@ -485,11 +494,13 @@ QtObject {
             more.push({ label: qsTr("Save Audio To…"), icon: "folder", action: () => nav.ripAudio([track]) })
         if (Hub.room)
             more.push({ label: qsTr("Add to Jam"), icon: "group", action: () => Hub.enqueue([track.key]) })
-        if (Store.capabilities.editTags)
-            more.push({ label: qsTr("Delete…"), icon: "delete", destructive: true, submenu: !!Store.capabilities.deleteFromDisk, action: () => nav.deleteTracks([track]) })
+        if (options.canDelete)
+            more.push({ label: Api.t(Store.capabilities.deleteFromDisk ? "delete_from_disk" : "remove_from_library"),
+                icon: "delete", destructive: true, action: () => nav.deleteTracks([track]) })
         entries.push({ divider: true }, ...more)
-        entries.push(...Plugins.menuEntries("ACTION_PLACE_TRACK", { tracks: [track.key] }))
         entries.push({ divider: true }, { label: qsTr("Copy Link"), icon: "link", action: () => nav.copyLink(track) })
+        if (!options.jump)
+            entries.push(...Plugins.menuEntries("ACTION_PLACE_TRACK", { tracks: [track.key] }))
         return entries
     }
 
@@ -519,17 +530,17 @@ QtObject {
             more.push({ label: qsTr("Edit Info…"), icon: "edit", action: () => nav.albumTracks(album, tracks => nav.batchEditRequested(tracks)) })
         if (Store.capabilities.editTags)
             more.push({ label: qsTr("Change Cover…"), icon: "edit", action: () => nav.pickArtwork({ album: album.id }) }, { label: Api.t("remove_cover"), icon: "remove", action: () => nav.removeArtwork({ album: album.id }) })
-        if (Store.capabilities.editTags)
-            more.push({ label: qsTr("Delete…"), icon: "delete", destructive: true, submenu: !!Store.capabilities.deleteFromDisk, action: () => nav.deleteAlbum(album) })
+        more.push({ label: Api.t(Store.capabilities.deleteFromDisk ? "delete_album" : "remove_from_cache"),
+            icon: "delete", destructive: true, action: () => nav.deleteAlbum(album) })
         if (more.length > 0)
             entries.push({ divider: true }, ...more)
-        entries.push(...Plugins.menuEntries("ACTION_PLACE_ALBUM", { album: album.id }))
         entries.push({ divider: true }, { label: qsTr("Copy Link"), icon: "link", action: () => Api.call("GetAlbumWebUrl", { id: album.id }, reply => {
             if (reply.url)
                 nav.copy(reply.url, qsTr("Copied"))
             else
                 Store.raise(Api.t("share_no_album_page"))
         }) })
+        entries.push(...Plugins.menuEntries("ACTION_PLACE_ALBUM", { album: album.id }))
         return entries
     }
 
@@ -819,7 +830,8 @@ QtObject {
 
     function deleteTracks(tracks) {
         const one = tracks.length === 1
-        const ask = disk => prompt({
+        const disk = !!Store.capabilities.deleteFromDisk
+        prompt({
             title: one ? qsTr("Delete %1?").arg(tracks[0].title) : qsTr("Delete %1 songs?").arg(tracks.length),
             icon: "delete",
             text: disk ? qsTr("The files are removed from your disk. This can't be undone.") : qsTr("They leave the library; the files stay where they are."),
@@ -827,18 +839,11 @@ QtObject {
             destructive: true,
             done: () => Api.call("DeleteTracks", { keys: tracks.map(track => track.key), fromDisk: disk }, () => Store.raise(one ? qsTr("Deleted %1").arg(tracks[0].title) : qsTr("Deleted %1 songs").arg(tracks.length)))
         })
-        if (!Store.capabilities.deleteFromDisk) {
-            ask(false)
-            return
-        }
-        submenu([
-            { label: qsTr("Remove from Library…"), icon: "remove", action: () => ask(false) },
-            { label: qsTr("Delete from Disk…"), icon: "delete", destructive: true, action: () => ask(true) }
-        ])
     }
 
     function deleteAlbum(album) {
-        const ask = disk => prompt({
+        const disk = !!Store.capabilities.deleteFromDisk
+        prompt({
             title: qsTr("Delete %1?").arg(album.title || qsTr("this album")),
             icon: "delete",
             text: disk ? qsTr("The album's files are removed from your disk. This can't be undone.") : qsTr("It leaves the library; the files stay where they are."),
@@ -846,27 +851,20 @@ QtObject {
             destructive: true,
             done: () => Api.call("DeleteAlbum", { id: album.id, fromDisk: disk }, () => {
                 Store.raise(qsTr("Deleted %1").arg(album.title || ""))
-                nav.back()
+                if (nav.trail[nav.trail.length - 1]?.properties?.albumId === album.id) nav.back()
             })
         })
-        if (!Store.capabilities.deleteFromDisk) {
-            ask(false)
-            return
-        }
-        submenu([
-            { label: qsTr("Remove from Library…"), icon: "remove", action: () => ask(false) },
-            { label: qsTr("Delete from Disk…"), icon: "delete", destructive: true, action: () => ask(true) }
-        ])
     }
 
     function albumTracks(album, done) {
         Api.all("GetAlbumTracks", { id: album.id }, reply => ({ items: reply.items || [], total: reply.total || 0 }), done)
     }
 
-    function tracksMenu(tracks, clear) {
+    function tracksMenu(tracks, clear, canDelete = false) {
         const keys = tracks.map(track => track.key)
         const done = () => { if (clear) clear() }
         const entries = [
+            { label: tracks[0].title + " +" + (tracks.length - 1), disabled: true },
             { label: qsTr("Play %1 Songs").arg(tracks.length), icon: "play", action: () => { Store.playTracks(tracks, 0); done() } },
             { label: Api.t("shuffle"), icon: "shuffle", action: () => { Store.playTracks(tracks, Math.floor(Math.random() * tracks.length), true); done() } },
             { label: Api.t("play_next"), icon: "queue", action: () => { Store.enqueue(tracks, true); done() } },
@@ -888,8 +886,9 @@ QtObject {
             more.push({ label: qsTr("Save Audio To…"), icon: "folder", action: () => nav.ripAudio(tracks) })
         if (Hub.room)
             more.push({ label: qsTr("Add to Jam"), icon: "group", action: () => Hub.enqueue(keys) })
-        if (Store.capabilities.editTags)
-            more.push({ label: qsTr("Delete…"), icon: "delete", destructive: true, submenu: Store.capabilities.deleteFromDisk, action: () => nav.deleteTracks(tracks) })
+        if (canDelete)
+            more.push({ label: Api.t(Store.capabilities.deleteFromDisk ? "delete_from_disk" : "remove_from_library"),
+                icon: "delete", destructive: true, action: () => nav.deleteTracks(tracks) })
         if (more.length > 0)
             entries.push({ divider: true }, ...more)
         entries.push(...Plugins.menuEntries("ACTION_PLACE_TRACK", { tracks: keys }))

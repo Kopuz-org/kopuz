@@ -96,7 +96,7 @@ ColumnLayout {
                 icon: "note"
                 onOpen: play()
                 onPlay: Store.play({ trackRadio: { key: modelData.key } })
-                onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData, () => song.play()), song, x, y)
+                onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData), song, x, y)
             }
         }
     }

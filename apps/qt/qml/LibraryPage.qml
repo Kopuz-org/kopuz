@@ -463,7 +463,7 @@ Item {
                 position: index
                 selection: trackList.selection
                 onPlay: page.play(index, false)
-                onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData, () => song.play()), song, x, y)
+                onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData), song, x, y)
             }
         }
     }

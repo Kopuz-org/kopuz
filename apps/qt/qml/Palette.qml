@@ -229,7 +229,7 @@ Popup {
             const hits = tracks.map((track, index) => ({
                 label: track.title, detail: track.artist, art: track.artwork, inert: box.stale,
                 run: () => box.playHit(tracks, index, results.kinds?.[index]),
-                menu: () => Nav.trackMenu(track, null, results.actions?.[index]), key: "t:" + track.key
+                menu: () => Nav.trackMenu(track, { actions: results.actions?.[index] }), key: "t:" + track.key
             }))
             add(Api.t("tracks"), failed ? [{ key: "retry", label: Api.t("palette_search_failed"), icon: "refresh",
                 detail: Api.t("retry"), retry: true }] : hits, 8, loading)
@@ -292,7 +292,7 @@ Popup {
 
     Timer {
         id: debounce
-        interval: 180
+        interval: 150
         onTriggered: box.fetch()
     }
 

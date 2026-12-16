@@ -9,6 +9,7 @@ QtObject {
     property var singleMenu: null
     property var remove: null
     property bool canDelete: false
+    property bool menuDelete: canDelete
     property bool selectable: true
     property bool active: false
     property var keys: ({})
@@ -186,7 +187,7 @@ QtObject {
             Nav.menu(singleMenu(tracks()[0]), item, x, y)
             return
         }
-        resolve(items => Nav.menu(Nav.tracksMenu(items, () => selection.clear()), item, x, y))
+        resolve(items => Nav.menu(Nav.tracksMenu(items, () => selection.clear(), selection.menuDelete), item, x, y))
     }
 
     function handles(event) {

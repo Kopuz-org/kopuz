@@ -101,7 +101,7 @@ ColumnLayout {
                         else if (modelData.kind === "playlist")
                             entries = Nav.playlistMenu(modelData.item)
                         else if (modelData.kind === "track")
-                            entries = Nav.trackMenu(modelData.item, () => tile.playItem())
+                            entries = Nav.trackMenu(modelData.item)
                         else if (modelData.kind === "catalog")
                             entries = Nav.catalogMenu(modelData.item)
                         if (entries.length > 0)

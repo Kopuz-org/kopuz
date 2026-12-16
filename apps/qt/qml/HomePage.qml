@@ -82,7 +82,7 @@ ScrollPage {
         radius: Theme.rounding.large
         color: Theme.surfaceContainerLow
         function menu(x, y) {
-            if (Store.track) Nav.menu(Nav.trackMenu(Store.track, () => Store.toggle()), resume, x, y, resumeArt, Nav.pictureName(Store.track.title, Store.track.artist))
+            if (Store.track) Nav.menu(Nav.trackMenu(Store.track), resume, x, y, resumeArt, Nav.pictureName(Store.track.title, Store.track.artist))
         }
         StateLayer {
             label: Api.t("home_continue") + " " + (Store.track?.title || "")

@@ -78,7 +78,7 @@ Item {
         }
     }
     function options(at) {
-        const entries = Nav.trackMenu(QueueState.tracks[at], () => queuePane.play(at)).filter(entry => !entry.destructive)
+        const entries = Nav.trackMenu(QueueState.tracks[at], { jump: () => queuePane.play(at) })
         const edits = []
         if (at > 0)
             edits.push({ label: Api.t("move_up"), icon: "arrow_up", action: () => queuePane.move(at, at - 1) })
