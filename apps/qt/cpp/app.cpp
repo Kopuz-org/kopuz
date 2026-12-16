@@ -3,6 +3,8 @@
 
 #include <QtCore/QEvent>
 #ifdef Q_OS_LINUX
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 #include <QtCore/QFileSystemWatcher>
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
@@ -102,10 +104,21 @@ public:
             refresh->setSingleShot(true);
             connect(refresh, &QTimer::timeout, root, [this, root] {
                 const auto theme = root->property("iconTheme").toString();
-                if (theme != QIcon::themeName()) {
+                // Qt lists only the icon directories that existed at startup, so a theme
+                // installed into a new ~/.local/share/icons would never be found.
+                auto paths = QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("icons"),
+                                                       QStandardPaths::LocateDirectory);
+                const QString legacy = QDir::homePath() + QStringLiteral("/.icons");
+                if (QFileInfo(legacy).isDir())
+                    paths.prepend(legacy);
+                for (const auto &path : QIcon::themeSearchPaths())
+                    if (!paths.contains(path))
+                        paths << path;
+                if (paths != QIcon::themeSearchPaths())
+                    QIcon::setThemeSearchPaths(paths);
+                if (theme != QIcon::themeName())
                     QIcon::setThemeName(theme);
-                    root->setProperty("desktopHints", values());
-                }
+                root->setProperty("desktopHints", values());
             });
             QQmlProperty(root, "iconTheme").connectNotifySignal(refresh, SLOT(start()));
             if (!root->property("iconTheme").toString().isEmpty())
@@ -228,20 +241,30 @@ private:
         return qobject_cast<QtWaylandClient::QWaylandWindow *>(native);
     }
 #endif
-    QStringList windowIcons() const
+    QVariantMap windowIcons() const
     {
         const auto desktops = session.split(':');
         const bool gnome = desktops.contains("GNOME", Qt::CaseInsensitive);
-        QStringList names;
+        QVariantMap icons;
         if (!gnome && !desktops.contains("KDE", Qt::CaseInsensitive))
-            return names;
+            return icons;
         for (auto action : {"close", "minimize", "maximize", "restore"}) {
             const QString name = QStringLiteral("window-") + action + (gnome ? "-symbolic" : "");
-            // A platform theme can return a non-null icon even without a working SVG decoder.
-            if (!QIcon::fromTheme(name).pixmap(16).isNull())
-                names << name;
+            // Quick's icon loader can miss platform-engine icons. Use the same decoded
+            // pixels we checked, and change the URL when the live theme changes.
+            const auto pixmap = QIcon::fromTheme(name).pixmap(QSize(16, 16), qApp->devicePixelRatio());
+            // Without Qt's SVG image plugin, KDE's icon engine returns a blank pixmap for
+            // Breeze's SVG-only symbols instead of a null one.
+            const auto image = pixmap.toImage().convertToFormat(QImage::Format_ARGB32);
+            bool painted = false;
+            for (int y = 0; y < image.height() && !painted; ++y)
+                for (int x = 0; x < image.width() && !painted; ++x)
+                    painted = qAlpha(image.pixel(x, y)) != 0;
+            QBuffer buffer;
+            if (painted && buffer.open(QIODevice::WriteOnly) && pixmap.save(&buffer, "PNG"))
+                icons.insert(name, QStringLiteral("data:image/png;base64,") + QString::fromLatin1(buffer.data().toBase64()));
         }
-        return names;
+        return icons;
     }
     QString kdeAccent;
 #endif

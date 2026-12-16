@@ -20,17 +20,15 @@ RowLayout {
             required property string modelData
             readonly property bool restore: modelData === "maximize" && group.host.visibility === Window.Maximized
             objectName: "window." + modelData
-            Layout.preferredWidth: 32
-            Layout.preferredHeight: 32
+            implicitWidth: 32
+            implicitHeight: 32
             display: AbstractButton.IconOnly
             text: modelData === "close" ? Api.t("close") : modelData === "minimize" ? Api.t("minimize")
                 : restore ? Api.t("restore_window") : Api.t("maximize")
             readonly property string actionName: restore ? "restore" : modelData
             readonly property string symbol: "window-" + actionName + (Desktop.plasma ? "" : "-symbolic")
-            readonly property bool themed: !!Desktop.hints.windowIcons?.includes(symbol)
             readonly property bool closeHover: modelData === "close" && (hovered || down)
-            icon.name: themed ? symbol : ""
-            icon.source: themed ? "" : "../assets/adwaita/window-" + actionName + "-symbolic.png"
+            icon.source: Desktop.hints.windowIcons?.[symbol] || "../assets/" + (Desktop.plasma ? "breeze/" : "adwaita/") + symbol + ".png"
             icon.width: 16
             icon.height: 16
             icon.color: closeHover ? Theme.m3onError : Theme.m3onSurface

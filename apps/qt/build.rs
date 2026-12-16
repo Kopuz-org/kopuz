@@ -31,6 +31,11 @@ fn main() {
             "assets/adwaita/window-restore-symbolic.png",
             "assets/adwaita/window-minimize-symbolic.png",
             "assets/adwaita/COPYING",
+            "assets/breeze/window-close.png",
+            "assets/breeze/window-maximize.png",
+            "assets/breeze/window-restore.png",
+            "assets/breeze/window-minimize.png",
+            "assets/breeze/COPYING",
         ])
         .qt_module("Widgets")
         .cpp_file("cpp/app.cpp")

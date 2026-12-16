@@ -40,11 +40,43 @@ TestCase {
                 verify(button.icon.source.toString().endsWith("/" + button.symbol + ".png"))
                 compare(button.icon.width, 16)
             }
-            view.desktopHints = { session: "GNOME", windowIcons: [maximize.symbol] }
-            compare(maximize.icon.name, "window-maximize-symbolic")
+            const fixture = close.icon.source.toString()
+            view.desktopHints = { session: "GNOME", windowIcons: { [maximize.symbol]: fixture } }
+            compare(maximize.icon.source.toString(), fixture)
             view.desktopHints = { session: "GNOME" }
             Daemon.portal = JSON.stringify({ "button-layout": "close,minimize,maximize:appmenu" })
             compare(findChild(root, "window.maximize").parent, findChild(root, "window.close").parent)
+        }
+    }
+
+    function test_plasma_custom_frame() {
+        Daemon.connected = true
+        Daemon.page = "nosetup,nav:left,home"
+        Theme.forced = "material"
+        UiPrefs.load([{ key: "ui.automaticFrame", value: "false" }])
+        Store.configView = { config: { titlebarMode: "TITLEBAR_MODE_SYSTEM" } }
+        const view = createTemporaryObject(shell, test, { visible: true, desktopHints: { session: "KDE" } })
+        const root = view.contentItem
+        const close = findChild(root, "window.close")
+        verify(!!close && !close.visible)
+        Store.configView = { config: { titlebarMode: "TITLEBAR_MODE_CUSTOM" } }
+        tryVerify(() => close.visible && close.width > 0)
+        for (const action of ["minimize", "maximize", "close"]) {
+            const button = findChild(root, "window." + action)
+            compare(button.symbol, "window-" + action)
+            verify(button.icon.source.toString().endsWith("/breeze/window-" + action + ".png"))
+            tryVerify(() => {
+                const pos = button.mapToItem(root, 0, 0)
+                if (pos.x < 0 || pos.x + button.width > root.width)
+                    return false
+                const image = grabImage(root)
+                const paper = image.pixel(pos.x + 1, pos.y + 1)
+                for (let y = 5; y < button.height - 5; ++y)
+                    for (let x = 5; x < button.width - 5; ++x)
+                        if (Theme.contrast(image.pixel(pos.x + x, pos.y + y), paper) >= 3)
+                            return true
+                return false
+            }, 2000, action)
         }
     }
 
