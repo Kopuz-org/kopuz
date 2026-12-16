@@ -8,7 +8,13 @@ final class Setup {
     private(set) var firstRun = false
     private(set) var saving = false
     private(set) var error: String?
+    private let daemon: Daemon
     private var revision = 0
+
+    init(daemon: Daemon = .shared) {
+        self.daemon = daemon
+    }
+
     var step: SetupStep = .language
     var added: String?
     var previous: String?
@@ -32,16 +38,28 @@ final class Setup {
         prefs.first { $0.key == "setup_complete" }?.value.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
     }
 
+    func removeAddedSource() async throws -> Bool {
+        guard let added, let api = daemon.api else { return false }
+        if let previous, previous != added, !(await daemon.activateSource(previous)) { return false }
+        if !originalIDs.contains(added) {
+            _ = try await api.deleteSource(.with { $0.id = added })
+            daemon.raise(.init(level: .info, text: fluent("mac_removed_the_source_added_during_setup")))
+        }
+        self.added = nil
+        await daemon.loadSources()
+        return true
+    }
+
     func read() async {
         let version = revision
-        guard let api = Daemon.shared.api,
+        guard let api = daemon.api,
               let list = try? await api.getFrontendPrefs(.with { $0.frontend = Pins.frontend }),
               !Task.isCancelled, version == revision, !saving else { return }
         restore(list.prefs)
     }
 
     func write(complete: Bool) async -> Bool {
-        guard !saving, let api = Daemon.shared.api else { return false }
+        guard !saving, let api = daemon.api else { return false }
         revision += 1
         saving = true
         error = nil
@@ -56,7 +74,7 @@ final class Setup {
             return true
         } catch {
             self.error = Daemon.describe(error)
-            Daemon.shared.raise(.failure(error))
+            daemon.raise(.failure(error))
             return false
         }
     }
@@ -387,28 +405,22 @@ private struct SetupGuide: View {
     }
 
     private func back() {
-        guard step == .music, let added else {
+        guard step == .music, added != nil else {
             if let previous = SetupStep(rawValue: step.rawValue - 1) { step = previous }
             return
         }
-        guard let api = daemon.api else { return }
         busy = true
         Task {
             defer { busy = false }
             do {
-                if let previous = setup.previous, previous != added {
-                    guard await daemon.activateSource(previous) else { failure = fluent("mac_couldn_t_restore_your_previous_source"); return }
+                guard try await setup.removeAddedSource() else {
+                    failure = fluent("mac_couldn_t_restore_your_previous_source")
+                    return
                 }
-                if !setup.originalIDs.contains(added) {
-                    _ = try await api.deleteSource(.with { $0.id = added })
-                    daemon.raise(.init(level: .info, text: fluent("mac_removed_the_source_added_during_setup")))
-                }
-                setup.added = nil
                 scanning = false
                 filling = false
                 failure = nil
                 jobIDs = []
-                await daemon.loadSources()
                 await counts()
                 form = service
             } catch { failure = Daemon.describe(error) }

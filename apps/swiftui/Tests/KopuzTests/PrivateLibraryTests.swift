@@ -1,0 +1,230 @@
+import Foundation
+import GRPCCore
+import KopuzProto
+import Testing
+@testable import Kopuz
+
+private let executable = ProcessInfo.processInfo.environment["KOPUZ_TEST_DAEMON"]
+
+/// Every case owns the socket, settings, database, marketplace and source directories
+/// for the full lifetime of its gRPC connection, including daemon restarts.
+@MainActor
+private final class PrivateLibrary {
+    let player = Daemon()
+    private var service: Process?
+    private var client: Task<Void, Never>?
+    private let root: URL
+    var music: URL { root.appending(path: "Music") }
+    var settings: URL { root.appending(path: "settings.toml") }
+    var registry: URL { root.appending(path: "radio.json") }
+    private var socket: String { root.appending(path: "test.sock").path }
+    private var marketplace: URL { root.appending(path: "index.json") }
+
+    init() {
+        let base = ProcessInfo.processInfo.environment["KOPUZ_TEST_ROOT"] ?? "/tmp"
+        root = URL(fileURLWithPath: base).appending(path: String(UUID().uuidString.prefix(12)))
+    }
+
+    func start() async throws -> KopuzClient {
+        try FileManager.default.createDirectory(at: music, withIntermediateDirectories: true)
+        if service == nil {
+            try """
+            auto_check_updates = false
+            radio_registries = [{ url = "\(registry.path)", enabled = true, is_default = true }]
+            """.write(to: settings, atomically: true, encoding: .utf8)
+            try """
+            {"registry_name":"Local","description":"Private test registry",
+             "stations":[{"id":"local-fm","manifest_url":"station.json"}]}
+            """.write(to: registry, atomically: true, encoding: .utf8)
+            try """
+            {"schema_version":"1","id":"local-fm","name":"Local FM","description":"Test",
+             "streams":[{"id":"main","name":"Main","url":"https://example.invalid/stream"}]}
+            """.write(to: root.appending(path: "station.json"), atomically: true, encoding: .utf8)
+            // A consent mismatch must be refused before the service tries to read either file.
+            try """
+            {"schema":1,"plugins":[{"id":"test-consent","name":"Private","version":"1.0","api":"0.2",
+             "integration":true,"network":["example.invalid"],"library":"read",
+             "manifest":{"url":"file://\(root.path)/unused.toml","sha256":""},
+             "component":{"url":"file://\(root.path)/unused.wasm","sha256":""}}]}
+            """.write(to: marketplace, atomically: true, encoding: .utf8)
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: try #require(executable))
+        process.arguments = ["--socket", socket, "--db-path", root.appending(path: "test.db").path, "--offline"]
+        process.environment = [
+            "HOME": root.path, "KOPUZ_RUNTIME_DIR": root.path, "KOPUZ_CONFIG_PATH": settings.path,
+            "KOPUZ_PLUGIN_DIR": root.appending(path: "plugins").path, "KOPUZ_PLUGIN_INDEX": marketplace.absoluteString
+        ]
+        try process.run()
+        service = process
+        try await eventually { FileManager.default.fileExists(atPath: self.socket) }
+        if client == nil {
+            let path = socket
+            client = Task { [player] in await player.run(socket: path, launchIfNeeded: false) }
+        } else {
+            player.retryNow()
+        }
+        try await eventually { self.player.connected }
+        return try #require(player.api)
+    }
+
+    func stop() {
+        guard let service, service.isRunning else { return }
+        service.terminate()
+        service.waitUntilExit()
+    }
+
+    func close() {
+        client?.cancel()
+        stop()
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func addMusic() async throws -> String {
+        try silentWave(seconds: 1).write(to: music.appending(path: "Silence.wav"))
+        let api = try #require(player.api)
+        let folders = String(decoding: try JSONEncoder().encode([music.path]), as: UTF8.self)
+        let draft = Kopuz_V1_SourceDraft.with {
+            $0.service = "folders"
+            $0.name = "Tests"
+            $0.values = [.with { $0.key = "directories"; $0.value = folders }]
+        }
+        let source = try await api.upsertSource(draft)
+        _ = try await api.selectSource(.with { $0.id = source.id })
+        await player.loadSources()
+        return source.id
+    }
+}
+
+@Suite(.serialized, .enabled(if: executable != nil))
+@MainActor
+struct PrivateLibraryTests {
+    @Test func settingsEditReloadAndLiveChange() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        _ = try await library.start()
+        let preferences = Preferences(daemon: library.player)
+        await preferences.load()
+        let target = !preferences.config.reduceAnimations
+        preferences.binding(\.reduceAnimations) { .reduceAnimations($0) }.wrappedValue = target
+        try await eventually { preferences.saved[.reduceAnimations] != nil }
+        let reloaded = Preferences(daemon: library.player)
+        await reloaded.load()
+        #expect(reloaded.config.reduceAnimations == target)
+        let old = try String(contentsOf: library.settings, encoding: .utf8)
+        let changed = old.replacingOccurrences(of: "reduce_animations = \(target)", with: "reduce_animations = \(!target)")
+        try #require(old != changed)
+        try changed.write(to: library.settings, atomically: true, encoding: .utf8)
+        try await eventually {
+            await reloaded.load()
+            return reloaded.config.reduceAnimations != target
+        }
+    }
+
+    @Test func setupRetainsTheSourceAndBackRemovesItAfterRestart() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        _ = try await library.start()
+        let player = library.player
+        let setup = Setup(daemon: player)
+        await setup.read()
+        let run = try #require(setup.run)
+        setup.step = .music
+        setup.originalIDs = Set(player.sources.map(\.id))
+        setup.previous = player.activeSource?.id
+        let id = try await library.addMusic()
+        setup.added = id
+        library.stop()
+        try await eventually { !player.connected }
+        try await player.handle(.with { $0.notice.level = .error; $0.notice.code = "daemon_gone" })
+        let api = try await library.start()
+        await setup.read()
+        #expect(setup.run == run)
+        #expect(setup.step == .music)
+        #expect(setup.added == id)
+        #expect(player.activeSource?.id == id)
+        #expect(player.notices.history.allSatisfy { !$0.daemonGone })
+        #expect(try await setup.removeAddedSource())
+        #expect(try await !api.getSources(.init()).sources.contains { $0.id == id })
+        #expect(await setup.write(complete: true))
+        let next = Setup(daemon: player)
+        await next.read()
+        #expect(next.run == nil)
+    }
+
+    @Test func reboundShortcutInvokesThePlayerAfterReload() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let api = try await library.start()
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let saved = Shortcuts(defaults: defaults)
+        let combo = KeyCombo("j", option: true)
+        saved.set(.mute, to: combo)
+        #expect(saved.set(.next, to: combo) == .mute)
+        let loaded = Shortcuts(defaults: defaults)
+        let command = try #require(Command.allCases.first { loaded.combo($0) == combo })
+        #expect(command == .mute)
+        let before = try await api.getPlayerState(.init()).muted
+        command.run(daemon: library.player)
+        try await eventually { try await api.getPlayerState(.init()).muted != before }
+    }
+
+    @Test func scanPublishesCompletionAndMetadataChanges() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let api = try await library.start()
+        _ = try await library.addMusic()
+        let job = try await api.startJob(.with { $0.kind = .scan })
+        try await eventually { library.player.finishedJobs.contains { $0.id == job.jobID && $0.success } }
+        #expect(library.player.jobs[job.jobID] == nil)
+        let track = try #require(try await api.getTracks(.init()).items.first)
+        var draft = TagDraft(track)
+        draft.title = "Quiet"
+        let patch = try #require(draft.patch(for: track))
+        let updated = try await api.updateTrackMetadata(patch)
+        #expect(updated.title == "Quiet")
+        #expect(try await api.getTracks(.init()).items.first?.title == "Quiet")
+    }
+
+    @Test func radioPinSurvivesGoingOffline() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let api = try await library.start()
+        let entries = try await api.getConfig(.init()).config.radioRegistries.filter(\.enabled)
+        try #require(entries.map(\.url) == [library.registry.path])
+        #expect(try await api.validateRadioRegistry(.with { $0.url = library.registry.path }).stations == 1)
+        _ = try await api.setOffline(.with { $0.offline = false })
+        try await eventually { try await api.getRadioStations(.init()).stations.contains { $0.id == "local-fm" } }
+        _ = try await api.pinRadioStation(.with { $0.id = "local-fm"; $0.pinned = true })
+        _ = try await api.setOffline(.with { $0.offline = true })
+        #expect(try await api.getRadioStations(.init()).stations.contains { $0.id == "local-fm" && $0.pinned })
+        _ = try await api.pinRadioStation(.with { $0.id = "local-fm"; $0.pinned = false })
+        #expect(try await !api.getRadioStations(.init()).stations.contains { $0.pinned })
+    }
+
+    @Test func integrationSettingPersistsAndTheDaemonRefusesIncompleteConsent() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let api = try await library.start()
+        let list = try await api.getPlugins(.init())
+        let plugin = try #require(list.plugins.first { $0.id == "test-consent" })
+        #expect(Set(plugin.consent) == ["example.invalid", "$library:read"])
+        do {
+            _ = try await api.installPlugin(.with { $0.id = plugin.id; $0.network = plugin.network })
+            Issue.record("The daemon accepted an undisclosed library grant")
+        } catch let error as RPCError {
+            #expect(error.code == .invalidArgument)
+            #expect(error.message.contains("permissions"))
+        }
+        for enabled in [false, true] {
+            _ = try await api.setIntegrationSettings(.with {
+                $0.id = "discord"
+                $0.values = [.with { $0.key = "presence"; $0.value = String(enabled) }]
+            })
+            let integration = try await api.getIntegrations(.init()).integrations.first { $0.id == "discord" }
+            #expect(integration?.fields.first { $0.key == "presence" }?.value == String(enabled))
+        }
+    }
+}

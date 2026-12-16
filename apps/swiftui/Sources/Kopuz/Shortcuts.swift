@@ -176,8 +176,7 @@ enum Command: String, CaseIterable, Identifiable {
     }
 
     @MainActor
-    func run() {
-        let daemon = Daemon.shared
+    func run(daemon: Daemon = .shared) {
         let shell = Shell.shared
         switch self {
         case .next: daemon.next()

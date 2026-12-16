@@ -7,7 +7,7 @@ import Testing
 private let binary = ProcessInfo.processInfo.environment["KOPUZ_TEST_DAEMON"]
 
 @MainActor
-private func eventually(_ condition: () async throws -> Bool) async throws {
+func eventually(_ condition: () async throws -> Bool) async throws {
     for _ in 0..<150 {
         if try await condition() { return }
         try await Task.sleep(for: .milliseconds(100))
@@ -188,7 +188,7 @@ func localLibraryRoundTrip() async throws {
     #expect(entire.rows.count == 201)
 }
 
-private func silentWave(seconds: UInt32 = 30) -> Data {
+func silentWave(seconds: UInt32 = 30) -> Data {
     let size: UInt32 = 44_100 * 2 * seconds
     var bytes = Data("RIFF".utf8)
     func append<T: FixedWidthInteger>(_ value: T) {
