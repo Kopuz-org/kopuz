@@ -152,7 +152,7 @@ RowLayout {
         icon: info.liked ? "favorite" : "favorite_border"
         iconColor: info.liked ? Theme.error : Theme.m3onSurfaceVariant
         size: info.buttonSize
-        tip: Api.t(info.liked ? "remove_from_favorites" : "add_to_favorites")
+        tip: Commands.tip("player.favorite", Api.t(info.liked ? "remove_from_favorites" : "add_to_favorites"))
         onClicked: Store.setFavorite(info.song.key, !info.liked)
     }
 

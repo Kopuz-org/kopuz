@@ -64,7 +64,7 @@ Rectangle {
                 size: Theme.toolbarButton
                 opacity: hover.hovered || focused ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
-                tip: Api.t("restore_full_player")
+                tip: Commands.tip("view.mini_player", Api.t("restore_full_player"))
                 onClicked: mini.expand()
             }
         }
@@ -74,7 +74,7 @@ Rectangle {
             spacing: Theme.spacing.small
             IconButton {
                 objectName: "miniShuffle"
-                tip: Store.shuffleLabel
+                tip: Commands.tip("player.shuffle", Store.shuffleLabel)
                 icon: "shuffle"
                 size: mini.buttonSize
                 toggle: true
@@ -85,7 +85,7 @@ Rectangle {
             IconButton {
                 icon: "previous"
                 size: mini.buttonSize
-                tip: Api.t("previous_track")
+                tip: Commands.tip("player.previous", Api.t("previous_track"))
                 disabled: !mini.song
                 onClicked: Store.previous()
             }
@@ -93,12 +93,12 @@ Rectangle {
             IconButton {
                 icon: "next"
                 size: mini.buttonSize
-                tip: Api.t("next_track")
+                tip: Commands.tip("player.next", Api.t("next_track"))
                 disabled: !mini.song
                 onClicked: Store.next()
             }
             IconButton {
-                tip: Api.t(mini.liked ? "remove_from_favorites" : "add_to_favorites")
+                tip: Commands.tip("player.favorite", Api.t(mini.liked ? "remove_from_favorites" : "add_to_favorites"))
                 icon: mini.liked ? "favorite" : "favorite_border"
                 iconColor: mini.liked ? Theme.error : Theme.m3onSurfaceVariant
                 size: mini.buttonSize

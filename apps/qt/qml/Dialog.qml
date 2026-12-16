@@ -9,6 +9,13 @@ Popup {
     default property alias content: body.data
     property alias actions: buttons.data
 
+    function reveal(item) {
+        const y = item.mapToItem(scroller.contentItem, 0, 0).y
+        scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height,
+            Math.max(y + item.height + Theme.spacing.small - scroller.height,
+                Math.min(scroller.contentY, y - Theme.spacing.small))))
+    }
+
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(560, (parent ? parent.width : 600) - 48)

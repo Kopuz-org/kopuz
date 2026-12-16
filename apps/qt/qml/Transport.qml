@@ -19,12 +19,12 @@ RowLayout {
         size: controls.buttonSize
         toggle: true
         checked: Store.shuffle
-        tip: Store.shuffleLabel
+        tip: Commands.tip("player.shuffle", Store.shuffleLabel)
         disabled: !Store.track
         onClicked: Store.toggleShuffle()
     }
     IconButton {
-        tip: Api.t("previous_track")
+        tip: Commands.tip("player.previous", Api.t("previous_track"))
         connected: controls.connected
         first: !UiPrefs.values.shuffle
         last: true
@@ -39,7 +39,7 @@ RowLayout {
         disabled: !Store.track
     }
     IconButton {
-        tip: Api.t("next_track")
+        tip: Commands.tip("player.next", Api.t("next_track"))
         connected: controls.connected
         first: true
         last: !UiPrefs.values.repeat
@@ -57,7 +57,7 @@ RowLayout {
         size: controls.buttonSize
         toggle: true
         checked: Store.loop !== "LOOP_MODE_NONE"
-        tip: Store.repeatLabel
+        tip: Commands.tip("player.repeat", Store.repeatLabel)
         disabled: !Store.track
         onClicked: Store.cycleLoop()
     }

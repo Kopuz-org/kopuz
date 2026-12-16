@@ -541,6 +541,7 @@ QtObject {
     }
 
     signal paletteRequested(string query)
+    property string shortcutQuery: ""
     signal shortcutsRequested
     signal fullScreenRequested
     signal fileRequested(var spec)

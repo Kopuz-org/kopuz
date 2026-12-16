@@ -268,6 +268,10 @@ Item {
                 loadPlaylists()
         } else if (event.sourceStatus) {
             loadSources()
+        } else if (event.frontendPrefsChanged) {
+            const change = event.frontendPrefsChanged
+            if (change.frontend === "qt" && change.keys?.includes("ui.shortcuts"))
+                UiPrefs.refreshShortcuts()
         } else if (event.configChanged) {
             loadSources()
             loadConfig()

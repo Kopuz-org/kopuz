@@ -9,34 +9,13 @@ Dialog {
 
     property string recording: ""
     property var conflict: null
-    onClosed: {
-        recording = ""
-        conflict = null
-    }
-
-    function shown(key) {
-        return !key.startsWith("Media") && key !== "Back" && key !== "Forward"
-    }
-
-    function record(id) {
-        conflict = null
-        recording = id
-        recorder.forceActiveFocus()
-    }
-
-    function take(sequence) {
-        const owner = Commands.owner(sequence, recording)
-        if (owner) {
-            conflict = { id: recording, sequence: sequence, owner: owner }
-            return
-        }
-        Commands.bindShortcut(recording, sequence)
-        recording = ""
-    }
-
+    property int cursor: 0
+    readonly property string current: commands[cursor]?.id || ""
     readonly property var groups: {
         const out = []
-        for (const command of Commands.list) {
+        for (const command of Commands.defaults) {
+            if (Nav.shortcutQuery && !command.label.toLowerCase().includes(Nav.shortcutQuery))
+                continue
             let group = out.find(item => item.name === command.group)
             if (!group) {
                 group = { name: command.group, commands: [] }
@@ -46,192 +25,225 @@ Dialog {
         }
         return out
     }
+    readonly property var commands: groups.reduce((items, group) => items.concat(group.commands), [])
+
+    onOpened: focusRow(0)
+    onClosed: {
+        recording = ""
+        conflict = null
+        Nav.shortcutQuery = ""
+    }
+    function focusRow(index) {
+        recording = ""
+        conflict = null
+        if (!commands.length) return
+        cursor = (index + commands.length) % commands.length
+        const row = rows.itemAt(cursor)
+        if (!row) return
+        row.target.forceActiveFocus(Qt.TabFocusReason)
+        reveal(row)
+    }
+    function record(index) {
+        if (recording === commands[index].id) {
+            focusRow(index)
+            return
+        }
+        cursor = index
+        conflict = null
+        recording = current
+        recorder.forceActiveFocus()
+    }
+    function clearBinding() {
+        Commands.bindShortcut(current, "")
+        focusRow(cursor)
+    }
+    function take(sequence) {
+        const owner = Commands.owner(sequence, recording)
+        if (owner) {
+            conflict = { sequence, owner }
+            Qt.callLater(() => { if (sheet.conflict) sheet.reveal(rows.itemAt(sheet.cursor)) })
+            return
+        }
+        Commands.bindShortcut(recording, sequence)
+        focusRow(cursor)
+    }
 
     Item {
         id: recorder
         width: 0
         height: 0
-        Keys.onShortcutOverride: event => event.accepted = sheet.recording !== ""
+        Keys.onShortcutOverride: event => event.accepted = !!sheet.recording
         Keys.onPressed: event => {
-            if (sheet.recording === "")
-                return
+            if (!sheet.recording) return
             event.accepted = true
+            if (event.isAutoRepeat) return
             if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier) {
-                sheet.recording = ""
-                sheet.conflict = null
+                sheet.focusRow(sheet.cursor)
+                return
+            }
+            if (sheet.conflict && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                Commands.bindShortcut(sheet.current, sheet.conflict.sequence)
+                sheet.focusRow(sheet.cursor)
                 return
             }
             const sequence = Commands.sequenceOf(event)
-            if (sequence)
-                sheet.take(sequence)
+            if (sequence) sheet.take(sequence)
         }
     }
 
     AppText {
         Layout.fillWidth: true
-        text: sheet.conflict ? qsTr("%1 already runs “%2”.").arg(Commands.keyLabel(sheet.conflict.sequence)).arg(sheet.conflict.owner.label)
-            : sheet.recording ? qsTr("Press the keys for “%1”. Escape cancels.").arg((Commands.get(sheet.recording) || {}).label || "")
-            : qsTr("Choose a shortcut to change it, then press the keys you want.")
-        color: sheet.conflict ? Theme.error : Theme.m3onSurfaceVariant
-        font.pixelSize: Theme.font.normal
+        text: Api.t("shortcuts_editor_hint")
+        color: Theme.m3onSurfaceVariant
         wrapMode: Text.Wrap
     }
-    RowLayout {
-        visible: !!sheet.conflict
-        spacing: 8
-        TextButton {
-            text: qsTr("Use It Here Instead")
-            onClicked: {
-                Commands.bindShortcut(sheet.conflict.id, sheet.conflict.sequence)
-                sheet.conflict = null
-                sheet.recording = ""
-            }
-        }
-        TextButton {
-            kind: "text"
-            text: Api.t("cancel")
-            onClicked: {
-                sheet.conflict = null
-                sheet.recording = ""
-            }
-        }
-    }
 
-    GridLayout {
+    ColumnLayout {
         Layout.fillWidth: true
-        columns: sheet.width > 600 ? 2 : 1
-        columnSpacing: 32
-        rowSpacing: 18
-
+        spacing: Theme.unit / 2
         Repeater {
-            model: sheet.groups
+            id: rows
+            model: sheet.commands
             delegate: ColumnLayout {
+                id: line
+                required property int index
                 required property var modelData
+                property alias target: target
+                readonly property bool active: sheet.recording === modelData.id
+                readonly property bool selected: sheet.cursor === index
+                readonly property var keys: Commands.get(modelData.id).keys.filter(key =>
+                    !key.startsWith("Media") && key !== "Back" && key !== "Forward")
                 Layout.fillWidth: true
-                Layout.alignment: Qt.AlignTop
-                spacing: 2
-
+                spacing: Theme.spacing.small
                 AppText {
-                    text: modelData.name
+                    visible: !line.index || line.modelData.group !== sheet.commands[line.index - 1]?.group
+                    text: line.modelData.group
                     color: Theme.primaryText
-                    font.pixelSize: Theme.font.normal
                     font.weight: Font.DemiBold
-                    Layout.bottomMargin: 4
+                    Layout.topMargin: Theme.spacing.normal
                 }
-                Repeater {
-                    model: modelData.commands
-                    delegate: Item {
-                        id: line
-                        required property var modelData
-                        readonly property var keys: modelData.keys.filter(sheet.shown).slice(0, 2)
-                        readonly property bool active: sheet.recording === modelData.id
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spacing.small
+                    Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: 34
-
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: Theme.rounding.small
-                            color: line.active ? Theme.secondaryContainer : "transparent"
-                            StateLayer {
-                                radius: parent.radius
-                                label: qsTr("Change the shortcut for %1").arg(line.modelData.label)
-                                onActivated: sheet.record(line.modelData.id)
-                            }
+                        implicitHeight: Math.max(Theme.toolbarButton, content.implicitHeight + Theme.spacing.small)
+                        radius: Theme.rounding.small
+                        color: line.active ? Theme.secondaryContainer : "transparent"
+                        StateLayer {
+                            id: target
+                            objectName: "command." + line.modelData.id
+                            focusable: line.selected || activeFocus
+                            label: line.modelData.label + " " + line.keys.map(Commands.keyLabel).join(" ")
+                            onActivated: sheet.record(line.index)
+                            Keys.onDownPressed: sheet.focusRow(line.index + 1)
+                            Keys.onUpPressed: sheet.focusRow(line.index - 1)
+                            Keys.onDeletePressed: sheet.clearBinding()
                         }
                         RowLayout {
+                            id: content
                             anchors.fill: parent
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 4
-                            spacing: 6
+                            anchors.leftMargin: Theme.spacing.normal
+                            anchors.rightMargin: Theme.spacing.normal
+                            spacing: Theme.spacing.small
                             AppText {
                                 Layout.fillWidth: true
                                 text: line.modelData.label
-                                color: Theme.m3onSurface
-                                font.pixelSize: Theme.font.normal
+                                color: line.active ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                                 elide: Text.ElideRight
                             }
                             AppText {
-                                visible: line.active
-                                text: Api.t("shortcuts_recording")
-                                color: Theme.m3onSecondaryContainer
+                                text: line.active ? Api.t("shortcuts_recording")
+                                    : line.keys.length ? line.keys.map(Commands.keyLabel).join("   ") : Api.t("shortcuts_unbound")
+                                color: line.active ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
                                 font.pixelSize: Theme.font.small
-                            }
-                            AppText {
-                                visible: !line.active && line.keys.length === 0
-                                text: Api.t("shortcuts_unbound")
-                                color: Theme.alpha(Theme.m3onSurfaceVariant, 0.7)
-                                font.pixelSize: Theme.font.small
-                            }
-                            Repeater {
-                                model: line.active ? [] : line.keys
-                                delegate: Rectangle {
-                                    required property string modelData
-                                    implicitWidth: keyLabel.implicitWidth + 14
-                                    implicitHeight: 24
-                                    radius: 6
-                                    color: Theme.surfaceContainerHighest
-                                    border.width: 1
-                                    border.color: Theme.outlineVariant
-                                    AppText {
-                                        id: keyLabel
-                                        anchors.centerIn: parent
-                                        text: Commands.keyLabel(modelData)
-                                        color: Theme.m3onSurfaceVariant
-                                        font.pixelSize: Theme.font.small
-                                    }
-                                }
-                            }
-                            IconButton {
-                                visible: UiPrefs.values.shortcuts[line.modelData.id] !== undefined
-                                icon: "refresh"
-                                size: 26
-                                focusable: false
-                                tip: qsTr("Reset to default")
-                                onClicked: Commands.reset(line.modelData.id)
                             }
                         }
+                    }
+                    TextButton {
+                        objectName: "clear." + line.modelData.id
+                        visible: line.selected && line.keys.length > 0
+                        kind: "text"
+                        text: Api.t("clear")
+                        onClicked: sheet.clearBinding()
+                    }
+                    IconButton {
+                        visible: UiPrefs.values.shortcuts[line.modelData.id] !== undefined
+                        icon: "refresh"
+                        size: Theme.toolbarButton
+                        tip: Api.t("theme_reset")
+                        onClicked: {
+                            Commands.reset(line.modelData.id)
+                            sheet.focusRow(line.index)
+                        }
+                    }
+                }
+                RowLayout {
+                    visible: line.active && !!sheet.conflict
+                    Layout.fillWidth: true
+                    AppText {
+                        Layout.fillWidth: true
+                        text: line.active && sheet.conflict ? Api.t("shortcuts_conflict", {
+                            key: Commands.keyLabel(sheet.conflict.sequence), command: sheet.conflict.owner.label
+                        }) : ""
+                        color: Theme.error
+                        wrapMode: Text.Wrap
+                    }
+                    TextButton {
+                        objectName: line.active ? "reassign" : ""
+                        text: Api.t("shortcuts_reassign")
+                        onClicked: {
+                            Commands.bindShortcut(sheet.current, sheet.conflict.sequence)
+                            sheet.focusRow(line.index)
+                        }
+                    }
+                    TextButton {
+                        kind: "text"
+                        text: Api.t("cancel")
+                        onClicked: sheet.focusRow(line.index)
                     }
                 }
             }
         }
+    }
 
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.alignment: Qt.AlignTop
-            spacing: 4
-            AppText {
-                text: qsTr("Lists")
-                color: Theme.primaryText
-                font.pixelSize: Theme.font.normal
-                font.weight: Font.DemiBold
-                Layout.bottomMargin: 4
-            }
-            Repeater {
-                model: [
-                    { label: qsTr("Play the focused song"), keys: "Enter" },
-                    { label: qsTr("Play it next"), keys: "Shift+Enter" },
-                    { label: qsTr("Add it to the queue"), keys: "Ctrl+Enter" },
-                    { label: qsTr("Open its menu"), keys: "Menu" },
-                    { label: qsTr("Select a range"), keys: "Shift+Click" },
-                    { label: qsTr("Add to the selection"), keys: "Ctrl+Click" },
-                    { label: qsTr("Select everything"), keys: "Ctrl+A" },
-                    { label: qsTr("Clear the selection"), keys: "Escape" }
-                ]
-                delegate: RowLayout {
-                    required property var modelData
+    ColumnLayout {
+        visible: !Nav.shortcutQuery
+        Layout.fillWidth: true
+        Layout.alignment: Qt.AlignTop
+        spacing: 4
+        AppText {
+            text: qsTr("Lists")
+            color: Theme.primaryText
+            font.pixelSize: Theme.font.normal
+            font.weight: Font.DemiBold
+            Layout.bottomMargin: 4
+        }
+        Repeater {
+            model: [
+                { label: qsTr("Play the focused song"), keys: "Enter" },
+                { label: qsTr("Play it next"), keys: "Shift+Enter" },
+                { label: qsTr("Add it to the queue"), keys: "Ctrl+Enter" },
+                { label: qsTr("Open its menu"), keys: "Menu" },
+                { label: qsTr("Select a range"), keys: "Shift+Click" },
+                { label: qsTr("Add to the selection"), keys: "Ctrl+Click" },
+                { label: qsTr("Select everything"), keys: "Ctrl+A" },
+                { label: qsTr("Clear the selection"), keys: "Escape" }
+            ]
+            delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                AppText {
                     Layout.fillWidth: true
-                    AppText {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 8
-                        text: modelData.label
-                        color: Theme.m3onSurface
-                        font.pixelSize: Theme.font.normal
-                    }
-                    AppText {
-                        text: Commands.keyLabel(modelData.keys)
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.small
-                    }
+                    Layout.leftMargin: 8
+                    text: modelData.label
+                    color: Theme.m3onSurface
+                    font.pixelSize: Theme.font.normal
+                }
+                AppText {
+                    text: Commands.keyLabel(modelData.keys)
+                    color: Theme.m3onSurfaceVariant
+                    font.pixelSize: Theme.font.small
                 }
             }
         }

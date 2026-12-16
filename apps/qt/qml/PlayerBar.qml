@@ -121,7 +121,7 @@ Rectangle {
             size: bar.buttonSize
             toggle: true
             checked: Nav.playerPaneOpen("lyrics")
-            tip: Api.t("lyrics")
+            tip: Commands.tip("view.lyrics", Api.t("lyrics"))
             onClicked: Nav.togglePane("lyrics")
         }
         IconButton {
@@ -132,7 +132,7 @@ Rectangle {
             size: bar.buttonSize
             toggle: true
             checked: Nav.playerPaneOpen("queue")
-            tip: Api.t("up_next")
+            tip: Commands.tip("view.queue", Api.t("up_next"))
             onClicked: Nav.togglePane("queue")
         }
         VolumeControl {
@@ -151,7 +151,7 @@ Rectangle {
         IconButton {
             icon: "open_full"
             size: bar.buttonSize
-            tip: Api.t("now_playing")
+            tip: Commands.tip("view.fullscreen", Api.t("now_playing"))
             onClicked: Nav.nowPlaying = !Nav.nowPlaying
         }
     }

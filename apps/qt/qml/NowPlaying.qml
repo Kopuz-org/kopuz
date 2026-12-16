@@ -225,7 +225,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: Theme.unit
                 IconButton {
-                    tip: Api.t(player.liked ? "remove_from_favorites" : "add_to_favorites")
+                    tip: Commands.tip("player.favorite", Api.t(player.liked ? "remove_from_favorites" : "add_to_favorites"))
                     disabled: !player.song
                     icon: player.liked ? "favorite" : "favorite_border"
                     iconColor: player.liked ? Theme.error : Theme.m3onSurfaceVariant

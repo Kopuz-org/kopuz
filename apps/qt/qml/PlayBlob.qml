@@ -38,7 +38,7 @@ Item {
         }
     }
 
-    Tooltip { shown: area.containsMouse; text: area.label }
+    Tooltip { shown: area.containsMouse || area.activeFocus; text: Commands.tip("player.toggle", area.label) }
     Repeater {
         model: ["play", "pause"]
         delegate: Icon {

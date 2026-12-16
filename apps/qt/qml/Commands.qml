@@ -35,8 +35,8 @@ QtObject {
         { id: "view.fullscreen", group: Api.t("view"), label: qsTr("Now Playing"), icon: "open_full", keys: ["F", "Ctrl+Shift+F"], typing: false, run: () => Nav.nowPlaying = !Nav.nowPlaying },
         { id: "view.player_on_other_display", group: Api.t("view"), label: Api.t("player_on_other_display"), icon: "open_full", keys: [], when: () => Application.screens.length > 1, run: () => Nav.stageRequested() },
         { id: "panel.reset_order", group: Api.t("view"), label: Api.t("panel_reset_order"), icon: "history", keys: [], when: () => UiPrefs.values.panelOrder.length > 0, run: () => Store.resetPanelOrder() },
-        { id: "view.mini_player", group: Api.t("view"), label: qsTr("Mini Player"), icon: "unfold", keys: ["Ctrl+M"], run: () => Nav.mini = !Nav.mini },
-        { id: "view.window_fullscreen", group: Api.t("view"), label: qsTr("Full Screen"), icon: "open_full", keys: ["F11"], run: () => Nav.fullScreenRequested() },
+        { id: "view.mini_player", group: Api.t("view"), label: qsTr("Mini Player"), icon: "unfold", keys: [Qt.platform.os === "osx" ? "Ctrl+Shift+M" : "Ctrl+M"], run: () => Nav.mini = !Nav.mini },
+        { id: "view.window_fullscreen", group: Api.t("view"), label: qsTr("Full Screen"), icon: "open_full", keys: Qt.platform.os === "osx" ? ["Ctrl+Meta+F", "F11"] : ["F11"], run: () => Nav.fullScreenRequested() },
 
         { id: "app.palette", group: qsTr("Go"), label: Api.t("command_palette"), icon: "search", keys: ["Ctrl+K", "Ctrl+P"], palette: false, run: () => Nav.paletteRequested("") },
         { id: "nav.search", group: qsTr("Go"), label: Api.t("search"), icon: "search", keys: ["Ctrl+F", "/"], typing: false, run: () => Nav.section === "library" && Nav.depth === 1 && !Nav.nowPlaying ? Nav.focusLibraryFilter() : Nav.paletteRequested("") },
@@ -72,7 +72,7 @@ QtObject {
                 next[command.id] = command.keys.filter(key => key !== sequence)
         }
         const original = defaults.find(command => command.id === id)
-        next[id] = [sequence].concat(original.keys.filter(key => key.startsWith("Media") && key !== sequence))
+        next[id] = (sequence ? [sequence] : []).concat(original.keys.filter(key => key.startsWith("Media") && key !== sequence && !owner(key, id)))
         UiPrefs.set("shortcuts", next)
     }
 
@@ -82,8 +82,14 @@ QtObject {
 
     function reset(id) {
         const next = id ? Object.assign({}, UiPrefs.values.shortcuts) : {}
-        if (id)
+        if (id) {
+            const restored = defaults.find(command => command.id === id).keys
+            for (const command of list) {
+                if (command.id !== id && command.keys.some(key => restored.includes(key)))
+                    next[command.id] = command.keys.filter(key => !restored.includes(key))
+            }
             delete next[id]
+        }
         UiPrefs.set("shortcuts", next)
     }
 
@@ -133,11 +139,21 @@ QtObject {
     }
 
     function tip(id, label) {
-        const key = get(id)?.keys[0]
+        const key = get(id)?.keys.find(value => !value.startsWith("Media") && !["Back","Forward"].includes(value))
         return key ? label + "  " + keyLabel(key) : label
     }
 
     function keyLabel(sequence) {
-        return sequence.replace("Ctrl+", Qt.platform.os === "osx" ? "⌘" : "Ctrl+").replace("Right", "→").replace("Left", "←").replace("Up", "↑").replace("Down", "↓")
+        const symbols = { Left: "←", Right: "→", Up: "↑", Down: "↓" }
+        const mac = Qt.platform.os === "osx"
+        if (mac)
+            Object.assign(symbols, { Tab: "⇥", Return: "↩", Enter: "⌤", Backspace: "⌫", Delete: "⌦", Escape: "⎋" })
+        return sequence.split(", ").map(stroke => {
+            const prefix = stroke.match(/^(?:(?:Ctrl|Alt|Shift|Meta)\+)*/)[0]
+            const key = stroke.slice(prefix.length)
+            const modifiers = mac ? [["Meta", "⌃"], ["Alt", "⌥"], ["Shift", "⇧"], ["Ctrl", "⌘"]]
+                .filter(pair => prefix.includes(pair[0])).map(pair => pair[1]).join("") : prefix
+            return modifiers + (symbols[key] || key)
+        }).join(" ")
     }
 }

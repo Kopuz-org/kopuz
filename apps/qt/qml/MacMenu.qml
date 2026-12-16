@@ -30,7 +30,7 @@ Platform.MenuBar {
     }
     Platform.Menu {
         title: Api.t("menu_window")
-        Platform.MenuItem { text: Api.t("minimize"); onTriggered: bar.window.showMinimized() }
+        Platform.MenuItem { text: Api.t("minimize"); shortcut: "Ctrl+M"; onTriggered: bar.window.showMinimized() }
         Platform.MenuItem { text: Api.t("menu_zoom"); onTriggered: bar.window.toggleMaximized() }
     }
 }

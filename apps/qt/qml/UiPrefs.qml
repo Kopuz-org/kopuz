@@ -71,7 +71,24 @@ QtObject {
             track.bitrate ? track.bitrate + " kbps" : ""].filter(part => !!part).join(" · ") : ""
     }
 
+    property int shortcutRevision: 0
+    function refreshShortcuts() {
+        const revision = ++shortcutRevision
+        Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
+            if (revision !== prefs.shortcutRevision) return
+            const entry = (reply.prefs || []).find(item => item.key === "ui.shortcuts")
+            let shortcuts
+            try {
+                shortcuts = entry ? JSON.parse(entry.value) : {}
+            } catch (ignored) { return }
+            if (!shortcuts || typeof shortcuts !== "object" || Array.isArray(shortcuts)) return
+            if (JSON.stringify(prefs.values.shortcuts) !== JSON.stringify(shortcuts))
+                prefs.values = Object.assign({}, prefs.values, { shortcuts })
+        })
+    }
+
     function load(entries) {
+        ++shortcutRevision
         const next = Object.assign({}, defaults)
         const pane = entries.find(entry => entry.key === "pane_width")
         if (pane && Number(pane.value) >= 280)
@@ -134,6 +151,7 @@ QtObject {
     }
 
     function save(changes) {
+        if (changes.shortcuts) ++shortcutRevision
         values = Object.assign({}, values, changes)
         const entries = Object.keys(changes).map(key => ({ key: "ui." + key, value: JSON.stringify(changes[key]) }))
         Api.call("SetFrontendPrefs", { frontend: "qt", entries: entries },

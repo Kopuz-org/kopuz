@@ -31,6 +31,8 @@ Item {
             const section = categories[i]
             if (!query || section.label.toLowerCase().includes(query))
                 list.push({ section, label: section.label })
+            if (query && section.id === "interface" && Commands.list.some(cmd => cmd.label.toLowerCase().includes(query)))
+                list.push({ section, label: Api.t("keyboard_shortcuts"), shortcutQuery: query })
             const loader = pages.itemAt(i)
             if (query && loader && loader.item)
                 list.push(...loader.item.matches(query, section))
@@ -41,7 +43,10 @@ Item {
     function choose(entry) {
         category = entry.section.id
         search.text = ""
-        if (entry.target)
+        if (entry.shortcutQuery) {
+            Nav.shortcutQuery = entry.shortcutQuery
+            Nav.shortcutsRequested()
+        } else if (entry.target)
             pages.itemAt(categories.indexOf(entry.section)).item.reveal(entry.target)
     }
 
@@ -204,7 +209,7 @@ Item {
                             elide: Text.ElideRight
                         }
                         AppText {
-                            visible: !!entry.modelData.target
+                            visible: !!entry.modelData.target || !!entry.modelData.shortcutQuery
                             Layout.fillWidth: true
                             text: entry.modelData.section.label
                             color: Theme.m3onSurfaceVariant
