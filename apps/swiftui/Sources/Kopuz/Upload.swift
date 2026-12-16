@@ -339,8 +339,8 @@ final class RipSession {
     func finished(_ outcome: JobOutcome) {
         guard outcome.kind == .audioRip, outcome.id == jobID || starting else { return }
         jobID = nil
-        message = stopping || outcome.stopped ? fluent("mac_cancelled") : outcome.message
         failed = !stopping && !outcome.stopped && !outcome.success
+        message = failed ? outcome.message : fluent(outcome.success ? "cd_rip_finished" : "cd_rip_cancelled")
         stopping = false
     }
 }
@@ -349,35 +349,42 @@ struct RipSheet: View {
     var body: some View {
         @Bindable var session = RipSession.shared
         VStack(alignment: .leading, spacing: 16) {
-            Text(fluent("mac_save_audio")).font(.title2.bold())
-            HStack {
-                TextField(fluent("mac_output_folder"), text: $session.folder)
-                Button(fluent("choose") + "…") {
-                    if let path = chooseFolders(multiple: false).first { session.folder = path }
+            Text(fluent("cd_rip_flac")).font(.title2.bold())
+            Text(fluent("cd_rip_help")).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(fluent("cd_output_directory"))
+                HStack {
+                    TextField(fluent("cd_output_directory"), text: $session.folder)
+                        .labelsHidden()
+                    Button(fluent("choose") + "…") {
+                        if let path = chooseFolders(multiple: false).first { session.folder = path }
+                    }
                 }
             }
             .disabled(session.busy)
             if let id = session.jobID, let job = Daemon.shared.jobs[id] {
                 ProgressView(value: job.total > 0 ? Double(min(job.current, job.total)) : nil, total: Double(max(1, job.total))) {
-                    Text(job.hasMessage ? job.message : job.phase)
+                    if job.hasMessage { Text(job.message) }
                 }
                 .progressViewStyle(.linear)
             } else if session.busy {
-                ProgressView(fluent("mac_preparing_audio") + "…").progressViewStyle(.linear)
+                ProgressView().progressViewStyle(.linear)
             } else if let message = session.message {
-                Label(message, systemImage: session.failed ? "exclamationmark.triangle" : "info.circle")
+                Label(message, systemImage: session.failed ? "exclamationmark.triangle" : "checkmark.circle")
                     .foregroundStyle(session.failed ? Color.red : Color.secondary)
                     .textSelection(.enabled)
             }
+            if session.busy {
+                Text(fluent("cd_rip_runs_on")).font(.callout).foregroundStyle(.secondary)
+            }
             HStack {
                 Spacer()
+                Button(fluent(session.busy ? "cd_rip_hide" : "close")) { session.shown = false }.keyboardShortcut(.cancelAction)
                 if session.busy {
-                    Button(session.stopping ? fluent("mac_stopping") + "…" : fluent("cancel")) { Task { await session.stop() } }
+                    Button(fluent("cancel")) { Task { await session.stop() } }
                         .disabled(session.stopping || session.starting)
-                    Button(fluent("cd_rip_hide")) { session.shown = false }.keyboardShortcut(.cancelAction)
                 } else {
-                    Button(session.message == nil ? fluent("cancel") : fluent("close")) { session.shown = false }.keyboardShortcut(.cancelAction)
-                    Button(fluent("mac_start")) { Task { await session.start() } }
+                    Button(fluent("cd_rip_flac")) { Task { await session.start() } }
                         .disabled(session.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .keyboardShortcut(.defaultAction)
                 }
