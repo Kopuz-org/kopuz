@@ -169,14 +169,15 @@ enum PaletteTarget {
             }
             if CatalogRateItems.offered(actions) {
                 let menu = CatalogRateItems(item: item)
-                let liked = actions.rating == .like
-                let disliked = actions.rating == .dislike
+                let rating = CatalogChanges.shared.rating(item)
+                let liked = rating == .like
+                let disliked = rating == .dislike
                 add("like", liked ? "Remove Like" : "Like", "hand.thumbsup") { menu.rate(liked ? .none : .like) }
                 add("dislike", disliked ? "Remove Dislike" : "Dislike", "hand.thumbsdown") { menu.rate(disliked ? .none : .dislike) }
             }
             if CatalogHistoryItem.offered(item) {
                 add("history", "Remove from History", "clock.arrow.circlepath") {
-                    Task { _ = await daemon.perform { try await $0.removeFromHistory(.with { $0.token = actions.historyToken }) } }
+                    CatalogChanges.shared.remove(item)
                 }
             }
         }

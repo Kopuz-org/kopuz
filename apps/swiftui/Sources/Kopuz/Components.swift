@@ -96,6 +96,7 @@ struct TrackRow: View {
     var inPlayingList = true
     var numbered = false
     var showsAlbum = true
+    var showsArtist = true
     var separator = false
     var edits = RowEdits()
     var picking: TrackPicking?
@@ -141,10 +142,12 @@ struct TrackRow: View {
                 Text(track.title)
                     .foregroundStyle(current ? colors["accent-soft"] ?? .accentColor : colors["text"] ?? .primary)
                     .lineLimit(1)
-                Text(track.artist)
-                    .font(.callout)
-                    .foregroundStyle(colors["text-muted"] ?? .secondary)
-                    .lineLimit(1)
+                if showsArtist {
+                    Text(track.artist)
+                        .font(.callout)
+                        .foregroundStyle(colors["text-muted"] ?? .secondary)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if showsAlbum {
@@ -799,13 +802,10 @@ final class CatalogMarks {
         set(mark, actions, on: !isOn(mark, actions))
     }
 
-    /// Show the mark at once, and put it back with the daemon's notice when the source refuses.
     func set(_ mark: Mark, _ actions: Kopuz_V1_CatalogActions, on: Bool) {
         guard let ref = ref(mark, actions) else { return }
         let slot = slot(mark, ref)
         guard !sending.contains(slot) else { return }
-        let before = isOn(mark, actions)
-        taken[slot] = on
         sending.insert(slot)
         Task {
             let answer = await daemon.perform { api in
@@ -821,7 +821,7 @@ final class CatalogMarks {
                 }
             }
             sending.remove(slot)
-            if answer == nil { taken[slot] = before }
+            if answer != nil { taken[slot] = on }
         }
     }
 }

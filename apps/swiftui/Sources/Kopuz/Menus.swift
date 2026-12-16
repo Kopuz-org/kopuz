@@ -231,7 +231,7 @@ struct CatalogRateItems: View {
     var body: some View {
         let actions = item.actions
         if Self.offered(actions) {
-            let rating = actions.hasRating ? actions.rating : .none
+            let rating = CatalogChanges.shared.rating(item)
             Button(rating == .like ? "Remove Like" : "Like", systemImage: rating == .like ? "hand.thumbsup.fill" : "hand.thumbsup") {
                 rate(rating == .like ? .none : .like)
             }
@@ -242,13 +242,7 @@ struct CatalogRateItems: View {
     }
 
     func rate(_ rating: Kopuz_V1_Rating) {
-        let ref = item.actions.rateRef
-        Task {
-            if await daemon.perform({ try await $0.rate(.with {
-                $0.itemRef = ref
-                $0.rating = rating
-            }) }) != nil { changed() }
-        }
+        CatalogChanges.shared.rate(item, to: rating, changed: changed)
     }
 }
 
@@ -265,10 +259,7 @@ struct CatalogHistoryItem: View {
     var body: some View {
         if Self.offered(item) {
             Button("Remove from History", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") {
-                let token = item.actions.historyToken
-                Task {
-                    if await daemon.perform({ try await $0.removeFromHistory(.with { $0.token = token }) }) != nil { changed() }
-                }
+                CatalogChanges.shared.remove(item, changed: changed)
             }
         }
     }

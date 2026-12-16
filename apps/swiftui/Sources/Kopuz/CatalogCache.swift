@@ -1,0 +1,146 @@
+import GRPCCore
+import KopuzProto
+import SwiftUI
+
+typealias CatalogDetail = Kopuz_V1_CatalogDetail
+typealias CatalogKind = Kopuz_V1_CatalogItemKind
+
+@MainActor
+final class CatalogCache {
+    static let shared = CatalogCache()
+
+    struct Key: Hashable {
+        let kind: CatalogKind
+        let id: String
+    }
+
+    struct Page {
+        let detail: CatalogDetail
+        let fetched: ContinuousClock.Instant
+        func fresh(at time: ContinuousClock.Instant = .now) -> Bool { time - fetched < .seconds(600) }
+    }
+
+    private var pages: [Key: Page] = [:]
+    private var epoch = 0
+    private var dwell: Task<Void, Never>?
+    private var armed: Key?
+
+    func clear() {
+        epoch += 1
+        dwell?.cancel()
+        armed = nil
+        pages.removeAll()
+    }
+
+    func page(_ key: Key) -> Page? { pages[key] }
+
+    func store(_ detail: CatalogDetail, for key: Key, now: ContinuousClock.Instant = .now) {
+        pages[key] = Page(detail: detail, fetched: now)
+        if pages.count > 64, let oldest = pages.min(by: { $0.value.fetched < $1.value.fetched }) {
+            pages[oldest.key] = nil
+        }
+    }
+
+    func hover(_ key: Key, inside: Bool) {
+        guard key.kind == .album || key.kind == .playlist else { return }
+        guard inside || armed == key else { return }
+        dwell?.cancel()
+        armed = nil
+        guard inside, pages[key]?.fresh() != true else { return }
+        armed = key
+        dwell = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let api = Daemon.shared.api else { return }
+            _ = try? await fetch(key, api: api)
+        }
+    }
+
+    func fetch(_ key: Key, api: KopuzClient, refresh: Bool = false) async throws -> CatalogDetail {
+        guard !Daemon.shared.switching else { throw CancellationError() }
+        if !refresh, let page = pages[key], page.fresh() { return page.detail }
+        let ticket = epoch
+        let result: CatalogDetail
+        do {
+            result = try await api.getCatalogDetail(.with { $0.kind = key.kind; $0.id = key.id })
+        } catch {
+            // Some sources route albums through the playlist link.
+            guard key.kind == .playlist, !Task.isCancelled, ticket == epoch else { throw error }
+            result = try await api.getCatalogDetail(.with { $0.kind = .album; $0.id = key.id })
+        }
+        try Task.checkCancellation()
+        guard ticket == epoch, !Daemon.shared.switching else { throw CancellationError() }
+        store(result, for: key)
+        return result
+    }
+}
+
+struct CatalogFailure: Equatable {
+    let message: String
+    let signedOut: Bool
+    let unsupported: Bool
+
+    init(_ error: any Error) {
+        let code = (error as? RPCError)?.code
+        message = Daemon.describe(error)
+        signedOut = code == .failedPrecondition || code == .unauthenticated
+        unsupported = code == .unimplemented
+    }
+}
+
+struct CatalogRecovery: View {
+    let failure: CatalogFailure
+    let retry: () -> Void
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        if failure.signedOut {
+            let name = Daemon.shared.activeSource?.name ?? String(localized: "Your Music Source")
+            ContentUnavailableView {
+                Label("Sign In to \(name)", systemImage: "person.crop.circle")
+            } actions: {
+                Button("Sign In…") {
+                    UserDefaults.standard.set("sources", forKey: "settings.tab")
+                    SettingsSelection.shared.query = ""
+                    openSettings()
+                }
+                .glassButton(prominent: true)
+            }
+        } else {
+            ContentUnavailableView {
+                Label("Couldn’t Load Music", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(failure.message)
+            } actions: {
+                Button("Retry", action: retry)
+            }
+        }
+    }
+}
+
+struct CatalogPlaceholder: View {
+    @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Loading music").font(.title2.bold())
+            HStack(spacing: 18) {
+                ForEach(0..<4) { _ in
+                    VStack(alignment: .leading, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 10).fill(.quaternary).aspectRatio(1, contentMode: .fit)
+                        Text("Album title")
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 28)
+        .redacted(reason: .placeholder)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading music")
+        .opacity(pulse ? 0.55 : 1)
+        .onAppear {
+            guard !reduced, !Preferences.shared.window.reduceAnimations else { return }
+            withAnimation(.easeInOut(duration: 1).repeatForever()) { pulse = true }
+        }
+    }
+}

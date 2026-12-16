@@ -486,6 +486,8 @@ final class Daemon {
         guard let api, let answer = try? await api.getSources(.init()) else { return }
         if activeSource?.id != answer.sources.first(where: \.active)?.id {
             playbackError = nil
+            CatalogCache.shared.clear()
+            CatalogChanges.shared.clear()
             Downloads.shared.clear()
         }
         sources = answer.sources
@@ -643,7 +645,9 @@ final class Daemon {
             if done == nil {
                 if favorite { favorites.remove(key) } else { favorites.insert(key) }
                 await loadFavorites()
-            } else if !favorite {
+            } else if source == activeSource?.id {
+                CatalogChanges.shared.changedFavorite(key, on: favorite)
+                guard !favorite else { return }
                 raise(.init(level: .info, text: fluent("unfavorited_count", ["count": "1"])) { [weak self] in
                     guard let self, activeSource?.id == source else { return }
                     setFavorite(key, true)
@@ -708,6 +712,7 @@ final class Daemon {
         guard !switching else { return false }
         if activeSource?.id == id { return true }
         switching = true
+        CatalogCache.shared.clear()
         defer { switching = false }
         guard await perform({ try await $0.selectSource(.with { $0.id = id }) }) != nil else { return false }
         Shell.shared.sourceChanged()

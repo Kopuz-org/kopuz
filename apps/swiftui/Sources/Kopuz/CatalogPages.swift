@@ -7,6 +7,26 @@ typealias CatalogShelf = Kopuz_V1_CatalogShelf
 /// One shelf of a source's catalog, drawn the way the source lays it out: covers in a row or a
 /// grid, songs as rows, or one large feature.
 struct CatalogShelfView: View {
+    let shelf: CatalogShelf
+    var compact = false
+    var searching = false
+    var artist: String?
+
+    var body: some View {
+        let shown = visibleShelf
+        if !shown.items.isEmpty {
+            ShelfContent(shelf: shown, compact: compact, searching: searching, artist: artist)
+        }
+    }
+
+    private var visibleShelf: CatalogShelf {
+        var shown = shelf
+        shown.items.removeAll { CatalogChanges.shared.removed($0.actions) }
+        return shown
+    }
+}
+
+private struct ShelfContent: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let shelf: CatalogShelf
@@ -14,13 +34,12 @@ struct CatalogShelfView: View {
     var compact = false
     /// A shelf of search results, where a song row follows the source's search behaviour.
     var searching = false
+    var artist: String?
 
     var body: some View {
         let tracks = shelf.items.filter(\.hasTrack).map(\.track)
-        let rows = (shelf.layout == .list || shelf.layout == .trackGrid) && tracks.count == shelf.items.count
-        let mixed = shelf.layout == .list || shelf.layout == .trackGrid
         // Items with no picture at all (moods, genres) are links by name, not covers.
-        let bare = !shelf.items.isEmpty && !shelf.items.contains(where: \.hasArtwork)
+        let bare = shelf.items.allSatisfy { !$0.hasArtwork && !$0.hasTrack && !$0.kind.playable && $0.kind != .artist }
         if bare, shelf.layout == .grid, !compact {
             VStack(alignment: .leading, spacing: 10) {
                 heading
@@ -50,31 +69,53 @@ struct CatalogShelfView: View {
                 .shelfOverflow()
             }
         } else {
-            shelfBody(tracks: tracks, rows: rows, mixed: mixed)
+            shelfBody(tracks: tracks)
         }
     }
 
     @ViewBuilder
-    private func shelfBody(tracks: [Track], rows: Bool, mixed: Bool) -> some View {
-        switch rows ? .list : (mixed ? .carousel : shelf.layout) {
+    private func shelfBody(tracks: [Track]) -> some View {
+        switch shelf.layout {
+        case .hero:
+            VStack(alignment: .leading, spacing: 12) {
+                heading
+                if let first = shelf.items.first {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 20) {
+                            tile(first, index: 0, tracks: tracks).frame(width: 248)
+                            heroRows(tracks).frame(minWidth: 340)
+                        }
+                        VStack(alignment: .leading, spacing: 14) {
+                            tile(first, index: 0, tracks: tracks).frame(maxWidth: 280)
+                            heroRows(tracks)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 28)
+        case .trackGrid:
+            VStack(alignment: .leading, spacing: 10) {
+                heading.padding(.horizontal, 28)
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 18) {
+                        ForEach(0..<((shelf.items.count + 3) / 4), id: \.self) { column in
+                            VStack(spacing: 0) {
+                                ForEach(column * 4..<min(column * 4 + 4, shelf.items.count), id: \.self) { index in
+                                    row(index, tracks)
+                                }
+                            }
+                            .frame(width: 310)
+                        }
+                    }
+                }
+                .shelfOverflow()
+            }
         case .list:
             VStack(alignment: .leading, spacing: 10) {
                 heading
                     .padding(.horizontal, 28)
-                LazyVGrid(columns: shelf.layout == .trackGrid
-                    ? [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)]
-                    : [GridItem(.flexible())], spacing: 0) {
-                    ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
-                        TrackRow(track: track, index: index, showsAlbum: shelf.layout == .list, catalog: shelf.items[index]) {
-                            if searching, daemon.capabilities.searchRadio {
-                                Playback.shared.playSong(track, radio: true)
-                            } else if searching {
-                                Playback.shared.play(row: index, of: tracks, in: list)
-                            } else {
-                                Playback.shared.playSong(shelf.items[index])
-                            }
-                        }
-                    }
+                LazyVStack(spacing: 0) {
+                    ForEach(shelf.items.indices, id: \.self) { index in row(index, tracks) }
                 }
                 .padding(.horizontal, 18)
             }
@@ -97,13 +138,50 @@ struct CatalogShelfView: View {
                     LazyHStack(alignment: .top, spacing: 18) {
                         ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
                             tile(item, index: index, tracks: tracks)
-                                .frame(width: shelf.layout == .hero ? 300 : 150)
+                                .frame(width: 150)
                         }
                     }
                     .padding(.bottom, 6)
                 }
                 .shelfOverflow()
             }
+        }
+    }
+
+    private func heroRows(_ tracks: [Track]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(shelf.items.indices.dropFirst(), id: \.self) { index in row(index, tracks) }
+        }
+    }
+
+    @ViewBuilder private func row(_ index: Int, _ tracks: [Track]) -> some View {
+        let item = shelf.items[index]
+        if item.hasTrack {
+            TrackRow(track: item.track, index: index, showsAlbum: shelf.layout == .list,
+                     showsArtist: item.track.artist != artist, catalog: item) {
+                if searching, daemon.capabilities.searchRadio {
+                    Playback.shared.playSong(item.track, radio: true)
+                } else if searching, tracks.count == shelf.items.count {
+                    Playback.shared.play(row: index, of: tracks, in: list)
+                } else { Playback.shared.playSong(item) }
+            }
+        } else {
+            Button { shell.open(item) } label: {
+                HStack(spacing: 12) {
+                    Artwork(ref: item.hasArtwork ? item.artwork : nil, symbol: item.kind.symbol)
+                        .cover(radius: item.kind == .artist ? 18 : 6)
+                        .frame(width: 36, height: 36)
+                    VStack(alignment: .leading) {
+                        Text(item.title).lineLimit(1)
+                        if item.hasSubtitle { Text(item.subtitle).foregroundStyle(.secondary).lineLimit(1) }
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 6)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .contextMenu { CatalogItemMenu(item: item) }
         }
     }
 
@@ -144,6 +222,16 @@ struct CatalogShelfView: View {
             open: { shell.open(item) },
             menu: AnyView(CatalogItemMenu(item: item))
         )
+        .overlay(alignment: .topLeading) {
+            if item.explicit {
+                Image(systemName: "e.square.fill")
+                    .accessibilityLabel("Explicit")
+                    .foregroundStyle(.white, .black)
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onHover { CatalogCache.shared.hover(.init(kind: item.kind, id: item.id), inside: $0) }
     }
 
     /// A shelf's songs play as one list, named by the shelf so its rows agree on what is playing.
@@ -253,8 +341,17 @@ struct CatalogDetailPage: View {
     let id: String
     let title: String
     @State private var detail: Kopuz_V1_CatalogDetail?
-    @State private var error: String?
+    @State private var failure: CatalogFailure?
     @State private var chip: String?
+    @State private var picked = false
+    @State private var originalChips: [Kopuz_V1_CatalogChip] = []
+    @State private var loading = false
+    @State private var retry = 0
+    @State private var pinned = false
+    @State private var loadingShelf: Int?
+    @State private var sourceID: String?
+
+    private var key: CatalogCache.Key { .init(kind: kind, id: chip ?? id) }
     @State private var loadingMore = false
     @State private var editing = false
 
@@ -262,17 +359,43 @@ struct CatalogDetailPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
                 header
-                if let detail, !detail.chips.isEmpty {
-                    chips(detail.chips)
-                }
-                Loadable(value: detail, error: error, isEmpty: Self.isEmpty, empty: ("Nothing Here", kind.symbol)) { detail in
-                    content(detail)
+                if !originalChips.isEmpty { chips(originalChips) }
+                if let failure { CatalogRecovery(failure: failure) { retry += 1 } }
+                if let detail, failure?.signedOut != true {
+                    if Self.isEmpty(detail), !loading {
+                        ContentUnavailableView("Nothing Here", systemImage: kind.symbol)
+                    } else {
+                        content(detail)
+                            .opacity(loading ? 0.55 : 1)
+                            .disabled(loading)
+                            .allowsHitTesting(!loading)
+                    }
+                } else if failure == nil {
+                    CatalogPlaceholder()
+                    CatalogPlaceholder()
                 }
             }
             .padding(.bottom, 24)
         }
         .navigationTitle(detail?.title ?? title)
-        .retryableLoad(id: chip ?? id) { await load() }
+        .toolbar {
+            if pinned, let detail, detail.header == .artist, !shell.fullPlayer {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        Artwork(ref: detail.hasArtwork ? detail.artwork : nil, symbol: "music.microphone")
+                            .cover(radius: 12).frame(width: 24, height: 24)
+                        Text(detail.title).font(.headline).lineLimit(1)
+                        if let songs = artistSongs(detail), !songs.isEmpty {
+                            Button("Play", systemImage: "play.fill") { Playback.shared.play(target, tracks: songs) }
+                                .labelStyle(.iconOnly)
+                        }
+                    }
+                }
+            }
+        }
+        .task(id: "\(daemon.activeSource?.id ?? "")|\(daemon.switching)|\(key.id)|\(retry)") {
+            await load(refresh: retry > 0)
+        }
         .sheet(isPresented: $editing) {
             if let detail {
                 PlaylistDetailsSheet(
@@ -280,10 +403,15 @@ struct CatalogDetailPage: View {
                     description: detail.hasDescription_p ? detail.description_p : "",
                     privacy: detail.privacy
                 ) {
-                    Task { await load() }
+                    Task { await load(refresh: true) }
                 }
             }
         }
+    }
+
+    private func artistSongs(_ detail: CatalogDetail) -> [Track]? {
+        if !detail.tracks.isEmpty { return detail.tracks }
+        return detail.shelves.first { !$0.items.isEmpty && $0.items.allSatisfy(\.hasTrack) }?.items.map(\.track)
     }
 
     @ViewBuilder
@@ -293,10 +421,11 @@ struct CatalogDetailPage: View {
                 name: detail.title,
                 artwork: detail.hasArtwork ? detail.artwork : nil,
                 facts: facts(detail),
-                summary: detail.hasDescription_p ? detail.description_p : ""
+                summary: ""
             ) {
                 actions(detail)
             }
+            .onScrollVisibilityChange(threshold: 0.01) { pinned = !$0 }
         } else if let detail, detail.header == .detail {
             DetailHeader(
                 title: detail.title,
@@ -343,7 +472,7 @@ struct CatalogDetailPage: View {
     @ViewBuilder
     private func content(_ detail: Kopuz_V1_CatalogDetail) -> some View {
         if !detail.tracks.isEmpty {
-            let album = kind == Kopuz_V1_CatalogItemKind.album
+            let album = detail.kind == .album || kind == .album
             VStack(alignment: .leading, spacing: 14) {
                 TrackRows(tracks: detail.tracks, numbered: album, showsAlbum: !album) {
                     Playback.shared.play(row: $0, of: detail.tracks, in: target)
@@ -357,8 +486,27 @@ struct CatalogDetailPage: View {
                 }
             }
         }
-        ForEach(Array(detail.shelves.enumerated()), id: \.offset) { _, shelf in
-            CatalogShelfView(shelf: shelf)
+        ForEach(Array(detail.shelves.enumerated()), id: \.offset) { index, shelf in
+            VStack(alignment: .leading, spacing: 10) {
+                CatalogShelfView(shelf: shelf, artist: detail.header == .artist ? detail.title : nil)
+                if shelf.hasContinuation {
+                    if loadingShelf == index {
+                        ProgressView("Loading…").progressViewStyle(.linear).padding(.horizontal, 28)
+                    } else {
+                        Button("Show More") { Task { await extend(index, shelf: shelf) } }
+                            .buttonStyle(.link)
+                            .disabled(loadingShelf != nil)
+                            .padding(.horizontal, 28)
+                    }
+                }
+            }
+        }
+        if detail.header == .artist, detail.hasDescription_p, !detail.description_p.isEmpty {
+            GroupBox("About") {
+                Text(detail.description_p).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+            }
+            .padding(.horizontal, 28)
         }
         if detail.hasContinuation {
             Button(loadingMore ? "Loading…" : "Load More") { Task { await more() } }
@@ -507,8 +655,8 @@ struct CatalogDetailPage: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 8) {
                 ForEach(chips, id: \.id) { item in
-                    let selected = chip == item.id || (chip == nil && item.selected)
-                    Button(item.label) { chip = item.id }
+                    let selected = picked ? chip == item.id : item.selected
+                    Button(item.label) { picked = true; chip = selected ? nil : item.id }
                         .glassButton(prominent: selected)
                         .buttonBorderShape(.capsule)
                 }
@@ -527,18 +675,55 @@ struct CatalogDetailPage: View {
         return facts.joined(separator: " · ")
     }
 
-    private func load() async {
-        let request = Kopuz_V1_CatalogDetailRequest.with {
-            $0.kind = kind
-            $0.id = chip ?? id
+    private func load(refresh: Bool = true) async {
+        guard let api = daemon.api, !daemon.switching else { return }
+        if sourceID != daemon.activeSource?.id {
+            sourceID = daemon.activeSource?.id
+            detail = nil
+            originalChips = []
+            picked = false
+            chip = nil
         }
-        guard let api = daemon.api else { return }
+        let requested = key
+        let cached = CatalogCache.shared.page(requested)
+        failure = nil
+        if let page = cached?.detail {
+            detail = page
+            if chip == nil { originalChips = page.chips }
+        }
+        loading = cached == nil
+        defer { if !Task.isCancelled { loading = false } }
         do {
-            detail = try await api.getCatalogDetail(request)
-            error = nil
+            let page = try await CatalogCache.shared.fetch(requested, api: api, refresh: refresh)
+            guard !Task.isCancelled, key == requested else { return }
+            detail = page
+            if chip == nil || !page.chips.isEmpty { originalChips = page.chips }
         } catch {
-            if detail == nil { self.error = Daemon.describe(error) }
+            if !Task.isCancelled, key == requested { failure = CatalogFailure(error) }
         }
+    }
+
+    private func extend(_ index: Int, shelf: CatalogShelf) async {
+        guard loadingShelf == nil else { return }
+        loadingShelf = index
+        defer { loadingShelf = nil }
+        let requested = key
+        let response = await daemon.perform { try await $0.getCatalogDetail(.with {
+            $0.kind = requested.kind
+            $0.id = requested.id
+            $0.continuation = shelf.continuation
+        }) }
+        guard let response, key == requested, var page = detail, page.shelves.indices.contains(index),
+              page.shelves[index].continuation == shelf.continuation else { return }
+        let extra = response.shelves.first
+        page.shelves[index].items += extra?.items ?? []
+        if let extra, extra.hasContinuation, extra.continuation != shelf.continuation {
+            page.shelves[index].continuation = extra.continuation
+        } else {
+            page.shelves[index].clearContinuation()
+        }
+        detail = page
+        CatalogCache.shared.store(page, for: requested)
     }
 
     private func more() async {
@@ -700,15 +885,43 @@ struct DiscoverPage: View {
     private var shell: Shell { .shared }
     @State private var rows: Kopuz_V1_DiscoverRows?
     @State private var forYou: Kopuz_V1_ForYou?
-    @State private var error: String?
+    @State private var failures: [String: CatalogFailure] = [:]
     @State private var refreshing = false
     @State private var pageRows: [String: CatalogShelf] = [:]
+    @State private var genres: [GenreInfo]?
+    @State private var loadedSource: String?
+    @State private var retry = 0
+
+    private struct Request: Equatable {
+        let source: String?
+        let capabilities: Kopuz_V1_SourceCapabilities
+        let tracks: Int
+        let albums: Int
+        let switching: Bool
+        let retry: Int
+    }
+
+    private var request: Request {
+        Request(source: daemon.activeSource?.id, capabilities: daemon.capabilities,
+                tracks: daemon.generation(.tracks), albums: daemon.generation(.albums),
+                switching: daemon.switching, retry: retry)
+    }
+
+    private var pages: [Kopuz_V1_PageEntry] {
+        daemon.capabilities.pages.filter { $0.label.value != "home" }
+    }
+
+    private var hasContent: Bool {
+        if case .mix(let mix)? = forYou?.outcome, !mix.items.isEmpty { return true }
+        if let rows, !rows.mixes.isEmpty || !rows.neverPlayed.isEmpty || !rows.forgottenFavorites.isEmpty { return true }
+        return !pageRows.isEmpty || genres?.isEmpty == false
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
                 PageHeader(title: "Discover") {
-                    Button { Task { await refresh() } } label: {
+                    Button { retry += 1 } label: {
                         Label {
                             Text("Refresh")
                         } icon: {
@@ -719,59 +932,131 @@ struct DiscoverPage: View {
                     .disabled(refreshing)
                     .help("Refresh")
                 }
-                .padding(.bottom, -18)
-                if !pages.isEmpty {
-                    SourcePageChips(pages: pages)
-                        .padding(.bottom, -14)
-                }
-                if case .mix(let mix)? = forYou?.outcome, !mix.items.isEmpty {
-                    ForYouCard(tracks: mix.items)
-                }
-                if daemon.capabilities.discover {
-                    discoverRows
-                }
-                ForEach(pages.filter(\.landing), id: \.id) { page in
-                    if let shelf = pageRows[page.id] {
-                        CatalogShelfView(shelf: shelf, compact: true)
+                if let failure = failures.values.first(where: \.signedOut) {
+                    CatalogRecovery(failure: failure) { retry += 1 }
+                } else {
+                    if !pages.isEmpty { SourcePageChips(pages: pages) }
+                    if refreshing, !hasContent {
+                        if daemon.capabilities.discover || daemon.capabilities.searchFilters.isEmpty { CatalogPlaceholder() }
+                        ForEach(pages.filter(\.landing), id: \.id) { _ in CatalogPlaceholder() }
+                    } else {
+                        contents.opacity(refreshing ? 0.55 : 1)
                     }
                 }
             }
             .padding(.bottom, 24)
+            .animation(Preferences.shared.window.reduceAnimations ? nil : .easeOut(duration: 0.18), value: refreshing)
         }
         .navigationTitle("Discover")
-        .retryableLoad(id: daemon.activeSource?.id) { await load() }
-        .task(id: daemon.activeSource?.id) { await loadPageRows() }
+        .task(id: request) { await load() }
     }
 
-    /// Each page the source marks for the landing, previewed by its first shelf that holds
-    /// anything under the page's own name; the heading opens the whole page.
-    private func loadPageRows() async {
-        for page in pages where page.landing {
-            let request = Kopuz_V1_CatalogDetailRequest.with {
-                $0.kind = .page
-                $0.id = page.id
+    @ViewBuilder private var contents: some View {
+        if !hasContent, let failure = failures.values.first {
+            CatalogRecovery(failure: failure) { retry += 1 }
+        } else {
+            if case .mix(let mix)? = forYou?.outcome, !mix.items.isEmpty {
+                ForYouCard(tracks: mix.items)
             }
-            let detail = await daemon.perform { try await $0.getCatalogDetail(request) }
-            guard !Task.isCancelled else { return }
-            guard var first = detail?.shelves.first(where: { !$0.items.isEmpty }) else {
-                pageRows[page.id] = nil
-                continue
+            if let failure = failures["discover"] {
+                CatalogRecovery(failure: failure) { retry += 1 }
             }
-            first.title = page.label.string
-            first.clearStrapline()
-            first.moreRef = page.id
-            first.moreKind = .page
-            pageRows[page.id] = first
+            discoverRows
+            ForEach(pages.filter(\.landing), id: \.id) { page in
+                if let shelf = pageRows[page.id] {
+                    CatalogShelfView(shelf: shelf, compact: true)
+                } else if let failure = failures["page:" + page.id] {
+                    VStack(alignment: .leading) {
+                        SectionHeading(verbatim: page.label.string).padding(.horizontal, 28)
+                        CatalogRecovery(failure: failure) { retry += 1 }
+                    }
+                }
+            }
+            if let genres {
+                VStack(alignment: .leading, spacing: 14) {
+                    SectionHeading(title: "Browse Genres")
+                    if genres.isEmpty {
+                        Text("No Genres").foregroundStyle(.secondary)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 18)], spacing: 18) {
+                            ForEach(genres) { genre in GenreCard(info: genre) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 28)
+            } else if let failure = failures["genres"] {
+                CatalogRecovery(failure: failure) { retry += 1 }
+            } else if !hasContent, !refreshing {
+                ContentUnavailableView("Nothing Here", systemImage: "safari", description: Text("Search for a song, artist or album."))
+            }
         }
     }
 
-    /// The pages the source publishes past its home feed, which Home already shows.
-    private var pages: [Kopuz_V1_PageEntry] {
-        daemon.capabilities.pages.filter { $0.label.value != "home" }
+    private func load() async {
+        guard let api = daemon.api, let source = daemon.activeSource, !daemon.switching else { return }
+        let refresh = retry > 0 && loadedSource == source.id
+        if loadedSource != source.id {
+            rows = nil
+            forYou = nil
+            pageRows = [:]
+            genres = nil
+            loadedSource = source.id
+        }
+        refreshing = true
+        defer { if !Task.isCancelled { refreshing = false } }
+        var issues: [String: CatalogFailure] = [:]
+        func record(_ error: any Error, at key: String) {
+            let failure = CatalogFailure(error)
+            if !failure.unsupported { issues[key] = failure }
+        }
+        if source.capabilities.discover {
+            do {
+                let fresh = try await (refresh ? api.refreshDiscoverRows(.init()) : api.getDiscoverRows(.init()))
+                guard !Task.isCancelled else { return }
+                rows = fresh
+            } catch {
+                record(error, at: "discover")
+            }
+            guard !Task.isCancelled else { return }
+            let mix = try? await (refresh ? api.refreshForYou(.init()) : api.getForYou(.init()))
+            guard !Task.isCancelled else { return }
+            forYou = mix
+        } else {
+            rows = nil
+            forYou = nil
+        }
+        var fetched: [String: CatalogShelf] = [:]
+        for page in pages where page.landing {
+            guard !Task.isCancelled else { return }
+            do {
+                let key = CatalogCache.Key(kind: .page, id: page.id)
+                let detail = try await CatalogCache.shared.fetch(key, api: api, refresh: true)
+                guard var first = detail.shelves.first(where: { !$0.items.isEmpty }) else { continue }
+                first.title = page.label.string
+                first.clearStrapline()
+                first.moreRef = page.id
+                first.moreKind = .page
+                fetched[page.id] = first
+            } catch {
+                record(error, at: "page:" + page.id)
+            }
+        }
+        guard !Task.isCancelled else { return }
+        pageRows = fetched
+        if source.capabilities.searchFilters.isEmpty {
+            do {
+                let index = try await GenreInfo.read(api)
+                guard !Task.isCancelled else { return }
+                genres = index
+            } catch {
+                record(error, at: "genres")
+            }
+        } else { genres = nil }
+        if !Task.isCancelled { failures = issues }
     }
 
-    private var discoverRows: some View {
-        Loadable(value: rows, error: error, isEmpty: { $0.mixes.isEmpty && $0.neverPlayed.isEmpty && $0.forgottenFavorites.isEmpty }, empty: ("Nothing to Discover Yet", "sparkles")) { rows in
+    @ViewBuilder private var discoverRows: some View {
+        if let rows {
             if !rows.mixes.isEmpty {
                 CatalogShelfView(shelf: .with {
                     $0.title = String(localized: "Mixes for You")
@@ -805,23 +1090,6 @@ struct DiscoverPage: View {
         }
     }
 
-    private func load() async {
-        guard daemon.capabilities.discover, let api = daemon.api else { return }
-        do {
-            rows = try await api.getDiscoverRows(.init())
-            error = nil
-        } catch {
-            if rows == nil { self.error = Daemon.describe(error) }
-        }
-        forYou = try? await api.getForYou(.init())
-    }
-
-    private func refresh() async {
-        refreshing = true
-        defer { refreshing = false }
-        if let fresh = await daemon.perform({ try await $0.refreshDiscoverRows(.init()) }) { rows = fresh }
-        if let fresh = await daemon.perform({ try await $0.refreshForYou(.init()) }) { forYou = fresh }
-    }
 }
 
 /// Every page the source publishes, as a row of capsules under the title: the way into the

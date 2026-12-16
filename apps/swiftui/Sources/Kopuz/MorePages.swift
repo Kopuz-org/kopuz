@@ -328,7 +328,7 @@ private struct StationCard: View {
 struct GenresPage: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
-    @State private var genres: [String]?
+    @State private var genres: [GenreInfo]?
     @State private var error: String?
 
     var body: some View {
@@ -337,9 +337,7 @@ struct GenresPage: View {
                 PageHeader("Genres")
                 Loadable(value: genres, error: error, isEmpty: \.isEmpty, empty: ("No Genres", "guitars")) { genres in
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 18)], alignment: .leading, spacing: 18) {
-                        ForEach(genres, id: \.self) { genre in
-                            GenreCard(genre: genre)
-                        }
+                        ForEach(genres) { genre in GenreCard(info: genre) }
                     }
                     .padding(.horizontal, 28)
                 }
@@ -347,10 +345,10 @@ struct GenresPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle("Genres")
-        .retryableLoad(id: daemon.generation(.tracks)) {
+        .retryableLoad(id: daemon.generation(.albums)) {
             guard let api = daemon.api else { return }
             do {
-                genres = try await api.getGenres(.init()).genres.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                genres = try await GenreInfo.read(api)
                 error = nil
             } catch {
                 if genres == nil { self.error = Daemon.describe(error) }
@@ -365,17 +363,28 @@ struct GenresPage: View {
     }
 }
 
-private struct GenreCard: View {
+struct GenreCard: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
-    let genre: String
+    let info: GenreInfo
+    private var genre: String { info.id }
 
     var body: some View {
-        CategoryCard(title: genre) { shell.open(.genre(genre)) }
+        CategoryCard(title: genre, artwork: info.artwork) { shell.open(.genre(genre)) }
             .contextMenu {
-                Button("Play", systemImage: "play") { Playback.shared.play(.genre(genre)) }
-                Button("Shuffle", systemImage: "shuffle") { Playback.shared.play(.genre(genre), shuffle: true) }
+                Button("Play", systemImage: "play") { play(shuffle: false) }
+                Button("Shuffle", systemImage: "shuffle") { play(shuffle: true) }
             }
+    }
+
+    private func play(shuffle: Bool) {
+        let name = genre
+        let source = daemon.activeSource?.id
+        Task {
+            guard let songs = await daemon.perform({ try await GenreInfo.songs(name, api: $0) }),
+                  !songs.isEmpty, source == daemon.activeSource?.id else { return }
+            Playback.shared.play(.songs("genre:\(name)"), tracks: songs, shuffle: shuffle)
+        }
     }
 }
 
@@ -383,6 +392,7 @@ private struct GenreCard: View {
 /// moods.
 struct CategoryCard: View {
     let title: String
+    var artwork: Kopuz_V1_ArtworkRef?
     let open: () -> Void
     @State private var hovering = false
 
@@ -399,11 +409,17 @@ struct CategoryCard: View {
             )
             .aspectRatio(16 / 10, contentMode: .fit)
             .overlay(alignment: .topTrailing) {
-                Image(systemName: "music.quarternote.3")
-                    .font(.system(size: 44, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.16))
-                    .rotationEffect(.degrees(12))
-                    .padding(14)
+                if let artwork {
+                    Artwork(ref: artwork).cover(radius: 6)
+                        .frame(width: 56, height: 56)
+                        .padding(10)
+                } else {
+                    Image(systemName: "music.quarternote.3")
+                        .font(.system(size: 44, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.16))
+                        .rotationEffect(.degrees(12))
+                        .padding(14)
+                }
             }
             .overlay(alignment: .bottomLeading) {
                 Text(title)
@@ -429,41 +445,66 @@ struct GenrePage: View {
     let genre: String
     @State private var tracks: [Track]?
     @State private var error: String?
+    @State private var order = GenreOrder()
+
+    private var target: PlayTarget { .songs("genre:\(genre)") }
 
     var body: some View {
+        let displayed = tracks.map(order.apply)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 PageHeader(title: LocalizedStringKey(genre)) {
-                    PlayButtons(target: .genre(genre)) {
-                        Playback.shared.play(.genre(genre))
-                    } shuffle: {
-                        Playback.shared.play(.genre(genre), shuffle: true)
+                    if let displayed, !displayed.isEmpty {
+                        PlayButtons(target: target) {
+                            Playback.shared.play(target, tracks: displayed)
+                        } shuffle: {
+                            Playback.shared.play(target, tracks: displayed, shuffle: true)
+                        }
                     }
                 }
-                Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { tracks in
-                    TrackRows(tracks: tracks, deletable: true) { Playback.shared.play(row: $0, of: tracks, from: .genre(genre)) }
+                Loadable(value: displayed, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { songs in
+                    HStack {
+                        Text(counted(songs.count, "song")).foregroundStyle(.secondary)
+                        Spacer()
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 18) {
+                                ForEach(GenreOrder.Column.allCases, id: \.self) { column in
+                                    Button { order.cycle(column) } label: {
+                                        HStack(spacing: 4) {
+                                            Text(LocalizedStringKey(column.rawValue))
+                                            if order.column == column {
+                                                Image(systemName: order.descending ? "chevron.down" : "chevron.up")
+                                            }
+                                        }
+                                    }
+                                    .accessibilityValue(order.column == column ? (order.descending ? "Descending" : "Ascending") : "Unsorted")
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .fixedSize()
+                            Color.clear.frame(width: 0, height: 0)
+                        }
+                    }
+                    .padding(.horizontal, 28)
+                    TrackRows(tracks: songs, deletable: true) { Playback.shared.play(row: $0, of: songs, in: target) }
                         .padding(.horizontal, 18)
                 }
             }
             .padding(.bottom, 24)
         }
-        .trackSelection(tracks) { row in
-            if let tracks { Playback.shared.play(row: row, of: tracks, from: .genre(genre)) }
+        .trackSelection(displayed, deletable: daemon.capabilities.deleteFromDisk) { row in
+            if let displayed { Playback.shared.play(row: row, of: displayed, in: target) }
         }
         .navigationTitle(genre)
-        .retryableLoad(id: genre) {
+        .retryableLoad(id: "\(genre)|\(daemon.generation(.tracks))|\(daemon.generation(.albums))") {
             guard let api = daemon.api else { return }
             do {
-                tracks = try await readAll { page in
-                    let answer = try await api.getGenreTracks(.with {
-                        $0.genre = genre
-                        $0.page = page
-                    })
-                    return (answer.items, answer.total)
-                }
+                let songs = try await GenreInfo.songs(genre, api: api)
+                guard !Task.isCancelled else { return }
+                tracks = songs
                 error = nil
             } catch {
-                self.error = Daemon.describe(error)
+                if !Task.isCancelled { tracks = nil; self.error = Daemon.describe(error) }
             }
         }
     }

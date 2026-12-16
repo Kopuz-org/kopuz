@@ -191,10 +191,8 @@ final class Playback {
     /// Play a source's album or playlist: its songs as the source lists them.
     func playCatalog(kind: Kopuz_V1_CatalogItemKind, id: String, shuffle: Bool = false) {
         run(.catalog(kind, id), shuffle: shuffle) { [daemon] in
-            guard let detail = await daemon.perform({ try await $0.getCatalogDetail(.with {
-                $0.kind = kind
-                $0.id = id
-            }) }) else { return nil }
+            let key = CatalogCache.Key(kind: kind, id: id)
+            guard let detail = await daemon.perform({ try await CatalogCache.shared.fetch(key, api: $0) }) else { return nil }
             guard !detail.tracks.isEmpty else {
                 daemon.raise(Notice(level: .error, text: String(localized: "Nothing to Play")))
                 return nil
