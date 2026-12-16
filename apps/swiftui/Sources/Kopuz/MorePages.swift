@@ -4,157 +4,296 @@ import SwiftUI
 
 typealias Station = Kopuz_V1_RadioStationInfo
 
-/// Internet and source radio: pinned stations first, then everything the registries list, with
-/// a search across them.
+extension Station {
+    func matches(_ text: String) -> Bool {
+        guard !text.isEmpty else { return true }
+        return ([fluentIfKey(name), fluentIfKey(description_p)] + tags + streams.map { fluentIfKey($0.name) })
+            .contains { $0.localizedCaseInsensitiveContains(text) }
+    }
+}
+
+private struct RadioRowID: Hashable {
+    enum Group { case pinned, server, directory }
+    let group: Group
+    let station: String
+}
+
 struct RadioPage: View {
     private var daemon: Daemon { .shared }
-    @State private var stations: [Station]?
-    @State private var results: [Station]?
+    @State private var stations: [Station] = []
+    @State private var results: [Station] = []
     @State private var query = ""
-    @State private var error: String?
+    @State private var listError: String?
+    @State private var searchError: String?
+    @State private var previousQuery: String?
+    @State private var fetching = true
+    @State private var reload = 0
+    @State private var retry = 0
+    @State private var pending: [String: Bool] = [:]
+    @FocusState private var focused: RadioRowID?
+
+    private var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var stale: Bool { fetching || text != previousQuery }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 34) {
-                PageHeader(title: "Radio") {
-                    TextField("Search Stations", text: $query, prompt: Text("Search Stations"))
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 240)
-                }
-                if let results {
-                    if results.isEmpty {
-                        ContentUnavailableView.search(text: query)
-                            .frame(maxWidth: .infinity, minHeight: 280)
+        let saved = stations.filter(\.pinned)
+        let pinned = saved.filter { $0.matches(text) }
+        let server = stations.filter { $0.fromSource && !$0.pinned && $0.matches(text) }
+        let order = ids(pinned, .pinned) + ids(server, .server) + (stale ? [] : ids(results, .directory))
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    PageHeader(title: "Radio") {
+                        SearchField(text: $query, focus: false, prompt: fluent("radio_search_stations")) { command in
+                            guard command == #selector(NSResponder.moveDown(_:)), let first = order.first else { return false }
+                            move(to: first, reader: reader)
+                            return true
+                        }
+                        .frame(maxWidth: 250)
+                    }
+                    if !saved.isEmpty || listError != nil {
+                        HStack {
+                            SectionHeading(verbatim: fluent("radio_selected"))
+                            if pinned.isEmpty && !saved.isEmpty {
+                                Text(fluent("radio_selected_hidden", ["count": String(saved.count)]))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }.padding(.horizontal, 28)
+                        if let listError { failure(listError) { reload += 1 } }
+                        rows(pinned, .pinned)
+                    }
+                    if !server.isEmpty {
+                        SectionHeading(verbatim: fluent("radio_from_server")).padding(.horizontal, 28)
+                        rows(server, .server)
+                    }
+                    directoryHeading
+                    if let searchError, !stale {
+                        failure(searchError) { retry += 1 }
+                    } else if results.isEmpty {
+                        if stale {
+                            ProgressView("Loading Stations…").frame(maxWidth: .infinity, minHeight: 140)
+                        } else {
+                            ContentUnavailableView {
+                                Label(text.isEmpty ? "No Stations" : "No Stations Match", systemImage: "radio")
+                            } actions: {
+                                if text.isEmpty { Button("Retry") { retry += 1 } }
+                                else { Button("Clear Search") { query = "" } }
+                            }
+                        }
                     } else {
-                        section("Results", results)
-                    }
-                } else {
-                    Loadable(value: stations, error: error, isEmpty: \.isEmpty, empty: ("No Stations", "dot.radiowaves.left.and.right")) { stations in
-                        let pinned = stations.filter(\.pinned)
-                        if !pinned.isEmpty { section("Pinned", pinned) }
-                        let source = stations.filter { $0.fromSource && !$0.pinned }
-                        if !source.isEmpty { section("From Your Source", source) }
-                        let rest = stations.filter { !$0.fromSource && !$0.pinned }
-                        if !rest.isEmpty { section("Stations", rest) }
+                        rows(results, .directory)
+                            .disabled(stale)
+                            .opacity(stale ? 0.5 : 1)
                     }
                 }
+                .padding(.bottom, 24)
             }
-            .padding(.bottom, 24)
+            .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                guard let focused, let index = order.firstIndex(of: focused) else { return .ignored }
+                let next = index + (press.key == .downArrow ? 1 : -1)
+                if order.indices.contains(next) { move(to: order[next], reader: reader) }
+                return .handled
+            }
         }
         .navigationTitle("Radio")
-        .retryableLoad(id: daemon.generation(.stations)) { await load() }
-        .task(id: query) {
-            let text = query.trimmingCharacters(in: .whitespaces)
-            guard !text.isEmpty else {
-                results = nil
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            results = await daemon.perform { try await $0.searchRadio(.with {
-                $0.query = text
-                $0.limit = 60
-            }) }?.stations ?? []
+        .task(id: "\(daemon.activeSource?.id ?? "")-\(daemon.generation(.servers))-\(daemon.generation(.stations))-\(reload)") {
+            guard let api = daemon.api else { return }
+            do {
+                let fresh = try await api.getRadioStations(.init()).stations
+                guard !Task.isCancelled else { return }
+                stations = fresh
+                listError = nil
+            } catch { if !Task.isCancelled { listError = Daemon.describe(error) } }
+        }
+        .task(id: "\(retry)-\(text)") { await search(text) }
+    }
+
+    private func ids(_ stations: [Station], _ group: RadioRowID.Group) -> [RadioRowID] {
+        stations.compactMap { $0.streams.isEmpty ? nil : RadioRowID(group: group, station: $0.id) }
+    }
+
+    private func move(to row: RadioRowID, reader: ScrollViewProxy) {
+        reader.scrollTo(row)
+        Task { @MainActor in
+            await Task.yield()
+            focused = row
         }
     }
 
-    private func section(_ title: LocalizedStringKey, _ stations: [Station]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeading(title: title)
-                .padding(.horizontal, 28)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
-                ForEach(stations, id: \.id) { station in
-                    StationCard(station: station) { await load() }
-                }
+    private var directoryHeading: some View {
+        HStack {
+            SectionHeading(verbatim: fluent(text.isEmpty ? "radio_top_stations" : "radio_search_results"))
+            if results.count == 60 { Text(fluent("radio_showing_top", ["count": "60"])).foregroundStyle(.secondary) }
+            if stale && !results.isEmpty { ProgressView().controlSize(.small) }
+            Spacer()
+            Text(fluent("radio_powered_by")).font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 28)
+    }
+
+    private func failure(_ text: String, retry: @escaping () -> Void) -> some View {
+        HStack {
+            Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+            Button("Retry", action: retry)
+        }
+        .padding(.horizontal, 28)
+    }
+
+    private func rows(_ list: [Station], _ group: RadioRowID.Group) -> some View {
+        ForEach(list, id: \.id) { station in
+            let id = RadioRowID(group: group, station: station.id)
+            let pinned = pending[station.id] ?? stations.contains { $0.id == station.id && $0.pinned }
+            StationCard(station: station, id: id, focus: $focused, pinned: pinned) {
+                toggle(station.id, to: !pinned)
             }
             .padding(.horizontal, 28)
+            .id(id)
         }
     }
 
-    private func load() async {
+    private func search(_ query: String) async {
         guard let api = daemon.api else { return }
+        fetching = true
+        defer {
+            if !Task.isCancelled {
+                previousQuery = query
+                fetching = false
+            }
+        }
         do {
-            stations = try await api.getRadioStations(.init()).stations
-            error = nil
-        } catch {
-            if stations == nil { self.error = Daemon.describe(error) }
+            if !query.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
+            let answer = try await api.searchRadio(.with { $0.query = query; $0.limit = 60 })
+            guard !Task.isCancelled else { return }
+            results = Array(answer.stations.prefix(60))
+            searchError = nil
+        } catch { if !Task.isCancelled { searchError = Daemon.describe(error) } }
+    }
+
+    private func toggle(_ id: String, to wanted: Bool) {
+        guard pending.updateValue(wanted, forKey: id) == nil else { return }
+        Task {
+            defer { pending[id] = nil; reload += 1 }
+            while let next = pending[id] {
+                guard await daemon.perform({ try await $0.pinRadioStation(.with { $0.id = id; $0.pinned = next }) }) != nil else { return }
+                if let index = stations.firstIndex(where: { $0.id == id }) {
+                    stations[index].pinned = next
+                } else if next, var station = results.first(where: { $0.id == id }) {
+                    station.pinned = true
+                    stations.append(station)
+                }
+                if pending[id] == next { return }
+            }
         }
     }
 }
 
 private struct StationCard: View {
-    private var daemon: Daemon { .shared }
     let station: Station
-    var changed: () async -> Void
-    @State private var hovering = false
-
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    let id: RadioRowID
+    let focus: FocusState<RadioRowID?>.Binding
+    let pinned: Bool
+    let toggle: () -> Void
+    @State private var expanded = false
 
     private var state: Playback.State { Playback.shared.state(of: .station(station.id)) }
-    private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
+    private var name: String { fluentIfKey(station.name) }
+    private var subtitle: String { fluentIfKey(station.description_p) }
 
     var body: some View {
-        Button {
-            Playback.shared.press(.station(station.id)) { play(station.streams.first?.id ?? "") }
-        } label: {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                icon
-                    .frame(width: 52, height: 52)
-                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                Button(action: firstStream) {
+                    HStack(spacing: 12) {
+                        icon.frame(width: 56, height: 56).clipShape(.rect(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(name).font(.headline).lineLimit(1).help(name)
+                                    .foregroundStyle(state == .playing ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                                if state == .loading {
+                                    ProgressView().controlSize(.small).help(fluent("radio_connecting"))
+                                } else if state == .playing {
+                                    Label(fluent("radio_live"), systemImage: "waveform")
+                                        .foregroundStyle(.tint).font(.caption.bold())
+                                }
+                            }
+                            if !subtitle.isEmpty {
+                                Text(subtitle).font(.callout).lineLimit(2).foregroundStyle(.secondary).help(subtitle)
+                            }
+                            if !station.tags.isEmpty {
+                                Text(station.tags.prefix(2).joined(separator: " · ")).font(.caption)
+                                    .lineLimit(1).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
                     }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(station.name)
-                        .fontWeight(.medium)
-                        .lineLimit(1)
-                    Text(station.description_p.isEmpty ? station.tags.prefix(3).joined(separator: ", ") : fluentIfKey(station.description_p))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    .contentShape(.rect)
                 }
-                Spacer(minLength: 0)
-                let state = state
-                if state == .loading {
-                    PlayGlyph(state: .loading)
-                        .foregroundStyle(.tint)
-                } else if hovering, state != .idle {
-                    PlayGlyph(state: state)
-                        .foregroundStyle(.tint)
-                } else if state != .idle {
-                    Image(systemName: "waveform")
-                        .symbolEffect(.variableColor.iterative, isActive: state == .playing && !reduceMotion)
-                        .foregroundStyle(.tint)
-                } else if hovering {
-                    Image(systemName: "play.fill")
-                        .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .disabled(station.streams.isEmpty)
+                .focusable()
+                .focused(focus, equals: id)
+                .onKeyPress(.return) { firstStream(); return .handled }
+
+                if id.group != .server {
+                    Button(action: toggle) {
+                        Label(fluent(pinned ? "radio_unpin" : "radio_pin"),
+                              systemImage: id.group == .pinned && pinned ? "trash" : pinned ? "checkmark" : "plus")
+                        .foregroundStyle(pinned && id.group != .pinned ? AnyShapeStyle(.green) : AnyShapeStyle(.primary))
+                    }
+                    .labelStyle(.iconOnly)
+                    .help(fluent(pinned ? "radio_unpin" : "radio_pin"))
+                    .buttonBorderShape(.circle)
+                    .glassButton()
                 }
             }
-            .padding(.vertical, 6)
+            HStack {
+                if station.streams.count <= 1 {
+                    Button("Play", systemImage: "play.fill", action: firstStream)
+                        .disabled(station.streams.isEmpty)
+                        .help(station.streams.isEmpty ? fluent("radio_no_streams") : name)
+                } else {
+                    if expanded {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), alignment: .leading)], alignment: .leading) {
+                            ForEach(station.streams, id: \.id) { stream in streamButton(stream) }
+                        }
+                    } else {
+                        ForEach(station.streams.prefix(station.streams.count == 2 ? 2 : 1), id: \.id) { stream in
+                            streamButton(stream)
+                        }
+                    }
+                    if station.streams.count > 2 {
+                        let hint = expanded ? fluent("radio_fewer_streams") :
+                            fluent("radio_more_streams", ["count": String(station.streams.count)])
+                        Button { expanded.toggle() } label: {
+                            if expanded { Image(systemName: "chevron.up") }
+                            else { Text("+\(station.streams.count - 1)") }
+                        }
+                        .help(hint)
+                        .accessibilityLabel(hint)
+                    }
+                }
+            }
+            .glassButton()
+            .controlSize(.small)
+            .padding(.leading, 68)
         }
-        .buttonBorderShape(.roundedRectangle(radius: 12))
-        .glassButton()
-        .scrollQuietHover($hovering)
         .contextMenu {
-            if station.streams.count > 1 {
-                ForEach(station.streams, id: \.id) { stream in
-                    Button("Play \(stream.name)") { play(stream.id) }
-                }
-            } else {
-                Button("Play", systemImage: "play") { play(station.streams.first?.id ?? "") }
-            }
-            Divider()
-            Button(station.pinned ? "Unpin" : "Pin", systemImage: station.pinned ? "pin.slash" : "pin") {
-                Task {
-                    _ = await daemon.perform { [station] in try await $0.pinRadioStation(.with {
-                        $0.id = station.id
-                        $0.pinned = !station.pinned
-                    }) }
-                    await changed()
-                }
+            ForEach(station.streams, id: \.id) { stream in streamButton(stream) }
+            if id.group != .server {
+                Button(fluent(pinned ? "radio_unpin" : "radio_pin"), action: toggle)
             }
         }
+    }
+
+    private func streamButton(_ stream: Kopuz_V1_RadioStreamInfo) -> some View {
+        let title = stream.name.isEmpty ? fluent("radio_live_stream") : fluentIfKey(stream.name)
+        return Button(title, systemImage: "play.fill") { play(stream.id) }
+            .lineLimit(1).help(title)
+    }
+
+    private func firstStream() {
+        guard let stream = station.streams.first else { return }
+        Playback.shared.press(.station(station.id)) { play(stream.id) }
     }
 
     @ViewBuilder

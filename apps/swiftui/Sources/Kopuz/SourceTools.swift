@@ -110,47 +110,78 @@ struct RadioRegistries: View {
     @State private var address = ""
     @State private var checking = false
     @State private var result: String?
-    @State private var removing: Kopuz_V1_RegistryEntry?
+    @State private var adding = false
+    @State private var expanded = true
+    @State private var removed: Kopuz_V1_RegistryEntry?
 
     var body: some View {
         let entries = preferences.config.radioRegistries
         let url = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let duplicate = entries.contains { $0.url == url }
         Section("Radio Registries") {
-            VStack(alignment: .leading, spacing: 10) {
+            DisclosureGroup(fluent("radio_registries_active", [
+                "enabled_count": String(entries.filter(\.enabled).count), "total": String(entries.count)
+            ]), isExpanded: $expanded) {
                 ForEach(entries, id: \.url) { entry in
                     HStack {
-                        Toggle(entry.url, isOn: Binding(get: { entry.enabled }, set: { enabled in
+                        Toggle(isOn: Binding(get: { entry.enabled }, set: { enabled in
                             var updated = entry
                             updated.enabled = enabled
                             if enabled { validate(updated) }
                             else { put(updated) }
-                        }))
+                        })) {
+                            if entry.isDefault { Text(fluent("radio_default_registry")) }
+                            Text(entry.url).lineLimit(2).truncationMode(.middle).help(entry.url)
+                        }
+                        .toggleStyle(.checkbox)
                         Spacer()
                         if !entry.isDefault {
-                            Button("Remove", systemImage: "minus.circle", role: .destructive) { removing = entry }
-                                .labelStyle(.iconOnly)
+                            Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                                removed = entry
+                                preferences.edit(.radioRegistries(.with { $0.remove.url = entry.url }))
+                            }
+                            .labelStyle(.iconOnly)
+                            .help("Remove Registry")
                         }
                     }
                 }
                 HStack {
-                    TextField("Registry URL", text: $address)
-                    Button("Add") {
-                        validate(.with { $0.url = url; $0.enabled = true })
-                    }.disabled(url.isEmpty || entries.contains { $0.url == url })
+                    Button("Add Registry…") { address = ""; result = nil; adding = true }
+                    if checking { ProgressView().controlSize(.small) }
+                    if let result { Text(result).font(.caption) }
                 }
-                if checking { ProgressView().controlSize(.small) }
-                if let result { Text(result).font(.caption) }
             }
             .disabled(checking)
             .setting(.radioRegistries)
         }
-        .confirmationDialog("Remove this radio registry?", isPresented: Binding(
-            get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), presenting: removing) { entry in
-            Button("Remove", role: .destructive) {
-                preferences.edit(.radioRegistries(.with { $0.remove.url = entry.url }))
+        .onChange(of: entries) {
+            guard let removed, !entries.contains(where: { $0.url == removed.url }) else { return }
+            self.removed = nil
+            Daemon.shared.raise(.init(level: .info, text: "Registry removed") {
+                if !preferences.config.radioRegistries.contains(where: { $0.url == removed.url }) { put(removed) }
+            })
+        }
+        .sheet(isPresented: $adding) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(fluent("add_radio_registry")).font(.headline)
+                TextField(fluent("radio_registry_url_placeholder"), text: $address)
+                    .autocorrectionDisabled()
+                if duplicate { Text(fluent("radio_registry_exists")).foregroundStyle(.secondary) }
+                if let result { Text(result).foregroundStyle(.secondary) }
+                HStack {
+                    if checking { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Button("Cancel", role: .cancel) { adding = false }.keyboardShortcut(.cancelAction)
+                    Button("Add") { validate(.with { $0.url = url; $0.enabled = true }) }
+                        .disabled(url.isEmpty || duplicate)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
-        } message: { entry in Text(entry.url) }
+            .padding(20)
+            .frame(width: 420)
+            .disabled(checking)
+            .interactiveDismissDisabled(checking)
+        }
     }
 
     private func put(_ entry: Kopuz_V1_RegistryEntry) {
@@ -167,7 +198,7 @@ struct RadioRegistries: View {
                 let info = try await api.validateRadioRegistry(.with { $0.url = entry.url })
                 result = String(localized: "\(info.stations) stations")
                 put(entry)
-                if address.trimmingCharacters(in: .whitespacesAndNewlines) == entry.url { address = "" }
+                if address.trimmingCharacters(in: .whitespacesAndNewlines) == entry.url { address = ""; adding = false }
             } catch { result = Daemon.describe(error) }
         }
     }
