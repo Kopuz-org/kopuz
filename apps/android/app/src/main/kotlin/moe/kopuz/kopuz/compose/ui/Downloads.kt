@@ -78,7 +78,9 @@ fun DownloadsScreen(
     var format by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var candidates by remember { mutableStateOf<List<K.DownloadCandidate>>(emptyList()) }
-    val chosen = format ?: formats.firstOrNull { it.unavailable.value.isEmpty() }?.value.orEmpty()
+    val availableFormats = formats.filter { it.unavailable.value.isEmpty() }
+    val chosen = format?.takeIf { value -> availableFormats.any { it.value == value } }
+        ?: availableFormats.firstOrNull()?.value.orEmpty()
 
     fun fetch(url: String) = viewModel.command {
         downloadUrl(url, chosen)
@@ -119,27 +121,29 @@ fun DownloadsScreen(
                         items(formats, key = { it.value }) { option ->
                             FilterChip(
                                 selected = chosen == option.value,
+                                enabled = option.unavailable.value.isEmpty(),
                                 onClick = { format = option.value },
                                 label = { Text(I18n.text(option.label)) },
                             )
                         }
                     }
                 }
+                val typed = query.trim()
+                val isUrl = typed.startsWith("http://", ignoreCase = true) || typed.startsWith("https://", ignoreCase = true)
                 OutlinedTextField(
                     query, { query = it },
                     label = { Text(t("downloader_url_placeholder")) },
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = query.isNotBlank(), onClick = {
-                        val text = query.trim()
-                        if (text.startsWith("http://") || text.startsWith("https://")) {
-                            fetch(text)
+                    FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = typed.isNotBlank() && (!isUrl || chosen.isNotBlank()), onClick = {
+                        if (isUrl) {
+                            fetch(typed)
                             query = ""
                         } else {
-                            scope.launch { candidates = viewModel.fetch { searchDownloads(text) }.orEmpty() }
+                            scope.launch { candidates = viewModel.fetch { searchDownloads(typed) }.orEmpty() }
                         }
-                    }) { Text(t(if (query.trim().startsWith("http")) "downloader_download" else "search")) }
+                    }) { Text(t(if (isUrl) "downloader_download" else "search")) }
                 }
             }
         }
@@ -169,7 +173,7 @@ fun DownloadsScreen(
                     }, modifier = Modifier.padding(end = 8.dp)) { Text(t("clear")) }
                 }
             }
-            items(history, key = { "history:" + it.url + it.format }) { entry ->
+            itemsIndexed(history, key = { i, entry -> "history:$i:${entry.url}:${entry.format}" }) { _, entry ->
                 val failed = entry.state == K.DownloadState.DOWNLOAD_STATE_FAILED
                 ListItem(
                     headlineContent = { Text(entry.title.ifBlank { entry.url }) },

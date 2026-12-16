@@ -428,6 +428,7 @@ impl Player {
             target_os = "android"
         ))]
         if let Some(meta) = &self.now_playing {
+            let speed = self.status().speed_permille as f32 / 1000.0;
             systemint::update_now_playing(
                 &meta.title,
                 &meta.artist,
@@ -435,6 +436,7 @@ impl Player {
                 meta.duration.as_secs_f64(),
                 position.as_secs_f64(),
                 playing,
+                speed,
                 meta.artwork.as_deref(),
             );
         }

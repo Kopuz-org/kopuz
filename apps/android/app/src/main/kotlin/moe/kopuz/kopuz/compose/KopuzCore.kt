@@ -1,6 +1,9 @@
 package moe.kopuz.kopuz.compose
 
 import android.content.Context
+import android.util.Log
+import moe.kopuz.kopuz.MediaReceiver
+import moe.kopuz.kopuz.MediaSessionHelper
 
 /** The daemon core in this process: [start] boots it once and answers the socket it serves on. */
 object KopuzCore {
@@ -27,6 +30,38 @@ object KopuzCore {
         return path
     }
 
+    /**
+     * Runs a widget, tile or notification action even when its broadcast started a fresh process.
+     * Cold starts boot the core off the main thread; [done] runs on the main thread once it lands.
+     */
+    fun dispatch(context: Context, action: String, done: () -> Unit) {
+        val app = context.applicationContext
+        try {
+            load()
+            if (NowPlayingSurfaces.state != null) {
+                MediaReceiver.nativeOnAction(action)
+                done()
+                return
+            }
+            MediaSessionHelper.init(app)
+            Thread {
+                try {
+                    start(app)
+                    MediaReceiver.nativeOnAction(action)
+                } catch (error: Throwable) {
+                    Log.w(TAG, "action $action could not start the core", error)
+                } finally {
+                    done()
+                }
+            }.apply { isDaemon = true }.start()
+        } catch (error: Throwable) {
+            Log.w(TAG, "action $action failed", error)
+            done()
+        }
+    }
+
     @JvmStatic
     private external fun nativeStart(context: Context): String?
+
+    private const val TAG = "kopuz-core"
 }

@@ -108,6 +108,7 @@ internal fun MusicVideo(track: K.TrackInfo, player: K.PlayerState?, model: Kopuz
     val pip = host?.inPicture == true
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val speed by rememberUpdatedState(player?.speed?.takeIf { it > 0 } ?: 1f)
+    val latency by rememberUpdatedState(player?.takeIf { it.hasOutputLatencyMs() }?.outputLatencyMs ?: 0L)
     var error by remember(track.key) { mutableStateOf(false) }
     var ratio by remember(track.key) { mutableFloatStateOf(16f / 9f) }
     val exo = remember(track.key) {
@@ -125,7 +126,7 @@ internal fun MusicVideo(track: K.TrackInfo, player: K.PlayerState?, model: Kopuz
         })
         val factory = DataSource.Factory { VideoRanges(model, track.key) }
         val media = ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri("kopuz://video/playing"))
-        exo.setMediaSource(media, model.playhead.value.now())
+        exo.setMediaSource(media, (model.playhead.value.now() - latency).coerceAtLeast(0))
         exo.prepare()
         onDispose { exo.release() }
     }
@@ -134,7 +135,7 @@ internal fun MusicVideo(track: K.TrackInfo, player: K.PlayerState?, model: Kopuz
             try {
                 while (true) {
                     val head = model.playhead.value
-                    val now = head.now()
+                    val now = (head.now() - latency).coerceAtLeast(0)
                     if (exo.playbackState != Player.STATE_BUFFERING && abs(exo.currentPosition - now) > 400) exo.seekTo(now)
                     if (exo.playbackParameters.speed != speed) exo.setPlaybackSpeed(speed)
                     exo.playWhenReady = head.playing

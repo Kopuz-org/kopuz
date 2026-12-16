@@ -56,9 +56,9 @@ import kopuz.v1.KopuzOuterClass.PlayerState
 import kopuz.v1.KopuzOuterClass.TrackInfo
 
 /** Where playback stood at a moment on this device's monotonic clock, so the playhead moves between events. */
-data class Playhead(val ms: Long, val atElapsed: Long, val playing: Boolean) {
+data class Playhead(val ms: Long, val atElapsed: Long, val playing: Boolean, val speed: Float = 1f) {
     fun now(elapsed: Long = SystemClock.elapsedRealtime()): Long =
-        if (playing) ms + (elapsed - atElapsed).coerceAtLeast(0) else ms
+        if (playing) ms + ((elapsed - atElapsed).coerceAtLeast(0) * speed).toLong() else ms
 }
 
 data class LibraryState(
@@ -222,6 +222,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
                     ms = position.positionMs,
                     atElapsed = position.atMs + clockOffset,
                     playing = position.playing,
+                    speed = _player.value?.speed?.takeIf { it > 0f } ?: 1f,
                 )
             }
             Event.KindCase.LIBRARY_INVALIDATED -> daemon?.let {
@@ -258,19 +259,27 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     private fun applyPlayerState(state: PlayerState) {
         clockOffset = SystemClock.elapsedRealtime() - state.nowMs
         _player.value = state
+        val speed = state.speed.takeIf { it > 0f } ?: 1f
         if (state.hasPosition()) {
             _playhead.value = Playhead(
                 ms = state.position.ms,
                 atElapsed = state.position.atMs + clockOffset,
                 playing = state.position.playing && state.phase == Phase.PHASE_PLAYING,
+                speed = speed,
             )
         }
     }
 
-    fun command(block: suspend Daemon.() -> Unit) {
-        val daemon = daemon ?: return
+    fun command(onFailure: ((Throwable) -> Unit)? = null, block: suspend Daemon.() -> Unit) {
+        val daemon = daemon ?: run {
+            onFailure?.invoke(IllegalStateException("core not started"))
+            return
+        }
         viewModelScope.launch {
-            catching { daemon.block() }.onFailure { failed(it) }
+            catching { daemon.block() }.onFailure {
+                failed(it)
+                onFailure?.invoke(it)
+            }
         }
     }
 
@@ -397,10 +406,10 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The installed plugins' actions, read once and again after a plugin changes. */
     suspend fun pluginActions(): List<kopuz.v1.KopuzOuterClass.PluginAction> =
-        actionCache ?: fetch { pluginActions() }.orEmpty().also { actionCache = it }
+        actionCache ?: fetch { pluginActions() }?.also { actionCache = it }.orEmpty()
 
     suspend fun pluginPanels(): List<kopuz.v1.KopuzOuterClass.PluginPanel> =
-        panelCache ?: fetch { pluginPanels() }.orEmpty().also { panelCache = it }
+        panelCache ?: fetch { pluginPanels() }?.also { panelCache = it }.orEmpty()
 
     fun forgetPlugins() {
         actionCache = null
@@ -427,12 +436,21 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         insert(current + 1, listOf(track.key))
     }
 
-    fun addToQueue(track: TrackInfo) = command { insert(_queue.value.size, listOf(track.key)) }
+    fun addToQueue(track: TrackInfo) = addToQueue(listOf(track))
+
+    fun addToQueue(tracks: List<TrackInfo>) = command {
+        if (tracks.isEmpty()) return@command
+        insert(queueSize(), tracks.map { it.key })
+    }
 
     fun toggleFavorite(key: String) {
         val favorite = key !in _favorites.value
         _favorites.update { if (favorite) it + key else it - key }
-        command { setFavorite(key, favorite) }
+        command(onFailure = {
+            _favorites.update { if (favorite) it - key else it + key }
+        }) {
+            setFavorite(key, favorite)
+        }
     }
 
     fun toggleShuffle() = command { setShuffle(!(_player.value?.queue?.shuffle ?: false)) }
@@ -517,6 +535,16 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cachedCover(art: Art, hq: Boolean): ImageBitmap? =
         covers.get("${art.id}:$hq") ?: if (hq) covers.get("${art.id}:false") else null
+
+    /** Drops cached covers for [art] after its image changed. */
+    fun invalidateCover(art: Art) {
+        covers.remove("${art.id}:true")
+        covers.remove("${art.id}:false")
+    }
+
+    fun fetchTrackWebUrl(track: TrackInfo, onResult: (String?) -> Unit) {
+        viewModelScope.launch { onResult(fetch { trackWebUrl(track.key) }) }
+    }
 
     /** A cover, decoded once and kept while it is in use. */
     suspend fun cover(art: Art, hq: Boolean): ImageBitmap? {

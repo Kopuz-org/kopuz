@@ -524,6 +524,7 @@ fn replay_now_playing() {
             it.duration,
             it.position,
             it.playing,
+            1.0,
             it.artwork.as_deref(),
         );
     }
@@ -612,6 +613,7 @@ fn load_thumbnail(art: String) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_now_playing(
     title: &str,
     artist: &str,
@@ -619,6 +621,7 @@ pub fn update_now_playing(
     duration: f64,
     position: f64,
     playing: bool,
+    _speed: f32,
     artwork_path: Option<&str>,
 ) {
     if let Ok(mut last) = LAST_NOW_PLAYING.lock() {

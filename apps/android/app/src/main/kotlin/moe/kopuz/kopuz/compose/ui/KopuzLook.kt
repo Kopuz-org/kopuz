@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +50,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -106,6 +109,7 @@ fun QuietButton(
     tone: Tone = Tone.Quiet,
     ink: Color? = null,
     enabled: Boolean = true,
+    toggleable: Boolean = false,
 ) {
     val press = remember { MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
@@ -129,13 +133,25 @@ fun QuietButton(
         Tone.Soft -> wash(if (pressed) 0.15f else Wash.HOVER)
     }
     val shape = RoundedCornerShape(size / 4)
+    val action = if (toggleable) {
+        Modifier.toggleable(
+            value = lit,
+            interactionSource = press,
+            indication = null,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = { onClick() },
+        )
+    } else {
+        Modifier.clickable(press, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+    }
     Box(
         modifier
             .size(size)
             .clip(shape)
             .background(fill)
             .then(if (tone == Tone.Scrim) Modifier.border(1.dp, wash(Wash.BORDER), shape) else Modifier)
-            .clickable(press, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+            .then(action),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, description, Modifier.size(glyph), tint = if (enabled) glyphInk else glyphInk.copy(alpha = 0.4f))
@@ -194,6 +210,7 @@ fun KopuzTabBar(entries: List<NavEntry>) {
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .semantics { selected = entry.selected }
                     .clickable(press, indication = null, role = Role.Tab, onClick = entry.onClick),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -228,6 +245,7 @@ fun KopuzRail(entries: List<NavEntry>, wide: Boolean) {
                         .padding(horizontal = 8.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (pressed) wash(Wash.HOVER) else Color.Transparent)
+                        .semantics { selected = entry.selected }
                         .clickable(press, indication = null, role = Role.Tab, onClick = entry.onClick)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -241,6 +259,7 @@ fun KopuzRail(entries: List<NavEntry>, wide: Boolean) {
                     Modifier
                         .fillMaxWidth()
                         .height(72.dp)
+                        .semantics { selected = entry.selected }
                         .clickable(press, indication = null, role = Role.Tab, onClick = entry.onClick),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -365,6 +384,7 @@ fun KopuzRow(
     trailing: (@Composable () -> Unit)? = null,
     selected: Boolean = false,
     enabled: Boolean = true,
+    toggle: Boolean? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val press = remember { MutableInteractionSource() }
@@ -381,7 +401,22 @@ fun KopuzRow(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .background(fill)
-            .then(if (onClick != null) Modifier.clickable(press, indication = null, enabled = enabled, onClick = onClick) else Modifier)
+            .then(
+                if (onClick == null) {
+                    Modifier
+                } else if (toggle != null) {
+                    Modifier.toggleable(
+                        value = toggle,
+                        interactionSource = press,
+                        indication = null,
+                        enabled = enabled,
+                        role = Role.Switch,
+                        onValueChange = { onClick() },
+                    )
+                } else {
+                    Modifier.clickable(press, indication = null, enabled = enabled, onClick = onClick)
+                },
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

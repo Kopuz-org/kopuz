@@ -16,11 +16,11 @@ import kopuz.v1.KopuzOuterClass.TextKind
 object I18n {
     private var bundle by mutableStateOf(Bundle.EMPTY)
 
-    /** Load [language] (a locale file name such as `pt-BR`), or the system's when blank. */
+    /** Load [language] (a locale file name such as `pt-BR`), or the system's when blank or `auto`. */
     fun load(context: Context, language: String?) {
         val assets = context.assets
         val available = assets.list(DIR).orEmpty().map { it.removeSuffix(".ftl") }.toSet()
-        val wanted = language?.takeIf { it.isNotBlank() } ?: systemLanguage(available)
+        val wanted = language?.takeIf { it.isNotBlank() && it != "auto" } ?: systemLanguage(available)
         val chosen = wanted.takeIf { it in available } ?: wanted.substringBefore('-').takeIf { it in available } ?: BASE
         fun read(name: String) = assets.open("$DIR/$name.ftl").bufferedReader().use { parse(it.readText()) }
         val base = read(BASE)

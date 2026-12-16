@@ -35,6 +35,7 @@ object JsSandbox {
         (isolate ?: open()).evaluateJavaScriptAsync(wrapped).get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
     } catch (error: Exception) {
         Log.w(TAG, "solver failed", error)
+        if (error is InterruptedException) Thread.currentThread().interrupt()
         isolate?.close()
         isolate = null
         null
@@ -44,11 +45,26 @@ object JsSandbox {
         check(JavaScriptSandbox.isSupported()) { "this WebView has no JavaScript sandbox" }
         val app = checkNotNull(context) { "no context yet" }
         val box = sandbox ?: JavaScriptSandbox.createConnectedInstanceAsync(app).get(TIMEOUT_SECONDS, TimeUnit.SECONDS).also { sandbox = it }
-        val parameters = IsolateStartupParameters()
-        if (box.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE)) parameters.maxHeapSizeBytes = HEAP_BYTES
-        val created = box.createIsolate(parameters)
-        created.evaluateJavaScriptAsync(PRELUDE).get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        bootstrap?.let { created.evaluateJavaScriptAsync("$it\n;true").get(TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+        val created = try {
+            val parameters = IsolateStartupParameters()
+            if (box.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE)) parameters.maxHeapSizeBytes = HEAP_BYTES
+            val isolate = box.createIsolate(parameters)
+            try {
+                isolate.evaluateJavaScriptAsync(PRELUDE).get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                bootstrap?.let { isolate.evaluateJavaScriptAsync("$it\n;true").get(TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            } catch (error: Exception) {
+                isolate.close()
+                throw error
+            }
+            isolate
+        } catch (error: Exception) {
+            // A dead sandbox would otherwise fail every later isolate; start over on the next call.
+            if (sandbox === box) {
+                runCatching { box.close() }
+                sandbox = null
+            }
+            throw error
+        }
         return created.also { isolate = it }
     }
 

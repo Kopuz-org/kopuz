@@ -79,6 +79,8 @@ object BotguardWebView {
         view = null
         loaded = false
         queued.clear()
+        val gone = IllegalStateException("the BotGuard WebView was reset")
+        pending.values.forEach { it.completeExceptionally(gone) }
     }
 
     private fun evaluate(script: String) {

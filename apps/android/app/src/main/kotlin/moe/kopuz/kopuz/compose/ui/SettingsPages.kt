@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -144,6 +145,10 @@ private val bandLabels = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k
 private fun AudioPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit) {
     val view by viewModel.config.collectAsStateWithLifecycle()
     val config = view?.config ?: return
+    val locks = view?.locksList.orEmpty()
+    val eqLock = locks.firstOrNull { it.key == K.SettingKey.SETTING_KEY_EQUALIZER }
+    val gainLock = locks.firstOrNull { it.key == K.SettingKey.SETTING_KEY_REPLAY_GAIN }
+    val channelLock = locks.firstOrNull { it.key == K.SettingKey.SETTING_KEY_CHANNEL_MODE }
     var eq by remember(config.equalizer) { mutableStateOf(config.equalizer.normalized()) }
     var gain by remember(config.replayGain) { mutableStateOf(config.replayGain) }
     fun saveEq(next: K.EqualizerSettings) {
@@ -161,13 +166,20 @@ private fun AudioPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
     ListPage(t("equalizer"), padding, onBack) {
         item {
             SettingsGroup(t("equalizer")) {
-                toggle(t("equalizer"), eq.enabled) { saveEq(eq.toBuilder().setEnabled(it).build()) }
+                eqLock?.let { entry(lockText(it), trailing = { Icon(Icons.Rounded.Lock, null) }, enabled = false) }
+                toggle(t("equalizer"), eq.enabled, enabled = eqLock == null) { saveEq(eq.toBuilder().setEnabled(it).build()) }
                 cell {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         K.EqPreset.entries.filter { it != K.EqPreset.EQ_PRESET_UNSPECIFIED && it != K.EqPreset.UNRECOGNIZED }.forEach { preset ->
                             FilterChip(
                                 selected = eq.preset == preset,
-                                onClick = { saveEq(eq.toBuilder().setPreset(preset).clearBands().addAllBands(presetBands(preset, eq.bandsList)).build()) },
+                                enabled = eqLock == null,
+                                onClick = {
+                                    val next = eq.toBuilder().setPreset(preset)
+                                        .clearBands().addAllBands(presetBands(preset, eq.bandsList))
+                                    presetPreamp(preset)?.let { next.setPreampDb(it) }
+                                    saveEq(next.build())
+                                },
                                 label = { Text(t("eq_preset_" + preset.name.removePrefix("EQ_PRESET_").lowercase())) },
                             )
                         }
@@ -178,14 +190,14 @@ private fun AudioPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(bandLabels.getOrElse(index) { "" }, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium)
                             Slider(
-                                value = value, valueRange = -12f..12f, enabled = eq.enabled, modifier = Modifier.weight(1f),
+                                value = value, valueRange = -12f..12f, enabled = eq.enabled && eqLock == null, modifier = Modifier.weight(1f),
                                 onValueChange = { previewEq(eq.toBuilder().setBands(index, it).setPreset(K.EqPreset.EQ_PRESET_CUSTOM).build()) },
                                 onValueChangeFinished = { saveEq(eq) },
                             )
                             Text("%+.0f".format(value), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                    LabeledSlider(t("eq_preamp"), eq.preampDb, -12f..12f, "%+.1f dB", enabled = eq.enabled, onChange = {
+                    LabeledSlider(t("eq_preamp"), eq.preampDb, -12f..6f, "%+.1f dB", enabled = eq.enabled && eqLock == null, onChange = {
                         previewEq(eq.toBuilder().setPreampDb(it).build())
                     }) { saveEq(eq) }
                 }
@@ -193,25 +205,31 @@ private fun AudioPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
         }
         item {
             SettingsGroup(t("replay_gain")) {
+                gainLock?.let { entry(lockText(it), trailing = { Icon(Icons.Rounded.Lock, null) }, enabled = false) }
                 cell {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(K.ReplayGainMode.REPLAY_GAIN_MODE_OFF, K.ReplayGainMode.REPLAY_GAIN_MODE_TRACK, K.ReplayGainMode.REPLAY_GAIN_MODE_ALBUM, K.ReplayGainMode.REPLAY_GAIN_MODE_AUTO).forEach { mode ->
                             FilterChip(
                                 selected = gain.mode == mode,
+                                enabled = gainLock == null,
                                 onClick = { saveGain(gain.toBuilder().setMode(mode).build()) },
                                 label = { Text(t("replay_gain_mode_" + mode.name.removePrefix("REPLAY_GAIN_MODE_").lowercase())) },
                             )
                         }
                     }
                 }
-                toggle(t("replay_gain_prevent_clipping"), gain.preventClipping) { saveGain(gain.toBuilder().setPreventClipping(it).build()) }
-                toggle(t("replay_gain_youtube_loudness"), gain.normalizeLoudness) { saveGain(gain.toBuilder().setNormalizeLoudness(it).build()) }
+                toggle(t("replay_gain_prevent_clipping"), gain.preventClipping, enabled = gainLock == null) { saveGain(gain.toBuilder().setPreventClipping(it).build()) }
+                toggle(
+                    t("replay_gain_youtube_loudness"),
+                    if (gain.hasNormalizeLoudness()) gain.normalizeLoudness else true,
+                    enabled = gainLock == null,
+                ) { saveGain(gain.toBuilder().setNormalizeLoudness(it).build()) }
                 cell {
-                    LabeledSlider(t("replay_gain_preamp"), gain.preampDb, -15f..15f, "%+.1f dB", onChange = {
+                    LabeledSlider(t("replay_gain_preamp"), gain.preampDb, -15f..15f, "%+.1f dB", enabled = gainLock == null, onChange = {
                         gain = gain.toBuilder().setPreampDb(it).build()
                         viewModel.command { previewReplayGain(gain) }
                     }) { saveGain(gain) }
-                    LabeledSlider(t("replay_gain_fallback"), gain.fallbackGainDb, -15f..15f, "%+.1f dB", onChange = {
+                    LabeledSlider(t("replay_gain_fallback"), gain.fallbackGainDb, -15f..15f, "%+.1f dB", enabled = gainLock == null, onChange = {
                         gain = gain.toBuilder().setFallbackGainDb(it).build()
                         viewModel.command { previewReplayGain(gain) }
                     }) { saveGain(gain) }
@@ -220,9 +238,10 @@ private fun AudioPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
         }
         item {
             SettingsGroup(t("channel_mode")) {
+                channelLock?.let { entry(lockText(it), trailing = { Icon(Icons.Rounded.Lock, null) }, enabled = false) }
                 K.ChannelMode.entries.filter { it != K.ChannelMode.CHANNEL_MODE_UNSPECIFIED && it != K.ChannelMode.UNRECOGNIZED }.forEach { mode ->
                     val selected = config.channelMode == mode || (config.channelMode == K.ChannelMode.CHANNEL_MODE_UNSPECIFIED && mode == K.ChannelMode.CHANNEL_MODE_STEREO)
-                    option(t("channel_mode_" + mode.name.removePrefix("CHANNEL_MODE_").lowercase()), selected) {
+                    option(t("channel_mode_" + mode.name.removePrefix("CHANNEL_MODE_").lowercase()), selected, enabled = channelLock == null) {
                         viewModel.editConfig(K.ConfigEdit.newBuilder().setChannelMode(mode).build())
                     }
                 }
@@ -236,11 +255,20 @@ private fun K.EqualizerSettings.normalized(): K.EqualizerSettings =
 
 private fun presetBands(preset: K.EqPreset, current: List<Float>): List<Float> = when (preset) {
     K.EqPreset.EQ_PRESET_FLAT -> List(10) { 0f }
-    K.EqPreset.EQ_PRESET_BASS_BOOST -> listOf(6f, 5f, 4f, 2f, 0f, 0f, 0f, 0f, 0f, 0f)
-    K.EqPreset.EQ_PRESET_TREBLE_BOOST -> listOf(0f, 0f, 0f, 0f, 0f, 1f, 2f, 4f, 5f, 6f)
-    K.EqPreset.EQ_PRESET_VOCAL_BOOST -> listOf(-2f, -1f, 0f, 2f, 4f, 4f, 3f, 1f, 0f, -1f)
-    K.EqPreset.EQ_PRESET_LOUDNESS -> listOf(5f, 4f, 2f, 0f, -1f, -1f, 0f, 2f, 4f, 5f)
+    K.EqPreset.EQ_PRESET_BASS_BOOST -> listOf(7f, 6.5f, 5f, 3.5f, 1f, -0.5f, -1f, -1.5f, -1.5f, -1.5f)
+    K.EqPreset.EQ_PRESET_TREBLE_BOOST -> listOf(-1.5f, -1.5f, -1f, -0.5f, 0f, 0.5f, 2f, 4f, 6f, 6.5f)
+    K.EqPreset.EQ_PRESET_VOCAL_BOOST -> listOf(-2.5f, -2f, -1.5f, 0f, 2.5f, 3.5f, 3f, 2.5f, 0.5f, -0.5f)
+    K.EqPreset.EQ_PRESET_LOUDNESS -> listOf(5f, 4.5f, 3f, 1.5f, 0.5f, 0f, 1f, 2.5f, 4f, 4.5f)
     else -> current
+}
+
+private fun presetPreamp(preset: K.EqPreset): Float? = when (preset) {
+    K.EqPreset.EQ_PRESET_FLAT -> 0f
+    K.EqPreset.EQ_PRESET_BASS_BOOST -> -4f
+    K.EqPreset.EQ_PRESET_TREBLE_BOOST -> -2f
+    K.EqPreset.EQ_PRESET_VOCAL_BOOST -> -1.5f
+    K.EqPreset.EQ_PRESET_LOUDNESS -> -5f
+    else -> null
 }
 
 @Composable
@@ -267,6 +295,8 @@ fun LabeledSlider(
 private fun RegistriesPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit) {
     val view by viewModel.config.collectAsStateWithLifecycle()
     val registries = view?.config?.radioRegistriesList.orEmpty()
+    val registryLock = view?.locksList?.firstOrNull { it.key == K.SettingKey.SETTING_KEY_RADIO_REGISTRIES }
+    val locked = registryLock != null
     var url by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -275,8 +305,9 @@ private fun RegistriesPage(viewModel: KopuzViewModel, padding: PaddingValues, on
     ListPage(t("radio_registries"), padding, onBack) {
         item {
             SettingsGroup {
+                registryLock?.let { entry(lockText(it), trailing = { Icon(Icons.Rounded.Lock, null) }, enabled = false) }
                 registries.forEach { entry ->
-                    toggle(entry.url, entry.enabled, if (entry.isDefault) t("radio_default_registry") else null) { put(entry.toBuilder().setEnabled(it).build()) }
+                    toggle(entry.url, entry.enabled, if (entry.isDefault) t("radio_default_registry") else null, enabled = !locked) { put(entry.toBuilder().setEnabled(it).build()) }
                 }
             }
         }
@@ -286,7 +317,7 @@ private fun RegistriesPage(viewModel: KopuzViewModel, padding: PaddingValues, on
                 SettingsGroup {
                     removable.forEach { entry ->
                         entry(entry.url, trailing = {
-                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
+                            IconButton(shapes = IconButtonDefaults.shapes(), enabled = !locked, onClick = {
                                 viewModel.editConfig(
                                     K.ConfigEdit.newBuilder().setRadioRegistries(
                                         K.RadioRegistryOp.newBuilder().setRemove(K.RemoveRadioRegistry.newBuilder().setUrl(entry.url)),
@@ -300,8 +331,11 @@ private fun RegistriesPage(viewModel: KopuzViewModel, padding: PaddingValues, on
         }
         item {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(url, { url = it }, label = { Text(t("radio_registry_url")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(shapes = ButtonDefaults.shapes(), enabled = url.isNotBlank() && !checking, onClick = {
+                OutlinedTextField(
+                    url, { url = it }, label = { Text(t("radio_registry_url")) }, singleLine = true,
+                    enabled = !locked, modifier = Modifier.fillMaxWidth(),
+                )
+                Button(shapes = ButtonDefaults.shapes(), enabled = !locked && url.isNotBlank() && !checking, onClick = {
                     checking = true
                     scope.launch {
                         val target = url.trim()
@@ -485,12 +519,22 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                     }
                 }
                 sync?.let { state ->
+                    val label = when {
+                        !state.enabled -> "hub_sync_status_off"
+                        state.syncing -> "hub_sync_status_syncing"
+                        state.connected -> "hub_sync_status_synced"
+                        else -> "disconnected"
+                    }
                     entry(
-                        t(if (state.syncing) "hub_sync_status_syncing" else if (state.connected) "hub_sync_status_synced" else "disconnected"),
+                        t(label),
                         if (state.hasLastError()) state.lastError
                         else if (state.lastSyncedAtUnix > 0) DateUtils.getRelativeTimeSpanString(state.lastSyncedAtUnix * 1000).toString()
                         else t("hub_sync_status_pending", "count" to state.pendingOps),
-                        trailing = { FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { run { hubSyncNow() } }) { Text(t("hub_sync_now")) } },
+                        trailing = if (state.enabled) {
+                            { FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { run { hubSyncNow() } }) { Text(t("hub_sync_now")) } }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -662,9 +706,9 @@ fun SourceToolsScreen(source: K.SourceInfo, viewModel: KopuzViewModel, padding: 
                 }
             }
         }
-        val outcome = state
-        val list = checks
-        if (outcome != null || list != null) {
+        val outcome = state?.takeIf { it != K.SourceState.SOURCE_STATE_UNSPECIFIED }
+        val list = checks?.filter { it.step != K.CheckStep.CHECK_STEP_UNSPECIFIED }
+        if (outcome != null || !list.isNullOrEmpty()) {
             item {
                 SettingsGroup {
                     outcome?.let { entry(t("source_state_" + it.name.removePrefix("SOURCE_STATE_").lowercase())) }
