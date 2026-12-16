@@ -138,9 +138,9 @@ struct ContentView: View {
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") {
             await Preferences.shared.load()
             await Plugins.shared.load()
-            await daemon.checkQuickControls()
             await Hub.shared.load()
         }
+        .task(id: daemon.connected) { await daemon.watchQuickControls() }
     }
 
     private var reduceMotion: Bool {

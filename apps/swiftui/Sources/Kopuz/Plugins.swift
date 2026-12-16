@@ -21,9 +21,18 @@ final class Plugins {
         guard let api = daemon.api else { return }
         async let actions = api.getPluginActions(.init())
         async let panels = api.getPluginPanels(.init())
-        self.actions = (try? await actions.actions) ?? []
-        guard let offered = try? await panels.panels, !Task.isCancelled else { return }
-        self.panels = offered
+        do {
+            let (commands, sections) = try await (actions.actions, panels.panels)
+            guard !Task.isCancelled else { return }
+            self.actions = commands
+            self.panels = sections
+        } catch {
+            if !Task.isCancelled {
+                self.actions = []
+                self.panels = []
+                daemon.raise(.failure(error))
+            }
+        }
         let shell = Shell.shared
         if !Pane.available.contains(shell.pane) { shell.pane = .queue }
         if let side = shell.nowPlayingSide, !Pane.available.contains(side) { shell.nowPlayingSide = .lyrics }
@@ -37,23 +46,32 @@ final class Plugins {
         panels.filter { $0.places.contains(place) }
     }
 
+    static func applies(_ action: PluginAction, tracks: [String] = [], album: String? = nil, artist: String? = nil) -> Bool {
+        if let album { return !album.isEmpty && action.places.contains(.album) }
+        if let artist { return !artist.isEmpty && action.places.contains(.artist) }
+        if !tracks.isEmpty { return tracks.allSatisfy { !$0.isEmpty } && action.places.contains(.track) }
+        return action.places.contains(.palette)
+    }
+
     /// Run an action, asking first for the text it wants when it names a question, and show
     /// what it answers.
     func run(_ action: PluginAction, tracks: [String] = [], album: String? = nil, artist: String? = nil) {
-        var input: String?
-        if action.hasAsk {
-            guard let answer = ask(action.label, action.ask) else { return }
-            input = answer
-        }
-        let request = Kopuz_V1_RunPluginActionRequest.with {
-            $0.plugin = action.plugin
-            $0.id = action.id
-            $0.trackKeys = tracks
-            if let album { $0.albumID = album }
-            if let artist { $0.artistKey = artist }
-            if let input { $0.input = input }
-        }
+        guard Self.applies(action, tracks: tracks, album: album, artist: artist) else { return }
         Task {
+            var input: String?
+            if action.hasAsk {
+                guard let answer = await ask(action.label, action.ask) else { return }
+                input = answer
+            }
+            guard actions.contains(action) else { return }
+            let request = Kopuz_V1_RunPluginActionRequest.with {
+                $0.plugin = action.plugin
+                $0.id = action.id
+                if let album { $0.albumID = album }
+                else if let artist { $0.artistKey = artist }
+                else { $0.trackKeys = tracks }
+                if let input { $0.input = input }
+            }
             let daemon = Daemon.shared
             guard let answer = await daemon.perform({ try await $0.runPluginAction(request) }) else { return }
             if answer.hasMessage, !answer.message.isEmpty {
@@ -66,7 +84,8 @@ final class Plugins {
         !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private func ask(_ title: String, _ question: String) -> String? {
+    private func ask(_ title: String, _ question: String) async -> String? {
+        guard let window = NSApp.keyWindow ?? PlayerWindow.library else { return nil }
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = question
@@ -75,7 +94,7 @@ final class Plugins {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        while alert.runModal() == .alertFirstButtonReturn {
+        while await alert.beginSheetModal(for: window) == .alertFirstButtonReturn {
             if Self.canRun(with: field.stringValue) { return field.stringValue }
             alert.informativeText = question + "\n" + fluent("prompt_answer_required")
         }
@@ -92,7 +111,9 @@ struct PluginActionItems: View {
     var artist: String?
 
     var body: some View {
-        let actions = plugins.actions(for: place)
+        let actions = plugins.actions(for: place).filter {
+            Plugins.applies($0, tracks: tracks, album: album, artist: artist)
+        }
         if !actions.isEmpty {
             Divider()
             ForEach(actions, id: \.self) { action in
@@ -242,6 +263,8 @@ struct PluginsSettings: View {
     @State private var catalog: Kopuz_V1_PluginCatalog?
     @State private var busy: String?
     @State private var failure: String?
+    @State private var installing: Kopuz_V1_PluginInfo?
+    @State private var removing: Kopuz_V1_PluginInfo?
 
     var body: some View {
         SettingsForm {
@@ -278,6 +301,20 @@ struct PluginsSettings: View {
             }
         }
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") { await load() }
+        .alert(fluent("mac_allow_these_permissions_for_arg1_question", ["v1": installing?.name ?? ""]),
+               isPresented: Binding(get: { installing != nil }, set: { if !$0 { installing = nil } }),
+               presenting: installing) { plugin in
+            Button(fluent("mac_allow")) { install(plugin) }
+            Button(fluent("cancel"), role: .cancel) {}
+        } message: { plugin in
+            Text(requestedPermissions(plugin).joined(separator: "\n"))
+        }
+        .confirmationDialog(fluent("mac_uninstall_arg1_question", ["v1": removing?.name ?? ""]),
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { plugin in
+            Button(fluent("mac_uninstall"), role: .destructive) { uninstall(plugin) }
+            Button(fluent("cancel"), role: .cancel) {}
+        }
     }
 
     private func row(_ plugin: Kopuz_V1_PluginInfo) -> some View {
@@ -344,7 +381,7 @@ struct PluginsSettings: View {
         } else if plugin.hasInstalledVersion {
             VStack(alignment: .trailing, spacing: 6) {
                 if plugin.hasUpdate {
-                    Button(fluent("plugin_update")) { install(plugin) }
+                    Button(fluent("plugin_update")) { requestInstall(plugin) }
                         .glassButton(prominent: true)
                 }
                 if plugin.integration {
@@ -354,11 +391,11 @@ struct PluginsSettings: View {
                     }
                 }
                 if !plugin.system && plugin.origin == .community {
-                    Button(fluent("mac_uninstall"), role: .destructive) { uninstall(plugin) }
+                    Button(fluent("mac_uninstall"), role: .destructive) { removing = plugin }
                 }
             }
         } else if plugin.origin == .community {
-            Button(fluent("plugin_install")) { install(plugin) }
+            Button(fluent("plugin_install")) { requestInstall(plugin) }
         }
     }
 
@@ -392,18 +429,18 @@ struct PluginsSettings: View {
         }
     }
 
+    private func requestedPermissions(_ plugin: Kopuz_V1_PluginInfo) -> [String] {
+        plugin.hasUpdate ? plugin.newPermissions : permissions(plugin)
+    }
+
+    private func requestInstall(_ plugin: Kopuz_V1_PluginInfo) {
+        if requestedPermissions(plugin).isEmpty { install(plugin) }
+        else { installing = plugin }
+    }
+
     private func install(_ plugin: Kopuz_V1_PluginInfo) {
         guard busy == nil else { return }
         let network = plugin.consent
-        let requests = plugin.hasUpdate ? plugin.newPermissions : permissions(plugin)
-        if !requests.isEmpty {
-            let alert = NSAlert()
-            alert.messageText = fluent("mac_allow_these_permissions_for_arg1_question", ["v1": plugin.name])
-            alert.informativeText = requests.joined(separator: "\n")
-            alert.addButton(withTitle: fluent("mac_allow"))
-            alert.addButton(withTitle: fluent("cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
         busy = plugin.id
         let id = plugin.id
         Task {
@@ -418,12 +455,7 @@ struct PluginsSettings: View {
     }
 
     private func uninstall(_ plugin: Kopuz_V1_PluginInfo) {
-        let alert = NSAlert()
-        alert.messageText = fluent("mac_uninstall_arg1_question", ["v1": plugin.name])
-        alert.addButton(withTitle: fluent("mac_uninstall"))
-        alert.addButton(withTitle: fluent("cancel"))
-        alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard busy == nil else { return }
         busy = plugin.id
         let id = plugin.id
         Task {

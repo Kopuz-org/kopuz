@@ -27,3 +27,19 @@ import Testing
     plugin.update.addedHosts = ["new.test", "$audio:read", "$folders:read"]
     #expect(plugin.consent == ["$server", "new.test", "$audio:read", "$folders:read"])
 }
+
+@Test @MainActor func pluginCommandsRequireTheAdvertisedTarget() {
+    var action = PluginAction()
+    action.places = [.track]
+    #expect(!Plugins.applies(action))
+    #expect(!Plugins.applies(action, tracks: [""]))
+    #expect(Plugins.applies(action, tracks: ["a", "b"]))
+    #expect(!Plugins.applies(action, tracks: ["a"], album: "album"))
+    action.places = [.album, .artist]
+    #expect(Plugins.applies(action, album: "album"))
+    #expect(Plugins.applies(action, artist: "artist"))
+    #expect(!Plugins.applies(action, tracks: ["a"]))
+    action.places = [.palette]
+    #expect(Plugins.applies(action))
+    #expect(!Plugins.applies(action, artist: "artist"))
+}

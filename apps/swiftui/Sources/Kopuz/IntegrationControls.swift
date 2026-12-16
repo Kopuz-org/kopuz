@@ -13,7 +13,11 @@ struct IntegrationControls: View {
         Section {
             // An empty Form section never mounts its task.
             if loading { ProgressView(fluent("mac_loading_controls") + "…").controlSize(.small) }
-            if let error { Label(error, systemImage: "exclamationmark.triangle") }
+            if let error {
+                LabeledContent {
+                    Button(fluent("retry")) { revision += 1 }
+                } label: { Label(error, systemImage: "exclamationmark.triangle") }
+            }
             ForEach(panels, id: \.id) { panel in
                 ForEach(panel.sections, id: \.key) { section in
                     let controls = section.controls.filter { !quick || $0.quick }
@@ -45,9 +49,10 @@ struct IntegrationControls: View {
                 do {
                     let updated = try await api.getIntegrationPanels(.init()).panels
                     try Task.checkCancellation()
-                    loading = false
+                    if loading { loading = false }
+                    if error != nil { error = nil }
                     if panels != updated { panels = updated }
-                    try await Task.sleep(for: .seconds(2))
+                    try await Task.sleep(for: quick ? .milliseconds(200) : .seconds(2))
                 } catch {
                     if !Task.isCancelled {
                         loading = false

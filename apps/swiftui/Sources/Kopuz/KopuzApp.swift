@@ -146,7 +146,7 @@ struct KopuzApp: App {
                     Menu(Strings.label("mac_plugin_actions", "Plugin Actions")) {
                         ForEach(palette, id: \.self) { action in
                             Button(action.hasAsk ? "\(action.label)…" : action.label) {
-                                Plugins.shared.run(action, tracks: daemon.track.map { [$0.key] } ?? [])
+                                Plugins.shared.run(action)
                             }
                         }
                     }

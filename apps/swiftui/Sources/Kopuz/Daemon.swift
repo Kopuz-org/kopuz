@@ -47,12 +47,27 @@ final class Daemon {
         return volume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.3.fill"
     }
 
-    func checkQuickControls() async {
-        guard let api, let panels = try? await api.getIntegrationPanels(.init()).panels else { return }
-        hasQuickControls = panels.contains { panel in
-            panel.sections.contains { section in section.controls.contains(where: \.quick) }
+    func watchQuickControls() async {
+        guard connected, let api else {
+            hasQuickControls = false
+            return
+        }
+        while !Task.isCancelled {
+            do {
+                let panels = try await api.getIntegrationPanels(.init()).panels
+                try Task.checkCancellation()
+                let available = panels.contains { panel in
+                    panel.sections.contains { section in section.controls.contains(where: \.quick) }
+                }
+                if available != hasQuickControls { hasQuickControls = available }
+            } catch {
+                if Task.isCancelled { return }
+                if hasQuickControls { hasQuickControls = false }
+            }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
         }
     }
+
     private(set) var muted = false
     private(set) var shuffle = false
     private(set) var loop: Kopuz_V1_LoopMode = .none
