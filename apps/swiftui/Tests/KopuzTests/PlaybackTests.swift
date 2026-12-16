@@ -611,3 +611,43 @@ import SwiftUI
     #expect(!restored.covers)
     #expect(restored.separate && restored.width == 320)
 }
+
+@Test @MainActor func scrubbersSnapBufferRangesAndClampKeyboardSteps() {
+    let ranges: [Kopuz_V1_BufferedRange] = [
+        .with { $0.start = 2; $0.end = 4 },
+        .with { $0.total = 1000; $0.start = 100; $0.end = 400 },
+        .with { $0.total = 1000; $0.start = 407; $0.end = 500 },
+        .with { $0.total = 1000; $0.start = 700; $0.end = 1100 },
+    ]
+    #expect(Scrubber.ranges(ranges, played: 0.06) == [0.06...0.5, 0.7...1])
+    #expect(Scrubber.ranges(ranges, played: 0) == [0.1...0.5, 0.7...1])
+    #expect(Scrubber.adjusted(0.5, key: .leftArrow, duration: 100) == 0.45)
+    #expect(Scrubber.adjusted(0.5, key: .rightArrow, duration: 10) == 1)
+    #expect(Scrubber.adjusted(0.5, key: .pageUp, duration: 200) == 0.75)
+    #expect(Scrubber.adjusted(0.5, key: .pageDown, duration: 60) == 0)
+    #expect(Scrubber.adjusted(0.5, key: .end, duration: 100) == 1)
+    #expect(Scrubber.adjusted(0.5, key: .home, duration: 100) == 0)
+    #expect(Scrubber.adjusted(0.5, key: .upArrow, duration: nil) == 0.55)
+    #expect(Scrubber.adjusted(0.5, key: .return, duration: nil) == nil)
+}
+
+@Test @MainActor func volumeAccumulatesWheelMotionAndIgnoresEchoWhileHeld() async throws {
+    var wheel = VolumeWheel()
+    #expect(wheel.change(30, precise: true, step: 0.1) == 0)
+    #expect(wheel.change(30, precise: true, step: 0.1) == 0.1)
+    #expect(wheel.change(8, precise: false, step: 0.1) == 0.3)
+    #expect(wheel.change(-1, precise: false, step: 0) == 0)
+    let player = Daemon()
+    #expect(player.volumeSymbol == "speaker.slash.fill")
+    player.holdingVolume = true
+    player.setVolume(0.3)
+    try await player.handle(.with { $0.playerState.rev = 1; $0.playerState.volume = 0.84 })
+    #expect(player.volume == 0.3)
+    #expect(player.volumeSymbol == "speaker.wave.1.fill")
+    player.holdingVolume = false
+    try await player.handle(.with { $0.playerState.rev = 2; $0.playerState.volume = 0.84 })
+    #expect(player.volume == 0.84)
+    #expect(player.volumeSymbol == "speaker.wave.3.fill")
+    let track = Track.with { $0.format = "flac"; $0.bitDepth = 24; $0.khz = 44100 }
+    #expect(track.qualityLine == "FLAC · 24-bit · 44.1 kHz")
+}

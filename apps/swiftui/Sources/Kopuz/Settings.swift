@@ -220,6 +220,7 @@ private struct GeneralSettings: View {
     var body: some View {
         SettingsForm {
             SidebarSettings()
+            PlayerBarSettings()
             NotificationSettings()
             Section("Updates") {
                 Toggle("Check for updates automatically", isOn: preferences.binding(\.autoCheckUpdates) { .autoCheckUpdates($0) })
@@ -458,6 +459,7 @@ private struct PlaybackSettings: View {
         let config = preferences.config
         SettingsForm {
             Section("Output") {
+                VolumeStep()
                 Picker("Output device", selection: preferences.outputDeviceBinding) {
                     Text("System Default").tag("")
                     Divider()

@@ -21,7 +21,7 @@ struct NowPlayingView: View {
         let track = daemon.track
         let artwork = track?.hasArtwork == true ? track?.artwork : nil
         GeometryReader { proxy in
-            let metrics = Metrics(size: proxy.size, split: side != nil)
+            let metrics = Metrics(size: proxy.size, split: side != nil, useBar: useBar)
             HStack(spacing: metrics.gap) {
                 PlayerColumn(track: track, artwork: artwork, metrics: metrics, reduceMotion: reduceMotion)
                     .frame(width: metrics.column, height: metrics.height)
@@ -57,6 +57,9 @@ struct NowPlayingView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, Metrics.controlInset)
         }
+        .safeAreaInset(edge: PlayerBar.top ? .top : .bottom, spacing: 0) {
+            if useBar { PlayerBar() }
+        }
         // The full-screen title bar slides over the content when the pointer reaches the top.
         .padding(.top, fullScreen ? 52 : 0)
         .background {
@@ -68,6 +71,8 @@ struct NowPlayingView: View {
         .ignoresSafeArea(edges: fullScreen ? [] : .all)
         .animation(Self.motion(reduced: reduceMotion), value: side)
     }
+
+    private var useBar: Bool { Preferences.shared.config.fullscreenUsePlayerBar && !separateWindow }
 
     private var reduceMotion: Bool {
         Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
@@ -105,13 +110,16 @@ private struct Metrics {
     let height: CGFloat
     let cover: CGFloat
 
-    init(size: CGSize, split: Bool) {
+    let useBar: Bool
+
+    init(size: CGSize, split: Bool, useBar: Bool) {
+        self.useBar = useBar
         margin = min(max(size.width * 0.045, 36), 72)
         let width = max(size.width - margin * 2, 1)
         height = max(size.height - Self.top - Self.bottom, 1)
         gap = split ? min(max(width * 0.05, 32), 80) : 0
         column = split ? (width - gap) / 2 : width
-        let room = height - Self.chrome
+        let room = height - (useBar ? 88 : Self.chrome)
         let across = split ? column * 0.86 : min(column * 0.6, 760)
         cover = max(min(across, room), 200).rounded()
     }
@@ -151,13 +159,15 @@ private struct PlayerColumn: View {
             info
                 .frame(height: 48)
                 .padding(.bottom, 16)
-            LargeSeekBar()
-                .environment(\.colorScheme, .dark)
-                .frame(height: 32)
-                .padding(.bottom, 12)
-            LargeTransport()
-                .environment(\.colorScheme, .dark)
-                .frame(height: 64)
+            if !metrics.useBar {
+                LargeSeekBar()
+                    .environment(\.colorScheme, .dark)
+                    .frame(height: 32)
+                    .padding(.bottom, 12)
+                LargeTransport()
+                    .environment(\.colorScheme, .dark)
+                    .frame(height: 64)
+            }
         }
         .frame(width: width)
     }
@@ -250,15 +260,17 @@ private struct NowPlayingControls: View {
                 .padding(2)
                 .glassCapsule()
                 Spacer()
-                HStack(spacing: 6) {
-                    output
-                    Divider().frame(height: 16)
-                    VolumeRow().frame(width: 152)
+                if separateWindow || !Preferences.shared.config.fullscreenUsePlayerBar {
+                    HStack(spacing: 6) {
+                        output
+                        Divider().frame(height: 16)
+                        VolumeRow().frame(width: 152)
+                    }
+                    .padding(.leading, 4)
+                    .padding(.trailing, 10)
+                    .frame(height: Metrics.controlHeight)
+                    .glassCapsule()
                 }
-                .padding(.leading, 4)
-                .padding(.trailing, 10)
-                .frame(height: Metrics.controlHeight)
-                .glassCapsule()
             }
             .padding(direction == .leftToRight ? .leading : .trailing, windowButtonInset)
             .background {
@@ -354,6 +366,7 @@ private struct LargeSeekBar: View {
                 value: duration > 0 ? (scrub ?? daemon.position()) / duration : 0,
                 rate: scrub == nil && daemon.playing && duration > 0 ? daemon.speed / duration : 0,
                 thickness: 5,
+                duration: duration,
                 change: { scrub = $0 * duration },
                 commit: {
                     daemon.seek(to: $0 * duration)
@@ -361,13 +374,13 @@ private struct LargeSeekBar: View {
                 }
             )
             .frame(height: 14)
-            .disabled(duration <= 0 || daemon.track?.seekable == false)
+            .disabled(daemon.loading || duration <= 0 || daemon.track?.seekable == false)
             TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.onScreen)) { _ in
                 let position = scrub ?? daemon.position()
                 HStack {
                     Text(Duration.seconds(position).clock)
                     Spacer()
-                    Text("-" + Duration.seconds(max(0, duration - position)).clock)
+                    PlaybackClock(duration: duration, position: position)
                 }
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.6))
@@ -415,7 +428,7 @@ private struct VolumeRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.muted || daemon.volume == 0 ? "speaker.slash.fill" : "speaker.fill") {
+            Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.volumeSymbol) {
                 daemon.toggleMute()
             }
             .buttonStyle(.plain)
@@ -434,6 +447,7 @@ private struct VolumeRow: View {
                 .frame(width: 22)
                 .accessibilityHidden(true)
         }
+        .background(VolumeScroll())
         .font(.system(size: 12))
         .foregroundStyle(.primary.opacity(0.9))
     }

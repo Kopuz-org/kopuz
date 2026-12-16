@@ -114,6 +114,7 @@ struct KopuzApp: App {
                 Divider()
                 item(.nowPlaying)
                 Button("Mini Player") { openWindow(id: "mini") }
+                    .keyboardShortcut("m", modifiers: [.control])
                 Button("Now Playing in Separate Window") { openWindow(id: "presentation") }
                 Divider()
                 item(.queue)

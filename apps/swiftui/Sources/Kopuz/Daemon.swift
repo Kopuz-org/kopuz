@@ -37,6 +37,21 @@ final class Daemon {
     /// The album, playlist, artist, genre or station the queue was built from; nil for a list of songs.
     private(set) var context: Kopuz_V1_QueueContext?
     private(set) var volume: Float = 0
+    @ObservationIgnored var holdingVolume = false
+    private(set) var buffered: [Kopuz_V1_BufferedRange] = []
+    private(set) var hasQuickControls = false
+
+    var volumeSymbol: String {
+        if muted || volume <= 0 { return "speaker.slash.fill" }
+        return volume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.3.fill"
+    }
+
+    func checkQuickControls() async {
+        guard let api, let panels = try? await api.getIntegrationPanels(.init()).panels else { return }
+        hasQuickControls = panels.contains { panel in
+            panel.sections.contains { section in section.controls.contains(where: \.quick) }
+        }
+    }
     private(set) var muted = false
     private(set) var shuffle = false
     private(set) var loop: Kopuz_V1_LoopMode = .none
@@ -217,7 +232,10 @@ final class Daemon {
             state.position = anchor
             state.nowMs = position.atMs
         case .buffered(let event):
-            if event.token == token { state.buffered = event.ranges }
+            if event.token == token {
+                state.buffered = event.ranges
+                if buffered != event.ranges { buffered = event.ranges }
+            }
         case .queueChanged(let change):
             if change.rev > queueRevision {
                 queueRevision = change.rev
@@ -319,8 +337,11 @@ final class Daemon {
         let playing = loading || state.phase == .playing
         if playing != self.playing { self.playing = playing }
         if loading != self.loading { self.loading = loading }
-        if state.volume != volume { volume = state.volume }
-        if state.muted != muted { muted = state.muted }
+        if buffered != state.buffered { buffered = state.buffered }
+        if !holdingVolume {
+            if state.volume != volume { volume = state.volume }
+            if state.muted != muted { muted = state.muted }
+        }
         guard state.queue.rev >= queueRevision else { return }
         let context = state.queue.hasContext ? state.queue.context : nil
         if context != self.context { self.context = context }
@@ -535,6 +556,7 @@ final class Daemon {
     }
 
     func setVolume(_ volume: Float) {
+        let volume = min(1, max(0, volume))
         self.volume = volume
         muted = false
         send { try await $0.setVolume(.with { $0.volume = volume }) }

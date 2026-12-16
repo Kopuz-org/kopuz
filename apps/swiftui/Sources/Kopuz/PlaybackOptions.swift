@@ -26,6 +26,7 @@ struct SleepTimer {
 }
 
 struct PlaybackOptions: View {
+    @Environment(\.openWindow) private var openWindow
     private var daemon: Daemon { .shared }
 
     var body: some View {
@@ -37,7 +38,12 @@ struct PlaybackOptions: View {
             }
             .disabled(daemon.loading)
         }
-        Button("Integration Controls…", systemImage: "switch.2") { Shell.shared.quickControls = true }
+        if daemon.hasQuickControls {
+            Button("Integration Controls…", systemImage: "switch.2") { Shell.shared.quickControls = true }
+        }
+        if NSScreen.screens.count > 1 {
+            Button("Player on Other Display", systemImage: "display.2") { openWindow(id: "presentation") }
+        }
         Menu("Playback Speed", systemImage: "speedometer") {
             Picker("Playback Speed", selection: Binding(get: { daemon.speed }, set: { daemon.setSpeed($0) })) {
                 ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { speed in

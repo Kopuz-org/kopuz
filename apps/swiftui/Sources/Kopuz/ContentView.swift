@@ -16,44 +16,42 @@ struct ContentView: View {
         // least 375 points between them for the header actions and transport.
         let extra = max(0, width - 900)
         let layout = SidebarLayout.shared
-        let separate = layout.separate && (!shell.inspector || width >= 1120)
+        let separate = layout.separate && (!shell.inspector || width >= 1260)
         NavigationSplitView {
             Sidebar(separate: separate)
                 .themedColumn()
                 .navigationSplitViewColumnWidth(min: 190, ideal: layout.right ? 220 : CGFloat(layout.width), max: shell.inspector ? min(420, 225 + extra * 0.4) : 420)
         } detail: {
-            NavigationStack(path: $shell.path) {
-                page
-                    .withPlayerBar()
-                    .shellChrome()
-                    .navigationDestination(for: Route.self) { route in
-                        Group {
-                            switch route {
-                            case .album(let id, let title): AlbumPage(id: id, title: title)
-                            case .artist(let key, let name): ArtistPage(key: key, name: name)
-                            case .playlist(let id): PlaylistPage(id: id)
-                            case .playlistFolder(let id): LibraryGridPage(.playlists, folderID: id)
-                            case .genre(let name): GenrePage(genre: name)
-                            case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
-                            }
-                        }
+            HStack(spacing: 0) {
+                NavigationStack(path: $shell.path) {
+                    page
                         .withPlayerBar()
                         .shellChrome()
-                        .navigationBarBackButtonHidden()
-                    }
-            }
-            // Search swaps the whole stack, results for the pages that were open; sliding those
-            // off as a pop would show the page under them for a moment.
-            .transaction(value: shell.searching) { $0.disablesAnimations = true }
-        }
-        .safeAreaInset(edge: .trailing, spacing: 0) {
-            if separate {
-                HStack(spacing: 0) {
+                        .navigationDestination(for: Route.self) { route in
+                            Group {
+                                switch route {
+                                case .album(let id, let title): AlbumPage(id: id, title: title)
+                                case .artist(let key, let name): ArtistPage(key: key, name: name)
+                                case .playlist(let id): PlaylistPage(id: id)
+                                case .playlistFolder(let id): LibraryGridPage(.playlists, folderID: id)
+                                case .genre(let name): GenrePage(genre: name)
+                                case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
+                                }
+                            }
+                            .withPlayerBar()
+                            .shellChrome()
+                            .navigationBarBackButtonHidden()
+                        }
+                }
+                // Search swaps the whole stack, results for the pages that were open; sliding those
+                // off as a pop would show the page under them for a moment.
+                .transaction(value: shell.searching) { $0.disablesAnimations = true }
+                if separate {
                     Divider()
                     List(selection: $shell.section) { PlaylistSections() }
                         .listStyle(.sidebar)
                         .frame(width: min(CGFloat(layout.width), width * 0.29))
-                }.fixedSize(horizontal: true, vertical: false)
+                }
             }
         }
         .disabled(daemon.switching)
@@ -155,6 +153,7 @@ struct ContentView: View {
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") {
             await Preferences.shared.load()
             await Plugins.shared.load()
+            await daemon.checkQuickControls()
             await Hub.shared.load()
         }
     }

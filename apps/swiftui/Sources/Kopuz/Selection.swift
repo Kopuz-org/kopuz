@@ -161,6 +161,7 @@ struct SelectAllSongs: View {
             Button("Select All", systemImage: "checkmark.circle", action: picking.selectAll)
                 .buttonStyle(ActionButtonStyle(circle: true))
                 .labelStyle(.iconOnly)
+                .accessibilityLabel("Select All")
                 .help("Select All")
         }
     }

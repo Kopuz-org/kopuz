@@ -1,18 +1,13 @@
 import KopuzProto
 import SwiftUI
 
-/// A floating glass capsule across the detail column: the playing song on the left, transport
-/// over the seek bar in the middle, the panes and volume on the right. It sheds the volume
-/// slider, then shuffle, repeat and the times, then the device and mute buttons as the window
-/// narrows.
+/// A floating glass capsule with transport in the center and controls that fold as it narrows.
 struct PlayerBar: View {
     static let height: CGFloat = 64
     static let bottomInset: CGFloat = 12
-    /// How much room scrolling content leaves under itself so its last rows clear the bar.
-    static let clearance: CGFloat = height + bottomInset + 14
-    /// The cover's gap to the capsule above and below it.
-    fileprivate static let coverInset: CGFloat = 10
-    /// The square cover sits a little further in than `coverInset`, clear of the round end.
+    static var top: Bool { Preferences.shared.config.playerBarPosition == .top }
+    static var clearance: CGFloat { height + bottomInset + 14 }
+    @AppStorage("bar.size") private var size = BarSize.normal
     fileprivate static let leadingInset: CGFloat = 13
     /// Keeps the volume slider's end out of the capsule's round end.
     fileprivate static let trailingInset: CGFloat = 24
@@ -20,16 +15,21 @@ struct PlayerBar: View {
     private var daemon: Daemon { .shared }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            layout(.full)
-            layout(.noSlider)
-            layout(.essential)
-            layout(.compact)
+        let scale = size.scale
+        GeometryReader { proxy in
+            ViewThatFits(in: .horizontal) {
+                layout(.full)
+                layout(.noSlider)
+                layout(.essential)
+                layout(.compact)
+            }
+            .frame(width: proxy.size.width / scale, height: Self.height)
+            .glassCapsule()
+            .scaleEffect(scale, anchor: .topLeading)
         }
-        .frame(height: Self.height)
-        .glassCapsule()
+        .frame(height: Self.height * scale)
         .padding(.horizontal, 16)
-        .padding(.bottom, Self.bottomInset)
+        .padding(Self.top ? .top : .bottom, Self.bottomInset)
         // Take the width offered rather than the widest layout's, so the bar never holds the
         // detail column open past the window.
         .frame(minWidth: 0, maxWidth: .infinity)
@@ -120,24 +120,28 @@ private struct BarZones: Layout {
 
 /// The cover, then the title and its favorite button over the artist.
 private struct NowPlaying: View {
+    @AppStorage("bar.favorite") private var favorite = true
+    @AppStorage("bar.quality") private var quality = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
 
     var body: some View {
         let track = daemon.track
         HStack(spacing: 10) {
-            BarCover(track: track)
+            BarCover(track: track).id(track?.key).transition(.opacity)
             if let track {
                 BarRows(alignment: .leading) {
                     HStack(spacing: 4) {
-                        Button(track.title) { shell.openAlbum(of: track) }
+                        Button { shell.openAlbum(of: track) } label: { MovingTitle(title: track.title) }
                             .buttonStyle(.plain)
-                            .allowsHitTesting(!track.albumID.isEmpty)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
                             .help(track.title)
-                        FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
-                            .font(.system(size: 12, weight: .medium))
+                        if favorite {
+                            FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                                .font(.system(size: 12, weight: .medium))
+                        }
                     }
                 } lower: {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -151,6 +155,8 @@ private struct NowPlaying: View {
                             Label(external.hasDevice ? external.device : external.kind, systemImage: "hifispeaker")
                                 .font(.caption)
                                 .lineLimit(1)
+                        } else if quality, !track.qualityLine.isEmpty {
+                            Text(track.qualityLine).font(.caption).lineLimit(1).help(track.qualityLine)
                         } else if let from = shell.playingFrom {
                             Button("\u{00B7} \(from.name)") { shell.open(from.route) }
                                 .buttonStyle(.plain)
@@ -161,6 +167,8 @@ private struct NowPlaying: View {
                         }
                     }
                 }
+                .id(track.key)
+                .transition(.opacity)
             } else {
                 Text("Not Playing")
                     .font(.system(size: 13, weight: .medium))
@@ -168,6 +176,7 @@ private struct NowPlaying: View {
             }
             Spacer(minLength: 0)
         }
+        .animation(reduceMotion || Preferences.shared.config.reduceAnimations ? nil : .easeInOut(duration: 0.2), value: track?.key)
         .contentShape(.rect)
         .contextMenu {
             if let track { TrackMenu(track: track, play: nil) }
@@ -177,15 +186,59 @@ private struct NowPlaying: View {
     }
 }
 
+extension Track {
+    var qualityLine: String {
+        var parts = [format.uppercased()]
+        if bitDepth > 0 { parts.append("\(bitDepth)-bit") }
+        if khz > 0 { parts.append(String(format: "%.1f kHz", Double(khz) / 1000)) }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+private struct MovingTitle: View {
+    let title: String
+    @State private var hovering = false
+    @State private var offset: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Text(title).lineLimit(1)
+            .opacity(hovering ? 0 : 1)
+            .overlay(alignment: .leading) {
+                if hovering {
+                    GeometryReader { frame in
+                        let width = frame.size.width
+                        Text(title)
+                            .fixedSize()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width - width } action: { distance in
+                                guard distance > 0 else { return }
+                                withAnimation(.linear(duration: max(2, distance / 30)).delay(0.7).repeatForever(autoreverses: true)) {
+                                    offset = -distance
+                                }
+                            }
+                            .offset(x: offset)
+                            .accessibilityHidden(true)
+                    }
+                    .clipped()
+                }
+            }
+            .onHover { over in
+                hovering = over && !reduceMotion && !Preferences.shared.config.reduceAnimations
+                if !hovering { offset = 0 }
+            }
+    }
+}
+
 /// The playing song's cover, which opens Now Playing: under the pointer it dims and shows the
 /// expand glyph, as Music's does.
 private struct BarCover: View {
+    @AppStorage("bar.cover") private var cover = 44
+    private var size: CGFloat { CGFloat(cover) }
     let track: Track?
     @State private var hovering = false
 
     var body: some View {
         let open = track != nil
-        let size = PlayerBar.height - PlayerBar.coverInset * 2
         Artwork(ref: track?.hasArtwork == true ? track?.artwork : nil)
             .aspectRatio(1, contentMode: .fit)
             .frame(width: size, height: size)
@@ -202,7 +255,7 @@ private struct BarCover: View {
             }
             .barCover()
             .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
-            .onTapGesture { if open { Shell.shared.fullPlayer = true } }
+            .onTapGesture { if open { Shell.shared.fullPlayer.toggle() } }
             .onHover { hovering = $0 }
             .pictureMenu(track?.hasArtwork == true ? track?.artwork : nil, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
                 if let track { TrackMenu(track: track, play: nil) }
@@ -242,7 +295,7 @@ private struct SeekRow: View {
     var body: some View {
         let duration = daemon.duration
         let playing = daemon.track != nil
-        TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.barInView)) { _ in
+        TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.onScreen || (Shell.shared.fullPlayer && !Preferences.shared.config.fullscreenUsePlayerBar))) { _ in
             let position = scrub ?? daemon.position()
             HStack(spacing: 8) {
                 if times {
@@ -255,6 +308,7 @@ private struct SeekRow: View {
                     value: duration > 0 ? position / duration : 0,
                     rate: 0,
                     thumb: true,
+                    duration: duration,
                     change: { scrub = $0 * duration },
                     commit: {
                         daemon.seek(to: $0 * duration)
@@ -262,9 +316,9 @@ private struct SeekRow: View {
                     }
                 )
                 .frame(height: 12)
-                .disabled(duration <= 0 || daemon.track?.seekable == false)
+                .disabled(daemon.loading || duration <= 0 || daemon.track?.seekable == false)
                 if times {
-                    Text(duration > 0 ? Duration.seconds(duration).clock : "")
+                    PlaybackClock(duration: duration, position: position)
                         .frame(minWidth: 32, alignment: .leading)
                         .opacity(playing ? 1 : 0)
                 }
@@ -290,6 +344,7 @@ struct SeekLine: View {
             rate: scrub == nil && daemon.playing && duration > 0 ? daemon.speed / duration : 0,
             thickness: 2.5,
             expanded: expanded,
+            duration: duration,
             change: { scrub = $0 * duration },
             commit: {
                 daemon.seek(to: $0 * duration)
@@ -297,17 +352,19 @@ struct SeekLine: View {
             }
         )
         .frame(height: 8)
-        .disabled(duration <= 0 || daemon.track?.seekable == false)
+        .disabled(daemon.loading || duration <= 0 || daemon.track?.seekable == false)
     }
 }
 
 struct Transport: View {
+    @AppStorage("bar.shuffle") private var shuffle = true
+    @AppStorage("bar.repeat") private var loop = true
     private var daemon: Daemon { .shared }
     let modes: Bool
 
     var body: some View {
         HStack(spacing: 6) {
-            if modes {
+            if modes && shuffle {
                 Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
                     .buttonStyle(BarButton(size: 28, lit: daemon.shuffle))
                     .font(.system(size: 12, weight: .semibold))
@@ -330,7 +387,7 @@ struct Transport: View {
                 .buttonStyle(BarButton(size: 30, primary: true))
                 .font(.system(size: 14))
                 .help("Next")
-            if modes {
+            if modes && loop {
                 Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
                     .buttonStyle(BarButton(size: 28, lit: daemon.loop == .queue || daemon.loop == .track))
                     .font(.system(size: 12, weight: .semibold))
@@ -346,6 +403,11 @@ struct Transport: View {
 }
 
 private struct Extras: View {
+    @AppStorage("bar.volume") private var showVolume = true
+    @AppStorage("bar.queue") private var showQueue = true
+    @AppStorage("bar.lyrics") private var showLyrics = true
+    @Environment(\.openWindow) private var openWindow
+    @State private var quick = false
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let slider: Bool
@@ -357,17 +419,34 @@ private struct Extras: View {
                 if volume {
                     AudioOutputMenu(named: true)
                 }
-                paneButton(.lyrics)
-                paneButton(.queue)
-                if volume {
-                    Button(daemon.muted ? "Unmute" : "Mute", systemImage: volumeSymbol) { daemon.toggleMute() }
+                if showLyrics && volume { paneButton(.lyrics) }
+                if showQueue && volume { paneButton(.queue) }
+                if daemon.hasQuickControls && volume {
+                    Button("Integration Controls", systemImage: "slider.horizontal.3") { quick.toggle() }
+                        .buttonStyle(BarButton(size: 28, lit: quick))
+                        .popover(isPresented: $quick) {
+                            GroupedSettingsForm { IntegrationControls(quick: true) }.frame(width: 380, height: 320)
+                        }
+                }
+                Menu("More", systemImage: "ellipsis") {
+                    Button("Mini Player", systemImage: "pip") { openWindow(id: "mini") }
+                    if let track = daemon.track {
+                        Divider()
+                        TrackMenu(track: track, play: nil)
+                    }
+                    Divider()
+                    PlaybackOptions()
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                if showVolume {
+                    Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.volumeSymbol) { daemon.toggleMute() }
+                        .background(VolumeScroll())
                         .buttonStyle(BarButton(size: 28))
                         .contentTransition(.symbolEffect(.replace))
                         .help(daemon.muted ? "Unmute" : "Mute")
                 }
             }
         } lower: {
-            if slider {
+            if slider && showVolume {
                 // Inset by the knob's radius, so the knob stays within the buttons above.
                 Scrubber(
                     label: "Volume",
@@ -378,6 +457,7 @@ private struct Extras: View {
                 )
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 5)
+                .background(VolumeScroll())
             }
         }
         // Sized by the buttons, so the slider under them spans exactly their row.
@@ -387,16 +467,17 @@ private struct Extras: View {
     }
 
     private func paneButton(_ pane: Pane) -> some View {
-        Button(pane.title, systemImage: pane.symbol) { shell.show(pane) }
-            .buttonStyle(BarButton(size: 28, lit: shell.inspector && shell.pane == pane))
-            .accessibilityAddTraits(shell.inspector && shell.pane == pane ? .isSelected : [])
+        let selected = shell.fullPlayer ? shell.nowPlayingSide == pane : shell.inspector && shell.pane == pane
+        return Button(pane.title, systemImage: pane.symbol) {
+            if shell.fullPlayer { shell.nowPlayingSide = selected ? nil : pane }
+            else { shell.show(pane) }
+        }
+            .buttonStyle(BarButton(size: 28, lit: selected))
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .help(pane.title)
     }
 
-    /// The same glyph width at every level, so the buttons beside it do not shift.
-    private var volumeSymbol: String {
-        daemon.muted || daemon.volume == 0 ? "speaker.slash.fill" : "speaker.wave.3.fill"
-    }
+
 }
 
 /// Clips a page at its trailing edge only. Shelves and header washes run on under the floating
@@ -465,9 +546,57 @@ struct CircleButton: ButtonStyle {
     }
 }
 
-/// A thin track that thickens under the pointer, the way Music draws its scrubbers. It reports
-/// values while dragging and commits on release; VoiceOver sees a standard slider.
+struct PlaybackClock: View {
+    let duration: Double
+    let position: Double
+    @AppStorage("bar.remaining") private var remaining = false
+
+    var body: some View {
+        Button {
+            remaining.toggle()
+        } label: {
+            Text(duration > 0 ? (remaining ? "-" + Duration.seconds(max(0, duration - position)).clock : Duration.seconds(duration).clock) : "")
+        }
+        .buttonStyle(.plain)
+        .help(remaining ? "Show Duration" : "Show Time Remaining")
+        .disabled(duration <= 0)
+    }
+}
+
 struct Scrubber: View {
+    static func ranges(_ input: [Kopuz_V1_BufferedRange], played: Double) -> [ClosedRange<Double>] {
+        var merged: [ClosedRange<Double>] = []
+        for range in input where range.total > 0 {
+            let start = min(1, Double(range.start) / Double(range.total))
+            let end = min(1, Double(range.end) / Double(range.total))
+            guard end > start else { continue }
+            if let last = merged.last, start - last.upperBound <= 0.0075 {
+                merged[merged.count - 1] = last.lowerBound...max(last.upperBound, end)
+            } else {
+                merged.append(start...end)
+            }
+        }
+        if let index = merged.firstIndex(where: { $0.upperBound >= played && $0.lowerBound <= played + 0.05 }),
+           merged[index].lowerBound > played {
+            merged[index] = played...merged[index].upperBound
+        }
+        return merged
+    }
+
+    static func adjusted(_ value: Double, key: KeyEquivalent, duration: Double?) -> Double? {
+        let step = duration.map { 5 / max(1, $0) } ?? 0.05
+        let result: Double
+        switch key {
+        case .leftArrow, .downArrow: result = value - step
+        case .rightArrow, .upArrow: result = value + step
+        case .home: result = 0
+        case .end: result = 1
+        case .pageUp: result = value + step * 10
+        case .pageDown: result = value - step * 10
+        default: return nil
+        }
+        return min(1, max(0, result))
+    }
     let label: LocalizedStringKey
     let value: Double
     /// For a playhead: how far `value` moves on its own per second. The fill then advances in
@@ -480,6 +609,9 @@ struct Scrubber: View {
     /// A round knob at `value`. It does not follow a nonzero `rate`, so a playhead with a knob
     /// passes a `rate` of 0 and redraws with its clock.
     var thumb = false
+    var duration: Double?
+    @State private var pointer: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var change: (Double) -> Void
     var commit: (Double) -> Void
     @State private var hovering = false
@@ -492,9 +624,22 @@ struct Scrubber: View {
         GeometryReader { proxy in
             let width = max(proxy.size.width, 1)
             let active = (hovering || dragging || expanded) && enabled
+            let opening = duration != nil && Daemon.shared.loading
             ZStack(alignment: .leading) {
                 Capsule().fill(.primary.opacity(0.2))
-                if let rate {
+                if opening {
+                    if reduceMotion {
+                        Capsule().fill(.secondary).frame(width: width * 0.3)
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                    }
+                } else if let rate {
+                    let ranges = Self.ranges(Daemon.shared.buffered, played: value)
+                    ForEach(ranges, id: \.lowerBound) { range in
+                        Capsule().fill(.primary.opacity(0.25))
+                            .frame(width: width * (range.upperBound - range.lowerBound))
+                            .offset(x: width * range.lowerBound)
+                    }
                     PlayheadFill(
                         value: value, rate: rate, opacity: active ? 0.95 : 0.75, dark: scheme == .dark
                     )
@@ -521,18 +666,50 @@ struct Scrubber: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { drag in
+                        if duration == nil { Daemon.shared.holdingVolume = true }
                         dragging = true
                         change(min(max(drag.location.x / width, 0), 1))
                     }
                     .onEnded { drag in
                         dragging = false
+                        if duration == nil { Daemon.shared.holdingVolume = false }
                         commit(min(max(drag.location.x / width, 0), 1))
                     }
             )
-            .onHover { hovering = $0 }
-            .animation(.snappy(duration: 0.15), value: active)
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    hovering = true
+                    if duration != nil { pointer = min(width, max(0, point.x)) }
+                case .ended:
+                    hovering = false
+                    pointer = nil
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if let duration, let pointer, enabled {
+                    Text(Duration.seconds(pointer / width * duration).clock)
+                        .font(.caption.monospacedDigit()).foregroundStyle(.primary)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.regularMaterial, in: .capsule)
+                        .fixedSize().position(x: min(width - 22, max(22, pointer)), y: -14)
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: active)
         }
         .frame(minHeight: 8, idealHeight: 14)
+        .focusable(enabled)
+        .onKeyPress(phases: [.down, .repeat]) { press in
+            guard enabled, press.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
+            let current = duration.map { Daemon.shared.position() / max($0, 0.001) } ?? value
+            guard let next = Self.adjusted(current, key: press.key, duration: duration) else { return .ignored }
+            commit(next)
+            return .handled
+        }
+        .onDisappear {
+            if duration == nil && dragging { Daemon.shared.holdingVolume = false }
+        }
         .accessibilityRepresentation {
             Slider(value: Binding(get: { value }, set: { commit($0) }), in: 0...1) {
                 Text(label)
@@ -548,10 +725,11 @@ extension View {
     /// in SwiftUI's table coordinator (AGGraphGetAttributeSubgraph precondition). An empty bar of
     /// its height is what gives the system's bottom scroll edge effect its extent on macOS 26.
     func withPlayerBar() -> some View {
-        playerBarClearance()
+        let top = PlayerBar.top
+        return modifier(PlayerBarSpacing(top: top))
             .modifier(PageToolbar())
             .background { ArtworkBackground().ignoresSafeArea(.container, edges: .top) }
-            .overlay(alignment: .bottom) { PlayerBar() }
+            .overlay(alignment: top ? .top : .bottom) { PlayerBar() }
             .overlayScrollers()
             .clipShape(TrailingEdge())
             // The split view sizes the detail column from the page's ideal width when the
@@ -569,18 +747,6 @@ extension View {
             background(.bar, in: .capsule)
                 .overlay { Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
                 .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
-        }
-    }
-
-    @ViewBuilder
-    fileprivate func playerBarClearance() -> some View {
-        if #available(macOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .bottom)
-                .safeAreaBar(edge: .bottom, spacing: 0) {
-                    Color.clear.frame(height: PlayerBar.clearance).allowsHitTesting(false).accessibilityHidden(true)
-                }
-        } else {
-            contentMargins(.bottom, PlayerBar.clearance, for: .scrollContent)
         }
     }
 
@@ -669,6 +835,23 @@ private struct PageToolbar: ViewModifier {
                 .toolbarBackground(.clear, for: .windowToolbar)
         } else {
             content
+        }
+    }
+}
+
+private struct PlayerBarSpacing: ViewModifier {
+    let top: Bool
+    @AppStorage("bar.size") private var size = BarSize.normal
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let inset = PlayerBar.clearance + PlayerBar.height * (size.scale - 1)
+        if #available(macOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: top ? .top : .bottom)
+                .safeAreaBar(edge: top ? .top : .bottom, spacing: 0) {
+                    Color.clear.frame(height: inset).allowsHitTesting(false).accessibilityHidden(true)
+                }
+        } else {
+            content.contentMargins(top ? .top : .bottom, inset, for: .scrollContent)
         }
     }
 }
