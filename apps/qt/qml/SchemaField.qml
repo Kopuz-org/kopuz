@@ -7,7 +7,9 @@ ColumnLayout {
     property var field: ({})
     property string value
     property string problem
+    property bool savedSecret: field.placeholder?.value === "secret_saved"
     signal changed(string value)
+    signal drafted(string value)
 
     readonly property string tag: field.kind ? field.kind.tag : ""
     readonly property string label: Api.text(field.label)
@@ -24,7 +26,8 @@ ColumnLayout {
             : row.tag === "FIELD_KIND_TAG_NOTE" ? note
             : row.tag === "FIELD_KIND_TAG_DIRECTORY" ? directory
             : row.tag === "FIELD_KIND_TAG_DIRECTORIES" ? directories
-            : (row.tag === "FIELD_KIND_TAG_CHOICE" || row.tag === "FIELD_KIND_TAG_RADIO") && !row.field.kind.custom ? choice
+            : row.tag === "FIELD_KIND_TAG_RADIO" ? radio
+            : row.tag === "FIELD_KIND_TAG_CHOICE" && !row.field.kind.custom ? choice
             : text
     }
 
@@ -73,6 +76,33 @@ ColumnLayout {
     }
 
     Component {
+        id: radio
+        SettingRow {
+            title: row.label
+            subtitle: row.help
+            lockKey: row.field.configKey || ""
+            Flow {
+                Layout.fillWidth: true
+                Layout.preferredWidth: Theme.font.normal * 18
+                spacing: Theme.unit
+                Repeater {
+                    model: row.options
+                    delegate: Chip {
+                        required property var modelData
+                        objectName: "option." + modelData.value
+                        text: Api.text(modelData.label)
+                        width: Math.min(implicitWidth, parent.width)
+                        enabled: !modelData.unavailable?.value
+                        opacity: enabled ? 1 : 0.38
+                        selected: row.value === modelData.value
+                        onClicked: row.changed(modelData.value)
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
         id: choice
         SettingChoice {
             title: row.label
@@ -103,11 +133,24 @@ ColumnLayout {
             lockKey: row.field.configKey || ""
             TextInputField {
                 id: input
-                Layout.preferredWidth: 280
+                objectName: "field." + row.field.key
+                Layout.preferredWidth: Theme.font.normal * 16
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: row.value
-                placeholder: row.placeholder
+                placeholder: row.savedSecret ? "" : row.placeholder
                 secret: row.tag === "FIELD_KIND_TAG_SECRET"
-                onEdited: value => row.changed(value)
+                onEdited: value => row.drafted(value)
+                onCommitted: value => {
+                    if (value !== row.value) row.changed(value)
+                }
+            }
+            AppText {
+                objectName: "saved." + row.field.key
+                visible: input.secret && row.savedSecret && !input.text
+                text: Api.t("secret_saved")
+                color: Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.small
             }
             IconButton {
                 tip: Api.t("choose")

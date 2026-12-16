@@ -9,27 +9,22 @@ ColumnLayout {
     property var answers: ({})
     property var problems: ({})
     signal answer(string key, string value)
+    // Only explicit Save forms stage text before focus leaves the editor.
+    property bool stageText: false
 
     Layout.fillWidth: true
     spacing: 20
 
     // Keep editors and their focus alive while a value changes.
-    readonly property string visibleKeys: JSON.stringify(fields.filter(field => Api.formVisible(field, answers)).map(field => field.key))
+    readonly property string layoutKey: JSON.stringify(fields.filter(field => Api.formVisible(field, answers))
+        .map(field => ({key:field.key, section:field.section ? Api.text(field.section) : ""})))
     readonly property var sections: {
-        const visible = new Set(JSON.parse(visibleKeys))
-        const order = []
-        const grouped = {}
-        for (const field of form.fields) {
-            if (!visible.has(field.key))
-                continue
-            const title = field.section ? Api.text(field.section) : ""
-            if (!grouped[title]) {
-                grouped[title] = []
-                order.push(title)
-            }
-            grouped[title].push(field)
+        const grouped = new Map()
+        for (const field of JSON.parse(layoutKey)) {
+            if (!grouped.has(field.section)) grouped.set(field.section, [])
+            grouped.get(field.section).push(field.key)
         }
-        return order.map(title => ({ title: title, fields: grouped[title] }))
+        return Array.from(grouped, ([title, keys]) => ({ title, keys }))
     }
 
     Repeater {
@@ -39,13 +34,14 @@ ColumnLayout {
             required property var modelData
             title: modelData.title || form.title
             Repeater {
-                model: card.modelData.fields
+                model: card.modelData.keys
                 delegate: SchemaField {
                     required property var modelData
-                    field: modelData
-                    value: form.answers[modelData.key] || ""
-                    problem: form.problems[modelData.key] || ""
-                    onChanged: value => form.answer(modelData.key, value)
+                    field: form.fields.find(item => item.key === modelData) || ({})
+                    value: form.answers[modelData] || ""
+                    problem: form.problems[modelData] || ""
+                    onDrafted: value => { if (form.stageText) form.answer(modelData, value) }
+                    onChanged: value => form.answer(modelData, value)
                 }
             }
         }

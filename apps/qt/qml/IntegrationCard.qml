@@ -4,15 +4,38 @@ import QtQuick.Layouts
 SettingsCard {
     id: card
     property var integration: ({})
-    property var answers: Api.formAnswers(integration.fields)
+    property var saved: Api.formAnswers(integration.fields)
+    property var answers: saved
     property var profiles: []
-    readonly property bool dirty: !Api.sameAnswers(answers, Api.formAnswers(integration.fields))
+    property bool saving: false
+    readonly property string visibleKeys: JSON.stringify((integration.fields || [])
+        .filter(field => Api.formVisible(field, answers)).map(field => field.key))
+    function stage(key, value) {
+        answers = Object.assign({}, answers, { [key]: value })
+    }
+    readonly property bool dirty: !Api.sameAnswers(answers, saved)
     signal changed
 
-    onIntegrationChanged: answers = Api.formAnswers(integration.fields)
+    onIntegrationChanged: {
+        saved = Api.formAnswers(integration.fields)
+        answers = saved
+    }
 
     function run(name, request) {
-        Api.call(name, request, () => card.changed(), () => card.changed())
+        if (saving) return
+        saving = true
+        Api.call(name, request, reply => {
+            if (!card) return
+            card.saving = false
+            card.saved = Api.formAnswers(reply.fields || card.integration.fields)
+            card.answers = card.saved
+            card.changed()
+        }, error => {
+            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+            if (!card) return
+            card.saving = false
+            card.answers = card.saved
+        })
     }
 
     Component.onCompleted: {
@@ -80,16 +103,15 @@ SettingsCard {
     }
 
     Repeater {
-        model: (card.integration.fields || []).filter(field => Api.formVisible(field, card.answers))
+        model: JSON.parse(card.visibleKeys)
         delegate: SchemaField {
             required property var modelData
-            field: modelData
-            value: card.answers[modelData.key] || ""
-            onChanged: value => {
-                const next = Object.assign({}, card.answers)
-                next[modelData.key] = value
-                card.answers = next
-            }
+            enabled: !card.saving
+            field: card.integration.fields.find(item => item.key === modelData) || ({})
+            savedSecret: !!card.integration.configured || field.placeholder?.value === "secret_saved"
+            value: card.answers[modelData] || ""
+            onDrafted: value => card.stage(modelData, value)
+            onChanged: value => card.stage(modelData, value)
         }
     }
 
@@ -99,6 +121,7 @@ SettingsCard {
         visible: card.dirty
         TextButton {
             text: Api.t("save")
+            disabled: card.saving
             onClicked: card.run("SetIntegrationSettings", {
                 id: card.integration.id,
                 values: Api.formValues(card.integration.fields, card.answers, false).concat(Api.formValues(card.integration.fields, card.answers, true))

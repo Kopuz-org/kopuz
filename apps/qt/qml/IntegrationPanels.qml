@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: panels
     property bool quick: false
+    property bool live: false
     property bool reading: false
     property var list: []
     function quickGroups(all) {
@@ -27,9 +28,9 @@ ColumnLayout {
         }, () => panels.reading = false)
     }
     Timer {
-        interval: panels.quick ? (panels.visible ? 200 : 2000) : 5000
+        interval: panels.quick ? (panels.visible ? 200 : 2000) : panels.live ? 200 : 5000
         repeat: true
-        running: Store.connected && (panels.quick || panels.visible)
+        running: Store.connected && (panels.quick || (panels.visible && panels.enabled))
         onTriggered: panels.load()
     }
 

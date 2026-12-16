@@ -355,6 +355,7 @@ Dialog {
     }
 
     SchemaForm {
+        stageText: true
         enabled: !dialog.busy
         visible: !!dialog.service
         fields: dialog.service ? dialog.service.fields || [] : []

@@ -344,6 +344,7 @@ SettingsPane {
     }
 
     SchemaForm {
+        stageText: true
         visible: !!pane.source && (pane.source.settings || []).length > 0
         fields: pane.source ? pane.source.settings || [] : []
         answers: pane.answers

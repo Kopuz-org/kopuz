@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 
 SettingsPane {
     id: pane
@@ -6,7 +7,7 @@ SettingsPane {
 
     Component.onCompleted: {
         outputs.refresh()
-        loadArtwork()
+        ArtworkSettings.refresh()
     }
 
     SettingsCard {
@@ -132,31 +133,25 @@ SettingsPane {
         }
     }
 
-    property var artworkFields: []
-    property var artworkAnswers: ({})
-    function loadArtwork() {
-        Api.call("GetArtworkSettings", {}, reply => {
-            if (!pane)
-                return
-            pane.artworkFields = reply.fields || []
-            pane.artworkAnswers = Api.formAnswers(pane.artworkFields)
-        }, () => {})
+    Loading {
+        Layout.alignment: Qt.AlignHCenter
+        visible: ArtworkSettings.loading
+        size: Theme.toolbarButton
     }
-
+    EmptyState {
+        objectName: "artworkFailure"
+        Layout.alignment: Qt.AlignHCenter
+        visible: !!ArtworkSettings.failure
+        error: true
+        title: Api.t("settings_read_failed")
+        detail: ArtworkSettings.failure
+        onAction: ArtworkSettings.refresh()
+    }
     SchemaForm {
-        id: artworkForm
         title: qsTr("Artwork")
-        visible: artworkFields.length > 0
-        fields: artworkFields
-        answers: artworkAnswers
-        onAnswer: (key, value) => {
-            const next = Object.assign({}, artworkAnswers)
-            next[key] = value
-            artworkAnswers = next
-            Api.call("SetArtworkSettings", { values: [{ key: key, value: value }] }, reply => {
-                if (pane)
-                    pane.artworkFields = reply.fields || pane.artworkFields
-            })
-        }
+        visible: !ArtworkSettings.loading && !ArtworkSettings.failure && ArtworkSettings.fields.length > 0
+        fields: ArtworkSettings.fields
+        answers: ArtworkSettings.answers
+        onAnswer: (key, value) => ArtworkSettings.save(key, value)
     }
 }

@@ -154,7 +154,7 @@ QtObject {
     function formAnswers(fields) {
         const answers = {}
         for (const field of fields || []) {
-            if (field.value !== undefined)
+            if (field.value !== undefined && field.kind?.tag !== "FIELD_KIND_TAG_SECRET")
                 answers[field.key] = field.value
         }
         return answers
