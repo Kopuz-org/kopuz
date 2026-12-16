@@ -31,7 +31,9 @@ TestCase {
             compare(maximize.symbol, "window-maximize-symbolic")
             for (const button of [close, minimize, maximize]) {
                 const fallback = findChild(button, "windowFallback")
-                verify(button.icon.source.toString().endsWith(button.symbol + ".svg") || fallback.svgPath.length > 0)
+                compare(button.icon.source.toString(), "")
+                verify(fallback.svgPath.length > 0)
+                compare(fallback.size, 16)
             }
             Daemon.portal = JSON.stringify({ "button-layout": "close,minimize,maximize:appmenu" })
             compare(findChild(root, "window.maximize").parent, findChild(root, "window.close").parent)

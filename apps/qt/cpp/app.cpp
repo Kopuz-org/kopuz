@@ -6,6 +6,7 @@
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
+#include <QtGui/QImageReader>
 #include <QtGui/QScreen>
 #include <QtGui/QWindow>
 #include <QtQml/QQmlProperty>
@@ -120,6 +121,7 @@ public:
             {"animations", style->styleHint(QStyle::SH_Widget_Animation_Duration) != 0},
 #ifdef Q_OS_LINUX
             {"kdeAccent", kdeAccent},
+            {"svgIcons", svgIcons},
             {"dpi", QApplication::primaryScreen()->logicalDotsPerInch()},
 #endif
             {"session", session}
@@ -144,6 +146,8 @@ public:
 private:
     const QString session = qEnvironmentVariable("XDG_CURRENT_DESKTOP", qEnvironmentVariable("XDG_SESSION_DESKTOP"));
 #ifdef Q_OS_LINUX
+    const bool svgIcons = session.split(':').contains("GNOME", Qt::CaseInsensitive)
+        && QImageReader::supportedImageFormats().contains("svg");
     QString kdeAccent;
 #endif
 };

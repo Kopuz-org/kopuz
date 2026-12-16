@@ -28,7 +28,7 @@ RowLayout {
                 : restore ? qsTr("Restore") : qsTr("Maximize")
             // The gtk3 platform theme can return an empty icon for a symbolic name.
             readonly property string symbol: "window-" + (restore ? "restore" : modelData) + "-symbolic"
-            icon.source: Desktop.gnome ? StandardPaths.locate(StandardPaths.GenericDataLocation,
+            icon.source: Desktop.hints.svgIcons ? StandardPaths.locate(StandardPaths.GenericDataLocation,
                 "icons/Adwaita/symbolic/ui/" + symbol + ".svg", StandardPaths.LocateFile) : ""
             icon.width: 16
             icon.height: 16
