@@ -10,7 +10,8 @@ struct SearchPage: View {
     @State private var error: String?
     @State private var loadingMore = false
     @State private var allSongs = false
-    @State private var width: CGFloat = 900
+    private enum Columns { case single, double, withAlbum }
+    @State private var columns: Columns = .single
 
     var body: some View {
         ScrollView {
@@ -50,7 +51,9 @@ struct SearchPage: View {
                 }
             }
             .padding(.bottom, 24)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onGeometryChange(for: Columns.self) { proxy in
+                proxy.size.width >= 1300 ? .withAlbum : proxy.size.width >= 1000 ? .double : .single
+            } action: { columns = $0 }
         }
         .navigationTitle("Search")
         .retryableLoad(id: "\(query)-\(filter ?? "")") {
@@ -104,7 +107,7 @@ struct SearchPage: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 28)
         }
-        let wide = width >= 1000
+        let wide = columns != .single
         if let top = topResult(results) {
             if wide, !results.tracks.isEmpty {
                 HStack(alignment: .top, spacing: 18) {
@@ -247,7 +250,7 @@ struct SearchPage: View {
             HStack(alignment: .top, spacing: 18) {
                 ForEach(0..<columns, id: \.self) { column in
                     let start = column * perColumn
-                    TrackRows(tracks: Array(shown.dropFirst(start).prefix(perColumn)), showsAlbum: columns == 1 && width >= 1300) {
+                    TrackRows(tracks: Array(shown.dropFirst(start).prefix(perColumn)), showsAlbum: columns == 1 && self.columns == .withAlbum) {
                         if daemon.capabilities.searchRadio {
                             Playback.shared.playSong(tracks[start + $0], radio: true)
                         } else {

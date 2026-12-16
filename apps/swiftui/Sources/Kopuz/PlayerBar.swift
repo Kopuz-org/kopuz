@@ -442,6 +442,64 @@ private struct Extras: View {
     }
 }
 
+/// AppKit animates split columns by changing the detail's safe area every frame.
+/// Keep the document stationary under the moving glass and reflow at the new edge.
+/// Direct manipulation of the divider and live window sizing still track the pointer.
+@MainActor @Observable
+final class PageInsets {
+    private(set) var value: EdgeInsets?
+    @ObservationIgnored private var pending: EdgeInsets?
+    @ObservationIgnored private(set) var settlement: Task<Void, Never>?
+
+    func update(_ next: EdgeInsets, resizing: Bool) {
+        guard var current = value, !resizing else {
+            settlement?.cancel()
+            settlement = nil
+            value = next
+            return
+        }
+        // A disappearing pane uncovers the entire edge. Lay that out once up front
+        // so the sidebar never uncovers an empty strip.
+        if next.leading < current.leading { current.leading = 0 }
+        if next.trailing < current.trailing { current.trailing = 0 }
+        if value != current { value = current }
+        pending = next
+        guard settlement == nil, current != next else { return }
+        settlement = Task { [weak self] in
+            while let target = self?.pending {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                if target == self?.pending {
+                    if self?.value != target { self?.value = target }
+                    self?.settlement = nil
+                    return
+                }
+            }
+        }
+    }
+}
+
+private struct SplitPage: ViewModifier {
+    @State private var insets = PageInsets()
+
+    func body(content: Content) -> some View {
+        GeometryReader { proxy in
+            let edges = EdgeInsets(top: 0, leading: proxy.safeAreaInsets.leading,
+                                   bottom: 0, trailing: proxy.safeAreaInsets.trailing)
+            let stable = insets.value ?? edges
+            let leading = stable.leading - edges.leading
+            let trailing = stable.trailing - edges.trailing
+            let width = max(0, proxy.size.width - leading - trailing)
+            content
+                .frame(width: width, height: proxy.size.height)
+                .position(x: leading + width / 2, y: proxy.size.height / 2)
+                .onChange(of: edges, initial: true) {
+                    let resizing = PlayerWindow.library?.inLiveResize == true || NSEvent.pressedMouseButtons != 0
+                    insets.update(edges, resizing: resizing)
+                }
+        }
+    }
+}
+
 /// Clips a page at its trailing edge only. Shelves and header washes run on under the floating
 /// sidebar on purpose, but under the inspector a sliver of an overflowing tile smears into a
 /// blurred blob behind its content, so they stop at the inspector's edge (or the window's).
@@ -649,6 +707,7 @@ extension View {
             .modifier(PageToolbar())
             .background { ArtworkBackground().ignoresSafeArea(.container, edges: .top) }
             .overlay(alignment: top ? .top : .bottom) { PlayerBar() }
+            .modifier(SplitPage())
             .clipShape(TrailingEdge())
             // The split view sizes the detail column from the page's ideal width when the
             // inspector opens; a shelf or a table reports its full content width there and

@@ -15,6 +15,42 @@ struct RedrawTests {
         try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
     }
 
+    @Test @MainActor func splitTransitionsOnlyReflowAtPaneEdges() async {
+        let page = PageInsets()
+        func update(_ sidebar: CGFloat, _ inspector: CGFloat, resizing: Bool = false) {
+            page.update(EdgeInsets(top: 0, leading: sidebar, bottom: 0, trailing: inspector), resizing: resizing)
+        }
+
+        update(260, 290)
+        for width in stride(from: 242, through: 0, by: -2) {
+            update(CGFloat(width), 290)
+            #expect(page.value?.leading == 0)
+            #expect(page.value?.trailing == 290)
+        }
+        for width in stride(from: 2, through: 260, by: 2) {
+            update(CGFloat(width), 290)
+            #expect(page.value?.leading == 0)
+        }
+        await page.settlement?.value
+        #expect(page.value?.leading == 260)
+
+        update(260, 246)
+        #expect(page.value?.trailing == 0)
+        update(260, 0)
+        update(260, 40)
+        #expect(page.value?.trailing == 0)
+        let pending = page.settlement
+        update(260, 320, resizing: true)
+        await pending?.value
+        #expect(page.value?.trailing == 320)
+    }
+
+    @Test func detailAndSearchUseLayoutBreakpoints() throws {
+        for name in ["DetailPages.swift", "SearchPage.swift"] {
+            #expect(try !Self.source(name).contains("onGeometryChange(for: CGFloat.self)"))
+        }
+    }
+
     /// A live resize writes the window and split view frames to the app's defaults on every frame,
     /// and each write re-evaluates every view holding an @AppStorage.
     @Test func mainWindowViewsKeepOutOfAppStorage() throws {

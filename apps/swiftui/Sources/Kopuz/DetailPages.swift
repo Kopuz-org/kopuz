@@ -85,14 +85,14 @@ struct DetailHeader<Byline: View, Actions: View>: View {
     var summary = ""
     @ViewBuilder var byline: Byline
     @ViewBuilder var actions: Actions
-    @State private var width: CGFloat = 900
+    @State private var large = false
 
     var body: some View {
-        let size = headerCoverSize(width)
-        let titleSize: CGFloat = size >= 230 ? 30 : 25
-        HStack(alignment: .bottom, spacing: size >= 230 ? 30 : 22) {
+        let titleSize: CGFloat = large ? 30 : 25
+        HStack(alignment: .bottom, spacing: large ? 30 : 22) {
             HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, hq: true)
-                .cover(size, radius: 10)
+                .cover(radius: 10)
+                .containerRelativeFrame(.horizontal) { width, _ in headerCoverSize(width) }
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
@@ -127,7 +127,7 @@ struct DetailHeader<Byline: View, Actions: View>: View {
         .padding(.horizontal, 28)
         .padding(.top, 24)
         .frame(minWidth: 0, maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Bool.self) { headerCoverSize($0.size.width) >= 230 } action: { large = $0 }
         .background(alignment: .top) {
             HeaderWash(artwork: artwork, mosaic: mosaic, symbol: symbol)
         }
@@ -141,17 +141,17 @@ struct ArtistHeader<Actions: View>: View {
     var facts = ""
     var summary = ""
     @ViewBuilder var actions: Actions
-    @State private var width: CGFloat = 900
+    @State private var large = false
 
     var body: some View {
-        let size = headerCoverSize(width) * 0.85
-        HStack(alignment: .center, spacing: size >= 200 ? 34 : 24) {
+        HStack(alignment: .center, spacing: large ? 34 : 24) {
             Artwork(ref: artwork, symbol: "music.microphone", hq: true)
-                .cover(size, radius: size / 2)
+                .cover(radius: 135)
+                .containerRelativeFrame(.horizontal) { width, _ in headerCoverSize(width) * 0.85 }
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
             VStack(alignment: .leading, spacing: 0) {
                 Text(name)
-                    .font(.system(size: size >= 200 ? 44 : 34, weight: .bold))
+                    .font(.system(size: large ? 44 : 34, weight: .bold))
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .textSelection(.enabled)
@@ -180,7 +180,7 @@ struct ArtistHeader<Actions: View>: View {
         .padding(.horizontal, 28)
         .padding(.top, 24)
         .frame(minWidth: 0, maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Bool.self) { headerCoverSize($0.size.width) * 0.85 >= 200 } action: { large = $0 }
         .background(alignment: .top) {
             HeaderWash(artwork: artwork, symbol: "music.microphone")
         }
@@ -384,7 +384,7 @@ struct ArtistPage: View {
     @State private var tracks: [Track]?
     @State private var error: String?
     @State private var allSongs = false
-    @State private var width: CGFloat = 900
+    @State private var wide = false
     @State private var remote: Kopuz_V1_CatalogDetail?
 
     var body: some View {
@@ -433,7 +433,7 @@ struct ArtistPage: View {
                 .padding(.top, 30)
             }
             .padding(.bottom, 24)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { wide = $0 }
         }
         .trackSelection(tracks, deletable: true) { index in
             if let tracks { Playback.shared.play(row: index, of: tracks, from: .artist(key)) }
@@ -480,7 +480,7 @@ struct ArtistPage: View {
 
     /// The first few songs, in two columns read top to bottom on a wide window, or all of them.
     private func topSongs(_ tracks: [Track]) -> some View {
-        let columns = width >= 1000 && tracks.count > 4 ? 2 : 1
+        let columns = wide && tracks.count > 4 ? 2 : 1
         let limit = columns * 4
         let shown = allSongs ? tracks : Array(tracks.prefix(limit))
         let perColumn = Int((Double(shown.count) / Double(columns)).rounded(.up))
