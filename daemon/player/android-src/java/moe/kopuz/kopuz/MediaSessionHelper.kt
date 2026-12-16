@@ -213,6 +213,9 @@ object MediaSessionHelper {
     @Volatile private var cachedArtPath: String? = null
     @Volatile private var cachedArtBitmap: Bitmap? = null
 
+    // One lock for the generation check, the publish and teardown, so a stop cannot land between them.
+    private val renderLock = Any()
+
     // Bumped on every updateNowPlaying call so a slow background artwork load can
     // tell whether it's still the current track before re-rendering.
     @Volatile private var generation = 0L
@@ -280,8 +283,7 @@ object MediaSessionHelper {
     var surfaces: ((title: String, artist: String, playing: Boolean, art: Bitmap?) -> Unit)? = null
 
     @JvmStatic
-    @Synchronized
-    fun updateModes(context: Context, shuffle: Boolean, repeat: Int) {
+    fun updateModes(context: Context, shuffle: Boolean, repeat: Int): Unit = synchronized(renderLock) {
         if (shuffle == shuffleOn && repeat == repeatMode) return
         shuffleOn = shuffle
         repeatMode = repeat
@@ -296,7 +298,6 @@ object MediaSessionHelper {
     }
 
     @JvmStatic
-    @Synchronized
     fun updateNowPlaying(
         context: Context,
         title: String,
@@ -307,7 +308,7 @@ object MediaSessionHelper {
         playing: Boolean,
         speed: Float,
         artworkPath: String?,
-    ) {
+    ): Unit = synchronized(renderLock) {
         playbackSpeed = if (speed > 0f) speed else 1f
         lastRender =
             LastRender(title, artist, album, durationMs, positionMs, playing, artworkPath)
@@ -332,7 +333,6 @@ object MediaSessionHelper {
         }
     }
 
-    @Synchronized
     private fun renderIfCurrent(
         gen: Long,
         context: Context,
@@ -343,7 +343,7 @@ object MediaSessionHelper {
         positionMs: Long,
         playing: Boolean,
         art: Bitmap?,
-    ) {
+    ): Unit = synchronized(renderLock) {
         if (gen == generation) render(context, title, artist, album, durationMs, positionMs, playing, art)
     }
 
@@ -366,7 +366,7 @@ object MediaSessionHelper {
 
     private fun shuffleLabel() = if (shuffleOn) "Shuffle: on" else "Shuffle: off"
 
-    @Synchronized
+    // Callers hold renderLock.
     private fun render(
         context: Context,
         title: String,
@@ -501,8 +501,7 @@ object MediaSessionHelper {
     fun isPlaying(): Boolean = wasPlaying
 
     @JvmStatic
-    @Synchronized
-    fun stopSession(context: Context) {
+    fun stopSession(context: Context): Unit = synchronized(renderLock) {
         generation++
         lastRender = null
         pendingNotification = null
@@ -527,8 +526,7 @@ object MediaSessionHelper {
     }
 
     @JvmStatic
-    @Synchronized
-    fun release(context: Context) {
+    fun release(context: Context): Unit = synchronized(renderLock) {
         generation++
         lastRender = null
         wasPlaying = false

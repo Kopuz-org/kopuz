@@ -446,8 +446,9 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleFavorite(key: String) {
         val favorite = key !in _favorites.value
         _favorites.update { if (favorite) it + key else it - key }
+        // On failure take the daemon's set: undoing just this tap goes wrong when taps overlap.
         command(onFailure = {
-            _favorites.update { if (favorite) it - key else it + key }
+            viewModelScope.launch { fetch { favorites() }?.let { _favorites.value = it } }
         }) {
             setFavorite(key, favorite)
         }

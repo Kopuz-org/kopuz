@@ -27,6 +27,15 @@ private fun InputStream.readLimited(limit: Int): ByteArray {
     return out.toByteArray()
 }
 
+/** Says why a picked file was not used; a cancelled read stays cancelled. */
+private suspend fun reportPickFailure(context: android.content.Context, error: Throwable) {
+    if (error is kotlinx.coroutines.CancellationException) throw error
+    android.util.Log.w("kopuz-picker", "could not read the picked file", error)
+    withContext(Dispatchers.Main) {
+        android.widget.Toast.makeText(context, error.message ?: error.toString(), android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+
 /** Launches the photo picker and hands back the picked image's type and bytes. */
 @Composable
 fun rememberImagePicker(onPicked: (String, ByteArray) -> Unit): () -> Unit {
@@ -40,7 +49,7 @@ fun rememberImagePicker(onPicked: (String, ByteArray) -> Unit): () -> Unit {
                     val type = context.contentResolver.getType(uri) ?: "image/jpeg"
                     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readLimited(MAX_PICK_BYTES) }
                     if (bytes == null) null else type to bytes
-                }.getOrNull()
+                }.onFailure { reportPickFailure(context, it) }.getOrNull()
             }
             picked?.let { (type, bytes) -> onPicked(type, bytes) }
         }
@@ -63,7 +72,7 @@ fun rememberTextPicker(vararg types: String, onPicked: (String, String) -> Unit)
                         it.readLimited(MAX_PICK_BYTES).decodeToString()
                     }
                     if (text == null) null else name to text
-                }.getOrNull()
+                }.onFailure { reportPickFailure(context, it) }.getOrNull()
             }
             picked?.let { (name, text) -> onPicked(name, text) }
         }

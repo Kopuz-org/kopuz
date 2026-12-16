@@ -464,12 +464,13 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
     val status by produceState<K.HubStatus?>(null, revision) { value = viewModel.fetch { hubStatus() } }
-    val sync by produceState<K.HubSyncStatus?>(null, revision) { value = viewModel.fetch { hubSyncStatus() } }
+    val view by viewModel.config.collectAsStateWithLifecycle()
+    val config = view?.config
+    // Keyed on the setting too, so the label and Sync Now follow the toggle without reopening the page.
+    val sync by produceState<K.HubSyncStatus?>(null, revision, config?.hubSyncEnabled) { value = viewModel.fetch { hubSyncStatus() } }
     val devices by produceState(emptyList<K.HubDeviceInfo>(), revision, status?.signedIn) {
         value = if (status?.signedIn == true) viewModel.fetch { hubDevices() }.orEmpty() else emptyList()
     }
-    val view by viewModel.config.collectAsStateWithLifecycle()
-    val config = view?.config
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }

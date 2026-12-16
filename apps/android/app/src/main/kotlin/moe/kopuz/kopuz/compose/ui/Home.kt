@@ -604,10 +604,14 @@ fun CatalogScreen(
     var detail by remember(item.kind, item.id) { mutableStateOf<CatalogDetail?>(null) }
     var loadingMore by remember { mutableStateOf(false) }
     var moreFailed by remember { mutableStateOf(false) }
-    LaunchedEffect(item.kind, item.id) {
+    var loadFailed by remember(item.kind, item.id) { mutableStateOf(false) }
+    var attempt by remember(item.kind, item.id) { mutableIntStateOf(0) }
+    LaunchedEffect(item.kind, item.id, attempt) {
         loadingMore = false
         moreFailed = false
+        loadFailed = false
         detail = viewModel.catalogDetail(item.kind, item.id)
+        loadFailed = detail == null
     }
     var menu by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -633,7 +637,10 @@ fun CatalogScreen(
     fun act(next: CatalogActions, block: suspend moe.kopuz.kopuz.compose.Daemon.() -> Unit) {
         val page = detail ?: return
         detail = page.toBuilder().setActions(next).build()
-        viewModel.command(onFailure = { detail = page }) { block() }
+        // Undo only this action, and only while no later action or page load has replaced it.
+        viewModel.command(onFailure = {
+            detail = detail?.takeIf { it.actions == next }?.toBuilder()?.setActions(page.actions)?.build() ?: detail
+        }) { block() }
     }
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -700,7 +707,9 @@ fun CatalogScreen(
     ) { padding ->
         val page = detail
         if (page == null) {
-            Centered(padding) { LoadingIndicator() }
+            Centered(padding) {
+                if (loadFailed) TextButton(onClick = { attempt++ }) { Text(t("retry")) } else LoadingIndicator()
+            }
             return@Scaffold
         }
         val tracks = page.tracksList

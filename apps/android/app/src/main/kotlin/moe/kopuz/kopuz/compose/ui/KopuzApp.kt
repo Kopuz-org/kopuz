@@ -1130,6 +1130,8 @@ private fun SearchScreen(
     }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<SearchResults?>(null) }
+    // The query and filter [results] answer, so a page is never asked for or added under another search.
+    var resultsFor by remember { mutableStateOf<Any?>(null) }
     var suggestions by remember { mutableStateOf<List<SearchSuggestion>>(emptyList()) }
     var loadingMore by remember { mutableStateOf(false) }
     var moreFailed by remember { mutableStateOf(false) }
@@ -1146,16 +1148,17 @@ private fun SearchScreen(
         results = null
         launch { suggestions = viewModel.fetch { suggestions(query) }.orEmpty() }
         results = viewModel.fetch { searchIn(query, filter, null) }
+        resultsFor = query to filter
     }
     fun more() {
         val found = results ?: return
-        if (!found.hasContinuation() || loadingMore) return
+        if (!found.hasContinuation() || loadingMore || resultsFor != (query to filter)) return
         val askedQuery = query
         val askedFilter = filter
         loadingMore = true
         scope.launch {
             val next = viewModel.fetch { searchIn(askedQuery, askedFilter, found.continuation) }
-            if (askedQuery == query && askedFilter == filter) {
+            if (results === found && askedQuery == query && askedFilter == filter) {
                 if (next != null) {
                     results = found.toBuilder()
                         .addAllTracks(next.tracksList).addAllAlbums(next.albumsList).addAllShelves(next.shelvesList)

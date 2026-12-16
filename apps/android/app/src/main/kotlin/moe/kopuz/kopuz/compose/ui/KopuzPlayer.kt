@@ -286,7 +286,7 @@ private fun ThinSeek(track: TrackInfo, playhead: StateFlow<Playhead>, onSeek: (L
     val fill = MaterialTheme.colorScheme.onSurface
     val rest = wash(Wash.ACTIVE)
     val slider = remember { SliderState() }
-    LaunchedEffect(slider, duration) {
+    LaunchedEffect(slider, duration, track.key) {
         snapshotFlow { scrub ?: (position.value.toFloat() / duration).coerceIn(0f, 1f) }.collect { slider.value = it }
     }
     val clock = TextStyle(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFeatureSettings = "tnum")

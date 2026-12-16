@@ -138,7 +138,9 @@ fun DownloadsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = typed.isNotBlank() && (!isUrl || chosen.isNotBlank()), onClick = {
                         if (isUrl) {
-                            fetch(typed)
+                            // The daemon parses lowercase schemes only; the rest keeps its case for video ids.
+                            val scheme = typed.substringBefore(':')
+                            fetch(scheme.lowercase() + typed.substring(scheme.length))
                             query = ""
                         } else {
                             scope.launch { candidates = viewModel.fetch { searchDownloads(typed) }.orEmpty() }
