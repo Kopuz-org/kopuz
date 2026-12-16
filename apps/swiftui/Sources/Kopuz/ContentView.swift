@@ -65,19 +65,7 @@ struct ContentView: View {
                 Welcome()
             }
         }
-        .overlay(alignment: .bottom) {
-            if daemon.connected {
-                VStack(spacing: 8) {
-                    ForEach(daemon.notices.visible.suffix(3)) { notice in
-                        NoticeToast(notice: notice)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, shell.fullPlayer ? 16 : PlayerBar.clearance + 4)
-                .appAnimation(reduceMotion ? nil : .snappy, value: daemon.notice)
-            }
-        }
+        .overlay(alignment: .bottom) { NoticeStack() }
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         // Outside the reduce motion transaction, which would drop it: there Now Playing fades.
         .appAnimation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
@@ -1060,6 +1048,28 @@ private struct FullScreenToolbar: NSViewRepresentable {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Toasts above the player bar, and above a selection bar while one is up so its buttons stay reachable.
+private struct NoticeStack: View {
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
+
+    var body: some View {
+        if daemon.connected {
+            VStack(spacing: 8) {
+                ForEach(daemon.notices.visible.suffix(3)) { notice in
+                    NoticeToast(notice: notice)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, shell.fullPlayer ? 16 : PlayerBar.clearance + 4 + shell.selectionBar)
+            .appAnimation(reduceMotion ? nil : .snappy, value: daemon.notice)
         }
     }
 }

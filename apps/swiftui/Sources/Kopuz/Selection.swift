@@ -201,6 +201,8 @@ struct SelectionBar<More: View>: View {
         .padding(.vertical, 10)
         .glassCapsule()
         .padding(8)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { Shell.shared.selectionBar = $0 }
+        .onDisappear { Shell.shared.selectionBar = 0 }
     }
 
     private var actions: some View {

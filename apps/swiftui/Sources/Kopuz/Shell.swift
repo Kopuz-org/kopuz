@@ -408,6 +408,8 @@ final class Shell {
     var prompt: Prompt?
     /// The full-window Now Playing view, over everything else.
     var fullPlayer = false
+    /// Height of the selection bar on the current page, 0 when none is shown.
+    var selectionBar: CGFloat = 0
     var focusDownloadURL = false
     var showingShortcuts = false
     /// False while no window of the app can be seen (hidden, minimized or covered), so drifting
