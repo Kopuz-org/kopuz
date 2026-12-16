@@ -1,6 +1,10 @@
 // swift-tools-version: 6.0
 
+import Foundation
 import PackageDescription
+
+// perf/run.sh builds with KOPUZ_PERF set to compile in the scripted frame measurement.
+let perf: [SwiftSetting] = ProcessInfo.processInfo.environment["KOPUZ_PERF"] == nil ? [] : [.define("KOPUZ_PERF")]
 
 let package = Package(
     name: "Kopuz",
@@ -33,7 +37,8 @@ let package = Package(
                 "KopuzProto",
                 .product(name: "GRPCCore", package: "grpc-swift-2"),
                 .product(name: "GRPCNIOTransportHTTP2", package: "grpc-swift-nio-transport"),
-            ]
+            ],
+            swiftSettings: perf
         ),
     ]
 )

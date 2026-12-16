@@ -321,9 +321,14 @@ final class Shell {
     }
 
     private func updateOnScreen() {
+        #if KOPUZ_PERF
+        // Measured runs happen on a headless or locked session, where every window is occluded.
+        let visible = true
+        #else
         let visible = !NSApp.isHidden && NSApp.windows.contains {
             $0.isVisible && $0.canBecomeMain && $0.occlusionState.contains(.visible)
         }
+        #endif
         if visible != onScreen { onScreen = visible }
     }
 

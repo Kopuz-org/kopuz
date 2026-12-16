@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScrollActivity.start()
         // All player windows share one subscription, including when the library is closed.
         Task { await Daemon.shared.run() }
+        #if KOPUZ_PERF
+        PerfScenarios.startIfRequested()
+        #endif
     }
 
     /// Command and an arrow move the caret in a text field; the Controls menu uses the same keys
