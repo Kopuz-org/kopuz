@@ -3,29 +3,28 @@ import SwiftUI
 
 /// A floating glass capsule with transport in the center and controls that fold as it narrows.
 struct PlayerBar: View {
-    static let height: CGFloat = 64
+    nonisolated static let height: CGFloat = 64
     static let bottomInset: CGFloat = 12
     static var top: Bool { Preferences.shared.window.playerBarAtTop }
     static var clearance: CGFloat { height + bottomInset + 14 }
     @WindowSetting("bar.size") private var size = BarSize.normal
-    fileprivate static let leadingInset: CGFloat = 13
+    @WindowSetting("bar.volume") private var volume = true
+    @WindowSetting("bar.queue") private var queue = true
+    @WindowSetting("bar.lyrics") private var lyrics = true
+
+    private static let leadingInset: CGFloat = 13
     /// Keeps the volume slider's end out of the capsule's round end.
-    fileprivate static let trailingInset: CGFloat = 24
+    private static let trailingInset: CGFloat = 24
 
     private var daemon: Daemon { .shared }
 
     var body: some View {
         let scale = size.scale
         GeometryReader { proxy in
-            ViewThatFits(in: .horizontal) {
-                layout(.full)
-                layout(.noSlider)
-                layout(.essential)
-                layout(.compact)
-            }
-            .frame(width: proxy.size.width / scale, height: Self.height)
-            .glassCapsule()
-            .scaleEffect(scale, anchor: .topLeading)
+            layout(density(width: proxy.size.width / scale))
+                .frame(width: proxy.size.width / scale, height: Self.height)
+                .glassCapsule()
+                .scaleEffect(scale, anchor: .topLeading)
         }
         .frame(height: Self.height * scale)
         .padding(.horizontal, 16)
@@ -36,24 +35,52 @@ struct PlayerBar: View {
         .disabled(!daemon.connected)
     }
 
-    fileprivate enum Density {
+    private static let gap: CGFloat = 16
+    private static let sideMin: CGFloat = 180
+    private static let transportWidth: CGFloat = 260
+    private static let essentialWidth: CGFloat = 200
+    fileprivate static let sliderWidth: CGFloat = 114
+
+    private func density(width: CGFloat) -> Density {
+        let showsOutput = daemon.output != nil || daemon.external != nil
+        let wireless = daemon.external != nil || daemon.output?.kind.wireless == true
+        // Every transport target has a fixed frame. Reserve the device label at its
+        // maximum width when it can appear, so a long route name never overlaps the seek bar.
+        let output: CGFloat = wireless ? 136 : showsOutput ? 30 : 0
+        let buttons = [queue, lyrics, daemon.hasQuickControls].filter { $0 }.count
+        return Self.density(width: width, buttons: buttons, output: output, volume: volume)
+    }
+
+    static func density(width: CGFloat, buttons: Int, output: CGFloat, volume: Bool) -> Density {
+        let trailing: CGFloat = 28 + CGFloat(buttons) * 32 + (output > 0 ? output + 4 : 0)
+        let padding = leadingInset + trailingInset + 2 * gap
+        let full = 2 * max(sideMin, trailing + (volume ? sliderWidth + 4 : 0)) + transportWidth + padding
+        if width >= full { return .full }
+        let sides = 2 * max(sideMin, trailing + (volume ? 32 : 0))
+        if width >= sides + transportWidth + padding { return .noSlider }
+        if width >= sides + essentialWidth + padding { return .essential }
+        return .compact
+    }
+
+    enum Density {
         case full, noSlider, essential, compact
     }
 
     private func layout(_ density: Density) -> some View {
         let compact = density == .compact
         let full = density == .full || density == .noSlider
-        return BarZones(spacing: compact ? 10 : 16) {
+        return BarZones(spacing: compact ? 10 : Self.gap) {
             NowPlaying(compact: compact)
-                .frame(minWidth: compact ? 0 : 180, idealWidth: compact ? 130 : 180, maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: compact ? 0 : Self.sideMin, idealWidth: compact ? 130 : Self.sideMin, maxWidth: .infinity, alignment: .leading)
             BarRows {
                 Transport(modes: full)
             } lower: {
                 SeekRow(times: full)
             }
-            .frame(minWidth: full ? 260 : compact ? 104 : 200, idealWidth: full ? 260 : compact ? 150 : 200, maxWidth: BarZones.centreMax)
-            Extras(slider: density == .full, compact: compact)
-                .frame(minWidth: compact ? 0 : 180, maxWidth: .infinity, alignment: .trailing)
+            .frame(minWidth: full ? Self.transportWidth : compact ? 104 : Self.essentialWidth,
+                   idealWidth: full ? Self.transportWidth : compact ? 150 : Self.essentialWidth, maxWidth: BarZones.centreMax)
+            Extras(showVolume: volume, showQueue: queue, showLyrics: lyrics, slider: density == .full, compact: compact)
+                .frame(minWidth: compact ? 0 : Self.sideMin, maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.leading, Self.leadingInset)
         .padding(.trailing, Self.trailingInset)
@@ -79,19 +106,14 @@ private struct BarRows<Upper: View, Lower: View>: View {
     }
 }
 
-/// `ViewThatFits` compares the window with the width needed to keep the transport
-/// centred between two equal sides. Its last choice can get less than that width.
+/// Keep transport centered between equal sides while space allows.
 private struct BarZones: Layout {
     static let centreMax: CGFloat = 520
     var spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
-        let height = ideal.map(\.height).max() ?? 0
-        guard ideal.count == 3 else { return CGSize(width: proposal.width ?? 0, height: height) }
-        let minimum = max(ideal[0].width, ideal[2].width) * 2 + ideal[1].width + spacing * 2
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimum
-        return CGSize(width: width, height: proposal.height ?? height)
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 0
+        return CGSize(width: width, height: PlayerBar.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -373,15 +395,15 @@ struct Transport: View {
 }
 
 private struct Extras: View {
-    @WindowSetting("bar.volume") private var showVolume = true
-    @WindowSetting("bar.queue") private var showQueue = true
-    @WindowSetting("bar.lyrics") private var showLyrics = true
     @Environment(\.openWindow) private var openWindow
     @State private var quick = false
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
+    let showVolume: Bool
+    let showQueue: Bool
+    let showLyrics: Bool
     let slider: Bool
-    var compact = false
+    let compact: Bool
 
     var body: some View {
         HStack(spacing: 4) {
@@ -419,7 +441,7 @@ private struct Extras: View {
                 if slider {
                     VolumeRow(showsMaximum: false)
                         .controlSize(.small)
-                        .frame(width: 114)
+                        .frame(width: PlayerBar.sliderWidth)
                 } else {
                     VolumeButton(showsOutput: compact)
                 }
@@ -494,7 +516,8 @@ private struct SplitPage: ViewModifier {
                 // Only the moving inspector can cover the document's trailing edge.
                 // Keep this path fixed when the sidebar changes the leading safe area.
                 .clipShape(TrailingEdge(inset: max(0, -trailing)))
-                .position(x: leading + width / 2, y: proxy.size.height / 2)
+                .position(x: stable.leading + width / 2, y: proxy.size.height / 2)
+                .ignoresSafeArea(.container, edges: .horizontal)
                 .onChange(of: edges, initial: true) {
                     let resizing = PlayerWindow.library?.inLiveResize == true || NSEvent.pressedMouseButtons != 0
                     insets.update(edges, resizing: resizing)

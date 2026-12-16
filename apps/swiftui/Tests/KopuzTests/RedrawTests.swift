@@ -15,6 +15,19 @@ struct RedrawTests {
         try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
     }
 
+    @Test @MainActor func playerChoosesOneLayoutForTheAvailableWidth() {
+        func mode(_ width: CGFloat, buttons: Int = 2, output: CGFloat = 30, volume: Bool = true) -> PlayerBar.Density {
+            PlayerBar.density(width: width, buttons: buttons, output: output, volume: volume)
+        }
+        #expect(mode(958) == .full)
+        #expect(mode(698) == .noSlider)
+        #expect(mode(640) == .essential)
+        #expect(mode(350) == .compact)
+        #expect(mode(698, volume: false) == .full)
+        #expect(mode(698, output: 136) == .compact)
+        #expect(mode(698, buttons: 0, output: 0) == .full)
+    }
+
     @Test @MainActor func splitTransitionsOnlyReflowAtPaneEdges() async {
         let page = PageInsets()
         func update(_ sidebar: CGFloat, _ inspector: CGFloat, resizing: Bool = false) {
