@@ -262,23 +262,23 @@ private struct GeneralSettings: View {
     var body: some View {
         SettingsForm {
             RunSetupButton().settingTarget("setup")
-            InterfacePreferences()
-            SidebarSettings()
-            PlayerBarSettings()
-            NowPlayingSettings()
-            HomeSettings()
-            NotificationSettings()
-            PaletteSettings()
             Section("Updates") {
                 Toggle("Check for updates automatically", isOn: preferences.binding(\.autoCheckUpdates) { .autoCheckUpdates($0) })
                     .setting(.autoCheckUpdates)
                 UpdateRow().settingTarget("version")
             }
+            InterfacePreferences()
+            SidebarSettings()
+            HomeSettings()
             Section {
                 GridOptions(list: Binding(get: { list }, set: { value in
-                    for facet in ["albums", "artists", "playlists"] { UserDefaults.standard.set(value, forKey: "\(facet).list") }
+                    for facet in ["albums", "artists", "playlists"] {
+                        WindowSetting(wrappedValue: false, "\(facet).list").wrappedValue = value
+                    }
                 }), size: Binding(get: { size }, set: { value in
-                    for facet in ["albums", "artists", "playlists"] { UserDefaults.standard.set(value, forKey: "\(facet).tile") }
+                    for facet in ["albums", "artists", "playlists"] {
+                        WindowSetting(wrappedValue: 180, "\(facet).tile").wrappedValue = value
+                    }
                 }))
                 .settingTarget("grid")
                 Picker("Song Density", selection: $compact) {
@@ -320,12 +320,23 @@ private struct GeneralSettings: View {
                     }
                     .disabled(daemon.jobs.values.contains { $0.kind == .scan || $0.kind == .librarySync })
                 }
+                InterfaceReset(.library)
             } header: {
                 Text("Library")
             } footer: {
                 ForEach(daemon.runningJobs, id: \.id) { job in
                     JobProgressView(job: job)
                 }
+            }
+            NotificationSettings()
+            PaletteSettings()
+            PlayerBarSettings()
+            NowPlayingSettings()
+            Section(fluent("keyboard_shortcuts")) {
+                Button("Edit Shortcuts…") {
+                    UserDefaults.standard.set("shortcuts", forKey: "settings.tab")
+                }
+                InterfaceReset(.shortcuts)
             }
             Section {
                 Toggle("Work offline", isOn: Binding(
@@ -345,6 +356,7 @@ private struct GeneralSettings: View {
                 Toggle("Reduce animations", isOn: preferences.binding(\.reduceAnimations) { .reduceAnimations($0) })
                     .setting(.reduceAnimations)
             }
+            Section { InterfaceReset(.all) }
         }
     }
 }
@@ -372,11 +384,11 @@ private struct OfflineSection: View {
                 set: { value in preferences.edit(.offlineCacheMaxBytes(value)) { $0.offlineCacheMaxBytes = value } }
             )) {
                 ForEach([1, 2, 5, 10, 20, 50] as [UInt64], id: \.self) { gigabytes in
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(gigabytes << 30), countStyle: .file))
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(gigabytes << 30), countStyle: .binary))
                         .tag(gigabytes << 30)
                 }
                 if ![1, 2, 5, 10, 20, 50].map({ UInt64($0) << 30 }).contains(config.offlineCacheMaxBytes) {
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(config.offlineCacheMaxBytes), countStyle: .file))
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(config.offlineCacheMaxBytes), countStyle: .binary))
                         .tag(config.offlineCacheMaxBytes)
                 }
             }
@@ -404,7 +416,7 @@ private struct OfflineSection: View {
                         } message: { Text("Songs you downloaded will stay on this Mac.") }
                 } label: {
                     Text("In use")
-                    Text("\(counted(status.tracks, "song")), \(ByteCountFormatter.string(fromByteCount: Int64(status.usedBytes), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: Int64(config.offlineCacheMaxBytes), countStyle: .file))")
+                    Text("\(counted(status.tracks, "song")), \(ByteCountFormatter.string(fromByteCount: Int64(status.usedBytes), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: Int64(config.offlineCacheMaxBytes), countStyle: .binary))")
                 }
             }
         } header: {

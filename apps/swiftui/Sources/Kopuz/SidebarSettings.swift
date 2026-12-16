@@ -77,6 +77,7 @@ struct SidebarSettings: View {
             .settingTarget("width")
             Toggle("Show source switcher", isOn: Preferences.shared.binding(\.showSourceToggle) { .showSourceToggle($0) })
                 .setting(.showSourceToggle)
+            InterfaceReset(.navigation)
         }
         Section("Sidebar") {
             DisclosureGroup("Destinations") {
@@ -89,10 +90,10 @@ struct SidebarSettings: View {
                         moves(first: page == roots.first, last: page == roots.last) { layout.move(page, by: $0) }
                     }
                 }
-                Button("Restore Default Sidebar") { layout.order = []; layout.hidden = [] }
             }
             .settingTarget("sidebar")
             PanelToggles()
+            InterfaceReset(.sidebar)
         }
         Section("Playlists Panel") {
             Toggle("Show panel", isOn: $layout.panel)
@@ -117,6 +118,7 @@ struct SidebarSettings: View {
                     }
                 }
             }
+            InterfaceReset(.panel)
         }
     }
 

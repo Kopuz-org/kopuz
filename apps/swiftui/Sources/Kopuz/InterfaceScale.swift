@@ -43,6 +43,7 @@ struct InterfacePreferences: View {
             }
             .settingTarget("scale")
             Toggle("Show similar artists", isOn: $showSimilar).settingTarget("similar")
+            InterfaceReset(.general)
         }
     }
 }

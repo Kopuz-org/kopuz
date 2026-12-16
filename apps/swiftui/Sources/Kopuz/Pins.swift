@@ -96,6 +96,10 @@ final class Pins {
         }
     }
 
+    func clearPins() {
+        changePins { $0.removeAll() }
+    }
+
     func setShown(_ value: Bool) {
         save { $0["show_pins"] = value }
     }

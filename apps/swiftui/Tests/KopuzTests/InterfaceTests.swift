@@ -34,6 +34,14 @@ import Testing
     if let key = Shortcuts.shared.label(.next) { #expect(Command.next.tooltip.contains(key)) }
 }
 
+@Test func resetGroupsCoverTheInterfaceOnceInDisplayOrder() {
+    #expect(InterfaceGroup.all.sections == [
+        .general, .navigation, .sidebar, .panel, .home, .library, .notifications, .palette,
+        .player, .nowPlaying, .shortcuts
+    ])
+    for group in InterfaceGroup.all.sections { #expect(group.sections == [group]) }
+}
+
 @Test @MainActor func versionCopiesTheBuildAndOperatingSystem() {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }

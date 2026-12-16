@@ -372,7 +372,7 @@ struct ShortcutsSettings: View {
                     Text("Click a shortcut, then press the new keys with Command, Control or Option. Delete removes it and Escape cancels.")
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Restore Defaults") { shortcuts.resetAll() }
+                    InterfaceReset(.shortcuts)
                 }
             }
         }

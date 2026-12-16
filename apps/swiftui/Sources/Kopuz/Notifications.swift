@@ -44,7 +44,7 @@ extension Notice {
     }
 }
 
-private enum TrackNotification: String { case off, app, desktop }
+enum TrackNotification: String { case off, app, desktop }
 
 extension Daemon {
     func announce(_ track: Track) {
@@ -97,6 +97,7 @@ struct NotificationSettings: View {
                     JobNotification(kind: kind)
                 }
             }
+            InterfaceReset(.notifications)
         }
     }
 }

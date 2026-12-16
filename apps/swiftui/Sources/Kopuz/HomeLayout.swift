@@ -72,7 +72,6 @@ struct HomeArrangement: DynamicProperty {
 
 struct HomeSettings: View {
     @HomeArrangement private var layout
-    @State private var confirmReset = false
 
     var body: some View {
         Section("Home") {
@@ -80,10 +79,7 @@ struct HomeSettings: View {
                 ShelfEditor(row: row, layout: $layout)
                     .settingTarget(row == layout.order.first ? "home" : "home.\(row.id)")
             }
-            Button("Reset Home…") { confirmReset = true }
-                .confirmationDialog("Reset Home?", isPresented: $confirmReset) {
-                    Button("Reset Home", role: .destructive) { _layout.reset() }
-                }
+            InterfaceReset(.home)
         }
     }
 }

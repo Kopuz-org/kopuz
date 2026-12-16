@@ -59,6 +59,7 @@ struct PaletteSettings: View {
             }
             .disabled(!palette.history).settingTarget("paletteLimit")
             Toggle("Current track first", isOn: $palette.currentFirst).settingTarget("paletteCurrent")
+            InterfaceReset(.palette)
         }
     }
 }

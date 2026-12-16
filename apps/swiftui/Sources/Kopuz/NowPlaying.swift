@@ -51,6 +51,7 @@ struct NowPlayingSettings: View {
                 Text("Large").tag(480)
                 Text("Extra Large").tag(700)
             }
+            InterfaceReset(.nowPlaying)
         }
     }
 }

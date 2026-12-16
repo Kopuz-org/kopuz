@@ -71,6 +71,7 @@ struct PlayerBarSettings: View {
                 Toggle("Favorite", isOn: $favorite)
                 Toggle("Audio quality", isOn: $quality)
             }
+            InterfaceReset(.player)
         }
     }
 }
