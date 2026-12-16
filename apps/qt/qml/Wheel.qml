@@ -4,7 +4,19 @@ MouseArea {
     id: wheel
     required property Flickable flick
     property bool horizontal: false
-    property real step: 110
+    readonly property real step: metrics.lineSpacing * Application.styleHints.wheelScrollLines
+    readonly property Wheel enclosing: {
+        if (horizontal) {
+            for (let item = flick.parent; item; item = item.parent)
+                if (item instanceof ScrollPage)
+                    return (item as ScrollPage).wheel
+        }
+        return null
+    }
+    readonly property real lowest: horizontal ? flick.originX - flick.leftMargin : flick.originY - flick.topMargin
+    readonly property real highest: Math.max(lowest, horizontal
+        ? flick.originX + flick.contentWidth + flick.rightMargin - flick.width
+        : flick.originY + flick.contentHeight + flick.bottomMargin - flick.height)
 
     anchors.fill: parent
     acceptedButtons: Qt.NoButton
@@ -14,10 +26,7 @@ MouseArea {
         flick.interactive = false
     }
 
-    readonly property real lowest: horizontal ? flick.originX - flick.leftMargin : flick.originY - flick.topMargin
-    readonly property real highest: Math.max(lowest, horizontal
-        ? flick.originX + flick.contentWidth + flick.rightMargin - flick.width
-        : flick.originY + flick.contentHeight + flick.bottomMargin - flick.height)
+    FontMetrics { id: metrics; font: Application.font }
 
     function clamp(value) {
         return Math.max(lowest, Math.min(highest, value))
@@ -27,38 +36,55 @@ MouseArea {
         id: glide
         target: wheel.flick
         property: wheel.horizontal ? "contentX" : "contentY"
-        duration: Theme.still ? 0 : 180
+        duration: Theme.spatial ? Theme.anim.normal : 0
         easing.type: Easing.OutCubic
     }
 
-    onWheel: event => {
-        const ax = event.angleDelta.x
-        const ay = event.angleDelta.y
-        const px = event.pixelDelta.x
-        const py = event.pixelDelta.y
-        const across = Math.abs(px || ax) > Math.abs(py || ay)
-        if (across !== horizontal) {
-            event.accepted = false
-            return
-        }
-        const pixels = horizontal ? px : py
-        const angle = horizontal ? ax : ay
+    function move(delta, smooth) {
         const now = horizontal ? flick.contentX : flick.contentY
-        // Wayland gives a mouse wheel a few pixels per notch too; only a touchpad scrolls in phases.
-        const touchpad = event.phase !== Qt.NoScrollPhase
-        if (pixels !== 0 && (touchpad || angle === 0)) {
-            glide.stop()
-            const next = clamp(now - pixels)
-            if (horizontal)
-                flick.contentX = next
-            else
-                flick.contentY = next
-        } else if (angle !== 0) {
-            const from = glide.running ? glide.to : now
-            glide.stop()
-            glide.to = clamp(from - angle / 120 * step)
+        const base = smooth && glide.running ? glide.to : now
+        glide.stop()
+        const target = clamp(base + delta)
+        if (smooth && Theme.spatial) {
+            glide.to = target
             glide.start()
-        }
-        event.accepted = true
+        } else if (horizontal)
+            flick.contentX = target
+        else
+            flick.contentY = target
+    }
+
+    // The pointer can pass from one shelf to another while the page is moving.
+    // Keep the gesture's axis on the enclosing page until native momentum ends.
+    property int axis: 0
+    property Timer release: Timer {
+        interval: 180
+        onTriggered: wheel.axis = 0
+    }
+
+    onWheel: event => {
+        const owner = enclosing || wheel
+        const phased = event.phase !== Qt.NoScrollPhase
+        const pixels = (event.pixelDelta.x || event.pixelDelta.y)
+            && (phased || !event.angleDelta.x && !event.angleDelta.y
+                || event.device?.type === PointerDevice.TouchPad)
+        const delta = pixels ? event.pixelDelta : event.angleDelta
+        const shifted = !!(event.modifiers & Qt.ShiftModifier)
+        const gesture = phased || pixels
+        if (!gesture || event.phase === Qt.ScrollBegin)
+            owner.axis = 0
+        const across = shifted || Math.abs(delta.x) > Math.abs(delta.y)
+        if (!owner.axis && (delta.x || delta.y))
+            owner.axis = across ? 1 : 2
+        const lateral = owner.axis === 1
+        const target = lateral ? (horizontal ? wheel : null) : owner
+        const distance = lateral && (!shifted || delta.x) ? delta.x : delta.y
+        if (target && target.horizontal === lateral && distance)
+            target.move(pixels ? -distance : -distance * target.step / 120, !pixels && !phased)
+        if (gesture && event.phase !== Qt.ScrollEnd)
+            owner.release.restart()
+        else
+            owner.axis = 0
+        event.accepted = !!target && target.horizontal === lateral
     }
 }

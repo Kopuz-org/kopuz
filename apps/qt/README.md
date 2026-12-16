@@ -110,8 +110,9 @@ defaults or the compositor's rounding value on Hyprland.
 The Qt layout lives in the daemon's `qt` frontend preferences. Changing it leaves the
 GPUI layout intact. The optional Home sections start hidden.
 
-Run `./tests/run-qml.sh` from `apps/qt` with Qt Quick Test and `qmltestrunner` on
-the Qt installation's search path. The tests use an offscreen window and a stand-in
+Run `./tests/run-qml.sh` from `apps/qt` with Qt Quick Test, `qmltestrunner`,
+`qmake6` (or `QMAKE`) and `make`. The wheel test builds a small Qt event sender
+in `target/wheel-test` to exercise trackpad momentum and mouse wheels. The tests use an offscreen window and a stand-in
 for the daemon, so they can exercise settings and queue edits without changing playback.
 With a display available, run `QSG_RHI_BACKEND=opengl ./tests/run-qml.sh` to
 include the blur mask rendering test.

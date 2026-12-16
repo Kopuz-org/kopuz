@@ -9,15 +9,22 @@ ColumnLayout {
     property alias model: list.model
     property alias delegate: list.delegate
     property real tileWidth: 176
+    property alias actions: actions.data
+    readonly property alias viewport: list
+    readonly property real pageWidth: Math.max(0, list.width - list.leftMargin - list.rightMargin)
+    readonly property real pageStep: pageWidth + list.spacing
+    readonly property int currentPage: Math.max(0, Math.round((list.contentX - list.wheel.lowest) / pageStep))
 
     spacing: 12
 
     property var more: null
     property real rowHeight: tileWidth + Theme.spacing.extraLarge * 2
     function step(direction) {
-        const start = list.originX - list.leftMargin
-        const end = list.originX + list.contentWidth + list.rightMargin - list.width
-        list.contentX = Math.max(start, Math.min(end, list.contentX + direction * (list.width - list.leftMargin - list.rightMargin)))
+        list.wheel.move(direction * pageStep, true)
+    }
+
+    function showPage(index) {
+        list.wheel.move(list.wheel.lowest + index * pageStep - list.contentX, false)
     }
 
     RowLayout {
@@ -46,6 +53,7 @@ ColumnLayout {
                 elide: Text.ElideRight
             }
         }
+        RowLayout { id: actions; visible: children.length > 0 }
         TextButton {
             visible: !!shelf.more
             text: Api.t("discover_show_all")
@@ -54,6 +62,7 @@ ColumnLayout {
         }
         IconButton {
             id: back
+            objectName: "shelfBack"
             visible: list.contentWidth + list.leftMargin + list.rightMargin > list.width
             disabled: list.atXBeginning
             icon: "chevron_left"
@@ -61,6 +70,7 @@ ColumnLayout {
             onClicked: shelf.step(-1)
         }
         IconButton {
+            objectName: "shelfForward"
             visible: back.visible
             disabled: list.atXEnd
             icon: "chevron_right"
@@ -71,6 +81,7 @@ ColumnLayout {
 
     ListView {
         id: list
+        objectName: "shelfViewport"
         Layout.fillWidth: true
         Layout.preferredHeight: shelf.rowHeight
         orientation: ListView.Horizontal
