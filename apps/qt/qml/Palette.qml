@@ -16,18 +16,27 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     property string query: ""
-    property var results: ({ query: "", tracks: [], albums: [], artists: [] })
+    property var results: ({})
+    property var suggestions: []
+    property bool loading: false
+    property bool failed: false
+    property string heldKey: ""
+    readonly property var prefixes: ({ ">": "commands", "@": "artists", "#": "albums", ":": "playlists" })
+    readonly property string mode: prefixes[query.trim().charAt(0)] || ""
+    readonly property string needle: mode ? query.trim().slice(1).trim() : query.trim()
+    readonly property bool stale: results.query !== needle
     property int current: 0
     property int serial: 0
 
     function searchAction(text) {
-        return { label: qsTr("Search for “%1”").arg(text), icon: "search",
+        return { label: Api.t("palette_all_results", { query: text }), icon: "search",
             run: () => { Nav.go("search"); Nav.query = text }, key: "q:" + text }
     }
 
     function show(seed) {
         query = seed || ""
         field.text = query
+        heldKey = ""
         current = 0
         open()
         field.forceActiveFocus()
@@ -86,74 +95,147 @@ Popup {
         Nav.openLibrary(tab)
     }
 
-    function score(text, words) {
-        const lower = (text || "").toLowerCase()
+    function score(text, value) {
+        const raw = text || ""
+        const lower = raw.toLowerCase()
+        const typed = value.trim().toLowerCase()
+        if (!typed)
+            return 0
+        let previous = -1
         let total = 0
-        for (const word of words) {
-            const at = lower.indexOf(word)
+        for (const letter of typed.replace(/\s/g, "")) {
+            const at = lower.indexOf(letter, previous + 1)
             if (at < 0)
-                return -1
-            total += at === 0 ? 30 : /\W/.test(lower[at - 1]) ? 20 : 5
+                return null
+            total += previous < 0 ? -2 * Math.min(at, 8)
+                : previous + 1 === at ? 40 : -4 * Math.min(at - previous - 1, 8)
+            if (!at || /\W/.test(raw[at - 1]) || (/[a-z]/.test(raw[at - 1]) && /[A-Z]/.test(raw[at])))
+                total += 60
+            previous = at
         }
-        return total
+        total += lower === typed ? 1000 : lower.startsWith(typed) ? 400 : 0
+        return total - Math.floor(raw.length / 4)
     }
 
-    readonly property var words: query.trim().toLowerCase().split(/\s+/).filter(word => !!word)
+    function rank(items) {
+        if (!needle)
+            return items
+        return items.map(item => Object.assign({}, item, { rank: score(item.label, needle) }))
+            .filter(item => item.rank !== null).sort((a, b) => b.rank - a.rank || a.label.length - b.label.length)
+    }
 
-    function shortcut(command) {
-        return command.keys && command.keys.length > 0 ? Commands.keyLabel(command.keys[0]) : ""
+    function playHit(tracks, index, kind) {
+        if (Store.capabilities.searchRadio && kind !== "CATALOG_ITEM_EPISODE")
+            Store.play({ trackRadio: { key: tracks[index].key } })
+        else
+            Store.playTracks(tracks, index)
+    }
+
+    function suggestion(item) {
+        const hit = item.item
+        if (!hit)
+            return { label: item.text, key: "suggest:" + item.text, icon: item.fromHistory ? "history" : "search",
+                run: () => { Nav.query = item.text; Nav.go("search") } }
+        return { label: hit.title, detail: hit.subtitle, key: "suggest:" + hit.kind + ":" + hit.id, art: hit.artwork,
+            run: () => hit.track ? box.playHit([hit.track], 0, hit.kind) : Nav.openItem(hit), menu: () => Nav.catalogMenu(hit) }
     }
 
     readonly property var rows: {
         const out = []
-        const add = (title, items, limit) => {
-            const shown = items.slice(0, limit || 6)
-            if (shown.length === 0)
+        const add = (title, items, limit, loading = false) => {
+            if (!items.length && !loading)
                 return
-            out.push({ head: title })
-            for (const item of shown)
-                out.push(item)
+            out.push({ head: title, busy: loading })
+            out.push(...items.slice(0, limit))
         }
-        const blank = words.length === 0
-        const commandRows = Commands.list
-            .filter(command => command.palette !== false && Commands.applies(command))
-            .map(command => ({ label: command.label, detail: command.group, icon: command.icon, hint: shortcut(command), run: () => command.run(), key: "c:" + command.id, rank: blank ? 0 : score(command.label + " " + command.group, words) }))
-        if (blank) {
-            const recent = UiPrefs.values.recentActions.filter(key => typeof key === "string")
-                .map(key => key.startsWith("q:") ? box.searchAction(key.slice(2)) : commandRows.find(row => row.key === key))
-                .filter(row => !!row)
-            if (UiPrefs.values.history && !UiPrefs.values.currentTrackFirst)
-                add(Api.t("palette_recent_commands"), recent, UiPrefs.values.recents)
-            if (Store.track)
-                add(qsTr("Playing"), Nav.trackMenu(Store.track).filter(entry => !entry.divider && !entry.submenu)
-                    .map(entry => ({ label: entry.label, detail: Store.track.title, icon: entry.icon, run: entry.action, key: "n:" + entry.label })), 5)
-            if (UiPrefs.values.history && UiPrefs.values.currentTrackFirst)
-                add(Api.t("palette_recent_commands"), recent, UiPrefs.values.recents)
-            add(Api.t("palette_commands"), commandRows, 8)
-            add(Api.t("palette_navigate"), places.filter(place => !place.when || place.when()).map(place => ({ label: place.label, icon: place.icon, run: place.go, key: "p:" + place.label })), 13)
-            return out
+        const all = !mode
+        const commands = Commands.list.filter(command => command.palette !== false && Commands.applies(command))
+            .map(command => ({ label: command.label, detail: command.group, icon: command.icon,
+                hint: command.keys.length ? Commands.keyLabel(command.keys[0]) : "", run: command.run, key: "c:" + command.id }))
+        const destinations = places.filter(place => !place.when || place.when())
+            .map(place => ({ label: place.label, icon: place.icon, run: place.go, key: "p:" + place.label }))
+        if ((all || mode === "commands") && UiPrefs.values.currentTrackFirst && Store.track) {
+            const actions = Nav.trackMenu(Store.track).filter(entry => !entry.divider && entry.action)
+                .map(entry => ({ label: entry.label, icon: entry.icon, run: entry.action, danger: !!entry.destructive, key: "n:" + entry.label }))
+            add(Api.t("palette_current_track", { title: Store.track.title }), rank(actions), 8)
         }
-        const rank = list => list.filter(item => item.rank >= 0).sort((a, b) => b.rank - a.rank)
-        const tracks = box.fresh ? results.tracks : []
-        add(Api.t("search_filter_songs"), tracks.map(track => ({ label: track.title, detail: track.artist, art: track.artwork, run: () => Store.playTracks([track], 0), menu: () => Nav.trackMenu(track), key: "t:" + track.key })), 5)
-        add(Api.t("palette_commands"), rank(commandRows), 6)
-        add(Api.t("palette_navigate"), rank(places.filter(place => !place.when || place.when()).map(place => ({ label: place.label, icon: place.icon, run: place.go, key: "p:" + place.label, rank: score(place.label, words) }))), 4)
-        add(Api.t("playlists"), rank(Store.playlists.map(playlist => ({ label: playlist.name, detail: Api.plural(qsTr("%1 song"), qsTr("%1 songs"), (playlist.trackKeys || []).length), icon: "playlist", art: playlist.artwork, run: () => Nav.open("PlaylistPage", { playlistId: playlist.id, title: playlist.name }), menu: () => Nav.playlistMenu(playlist), key: "l:" + playlist.id, rank: score(playlist.name, words) }))), 4)
-        const albums = box.fresh ? results.albums : []
-        add(Api.t("albums"), albums.map(album => ({ label: album.title, detail: album.artist, art: album.artwork, run: () => Nav.openAlbum(album.id, album.title), menu: () => Nav.albumMenu(album), key: "a:" + album.id })), 4)
-        const artists = box.fresh ? results.artists : []
-        add(Api.t("artists"), artists.map(artist => ({ label: artist.name, icon: "person", art: artist.artwork, run: () => Nav.openArtist(artist.key, artist.name), menu: () => Nav.artistMenu(artist), key: "r:" + artist.key })), 4)
-        add(Api.t("settings"), rank(settings.map(item => ({ label: item.label, detail: Api.t("settings"), icon: "settings", run: () => { Nav.settings = item.id; Nav.go("settings") }, key: "s:" + item.id, rank: score(item.label + " settings", words) }))), 4)
-        add(Api.t("search"), [box.searchAction(query.trim())], 1)
+        if (all && !needle) {
+            if (UiPrefs.values.history) {
+                const recent = UiPrefs.values.recentActions.filter(key => typeof key === "string")
+                add(Api.t("palette_recent_commands"), recent.map(key => commands.find(row => row.key === key)).filter(Boolean), UiPrefs.values.recents)
+                add(Api.t("palette_recent_searches"), recent.filter(key => key.startsWith("q:")).map(key => ({
+                    label: key.slice(2), icon: "history", key, refill: true
+                })), UiPrefs.values.recents)
+            }
+            add(Api.t("palette_navigate"), destinations, 13)
+        }
+        if (all || mode === "commands") {
+            const plugins = Plugins.actionsFor("ACTION_PLACE_PALETTE").map(action => ({
+                key: "plugin:" + action.plugin + ":" + action.id, icon: "extension", label: action.label,
+                detail: action.plugin, run: () => Plugins.run(action, {})
+            }))
+            add(Api.t("palette_commands"), rank(commands).slice(0, 8).concat(rank(plugins).slice(0, 4)), 12)
+        }
+        if (all && needle) {
+            add(Api.t("palette_suggestions"), suggestions.map(item => box.suggestion(item)), 4)
+            const tracks = results.tracks || []
+            const hits = tracks.map((track, index) => ({
+                label: track.title, detail: track.artist, art: track.artwork, inert: box.stale,
+                run: () => box.playHit(tracks, index, results.kinds?.[index]),
+                menu: () => Nav.trackMenu(track, null, results.actions?.[index]), key: "t:" + track.key
+            }))
+            add(Api.t("tracks"), failed ? [{ key: "retry", label: Api.t("palette_search_failed"), icon: "refresh",
+                detail: Api.t("retry"), retry: true }] : hits, 8, loading)
+        }
+        if ((all && needle) || mode === "albums")
+            add(Api.t("albums"), (results.albums || []).map(album => ({
+                label: album.title, detail: album.artist, art: album.artwork, inert: box.stale,
+                run: () => Nav.openAlbum(album.id, album.title), menu: () => Nav.albumMenu(album), key: "a:" + album.id
+            })), 8)
+        if ((all && needle) || mode === "artists")
+            add(Api.t("artists"), (results.artists || []).map(artist => ({
+                label: artist.name, icon: "person", art: artist.artwork, inert: box.stale,
+                run: () => Nav.openArtist(artist.key, artist.name), menu: () => Nav.artistMenu(artist), key: "r:" + artist.key
+            })), 8)
+        if ((all && needle) || mode === "playlists") {
+            const playlists = Store.playlists.map(playlist => ({
+                label: playlist.name, detail: Api.t("playlist_track_count", { count: (playlist.trackKeys || []).length }),
+                icon: "playlist", art: playlist.artwork, run: () => Nav.open("PlaylistPage", { playlistId: playlist.id, title: playlist.name }),
+                menu: () => Nav.playlistMenu(playlist), key: "l:" + playlist.id
+            }))
+            const folders = Store.playlistFolders.map(folder => ({
+                label: folder.name, icon: "folder", run: () => Nav.open("PlaylistFolderPage", { folderId: folder.id }),
+                menu: () => Nav.folderMenu(folder), key: "f:" + folder.id
+            }))
+            add(Api.t("playlists"), rank(playlists.concat(folders)), 8)
+        }
+        if (all && needle) {
+            add(Api.t("palette_navigate"), rank(destinations), 4)
+            add(Api.t("settings"), rank(settings.map(item => ({ label: item.label, detail: Api.t("settings"),
+                icon: "settings", run: () => { Nav.settings = item.id; Nav.go("settings") }, key: "s:" + item.id }))), 4)
+        }
+        if (!out.length && !loading)
+            out.push({ head: needle ? Api.t("no_results_found", { query: needle }) : Api.t("palette_empty") })
+        if (needle && all)
+            add(Api.t("discover"), [box.searchAction(needle)], 1)
         return out
     }
 
-    readonly property var picks: rows.filter(row => !row.head)
-
-    readonly property bool fresh: results.query.length >= 2 && query.trim().toLowerCase().startsWith(results.query.toLowerCase())
+    readonly property var picks: rows.filter(row => !row.head && !row.inert)
+    onPicksChanged: {
+        const index = heldKey ? picks.findIndex(row => row.key === heldKey) : -1
+        current = Math.max(0, index)
+        if (list && picks.length)
+            list.positionViewAtIndex(rows.indexOf(picks[current]), ListView.Contain)
+    }
 
     onQueryChanged: {
+        ++serial
+        heldKey = ""
         current = 0
+        suggestions = []
+        loading = !mode && !!needle
+        failed = false
         debounce.restart()
     }
 
@@ -164,40 +246,86 @@ Popup {
     }
 
     function fetch() {
-        const text = query.trim()
-        serial += 1
-        const mine = serial
-        if (text.length < 2) {
-            results = { query: text, tracks: [], albums: [], artists: [] }
+        debounce.stop()
+        const text = needle
+        const mine = ++serial
+        failed = false
+        if (mode === "albums" || mode === "artists") {
+            const method = mode === "albums" ? "GetAlbums" : "GetArtists"
+            loading = true
+            Api.call(method, { query: text ? { search: text } : {}, page: { limit: 8 } }, reply => {
+                if (mine === box.serial) {
+                    box.results = { query: text, albums: reply.albums || [], artists: reply.artists || [] }
+                    box.loading = false
+                }
+            }, () => {
+                if (mine === box.serial) {
+                    box.results = { query: text }
+                    box.loading = false
+                }
+            })
             return
         }
+        if (!text || mode) {
+            results = {}
+            loading = false
+            return
+        }
+        loading = true
+        Api.call("GetSearchSuggestions", { query: text }, reply => {
+            if (mine === box.serial)
+                box.suggestions = reply.suggestions || []
+        }, () => {})
         Api.call("Search", { query: text }, reply => {
             if (mine !== box.serial)
                 return
-            const artists = []
-            for (const shelf of reply.shelves || [])
-                for (const item of shelf.items || [])
-                    if (item.kind === "CATALOG_ITEM_ARTIST" && artists.length < 4)
-                        artists.push({ key: item.id, name: item.title, artwork: item.artwork })
-            if (artists.length === 0) {
-                const seen = {}
-                for (const track of reply.tracks || [])
-                    for (const credit of track.credits || [])
-                        if (credit.key && !seen[credit.key] && artists.length < 3 && box.score(credit.name, box.words) >= 0) {
-                            seen[credit.key] = true
-                            artists.push({ key: credit.key, name: credit.name })
-                        }
+            const artists = new Map()
+            const albums = (reply.albums || []).slice()
+            const tracks = (reply.tracks || []).slice()
+            const kinds = new Array(tracks.length)
+            const actions = new Array(tracks.length)
+            for (const shelf of reply.shelves || []) {
+                for (const item of shelf.items || []) {
+                    if (item.kind === "CATALOG_ITEM_ARTIST")
+                        artists.set(item.id, { key: item.id, name: item.title, artwork: item.artwork })
+                    else if (item.kind === "CATALOG_ITEM_ALBUM")
+                        albums.push(item)
+                    else if (item.track) {
+                        tracks.push(item.track)
+                        kinds.push(item.kind)
+                        actions.push(item.actions)
+                    }
+                }
             }
-            box.results = { query: text, tracks: reply.tracks || [], albums: reply.albums || [], artists: artists }
+            for (const track of tracks)
+                for (const credit of track.credits || [])
+                    if (credit.key && !artists.has(credit.key) && box.score(credit.name, text) !== null)
+                        artists.set(credit.key, credit)
+            box.results = { query: text, tracks, kinds, actions, albums, artists: Array.from(artists.values()) }
+            box.loading = false
         }, () => {
-            if (mine === box.serial)
-                box.results = { query: text, tracks: [], albums: [], artists: [] }
+            if (mine === box.serial) {
+                box.results = { query: text }
+                box.failed = true
+                box.loading = false
+            }
         })
     }
 
     function activate(row) {
-        if (!row)
+        if (!row || row.inert)
             return
+        if (row.refill) {
+            field.text = row.label
+            query = row.label
+            field.forceActiveFocus()
+            field.cursorPosition = row.label.length
+            return
+        }
+        if (row.retry) {
+            fetch()
+            return
+        }
         if (UiPrefs.values.history) {
             const key = row.key.startsWith("c:") ? row.key : query.trim() ? "q:" + query.trim() : row.key
             if (key.startsWith("q:") || key.startsWith("c:")) {
@@ -213,6 +341,7 @@ Popup {
         if (picks.length === 0)
             return
         current = (current + by + picks.length) % picks.length
+        heldKey = picks[current].key
         const at = rows.indexOf(picks[current])
         list.positionViewAtIndex(at, ListView.Contain)
     }
@@ -228,12 +357,22 @@ Popup {
             spacing: 12
 
             Icon { name: "search"; size: 22; color: Theme.m3onSurfaceVariant }
+            Chip {
+                visible: !!box.mode
+                text: box.mode ? Api.t("palette_mode_" + box.mode) : ""
+                icon: "close"
+                onClicked: {
+                    field.text = box.needle
+                    box.query = field.text
+                    field.forceActiveFocus()
+                }
+            }
             TextField {
                 id: field
                 Layout.fillWidth: true
                 background: null
                 color: Theme.m3onSurface
-                placeholderText: qsTr("Type a command, a song, a place…")
+                placeholderText: Api.t("palette_placeholder")
                 placeholderTextColor: Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.larger
                 selectionColor: Theme.alpha(Theme.primary, 0.4)
@@ -260,7 +399,7 @@ Popup {
             }
             Loading {
                 size: 20
-                visible: box.words.length > 0 && box.query.trim().length >= 2 && box.results.query !== box.query.trim()
+                visible: box.loading && !!box.mode
             }
         }
 
@@ -311,6 +450,13 @@ Popup {
         id: headRow
         Item {
             implicitHeight: 30
+            Loading {
+                visible: !!row.busy
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spacing.large
+                anchors.verticalCenter: parent.verticalCenter
+                size: Theme.spacing.larger
+            }
             AppText {
                 anchors.left: parent.left
                 anchors.leftMargin: 18
@@ -329,6 +475,8 @@ Popup {
         Item {
             id: item
             implicitHeight: 46
+            enabled: !row.inert
+            opacity: enabled ? 1 : 0.45
             readonly property bool selected: box.picks[box.current] === row
             Rectangle {
                 anchors.fill: parent
@@ -347,7 +495,10 @@ Popup {
                         } else if (mouse.button === Qt.LeftButton)
                             box.activate(row)
                     }
-                    onPositionChanged: box.current = box.picks.indexOf(row)
+                    onPositionChanged: {
+                        box.heldKey = row.key
+                        box.current = box.picks.indexOf(row)
+                    }
                 }
             }
             RowLayout {
@@ -375,7 +526,7 @@ Popup {
                 AppText {
                     Layout.fillWidth: true
                     text: row.label || ""
-                    color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                    color: row.danger ? Theme.error : item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     font.pixelSize: Theme.font.normal
                     elide: Text.ElideRight
                 }

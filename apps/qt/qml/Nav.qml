@@ -92,7 +92,7 @@ QtObject {
 
     property int depth: 1
     readonly property bool canGoBack: depth > 1 || previousSections.length > 0
-    signal focusSearchRequested
+    signal stageRequested
     signal setupRequested
     property var sourcePage: null
 
@@ -516,7 +516,9 @@ QtObject {
             { label: qsTr("Speed: %1×").arg(Store.speed), icon: "timer", submenu: true, action: () => nav.submenu(nav.speedMenu()) },
             { label: Store.sleepEndOfTrack ? qsTr("Sleep after this song") : left > 0 ? qsTr("Sleep in %1 min").arg(left) : qsTr("Sleep Timer"), icon: "timer", submenu: true, action: () => nav.submenu(nav.sleepMenu()) },
             { label: qsTr("Mini Player"), icon: "unfold", action: () => nav.mini = true }
-        ]
+        ].concat(Application.screens.length > 1 ? [
+            { label: Api.t("player_on_other_display"), icon: "open_full", action: () => nav.stageRequested() }
+        ] : [])
     }
 
     function createMenu() {
@@ -563,6 +565,8 @@ QtObject {
 
     function folderMenu(folder) {
         return [
+            { label: Store.isPinned("folder", folder.id) ? qsTr("Unpin from Sidebar") : qsTr("Pin to Sidebar"),
+                icon: "star", action: () => Store.togglePin({ kind: "folder", id: folder.id, title: folder.name }) },
             { label: qsTr("Rename…"), icon: "edit", action: () => nav.prompt({
                 title: qsTr("Rename folder"), icon: "edit", value: folder.name, placeholder: Api.t("source_name"), confirm: qsTr("Rename"), input: true,
                 done: name => Api.call("RenamePlaylistFolder", { id: folder.id, name: name })

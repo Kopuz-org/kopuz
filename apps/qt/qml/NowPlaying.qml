@@ -4,11 +4,12 @@ import QtQuick.Effects
 
 Rectangle {
     id: player
+    property var stageWindow: null
     color: Theme.surface
 
     MouseArea {
         anchors.fill: parent
-        enabled: Nav.nowPlaying
+        enabled: Nav.nowPlaying || !!player.stageWindow
         hoverEnabled: true
         acceptedButtons: Qt.AllButtons
         preventStealing: true
@@ -89,7 +90,7 @@ Rectangle {
         kind: "tonal"
         size: 48
         tip: Api.t("close")
-        onClicked: Nav.nowPlaying = false
+        onClicked: player.stageWindow ? player.stageWindow.close() : Nav.nowPlaying = false
     }
 
     Row {

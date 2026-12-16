@@ -26,6 +26,7 @@ ApplicationWindow {
     flags: Qt.Window | (Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
     font.family: Theme.interfaceFont
 
+    StageWindow { id: stage; hostScreen: window.screen }
     Tray { id: tray; window: window }
     HyprlandIntegration { window: window }
     Loader {
@@ -33,6 +34,8 @@ ApplicationWindow {
         sourceComponent: LyricsOverlay {}
     }
     onClosing: close => {
+        if (stage.visible)
+            stage.close()
         if (tray.visible) {
             close.accepted = false
             window.hide()
@@ -558,17 +561,20 @@ ApplicationWindow {
         running: path.length > 0
         onTriggered: {
             const target = Nav.mini && miniLoader.item ? miniLoader.item.contentItem.children[0] : frame
-            target.grabToImage(result => {
-                result.saveToFile(shot.path)
-                if (!Overlay.overlay.visible) {
-                    Qt.quit()
-                    return
-                }
-                Overlay.overlay.grabToImage(top => {
-                    top.saveToFile(shot.path.replace(/\.png$/, "-overlay.png"))
+            const overlay = frame.Overlay.overlay
+            function saveFrame() {
+                target.grabToImage(result => {
+                    result.saveToFile(shot.path)
                     Qt.quit()
                 })
-            })
+            }
+            // The native overlay itself has no QML engine to handle grabToImage.
+            const popup = overlay?.visible ? Array.from(overlay.children).reverse().find(item => item.visible && item.contentItem) : null
+            if (!popup || !popup.contentItem.grabToImage(top => {
+                top.saveToFile(shot.path.replace(/\.png$/, "-overlay.png"))
+                saveFrame()
+            }))
+                saveFrame()
         }
     }
 
@@ -588,6 +594,7 @@ ApplicationWindow {
         function onShortcutsRequested() { shortcutsSheet.open() }
         function onUploadRequested() { uploader.start() }
         function onDetailsRequested(playlist) { playlistDetails.start(playlist) }
+        function onStageRequested() { stage.toggle() }
         function onFullScreenRequested() {
             if (window.visibility === Window.FullScreen)
                 window.showNormal()

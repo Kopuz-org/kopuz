@@ -548,7 +548,17 @@ Item {
     }
 
     function togglePin(pin) {
-        pins = isPinned(pin.kind, pin.id) ? pins.filter(item => !(item.kind === pin.kind && item.id === pin.id)) : pins.concat([pin])
+        setPins(isPinned(pin.kind, pin.id) ? pins.filter(item => !(item.kind === pin.kind && item.id === pin.id)) : pins.concat([pin]))
+    }
+
+    function resetPins() {
+        const previous = pins
+        setPins([])
+        raise(Api.t("panel_order_reset"), "NOTICE_LEVEL_INFO", { label: Api.t("undo"), run: () => store.setPins(previous) })
+    }
+
+    function setPins(next) {
+        pins = next
         Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "pins", value: JSON.stringify(pins) }] }, () => {}, () => {})
     }
 
@@ -557,8 +567,7 @@ Item {
             return
         const next = pins.slice()
         next.splice(to, 0, next.splice(from, 1)[0])
-        pins = next
-        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "pins", value: JSON.stringify(pins) }] }, () => {}, () => {})
+        setPins(next)
     }
 
     property real nowPlayingScale: 1
@@ -626,6 +635,8 @@ Item {
             Nav.openAlbum(pin.id, pin.title)
         else if (pin.kind === "artist")
             Nav.openArtist(pin.id, pin.title)
+        else if (pin.kind === "folder")
+            Nav.open("PlaylistFolderPage", { folderId: pin.id })
         else if (pin.kind === "playlist")
             Nav.open("PlaylistPage", { playlistId: pin.id, title: pin.title })
     }
@@ -634,13 +645,14 @@ Item {
         const index = pins.findIndex(item => item.kind === pin.kind && item.id === pin.id)
         const entries = pin.kind === "album" ? Nav.albumMenu({ id: pin.id, title: pin.title, artist: pin.subtitle })
             : pin.kind === "artist" ? Nav.artistMenu({ key: pin.id, name: pin.title })
+            : pin.kind === "folder" ? Nav.folderMenu({ id: pin.id, name: pin.title })
             : (playlists.find(item => item.id === pin.id) ? Nav.playlistMenu(playlists.find(item => item.id === pin.id)) : [])
         const own = []
         if (index > 0)
             own.push({ label: qsTr("Move Up"), icon: "arrow_up", action: () => store.movePin(index, index - 1) })
         if (index < pins.length - 1)
             own.push({ label: qsTr("Move Down"), icon: "arrow_down", action: () => store.movePin(index, index + 1) })
-        if (pin.kind !== "album" && pin.kind !== "playlist")
+        if (!entries.length)
             own.push({ label: qsTr("Unpin from Sidebar"), icon: "star", action: () => store.togglePin(pin) })
         return own.length > 0 ? own.concat([{ divider: true }], entries) : entries
     }
