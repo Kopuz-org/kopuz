@@ -7,6 +7,8 @@ struct SourcesSettings: View {
     private var daemon: Daemon { .shared }
     @State private var selection: String?
     @State private var adding = false
+    @State private var connecting: String?
+    @State private var login: Source?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -15,9 +17,12 @@ struct SourcesSettings: View {
                     .tag(source.id)
                     .contextMenu {
                         if !source.active {
-                            Button("Use This Source") { daemon.selectSource(source.id) }
+                            Button("Use This Source") { activate(source) }
                         }
                     }
+            }
+            .overlay {
+                if daemon.sources.isEmpty { Text("No saved sources").foregroundStyle(.secondary) }
             }
             .listStyle(.bordered)
             .alternatingRowBackgrounds()
@@ -43,7 +48,7 @@ struct SourcesSettings: View {
             .padding(.top, 4)
             Divider().padding(.vertical, 10)
             if let source = selected {
-                SourceDetail(source: source)
+                SourceDetail(source: source, connecting: connecting == source.id) { activate(source) }
                     .id(source.id)
             } else {
                 ContentUnavailableView("No Source Selected", systemImage: "music.note.house", description: Text("Select a source to see its settings."))
@@ -52,11 +57,25 @@ struct SourcesSettings: View {
         }
         .padding(20)
         .frame(minHeight: 560)
+        .sheet(item: $login) { SourceSignIn(source: $0) }
         .sheet(isPresented: $adding) {
             AddSourceSheet { id in selection = id }
         }
         .onAppear {
             if selection == nil { selection = daemon.activeSource?.id ?? daemon.sources.first?.id }
+        }
+    }
+
+    private func activate(_ source: Source) {
+        guard connecting == nil, !daemon.switching else { return }
+        selection = source.id
+        connecting = source.id
+        Task {
+            defer { connecting = nil }
+            guard await daemon.perform({ try await $0.selectSource(.with { $0.id = source.id }) }) != nil else { return }
+            Shell.shared.sourceChanged()
+            await daemon.loadSources()
+            if let active = daemon.activeSource, active.id == source.id, active.requiresLogin { login = active }
         }
     }
 
@@ -157,17 +176,16 @@ private struct SourceDetail: View {
     @State private var answers: FormAnswers
     @State private var saving = false
     @State private var signingIn = false
-    @State private var waitingForBrowser = false
+    let connecting: Bool
+    let activate: () -> Void
     @State private var testing = false
     @State private var report: [String]?
     @State private var browserAvailable = true
 
-    private var signInKind: Kopuz_V1_SignInKind {
-        source.signIn == .none || source.state == .authExpired ? source.reauth : source.signIn
-    }
-
-    init(source: Source) {
+    init(source: Source, connecting: Bool, activate: @escaping () -> Void) {
         self.source = source
+        self.connecting = connecting
+        self.activate = activate
         _answers = State(initialValue: FormAnswers(source.settings))
     }
 
@@ -191,26 +209,27 @@ private struct SourceDetail: View {
                     ForEach(report, id: \.self) { line in
                         Text(line).font(.caption).foregroundStyle(.secondary)
                     }
+                    Button("Copy Report", systemImage: "doc.on.doc") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(report.joined(separator: "\n"), forType: .string)
+                    }
                 }
-                if signInKind != .none, signInKind != .unspecified {
+                if source.capabilities.browserPlayback && !browserAvailable {
+                    Label("This source needs a browser for playback.", systemImage: "exclamationmark.triangle")
+                }
+                if source.loginKind != .none, source.loginKind != .unspecified {
                     LabeledContent("Account") {
                         if source.authenticated && source.state != .authExpired {
                             Button("Sign Out") { signOut() }
-                        } else if waitingForBrowser {
-                            ProgressView("Waiting for browser…").controlSize(.small)
                         } else {
-                            Button("Sign In…") { signIn() }
-                                .disabled(signInKind == .browser && !browserAvailable)
-                                .task(id: signInKind) {
-                                    guard signInKind == .browser else { return }
-                                    browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
-                                }
-                            if signInKind == .browser && !browserAvailable { Text("Browser unavailable") }
+                            Button("Sign In…") { signingIn = true }
                         }
                     }
                 }
-                if !source.active {
-                    Button("Use This Source") { daemon.selectSource(source.id) }
+                if connecting {
+                    ProgressView("Connecting…").controlSize(.small)
+                } else if !source.active {
+                    Button("Use This Source", action: activate)
                 }
             }
             if source.capabilities.storageQuota || source.capabilities.uploads {
@@ -232,9 +251,10 @@ private struct SourceDetail: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .sheet(isPresented: $signingIn) {
-            PasswordSignIn(source: source)
+        .task {
+            browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
         }
+        .sheet(isPresented: $signingIn) { SourceSignIn(source: source) }
     }
 
     private func save() {
@@ -247,19 +267,6 @@ private struct SourceDetail: View {
             }) }
             await daemon.loadSources()
             saving = false
-        }
-    }
-
-    private func signIn() {
-        if signInKind == .password {
-            signingIn = true
-        } else {
-            waitingForBrowser = signInKind == .browser
-            Task {
-                defer { waitingForBrowser = false }
-                _ = await daemon.perform { try await $0.authenticateSource(.with { $0.id = source.id }) }
-                await daemon.loadSources()
-            }
         }
     }
 
@@ -300,7 +307,7 @@ private struct SourceDetail: View {
 }
 
 /// A username and password for a server that asks for them.
-private struct PasswordSignIn: View {
+struct PasswordSignIn: View {
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
     let source: Source
@@ -338,7 +345,7 @@ private struct PasswordSignIn: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Sign In") { submit() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(username.isEmpty || password.isEmpty || busy)
+                    .disabled(busy)
             }
         }
         .padding(20)
@@ -353,6 +360,8 @@ private struct PasswordSignIn: View {
     }
 
     private func submit() {
+        guard !username.trimmingCharacters(in: .whitespaces).isEmpty else { error = "Enter your username."; return }
+        guard !password.isEmpty else { error = "Enter your password."; return }
         busy = true
         let request = Kopuz_V1_SourceLoginRequest.with {
             $0.serverID = source.id
@@ -383,8 +392,15 @@ struct AddSourceSheet: View {
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
     var offer: SourceOffer? = nil
+    var initialService: Kopuz_V1_ServiceInfo?
+    var restoredDraft: Kopuz_V1_SourceDraft?
+    var remember: ((Kopuz_V1_SourceDraft) -> Void)?
     var added: (String) -> Void
-    @State private var services: [Kopuz_V1_ServiceInfo] = []
+    @State private var profiles: [Kopuz_V1_BrowserSession] = []
+    @State private var probe: Kopuz_V1_DraftProbe?
+    @State private var probed: Kopuz_V1_SourceDraft?
+    @State private var confirm = false
+    @State private var selectedProfile: String?
     @State private var service: Kopuz_V1_ServiceInfo?
     @State private var name = ""
     @State private var answers = FormAnswers()
@@ -412,11 +428,11 @@ struct AddSourceSheet: View {
             if let service {
                 form(service)
             } else {
-                picker
+                Text("Add a Source").font(.title2.bold()).padding(.top, 18)
+                SourcePicker(choose: choose)
             }
-            Divider()
             HStack {
-                if service != nil {
+                if service != nil, initialService == nil {
                     Button("Back") {
                         service = nil
                         error = nil
@@ -432,77 +448,39 @@ struct AddSourceSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 if service != nil {
-                    let willSignIn = (signIn == .browser && browserAvailable) || (signIn == .password && linkedOffer != nil)
+                    let willSignIn = signIn == .browser || signIn == .password
                     Button(willSignIn ? "Add and Sign In" : "Add") { submit() }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(busy || (touched && !problems.isEmpty))
+                        .disabled(busy || (signIn == .browser && !browserAvailable) || (touched && !problems.isEmpty))
                 }
             }
             .padding(16)
         }
-        .frame(width: 520, height: 560)
+        .frame(width: 520, height: 540)
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
+        .confirmationDialog("Add this source anyway?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Add Anyway") { submit(profile: selectedProfile, confirmed: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(probe?.warning ?? "") }
         .task {
-            if let list = await daemon.perform({ try await $0.getServices(.init()) }) {
-                services = list.services
-                if let offer {
-                    guard let selected = services.first(where: { $0.id == offer.service }) else {
-                        error = String(localized: "This music service is unavailable.")
-                        return
-                    }
-                    choose(selected)
-                    linkedOffer = offer
-                    name = offer.values["name"] ?? ""
-                    answers = offer.answers(for: selected.fields)
+            if let initialService {
+                choose(initialService)
+                if let restoredDraft {
+                    name = restoredDraft.name
+                    for entry in restoredDraft.values { answers[entry.key] = entry.value }
                 }
+            } else if let offer, let list = await daemon.perform({ try await $0.getServices(.init()) }) {
+                guard let selected = list.services.first(where: { $0.id == offer.service }) else {
+                    error = String(localized: "This music service is unavailable.")
+                    return
+                }
+                choose(selected)
+                linkedOffer = offer
+                name = offer.values["name"] ?? ""
+                answers = offer.answers(for: selected.fields)
             }
         }
-    }
-
-    private var picker: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Add a Source")
-                .font(.title2.bold())
-            Text("Choose where your music comes from. You can add as many as you like and switch between them.")
-                .foregroundStyle(.secondary)
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                    ForEach(services, id: \.id) { service in
-                        Button {
-                            choose(service)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    ServiceIcon(icon: service.icon, size: 22)
-                                        .foregroundStyle(Color(hex: service.accent) ?? .accentColor)
-                                    Spacer()
-                                    if service.experimental {
-                                        Text("Beta")
-                                            .font(.caption2.bold())
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(.quaternary, in: .capsule)
-                                    }
-                                }
-                                Text(service.name.string)
-                                    .font(.headline)
-                                Text(service.summary.string)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(3)
-                                    .multilineTextAlignment(.leading)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, minHeight: 110, alignment: .topLeading)
-                            .background(.background.secondary, in: .rect(cornerRadius: 12))
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .padding(20)
     }
 
     private func form(_ service: Kopuz_V1_ServiceInfo) -> some View {
@@ -521,7 +499,11 @@ struct AddSourceSheet: View {
             if signIn == .browser && !browserAvailable {
                 Text("The music service can’t open a browser to sign in.")
             }
-            DraftTest(draft: draft).id(draft).disabled(!problems.isEmpty)
+            if signIn == .browser, !profiles.isEmpty {
+                BrowserProfilePicker(profiles: profiles) { submit(profile: $0) }
+            }
+            if let probe, probed == draft { DraftTest(response: probe) }
+            else if problems.isEmpty { ProgressView("Checking…").controlSize(.small) }
             let general = problems.filter { !$0.hasField }
             if touched, !general.isEmpty {
                 Section {
@@ -535,6 +517,12 @@ struct AddSourceSheet: View {
         .task {
             browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
         }
+        .task(id: signIn) {
+            profiles = []
+            guard signIn == .browser else { return }
+            let found = try? await daemon.api?.getBrowserSessions(.with { $0.service = service.id })
+            if !Task.isCancelled { profiles = found?.sessions ?? [] }
+        }
         .task(id: draft) {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
@@ -543,6 +531,17 @@ struct AddSourceSheet: View {
                 guard !Task.isCancelled else { return }
                 problems = check.problems
                 signIn = check.signIn
+                guard problems.isEmpty else { return }
+                let snapshot = draft
+                do {
+                    let result = try await daemon.api?.probeSourceDraft(snapshot)
+                    guard !Task.isCancelled else { return }
+                    probe = result
+                    probed = snapshot
+                    error = nil
+                } catch {
+                    if !Task.isCancelled { self.error = Daemon.describe(error) }
+                }
             }
         }
     }
@@ -563,6 +562,10 @@ struct AddSourceSheet: View {
 
     private func choose(_ service: Kopuz_V1_ServiceInfo) {
         self.service = service
+        signIn = .none
+        probe = nil
+        probed = nil
+        selectedProfile = nil
         linkedOffer = nil
         answers = FormAnswers(service.fields)
         name = ""
@@ -571,7 +574,8 @@ struct AddSourceSheet: View {
         error = nil
     }
 
-    private func submit() {
+    private func submit(profile: String? = nil, confirmed: Bool = false) {
+        guard !busy else { return }
         touched = true
         busy = true
         error = nil
@@ -585,14 +589,32 @@ struct AddSourceSheet: View {
                     error = problem.label.string
                     return
                 }
+                if check.signIn == .browser, profile == nil, !(try await api.canOpenBrowser(.init()).available) {
+                    error = "Kopuz can’t open a browser on this device."
+                    return
+                }
+                if probed != draft {
+                    probe = try await api.probeSourceDraft(draft)
+                    probed = draft
+                }
+                if !confirmed, probe?.warning != nil {
+                    selectedProfile = profile
+                    confirm = true
+                    return
+                }
                 let source = try await api.upsertSource(draft)
-                if check.signIn == .browser, browserAvailable {
-                    _ = try? await api.authenticateSource(.with { $0.id = source.id })
+                remember?(draft)
+                if check.signIn == .browser {
+                    if let profile {
+                        _ = await daemon.perform { try await $0.importBrowserSession(.with { $0.id = source.id; $0.session = profile }) }
+                    } else {
+                        _ = await daemon.perform { try await $0.authenticateSource(.with { $0.id = source.id }) }
+                    }
                 }
                 await daemon.loadSources()
-                if offer == nil, daemon.activeSource == nil { daemon.selectSource(source.id) }
+                if offer == nil, initialService == nil, daemon.activeSource == nil { daemon.selectSource(source.id) }
                 added(source.id)
-                if check.signIn == .password, linkedOffer != nil {
+                if check.signIn == .password, initialService == nil {
                     passwordSource = source
                 } else {
                     dismiss()

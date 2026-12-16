@@ -1,17 +1,28 @@
 import KopuzProto
 import SwiftUI
 
+extension Kopuz_V1_DraftProbe {
+    var warning: String? {
+        switch outcome {
+        case .folders(let list) where !list.folders.contains(where: { $0.exists && $0.readable && $0.audioFiles > 0 }):
+            return "No readable audio files were found in the selected folders."
+        case .server(let server):
+            switch server.outcome {
+            case .unreachable: return "The server is unreachable. Check the address."
+            case .status(let code) where code >= 500: return "The server returned HTTP \(code)."
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+}
+
 struct DraftTest: View {
-    let draft: Kopuz_V1_SourceDraft
-    @State private var response: Kopuz_V1_DraftProbe?
-    @State private var error: String?
-    @State private var testing = false
+    let response: Kopuz_V1_DraftProbe
 
     var body: some View {
         Section {
-            Button(testing ? "Testing…" : "Test Connection") { test() }.disabled(testing)
-            if let error { Text(error).foregroundStyle(.red) }
-            switch response?.outcome {
+            switch response.outcome {
             case .folders(let list):
                 ForEach(list.folders, id: \.path) { folder in
                     LabeledContent(folder.path) {
@@ -34,16 +45,6 @@ struct DraftTest: View {
         }
     }
 
-    private func test() {
-        testing = true
-        response = nil
-        error = nil
-        Task {
-            defer { testing = false }
-            do { response = try await Daemon.shared.api?.probeSourceDraft(draft) }
-            catch { self.error = Daemon.describe(error) }
-        }
-    }
 }
 
 struct SourceFolderBrowser: View {
