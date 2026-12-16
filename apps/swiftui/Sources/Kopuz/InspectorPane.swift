@@ -636,15 +636,15 @@ extension View {
         VStack(spacing: 0) {
             header()
             self
-                .safeAreaPadding(.top, 14)
+                .safeAreaPadding(.top, 30)
                 .safeAreaPadding(.bottom, bottom + 30)
                 .contentMargins(.trailing, 6, for: .scrollIndicators)
                 .withoutEdgeMaterial()
                 .mask {
                     VStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, .black.opacity(0.35), .black],
+                        LinearGradient(colors: [.clear, .black.opacity(0.28), .black],
                                        startPoint: .top, endPoint: .bottom)
-                            .frame(height: 22)
+                            .frame(height: 36)
                         Color.black
                         LinearGradient(colors: [.black, .black.opacity(0.28), .clear],
                                        startPoint: .top, endPoint: .bottom)
