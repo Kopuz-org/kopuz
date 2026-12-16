@@ -111,10 +111,10 @@ internal fun KopuzMiniPlayer(
 }
 
 @Composable
-private fun TwoLines(track: TrackInfo, modifier: Modifier = Modifier) {
+private fun TwoLines(track: TrackInfo, modifier: Modifier = Modifier, artistModifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(track.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(track.artist, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(track.artist, modifier = artistModifier, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -159,13 +159,17 @@ internal fun KopuzNowPlaying(
                 PlayerHeading(track, viewModel, playingFrom, onPlayingFrom) { pane = null }
                 NowPlayingMenu(viewModel, track, player, actions)
             }
+            val artistModifier = Modifier.playerArtist(track, actions, onClose)
             when (pane) {
                 null -> if (track.isVideo) MusicVideo(track, player, viewModel, Modifier.weight(1f).fillMaxWidth())
-                else Stage(track, cover, favorite, viewModel, Modifier.weight(1f).fillMaxWidth(), onClose)
+                else Stage(
+                    track, cover, favorite, viewModel, Modifier.weight(1f).fillMaxWidth(), onClose,
+                    artistModifier = artistModifier,
+                )
                 else -> Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Cover(Art.Track(track.key), hq = false, cover = cover, shape = RoundedCornerShape(6.dp), modifier = Modifier.size(56.dp))
-                        TwoLines(track, Modifier.weight(1f))
+                        TwoLines(track, Modifier.weight(1f), artistModifier)
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (pane) {
@@ -232,7 +236,15 @@ internal fun KopuzNowPlaying(
 
 /** The cover as large as the room allows, the title centred under it and the favorite beside nothing else. */
 @Composable
-private fun Stage(track: TrackInfo, cover: CoverLoader, favorite: Boolean, viewModel: KopuzViewModel, modifier: Modifier, onClose: () -> Unit) {
+private fun Stage(
+    track: TrackInfo,
+    cover: CoverLoader,
+    favorite: Boolean,
+    viewModel: KopuzViewModel,
+    modifier: Modifier,
+    onClose: () -> Unit,
+    artistModifier: Modifier,
+) {
     val haptics = rememberHaptics()
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val side = min(maxWidth, maxHeight - 132.dp).coerceAtLeast(120.dp)
@@ -252,7 +264,10 @@ private fun Stage(track: TrackInfo, cover: CoverLoader, favorite: Boolean, viewM
                     track.title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 )
-                Text(track.artist, fontSize = 17.sp, color = wash(0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                Text(
+                    track.artist, modifier = artistModifier, fontSize = 17.sp, color = wash(0.7f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                )
                 QuietButton(
                     if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     t(if (favorite) "remove_from_favorites" else "add_to_favorites"),
