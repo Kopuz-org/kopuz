@@ -11,6 +11,8 @@
 #include <QtQml/QQmlProperty>
 #include <QtQuick/QQuickWindow>
 #endif
+#include <QtCore/QBuffer>
+#include <QtCore/QMimeData>
 #include <QtCore/QSaveFile>
 #include <QtCore/QTranslator>
 #include <QtGui/QClipboard>
@@ -180,8 +182,18 @@ extern "C" bool kopuz_export_image(const unsigned char *data, size_t size,
     if (image.isNull())
         return false;
     if (!len) {
-        QApplication::clipboard()->setImage(image);
-        return true;
+        QBuffer png;
+        if (!png.open(QIODevice::WriteOnly) || !image.save(&png, "PNG"))
+            return false;
+        auto *mime = new QMimeData;
+        mime->setImageData(image);
+        mime->setData(QStringLiteral("image/png"), png.data());
+        auto *clipboard = QApplication::clipboard();
+        clipboard->setMimeData(mime);
+        const auto copied = clipboard->image();
+        return !copied.isNull() && copied.size() == image.size()
+            && copied.convertToFormat(QImage::Format_ARGB32_Premultiplied)
+                == image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     }
     QSaveFile file(QString::fromUtf8(path, len));
     return file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.commit();
