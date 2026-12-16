@@ -1,6 +1,13 @@
 #include "open_requests.h"
 
 #include <QtCore/QEvent>
+#ifdef Q_OS_LINUX
+#include <QtCore/QFileSystemWatcher>
+#include <QtCore/QSettings>
+#include <QtCore/QStandardPaths>
+#include <QtCore/QTimer>
+#include <QtGui/QScreen>
+#endif
 #include <QtCore/QSaveFile>
 #include <QtCore/QTranslator>
 #include <QtGui/QClipboard>
@@ -23,6 +30,47 @@ QQmlApplicationEngine *g_engine = nullptr;
 
 class DesktopHints final : public QObject {
 public:
+    void attach(QObject *root)
+    {
+        root->installEventFilter(this);
+#ifdef Q_OS_LINUX
+        if (!session.split(':').contains("KDE", Qt::CaseInsensitive))
+            return;
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+        const QString file = dir + "/kdeglobals";
+        auto *watcher = new QFileSystemWatcher(this);
+        auto *debounce = new QTimer(this);
+        debounce->setSingleShot(true);
+        debounce->setInterval(100);
+        auto refresh = [this, root, watcher, file] {
+            if (!watcher->files().contains(file))
+                watcher->addPath(file);
+            QSettings settings(file, QSettings::IniFormat);
+            // Plasma can tint the selection background. DecorationFocus holds the original RGB.
+            const auto rgb = settings.value("Colors:Window/DecorationFocus").toStringList();
+            QString accent;
+            if (rgb.size() == 3) {
+                bool r, g, b;
+                const QColor color(rgb[0].toInt(&r), rgb[1].toInt(&g), rgb[2].toInt(&b));
+                if (r && g && b && color.isValid())
+                    accent = color.name();
+            }
+            if (accent != kdeAccent) {
+                kdeAccent = accent;
+                root->setProperty("desktopHints", values());
+            }
+        };
+        connect(debounce, &QTimer::timeout, root, refresh);
+        connect(watcher, &QFileSystemWatcher::fileChanged, debounce, [debounce] { debounce->start(); });
+        connect(watcher, &QFileSystemWatcher::directoryChanged, debounce, [debounce, watcher] {
+            if (watcher->files().isEmpty())
+                debounce->start();
+        });
+        watcher->addPath(dir);
+        refresh();
+#endif
+    }
+
     QVariantMap values() const
     {
         const QFont font = QApplication::font();
@@ -38,8 +86,11 @@ public:
             {"alwaysShowScrollbars", style->name().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) != 0
                                          && !style->styleHint(QStyle::SH_ScrollBar_Transient)},
             {"animations", style->styleHint(QStyle::SH_Widget_Animation_Duration) != 0},
-            {"session", qEnvironmentVariable("XDG_CURRENT_DESKTOP",
-                                             qEnvironmentVariable("XDG_SESSION_DESKTOP"))}
+#ifdef Q_OS_LINUX
+            {"kdeAccent", kdeAccent},
+            {"dpi", QApplication::primaryScreen()->logicalDotsPerInch()},
+#endif
+            {"session", session}
         };
     }
 
@@ -57,6 +108,12 @@ public:
         }
         return false;
     }
+
+private:
+    const QString session = qEnvironmentVariable("XDG_CURRENT_DESKTOP", qEnvironmentVariable("XDG_SESSION_DESKTOP"));
+#ifdef Q_OS_LINUX
+    QString kdeAccent;
+#endif
 };
 
 class KopuzTranslator final : public QTranslator {
@@ -133,7 +190,7 @@ extern "C" int kopuz_exec(const char *url, const char *open)
         g_engine = nullptr;
         return 1;
     }
-    engine.rootObjects().first()->installEventFilter(&hints);
+    hints.attach(engine.rootObjects().first());
     requests.attach(engine.rootObjects().first());
     int code = app.exec();
     g_engine = nullptr;

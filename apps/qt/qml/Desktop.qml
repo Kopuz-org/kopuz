@@ -6,13 +6,35 @@ QtObject {
     id: desktop
     property var hints: ({})
     readonly property SystemPalette colors: SystemPalette { colorGroup: SystemPalette.Active }
-    property int colorScheme: Qt.styleHints.colorScheme
+    readonly property var portal: JSON.parse(Daemon.portal || "{}")
+    readonly property bool gnome: frame === "custom"
+    readonly property bool plasma: (hints.session || "").toLowerCase().split(":").includes("kde")
+    readonly property var gnomeFont: gnome && /^(.+?)\s+(\d+(?:\.\d+)?)$/.exec(portal["font-name"] || "")
+    readonly property real scale: portal["text-scaling-factor"] > 0 ? portal["text-scaling-factor"] : 1
+    property int colorScheme: !plasma && portal["color-scheme"] === 1 ? Qt.ColorScheme.Dark
+        : !plasma && portal["color-scheme"] === 2 ? Qt.ColorScheme.Light
+        : Qt.styleHints.colorScheme
     readonly property bool dark: isDark(colorScheme, colors.window)
     readonly property bool compact: spacing < 6
-    readonly property bool reducedMotion: hints.animations === false
-    readonly property string family: hints.family || Qt.application.font.family
-    readonly property real pixels: hints.pixels > 0 ? hints.pixels : 14
+    readonly property bool reducedMotion: hints.animations === false || portal["reduced-motion"] === 1
+        || (gnome && portal["enable-animations"] === false)
+    readonly property bool persistentScrollbars: gnome && portal["overlay-scrolling"] !== undefined
+        ? !portal["overlay-scrolling"] : !!hints.alwaysShowScrollbars
+    readonly property string family: gnomeFont ? gnomeFont[1] : hints.family || Qt.application.font.family
+    readonly property real pixels: gnomeFont && Number(gnomeFont[2]) > 0
+        ? Math.round(Number(gnomeFont[2]) * scale * (hints.dpi > 0 ? hints.dpi : 96) / 72)
+        : hints.pixels > 0 ? hints.pixels : 14
     readonly property real spacing: hints.spacing > 0 ? Math.max(4, Math.min(10, hints.spacing)) : 6
+
+    function accent(palette) {
+        if (plasma && hints.kdeAccent)
+            return Qt.color(hints.kdeAccent)
+        const rgb = portal["accent-color"]
+        if (!plasma && rgb)
+            return Qt.rgba(rgb[0], rgb[1], rgb[2], 1)
+        // The gtk3 platform theme can return opaque black for an unset Accent.
+        return !gnome && palette.accent?.a ? palette.accent : palette.highlight
+    }
 
     function isDark(scheme, windowColor) {
         return scheme === Qt.ColorScheme.Unknown ? windowColor.hslLightness < 0.5

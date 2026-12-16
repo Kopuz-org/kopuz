@@ -7,6 +7,7 @@ QtObject {
     function defaultPalettePath() { return "/test/matugen.json" }
     property string liveJson: "null"
     function livePalette(path) { return liveJson }
+    property string portal: ""
     property string page: ""
     property string status: ""
     property string phase: ""

@@ -141,7 +141,7 @@ Item {
         const bg = matched ? palette.window : base.bg
         const ink = matched ? palette.windowText : base.text
         const raised = matched && (palette.base.hslLightness < 0.5) === dark ? palette.base : base.raised
-        const accent = palette.accent.a ? palette.accent : palette.highlight
+        const accent = Desktop.accent(palette)
         const selection = mix(bg, accent, dark ? 0.30 : 0.16)
         const result = kopuzScheme({
             bg, raised, text: ink, accent, "accent-alt": accent,

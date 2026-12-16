@@ -18,6 +18,7 @@ TestCase {
         Store.track = null
         UiPrefs.load([])
         Desktop.hints = ({})
+        Daemon.portal = ""
         Daemon.liveJson = "null"
         Nav.nowPlaying = false
         Theme.forced = ""
@@ -136,6 +137,25 @@ TestCase {
         compare(scheme.surface, "#222226")
         compare(scheme.surfaceContainerLow, "#2e2e32")
         verify(Theme.contrast(scheme.onSurface, scheme.surfaceContainerHigh) >= 4.5)
+    }
+
+    function test_portal_changes() {
+        Desktop.hints = { session: "ubuntu:GNOME", pixels: 14, family: "Test", dpi: 96 }
+        UiPrefs.set("themeSource", "desktop")
+        Daemon.portal = JSON.stringify({ "color-scheme": 1, "accent-color": [0.2, 0.6, 1],
+            "font-name": "DejaVu Serif 12", "enable-animations": false, "overlay-scrolling": false })
+        verify(Desktop.dark && Desktop.reducedMotion && Desktop.persistentScrollbars)
+        compare(Theme.interfaceFont, "DejaVu Serif")
+        compare(Theme.font.normal, 16)
+        compare(Theme.accent, Qt.color("#3399ff"))
+        Daemon.portal = JSON.stringify({ "color-scheme": 2, "accent-color": null, "font-name": "Andale Mono 10.5" })
+        verify(!Desktop.dark && !Desktop.reducedMotion)
+        compare(Theme.interfaceFont, "Andale Mono")
+        compare(Theme.font.normal, 14)
+        compare(Theme.accent, Desktop.colors.highlight)
+        Desktop.hints = { session: "KDE", kdeAccent: "#e62d42", family: "Noto Sans" }
+        compare(Theme.accent, Qt.color("#e62d42"))
+        compare(Theme.interfaceFont, "Noto Sans")
     }
 
     function test_frame() {

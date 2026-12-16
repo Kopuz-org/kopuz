@@ -28,6 +28,7 @@ pub mod qobject {
         #[qproperty(i32, attempt)]
         #[qproperty(QString, base)]
         #[qproperty(QString, page)]
+        #[qproperty(QString, portal)]
         type Daemon = super::DaemonRust;
 
         #[qinvokable]
@@ -110,6 +111,7 @@ pub struct DaemonRust {
     attempt: i32,
     base: QString,
     page: QString,
+    portal: QString,
 }
 
 impl cxx_qt::Initialize for qobject::Daemon {
@@ -124,6 +126,21 @@ impl cxx_qt::Initialize for qobject::Daemon {
                 return;
             }
         };
+        #[cfg(target_os = "linux")]
+        {
+            let thread = self.qt_thread();
+            link.runtime.spawn(async move {
+                let result = crate::portal::follow(|settings| {
+                    queue(&thread, move |mut daemon| {
+                        daemon.as_mut().set_portal(QString::from(settings));
+                    });
+                })
+                .await;
+                if let Err(error) = result {
+                    tracing::debug!(%error, "desktop settings portal unavailable");
+                }
+            });
+        }
         let thread = self.qt_thread();
         link.runtime.spawn(async move {
             match crate::server::start(link).await {

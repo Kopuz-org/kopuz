@@ -50,7 +50,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 cxx-qt-build = { version = "0.10", features = ["link_qt_object_files"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
+ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts", "settings"] }
 ksni = { version = "0.3.6", features = ["blocking"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

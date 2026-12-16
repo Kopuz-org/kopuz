@@ -3,6 +3,8 @@ mod hyprland;
 mod launch;
 mod link;
 mod palette;
+#[cfg(target_os = "linux")]
+mod portal;
 mod server;
 mod translate;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
