@@ -469,3 +469,38 @@ import SwiftUI
     #expect(GridOrder.played.albumField == .lastPlayed)
     #expect(GridOrder.albums.artistField == .albumCount)
 }
+
+@Test func libraryUsesDaemonOrderingAndStableLocalQualitySorts() {
+    let order = SongOrder(field: .added, order: .reverse)
+    let added = order.query(.init(genre: "Jazz", decade: 1970), favorites: true)
+    #expect(added.sortFields.first?.field == .dateAdded)
+    #expect(added.sortFields.first?.descending == true)
+    #expect(added.favorite && added.genre == "Jazz" && added.yearTo == 1979)
+    let byPlays = SongOrder(field: .plays, order: .forward).query(.init(), favorites: false)
+    #expect(byPlays.sort == .playCount && byPlays.reverse)
+    let liked = SongOrder(field: .liked).query(.init(), favorites: true)
+    #expect(liked.favorite && liked.sort == .unspecified && liked.sortFields.isEmpty)
+    let rows = [16, 24, 16].enumerated().map { index, value in
+        LibrarySong(id: index, track: .with { $0.bitDepth = UInt32(value) })
+    }
+    #expect(rows.sorted(using: SongOrder(field: .depth, order: .reverse)).map(\.id) == [1, 0, 2])
+}
+
+@Test func libraryWindowKeepsGlobalPositionsAndGroupBoundaries() {
+    var request = SongRequest(source: "test", filter: .init(), sort: SongOrder(field: .title),
+                              grouping: nil, genres: false, generation: 1, recents: 0, favorites: 0, retry: 0)
+    var window = SongWindow(request: request, total: 404, stats: .init(), rows: [])
+    window.pages[2] = [LibrarySong(id: 400, track: .with { $0.key = "last" })]
+    #expect(window[399] == nil)
+    #expect(window[400]?.track.key == "last")
+    #expect(window.keys == nil)
+    request = SongRequest(source: "test", filter: .init(), sort: SongOrder(field: .year),
+                          grouping: .year, genres: false, generation: 1, recents: 0, favorites: 0, retry: 0)
+    let rows = [0, 1991, 1991, 2021].enumerated().map { index, year in
+        LibrarySong(id: index, track: .with { $0.key = String(index) }, year: UInt32(year))
+    }
+    window = SongWindow(request: request, total: 4, stats: .init(), rows: rows)
+    #expect(window.groups.map(\.rows) == [0..<1, 1..<3, 3..<4])
+    #expect(window.groups[1].title == "1991")
+    #expect(window.keys == ["0", "1", "2", "3"])
+}

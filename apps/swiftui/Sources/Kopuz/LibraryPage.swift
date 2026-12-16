@@ -12,311 +12,18 @@ struct SongsPage: View {
     }
 }
 
-/// Keep one page of rows. Playback uses the same daemon ordering across page boundaries.
-struct SongsTable: View {
-    private var daemon: Daemon { .shared }
-    private static let pageSize: UInt32 = 200
-    @State private var page: Kopuz_V1_TrackPage?
-    @State private var offset: UInt32 = 0
-    @State private var error: String?
-    @State private var selection: Set<String> = []
-    private struct Song: Identifiable {
-        let track: Track
-        let plays: UInt64
-        let rating: UInt32
-        var id: String { track.key }
-        var title: String { track.title }
-        var album: String { track.album }
-        var artist: String { track.artist }
-        var durationMs: UInt64 { UInt64(track.durationMs) }
-    }
-
-    @State private var stats = Kopuz_V1_Stats()
-    @State private var order = [KeyPathComparator(\Song.album)]
-    @State private var ratingIndex: RatingIndex?
-
-    private var ratingOrder: SortOrder? {
-        order.first?.keyPath == \Song.rating ? order.first?.order : nil
-    }
-
-    private var filter: Kopuz_V1_TrackFilter {
-        .with { filter in
-            guard let first = order.first else { return }
-            let descending = first.order == .reverse
-            if first.keyPath == \Song.plays {
-                filter.sort = .playCount
-                filter.reverse = !descending
-            } else if first.keyPath == \Song.durationMs {
-                filter.sort = .fields
-                filter.sortFields = [.with { $0.field = .duration; $0.descending = descending }]
-            } else {
-                filter.sort = first.keyPath == \Song.title ? .title : first.keyPath == \Song.artist ? .artist : .album
-                filter.reverse = descending
-            }
-        }
-    }
-
-    private var target: PlayTarget {
-        ratingOrder == nil ? .library(filter) : .songs("library-ratings")
-    }
-
-    private var context: Kopuz_V1_QueueContext {
-        .with {
-            if ratingOrder != nil, let ratingIndex { $0.tracks.keys = ratingIndex.keys }
-            else { $0.filter = filter }
-        }
-    }
-
-    private func playRow(_ index: Int) {
-        guard let page, page.items.indices.contains(index) else { return }
-        Playback.shared.play(.track(page.items[index].key), context, at: Int(page.offset) + index)
-    }
-
-    private struct Request: Equatable {
-        let filter: Kopuz_V1_TrackFilter
-        let offset: UInt32
-        let generation: Int
-        let recents: Int
-        let ratingOrder: SortOrder?
-    }
-
-    // Ratings are only available from Stats. Build a key index on demand for this
-    // column, discarding each batch of rows before reading the next one.
-    private struct RatingIndex {
-        let generation: Int
-        let recents: Int
-        let order: SortOrder
-        let keys: [String]
-
-        nonisolated init(api: KopuzClient, request: Request, order: SortOrder) async throws {
-            generation = request.generation
-            recents = request.recents
-            self.order = order
-            let ratings = try await api.getStats(.init()).ratings
-            var groups: [UInt32: [String]] = [:]
-            var offset: UInt32 = 0
-            while true {
-                try Task.checkCancellation()
-                let page = try await api.getTracks(.with {
-                    $0.filter.sort = .title
-                    $0.page.offset = offset
-                    $0.page.limit = 500
-                })
-                for track in page.items {
-                    groups[ratings[track.key] ?? 0, default: []].append(track.key)
-                }
-                offset += UInt32(page.items.count)
-                if page.items.isEmpty || offset >= page.total { break }
-            }
-            keys = groups.keys.sorted { order == .forward ? $0 < $1 : $0 > $1 }.flatMap { groups[$0] ?? [] }
-        }
-    }
-
-    private func ratedPage(_ request: Request, order: SortOrder, api: KopuzClient) async throws -> Kopuz_V1_TrackPage {
-        let index: RatingIndex
-        if let ratingIndex, ratingIndex.generation == request.generation,
-           ratingIndex.recents == request.recents, ratingIndex.order == order {
-            index = ratingIndex
-        } else {
-            index = try await RatingIndex(api: api, request: request, order: order)
-            try Task.checkCancellation()
-            ratingIndex = index
-        }
-        let keys = index.keys.dropFirst(Int(request.offset)).prefix(Int(Self.pageSize))
-        let result = try await api.getTracksByKeys(.with { $0.keys = Array(keys) })
-        let rows = Dictionary(result.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        return .with {
-            $0.offset = request.offset
-            $0.total = UInt32(index.keys.count)
-            $0.items = keys.compactMap { rows[$0] }
-        }
-    }
-
+struct FavoritesPage: View {
     var body: some View {
-        // Read here and captured by the cells: see FavoriteButton.
-        let playing = daemon.track?.key
-        let starting = Playback.shared.startingTrack
-        let favorites = daemon.favorites
-        let request = Request(filter: filter, offset: offset, generation: daemon.generation(.tracks),
-                              recents: ratingOrder != nil || filter.sort == .playCount ? daemon.generation(.recents) : 0,
-                              ratingOrder: ratingOrder)
-        Loadable(value: page?.items, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { items in
-            let rows = items.map { Song(track: $0, plays: stats.listenCounts[$0.key] ?? 0, rating: stats.ratings[$0.key] ?? 0) }
-            Table(of: Song.self, selection: $selection, sortOrder: $order) {
-                TableColumn("Title", value: \.title) { song in
-                    let track = song.track
-                    HStack(spacing: 10) {
-                        Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                            .overlay {
-                                if starting == track.key {
-                                    Color.black.opacity(0.35)
-                                    PlayGlyph(state: .loading)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                }
-                            }
-                            .cover(28, radius: 4)
-                        Text(track.title)
-                            .lineLimit(1)
-                            .foregroundStyle(playing == track.key ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                    }
-                }
-                .width(min: 96, ideal: 300)
-                TableColumn("Artist", value: \.artist)
-                    .width(min: 60, ideal: 180)
-                TableColumn("Album", value: \.album)
-                    .width(min: 60, ideal: 200)
-                TableColumn("Plays", value: \.plays) { song in
-                    Text(song.plays.formatted()).monospacedDigit()
-                }.width(min: 44, ideal: 54)
-                TableColumn("Rating", value: \.rating) { song in
-                    if song.rating > 0 {
-                        Label(String(song.rating), systemImage: "star.fill").monospacedDigit()
-                    }
-                }.width(min: 50, ideal: 62)
-                TableColumn("") { song in
-                    let track = song.track
-                    FavoriteButton(key: track.key, favorite: favorites.contains(track.key))
-                        .opacity(favorites.contains(track.key) ? 1 : 0.3)
-                }
-                .width(24)
-                TableColumn("Time", value: \.durationMs) { song in
-                    Text(song.track.durationText)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                .width(44)
-            } rows: {
-                ForEach(rows) { track in
-                    TableRow(track).draggable(SongDragPayload(keys: [track.id]))
-                }
-            }
-            .contextMenu(forSelectionType: String.self) { keys in
-                if keys.count == 1, let key = keys.first, let index = rows.firstIndex(where: { $0.id == key }) {
-                    TrackMenu(track: rows[index].track, play: { playRow(index) }, edits: RowEdits(delete: true))
-                } else if keys.count > 1 {
-                    let picked = rows.filter { keys.contains($0.id) }.map(\.track)
-                    TrackMenu(tracks: picked, play: {
-                        Playback.shared.play(.songs("library-selection"), tracks: picked)
-                    }, edits: RowEdits(delete: true))
-                }
-            } primaryAction: { keys in
-                if let key = keys.first, let index = rows.firstIndex(where: { $0.id == key }) {
-                    playRow(index)
-                }
-            }
-            .alternatingRowBackgrounds()
-            .scrollContentBackground(.hidden)
+        VStack(spacing: 0) {
+            PageHeader("Favorites")
+            SongsTable(.favorites)
         }
-        .onChange(of: order) { offset = 0 }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let page, !page.items.isEmpty {
-                HStack {
-                    Text(counted(page.total, "song")).foregroundStyle(.secondary)
-                    if page.total > Self.pageSize {
-                        let end = page.offset + UInt32(page.items.count)
-                        Button("Previous Page", systemImage: "chevron.left") {
-                            offset = page.offset - min(Self.pageSize, page.offset)
-                        }.labelStyle(.iconOnly).disabled(page.offset == 0)
-                        Text("\(page.offset + 1)–\(end)").monospacedDigit()
-                        Button("Next Page", systemImage: "chevron.right") {
-                            offset = end
-                        }.labelStyle(.iconOnly).disabled(end >= page.total)
-                    }
-                    Spacer()
-                    PlayButtons(
-                        target: target,
-                        play: { Playback.shared.play(target, context) },
-                        shuffle: { Playback.shared.play(target, context, shuffle: true) }
-                    )
-                }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 8)
-            }
-        }
-        .task(id: [daemon.generation(.tracks), daemon.generation(.recents)]) {
-            guard let api = daemon.api else { return }
-            let updated = try? await api.getStats(.init())
-            guard !Task.isCancelled else { return }
-            stats = updated ?? .init()
-        }
-        .task(id: request) {
-            guard let api = daemon.api else { return }
-            selection = []
-            page = nil
-            error = nil
-            do {
-                let answer: Kopuz_V1_TrackPage
-                if let order = request.ratingOrder {
-                    answer = try await ratedPage(request, order: order, api: api)
-                } else {
-                    ratingIndex = nil
-                    answer = try await api.getTracks(.with {
-                        $0.filter = request.filter
-                        $0.page.offset = request.offset
-                        $0.page.limit = Self.pageSize
-                    })
-                }
-                guard !Task.isCancelled else { return }
-                if request.offset > 0, request.offset >= answer.total {
-                    offset = answer.total == 0 ? 0 : (answer.total - 1) / Self.pageSize * Self.pageSize
-                } else {
-                    page = answer
-                }
-            } catch {
-                if !Task.isCancelled { self.error = Daemon.describe(error) }
-            }
-        }
+        .navigationTitle("Favorites")
     }
 }
 
 extension Track: Identifiable {
     public var id: String { key }
-}
-
-struct FavoritesPage: View {
-    private var daemon: Daemon { .shared }
-    @State private var tracks: [Track]?
-    @State private var error: String?
-    private static let list = PlayTarget.songs("favorites")
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                PageHeader(title: "Favorites") {
-                    if let tracks, !tracks.isEmpty {
-                        PlayButtons(
-                            target: Self.list,
-                            play: { Playback.shared.play(Self.list, tracks: tracks) },
-                            shuffle: { Playback.shared.play(Self.list, tracks: tracks, shuffle: true) }
-                        )
-                    }
-                }
-                Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("No Favorites", "heart")) { tracks in
-                    TrackRows(tracks: tracks, separators: true) { Playback.shared.play(row: $0, of: tracks, in: Self.list) }
-                        .padding(.horizontal, 18)
-                }
-            }
-            .padding(.bottom, 24)
-        }
-        .navigationTitle("Favorites")
-        .task(id: daemon.generation(.favorites)) {
-            guard let api = daemon.api else { return }
-            do {
-                tracks = try await readAll { page in
-                    let answer = try await api.getTracks(.with {
-                        $0.filter.favorite = true
-                        $0.page = page
-                    })
-                    return (answer.items, answer.total)
-                }
-                error = nil
-            } catch {
-                if tracks == nil { self.error = String(describing: error) }
-            }
-        }
-    }
 }
 
 /// Play and Shuffle for a page's action row. Play becomes Pause while `target` plays, resumes it
@@ -365,5 +72,426 @@ struct PlayButtons: View {
             .help("Shuffle")
             .accessibilityLabel("Shuffle")
         }
+    }
+}
+
+struct SongsTable: View {
+    enum Scope: String { case songs, favorites, listening }
+    let scope: Scope
+    private var daemon: Daemon { .shared }
+    private var favorites: Bool { scope == .favorites }
+    private var activity: Bool { scope == .listening }
+    @AppStorage private var columns: TableColumnCustomization<LibrarySong>
+    @AppStorage private var field: SongField
+    @AppStorage private var descending: Bool
+    @AppStorage private var group: String
+    @AppStorage("library.compact") private var compact = false
+    @AppStorage("library.images") private var images = true
+    @State private var filter = LibraryFilter()
+    @State private var window: SongWindow?
+    @State private var selection = Set<Int>()
+    @State private var error: String?
+    @State private var retry = 0
+    @State private var loading = Set<Int>()
+    @State private var narrow = false
+
+    init(_ scope: Scope = .songs) {
+        self.scope = scope
+        let key = scope.rawValue
+        _columns = AppStorage(wrappedValue: TableColumnCustomization(), "\(key).columns")
+        _field = AppStorage(wrappedValue: scope == .favorites ? .liked : scope == .listening ? .plays : .added, "\(key).sort")
+        _descending = AppStorage(wrappedValue: scope != .favorites, "\(key).descending")
+        _group = AppStorage(wrappedValue: "", "\(key).group")
+    }
+
+    private var order: SongOrder { SongOrder(field: field, order: descending ? .reverse : .forward) }
+
+    private var request: SongRequest {
+        SongRequest(source: daemon.activeSource?.id, filter: order.query(filter, favorites: favorites),
+                    sort: order, grouping: SongField(rawValue: group), genres: visible(.genre),
+                    generation: daemon.generation(.tracks),
+                    recents: field == .plays || field == .rating || visible(.plays) || visible(.rating) ? daemon.generation(.recents) : 0,
+                    favorites: favorites || filter.favorites ? daemon.generation(.favorites) : 0, retry: retry)
+    }
+
+    private var sortOrder: Binding<[SongOrder]> {
+        Binding(get: { [order] }, set: { orders in
+            guard let first = orders.first else { return }
+            if favorites, first.field == field, descending, first.order == .forward {
+                arrange(.liked)
+            } else {
+                arrange(first.field, descending: first.order == .reverse)
+            }
+        })
+    }
+
+    private func arrange(_ new: SongField, descending: Bool = false) {
+        if group != new.rawValue { group = "" }
+        field = new
+        self.descending = descending
+    }
+
+    private func visible(_ field: SongField) -> Bool {
+        let visibility = columns[visibility: field.rawValue]
+        return visibility == .automatic ? field.visible(activity: activity) : visibility == .visible
+    }
+
+    var body: some View {
+        let request = request
+        VStack(spacing: 0) {
+            if !activity {
+                LibraryFilterBar(filter: $filter, scope: favorites ? .favorites : .songs)
+            }
+            controls
+            if let error {
+                ContentUnavailableView {
+                    Label("Couldn’t Load Songs", systemImage: "exclamationmark.triangle")
+                } description: { Text(error) } actions: { Button("Retry") { retry += 1 } }
+            } else if let window {
+                if window.total == 0 {
+                    EmptyLibrary(filter: $filter, favorites: favorites)
+                } else {
+                    table(window)
+                        .disabled(window.request != request)
+                        .opacity(window.request == request ? 1 : 0.55)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 520 } action: { narrow = $0 }
+        .task(id: request) { await load(request) }
+    }
+
+    private var controls: some View {
+        HStack {
+            if let window {
+                Text(activity && field == .plays ? "Most Played Songs" : counted(window.total, "song"))
+                    .foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if !activity { LibraryRefresh(favorites: favorites) }
+            if favorites, daemon.capabilities.hasFavoritesPlaylist {
+                Button("Start Station", systemImage: "dot.radiowaves.left.and.right") {
+                    daemon.play(.playlistRadio(daemon.capabilities.favoritesPlaylist))
+                }.labelStyle(.iconOnly).help("Start Station")
+            }
+            Menu("Sort By", systemImage: "arrow.up.arrow.down") {
+                Picker("Sort By", selection: Binding(get: { field }, set: { arrange($0) })) {
+                    ForEach(SongField.allCases.filter { $0 != .liked || favorites }, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                if field != .liked {
+                    Picker("Order", selection: $descending) {
+                        Text("Ascending").tag(false)
+                        Text("Descending").tag(true)
+                    }
+                }
+            }
+            .fixedSize().labelStyle(.iconOnly)
+            Menu("View", systemImage: "slider.horizontal.3") {
+                Picker("Group By", selection: Binding(get: { group }, set: { value in
+                    group = value
+                    if let new = SongField(rawValue: value) { arrange(new) }
+                })) {
+                    Text("None").tag("")
+                    ForEach([SongField.album, .artist, .year], id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                }
+                Picker("Density", selection: $compact) {
+                    Text("Comfortable").tag(false)
+                    Text("Compact").tag(true)
+                }
+                Divider()
+                ForEach(SongField.optionalColumns, id: \.self) { item in
+                    Toggle(item.rawValue, isOn: Binding(get: { visible(item) }, set: { shown in
+                        columns[visibility: item.rawValue] = shown ? .visible : .hidden
+                    }))
+                }
+                Button("Reset Columns") { columns = .init() }
+            }
+            .fixedSize().labelStyle(.iconOnly)
+            if let window, window.total > 0 {
+                PlayButtons(target: target(window), play: { play(window) }, shuffle: { play(window, shuffle: true) })
+                    .disabled(window.request != request)
+            }
+        }
+        .padding(.horizontal, 28).padding(.vertical, 6)
+    }
+
+    private func target(_ window: SongWindow) -> PlayTarget {
+        window.keys == nil ? .library(window.request.filter) : .songs("\(scope.rawValue):\(field.rawValue):\(descending):\(filter)")
+    }
+
+    private func play(_ window: SongWindow, row: Int? = nil, shuffle: Bool = false) {
+        let list = target(window)
+        let target = row.flatMap { window[$0] }.map { PlayTarget.track($0.track.key) } ?? list
+        guard row == nil || row.flatMap({ window[$0] }) != nil else { return }
+        if let keys = window.keys {
+            Playback.shared.play(target, tracks: keys.indices.compactMap { window[$0]?.track }, at: row, shuffle: shuffle, list: list)
+        } else {
+            Playback.shared.play(target, .with { $0.filter = window.request.filter }, at: row, shuffle: shuffle)
+        }
+    }
+
+    private func table(_ window: SongWindow) -> some View {
+        let playing = Playback.shared.isCurrent(target(window)) ? daemon.track?.key : nil
+        let starting = Playback.shared.startingTrack
+        let favorites = daemon.favorites
+        let narrow = narrow
+        let covers = images && !compact
+        let selected = selection
+        return Table(of: LibrarySong.self, selection: $selection, sortOrder: sortOrder, columnCustomization: $columns) {
+            TableColumn("Title", sortUsing: SongOrder(field: .title)) { song in
+                if song.track.key.isEmpty {
+                    RoundedRectangle(cornerRadius: 4).fill(.quaternary)
+                        .frame(height: covers ? 28 : 16)
+                        .onAppear { fetch(song.id, for: window.request) }
+                } else {
+                    SongTitle(song: song, covers: covers, narrow: narrow, current: playing == song.track.key,
+                              starting: starting == song.track.key, play: { play(window, row: song.id) })
+                }
+            }
+            .width(min: 140, ideal: 300, max: 600)
+            .customizationID("title")
+            .disabledCustomizationBehavior(.visibility)
+            if !narrow {
+                TableColumnForEach(SongField.optionalColumns, id: \.self) { column in
+                    TableColumn(Text(column.rawValue), sortUsing: SongOrder(field: column)) { song in
+                        SongValue(song: song, field: column)
+                    }
+                    .width(min: 60, ideal: column == .artist || column == .album ? 160 : 90, max: 600)
+                    .customizationID(column.rawValue)
+                    .defaultVisibility(column.visible(activity: activity) ? .visible : .hidden)
+                }
+            }
+            TableColumn("") { song in
+                if !song.track.key.isEmpty {
+                    FavoriteButton(key: song.track.key, favorite: favorites.contains(song.track.key))
+                        .opacity(favorites.contains(song.track.key) ? 1 : 0.3)
+                }
+            }
+            .width(24)
+            .customizationID("favorite")
+        } rows: {
+            if window.groups.isEmpty {
+                rows(0..<window.total, window: window)
+            } else {
+                ForEach(window.groups) { group in
+                    Section(group.title) { rows(group.rows, window: window) }
+                }
+            }
+        }
+        .tableColumnHeaders(narrow ? .hidden : .visible)
+        .contextMenu(forSelectionType: Int.self) { indexes in
+            selectionMenu(indexes, window: window)
+        } primaryAction: { indexes in
+            if let index = indexes.min() { play(window, row: index) }
+        }
+        .onKeyPress(.escape) {
+            guard !selection.isEmpty else { return .ignored }
+            selection.removeAll()
+            return .handled
+        }
+        .onKeyPress(keys: [.return], phases: .down) { key in
+            guard !selection.isEmpty, !key.modifiers.intersection([.command, .control, .shift]).isEmpty else { return .ignored }
+            perform(selected, window: window) { daemon.enqueue($0, next: key.modifiers.contains(.shift)) }
+            return .handled
+        }
+        .onKeyPress(keys: ["d"], phases: .down) { key in
+            guard !selection.isEmpty, key.modifiers.contains(.command) else { return .ignored }
+            perform(selected, window: window) { tracks in
+                let liked = tracks.allSatisfy { favorites.contains($0.key) }
+                for track in tracks { daemon.setFavorite(track.key, !liked) }
+            }
+            return .handled
+        }
+        .alternatingRowBackgrounds()
+        .scrollContentBackground(.hidden)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !selected.isEmpty {
+                SelectionBar(count: selected.count, clear: { selection.removeAll() },
+                             resolve: { try await resolve(selected, window: window) }) {
+                    selectionMenu(selected, window: window)
+                }
+            }
+        }
+        .onChange(of: selection) { _, selected in
+            guard selected.count < window.total else { return }
+            for page in Set(selected.map { $0 / SongWindow.size }) where window.pages[page] == nil && !window.request.whole {
+                fetch(page * SongWindow.size, for: window.request)
+            }
+        }
+    }
+
+    @TableRowBuilder<LibrarySong>
+    private func rows(_ range: Range<Int>, window: SongWindow) -> some TableRowContent<LibrarySong> {
+        ForEach(range, id: \.self) { index in
+            let row = window[index] ?? LibrarySong(id: index, track: .init())
+            TableRow(row).draggable(SongDragPayload(keys: row.track.key.isEmpty ? [] : [row.track.key]))
+        }
+    }
+
+    @ViewBuilder private func selectionMenu(_ indexes: Set<Int>, window: SongWindow) -> some View {
+        let picked = indexes.sorted().compactMap { window[$0]?.track }
+        if picked.count == 1, indexes.count == 1, let index = indexes.first {
+            TrackMenu(track: picked[0], play: { play(window, row: index) }, edits: RowEdits(delete: true))
+        } else if !picked.isEmpty && picked.count == indexes.count {
+            TrackMenu(tracks: picked, play: { daemon.play(tracks: picked) }, edits: RowEdits(delete: true))
+        } else if !indexes.isEmpty {
+            Button("Play") { perform(indexes, window: window) { daemon.play(tracks: $0) } }
+            Button("Play Next") { perform(indexes, window: window) { daemon.enqueue($0, next: true) } }
+            Button("Add to Queue") { perform(indexes, window: window) { daemon.enqueue($0, next: false) } }
+            Button("Add to Favorites") {
+                perform(indexes, window: window) { songs in
+                    for song in songs { daemon.setFavorite(song.key, true) }
+                }
+            }
+        }
+    }
+
+    private func perform(_ indexes: Set<Int>, window: SongWindow, _ action: @escaping ([Track]) -> Void) {
+        Task {
+            do {
+                let songs = try await resolve(indexes, window: window)
+                if songs.isEmpty { return }
+                action(songs)
+                selection.removeAll()
+            } catch { daemon.raise(.init(level: .error, text: Daemon.describe(error))) }
+        }
+    }
+
+    private func resolve(_ indexes: Set<Int>, window: SongWindow) async throws -> [Track] {
+        let sorted = indexes.sorted()
+        let rows = sorted.compactMap { window[$0]?.track }
+        if rows.count == indexes.count { return rows }
+        guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
+        var result: [Track] = []
+        for page in Set(indexes.map { $0 / SongWindow.size }).sorted() {
+            try Task.checkCancellation()
+            let offset = page * SongWindow.size
+            let batch: [LibrarySong]
+            if let loaded = window.pages[page] { batch = loaded }
+            else { batch = try await window.request.page(api, offset: offset, stats: window.stats).rows }
+            result += batch.filter { indexes.contains($0.id) }.map(\.track)
+        }
+        guard result.count == indexes.count else { throw URLError(.resourceUnavailable) }
+        return result
+    }
+
+    private func load(_ request: SongRequest) async {
+        guard let api = daemon.api else { return }
+        error = nil
+        loading.removeAll()
+        do {
+            let stats = try await api.getStats(.init())
+            let result = try await request.page(api, offset: 0, stats: stats)
+            try Task.checkCancellation()
+            let new = SongWindow(request: request, total: result.total, stats: stats, rows: result.rows)
+            if let old = window, old.request.filter == request.filter, old.request.source == request.source, !selection.isEmpty {
+                if selection.count == old.total {
+                    selection = Set(0..<new.total)
+                } else {
+                    let keys = Set(selection.compactMap { old[$0]?.track.key })
+                    selection = Set(result.rows.filter { keys.contains($0.track.key) }.map(\.id))
+                }
+            } else { selection.removeAll() }
+            window = new
+        } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
+    }
+
+    private func fetch(_ index: Int, for request: SongRequest) {
+        let page = index / SongWindow.size
+        guard let api = daemon.api, let window, !request.whole, request == self.request,
+              window.pages[page] == nil, loading.insert(page).inserted else { return }
+        Task {
+            do {
+                let result = try await request.page(api, offset: page * SongWindow.size, stats: window.stats)
+                guard request == self.request else { return }
+                loading.remove(page)
+                self.window?.pages[page] = result.rows
+            } catch {
+                if request == self.request { loading.remove(page); self.error = Daemon.describe(error) }
+            }
+        }
+    }
+}
+
+private struct SongTitle: View {
+    let song: LibrarySong
+    let covers: Bool
+    let narrow: Bool
+    let current: Bool
+    let starting: Bool
+    let play: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let track = song.track
+        HStack(spacing: 8) {
+            Group {
+                if starting {
+                    PlayGlyph(state: .loading)
+                } else if hover {
+                    Button("Play", systemImage: "play.fill", action: play).labelStyle(.iconOnly).buttonStyle(.plain)
+                } else if current {
+                    Image(systemName: "speaker.wave.2.fill").accessibilityLabel("Playing")
+                } else {
+                    Text(String(song.id + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }.frame(minWidth: 24)
+            if covers {
+                Artwork(ref: track.hasArtwork ? track.artwork : nil).cover(28, radius: 4)
+                    .overlay(alignment: .bottomTrailing) {
+                        if track.offline || track.cached {
+                            Image(systemName: track.offline ? "checkmark.circle.fill" : "internaldrive.fill")
+                                .font(.caption).background(.background, in: .circle)
+                                .help(track.offline ? "Downloaded" : "Cached")
+                        }
+                    }
+            }
+            VStack(alignment: .leading) {
+                HStack(spacing: 4) {
+                    Text(track.title).foregroundStyle(current ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                    if track.explicit { Image(systemName: "e.square.fill").accessibilityLabel("Explicit") }
+                }
+                if narrow {
+                    Text("\(track.artist) · \(track.album) · \(track.durationText)").font(.caption).foregroundStyle(.secondary)
+                }
+            }.lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(current ? Color.accentColor.opacity(0.1) : .clear)
+        .scrollQuietHover($hover)
+    }
+}
+
+private struct SongValue: View {
+    let song: LibrarySong
+    let field: SongField
+
+    var body: some View {
+        let track = song.track
+        Group {
+            if !track.key.isEmpty {
+                switch field {
+                case .artist:
+                    if track.credits.contains(where: { !$0.key.isEmpty }) {
+                        Button(track.artist) { Shell.shared.openArtist(of: track) }.buttonStyle(.plain).help("Go to Artist")
+                    } else { Text(track.artist) }
+                case .album:
+                    if track.albumID.isEmpty { Text(track.album) }
+                    else { Button(track.album) { Shell.shared.openAlbum(of: track) }.buttonStyle(.plain).help("Go to Album") }
+                case .genre: Text(song.genre.isEmpty ? "-" : song.genre)
+                case .plays: Text(song.plays.formatted()).monospacedDigit()
+                case .rating:
+                    if song.rating > 0 { Label(String(song.rating), systemImage: "star.fill").monospacedDigit() }
+                case .duration: Text(track.durationText).monospacedDigit()
+                case .format: Text(track.format)
+                case .sampleRate: if track.khz > 0 { Text(String(format: "%.1f kHz", Double(track.khz) / 1000)) }
+                case .depth: if track.bitDepth > 0 { Text("\(track.bitDepth)-bit") }
+                case .bitrate: if track.bitrate > 0 { Text("\(track.bitrate) kbps") }
+                default: EmptyView()
+                }
+            }
+        }.lineLimit(1)
     }
 }

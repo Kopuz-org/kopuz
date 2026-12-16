@@ -140,10 +140,30 @@ func localLibraryRoundTrip() async throws {
     let undo = try #require(player.notice?.undo)
     undo()
     try await eventually { player.playlists.first { $0.id == result.id }?.trackKeys == originalOrder }
+
+    let sample = silentWave(seconds: 1)
+    for index in 0..<201 {
+        try sample.write(to: music.appendingPathComponent(String(format: "Window %03d.wav", index)))
+    }
+    _ = try await api.startJob(.with { $0.kind = .scan })
+    try await eventually { try await api.getTracks(.init()).total == 205 }
+    let order = SongOrder(field: .title)
+    let query = order.query(.init(search: "Window"), favorites: false)
+    let request = SongRequest(source: source.id, filter: query, sort: order, grouping: nil,
+                              genres: true, generation: 1, recents: 0, favorites: 0, retry: 0)
+    let first = try await request.page(api, offset: 0, stats: .init())
+    let second = try await request.page(api, offset: SongWindow.size, stats: .init())
+    #expect(first.total == 201 && first.rows.count == 200)
+    #expect(second.rows.count == 1 && second.rows.first?.id == 200)
+    #expect(first.rows.last?.track.key != second.rows.first?.track.key)
+    let grouped = SongRequest(source: source.id, filter: query, sort: SongOrder(field: .year),
+                              grouping: .year, genres: true, generation: 1, recents: 0, favorites: 0, retry: 0)
+    let entire = try await grouped.page(api, offset: 0, stats: .init())
+    #expect(entire.rows.count == 201)
 }
 
-private func silentWave() -> Data {
-    let size: UInt32 = 44_100 * 2 * 30
+private func silentWave(seconds: UInt32 = 30) -> Data {
+    let size: UInt32 = 44_100 * 2 * seconds
     var bytes = Data("RIFF".utf8)
     func append<T: FixedWidthInteger>(_ value: T) {
         withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) }

@@ -212,6 +212,7 @@ struct LockNote: View {
 private struct GeneralSettings: View {
     @AppStorage("albums.list") private var list = false
     @AppStorage("albums.tile") private var size = 180
+    @AppStorage("library.compact") private var compact = false
     @AppStorage("library.images") private var images = true
     @State private var artwork = false
     private var daemon: Daemon { .shared }
@@ -230,6 +231,10 @@ private struct GeneralSettings: View {
                 }), size: Binding(get: { size }, set: { value in
                     for facet in ["albums", "artists", "playlists"] { UserDefaults.standard.set(value, forKey: "\(facet).tile") }
                 }))
+                Picker("Song Density", selection: $compact) {
+                    Text("Comfortable").tag(false)
+                    Text("Compact").tag(true)
+                }
                 Toggle("Show artwork in lists", isOn: $images)
                 Toggle("Fetch missing artwork automatically", isOn: preferences.binding(\.autoFetchCovers) { .autoFetchCovers($0) })
                     .setting(.autoFetchCovers)

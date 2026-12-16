@@ -338,11 +338,17 @@ struct StatsPage: View {
     @State private var days: UInt32 = 30
     @State private var stats: Kopuz_V1_ListeningStats?
     @State private var error: String?
+    @State private var expanded: Bool?
+    @State private var retry = 0
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+        GeometryReader { geometry in
+            let show = expanded ?? (geometry.size.height >= 700)
+            VStack(alignment: .leading, spacing: 8) {
                 PageHeader(title: "Listening") {
+                    Button(show ? "Hide Statistics" : "Show Statistics", systemImage: show ? "chevron.up" : "chevron.down") {
+                        expanded = !show
+                    }.labelStyle(.iconOnly)
                     Picker("Period", selection: $days) {
                         Text(fluent("listening_day")).tag(UInt32(1))
                         Text("Week").tag(UInt32(7))
@@ -356,49 +362,63 @@ struct StatsPage: View {
                     .padding(4)
                     .glassPanel(radius: 12)
                 }
-                Loadable(value: stats, error: error, isEmpty: { $0.plays == 0 }, empty: ("Nothing Played Yet", "chart.bar")) { stats in
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
-                        figure("Plays", "\(stats.plays)", "play.circle")
-                        figure("Listening time", Duration.seconds(Int64(stats.seconds)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)), "clock")
-                        figure("Artists", "\(stats.artists.count)", "music.microphone")
-                    }
-                    .padding(.horizontal, 28)
-                    if days != 1, stats.days.count > 1 {
-                        Chart(stats.days, id: \.day) { day in
-                            BarMark(
-                                x: .value("Day", Date(timeIntervalSince1970: TimeInterval(day.day) * 86400), unit: .day),
-                                y: .value("Plays", day.plays)
-                            )
-                            .foregroundStyle(.tint)
-                            .cornerRadius(3)
-                        }
-                        .chartYAxis { AxisMarks(position: .leading) }
-                        .frame(height: 180)
-                        .padding(.horizontal, 28)
-                        .accessibilityLabel("Plays per day")
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 28, alignment: .top)], alignment: .leading, spacing: 34) {
-                        ranking("Top Songs", stats.tracks.prefix(10).map { ($0.title, $0.artist, $0.plays) })
-                        ranking("Top Artists", stats.artists.prefix(10).map { ($0.name, $0.detail, $0.plays) })
-                        ranking("Top Albums", stats.albums.prefix(10).map { ($0.name, $0.detail, $0.plays) })
-                    }
-                    .padding(.horizontal, 28)
+                if let error {
+                    HStack {
+                        Text(error).foregroundStyle(.secondary).lineLimit(2)
+                        Button("Retry") { retry += 1 }
+                    }.padding(.horizontal, 28)
+                } else if show {
+                    ScrollView { statistics }
+                        .frame(maxHeight: geometry.size.height * 0.4)
                 }
+                SongsTable(.listening)
             }
-            .padding(.bottom, 24)
         }
         .navigationTitle("Listening")
-        .task(id: "\(days)-\(daemon.generation(.recents))") {
+        .task(id: "\(days)-\(daemon.generation(.recents))-\(retry)") {
             guard let api = daemon.api else { return }
+            error = nil
             do {
                 let result = try await api.getListeningStats(.with { if days > 0 { $0.days = days } })
                 guard !Task.isCancelled else { return }
                 stats = result
-                error = nil
             } catch {
-                guard !Task.isCancelled else { return }
-                self.error = Daemon.describe(error)
+                if !Task.isCancelled { self.error = Daemon.describe(error) }
             }
+        }
+    }
+
+    private var statistics: some View {
+        Loadable(value: stats, error: nil, isEmpty: { $0.plays == 0 }, empty: ("Nothing Played Yet", "chart.bar")) { stats in
+            VStack(alignment: .leading, spacing: 28) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
+                    figure("Plays", "\(stats.plays)", "play.circle")
+                    figure("Listening time", Duration.seconds(Int64(stats.seconds)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)), "clock")
+                    figure("Artists", "\(stats.artists.count)", "music.microphone")
+                }
+                .padding(.horizontal, 28)
+                if days != 1, stats.days.count > 1 {
+                    Chart(stats.days, id: \.day) { day in
+                        BarMark(
+                            x: .value("Day", Date(timeIntervalSince1970: TimeInterval(day.day) * 86400), unit: .day),
+                            y: .value("Plays", day.plays)
+                        )
+                        .foregroundStyle(.tint)
+                        .cornerRadius(3)
+                    }
+                    .chartYAxis { AxisMarks(position: .leading) }
+                    .frame(height: 180)
+                    .padding(.horizontal, 28)
+                    .accessibilityLabel("Plays per day")
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 28, alignment: .top)], alignment: .leading, spacing: 34) {
+                    ranking("Top Songs", stats.tracks.prefix(10).map { ($0.title, $0.artist, $0.plays) })
+                    ranking("Top Artists", stats.artists.prefix(10).map { ($0.name, $0.detail, $0.plays) })
+                    ranking("Top Albums", stats.albums.prefix(10).map { ($0.name, $0.detail, $0.plays) })
+                }
+                .padding(.horizontal, 28)
+            }
+            .padding(.bottom, 24)
         }
     }
 
