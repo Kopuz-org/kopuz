@@ -85,7 +85,7 @@ struct QueuePane: View {
     @State private var error: String?
     @State private var retry = 0
     @AppStorage("queue.classic") private var classic = false
-    @AppStorage("queue.history") private var showsHistory = false
+    private var shell: Shell { .shared }
     private var current: UInt32? { daemon.queueIndex }
     private var items: [Kopuz_V1_QueueItem] { contents.items }
     private var radio: Bool {
@@ -103,7 +103,7 @@ struct QueuePane: View {
                 if classic {
                     rows(items[...])
                 } else {
-                    if showsHistory { rows(items.prefix(position)) }
+                    if shell.showsQueueHistory { rows(items.prefix(position)) }
                     if current != nil, items.indices.contains(position) {
                         Text("Now").font(.headline).listRowSeparator(.hidden).selectionDisabled().id("now")
                         rows(items[position...position])
@@ -237,7 +237,7 @@ struct QueuePane: View {
 
     private func historyHeader(played: UInt32) -> some View {
         Button {
-            withAnimation(.snappy(duration: 0.2)) { showsHistory.toggle() }
+            withAnimation(.snappy(duration: 0.2)) { shell.showsQueueHistory.toggle() }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "clock")
@@ -251,7 +251,7 @@ struct QueuePane: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(showsHistory ? 90 : 0))
+                    .rotationEffect(.degrees(shell.showsQueueHistory ? 90 : 0))
             }
             .font(.system(size: 13))
             .textCase(nil)
@@ -259,7 +259,7 @@ struct QueuePane: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityValue(showsHistory ? "Expanded" : "Collapsed")
+        .accessibilityValue(shell.showsQueueHistory ? "Expanded" : "Collapsed")
     }
 
     private func upcomingHeader(_ upcoming: ArraySlice<Kopuz_V1_QueueItem>) -> some View {

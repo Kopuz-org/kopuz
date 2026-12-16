@@ -212,8 +212,6 @@ struct Sidebar: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     @Environment(\.themeColors) private var colors
-    @AppStorage("sidebar.library") private var libraryExpanded = true
-    @AppStorage("sidebar.activity") private var activityExpanded = true
     private var layout: SidebarLayout { .shared }
     @Environment(\.openSettings) private var openSettings
 
@@ -229,10 +227,10 @@ struct Sidebar: View {
                 }
             }
             if layout.order.isEmpty {
-                Section(fluent("library"), isExpanded: $libraryExpanded) {
+                Section(fluent("library"), isExpanded: $shell.libraryExpanded) {
                     rows(library.filter { !Self.activity.contains($0) } + [.playlists])
                 }
-                Section(fluent("activity"), isExpanded: $activityExpanded) {
+                Section(fluent("activity"), isExpanded: $shell.activityExpanded) {
                     rows(Self.activity)
                 }
             }
@@ -302,7 +300,6 @@ private struct PlaylistSections: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     private var layout: SidebarLayout { .shared }
-    @AppStorage("sidebar.playlists") private var playlistsExpanded = true
     @State private var expandedFolders: Set<String> = []
 
     private var items: [Item] {
@@ -314,9 +311,10 @@ private struct PlaylistSections: View {
     }
 
     var body: some View {
+        @Bindable var shell = shell
         PinnedSection()
         if layout.playlists {
-            Section(isExpanded: $playlistsExpanded) {
+            Section(isExpanded: $shell.playlistsExpanded) {
                 let rows = items
                 if rows.isEmpty { Text("No playlists yet").foregroundStyle(.secondary) }
                 ForEach(rows) { item in

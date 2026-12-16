@@ -252,6 +252,24 @@ final class Shell {
     var pane = UserDefaults.standard.string(forKey: "shell.pane").flatMap(Pane.init) ?? .queue {
         didSet { UserDefaults.standard.set(pane.rawValue, forKey: "shell.pane") }
     }
+    // Disclosure state the main window keeps across launches. Held here rather than in
+    // @AppStorage: an @AppStorage view re-evaluates on every write to the app's defaults, and a
+    // live resize writes the window and split view frames there on each frame.
+    var libraryExpanded = Shell.stored("sidebar.library") {
+        didSet { UserDefaults.standard.set(libraryExpanded, forKey: "sidebar.library") }
+    }
+    var activityExpanded = Shell.stored("sidebar.activity") {
+        didSet { UserDefaults.standard.set(activityExpanded, forKey: "sidebar.activity") }
+    }
+    var playlistsExpanded = Shell.stored("sidebar.playlists") {
+        didSet { UserDefaults.standard.set(playlistsExpanded, forKey: "sidebar.playlists") }
+    }
+    var pinnedExpanded = Shell.stored("sidebar.pinned") {
+        didSet { UserDefaults.standard.set(pinnedExpanded, forKey: "sidebar.pinned") }
+    }
+    var showsQueueHistory = Shell.stored("queue.history", default: false) {
+        didSet { UserDefaults.standard.set(showsQueueHistory, forKey: "queue.history") }
+    }
     /// What Now Playing shows beside the artwork, nil for the artwork alone. Kept apart from the
     /// inspector's pane: each remembers its own choice.
     var nowPlayingSide: Pane? = Shell.storedSide() {
@@ -293,6 +311,10 @@ final class Shell {
                 MainActor.assumeIsolated { self?.updateOnScreen() }
             }
         }
+    }
+
+    private static func stored(_ key: String, default value: Bool = true) -> Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? value
     }
 
     private static func storedSide() -> Pane? {
