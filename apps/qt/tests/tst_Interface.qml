@@ -197,6 +197,21 @@ TestCase {
         verify(Theme.materialFont.length > 0)
     }
 
+    function test_rail_font_change() {
+        const view = createTemporaryObject(rail, test)
+        const previous = Desktop.hints
+        try {
+            Desktop.hints = { pixels: 13 }
+            const original = view.compactWidth
+            Desktop.hints = { pixels: 22 }
+            tryVerify(() => view.compactWidth > original)
+            const label = findChild(findChild(view, "nav.library"), "railLabel")
+            tryVerify(() => label.implicitWidth <= label.width)
+        } finally {
+            Desktop.hints = previous
+        }
+    }
+
     function test_rail() {
         const view = createTemporaryObject(rail, test)
         verify(!view.expanded)

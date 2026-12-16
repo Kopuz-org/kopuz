@@ -15,9 +15,12 @@ Rectangle {
         font.pixelSize: Theme.font.smaller
         font.weight: Font.Bold
     }
-    readonly property int compactWidth: Math.min(150, Math.max(94,
-        ...strip.model.map(item => Math.ceil(metrics.advanceWidth(item.label)) + 24),
-        Nav.hasBar ? 0 : Math.ceil(metrics.advanceWidth(Api.t("settings"))) + 16))
+    readonly property int compactWidth: {
+        const inset = Math.max(12, metrics.font.pixelSize)
+        return Math.min(150, Math.max(94,
+            ...strip.model.map(item => Math.ceil(metrics.advanceWidth(item.label)) + 2 * inset),
+            Nav.hasBar ? 0 : Math.ceil(metrics.advanceWidth(Api.t("settings"))) + 16))
+    }
     implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : iconsOnly ? 94 : compactWidth
     implicitHeight: railLayout.implicitHeight + Theme.spacing.normal * 2
     Behavior on implicitWidth { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
