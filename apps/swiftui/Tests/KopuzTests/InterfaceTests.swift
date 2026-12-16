@@ -81,3 +81,11 @@ import Testing
     #expect(AppDelegate.reservesSpace(NSButton()))
     #expect(AppDelegate.reservesSpace(NSTextField()))
 }
+
+@Test func commandMatchesReserveFourPluginRows() {
+    func row(_ id: String) -> PaletteItem { .init(id: id, section: .commands, title: id) {} }
+    let builtIn = (0..<11).map { row("builtin-\($0)") }
+    let plugin = (0..<6).map { row("plugin-\($0)") }
+    let result = PaletteItem.commandRows(builtIn + plugin)
+    #expect(result.map(\.id) == builtIn.prefix(8).map(\.id) + plugin.prefix(4).map(\.id))
+}

@@ -185,10 +185,12 @@ struct LinkHandler: ViewModifier {
                 if let tab { UserDefaults.standard.set(tab, forKey: "settings.tab") }
                 openSettings()
             case .search(let text):
-                shell.fullPlayer = false
-                shell.query = text
-                if text.isEmpty { Palette.shared.isOpen = true }
-                shell.path = []
+                if text.isEmpty {
+                    shell.fullPlayer = false
+                    Palette.shared.isOpen = true
+                } else {
+                    shell.discover(text)
+                }
             case .play(let context): daemon.play(context)
             case .queue(let key):
                 Task { _ = await daemon.perform { try await $0.setQueue(.with {
@@ -209,5 +211,12 @@ struct LinkHandler: ViewModifier {
             daemon.play(.with { $0.tracks.keys = pending.files }, at: 0, shuffle: false)
         }
         pending = LaunchRequest(arguments: [])
+    }
+}
+
+extension Shell {
+    func discover(_ text: String) {
+        select(.discover)
+        query = text
     }
 }

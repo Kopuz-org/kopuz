@@ -162,6 +162,13 @@ struct PaletteItem: Identifiable {
         return [title] + terms + [subtitle ?? ""]
     }
 
+    /// Keep a separate allowance for plugin commands even when all eight built-ins match.
+    static func commandRows(_ rows: [Self]) -> [Self] {
+        let standard = rows.lazy.filter { !$0.id.hasPrefix("plugin-") }.prefix(8)
+        let plugins = rows.lazy.filter { $0.id.hasPrefix("plugin-") }.prefix(4)
+        return Array(standard) + Array(plugins)
+    }
+
     static func rankedMusic(_ rows: [Self], for term: String) -> [Self] {
         let music = rows.filter { [.songs, .albums, .artists, .playlists].contains($0.section) && !$0.inactive }
         guard let best = music.first(where: { $0.title.localizedCaseInsensitiveCompare(term) == .orderedSame }) ?? music.first,
@@ -213,7 +220,7 @@ struct PaletteView: View {
     @State private var suggestions: [Kopuz_V1_SearchSuggestion] = []
     @State private var artists: [Kopuz_V1_ArtistInfo] = []
     @State private var retry = 0
-    @State private var failed = false
+    @State private var searchError: String?
     @State private var results: Kopuz_V1_SearchResults?
     @State private var searchedFor: PaletteQuery?
     @State private var focus = false
@@ -228,10 +235,8 @@ struct PaletteView: View {
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
                 field(items)
-                if !items.isEmpty || !query.isEmpty {
-                    list(items)
-                    footer(showActions: selected(items)?.target != nil)
-                }
+                list(items)
+                footer(showActions: selected(items)?.target != nil)
             }
             .frame(width: 640)
             .glassPanel(radius: 22, tint: (colors["bg"] ?? Color(nsColor: .windowBackgroundColor)).opacity(0.52))
@@ -253,7 +258,7 @@ struct PaletteView: View {
                     .labelStyle(.iconOnly).buttonStyle(.plain)
                 Text(drill.name).lineLimit(1).font(.headline)
             } else if let section = parsed.section {
-                Text(section.title).font(.callout.weight(.medium)).foregroundStyle(.primary.opacity(0.78))
+                Text(section.title).font(.callout.weight(.medium)).foregroundStyle(.secondary)
             }
             SearchField(text: drill == nil ? $query : $actionFilter, focus: focus,
                         prompt: fluent("mac_search_or_type_a_command"), borderless: true) { selector in
@@ -296,7 +301,7 @@ struct PaletteView: View {
                         }
                     }
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(.primary.opacity(0.78))
+                    .foregroundStyle(.secondary)
                     .listRowInsets(Self.insets)
                     .listRowSeparator(.hidden)
                     .selectionDisabled()
@@ -318,9 +323,11 @@ struct PaletteView: View {
                         .id(item.id)
                     }
                 }
-                if items.isEmpty {
-                    Text(searching ? fluent("mac_searching") + "…" : fluent("mac_no_results"))
-                        .foregroundStyle(.primary.opacity(0.78))
+                if items.isEmpty || (items.count == 1 && items.first?.id == "search") {
+                    let term = drill == nil ? trimmed : actionFilter
+                    let empty = term.isEmpty ? fluent("palette_empty") : fluent("no_results_found", ["query": term])
+                    Text(searching ? fluent("mac_searching") + "…" : empty)
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                 }
@@ -328,8 +335,8 @@ struct PaletteView: View {
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 28)
-            .contentMargins(.vertical, 0, for: .scrollContent)
-            .playingPaneEdges(bottom: 12, fade: 22, topInset: 0)
+            .contentMargins(.bottom, 24, for: .scrollContent)
+            .playingPaneEdges(bottom: 12, fade: 16)
             .frame(height: listHeight(items, headers: groups.count))
             .onChange(of: selectedID) { _, id in
                 if let id { proxy.scrollTo(id) }
@@ -340,7 +347,7 @@ struct PaletteView: View {
     private static let insets = EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10)
 
     private func listHeight(_ items: [PaletteItem], headers: Int) -> CGFloat {
-        var height: CGFloat = 52 + CGFloat(headers) * 28
+        var height: CGFloat = 72 + CGFloat(headers) * 28
         for item in items {
             height += item.subtitle?.isEmpty == false ? 36 : 28
             if height >= 420 { return 420 }
@@ -372,7 +379,7 @@ struct PaletteView: View {
                 } else {
                     Image(systemName: item.symbol)
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.primary.opacity(0.78))
+                        .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
                 }
             }
@@ -382,8 +389,9 @@ struct PaletteView: View {
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(.primary.opacity(0.78))
-                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(item.id == "retry" ? 2 : 1)
+                        .help(subtitle)
                 }
             }
             Spacer(minLength: 8)
@@ -391,7 +399,7 @@ struct PaletteView: View {
                 Text(shortcut)
                     .accessibilityLabel(KeyCombo.spokenLabel(shortcut))
                     .font(.callout.monospaced())
-                    .foregroundStyle(.primary.opacity(0.78))
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(minHeight: 26)
@@ -411,7 +419,7 @@ struct PaletteView: View {
         }
         .labelStyle(.titleAndIcon)
         .font(.caption)
-        .foregroundStyle(.primary.opacity(0.78))
+        .foregroundStyle(.secondary)
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 14)
@@ -481,7 +489,7 @@ struct PaletteView: View {
 
     private func search() async {
         let request = parsed
-        failed = false
+        searchError = nil
         if request.needsSearch { searchedFor = nil }
         guard request.needsSearch else {
             results = nil
@@ -493,20 +501,29 @@ struct PaletteView: View {
         try? await Task.sleep(for: .milliseconds(150))
         guard !Task.isCancelled else { return }
         guard let api = daemon.api else {
-            failed = true
+            searchError = fluent("daemon_unreachable")
+            results = nil
+            artists = []
+            suggestions = []
             searchedFor = request
             return
         }
         let text = request.text
-        async let answer = try? api.search(.with { $0.query = text })
-        async let people = try? api.getArtists(.with { $0.query.search = text; $0.page.limit = 5 })
+        async let answer = api.search(.with { $0.query = text })
+        async let people = api.getArtists(.with { $0.query.search = text; $0.page.limit = 5 })
         let hints = request.section == nil ? try? await api.getSearchSuggestions(.with { $0.query = text }) : nil
-        let (found, names) = await (answer, people)
+        var issue: String?
+        var found: Kopuz_V1_SearchResults?
+        var names: [Kopuz_V1_ArtistInfo] = []
+        do { found = try await answer }
+        catch { issue = Daemon.describe(error) }
+        do { names = try await people.artists }
+        catch { if request.section == .artists { issue = Daemon.describe(error) } }
         guard !Task.isCancelled, parsed == request else { return }
         results = found
-        artists = names?.artists ?? []
+        artists = names
         suggestions = Array((hints?.suggestions ?? []).prefix(8))
-        failed = found == nil
+        searchError = issue
         searchedFor = request
     }
 
@@ -519,10 +536,10 @@ struct PaletteView: View {
                 let words = item.searchTerms(matching: text)
                 guard let score = words.compactMap({ Self.score($0, text) }).max() else { return nil }
                 return (score, item)
-            }.sorted { $0.0 > $1.0 }.prefix(12).map(\.1)
+            }.sorted { $0.0 > $1.0 }.map(\.1)
         }
 
-        if let drill { return matches(drill.actions()) }
+        if let drill { return PaletteItem.commandRows(matches(drill.actions())) }
         if let mode = request.section, mode != .commands {
             return library.filter { $0.section == mode }.map { row in
                 var copy = row
@@ -532,14 +549,14 @@ struct PaletteView: View {
         }
         var current: [PaletteItem] = []
         if palette.currentFirst, let track = daemon.track {
-            current = matches(PaletteTarget.track(track).actions()).map {
+            current = PaletteItem.commandRows(matches(PaletteTarget.track(track).actions())).map {
                 var item = $0
                 item.section = .current
                 return item
             }
         }
         let actions = commands
-        if request.section == .commands { return current + matches(actions) }
+        if request.section == .commands { return current + PaletteItem.commandRows(matches(actions)) }
         let destinations = places
         let preferences = settings
         if text.isEmpty {
@@ -555,7 +572,8 @@ struct PaletteView: View {
                             symbol: "clock.arrow.circlepath", staysOpen: true) { query = term }
             }
             let shown = Set(recent.map(\.id))
-            return current + recent + searches + (destinations + actions).filter { !shown.contains($0.id) }
+            let commands = PaletteItem.commandRows(actions.filter { !shown.contains($0.id) })
+            return current + recent + searches + commands + destinations.filter { !shown.contains($0.id) }
         }
         // Never put commands or settings in the space where pending music rows will land.
         if searching {
@@ -566,28 +584,29 @@ struct PaletteView: View {
             }
         }
         let music = PaletteItem.rankedMusic(library, for: text)
-        return music + [searchEverywhere] + current + matches(actions) + matches(destinations) + matches(preferences)
+        let matching = PaletteItem.commandRows(matches(actions))
+        let secondary = matches(destinations) + Array(matches(preferences).prefix(12))
+        return music + current + matching + secondary + [searchEverywhere]
     }
 
     private var searchEverywhere: PaletteItem {
         let text = trimmed
         return PaletteItem(id: "search", section: .search, title: fluent("mac_search_for_named_arg1", ["v1": "\(text)"]), subtitle: fluent("mac_show_all_results"), symbol: "magnifyingglass") {
-            shell.fullPlayer = false
-            shell.query = text
+            shell.discover(text)
         }
     }
 
     private var library: [PaletteItem] {
         let text = trimmed
         var rows: [PaletteItem] = []
-        if failed {
+        if let searchError {
             rows.append(PaletteItem(id: "retry", section: parsed.section ?? .songs,
-                                    title: fluent("mac_search_failed_retry"), symbol: "arrow.clockwise", staysOpen: true) {
+                                    title: fluent("mac_search_failed_retry"), subtitle: searchError, symbol: "arrow.clockwise", staysOpen: true) {
                 searchedFor = nil
                 retry += 1
             })
         }
-        if !failed {
+        if searchError == nil {
             let tracks = results?.tracks ?? []
             for track in tracks.prefix(8) {
                 rows.append(.song(track, queue: tracks))
@@ -595,8 +614,7 @@ struct PaletteView: View {
             for hint in suggestions where !hint.hasItem {
                 rows.append(PaletteItem(id: "suggestion-\(hint.text)", section: .suggestions,
                                         title: hint.text, symbol: hint.fromHistory ? "clock.arrow.circlepath" : "magnifyingglass") {
-                    shell.fullPlayer = false
-                    shell.query = hint.text
+                    shell.discover(hint.text)
                 })
             }
             for album in results?.albums.prefix(5) ?? [] {
@@ -776,7 +794,7 @@ struct PaletteView: View {
         if daemon.capabilities.sync {
             add("sync", fluent("mac_sync_library_now"), "arrow.triangle.2.circlepath", keywords: ["refresh", "update"]) { daemon.startJob(.librarySync) }
         }
-        for source in daemon.sources where !source.active {
+        for source in daemon.sources where !source.active && (!daemon.network.internetDown || source.worksOffline) {
             add("source-\(source.id)", fluent("mac_switch_to_arg1", ["v1": source.name]), "music.note.house", keywords: ["source", "service"]) { daemon.selectSource(source.id) }
         }
         for action in Plugins.shared.actions(for: .palette) {
