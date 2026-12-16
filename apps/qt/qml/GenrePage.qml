@@ -63,14 +63,16 @@ ScrollPage {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
-        implicitHeight: 180
+        implicitHeight: Math.max(summary.implicitHeight + 2 * summary.anchors.margins,
+            Math.min(180, page.height - page.controls - page.topPadding - page.gap - actions.implicitHeight - Theme.spacing.extraLarge))
         radius: Theme.rounding.extraLarge
         color: GenreColors.of(page.genre)
         ColumnLayout {
+            id: summary
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            anchors.margins: 28
+            anchors.margins: Theme.spacing.extraLarge
             spacing: 4
             AppText {
                 text: Api.t("genre")
@@ -96,6 +98,8 @@ ScrollPage {
     }
 
     RowLayout {
+        id: actions
+        objectName: "genreActions"
         Layout.leftMargin: Theme.spacing.extraLarge
         spacing: 8
         TextButton {

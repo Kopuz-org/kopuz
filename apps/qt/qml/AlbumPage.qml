@@ -105,6 +105,7 @@ ScrollPage {
     readonly property string barTitle: hero.title
     Hero {
         id: hero
+        viewportHeight: page.height - page.controls
         visible: !page.broken
         artwork: page.album ? page.album.artwork || null : page.tracks.length > 0 ? page.tracks[0].artwork || null : null
         kicker: Api.t("album")

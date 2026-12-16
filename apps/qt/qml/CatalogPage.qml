@@ -143,6 +143,7 @@ Item {
     Hero {
         id: hero
         objectName: "catalogHero"
+        viewportHeight: page.height - Nav.floatingInset
         stacked: page.split
         coverSize: page.album ? Theme.catalogCoverSize : implicitCoverSize
         coverMenu: () => options.entries

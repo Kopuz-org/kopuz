@@ -188,6 +188,7 @@ ScrollPage {
     readonly property string barTitle: hero.title
     Hero {
         id: hero
+        viewportHeight: page.height - page.controls
         visible: !page.broken && !page.loading
         artwork: page.info ? page.info.artwork || null : null
         round: true

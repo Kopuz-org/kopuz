@@ -16,13 +16,17 @@ Item {
     property string coverTip: Api.t("choose_image")
     property bool round: false
     property bool stacked: false
+    property real viewportHeight: Infinity
     readonly property real implicitCoverSize: Theme.heroSize
     property real coverSize: implicitCoverSize
+    readonly property real pictureSize: stacked ? coverSize
+        : Math.min(coverSize, Math.max(Theme.spacing.extraLarge * 4, viewportHeight - 3 * Theme.spacing.extraLarge))
     property string icon: "album"
     default property alias actions: buttons.data
 
     Layout.fillWidth: true
-    implicitHeight: Math.max(Theme.heroSize + Theme.spacing.extraLarge * 3, heroRow.implicitHeight + 40 + Theme.spacing.extraLarge)
+    implicitHeight: Math.max(Math.min(pictureSize, Theme.heroSize) + Theme.spacing.extraLarge * 3,
+        heroRow.implicitHeight + 40 + Theme.spacing.extraLarge)
 
     Item {
         id: wash
@@ -75,8 +79,8 @@ Item {
 
         Cover {
             id: picture
-            Layout.preferredWidth: hero.coverSize
-            Layout.preferredHeight: hero.coverSize
+            Layout.preferredWidth: hero.pictureSize
+            Layout.preferredHeight: hero.pictureSize
             Layout.alignment: Qt.AlignBottom
             artwork: hero.artwork
             hq: true
@@ -143,7 +147,7 @@ Item {
                 Layout.fillWidth: true
                 text: hero.title
                 color: Theme.m3onSurface
-                font.pixelSize: hero.stacked || Theme.sectioned ? Theme.font.headline : Theme.font.display
+                font.pixelSize: hero.stacked || Theme.sectioned || hero.pictureSize < hero.coverSize ? Theme.font.headline : Theme.font.display
                 font.weight: Font.Black
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
@@ -177,6 +181,7 @@ Item {
             }
             Flow {
                 id: buttons
+                objectName: "heroActions"
                 Layout.fillWidth: true
                 Layout.topMargin: 14
                 spacing: 10

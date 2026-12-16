@@ -15,6 +15,8 @@ TestCase {
         { key: "c", discNumber: 2 }
     ]
     Component { id: album; AlbumPage { anchors.fill: parent; albumId: "first" } }
+    Component { id: genre; GenrePage { width: 720; height: 290; genre: "Electronic" } }
+    Component { id: shortAlbum; AlbumPage { width: 720; height: 290; albumId: "short" } }
     Component { id: rip; RipDialog { tracks: test.songs } }
     Component { id: download; DownloadToggle { tracks: test.songs } }
     Component { id: playlist; PlaylistPage { anchors.fill: parent; playlistId: "mix" } }
@@ -79,6 +81,22 @@ TestCase {
 
     function test_album_data() {
         return [{ tag: "kopuz" }, { tag: "material" }]
+    }
+    function test_shortActions_data() { return test_album_data() }
+    function test_shortActions(data) {
+        Theme.forced = data.tag
+        const record = createTemporaryObject(shortAlbum, test)
+        record.album = { title: "Short Stories", artist: "Band", year: 2024 }
+        record.allTracks = songs
+        const style = createTemporaryObject(genre, test)
+        style.loaded = true
+        for (const [page, name] of [[record, "heroActions"], [style, "genreActions"]]) {
+            const actions = findChild(page, name)
+            waitForRendering(page)
+            verify(actions.visible && actions.height > 0)
+            const bottom = actions.mapToItem(page, 0, actions.height).y
+            verify(bottom <= page.height - Theme.spacing.extraLarge, name + " bottom " + bottom)
+        }
     }
     function test_album(data) {
         Theme.forced = data.tag
