@@ -253,8 +253,13 @@ private struct StationCard: View {
                         .help(station.streams.isEmpty ? fluent("radio_no_streams") : name)
                 } else {
                     if expanded {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), alignment: .leading)], alignment: .leading) {
-                            ForEach(station.streams, id: \.id) { stream in streamButton(stream) }
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                ForEach(station.streams, id: \.id) { stream in streamButton(stream) }
+                            }
+                            VStack(alignment: .leading) {
+                                ForEach(station.streams, id: \.id) { stream in streamButton(stream) }
+                            }
                         }
                     } else {
                         ForEach(station.streams.prefix(station.streams.count == 2 ? 2 : 1), id: \.id) { stream in
