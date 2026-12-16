@@ -189,6 +189,49 @@ struct RedrawTests {
         #expect(UserDefaults.standard.string(forKey: key) == "large")
     }
 
+    @Test @MainActor func resizingAShelfOnlyInvalidatesControlsAtItsEdges() {
+        let paging = ShelfPaging()
+        paging.update(.init(offset: 10, visible: 600, content: 2400))
+        let changed = Mutex(false)
+        withObservationTracking {
+            _ = paging.overflow
+            _ = paging.back
+            _ = paging.forward
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        for width in 601...940 {
+            paging.update(.init(offset: 50, visible: CGFloat(width), content: 2400))
+        }
+        #expect(!changed.withLock { $0 })
+        #expect(paging.target(1) == 990)
+        #expect(paging.target(-1) == 0)
+        paging.update(.init(offset: 1460, visible: 940, content: 2400))
+        #expect(changed.withLock { $0 })
+        #expect(!paging.forward)
+    }
+
+    @Test @MainActor func tableFeedbackOnlyInvalidatesRowsWhenVisibilityChanges() async throws {
+        let key = UUID().uuidString
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let columns = SongColumns(key)
+        let changed = Mutex(false)
+        withObservationTracking {
+            _ = columns.value
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        var state = columns.value
+        state[visibility: "title"] = .visible
+        columns.binding.wrappedValue = state
+        #expect(!changed.withLock { $0 })
+        state[visibility: SongField.artist.rawValue] = .hidden
+        columns.binding.wrappedValue = state
+        #expect(changed.withLock { $0 })
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(SongColumns(key).value == state)
+    }
+
     @Test @MainActor func columnPreferencesKeepSwiftUIEncoding() {
         let key = UUID().uuidString
         defer { UserDefaults.standard.removeObject(forKey: key) }

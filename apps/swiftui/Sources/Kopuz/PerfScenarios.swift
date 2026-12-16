@@ -135,10 +135,11 @@ enum PerfScenarios {
                 shell.query = ""
                 await h.frames(30)
             }
-            if wanted("resize") {
-                shell.select(.library)
+            let resizes: [(String, Destination)] = [("resize", .library), ("home-resize", .home), ("albums-resize", .albums)]
+            for (scene, target) in resizes where wanted(scene) {
+                shell.select(target)
                 await h.frames(90)
-                await h.measure("resize") {
+                await h.measure(scene) {
                     for i in 0..<120 {
                         let width = 1280 - 380 * sin(Double(i) / 119 * .pi)
                         window.setFrame(NSRect(x: 0, y: 0, width: width, height: 800), display: false)

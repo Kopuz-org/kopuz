@@ -85,7 +85,7 @@ struct SongsTable: View {
     private var daemon: Daemon { .shared }
     private var favorites: Bool { scope == .favorites }
     private var activity: Bool { scope == .listening }
-    @WindowSetting private var columns: TableColumnCustomization<LibrarySong>
+    @State private var columns: SongColumns
     @WindowSetting private var field: SongField
     @WindowSetting private var descending: Bool
     @WindowSetting private var group: String
@@ -106,7 +106,7 @@ struct SongsTable: View {
     init(_ scope: Scope = .songs) {
         self.scope = scope
         let key = scope.rawValue
-        _columns = WindowSetting(wrappedValue: TableColumnCustomization(), "\(key).columns")
+        _columns = State(initialValue: SongColumns("\(key).columns"))
         _field = WindowSetting(wrappedValue: scope == .favorites ? .liked : scope == .listening ? .plays : .added, "\(key).sort")
         _descending = WindowSetting(wrappedValue: scope != .favorites, "\(key).descending")
         _group = WindowSetting(wrappedValue: "", "\(key).group")
@@ -140,7 +140,7 @@ struct SongsTable: View {
     }
 
     private func visible(_ field: SongField) -> Bool {
-        let visibility = columns[visibility: field.rawValue]
+        let visibility = columns.value[visibility: field.rawValue]
         return visibility == .automatic ? field.visible(activity: activity) : visibility == .visible
     }
 
@@ -211,10 +211,10 @@ struct SongsTable: View {
                 Divider()
                 ForEach(SongField.optionalColumns, id: \.self) { item in
                     Toggle(item.rawValue, isOn: Binding(get: { visible(item) }, set: { shown in
-                        columns[visibility: item.rawValue] = shown ? .visible : .hidden
+                        columns.value[visibility: item.rawValue] = shown ? .visible : .hidden
                     }))
                 }
-                Button("Reset Columns") { columns = .init() }
+                Button("Reset Columns") { columns.value = .init() }
             }
             .fixedSize().labelStyle(.iconOnly)
             if let window, window.total > 0 {
@@ -247,7 +247,7 @@ struct SongsTable: View {
         let narrow = narrow
         let covers = images && !compact
         let selected = selection
-        return Table(of: LibrarySong.self, selection: $selection, sortOrder: sortOrder, columnCustomization: $columns) {
+        return Table(of: LibrarySong.self, selection: $selection, sortOrder: sortOrder, columnCustomization: columns.binding) {
             TableColumn("Title", sortUsing: SongOrder(field: .title)) { song in
                 if song.track.key.isEmpty {
                     RoundedRectangle(cornerRadius: 4).fill(.quaternary)

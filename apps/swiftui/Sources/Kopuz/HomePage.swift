@@ -475,7 +475,8 @@ private struct FeaturedAlbum: View {
     let editing: Bool
     @Binding var layout: HomeLayout
     @State private var start: Int?
-    @State private var width: CGFloat = 0
+    private enum Heading { case compact, regular, large }
+    @State private var heading = Heading.compact
     @State private var songs: [Track] = []
 
     var body: some View {
@@ -497,9 +498,9 @@ private struct FeaturedAlbum: View {
                 .accessibilityValue(album.title)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(album.title)
-                        .font(.system(size: width >= 600 ? 38 : 26, weight: .bold))
+                        .font(.system(size: heading == .large ? 38 : 26, weight: .bold))
                         .lineLimit(2).help(album.title).onTapGesture { Shell.shared.open(.album(id: album.id, title: album.title)) }
-                    if !album.artist.isEmpty && (layout.height >= 260 || width > 500) {
+                    if !album.artist.isEmpty && (layout.height >= 260 || heading != .compact) {
                         Text("by \(album.artist)").font(.title3).lineLimit(1).allowsHitTesting(false)
                     }
                     actions(album)
@@ -516,7 +517,9 @@ private struct FeaturedAlbum: View {
         .frame(maxWidth: .infinity)
         .frame(height: CGFloat(layout.height))
         .clipShape(.rect(cornerRadius: 14))
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Heading.self) { geometry in
+            geometry.size.width >= 600 ? .large : geometry.size.width > 500 ? .regular : .compact
+        } action: { heading = $0 }
         .contextMenu { if let album { AlbumMenu(id: album.id, title: album.title, tracks: songs) } }
         .overlay(alignment: .bottom) {
             if editing {
@@ -594,28 +597,28 @@ private struct NowPlayingCard: View {
     private var shell: Shell { .shared }
     let track: Track
     let album: Album?
-    /// Starts at zero so the first pass lays out without the cover or Up Next: a split view
-    /// pushed wide by a too-wide first pass does not give the width back.
-    @State private var width: CGFloat = 0
+    private enum Layout { case compact, cover, queue }
+    // A wide first pass forces the split view to keep the larger minimum width.
+    @State private var layout = Layout.compact
     @State private var upNext: [Kopuz_V1_QueueItem] = []
 
     // 40 padding, the cover and its gap, and room for the buttons in their icon-only form.
-    private static let coverWidth: CGFloat = 440
+    private nonisolated static let coverWidth: CGFloat = 440
     // The same plus the full buttons and the Up Next column.
-    private static let upNextWidth: CGFloat = 760
+    private nonisolated static let upNextWidth: CGFloat = 760
     // The symbols have different heights, which otherwise size the glass capsules a point apart.
     private static let labelHeight: CGFloat = 18
 
     var body: some View {
         let ref = HomePage.Banner.song(track, album: album).artwork
         HStack(spacing: 20) {
-            if width >= Self.coverWidth {
+            if layout != .compact {
                 Artwork(ref: ref, symbol: "square.stack")
                     .cover(104, radius: 8)
                     .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
             }
             info
-            if width >= Self.upNextWidth, !upNext.isEmpty {
+            if layout == .queue, !upNext.isEmpty {
                 upNextColumn
                     .frame(width: 220, alignment: .leading)
             }
@@ -647,7 +650,10 @@ private struct NowPlayingCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open() }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Layout.self) { geometry in
+            let width = geometry.size.width
+            return width >= Self.upNextWidth ? .queue : width >= Self.coverWidth ? .cover : .compact
+        } action: { layout = $0 }
         .padding(.horizontal, 28)
         .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(daemon.queueIndex.map(String.init) ?? "")") {
             await loadUpNext()

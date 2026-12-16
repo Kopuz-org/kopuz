@@ -28,6 +28,55 @@ enum SongField: String, CaseIterable {
     }
 }
 
+/// AppKit writes the current widths back through columnCustomization as the table
+/// resizes. Only visibility changes affect the query and its cell closures.
+@MainActor @Observable
+final class SongColumns {
+    typealias Value = TableColumnCustomization<LibrarySong>
+    @ObservationIgnored private var current: Value
+    @ObservationIgnored private var save: Task<Void, Never>?
+    private let key: String
+
+    init(_ key: String) {
+        self.key = key
+        current = UserDefaults.standard.data(forKey: key)
+            .flatMap { try? JSONDecoder().decode(Value.self, from: $0) } ?? Value()
+    }
+
+    var value: Value {
+        get {
+            access(keyPath: \.value)
+            return current
+        }
+        set { update(newValue, fromTable: false) }
+    }
+
+    var binding: Binding<Value> {
+        Binding(get: { self.value }, set: { self.update($0, fromTable: true) })
+    }
+
+    private func update(_ next: Value, fromTable: Bool) {
+        guard current != next else { return }
+        let visible = SongField.optionalColumns.contains {
+            current[visibility: $0.rawValue] != next[visibility: $0.rawValue]
+        }
+        if !fromTable || visible {
+            withMutation(keyPath: \.value) { current = next }
+        } else {
+            current = next
+        }
+        save?.cancel()
+        save = Task { [key] in
+            if fromTable && !visible {
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            }
+            guard !Task.isCancelled, let data = try? JSONEncoder().encode(next) else { return }
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
+
+
 struct LibrarySong: Identifiable {
     var id: Int
     let track: Track

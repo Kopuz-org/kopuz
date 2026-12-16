@@ -112,6 +112,7 @@ struct LibraryFilterBar: View {
     @Binding var filter: LibraryFilter
     let scope: Scope
     @State private var text = ""
+    @State private var compact = true
     @State private var genres: [String] = []
     @State private var decades: [UInt32] = []
     private var daemon: Daemon { .shared }
@@ -121,10 +122,11 @@ struct LibraryFilterBar: View {
             SearchField(text: $text, focus: Shell.shared.focusFilter)
                 .frame(minWidth: 100, maxWidth: 260)
             if scope != .names {
-                ViewThatFits(in: .horizontal) {
-                    filters.fixedSize()
+                if compact {
                     Menu("Filters", systemImage: "line.3.horizontal.decrease.circle") { filters }
-                        .labelStyle(.iconOnly).fixedSize()
+                        .labelStyle(.iconOnly).fixedSize().help("Filters")
+                } else {
+                    filters
                 }
             }
             if filter.favorites || filter.downloaded || !filter.genre.isEmpty || filter.decade > 0 {
@@ -134,6 +136,9 @@ struct LibraryFilterBar: View {
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 6)
+        // Change layouts only at the breakpoint. Measuring two sets of native menus on
+        // every proposed width dominates the cost of a live window resize.
+        .onGeometryChange(for: Bool.self) { $0.size.width < 630 } action: { compact = $0 }
         .onChange(of: filter.search, initial: true) { _, value in text = value }
         .task(id: text) {
             let query = text.trimmingCharacters(in: .whitespacesAndNewlines)

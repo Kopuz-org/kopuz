@@ -588,6 +588,39 @@ private struct ShelfMargins: ViewModifier {
     }
 }
 
+/// Paging needs the last measured position, but the header only needs to know
+/// when an arrow becomes available or the whole shelf fits.
+@MainActor @Observable
+final class ShelfPaging {
+    struct Metrics: Equatable {
+        var offset: CGFloat = 0
+        var visible: CGFloat = 0
+        var content: CGFloat = 0
+        var leading: CGFloat = 0
+        var trailing: CGFloat = 0
+        var end: CGFloat { max(0, content + leading + trailing - visible) }
+    }
+
+    @ObservationIgnored private var metrics = Metrics()
+    private(set) var overflow = false
+    private(set) var back = false
+    private(set) var forward = false
+    private(set) var width: CGFloat = 0
+
+    func update(_ next: Metrics) {
+        metrics = next
+        width = next.visible
+        overflow = next.end > 1
+        back = next.offset > 1
+        forward = next.offset < next.end - 1
+    }
+
+    func target(_ direction: CGFloat) -> CGFloat {
+        let step = max(120, metrics.visible - metrics.leading - metrics.trailing)
+        return min(metrics.end, max(0, metrics.offset + direction * step)) - metrics.leading
+    }
+}
+
 /// A titled, horizontally scrolling row of content, the way Music lays out its shelves. The
 /// header carries the paging arrows while the row overflows, and a "See All" link.
 struct Shelf<Content: View>: View {
@@ -598,17 +631,9 @@ struct Shelf<Content: View>: View {
     var refresh: (() -> Void)?
     @ViewBuilder var content: Content
     @State private var position = ScrollPosition(edge: .leading)
-    @State private var metrics = Metrics()
+    @State private var paging = ShelfPaging()
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-
-    private struct Metrics: Equatable {
-        var offset: CGFloat = 0
-        var visible: CGFloat = 0
-        var content: CGFloat = 0
-        var leading: CGFloat = 0
-        var trailing: CGFloat = 0
-    }
 
     private static var margin: CGFloat { 28 }
 
@@ -616,18 +641,18 @@ struct Shelf<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: title, seeAll: seeAll) {
                 if let refresh { Button("Refresh", action: refresh).buttonStyle(.link) }
-                if maxOffset > 1 { pager }
+                if paging.overflow { pager }
             }
             .padding(.horizontal, Self.margin)
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: metrics.visible, tile: tileWidth) : 18) {
+                LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: paging.width, tile: tileWidth) : 18) {
                     content
                 }
                 .padding(.bottom, 6)
             }
             .scrollPosition($position)
-            .onScrollGeometryChange(for: Metrics.self) { geometry in
-                Metrics(
+            .onScrollGeometryChange(for: ShelfPaging.Metrics.self) { geometry in
+                ShelfPaging.Metrics(
                     offset: geometry.contentOffset.x + geometry.contentInsets.leading,
                     visible: geometry.containerSize.width,
                     content: geometry.contentSize.width,
@@ -635,21 +660,16 @@ struct Shelf<Content: View>: View {
                     trailing: geometry.contentInsets.trailing
                 )
             } action: { _, new in
-                metrics = new
+                paging.update(new)
             }
             .shelfOverflow()
         }
     }
 
-    /// Offsets count from the resting position, so 0 is the first tile at the page margin.
-    private var maxOffset: CGFloat { max(0, metrics.content + metrics.leading + metrics.trailing - metrics.visible) }
-    private var canPageBack: Bool { metrics.offset > 1 }
-    private var canPageForward: Bool { metrics.offset < maxOffset - 1 }
-
     private var pager: some View {
         HStack(spacing: 2) {
-            pageButton("chevron.backward", label: "Previous Page", enabled: canPageBack) { page(by: -1) }
-            pageButton("chevron.forward", label: "Next Page", enabled: canPageForward) { page(by: 1) }
+            pageButton("chevron.backward", label: "Previous Page", enabled: paging.back) { page(by: -1) }
+            pageButton("chevron.forward", label: "Next Page", enabled: paging.forward) { page(by: 1) }
         }
     }
 
@@ -671,10 +691,8 @@ struct Shelf<Content: View>: View {
     }
 
     private func page(by direction: CGFloat) {
-        let step = max(120, metrics.visible - metrics.leading - metrics.trailing)
-        let target = min(maxOffset, max(0, metrics.offset + direction * step))
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
-            position.scrollTo(x: target - metrics.leading)
+            position.scrollTo(x: paging.target(direction))
         }
     }
 }
