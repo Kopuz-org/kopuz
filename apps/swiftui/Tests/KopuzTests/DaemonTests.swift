@@ -133,6 +133,20 @@ func localLibraryRoundTrip() async throws {
     try await eventually { player.playlists.first { $0.id == result.id }?.trackKeys.count == 4 }
     let playlist = try #require(player.playlists.first { $0.id == result.id })
     let originalOrder = playlist.trackKeys
+    _ = try await api.setQueue(.with { $0.context = .playlist(result.id); $0.mode = .replace })
+    try await eventually { player.queueLength == 4 }
+    player.editQueue(.move(.with { $0.from = 1; $0.to = 3 }))
+    try await eventually {
+        try await api.getQueueSnapshot(.init()).items.map(\.key) == [originalOrder[0], originalOrder[2], originalOrder[3], originalOrder[1]]
+    }
+    player.editQueue([.remove(.with { $0.index = 3 }), .remove(.with { $0.index = 1 })])
+    try await eventually {
+        try await api.getQueueSnapshot(.init()).items.map(\.key) == [originalOrder[0], originalOrder[3]]
+    }
+    let epoch = player.queueEpoch
+    player.editQueue(.move(.with { $0.from = 35; $0.to = 1 }))
+    try await eventually { player.queueEpoch > epoch }
+    #expect(player.notice?.level == .error)
     let filtered = LibraryCard.playlists(player.playlists, folders: player.folders, inside: nil,
                                          filter: LibraryFilter(search: "list"), sort: .songs,
                                          descending: true, server: false, downloads: [])

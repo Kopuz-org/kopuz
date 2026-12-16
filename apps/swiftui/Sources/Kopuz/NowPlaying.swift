@@ -1,10 +1,59 @@
 import KopuzProto
 import SwiftUI
 
+enum SheetBackdrop: String, CaseIterable {
+    case artwork, palette, solid
+}
+
+struct NowPlayingSettings: View {
+    @AppStorage("queue.classic") private var classic = false
+    @AppStorage("queue.left") private var queueLeft = false
+    @AppStorage("sheet.left") private var sheetLeft = false
+    @AppStorage("sheet.backdrop") private var backdrop = SheetBackdrop.palette
+    @AppStorage("sheet.hero") private var hero = 0
+
+    var body: some View {
+        @Bindable var shell = Shell.shared
+        Section("Now Playing") {
+            Picker("Opens on", selection: $shell.nowPlayingSide) {
+                Text("Artwork Only").tag(Pane?.none)
+                ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
+                    Text(pane.title).tag(Optional(pane))
+                }
+            }
+            Picker("Panel side", selection: $sheetLeft) {
+                Text("Left").tag(true)
+                Text("Right").tag(false)
+            }
+            Picker("Queue and lyrics column", selection: $queueLeft) {
+                Text("Left").tag(true)
+                Text("Right").tag(false)
+            }
+            Picker("Queue style", selection: $classic) {
+                Text("Sections").tag(false)
+                Text("Classic").tag(true)
+            }
+            Picker("Backdrop", selection: $backdrop) {
+                ForEach(SheetBackdrop.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+            }
+            Picker("Cover size", selection: $hero) {
+                Text("Automatic").tag(0)
+                Text("Small").tag(260)
+                Text("Medium").tag(360)
+                Text("Large").tag(480)
+                Text("Extra Large").tag(700)
+            }
+        }
+    }
+}
+
 /// The playing song filling the window: large artwork over its own colors, transport under it,
 /// and the lyrics or queue beside it.
 struct NowPlayingView: View {
     var separateWindow = false
+    @AppStorage("sheet.left") private var left = false
+    @AppStorage("sheet.backdrop") private var backdrop = SheetBackdrop.palette
+    @AppStorage("sheet.hero") private var hero = 0
     private var daemon: Daemon { .shared }
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -21,8 +70,11 @@ struct NowPlayingView: View {
         let track = daemon.track
         let artwork = track?.hasArtwork == true ? track?.artwork : nil
         GeometryReader { proxy in
-            let metrics = Metrics(size: proxy.size, split: side != nil, useBar: useBar)
-            HStack(spacing: metrics.gap) {
+            let stacked = side != nil && proxy.size.height > proxy.size.width * 1.2
+            let metrics = Metrics(size: proxy.size, split: side != nil, useBar: useBar, stacked: stacked, hero: hero)
+            let layout = stacked ? AnyLayout(VStackLayout(spacing: metrics.gap)) : AnyLayout(HStackLayout(spacing: metrics.gap))
+            layout {
+                if let side, left && !stacked { panel(side, track: track, metrics: metrics) }
                 PlayerColumn(track: track, artwork: artwork, metrics: metrics, reduceMotion: reduceMotion)
                     .frame(width: metrics.column, height: metrics.height)
                     .overlay(alignment: .top) {
@@ -31,21 +83,7 @@ struct NowPlayingView: View {
                             .offset(y: Metrics.controlInset - Metrics.top)
                     }
                     .transaction { if reduceMotion { $0.animation = nil } }
-                if let side {
-                    ZStack {
-                        switch side {
-                        case .lyrics: LyricsPane(large: true).transition(.opacity)
-                        case .queue: QueuePane().transition(.opacity)
-                        case .panels: panels(track).transition(.opacity)
-                        }
-                    }
-                    // Switching between lyrics and the queue crossfades in place; showing or
-                    // hiding the column slides it with the artwork's resize.
-                    .environment(\.colorScheme, .dark)
-                    .animation(.easeInOut(duration: 0.2), value: side)
-                    .frame(width: metrics.column, height: metrics.height)
-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
-                }
+                if let side, !left || stacked { panel(side, track: track, metrics: metrics) }
             }
             .padding(.horizontal, metrics.margin)
             .padding(.top, Metrics.top)
@@ -63,13 +101,40 @@ struct NowPlayingView: View {
         // The full-screen title bar slides over the content when the pointer reaches the top.
         .padding(.top, fullScreen ? 52 : 0)
         .background {
-            CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            ZStack {
+                Color.black
+                switch backdrop {
+                case .artwork:
+                    Artwork(ref: artwork, hq: true, showsPlaceholder: false)
+                        .scaleEffect(1.15).blur(radius: 56).opacity(0.45)
+                case .palette:
+                    CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
+                case .solid: Color(white: 0.095)
+                }
+            }
+            .id(artwork)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: artwork)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .ignoresSafeArea(edges: fullScreen ? [] : .all)
         .animation(Self.motion(reduced: reduceMotion), value: side)
+    }
+
+    private func panel(_ side: Pane, track: Track?, metrics: Metrics) -> some View {
+        ZStack {
+            switch side {
+            case .lyrics: LyricsPane(large: true).transition(.opacity)
+            case .queue: QueuePane().transition(.opacity)
+            case .panels: panels(track).transition(.opacity)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: side)
+        .frame(width: metrics.column, height: metrics.height)
+        .transition(reduceMotion ? .opacity : .move(edge: left ? .leading : .trailing).combined(with: .opacity))
     }
 
     private var useBar: Bool { Preferences.shared.config.fullscreenUsePlayerBar && !separateWindow }
@@ -102,7 +167,7 @@ private struct Metrics {
     static let top: CGFloat = 64
     static let bottom: CGFloat = 54
     /// Everything stacked under the cover: info, seek bar, transport and the gaps between them.
-    static let chrome: CGFloat = 24 + 48 + 16 + 32 + 12 + 64
+    static let chrome: CGFloat = 24 + 90 + 16 + 32 + 12 + 64
 
     let margin: CGFloat
     let gap: CGFloat
@@ -112,22 +177,23 @@ private struct Metrics {
 
     let useBar: Bool
 
-    init(size: CGSize, split: Bool, useBar: Bool) {
+    init(size: CGSize, split: Bool, useBar: Bool, stacked: Bool, hero: Int) {
         self.useBar = useBar
         margin = min(max(size.width * 0.045, 36), 72)
         let width = max(size.width - margin * 2, 1)
-        height = max(size.height - Self.top - Self.bottom, 1)
         gap = split ? min(max(width * 0.05, 32), 80) : 0
-        column = split ? (width - gap) / 2 : width
-        let room = height - (useBar ? 88 : Self.chrome)
-        let across = split ? column * 0.86 : min(column * 0.6, 760)
-        cover = max(min(across, room), 200).rounded()
+        height = max(size.height - Self.top - Self.bottom - (stacked ? gap : 0), 1) / (stacked ? 2 : 1)
+        column = split && !stacked ? (width - gap) / 2 : width
+        let room = height - (useBar ? 130 : Self.chrome)
+        let across = hero > 0 ? min(CGFloat(hero), column) : split ? column * 0.86 : min(column * 0.6, 760)
+        cover = max(min(across, room), 96).rounded()
     }
 }
 
 /// The cover with the song, seek bar, transport and volume under it, all aligned to the cover's
 /// edges.
 private struct PlayerColumn: View {
+    @AppStorage("bar.quality") private var quality = false
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let track: Track?
@@ -147,6 +213,7 @@ private struct PlayerColumn: View {
                 } else {
                     Artwork(ref: artwork, hq: true)
                         .cover(cover, radius: min(max(cover * 0.025, 10), 16))
+                        .id(artwork).transition(.opacity)
                 }
             }
             .pictureMenu(artwork, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
@@ -157,7 +224,8 @@ private struct PlayerColumn: View {
             .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
             .padding(.bottom, 24)
             info
-                .frame(height: 48)
+                .id(track?.key).transition(.opacity)
+                .frame(height: 90)
                 .padding(.bottom, 16)
             if !metrics.useBar {
                 LargeSeekBar()
@@ -170,6 +238,7 @@ private struct PlayerColumn: View {
             }
         }
         .frame(width: width)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: track?.key)
     }
 
     private var info: some View {
@@ -192,6 +261,11 @@ private struct PlayerColumn: View {
                             .foregroundStyle(.white.opacity(0.5))
                             .lineLimit(1)
                             .help("Go to Album")
+                    }
+                    let bitrate = track.bitrate > 0 ? "\(track.bitrate) kbps" : ""
+                    let detail = [quality ? track.qualityLine : "", bitrate].filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !detail.isEmpty {
+                        Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                     }
                     if let from = shell.playingFrom, from.route != .album(id: track.albumID, title: track.album) {
                         Button("\(fluent("playing_from")) \(from.name)") { shell.open(from.route) }

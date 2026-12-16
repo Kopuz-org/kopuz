@@ -31,13 +31,17 @@ struct InspectorPane: View {
 
     private var switcher: some View {
         @Bindable var shell = shell
-        return Picker("Pane", selection: $shell.pane) {
-            ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
-                Text(pane.title).tag(pane)
+        return HStack {
+            Picker("Pane", selection: $shell.pane) {
+                ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
+                    Text(pane.title).tag(pane)
+                }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Button("Close Inspector", systemImage: "xmark") { shell.inspector = false }
+                .buttonStyle(.plain).labelStyle(.iconOnly)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
         .controlSize(.regular)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
@@ -49,113 +53,187 @@ struct InspectorPane: View {
     }
 }
 
-/// The played songs behind a disclosure row, then what comes next: drag to reorder, delete or the
-/// context menu to remove, and the header saves, shuffles or clears everything after the current
-/// song. The pane reads a window of the queue and the footer grows it. `header` sits above the
-/// History row in the same bar.
+struct QueueContents {
+    var items: [Kopuz_V1_QueueItem] = []
+    var duration: UInt64 = 0
+
+    init(_ items: [Kopuz_V1_QueueItem] = []) {
+        self.items = items
+        duration = items.reduce(0) { $0 + $1.track.durationMs }
+    }
+
+    mutating func move(_ from: UInt32, to: UInt32) {
+        let start = Int(from), end = Int(to)
+        guard items.indices.contains(start), items.indices.contains(end), start != end else { return }
+        let item = items.remove(at: start)
+        items.insert(item, at: end)
+        for index in min(start, end)...max(start, end) { items[index].index = UInt32(index) }
+    }
+
+    mutating func remove(_ indexes: Set<UInt32>) {
+        items.removeAll { indexes.contains($0.index) }
+        for index in items.indices { items[index].index = UInt32(index) }
+        duration = items.reduce(0) { $0 + $1.track.durationMs }
+    }
+}
+
 struct QueuePane<Header: View>: View {
     @ViewBuilder var header: Header
     private var daemon: Daemon { .shared }
-    @State private var items: [Kopuz_V1_QueueItem] = []
+    @State private var contents = QueueContents()
     @State private var selection: Set<UInt32> = []
-    @State private var limit = Self.page
+    @State private var following = true
+    @State private var error: String?
+    @State private var retry = 0
+    @AppStorage("queue.classic") private var classic = false
     @AppStorage("queue.history") private var showsHistory = false
-
     private var current: UInt32? { daemon.queueIndex }
-    /// How many played songs the pane reads back.
-    private static var historyWindow: UInt32 { 100 }
-    /// How many upcoming songs the pane reads at first, and how many more each Load More adds.
-    private static var page: UInt32 { 200 }
+    private var items: [Kopuz_V1_QueueItem] { contents.items }
+    private var radio: Bool {
+        if case .radio = daemon.context?.kind { return true }
+        return false
+    }
 
     var body: some View {
-        let position = current ?? 0
-        let upcoming = items.filter { current == nil ? true : $0.index > position }
-        let history = current == nil ? [] : items.filter { $0.index < position }
-        let remaining = current.map { daemon.queueLength > $0 + 1 ? daemon.queueLength - $0 - 1 : 0 } ?? daemon.queueLength
-        queue(upcoming: upcoming, history: history, position: position, remaining: remaining)
+        let position = Int(current ?? 0)
+        let split = min(items.count, position + (current == nil ? 0 : 1))
+        let upcoming = items[split...]
+        let revision = "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(retry)"
+        ScrollViewReader { proxy in
+            List(selection: $selection) {
+                if classic {
+                    rows(items[...])
+                } else {
+                    if showsHistory { rows(items.prefix(position)) }
+                    if current != nil, items.indices.contains(position) {
+                        Text("Now").font(.headline).selectionDisabled()
+                        rows(items[position...position])
+                    }
+                    upcomingHeader(upcoming)
+                        .listRowSeparator(.hidden).selectionDisabled()
+                    if upcoming.isEmpty && !items.isEmpty {
+                        Text("No Songs Up Next").foregroundStyle(.secondary).selectionDisabled()
+                    }
+                    rows(upcoming)
+                }
+            }
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
             .topBar {
                 VStack(spacing: 0) {
                     header
-                    if !history.isEmpty {
-                        historyHeader(played: position)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
+                    if !radio, !items.isEmpty {
+                        HStack {
+                            if let origin = Shell.shared.playingFrom {
+                                Button(origin.name) { Shell.shared.open(origin.route) }
+                                    .buttonStyle(.link).lineLimit(1).help("Playing from \(origin.name)")
+                            }
+                            Spacer(minLength: 4)
+                            Button("\(split)/\(items.count) · \(Duration.seconds(Double(contents.duration) / 1000).clock)") {
+                                follow(proxy)
+                            }
+                            .buttonStyle(.plain).monospacedDigit().help("Jump to Current Song")
+                        }.font(.callout).padding(.horizontal, 12).padding(.vertical, 4)
+                    }
+                    if classic {
+                        upcomingHeader(upcoming).padding(.horizontal, 12)
+                    } else if position > 0 {
+                        historyHeader(played: UInt32(position)).padding(.horizontal, 12).padding(.vertical, 4)
                     }
                 }
             }
-        // Rows are selected by queue index, and a queue that was replaced or edited elsewhere puts
-        // other songs at those indexes.
-        .onChange(of: "\(daemon.queueRevision)-\(daemon.queueEpoch)") { selection = [] }
-        .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(current.map(String.init) ?? "")-\(limit)") {
-            guard let api = daemon.api else { return }
-            let start = current ?? 0
-            let from = start > Self.historyWindow ? start - Self.historyWindow : 0
-            if let window = try? await api.getQueue(.with {
-                $0.offset = from
-                $0.limit = limit + (start - from)
-            }) {
-                items = window.items
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting || phase == .tracking { following = false }
+            }
+            .overlay(alignment: .bottom) {
+                if !following, current != nil {
+                    Button("Follow", systemImage: "scope") { follow(proxy) }
+                        .buttonStyle(.borderedProminent).padding()
+                }
+            }
+            .overlay {
+                if let error {
+                    ContentUnavailableView {
+                        Label("Couldn’t Load Queue", systemImage: "exclamationmark.triangle")
+                    } description: { Text(error) } actions: { Button("Retry") { retry += 1 } }
+                } else if daemon.queueLength == 0 && items.isEmpty {
+                    ContentUnavailableView("Nothing Playing", systemImage: "list.bullet",
+                                           description: Text("Songs you play or add to the queue show up here."))
+                }
+            }
+            .contextMenu(forSelectionType: UInt32.self) { indexes in
+                menu(for: indexes)
+            } primaryAction: { indexes in
+                if let index = indexes.first { daemon.jump(to: index) }
+            }
+            .onDeleteCommand { remove(Array(selection)) }
+            .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+                guard key.modifiers.contains(.option), selection.count == 1, let index = selection.first else { return .ignored }
+                let destination = Int(index) + (key.key == .upArrow ? -1 : 1)
+                guard items.indices.contains(destination) else { return .handled }
+                shift(index, to: UInt32(destination))
+                return .handled
+            }
+            .dropDestination(for: SongDragPayload.self) { songs, _ in
+                let keys = songs.flatMap(\.keys)
+                insert(keys, at: UInt32(items.count))
+                return !keys.isEmpty
+            }
+            .onChange(of: current) { if following { follow(proxy) } }
+            .onChange(of: classic) { follow(proxy) }
+            .task(id: revision) {
+                await load()
+                if !Task.isCancelled, following { follow(proxy) }
             }
         }
     }
 
-    private func queue(upcoming: [Kopuz_V1_QueueItem], history: [Kopuz_V1_QueueItem], position: UInt32, remaining: UInt32) -> some View {
-        List(selection: $selection) {
-            if showsHistory {
-                ForEach(history, id: \.index) { item in
-                    QueueRow(track: item.track)
-                        .opacity(0.6)
-                }
+    private func follow(_ proxy: ScrollViewProxy) {
+        following = true
+        if let current { proxy.scrollTo(current, anchor: classic ? .center : .top) }
+    }
+
+    private func load() async {
+        guard let api = daemon.api else { return }
+        error = nil
+        do {
+            var loaded: [Kopuz_V1_QueueItem] = []
+            repeat {
+                let offset = UInt32(loaded.count)
+                let batch = try await api.getQueue(.with { $0.offset = offset; $0.limit = 500 })
+                try Task.checkCancellation()
+                loaded.append(contentsOf: batch.items)
+                if loaded.count >= batch.total || batch.items.isEmpty { break }
+            } while true
+            let snapshot = QueueContents(loaded)
+            selection = selection.filter { index in
+                let at = Int(index)
+                return loaded.indices.contains(at) && items.indices.contains(at) && loaded[at].track.key == items[at].track.key
             }
-            // A row, not a section header: the list pins a header on a band of its own, which
-            // cuts the fade under the bars above it short.
-            upcomingHeader(upcoming, remaining: remaining)
-                .listRowSeparator(.hidden)
-                .selectionDisabled()
-            Group {
-                if upcoming.isEmpty {
-                    Text("No Songs Up Next")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 6)
-                        .selectionDisabled()
-                }
-                ForEach(upcoming, id: \.index) { item in
-                    QueueRow(track: item.track)
-                }
-                .onMove { from, to in move(upcoming, from: from, to: to) }
-                .onDelete { offsets in remove(offsets.map { upcoming[$0].index }) }
-                .dropDestination(for: SongDragPayload.self) { songs, offset in
-                    insert(songs.flatMap(\.keys), at: offset < upcoming.count ? upcoming[offset].index : (upcoming.last?.index ?? position) + 1)
-                }
-            }
+            contents = snapshot
+        } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
+    }
+
+    private func rows(_ entries: ArraySlice<Kopuz_V1_QueueItem>) -> some View {
+        let covers = Preferences.shared.config.showRowImages
+        let now = current
+        let total = items.count
+        let selected = selection
+        return ForEach(entries, id: \.index) { item in
+            QueueRow(track: item.track, index: item.index, count: total, current: now == item.index,
+                     selected: selected.contains(item.index), covers: covers,
+                     shift: { shift(item.index, to: $0) }, remove: { remove([item.index]) })
+                .opacity(item.index < (now ?? 0) ? 0.6 : 1)
         }
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
-        .bottomBar {
-            if remaining > upcoming.count {
-                footer(shown: upcoming.count, of: remaining)
-            }
+        .onMove { from, to in
+            guard let first = from.first else { return }
+            let start = entries.startIndex
+            let target = start + (to > first ? to - 1 : to)
+            guard entries.indices.contains(target) else { return }
+            shift(entries[start + first].index, to: entries[target].index)
         }
-        .overlay {
-            if daemon.track == nil && upcoming.isEmpty {
-                ContentUnavailableView(
-                    "Nothing Playing",
-                    systemImage: "list.bullet",
-                    description: Text("Songs you play or add to the queue show up here.")
-                )
-            }
-        }
-        .contextMenu(forSelectionType: UInt32.self) { indexes in
-            menu(for: indexes)
-        } primaryAction: { indexes in
-            if let index = indexes.first { daemon.jump(to: index) }
-        }
-        .onDeleteCommand { remove(Array(selection)) }
-        .dropDestination(for: SongDragPayload.self) { songs, _ in
-            let keys = songs.flatMap(\.keys)
-            insert(keys, at: (upcoming.last?.index ?? position) + 1)
-            return !keys.isEmpty
+        .dropDestination(for: SongDragPayload.self) { songs, offset in
+            insert(songs.flatMap(\.keys), at: UInt32(entries.startIndex + offset))
         }
     }
 
@@ -186,9 +264,10 @@ struct QueuePane<Header: View>: View {
         .accessibilityValue(showsHistory ? "Expanded" : "Collapsed")
     }
 
-    private func upcomingHeader(_ upcoming: [Kopuz_V1_QueueItem], remaining: UInt32) -> some View {
-        HStack(spacing: 6) {
-            Text("Playing Next")
+    private func upcomingHeader(_ upcoming: ArraySlice<Kopuz_V1_QueueItem>) -> some View {
+        let remaining = upcoming.count
+        return HStack(spacing: 6) {
+            Text(classic ? "Up Next" : "Playing Next")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
             if remaining > 0 {
@@ -205,7 +284,7 @@ struct QueuePane<Header: View>: View {
                 Button("Shuffle Up Next", systemImage: "shuffle") { daemon.editQueue(.shuffleUpcoming(.init())) }
                     .help("Shuffle Up Next")
                     .disabled(upcoming.count < 2)
-                Button("Clear Up Next", systemImage: "trash") { clear(upcoming) }
+                Button("Clear Up Next", systemImage: "trash") { clear(Array(upcoming)) }
                     .help("Clear Up Next")
                     .disabled(upcoming.isEmpty)
                 if daemon.capabilities.mixRadio, !items.isEmpty {
@@ -231,20 +310,6 @@ struct QueuePane<Header: View>: View {
         .frame(height: 28)
     }
 
-    private func footer(shown: Int, of total: UInt32) -> some View {
-        HStack {
-            Text("Showing \(shown.formatted()) of \(total.formatted())")
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button("Load More") { limit += Self.page }
-                .buttonStyle(.borderless)
-                .font(.system(size: 12, weight: .medium))
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
-    }
-
     @ViewBuilder
     private func menu(for indexes: Set<UInt32>) -> some View {
         let picked = items.filter { indexes.contains($0.index) }
@@ -265,6 +330,9 @@ struct QueuePane<Header: View>: View {
     }
 
     private func shift(_ from: UInt32, to: UInt32) {
+        guard from != to else { return }
+        contents.move(from, to: to)
+        selection = [to]
         daemon.editQueue(.move(.with {
             $0.from = from
             $0.to = to
@@ -273,20 +341,18 @@ struct QueuePane<Header: View>: View {
 
     private func remove(_ indexes: [UInt32]) {
         let removed = items.filter { indexes.contains($0.index) }.sorted { $0.index < $1.index }
-        daemon.removeFromQueue(indexes)
-        items.removeAll { indexes.contains($0.index) }
-        selection = []
         guard let first = removed.first else { return }
+        contents.remove(Set(indexes))
+        selection = []
         let what = removed.count == 1 ? first.track.title : counted(removed.count, "song")
-        daemon.raise(Notice(level: .info, text: String(localized: "Removed \(what) from Queue")) { [daemon] in
-            // Lowest index first, so each song lands back where it was.
-            for item in removed {
-                daemon.editQueue(.insert(.with {
-                    $0.index = item.index
-                    $0.keys = [item.track.key]
-                }))
-            }
-        })
+        let undo = Notice(level: .info, text: String(localized: "Removed \(what) from Queue")) { [daemon] in
+            daemon.editQueue(removed.map { item in
+                .insert(.with { $0.index = item.index; $0.keys = [item.track.key] })
+            })
+        }
+        daemon.editQueue(removed.reversed().map { item in
+            .remove(.with { $0.index = item.index })
+        }, success: undo)
     }
 
     /// Songs dragged in land at `index`, or simply play when there is no queue to put them in.
@@ -316,27 +382,13 @@ struct QueuePane<Header: View>: View {
 
     private func clear(_ upcoming: [Kopuz_V1_QueueItem]) {
         let keys = upcoming.map(\.track.key)
-        daemon.editQueue(.clearUpcoming_p(.init()))
-        daemon.raise(Notice(level: .info, text: String(localized: "Cleared Up Next")) { [daemon] in
+        contents.remove(Set(upcoming.map(\.index)))
+        let undo = Notice(level: .info, text: String(localized: "Cleared Up Next")) { [daemon] in
             daemon.editQueue(.replaceUpcoming(.with { $0.keys = keys }))
-        })
+        }
+        daemon.editQueue(.clearUpcoming_p(.init()), success: undo)
     }
 
-    private func move(_ upcoming: [Kopuz_V1_QueueItem], from offsets: IndexSet, to destination: Int) {
-        guard let first = offsets.first else { return }
-        let from = upcoming[first].index
-        let to: UInt32 = destination >= upcoming.count
-            ? (upcoming.last?.index ?? from)
-            : upcoming[destination > first ? destination - 1 : destination].index
-        guard from != to else { return }
-        daemon.editQueue(.move(.with {
-            $0.from = from
-            $0.to = to
-        }))
-        var reordered = upcoming
-        reordered.move(fromOffsets: offsets, toOffset: destination)
-        items = items.filter { $0.index <= (current ?? 0) && current != nil } + reordered
-    }
 }
 
 extension QueuePane where Header == EmptyView {
@@ -345,12 +397,22 @@ extension QueuePane where Header == EmptyView {
 
 private struct QueueRow: View {
     let track: Track
+    let index: UInt32
+    let count: Int
+    let current: Bool
+    let selected: Bool
+    let covers: Bool
+    let shift: (UInt32) -> Void
+    let remove: () -> Void
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 10) {
-            Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                .cover(36, radius: 5)
+            Group {
+                if current { Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint).accessibilityLabel("Playing") }
+                else { Text(String(index + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+            }.frame(minWidth: 18)
+            if covers { Artwork(ref: track.hasArtwork ? track.artwork : nil).cover(36, radius: 5) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
                     .font(.system(size: 13))
@@ -362,9 +424,15 @@ private struct QueueRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .help("\(track.title)\n\(track.artist)")
-            Text(track.durationText)
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(.secondary)
+            if selected || hovering {
+                HStack(spacing: 6) {
+                    Button("Move Up", systemImage: "chevron.up") { if index > 0 { shift(index - 1) } }.disabled(index == 0)
+                    Button("Move Down", systemImage: "chevron.down") { shift(index + 1) }.disabled(Int(index) + 1 >= count)
+                    Button("Remove", systemImage: "minus.circle", action: remove)
+                }.labelStyle(.iconOnly).buttonStyle(.borderless)
+            } else {
+                Text(track.durationText).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
         }
         // The list adds about 2 points above and below, which brings the row to 44.
         .frame(height: 40)
@@ -372,7 +440,7 @@ private struct QueueRow: View {
         .background {
             // Bleeds into the list's row inset so it lines up with the selection highlight.
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(.quaternary.opacity(hovering ? 1 : 0))
+                .fill(current ? Color.accentColor.opacity(0.13) : Color.primary.opacity(hovering ? 0.08 : 0))
                 .padding(.horizontal, -6)
                 .padding(.vertical, -2)
         }

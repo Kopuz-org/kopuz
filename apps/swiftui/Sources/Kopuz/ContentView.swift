@@ -6,6 +6,7 @@ struct ContentView: View {
     private var shell: Shell { .shared }
     @FocusState private var searchFocused: Bool
     @State private var width: CGFloat = 1280
+    @AppStorage("queue.left") private var queueLeft = false
     @AppStorage("tips.dismissed") private var tipsDismissed = false
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -23,6 +24,12 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 190, ideal: layout.right ? 220 : CGFloat(layout.width), max: shell.inspector ? min(420, 225 + extra * 0.4) : 420)
         } detail: {
             HStack(spacing: 0) {
+                if queueLeft && shell.inspector {
+                    InspectorPane()
+                        .themedColumn()
+                        .frame(width: min(320, max(260, width * 0.26)))
+                    Divider()
+                }
                 NavigationStack(path: $shell.path) {
                     page
                         .withPlayerBar()
@@ -69,7 +76,9 @@ struct ContentView: View {
         .onChange(of: shell.focusSearch) { searchFocused = true }
         .searchSuggestions { SearchSuggestionList() }
         .task(id: shell.query) { await shell.loadSuggestions() }
-        .inspector(isPresented: $shell.inspector) {
+        .inspector(isPresented: Binding(get: { !queueLeft && shell.inspector }, set: { shown in
+            if !queueLeft { shell.inspector = shown }
+        })) {
             InspectorPane()
                 .themedColumn()
                 // Toolbar content of its own gives the inspector its section of the window
@@ -79,6 +88,11 @@ struct ContentView: View {
                     InspectorToggle()
                 }
                 .inspectorColumnWidth(min: 260, ideal: 290, max: min(420, 300 + extra * 0.6))
+        }
+        .onKeyPress(.escape) {
+            guard shell.inspector, !Palette.shared.isOpen, !shell.fullPlayer, !shell.searching else { return .ignored }
+            shell.inspector = false
+            return .handled
         }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }

@@ -669,20 +669,27 @@ final class Daemon {
         }
     }
 
-    func editQueue(_ op: Kopuz_V1_QueueEditRequest.OneOf_Op) {
-        send { try await $0.editQueue(.with { $0.op = op }) }
+    @ObservationIgnored private var queueWrite: Task<Void, Never>?
+
+    func editQueue(_ op: Kopuz_V1_QueueEditRequest.OneOf_Op, success: Notice? = nil) {
+        editQueue([op], success: success)
     }
 
-    /// Remove queue entries one call after another, highest index first, so each index still
-    /// names the entry it did when the person chose it.
-    func removeFromQueue(_ indexes: [UInt32]) {
-        guard !indexes.isEmpty else { return }
-        Task {
-            for index in Set(indexes).sorted(by: >) {
-                guard await perform({ try await $0.editQueue(.with {
-                    $0.remove = .with { $0.index = index }
-                }) }) != nil else { break }
+    /// Keep a multi-row edit and its undo in play order. On failure reread the server's
+    /// queue, since an earlier operation in the batch may already have succeeded.
+    func editQueue(_ operations: [Kopuz_V1_QueueEditRequest.OneOf_Op], success: Notice? = nil) {
+        let previous = queueWrite
+        let source = activeSource?.id
+        queueWrite = Task {
+            await previous?.value
+            for op in operations {
+                guard source == activeSource?.id,
+                      await perform({ try await $0.editQueue(.with { $0.op = op }) }) != nil else {
+                    queueEpoch += 1
+                    return
+                }
             }
+            if let success { raise(success) }
         }
     }
 

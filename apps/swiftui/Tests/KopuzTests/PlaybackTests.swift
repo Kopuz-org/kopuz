@@ -651,3 +651,22 @@ import SwiftUI
     let track = Track.with { $0.format = "flac"; $0.bitDepth = 24; $0.khz = 44100 }
     #expect(track.qualityLine == "FLAC · 24-bit · 44.1 kHz")
 }
+
+@Test func queueOptimisticEditsKeepIndicesAndDurationInSync() {
+    var contents = QueueContents((0..<4).map { index in
+        .with {
+            $0.index = UInt32(index)
+            $0.track.key = String(index)
+            $0.track.durationMs = UInt64(index + 1) * 1000
+        }
+    })
+    #expect(contents.duration == 10_000)
+    contents.move(0, to: 2)
+    #expect(contents.items.map(\.track.key) == ["1", "2", "0", "3"])
+    contents.move(3, to: 0)
+    #expect(contents.items.map(\.index) == [0, 1, 2, 3])
+    contents.remove([0, 2])
+    #expect(contents.items.map(\.track.key) == ["1", "0"])
+    #expect(contents.items.map(\.index) == [0, 1])
+    #expect(contents.duration == 3000)
+}
