@@ -42,15 +42,23 @@ Item {
     component Undershoot: Rectangle {
         required property bool end
         readonly property bool shadow: edges.policy === "adwaita"
-        readonly property real depth: shadow ? Theme.spacing.small : 1
-        visible: (shadow || edges.policy === "breeze") && (end ? edges.after : edges.before)
+        readonly property bool soften: edges.policy === "kopuz"
+        readonly property real depth: soften ? Math.min(Theme.spacing.extraLarge,
+            (edges.horizontal ? edges.width : edges.height) / 4) : shadow ? Theme.spacing.small : 1
+        visible: (soften || shadow || edges.policy === "breeze") && (end ? edges.after : edges.before)
         width: edges.horizontal ? depth : parent.width
         height: edges.horizontal ? parent.height : depth
         x: end ? parent.width - width : 0
         y: end ? parent.height - height : 0
         rotation: end ? 180 : 0
         color: Theme.outlineVariant
-        gradient: shadow ? undershoot : null
+        gradient: soften ? fade : shadow ? undershoot : null
+        property Gradient fade: Gradient {
+            orientation: edges.horizontal ? Gradient.Horizontal : Gradient.Vertical
+            GradientStop { position: 0; color: edges.surface }
+            GradientStop { position: 0.18; color: edges.surface }
+            GradientStop { position: 1; color: Theme.alpha(edges.surface, 0) }
+        }
         property Gradient undershoot: Gradient {
             orientation: edges.horizontal ? Gradient.Horizontal : Gradient.Vertical
             GradientStop { position: 0; color: Theme.alpha(Theme.scrim, 0.18) }

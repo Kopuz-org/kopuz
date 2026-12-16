@@ -23,7 +23,11 @@ Flickable {
     clip: true
     property Wheel wheel: Wheel { flick: page }
 
-    ScrollBar.vertical: ThemedScrollBar { id: indicator; controlInset: page.controls }
+    ScrollBar.vertical: ThemedScrollBar {
+        id: indicator
+        controlInset: page.controls
+        edges.sideInset: edges.barInset ? Theme.spacing.large : 0
+    }
 
     ColumnLayout {
         id: column

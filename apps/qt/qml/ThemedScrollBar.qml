@@ -16,6 +16,7 @@ Controls.ScrollBar {
         sideInset: bar.sideInset
     }
     z: 3
+    transform: Translate { x: bar.vertical ? (bar.mirrored ? bar.sideInset : -bar.sideInset) : 0 }
     readonly property bool engaged: hovered || pressed
     readonly property bool persistent: policy === Controls.ScrollBar.AlwaysOn || !!Desktop.hints.alwaysShowScrollbars
     readonly property real endInset: Math.min((horizontal ? width : height) / 4, Theme.paneRadius || Theme.unit)

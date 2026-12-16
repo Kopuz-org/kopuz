@@ -74,6 +74,25 @@ TestCase {
         compare(layout.cell(songs[0], "rating"), "★★★")
     }
 
+    function test_scroll_data() { return test_click_data() }
+    function test_scroll(data) {
+        Theme.forced = data.tag
+        const page = createTemporaryObject(library, test)
+        const list = page.view
+        const items = Array.from({ length: 64 }, (_, i) => ({ key: String(i), title: "Song " + i }))
+        Api.waiting.filter(item => item.name === "GetTracks").pop().done({ items, total: items.length })
+        waitForRendering(page)
+        list.contentY = list.height
+        waitForRendering(page)
+        verify(!list.section.delegate)
+        verify(!findChild(list, "groupLabel"))
+        const sort = findChild(page, "sort_title")
+        compare(list.mapToItem(page, 0, 0).y, sort.mapToItem(page, 0, sort.height).y)
+        const thumb = findChild(list, "scrollThumb")
+        verify(thumb.mapToItem(list, thumb.width, 0).x < list.width - list.rightMargin)
+        Theme.forced = ""
+    }
+
     function test_click_data() { return [{ tag: "kopuz" }, { tag: "material" }] }
     function test_click(data) {
         Theme.forced = data.tag

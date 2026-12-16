@@ -371,21 +371,25 @@ Item {
             table: page.layoutTable
             section.property: table.group ? "groupLabel" : ""
             section.labelPositioning: ViewSection.InlineLabels | ViewSection.CurrentLabelAtStart
-            section.delegate: Rectangle {
-                // Required properties retain the first label when Qt recycles section delegates.
-                readonly property string heading: section
-                objectName: "groupLabel"
-                width: page.layoutTable.available
-                height: Theme.spacing.extraLarge + Theme.spacing.smaller
-                color: trackList.scrollEdges.headerTone
-                radius: Theme.rounding.normal
-                AppText {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: Theme.spacing.small
-                    text: parent.heading
-                    color: Theme.primary
-                    font.weight: Font.DemiBold
+            section.delegate: table.group ? groupHeading : null
+            Component {
+                id: groupHeading
+                Rectangle {
+                    // Required properties retain the first label when Qt recycles section delegates.
+                    readonly property string heading: section
+                    objectName: "groupLabel"
+                    width: page.layoutTable.available
+                    height: Theme.spacing.extraLarge + Theme.spacing.smaller
+                    color: trackList.scrollEdges.headerTone
+                    radius: Theme.rounding.normal
+                    AppText {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacing.small
+                        text: parent.heading
+                        color: Theme.primary
+                        font.weight: Font.DemiBold
+                    }
                 }
             }
             delegate: TrackRow {
