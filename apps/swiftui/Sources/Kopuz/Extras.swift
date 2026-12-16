@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import KopuzProto
 import SwiftUI
 
@@ -191,60 +192,6 @@ extension Daemon {
     }
 }
 
-/// Where the source plays: this Mac or one of its own devices, such as a speaker it controls.
-struct ExternalDevicesMenu: View {
-    private var daemon: Daemon { .shared }
-    @State private var devices: [Kopuz_V1_ExternalDevice] = []
-
-    var body: some View {
-        Menu {
-            Button {
-                select(nil)
-            } label: {
-                Label("This Mac", systemImage: devices.contains(where: \.active) ? "laptopcomputer" : "checkmark")
-            }
-            if !devices.isEmpty { Divider() }
-            ForEach(devices, id: \.id) { device in
-                Button {
-                    select(device.id)
-                } label: {
-                    Label(device.name, systemImage: device.active ? "checkmark" : "hifispeaker")
-                }
-            }
-            Divider()
-            Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
-        } label: {
-            Image(systemName: devices.contains(where: \.active) ? "hifispeaker.fill" : "hifispeaker")
-                .foregroundStyle(devices.contains(where: \.active) ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .frame(width: 30, height: 30)
-                .contentShape(.circle)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .frame(width: 30, height: 30)
-        .help("Play On")
-        .accessibilityLabel("Play On")
-        .task(id: daemon.deviceSource) { await load() }
-    }
-
-    private func load() async {
-        guard let id = daemon.deviceSource, let api = daemon.api else { return }
-        devices = (try? await api.getExternalDevices(.with { $0.sourceID = id }))?.devices ?? []
-    }
-
-    private func select(_ device: String?) {
-        guard let source = daemon.deviceSource else { return }
-        Task {
-            _ = await daemon.perform { try await $0.selectExternalDevice(.with {
-                $0.sourceID = source
-                if let device { $0.deviceID = device }
-            }) }
-            await load()
-        }
-    }
-}
-
 extension Kopuz_V1_OutputKind {
     /// How a menu draws an output of this kind.
     var symbol: String {
@@ -253,6 +200,7 @@ extension Kopuz_V1_OutputKind {
         case .bluetooth: "headphones"
         case .wired: "cable.connector"
         case .display: "tv"
+        case .cast: "tv.and.mediabox"
         case .network: "network"
         case .virtual, .aggregate: "waveform"
         default: "hifispeaker"
@@ -260,77 +208,156 @@ extension Kopuz_V1_OutputKind {
     }
 }
 
-/// Where this Mac's music goes: the daemon's output now, the outputs it can switch to, and the
-/// source's own devices. macOS gives AirPlay speakers to the whole system, not to one process,
-/// so the daemon reaches them by following the system output picked in Sound settings.
+/// Local audio devices and receivers discovered by the daemon. AirPlay opens the macOS picker
+/// for Kopuz's own output context.
 struct AudioOutputMenu: View {
     private var daemon: Daemon { .shared }
+    private var preferences: Preferences { .shared }
     var height: CGFloat = 30
     /// Shows the speaker's name beside the glyph while audio goes over AirPlay.
     var named = false
     var idle: HierarchicalShapeStyle = .secondary
     @State private var outputs: [Kopuz_V1_OutputDevice] = []
+    @State private var receivers: [Kopuz_V1_ExternalDevice] = []
+    @State private var open = false
+    @State private var outputError: String?
+
+    private struct Discovery: Equatable {
+        let connected: Bool
+        let source: String
+    }
 
     static let soundSettings = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")
 
     var body: some View {
-        let prefs = Preferences.shared
-        Menu {
-            Picker("Audio Output", selection: prefs.outputDeviceBinding) {
-                systemDefault.tag("")
-                ForEach(outputs, id: \.id) { output in
-                    Label(output.name, systemImage: output.kind.symbol).tag(output.id)
-                }
-            }
-            .pickerStyle(.inline)
-            .disabled(prefs.lock(.outputDevice) != nil)
-            if let url = Self.soundSettings {
-                Button("AirPlay and Sound Settings…", systemImage: "airplayaudio") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
-            if daemon.deviceSource != nil {
-                Divider()
-                ExternalDevicesMenu()
-            }
+        let discovery = discovery
+        Button {
+            if !open { receivers = [] }
+            open.toggle()
         } label: {
             label
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .help(help)
-        .accessibilityLabel("Audio Output")
-        .accessibilityValue(daemon.output?.name ?? "")
-        .task(id: daemon.output) { await load() }
+            .buttonStyle(.plain)
+            .help(help)
+            .accessibilityLabel("Audio Output")
+            .accessibilityValue(daemon.output?.name ?? "")
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                ViewThatFits(in: .vertical) {
+                    outputList.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { outputList }
+                }
+                .frame(width: 278)
+                .frame(maxHeight: 380)
+                .padding(12)
+                .task(id: discovery) { await discover(discovery) }
+            }
     }
 
-    private var airPlay: Kopuz_V1_OutputRoute? {
-        daemon.output.flatMap { $0.kind == .airPlay ? $0 : nil }
+    private var outputList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Audio Output")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 2) {
+                let route = outputs.first(where: \.isDefault)
+                let current = daemon.output.flatMap { $0.systemDefault ? $0 : nil }
+                let name = route?.name ?? current?.name
+                outputRow(
+                    id: "",
+                    title: name.map { "System Default (\($0))" } ?? "System Default",
+                    symbol: route?.kind.symbol ?? current?.kind.symbol ?? "hifispeaker"
+                )
+                ForEach(outputs, id: \.id) { output in
+                    outputRow(id: output.id, title: output.name, symbol: output.kind.symbol)
+                }
+            }
+            .disabled(!daemon.connected || daemon.external != nil || preferences.lock(.outputDevice) != nil)
+            if daemon.external != nil {
+                Text("Local outputs apply when Kopuz plays audio directly.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let outputError {
+                Text(outputError)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            let available = receivers.filter { receiver in
+                receiver.hasOutput
+                    ? !receiver.hasPicker || AirPlayPicker.available
+                    : daemon.deviceSource != nil
+            }
+            if !available.isEmpty || playingAway {
+                Divider()
+                Text("Play On")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(available, id: \.id) { receiver in
+                    AudioOutputRow(
+                        title: receiver.name,
+                        symbol: receiver.hasOutput ? receiver.output.symbol : "hifispeaker",
+                        selected: receiver.active
+                    ) {
+                        play(on: receiver)
+                    }
+                }
+                if playingAway {
+                    AudioOutputRow(title: "This Mac", symbol: "laptopcomputer") {
+                        open = false
+                        select(nil, source: source)
+                    }
+                }
+            }
+            if let url = Self.soundSettings {
+                Divider()
+                AudioOutputRow(title: "AirPlay and Sound Settings…", symbol: "airplayaudio") {
+                    AirPlayPicker.cancelPending()
+                    open = false
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        }
+    }
+
+    private func outputRow(id: String, title: String, symbol: String) -> some View {
+        let selection = preferences.outputDeviceBinding
+        return AudioOutputRow(title: title, symbol: symbol, selected: !playingAway && selection.wrappedValue == id) {
+            guard daemon.external == nil else { return }
+            AirPlayPicker.cancelPending()
+            open = false
+            if selection.wrappedValue != id {
+                // A changed device setting brings the player back once the new output is ready.
+                selection.wrappedValue = id
+            } else if playingAway {
+                select(nil, source: source)
+            }
+        }
+    }
+
+    private var away: Kopuz_V1_OutputRoute? {
+        daemon.output.flatMap { $0.kind == .airPlay || $0.kind == .cast ? $0 : nil }
+    }
+
+    private var playingAway: Bool {
+        daemon.external != nil
+            || receivers.contains(where: \.active)
+            || daemon.output.map { $0.id.hasPrefix("airplay:") || $0.id.hasPrefix("cast:") } == true
     }
 
     private var label: some View {
         HStack(spacing: 4) {
-            Image(systemName: daemon.external != nil ? "hifispeaker.fill" : "airplayaudio")
-            if named, let airPlay {
-                Text(airPlay.name)
+            Image(systemName: daemon.external != nil ? "hifispeaker.fill" : away?.kind == .cast ? Kopuz_V1_OutputKind.cast.symbol : "airplayaudio")
+            if named, let away {
+                Text(away.name)
                     .font(.caption)
                     .lineLimit(1)
                     .frame(maxWidth: 110)
                     .fixedSize()
             }
         }
-        .foregroundStyle(airPlay != nil || daemon.external != nil ? AnyShapeStyle(.tint) : AnyShapeStyle(idle))
+        .foregroundStyle(away != nil || daemon.external != nil ? AnyShapeStyle(.tint) : AnyShapeStyle(idle))
         .frame(minWidth: 30, minHeight: height)
         .contentShape(.rect)
-    }
-
-    private var systemDefault: some View {
-        let route = daemon.output.flatMap { $0.systemDefault ? $0 : nil }
-        return Label(
-            route.map { "System Default (\($0.name))" } ?? "System Default",
-            systemImage: route?.kind.symbol ?? "hifispeaker"
-        )
     }
 
     private var help: String {
@@ -338,9 +365,176 @@ struct AudioOutputMenu: View {
         return "Audio Output"
     }
 
-    private func load() async {
-        guard daemon.connected else { return }
-        outputs = (try? await daemon.api?.getOutputDevices(.init()).devices) ?? outputs
+    private var source: String {
+        daemon.deviceSource ?? daemon.activeSource?.id ?? ""
+    }
+
+    private var discovery: Discovery {
+        Discovery(connected: daemon.connected, source: source)
+    }
+
+    private func isCurrent(_ request: Discovery) -> Bool {
+        open && !Task.isCancelled && request == discovery
+    }
+
+    private func discover(_ request: Discovery) async {
+        guard isCurrent(request) else { return }
+        receivers = []
+        guard request.connected, let api = daemon.api else {
+            outputs = []
+            outputError = String(localized: "Connecting to Kopuz…")
+            return
+        }
+        // New receivers can arrive after opening. The popover cancels both reads on dismissal.
+        while isCurrent(request) {
+            async let local: Void = loadOutputs(api, request: request)
+            async let remote: Void = loadReceivers(api, request: request)
+            _ = await (local, remote)
+            try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
+    private func loadOutputs(_ api: KopuzClient, request: Discovery) async {
+        do {
+            let devices = try await api.getOutputDevices(.init()).devices
+            guard isCurrent(request) else { return }
+            outputs = devices
+            outputError = nil
+        } catch {
+            guard isCurrent(request), !Daemon.cancelled(error) else { return }
+            outputs = []
+            outputError = Daemon.describe(error)
+        }
+    }
+
+    private func loadReceivers(_ api: KopuzClient, request: Discovery) async {
+        let found = try? await api.getExternalDevices(.with { $0.sourceID = request.source }).devices
+        guard isCurrent(request) else { return }
+        if let found { receivers = found }
+    }
+
+    private func play(on target: Kopuz_V1_ExternalDevice) {
+        let sourceID = source
+        open = false
+        guard target.hasPicker else { return select(target.id, source: sourceID) }
+        AirPlayPicker.show(context: target.picker, isCurrent: { daemon.connected && source == sourceID }) { opened in
+            if opened {
+                select(target.id, source: sourceID)
+            } else {
+                daemon.raise(.init(level: .error, text: fluent("output_airplay_picker_failed")))
+            }
+        }
+    }
+
+    private func select(_ device: String?, source: String) {
+        AirPlayPicker.cancelPending()
+        Task {
+            _ = await daemon.perform { try await $0.selectExternalDevice(.with {
+                $0.sourceID = source
+                if let device { $0.deviceID = device }
+            }) }
+        }
+    }
+}
+
+/// One full-width keyboard-focusable action in the output popover.
+private struct AudioOutputRow: View {
+    let title: String
+    let symbol: String
+    var selected = false
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .frame(width: 20)
+                    .foregroundStyle(.secondary)
+                Text(title)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: 28)
+            .contentShape(.rect)
+            .background(hovered && enabled ? Color.primary.opacity(0.08) : Color.clear, in: .rect(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The system AirPlay picker bound to the daemon's AirPlay output context, so the speakers
+/// picked in it play only Kopuz. `setOutputContextID:` is private, so it is checked first.
+@MainActor
+enum AirPlayPicker {
+    private static var pending: AVRoutePickerView?
+    private static var presented: AVRoutePickerView?
+
+    /// A newer choice can supersede an unopened picker from another output button.
+    static func cancelPending() {
+        pending?.removeFromSuperview()
+        pending = nil
+    }
+
+    /// Whether this macOS has the output context the daemon plays AirPlay into, as it checks.
+    nonisolated static var contextAvailable: Bool {
+        guard let context = NSClassFromString("AVOutputContext") as? NSObject.Type else { return false }
+        let shared = context.responds(to: NSSelectorFromString("defaultSharedOutputContext"))
+            || context.responds(to: NSSelectorFromString("iTunesAudioContext"))
+        return shared && AVSampleBufferAudioRenderer.instancesRespond(to: NSSelectorFromString("setOutputContext:"))
+    }
+
+    /// Whether this macOS has the picker that takes an output context.
+    static var available: Bool {
+        AVRoutePickerView.instancesRespond(to: NSSelectorFromString("setOutputContextID:"))
+    }
+
+    /// Open the speaker list for `context`, then tell `opened` whether it did.
+    static func show(
+        context: String,
+        isCurrent: @escaping @MainActor () -> Bool,
+        opened: @escaping @MainActor (Bool) -> Void
+    ) {
+        cancelPending()
+        let bind = NSSelectorFromString("setOutputContextID:")
+        guard available, let window = NSApp.mainWindow ?? NSApp.keyWindow, let content = window.contentView else {
+            return opened(false)
+        }
+        let picker = AVRoutePickerView(frame: .zero)
+        picker.perform(bind, with: context)
+        // A point under the pointer, so the list opens where the menu was.
+        let at = content.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        picker.frame = NSRect(origin: at, size: NSSize(width: 1, height: 1))
+        picker.alphaValue = 0
+        content.addSubview(picker)
+        pending = picker
+        // The picker answers a press only once it is in a window and laid out.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            guard pending === picker else { return }
+            guard isCurrent() else {
+                cancelPending()
+                return
+            }
+            pending = nil
+            let didOpen = picker.accessibilityPerformPress()
+            if didOpen {
+                presented?.removeFromSuperview()
+                presented = picker
+            } else {
+                picker.removeFromSuperview()
+            }
+            opened(didOpen)
+        }
     }
 }
 
