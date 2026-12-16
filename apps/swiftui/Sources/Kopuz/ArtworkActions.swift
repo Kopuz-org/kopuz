@@ -7,7 +7,7 @@ struct ArtworkActions: View {
     var removable = false
 
     var body: some View {
-        Button(fluent("mac_choose_artwork") + "…", systemImage: "photo") { choose() }
+        Button(fluent("mac_choose_artwork") + "…", systemImage: "photo") { Self.choose(for: target) }
         if removable {
             Button(fluent("mac_remove_artwork") + "…", systemImage: "trash", role: .destructive) {
                 let alert = NSAlert()
@@ -29,8 +29,9 @@ struct ArtworkActions: View {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    private func choose() {
-        guard let url = Self.pick(),
+    /// Pick a picture file and upload it as `target`'s artwork.
+    static func choose(for target: Kopuz_V1_ArtworkTarget) {
+        guard let url = pick(),
               let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType else { return }
         Task {
             _ = await Daemon.shared.perform { [target] api in

@@ -1,4 +1,5 @@
 import AppKit
+import GRPCCore
 import KopuzProto
 import SwiftUI
 
@@ -159,13 +160,17 @@ struct ArtistHeader<Actions: View>: View {
     let artwork: Kopuz_V1_ArtworkRef?
     var facts = ""
     var summary = ""
+    /// The artist's menu, opened on the photo with the picture items after it.
+    var photoMenu: AnyView?
+    /// Uploads a new photo from a click on the current one, where the source edits tags.
+    var changePhoto: (() -> Void)?
     @ViewBuilder var actions: Actions
     @State private var large = false
 
     var body: some View {
         HStack(alignment: .center, spacing: large ? 34 : 24) {
-            Artwork(ref: artwork, symbol: "music.microphone", hq: true)
-                .cover(radius: 135)
+            photo
+                .modifier(HeaderCoverMenu(menu: photoMenu, artwork: artwork, name: name))
                 .containerRelativeFrame(.horizontal) { width, _ in headerCoverSize(width) * 0.85 }
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
             VStack(alignment: .leading, spacing: 0) {
@@ -204,6 +209,19 @@ struct ArtistHeader<Actions: View>: View {
             HeaderWash(artwork: artwork, symbol: "music.microphone")
         }
     }
+
+    @ViewBuilder
+    private var photo: some View {
+        let picture = Artwork(ref: artwork, symbol: "music.microphone", hq: true).cover(radius: 135)
+        if let changePhoto {
+            Button(action: changePhoto) { picture.contentShape(.circle) }
+                .buttonStyle(.plain)
+                .help(fluent("change_photo"))
+                .accessibilityLabel(fluent("change_photo"))
+        } else {
+            picture
+        }
+    }
 }
 
 /// A section title in the shelf style, with a See All link when it opens more.
@@ -238,6 +256,15 @@ func songsAndLength(_ tracks: [Track]) -> String {
     return line
 }
 
+/// An artist's whole length as GPUI words it, "2 hr 5 min" or "43 min".
+func totalDuration(ms: UInt64) -> String {
+    let minutes = ms / 60_000
+    if minutes >= 60 {
+        return fluent("duration_hours_minutes", ["hours": String(minutes / 60), "minutes": String(minutes % 60)])
+    }
+    return fluent("duration_minutes", ["minutes": String(minutes)])
+}
+
 /// Up to four covers of different albums among `tracks`, for a mosaic.
 func distinctCovers(_ tracks: [Track]) -> [Kopuz_V1_ArtworkRef] {
     var seen = Set<String>()
@@ -259,12 +286,16 @@ struct AlbumPage: View {
     @State private var album: Album?
     @State private var tracks: [Track]?
     @State private var error: String?
+    @State private var missing = false
 
     @State private var catalog = false
 
     var body: some View {
         if catalog {
             CatalogDetailPage(kind: .album, id: id, title: title)
+        } else if missing {
+            ContentUnavailableView(fluent("album_not_found"), systemImage: "opticaldisc")
+                .navigationTitle(title)
         } else {
             libraryAlbum
         }
@@ -298,10 +329,14 @@ struct AlbumPage: View {
                             Playback.shared.play(.album(id), shuffle: true)
                         }
                         if deletable { SelectAllSongs() }
+                        if daemon.capabilities.ripAudio, let tracks, !tracks.isEmpty {
+                            Button(fluent("cd_rip_flac") + "…", systemImage: "opticaldisc") { daemon.ripAudio(tracks.map(\.key)) }
+                                .pageAction()
+                        }
                         MoreActionsMenu { AlbumMenu(id: id, title: album?.title ?? title, tracks: tracks, playback: false) }
                     }
                 }
-                Loadable(value: tracks, error: error, isEmpty: \.isEmpty) { tracks in
+                Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: (fluent("no_tracks_found"), "music.note")) { tracks in
                     VStack(alignment: .leading, spacing: 0) {
                         discs(tracks)
                         Text(songsAndLength(tracks))
@@ -330,6 +365,8 @@ struct AlbumPage: View {
                     catalog = true
                     return
                 }
+                missing = !answer.hasAlbum
+                if missing { return }
                 let loaded = try await readAll { page in
                     let answer = try await api.getAlbumTracks(.with {
                         $0.id = id
@@ -342,7 +379,11 @@ struct AlbumPage: View {
                 tracks = daemon.playable(loaded)
                 error = nil
             } catch {
-                if tracks == nil { self.error = String(describing: error) }
+                if (error as? RPCError)?.code == .notFound {
+                    missing = true
+                } else if tracks == nil, !Task.isCancelled {
+                    self.error = Daemon.describe(error)
+                }
             }
         }
     }
@@ -403,9 +444,12 @@ struct ArtistPage: View {
     let key: String
     let name: String
     @State private var artist: Artist?
-    @State private var albums: [Album] = []
+    @State private var albums: [Album]?
+    @State private var albumsError: String?
     @State private var tracks: [Track]?
     @State private var error: String?
+    @State private var missing = false
+    @State private var failure: String?
     @State private var allSongs = false
     @State private var wide = false
     @State private var remote: Kopuz_V1_CatalogDetail?
@@ -424,64 +468,25 @@ struct ArtistPage: View {
     private var songLimit: Int { (wide && (tracks?.count ?? 0) > 4 ? 2 : 1) * 4 }
 
     var body: some View {
+        if daemon.capabilities.artists == .remote {
+            CatalogDetailPage(kind: .artist, id: key, title: name)
+        } else {
+            libraryArtist
+        }
+    }
+
+    private var libraryArtist: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ArtistHeader(
-                    name: artist?.name ?? name,
-                    artwork: artist?.hasArtwork == true ? artist?.artwork : nil,
-                    facts: facts
-                ) {
-                    HStack(spacing: 10) {
-                        PlayButtons(target: .artist(key)) {
-                            Playback.shared.play(.artist(key))
-                        } shuffle: {
-                            Playback.shared.play(.artist(key), shuffle: true)
-                        }
-                        SelectAllSongs()
-                        if let remote, CatalogMarks.shared.offers(.follow, remote.actions) {
-                            CatalogMarkButton(mark: .follow, actions: remote.actions)
-                        }
-                        MoreActionsMenu { ArtistMenu(key: key, name: artist?.name ?? name, tracks: tracks, remote: remote, playback: false) }
-                    }
+            if missing {
+                ContentUnavailableView(fluent("artist_not_found"), systemImage: "music.microphone")
+                    .frame(maxWidth: .infinity, minHeight: 360)
+            } else if let failure, artist == nil {
+                Loadable(value: Optional<Artist>.none, error: failure, failure: { (fluent("artist_load_failed", ["error": $0]), nil) }) { _ in
+                    EmptyView()
                 }
-                VStack(alignment: .leading, spacing: 34) {
-                    Loadable(value: songs, error: error, isEmpty: \.isEmpty) { tracks in
-                        topSongs(tracks)
-                    }
-                    if !albums.isEmpty {
-                        if albumList {
-                            VStack(alignment: .leading, spacing: 10) {
-                                SectionHeader(title: fluent("albums")) { albumOptions }
-                                    .padding(.horizontal, 28)
-                                VStack(spacing: 2) {
-                                    ForEach(albums, id: \.id) { AlbumListRow(album: $0) }
-                                }
-                                .padding(.horizontal, 18)
-                            }
-                        } else {
-                            Shelf(title: fluent("albums"), accessory: AnyView(albumOptions)) {
-                                ForEach(albums, id: \.id) { album in
-                                    Tile(
-                                        title: album.title,
-                                        subtitle: album.year > 0 ? String(album.year) : "",
-                                        artwork: album.hasArtwork ? album.artwork : nil,
-                                        target: .album(album.id),
-                                        play: { Playback.shared.play(.album(album.id)) },
-                                        open: { shell.open(.album(id: album.id, title: album.title)) },
-                                        menu: AnyView(AlbumMenu(id: album.id, title: album.title))
-                                    )
-                                    .frame(width: 170)
-                                }
-                            }
-                        }
-                    }
-                    ArtistAboutView(key: key, name: artist?.name ?? name)
-                    PluginPanels(place: .artist, target: .artistKey(key))
-                }
-                .padding(.top, 30)
+            } else {
+                page
             }
-            .padding(.bottom, 24)
-            .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { wide = $0 }
         }
         .trackSelection(songs, deletable: true) { index in
             if let songs { Playback.shared.play(row: index, of: songs, from: .artist(key)) }
@@ -491,39 +496,155 @@ struct ArtistPage: View {
             // The source's own profile of the artist carries its subscribe ref, mix and page.
             remote = nil
             let capabilities = daemon.capabilities
-            guard capabilities.follow || capabilities.artists == .remote, let api = daemon.api else { return }
+            guard capabilities.follow, let api = daemon.api else { return }
             remote = try? await api.getCatalogDetail(.with {
                 $0.kind = .artist
                 $0.id = key
             })
         }
         .retryableLoad(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))-\(daemon.offlineReads)-\(albumSort)-\(albumsDescending)") {
-            guard let api = daemon.api else { return }
-            let order = Kopuz_V1_AlbumOrder.with {
-                $0.field = albumSort.albumField
-                $0.descending = albumsDescending
-            }
-            do {
-                async let detail = api.getArtist(.with { $0.key = key })
-                async let discography = api.getAlbums(.with {
-                    $0.query.artistKey = key
-                    $0.query.sort = [order]
-                    $0.page.limit = 200
-                })
-                let loaded = try await readAll { page in
-                    let answer = try await api.getArtistTracks(.with {
-                        $0.key = key
-                        $0.page = page
-                    })
-                    return (answer.items, answer.total)
+            await load()
+        }
+    }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ArtistHeader(
+                name: artist?.name ?? name,
+                artwork: artist?.hasArtwork == true ? artist?.artwork : nil,
+                facts: facts,
+                photoMenu: AnyView(ArtistMenu(key: key, name: artist?.name ?? name, tracks: tracks, remote: remote)),
+                changePhoto: daemon.capabilities.editTags ? { [key] in ArtworkActions.choose(for: .with { $0.artistKey = key }) } : nil
+            ) {
+                HStack(spacing: 10) {
+                    PlayButtons(target: .artist(key)) {
+                        Playback.shared.play(.artist(key))
+                    } shuffle: {
+                        Playback.shared.play(.artist(key), shuffle: true)
+                    }
+                    SelectAllSongs()
+                    if let remote, CatalogMarks.shared.offers(.follow, remote.actions) {
+                        CatalogMarkButton(mark: .follow, actions: remote.actions)
+                    }
+                    MoreActionsMenu { ArtistMenu(key: key, name: artist?.name ?? name, tracks: tracks, remote: remote, playback: false) }
                 }
-                artist = try await detail.info
-                albums = (try? await discography.albums) ?? []
-                tracks = daemon.playable(loaded)
-                error = nil
-            } catch {
-                if tracks == nil { self.error = String(describing: error) }
             }
+            VStack(alignment: .leading, spacing: 34) {
+                Loadable(
+                    value: songs, error: error, isEmpty: \.isEmpty,
+                    empty: daemon.offlineReads ? (fluent("library_empty_offline"), "icloud.slash") : (fluent("no_tracks_found"), "music.note"),
+                    emptyDescription: daemon.offlineReads ? fluent("library_empty_offline_detail") : nil,
+                    emptyAction: daemon.offlineReads ? (fluent("offline_mode_turn_off"), { daemon.setOffline(false) }) : nil
+                ) { tracks in
+                    topSongs(tracks)
+                }
+                discography
+                ArtistAboutView(key: key, name: artist?.name ?? name)
+                PluginPanels(place: .artist, target: .artistKey(key))
+            }
+            .padding(.top, 30)
+        }
+        .padding(.bottom, 24)
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { wide = $0 }
+    }
+
+    @ViewBuilder
+    private var discography: some View {
+        if let albums, !albums.isEmpty {
+            if albumList {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: fluent("albums")) { albumOptions }
+                        .padding(.horizontal, 28)
+                    VStack(spacing: 2) {
+                        ForEach(albums, id: \.id) { AlbumListRow(album: $0) }
+                    }
+                    .padding(.horizontal, 18)
+                }
+            } else {
+                Shelf(title: fluent("albums"), accessory: AnyView(albumOptions)) {
+                    ForEach(albums, id: \.id) { album in
+                        Tile(
+                            title: album.title,
+                            subtitle: album.year > 0 ? String(album.year) : "",
+                            artwork: album.hasArtwork ? album.artwork : nil,
+                            target: .album(album.id),
+                            play: { Playback.shared.play(.album(album.id)) },
+                            open: { shell.open(.album(id: album.id, title: album.title)) },
+                            menu: AnyView(AlbumMenu(id: album.id, title: album.title))
+                        )
+                        .frame(width: 170)
+                    }
+                }
+            }
+        } else if tracks != nil {
+            // The section waits for the songs, so a page that is still loading shows one spinner.
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHeader(title: fluent("albums"))
+                    .padding(.horizontal, 28)
+                if let albumsError {
+                    ContentUnavailableView {
+                        Label(fluent("library_read_failed"), systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(albumsError).textSelection(.enabled)
+                    } actions: {
+                        Button(Strings.label("retry_now", "Retry Now")) { Task { await readAlbums() } }
+                    }
+                } else if albums == nil {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else {
+                    ContentUnavailableView(fluent("no_albums_found"), systemImage: "opticaldisc")
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        guard let api = daemon.api else { return }
+        do {
+            artist = try await api.getArtist(.with { $0.key = key }).info
+            missing = false
+            failure = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            if (error as? RPCError)?.code == .notFound {
+                missing = true
+            } else if artist == nil {
+                failure = Daemon.describe(error)
+            }
+            return
+        }
+        async let discography: Void = readAlbums()
+        do {
+            let loaded = try await readAll { page in
+                let answer = try await api.getArtistTracks(.with {
+                    $0.key = key
+                    $0.page = page
+                })
+                return (answer.items, answer.total)
+            }
+            tracks = daemon.playable(loaded)
+            error = nil
+        } catch {
+            if tracks == nil, !Task.isCancelled { self.error = Daemon.describe(error) }
+        }
+        await discography
+    }
+
+    private func readAlbums() async {
+        guard let api = daemon.api else { return }
+        let order = Kopuz_V1_AlbumOrder.with {
+            $0.field = albumSort.albumField
+            $0.descending = albumsDescending
+        }
+        do {
+            albums = try await api.getAlbums(.with {
+                $0.query.artistKey = key
+                $0.query.sort = [order]
+                $0.page.limit = 200
+            }).albums
+            albumsError = nil
+        } catch {
+            if albums == nil, !Task.isCancelled { albumsError = Daemon.describe(error) }
         }
     }
 
@@ -581,6 +702,7 @@ struct ArtistPage: View {
 
     /// Only the orders some album has data for.
     private var albumOptions: some View {
+        let albums = albums ?? []
         var fields: [ArtistAlbumOrder] = [.title]
         if albums.contains(where: { $0.year > 0 }) { fields.append(.year) }
         if albums.contains(where: { !$0.genre.trimmingCharacters(in: .whitespaces).isEmpty }) { fields.append(.genre) }
@@ -608,7 +730,11 @@ struct ArtistPage: View {
         guard let artist else { return "" }
         var parts: [String] = []
         if artist.albumCount > 0 { parts.append(counted(artist.albumCount, .album)) }
-        parts.append(counted(artist.trackCount, .song))
+        parts.append(counted(tracks?.count ?? Int(artist.trackCount), .song))
+        if let tracks {
+            let total = tracks.reduce(UInt64(0)) { $0 + $1.durationMs }
+            if total > 0 { parts.append(totalDuration(ms: total)) }
+        }
         return parts.joined(separator: " · ")
     }
 }
