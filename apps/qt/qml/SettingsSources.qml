@@ -5,13 +5,15 @@ SettingsPane {
     id: pane
     property string selected: Store.activeSource ? Store.activeSource.id : ""
     readonly property var source: Store.sources.find(item => item.id === pane.selected) || null
+    readonly property var fields: (source?.settings || []).filter(field =>
+        field.key !== "directories" || !source.capabilities?.browseFolders)
     property var answers: ({})
     property var report: []
     property bool testing: false
 
     onSourceChanged: {
-        if (source && !Api.sameAnswers(answers, Api.formAnswers(source.settings)) && !dirty)
-            answers = Api.formAnswers(source.settings)
+        if (source && !Api.sameAnswers(answers, Api.formAnswers(fields)) && !dirty)
+            answers = Api.formAnswers(fields)
     }
     property var quota: null
     function loadQuota() {
@@ -55,9 +57,9 @@ SettingsPane {
         loadQuota()
         loadAccounts()
         report = []
-        answers = source ? Api.formAnswers(source.settings) : {}
+        answers = source ? Api.formAnswers(fields) : {}
     }
-    readonly property bool dirty: !!source && !Api.sameAnswers(answers, Api.formAnswers(source.settings))
+    readonly property bool dirty: !!source && !Api.sameAnswers(answers, Api.formAnswers(fields))
 
     function stateTitle(state) {
         switch (state) {
@@ -343,10 +345,12 @@ SettingsPane {
         }
     }
 
+    RemoteFolders { source: pane.source }
+
     SchemaForm {
         stageText: true
-        visible: !!pane.source && (pane.source.settings || []).length > 0
-        fields: pane.source ? pane.source.settings || [] : []
+        visible: pane.fields.length > 0
+        fields: pane.fields
         answers: pane.answers
         onAnswer: (key, value) => {
             const next = Object.assign({}, pane.answers)
@@ -362,13 +366,13 @@ SettingsPane {
         TextButton {
             kind: "text"
             text: qsTr("Revert")
-            onClicked: pane.answers = Api.formAnswers(pane.source.settings)
+            onClicked: pane.answers = Api.formAnswers(pane.fields)
         }
         TextButton {
             text: Api.t("save")
             onClicked: Api.call("SetSourceSettings", {
                 id: pane.source.id,
-                values: Api.formValues(pane.source.settings, pane.answers, false).concat(Api.formValues(pane.source.settings, pane.answers, true))
+                values: Api.formValues(pane.fields, pane.answers, false).concat(Api.formValues(pane.fields, pane.answers, true))
             }, () => Store.loadSources())
         }
     }

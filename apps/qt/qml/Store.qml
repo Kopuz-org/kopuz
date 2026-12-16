@@ -461,14 +461,43 @@ Item {
     }
 
     readonly property bool offline: ["OFFLINE_MODE_AUTOMATIC", "OFFLINE_MODE_REQUESTED"].includes(network.offlineMode)
-    readonly property var scanRoots: {
-        const field = activeSource && (activeSource.settings || []).find(item => item.key === "directories")
+    readonly property var scanRoots: folderPaths(activeSource)
+    function folderPaths(source) {
+        const field = source && (source.settings || []).find(item => item.key === "directories")
         try {
             const paths = JSON.parse(field && field.value || "[]")
             return Array.isArray(paths) ? paths : []
         } catch (error) {
             return []
         }
+    }
+
+    function changeFolder(id, folder, adding, complete = () => {}) {
+        function failed(error) {
+            store.raise(error.message, "NOTICE_LEVEL_ERROR")
+            complete(false)
+        }
+        // Undo can outlive the pane. Merge into the source's latest folders.
+        Api.call("GetSources", {}, reply => {
+            const source = (reply.sources || []).find(item => item.id === id)
+            if (!source?.capabilities?.browseFolders) {
+                failed({message:Api.t("library_read_failed")})
+                return
+            }
+            const paths = store.folderPaths(source)
+            if (paths.includes(folder) === adding) {
+                complete(true)
+                return
+            }
+            const next = adding ? paths.concat(folder) : paths.filter(path => path !== folder)
+            Api.call("SetSourceSettings", {id, values:[{key:"directories", value:JSON.stringify(next)}]}, () => {
+                store.loadSources()
+                if (!adding)
+                    store.raise(Api.t("folder_removed", {folder}), "NOTICE_LEVEL_INFO",
+                        {label:Api.t("undo"), timeout:6000, run:() => store.changeFolder(id, folder, true)})
+                complete(true)
+            }, failed)
+        }, failed)
     }
 
     property string playlistsError: ""
