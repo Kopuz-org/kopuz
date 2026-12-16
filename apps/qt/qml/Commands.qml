@@ -52,7 +52,7 @@ QtObject {
         { id: "library.scan", group: Api.t("library"), label: qsTr("Scan Library"), icon: "refresh", keys: ["Ctrl+Shift+R"], when: () => !!Store.capabilities.scanFolders, run: () => Store.startJob("JOB_KIND_SCAN") },
         { id: "library.sync", group: Api.t("library"), label: qsTr("Sync with the Server"), icon: "sync", keys: [], when: () => !!Store.capabilities.sync, run: () => Store.startJob("JOB_KIND_LIBRARY_SYNC") },
         { id: "playlist.new", group: Api.t("library"), label: qsTr("New Playlist…"), icon: "playlist_add", keys: ["Ctrl+N"], when: () => Store.canEditPlaylists, run: () => Nav.newPlaylist([]) },
-        { id: "playlist.new_folder", group: Api.t("library"), label: qsTr("New Playlist Folder…"), icon: "folder", keys: [], when: () => Store.canEditPlaylists, run: () => Nav.newPlaylistFolder() },
+        { id: "playlist.new_folder", group: Api.t("library"), label: qsTr("New Playlist Folder…"), icon: "folder", keys: [], when: () => !!Store.capabilities.folders, run: () => Nav.newPlaylistFolder() },
         { id: "playlist.import", group: Api.t("library"), label: qsTr("Import Playlist…"), icon: "open_new", keys: [], when: () => Store.canEditPlaylists, run: () => Nav.importPlaylist() },
         { id: "library.upload", group: Api.t("library"), label: qsTr("Upload Music…"), icon: "open_new", keys: [], when: () => !!Store.capabilities.uploads, run: () => Nav.uploadRequested() },
         { id: "go.open_link", group: qsTr("Go"), label: qsTr("Open a Kopuz Link…"), icon: "link", keys: [], run: () => Nav.prompt({ title: qsTr("Open a Kopuz link"), icon: "link", placeholder: "kopuz://", confirm: Api.t("palette_hint_open"), input: true, done: text => { if (text.trim()) Api.call("OpenListenLink", { link: text.trim() }) } }) },

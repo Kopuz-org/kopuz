@@ -10,6 +10,23 @@ Item {
     property bool round: false
     property bool playable: true
     property bool asRow: false
+    property var selection: null
+    property int position: -1
+    property bool playing: false
+    readonly property bool selected: !!selection && position >= 0 && !!selection.rows[position]
+        && selection.has(selection.idFor(selection.rows[position]))
+
+    function activate(modifiers) {
+        if (!selection || !selection.click(position, modifiers))
+            open()
+    }
+    function playOrPause() {
+        if (playing)
+            Store.toggle()
+        else
+            play()
+    }
+
     readonly property bool showArt: !asRow || Store.config.showRowImages !== false
 
     signal open
@@ -20,6 +37,7 @@ Item {
     implicitHeight: asRow ? (UiPrefs.compact ? 48 : 64) : width + 54
 
     readonly property bool hovered: area.containsMouse || rowArea.containsMouse || playArea.containsMouse || moreButton.containsMouse
+    Accessible.selected: selected
     Accessible.role: Accessible.ListItem
     Accessible.name: subtitle ? title + ", " + subtitle : title
 
@@ -29,7 +47,12 @@ Item {
         radius: Theme.rounding.small
         label: tile.subtitle ? tile.title + ", " + tile.subtitle : tile.title
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onActivated: tile.open()
+        property int heldModifiers: Qt.NoModifier
+        onPressed: mouse => heldModifiers = mouse.modifiers
+        onActivated: {
+            tile.activate(heldModifiers)
+            heldModifiers = Qt.NoModifier
+        }
         onMenuRequested: (x, y) => tile.menu(x, y)
         onClicked: mouse => {
             if (mouse.button === Qt.RightButton)
@@ -42,9 +65,9 @@ Item {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         visible: tile.asRow && tile.playable
-        icon: "play"
-        tip: qsTr("Play")
-        onClicked: tile.play()
+        icon: tile.playing && Store.playing ? "pause" : "play"
+        tip: Api.t(tile.playing && Store.playing ? "pause" : "play")
+        onClicked: tile.playOrPause()
     }
 
     Cover {
@@ -76,7 +99,7 @@ Item {
                 if (mouse.button === Qt.RightButton)
                     tile.menu(mouse.x, mouse.y)
                 else
-                    tile.open()
+                    tile.activate(mouse.modifiers)
             }
         }
 
@@ -111,7 +134,7 @@ Item {
 
             Icon {
                 anchors.centerIn: parent
-                name: "play"
+                name: tile.playing && Store.playing ? "pause" : "play"
                 size: 24
                 color: Theme.m3onPrimaryContainer
             }
@@ -120,7 +143,7 @@ Item {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: tile.play()
+                onClicked: tile.playOrPause()
             }
         }
     }
@@ -143,6 +166,19 @@ Item {
             const at = moreButton.mapToItem(tile, 0, moreButton.height + 4)
             tile.menu(at.x, at.y)
         }
+    }
+
+    IconButton {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.margins: Theme.spacing.small
+        visible: tile.selected || tile.playing
+        icon: tile.selected ? "check" : "volume"
+        size: Theme.spacing.extraLarge
+        kind: "filled"
+        focusable: false
+        tip: tile.title
+        onClicked: tile.activate(Qt.NoModifier)
     }
 
     ColumnLayout {

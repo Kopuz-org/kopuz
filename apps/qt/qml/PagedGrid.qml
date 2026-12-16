@@ -4,6 +4,56 @@ import QtQuick.Controls.Basic
 GridView {
     id: grid
     property string call
+    property string facet
+    property var localRows: null
+    property Selection selection: Selection {
+        active: grid.visible
+        rows: grid.rows
+        total: grid.total
+        fetchAll: grid.call ? (done, fail) => Api.all(grid.call, grid.request,
+            reply => ({ items: grid.items(reply), total: reply.total || 0 }), done, fail) : null
+        expand: grid.expand
+        singleMenu: item => grid.facet === "albums" ? Nav.albumMenu(item)
+            : grid.facet === "artists" ? Nav.artistMenu(item) : item.folder ? Nav.folderMenu(item) : Nav.playlistMenu(item)
+        onCursor: index => {
+            grid.forceActiveFocus()
+            grid.currentIndex = index
+        }
+    }
+
+    function expand(items, done, fail) {
+        if (facet === "playlists") {
+            const keys = []
+            for (const item of items)
+                for (const key of item.trackKeys || [])
+                    keys.push(key)
+            Api.call("GetTracksByKeys", { keys }, reply => {
+                const byKey = new Map((reply.items || []).map(track => [track.key, track]))
+                done(keys.map(key => byKey.get(key)).filter(Boolean))
+            }, fail)
+            return
+        }
+        const albums = facet === "albums"
+        const tracks = []
+        const mine = selection.revision
+        function read(i) {
+            if (!grid || mine !== grid.selection.revision)
+                return
+            if (i === items.length) {
+                done(tracks)
+                return
+            }
+            Api.all(albums ? "GetAlbumTracks" : "GetArtistTracks",
+                albums ? { id: items[i].id } : { key: items[i].key },
+                reply => ({ items: reply.items || [], total: reply.total || 0 }), rows => {
+                    for (const track of rows)
+                        tracks.push(track)
+                    read(i + 1)
+                }, fail)
+        }
+        read(0)
+    }
+
     property var request: ({})
     property var items: reply => []
     property int stamp: 0
@@ -43,22 +93,52 @@ GridView {
     highlightMoveDuration: Theme.anim.small
     highlight: FocusHighlight { view: grid }
     Accessible.role: Accessible.Table
-    Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers === Qt.NoModifier
-    Keys.onReturnPressed: event => Nav.activateRow(currentItem, event.modifiers)
-    Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)
+    property string typed: ""
+    Timer { id: typing; interval: 900; onTriggered: grid.typed = "" }
+    function printable(event) {
+        return !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
+            && event.text.length === 1 && !!event.text.trim()
+    }
+    function activate(modifiers) {
+        if (selection.count)
+            selection.click(currentIndex, modifiers)
+        else
+            Nav.activateRow(currentItem, modifiers)
+    }
+    Keys.onShortcutOverride: event => event.accepted = printable(event) || (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers === Qt.NoModifier
+    Keys.onReturnPressed: event => grid.activate(event.modifiers)
+    Keys.onEnterPressed: event => grid.activate(event.modifiers)
     Keys.onMenuPressed: Nav.rowMenu(currentItem)
     Keys.onPressed: event => {
-        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+        if (printable(event)) {
+            event.accepted = true
+            typed += event.text.toLowerCase()
+            typing.restart()
+            const index = rows.findIndex(item => (item.title || item.name || "").toLowerCase().startsWith(typed))
+            if (index >= 0) {
+                currentIndex = index
+                positionViewAtIndex(index, GridView.Contain)
+            }
+        } else if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
             event.accepted = true
             Nav.rowMenu(currentItem)
         }
     }
 
     onRequestChanged: reset()
-    onStampChanged: reset()
+    onLocalRowsChanged: reset(true)
+    onStampChanged: reset(true)
     Component.onCompleted: reset()
 
-    function reset() {
+    function reset(refresh = false) {
+        if (!refresh)
+            selection.clear()
+        if (!call) {
+            rows = localRows || []
+            total = rows.length
+            selection.retain()
+            return
+        }
         serial += 1
         const mine = serial
         pendingJump = -1
@@ -81,7 +161,7 @@ GridView {
     }
 
     function more() {
-        if (loading || (total > 0 && rows.length >= total))
+        if (!call || loading || (total > 0 && rows.length >= total))
             return
         loading = true
         const mine = serial
@@ -99,6 +179,7 @@ GridView {
             grid.failure = ""
             if (got.length === 0)
                 grid.total = grid.rows.length
+            grid.selection.retain()
             if (grid.pendingJump >= 0)
                 grid.jump(grid.pendingJump)
         }, error => {
@@ -174,6 +255,6 @@ GridView {
         title: grid.failure !== "" ? qsTr("Couldn't load this") : grid.emptyTitle
         detail: grid.failure !== "" ? grid.failure : grid.emptyDetail
         actionLabel: grid.failure !== "" ? qsTr("Try Again") : grid.emptyActionLabel
-        onAction: grid.failure !== "" ? grid.reset() : grid.emptyAction()
+        onAction: grid.failure !== "" ? (grid.call ? grid.reset() : Store.loadPlaylists()) : grid.emptyAction()
     }
 }

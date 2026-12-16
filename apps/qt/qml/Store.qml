@@ -14,6 +14,7 @@ Item {
     property bool muted: false
     property bool shuffle: false
     property string loop: "LOOP_MODE_NONE"
+    property var queueContext: ({})
     property int queueIndex: -1
     property int queueLength: 0
     property real queueRevision: 0
@@ -169,6 +170,8 @@ Item {
         if (!!state.muted !== muted)
             muted = !!state.muted
         const queue = state.queue || {}
+        if (JSON.stringify(queue.context || {}) !== JSON.stringify(queueContext))
+            queueContext = queue.context || {}
         if (!!queue.shuffle !== shuffle)
             shuffle = !!queue.shuffle
         if ((queue.loop || "LOOP_MODE_NONE") !== loop)
@@ -251,13 +254,22 @@ Item {
         }
     }
 
+    property string playlistsError: ""
+    property int playlistRead: 0
     property bool playlistsLoaded: false
     function loadPlaylists() {
+        const mine = ++playlistRead
+        playlistsError = ""
         Api.call("GetPlaylists", {}, reply => {
+            if (mine !== playlistRead)
+                return
             playlists = reply.playlists || []
             playlistFolders = reply.folders || []
             playlistsLoaded = true
-        }, () => {})
+        }, error => {
+            if (mine === playlistRead)
+                playlistsError = error.message || Api.t("library_read_failed")
+        })
     }
 
     function loadFavorites() {

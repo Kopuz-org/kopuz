@@ -5,6 +5,8 @@ QtObject {
     property var rows: []
     property int total: rows.length
     property var fetchAll: null
+    property var expand: null
+    property var singleMenu: null
     property var remove: null
     property bool canDelete: false
     property bool selectable: true
@@ -30,7 +32,7 @@ QtObject {
     }
 
     function idFor(row) {
-        return row.selectionId || row.key
+        return row.selectionId || row.key || row.id
     }
 
     function has(key) {
@@ -133,27 +135,39 @@ QtObject {
     function resolve(run) {
         if (resolving || !count)
             return
-        if (!fetchAll || (!everything && tracks().length === count)) {
-            run(tracks())
-            return
-        }
-        resolving = true
         const mine = revision
-        fetchAll(items => {
-            if (!selection || mine !== selection.revision)
-                return
-            selection.resolving = false
-            const picked = items.filter(item => selection.has(idFor(item)))
-            if (picked.length)
-                run(picked)
-            else
-                selection.clear()
-        }, error => {
+        const fail = error => {
             if (selection && mine === selection.revision) {
                 selection.resolving = false
                 Store.raise(error.message || Api.t("library_read_failed"), "NOTICE_LEVEL_ERROR")
             }
-        })
+        }
+        const deliver = items => {
+            if (!selection || mine !== selection.revision)
+                return
+            selection.resolving = false
+            if (items.length)
+                run(items)
+            else
+                fail({ message: Api.t("no_tracks_found") })
+        }
+        const collect = items => {
+            if (expand)
+                expand(items, deliver, fail)
+            else
+                deliver(items)
+        }
+        resolving = true
+        const loaded = tracks()
+        if (!fetchAll || (!everything && loaded.length === count)) {
+            collect(loaded)
+            return
+        }
+        fetchAll(items => {
+            if (!selection || mine !== selection.revision)
+                return
+            collect(items.filter(item => selection.has(selection.idFor(item))))
+        }, fail)
     }
 
     function perform(run, index = -1) {
@@ -168,6 +182,10 @@ QtObject {
     }
 
     function showMenu(item, x, y) {
+        if (singleMenu && count === 1 && tracks().length) {
+            Nav.menu(singleMenu(tracks()[0]), item, x, y)
+            return
+        }
         resolve(items => Nav.menu(Nav.tracksMenu(items, () => selection.clear()), item, x, y))
     }
 

@@ -52,7 +52,7 @@ QtObject {
         }
     }
 
-    property var librarySort: ({ songs: { sort: "TRACK_SORT_DATE_ADDED", reverse: false }, favorites: { sort: "TRACK_SORT_UNSPECIFIED", reverse: false }, albums: { field: "ALBUM_ORDER_FIELD_ARTIST", descending: false }, artists: { field: "ARTIST_ORDER_FIELD_NAME", descending: false } })
+    property var librarySort: ({ playlists: { field: "name", descending: false }, songs: { sort: "TRACK_SORT_DATE_ADDED", reverse: false }, favorites: { sort: "TRACK_SORT_UNSPECIFIED", reverse: false }, albums: { field: "ALBUM_ORDER_FIELD_ARTIST", descending: false }, artists: { field: "ARTIST_ORDER_FIELD_NAME", descending: false } })
     function setLibrarySort(tab, value) {
         const next = Object.assign({}, librarySort)
         next[tab] = value
@@ -115,6 +115,10 @@ QtObject {
     }
 
     function newPlaylist(tracks) {
+        if (!Store.canEditPlaylists) {
+            Store.raise(Api.t("error_server_not_configured"), "NOTICE_LEVEL_ERROR")
+            return
+        }
         prompt({
             title: qsTr("New playlist"),
             icon: "playlist_add",
@@ -172,12 +176,23 @@ QtObject {
         next(slots.length - 1)
     }
 
+    function addTracks(playlist, keys) {
+        const held = new Set(playlist.trackKeys || [])
+        const fresh = keys.filter(key => !held.has(key))
+        if (!fresh.length) {
+            Store.raise(Api.t("playlist_already_holds", { playlist: playlist.name }))
+            return
+        }
+        Api.call("AddPlaylistTracks", { id: playlist.id, keys: fresh }, () =>
+            Store.raise(Api.t("playlist_tracks_added", { count: fresh.length, playlist: playlist.name })))
+    }
+
     function addToPlaylist(tracks) {
         const entries = [{ label: qsTr("New playlist…"), icon: "add", action: () => nav.newPlaylist(tracks) }]
         if (Store.playlists.length > 0)
             entries.push({ divider: true })
         for (const playlist of Store.playlists)
-            entries.push({ label: playlist.name, icon: "playlist", action: () => Api.call("AddPlaylistTracks", { id: playlist.id, keys: tracks.map(track => track.key) }, () => Store.raise(qsTr("Added to %1").arg(playlist.name))) })
+            entries.push({ label: playlist.name, icon: "playlist", action: () => nav.addTracks(playlist, tracks.map(track => track.key)) })
         submenu(entries)
     }
 
@@ -512,11 +527,13 @@ QtObject {
     }
 
     function createMenu() {
-        const entries = [
-            { label: qsTr("New Playlist…"), icon: "playlist_add", action: () => nav.newPlaylist([]) },
-            { label: qsTr("New Folder…"), icon: "folder", action: () => nav.newPlaylistFolder() },
-            { label: qsTr("Import Playlist…"), icon: "open_new", submenu: true, action: () => nav.importPlaylist() }
-        ]
+        const entries = []
+        if (Store.canEditPlaylists)
+            entries.push({ label: Api.t("add_playlist"), icon: "playlist_add", action: () => nav.newPlaylist([]) })
+        if (Store.capabilities.folders)
+            entries.push({ label: Api.t("new_folder"), icon: "folder", action: () => nav.newPlaylistFolder() })
+        if (Store.canEditPlaylists)
+            entries.push({ label: Api.t("import_playlist"), icon: "open_new", submenu: true, action: () => nav.importPlaylist() })
         if (Store.capabilities.uploads)
             entries.push({ label: qsTr("Upload Music…"), icon: "open_new", action: () => nav.uploadRequested() })
         return entries
@@ -562,7 +579,7 @@ QtObject {
             Store.loadPlaylists()
     }
 
-    function importPlaylist() {
+    function importPlaylist(kind = "") {
         const entries = [{ label: qsTr("From a File (M3U or CSV)…"), icon: "folder", action: () => fileRequested({
             title: qsTr("Import playlist"), nameFilters: [qsTr("Playlists (*.m3u *.m3u8 *.csv)"), qsTr("All files (*)")],
             done: path => {
@@ -582,7 +599,10 @@ QtObject {
             title: qsTr("Import a playlist link"), icon: "link", text: qsTr("A public Spotify playlist or album link."), placeholder: "https://", confirm: Api.t("import"), input: true,
             done: link => Api.call("ImportExternalPlaylist", { link: link }, nav.announceImport)
         }) }]
-        submenu(entries)
+        if (kind)
+            entries[kind === "link" ? 1 : 0].action()
+        else
+            submenu(entries)
     }
 
     function exportPlaylist(playlist) {

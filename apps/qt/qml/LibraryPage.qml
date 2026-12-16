@@ -13,7 +13,7 @@ Item {
     readonly property var albumQuery: Object.assign({}, filters.common, { sort: [albumSort] })
     readonly property string search: filters.search
     readonly property var artistQuery: Object.assign(search ? { search } : {}, { sort: [artistSort] })
-    readonly property string sortKind: filters.tracks ? "songs" : tab === "albums" || tab === "artists" ? tab : ""
+    readonly property string sortKind: filters.tracks ? "songs" : ["albums", "artists", "playlists"].includes(tab) ? tab : ""
     readonly property var facets: [
         { id: "playlists", icon: "playlist", label: Api.t("playlists") },
         { id: "songs", icon: "note", label: Api.t("tracks") },
@@ -21,7 +21,7 @@ Item {
         { id: "artists", icon: "person", label: Api.t("artists") }
     ]
     readonly property var view: listing.item
-    readonly property int total: view ? view.total || view.count || 0 : 0
+    readonly property int total: view ? (tab === "playlists" ? view.playlistCount || 0 : view.total || 0) : 0
     readonly property bool canCycle: visible && !liked && !Nav.nowPlaying && !Nav.openPopups
     function cycle(direction) {
         const index = facets.findIndex(f => f.id === tab)
@@ -43,6 +43,10 @@ Item {
     }
 
     readonly property var sortOptions: ({
+        playlists: [
+            { label: Api.t("sort_field_name"), value: { field: "name", descending: false } },
+            { label: Api.t("sort_field_tracks"), value: { field: "tracks", descending: true } }
+        ],
         songs: [
             { label: Api.t("title"), value: { sort: "TRACK_SORT_TITLE", reverse: false } },
             { label: Api.t("artist"), value: { sort: "TRACK_SORT_ARTIST", reverse: false } },
@@ -101,8 +105,10 @@ Item {
         return Object.values(Store.jobs).find(job => job.kind === kind) || null
     }
     readonly property var job: running(refreshKind) || running(syncKind)
-    onSyncKindChanged: if (syncKind === "JOB_KIND_PLAYLIST_SYNC") Store.syncOnce(syncKind)
-    Component.onCompleted: if (flat) Store.syncOnce(syncKind)
+    readonly property string syncSource: tab === "playlists" && !Store.capabilities.folders && Store.capabilities.sync
+        && Store.activeSource && Store.activeSource.authenticated && !Store.offline ? Store.activeSource.id : ""
+    onSyncSourceChanged: if (syncSource) Store.syncOnce("JOB_KIND_PLAYLIST_SYNC")
+    Component.onCompleted: if (syncSource) Store.syncOnce("JOB_KIND_PLAYLIST_SYNC")
 
     ColumnLayout {
         anchors.fill: parent
@@ -136,6 +142,30 @@ Item {
                 icon: "radio"
                 tip: Api.t("start_radio")
                 onClicked: Store.play({ playlistRadio: { id: Store.capabilities.favoritesPlaylist } })
+            }
+            IconButton {
+                visible: page.tab === "playlists" && !!Store.capabilities.folders
+                icon: "folder"
+                tip: Api.t("new_folder")
+                onClicked: Nav.newPlaylistFolder()
+            }
+            IconButton {
+                visible: page.tab === "playlists" && Store.canEditPlaylists
+                icon: "open_new"
+                tip: Api.t("import_playlist")
+                onClicked: Nav.importPlaylist("file")
+            }
+            IconButton {
+                visible: page.tab === "playlists" && Store.canEditPlaylists
+                icon: "link"
+                tip: Api.t("import_playlist_link")
+                onClicked: Nav.importPlaylist("link")
+            }
+            IconButton {
+                visible: page.tab === "playlists" && Store.canEditPlaylists
+                icon: "add"
+                tip: Api.t("add_playlist")
+                onClicked: Nav.newPlaylist([])
             }
             IconButton {
                 visible: !page.liked
@@ -302,6 +332,8 @@ Item {
     Component {
         id: albums
         PagedGrid {
+            id: albumGrid
+            facet: "albums"
             emptyIcon: "album"
             emptyTitle: page.empty.title
             emptyDetail: page.empty.detail || ""
@@ -313,11 +345,15 @@ Item {
             items: reply => reply.albums || []
             stamp: Store.generation("TABLE_ALBUMS")
             delegate: Item {
+                required property int index
                 required property var modelData
                 width: GridView.view.cellWidth
                 height: GridView.view.cellHeight
                 AlbumTile {
                     modelData: parent.modelData
+                    position: parent.index
+                    selection: albumGrid.selection
+                    playing: Store.queueContext.album?.id === modelData.id
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - 18
                     asRow: UiPrefs.table
@@ -329,6 +365,8 @@ Item {
     Component {
         id: artists
         PagedGrid {
+            id: artistGrid
+            facet: "artists"
             call: "GetArtists"
             emptyIcon: "person"
             emptyTitle: page.empty.title
@@ -348,11 +386,15 @@ Item {
                 Api.call("RefreshArtistArtwork", { keys: missing }, () => {}, () => {})
             }
             delegate: Item {
+                required property int index
                 required property var modelData
                 width: GridView.view.cellWidth
                 height: GridView.view.cellHeight
                 Tile {
                     id: artistTile
+                    position: parent.index
+                    selection: artistGrid.selection
+                    playing: Store.queueContext.artistKey === modelData.key
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - 18
                     asRow: UiPrefs.table
@@ -371,55 +413,15 @@ Item {
 
     Component {
         id: playlists
-        GridView {
-            id: grid
-            readonly property var shown: page.search ? Store.playlists.filter(item => item.name.toLowerCase().indexOf(page.search.toLowerCase()) >= 0) : Store.playlists
-            model: shown
-            leftMargin: Theme.spacing.large
-            rightMargin: Theme.spacing.large
-            bottomMargin: 24
-            cellWidth: UiPrefs.table ? width - leftMargin - rightMargin : Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / UiPrefs.tileWidth)))
-            cellHeight: UiPrefs.table ? (UiPrefs.compact ? 48 : 64) : cellWidth + 54
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            property Wheel wheel: Wheel { flick: grid }
-            ScrollBar.vertical: ThemedScrollBar {}
-            activeFocusOnTab: true
-            highlight: FocusHighlight { view: grid }
-            Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Left || event.key === Qt.Key_Right) && event.modifiers === Qt.NoModifier
-            Keys.onReturnPressed: event => Nav.activateRow(currentItem, event.modifiers)
-            Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)
-            Keys.onMenuPressed: Nav.rowMenu(currentItem)
-            delegate: Item {
-                required property var modelData
-                width: grid.cellWidth
-                height: grid.cellHeight
-                Tile {
-                    id: playlistTile
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: parent.width - 18
-                    asRow: UiPrefs.table
-                    title: modelData.name
-                    subtitle: Api.plural(qsTr("%1 song"), qsTr("%1 songs"), (modelData.trackKeys || []).length)
-                    artwork: modelData.artwork || null
-                    icon: "playlist"
-                    onOpen: Nav.open("PlaylistPage", { playlistId: modelData.id, title: modelData.name })
-                    onPlay: Store.play({ playlist: { id: modelData.id } })
-                    onMenu: (x, y) => Nav.menu(Nav.playlistMenu(modelData), playlistTile, x, y)
-                }
-            }
-
-            EmptyState {
-                id: noPlaylists
-                parent: grid
-                anchors.centerIn: parent
-                visible: grid.shown.length === 0
-                icon: "playlist"
-                title: page.empty.title
-                detail: page.empty.detail || ""
-                actionLabel: page.empty.label || ""
-                onAction: page.empty.run()
-            }
+        PlaylistGrid {
+            search: page.search
+            done: Store.playlistsLoaded
+            failure: Store.playlistsError
+            emptyTitle: page.empty.title
+            emptyDetail: page.empty.detail || ""
+            emptyActionLabel: page.empty.label || ""
+            emptyIcon: "playlist"
+            onEmptyAction: page.empty.run()
         }
     }
 }
