@@ -41,6 +41,13 @@ struct HomePage: View {
             return !clean.isEmpty && clean != "unknown \(kind)"
         }
 
+        /// Offline reads keep only the playlists with at least one downloaded song.
+        static func shelved(_ playlists: [Playlist], restricted: Bool, downloads: Set<String>) -> [Playlist] {
+            Array(playlists.lazy.filter { playlist in
+                !restricted || playlist.trackKeys.contains(where: downloads.contains)
+            }.prefix(18))
+        }
+
         nonisolated static func named(_ album: Album) -> Bool {
             known(album.title, kind: "album") && known(album.artist, kind: "artist")
         }
@@ -144,10 +151,8 @@ struct HomePage: View {
             }
             Loadable(value: feed, error: error) { feed in
                 let visible = layout
-                let playlists = Array(daemon.playlists.lazy.filter { playlist in
-                    !restricted || playlist.trackKeys.contains(where: feed.downloads.contains)
-                }.prefix(18))
-                let empty = track == nil && feed.recents.isEmpty && feed.added.isEmpty && playlists.isEmpty
+                let playlists = Feed.shelved(daemon.playlists, restricted: restricted, downloads: feed.downloads)
+                let nothing = feed.recents.isEmpty && feed.added.isEmpty && playlists.isEmpty
                 VStack(alignment: .leading, spacing: 26) {
                     if let track, case .song(_, let album) = feed.banner(for: track),
                        !visible.order.contains(.featured) || visible.hidden.contains(.featured)
@@ -171,17 +176,18 @@ struct HomePage: View {
                                 .allowsHitTesting(!hidden || row == .featured)
                         }
                     }
-                    if empty && !editing && (restricted || daemon.capabilities.pages.isEmpty) {
-                        if restricted {
-                            ContentUnavailableView {
-                                Label(fluent("mac_no_downloads"), systemImage: "wifi.slash")
-                            } description: { Text(fluent("mac_connect_to_your_source_to_find_more_music")) } actions: {
-                                Button(fluent("mac_go_online")) { daemon.setOffline(false) }
-                            }
-                        } else {
-                            ContentUnavailableView {
-                                Label(fluent("mac_no_albums_found"), systemImage: "music.note.house")
-                            } actions: { Button(fluent("add_source") + "…") { addingSource = true } }
+                    // The queue to resume is not a library, so offline it does not hide that nothing else plays.
+                    if nothing && !editing && restricted {
+                        ContentUnavailableView {
+                            Label(fluent("library_empty_offline"), systemImage: "icloud.slash")
+                        } description: { Text(fluent("library_empty_offline_detail")) } actions: {
+                            Button(fluent("offline_mode_turn_off")) { daemon.setOffline(false) }
+                        }
+                    } else if nothing && !editing && track == nil && daemon.capabilities.pages.isEmpty {
+                        ContentUnavailableView {
+                            Label(fluent("no_albums_found"), systemImage: "opticaldisc")
+                        } description: { Text(fluent("add_music_to_get_started")) } actions: {
+                            Button(fluent("add_source") + "…") { addingSource = true }
                         }
                     }
                 }
@@ -435,8 +441,13 @@ private struct HomeMix: View {
             } else if let error {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(title: Strings.label("for_you", "For You"))
-                    Text(error).foregroundStyle(.secondary).textSelection(.enabled)
-                    Button(fluent("retry")) { refresh += 1 }
+                    ContentUnavailableView {
+                        Label(fluent("for_you_failed"), systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(error).textSelection(.enabled)
+                    } actions: {
+                        Button(Strings.label("retry_now", "Retry Now")) { refresh += 1 }
+                    }
                 }.padding(.horizontal, 28)
             } else if tracks == nil {
                 VStack(alignment: .leading, spacing: 10) {
@@ -525,6 +536,7 @@ private struct FeaturedAlbum: View {
             if editing {
                 Capsule().fill(.secondary).frame(width: 64, height: 5)
                     .padding(9).frame(maxWidth: .infinity).contentShape(.rect)
+                    .pointerStyle(.frameResize(position: .bottom))
                     .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
                         let initial = start ?? layout.height
                         start = initial
