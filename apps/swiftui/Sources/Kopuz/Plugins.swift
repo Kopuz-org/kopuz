@@ -1,5 +1,6 @@
 import AppKit
 import KopuzProto
+import OSLog
 import SwiftUI
 
 typealias PluginAction = Kopuz_V1_PluginAction
@@ -61,6 +62,10 @@ final class Plugins {
         }
     }
 
+    static func canRun(with answer: String) -> Bool {
+        !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private func ask(_ title: String, _ question: String) -> String? {
         let alert = NSAlert()
         alert.messageText = title
@@ -70,7 +75,11 @@ final class Plugins {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+        while alert.runModal() == .alertFirstButtonReturn {
+            if Self.canRun(with: field.stringValue) { return field.stringValue }
+            alert.informativeText = question + "\n" + fluent("prompt_answer_required")
+        }
+        return nil
     }
 }
 
@@ -171,12 +180,10 @@ private struct PluginPanelView: View {
     }
 
     private func runAction(_ id: String) {
-        let action = Plugins.shared.actions.first { $0.plugin == panel.plugin && $0.id == id }
-            ?? PluginAction.with {
-                $0.plugin = panel.plugin
-                $0.id = id
-                $0.label = panel.title
-            }
+        guard let action = Plugins.shared.actions.first(where: { $0.plugin == panel.plugin && $0.id == id }) else {
+            Logger().warning("A plugin panel referenced an unavailable action: \(id, privacy: .private)")
+            return
+        }
         switch target {
         case .albumID(let album): Plugins.shared.run(action, album: album)
         case .artistKey(let artist): Plugins.shared.run(action, artist: artist)
@@ -206,15 +213,46 @@ private struct PluginPanelView: View {
     }
 }
 
+extension Kopuz_V1_PluginInfo {
+    // The daemon checks hosts and grants together against the current listing.
+    var consent: [String] {
+        let grants = [("$playback:control", controlsPlayback), ("$library:read", readsLibrary),
+                      ("$audio:read", readsAudio), ("$storage:own", keepsStorage), ("$folders:read", readsFolders)]
+        return (hasUpdate ? update.network : network) + grants.compactMap { key, held in
+            held || update.addedHosts.contains(key) ? key : nil
+        }
+    }
+
+    var newPermissions: [String] {
+        let grants = [
+            "$server": String(localized: "Connect to the configured server"),
+            "$library:read": String(localized: "Read your library"),
+            "$audio:read": String(localized: "Read audio"),
+            "$storage:own": String(localized: "Keep its own data"),
+            "$playback:control": String(localized: "Control playback"),
+            "$folders:read": String(localized: "Read selected folders")
+        ]
+        return update.addedHosts.map { grants[$0] ?? String(localized: "Connect to \($0)") }
+    }
+}
+
 /// The plugin catalog: what is installed, what the marketplace offers, and updates waiting.
 struct PluginsSettings: View {
     private var daemon: Daemon { .shared }
     @State private var catalog: Kopuz_V1_PluginCatalog?
-    @State private var busy: Set<String> = []
+    @State private var busy: String?
+    @State private var failure: String?
 
     var body: some View {
         SettingsForm {
-            if let catalog {
+            if let failure {
+                LabeledContent {
+                    Button("Retry") { Task { await load() } }
+                } label: {
+                    Text("Couldn’t Load Plugins")
+                    Text(failure).textSelection(.enabled)
+                }
+            } else if let catalog {
                 if catalog.hasMarketplaceError {
                     Section {
                         Label(catalog.marketplaceError, systemImage: "exclamationmark.triangle.fill")
@@ -229,10 +267,11 @@ struct PluginsSettings: View {
                     }
                     ForEach(installed, id: \.id) { row($0) }
                 }
-                if !available.isEmpty {
-                    Section("Available") {
-                        ForEach(available, id: \.id) { row($0) }
+                Section("Marketplace") {
+                    if available.isEmpty && !catalog.hasMarketplaceError {
+                        Text("No plugins available").foregroundStyle(.secondary)
                     }
+                    ForEach(available, id: \.id) { row($0) }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -264,6 +303,19 @@ struct PluginsSettings: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                HStack(spacing: 8) {
+                    Text(plugin.origin == .official ? "Official" : "Community")
+                    if plugin.system { Text("System") }
+                    if !plugin.sandboxed { Text("Native") }
+                    if plugin.integration { Text("Integration") }
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                if plugin.hasUpdate, !plugin.newPermissions.isEmpty {
+                    Label("New permissions: \(plugin.newPermissions.joined(separator: ", "))", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 let reach = permissions(plugin)
                 if !reach.isEmpty {
                     Text(reach.joined(separator: " · "))
@@ -280,27 +332,33 @@ struct PluginsSettings: View {
                 }
             }
             Spacer()
-            buttons(plugin)
+            buttons(plugin).disabled(busy != nil)
         }
         .padding(.vertical, 4)
     }
 
     @ViewBuilder
     private func buttons(_ plugin: Kopuz_V1_PluginInfo) -> some View {
-        if busy.contains(plugin.id) {
+        if busy == plugin.id {
             ProgressView().controlSize(.small)
         } else if plugin.hasInstalledVersion {
             VStack(alignment: .trailing, spacing: 6) {
                 if plugin.hasUpdate {
-                    Button("Update") { install(plugin, network: plugin.update.network, added: plugin.update.addedHosts) }
+                    Button("Update") { install(plugin) }
                         .glassButton(prominent: true)
                 }
-                if !plugin.system {
+                if plugin.integration {
+                    Button("Set Up…") {
+                        UserDefaults.standard.set("integrations", forKey: "settings.tab")
+                        SettingsSelection.shared.query = ""
+                    }
+                }
+                if !plugin.system && plugin.origin == .community {
                     Button("Uninstall", role: .destructive) { uninstall(plugin) }
                 }
             }
-        } else {
-            Button("Install") { install(plugin, network: plugin.network, added: plugin.network) }
+        } else if plugin.origin == .community {
+            Button("Install") { install(plugin) }
         }
     }
 
@@ -325,31 +383,37 @@ struct PluginsSettings: View {
     private func load() async {
         guard let api = daemon.api else { return }
         do {
-            catalog = try await api.getPlugins(.init())
+            let answer = try await api.getPlugins(.init())
+            guard !Task.isCancelled else { return }
+            failure = nil
+            catalog = answer
         } catch {
-            daemon.raise(Notice(level: .error, text: Daemon.describe(error)))
+            if !Task.isCancelled { failure = Daemon.describe(error) }
         }
     }
 
-    private func install(_ plugin: Kopuz_V1_PluginInfo, network: [String], added: [String]) {
-        if !added.isEmpty {
+    private func install(_ plugin: Kopuz_V1_PluginInfo) {
+        guard busy == nil else { return }
+        let network = plugin.consent
+        let requests = plugin.hasUpdate ? plugin.newPermissions : permissions(plugin)
+        if !requests.isEmpty {
             let alert = NSAlert()
-            alert.messageText = String(localized: "Allow \(plugin.name) to connect to the internet?")
-            alert.informativeText = String(localized: "It will reach \(added.joined(separator: ", ")).")
+            alert.messageText = String(localized: "Allow these permissions for \(plugin.name)?")
+            alert.informativeText = requests.joined(separator: "\n")
             alert.addButton(withTitle: String(localized: "Allow"))
             alert.addButton(withTitle: String(localized: "Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        busy.insert(plugin.id)
+        busy = plugin.id
         let id = plugin.id
         Task {
             _ = await daemon.perform { try await $0.installPlugin(.with {
                 $0.id = id
                 $0.network = network
             }) }
-            busy.remove(id)
             await load()
             await Plugins.shared.load()
+            busy = nil
         }
     }
 
@@ -360,13 +424,13 @@ struct PluginsSettings: View {
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        busy.insert(plugin.id)
+        busy = plugin.id
         let id = plugin.id
         Task {
             _ = await daemon.perform { try await $0.uninstallPlugin(.with { $0.id = id }) }
-            busy.remove(id)
             await load()
             await Plugins.shared.load()
+            busy = nil
         }
     }
 }
