@@ -5,6 +5,8 @@ import QtQuick.Controls.Basic as Controls
 
 Rectangle {
     id: bar
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     color: Theme.chrome
     implicitHeight: UiPrefs.playerHeight(width)
     readonly property real factor: UiPrefs.barScale
@@ -48,9 +50,9 @@ Rectangle {
     PlayerInfo {
         id: info
         objectName: "playerInfo"
-        x: bar.edge
+        x: Api.rtl ? bar.width - width - bar.edge : bar.edge
         y: utilities.y + (utilities.height - height) / 2
-        width: Math.max(0, (bar.stacked ? utilities.x : center.x) - x - bar.edge)
+        width: Math.max(0, (bar.stacked ? bar.width - utilities.width - bar.edge : center.x) - 2 * bar.edge)
         height: implicitHeight
         factor: bar.factor
         buttonSize: bar.buttonSize
@@ -66,22 +68,22 @@ Rectangle {
 
         Transport {
             id: transport
-            x: bar.inlineSeek ? 0 : (center.width - width) / 2
+            x: !bar.inlineSeek ? (center.width - width) / 2 : Api.rtl ? center.width - width : 0
             factor: bar.factor
         }
         SeekRow {
             id: seek
             factor: bar.factor
-            x: bar.inlineSeek ? transport.width + bar.edge : 0
+            x: bar.inlineSeek && !Api.rtl ? transport.width + bar.edge : 0
             y: bar.inlineSeek ? (center.height - height) / 2 : transport.height + bar.gap
-            width: center.width - x
+            width: bar.inlineSeek ? center.width - transport.width - bar.edge : center.width
         }
     }
 
     RowLayout {
         id: utilities
         objectName: "playerUtilities"
-        x: bar.width - width - bar.edge
+        x: Api.rtl ? bar.edge : bar.width - width - bar.edge
         y: bar.stacked ? center.y + center.height : 0
         height: bar.height - y
         spacing: bar.gap

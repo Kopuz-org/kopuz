@@ -64,6 +64,8 @@ Popup {
     }
 
     contentItem: ColumnLayout {
+        LayoutMirroring.enabled: Api.rtl
+        LayoutMirroring.childrenInherit: true
         spacing: 16
 
         Icon {

@@ -4,6 +4,7 @@ import QtQuick.Shapes
 Item {
     id: icon
     property string name
+    readonly property bool reversed: LayoutMirroring.enabled && (name === "back" || name === "chevron_left" || name === "chevron_right")
     property string svgPath: Icons.paths[name] || ""
     property color color: Theme.m3onSurface
     property real size: 24
@@ -14,10 +15,11 @@ Item {
     layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
 
     Item {
+        x: icon.reversed ? icon.width : 0
         width: 24
         height: 24
         transform: Scale {
-            xScale: icon.width / 24
+            xScale: (icon.reversed ? -1 : 1) * icon.width / 24
             yScale: icon.height / 24
         }
 

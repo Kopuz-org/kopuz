@@ -5,6 +5,8 @@ import QtQuick.Layouts
 
 PaneSurface {
     id: panel
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     property bool merged: false
     property bool onRight: false
     readonly property bool resizing: grip.pressed

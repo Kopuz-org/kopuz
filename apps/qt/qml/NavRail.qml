@@ -5,6 +5,8 @@ import QtQuick.Layouts
 Rectangle {
     color: Theme.chrome
     id: rail
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     readonly property bool iconsOnly: height < 142 + 58 * (Nav.visibleDestinations.length + 1)
     readonly property bool expanded: UiPrefs.values.railExpanded
     FontMetrics {
@@ -187,7 +189,7 @@ Rectangle {
 
         readonly property bool stacked: !rail.expanded && !small
         implicitHeight: !stacked ? (small ? 44 : Theme.navRowHeight) : rail.iconsOnly ? 44
-            : Math.min(76, (rail.height - 142) / (Nav.visibleDestinations.length + 1))
+            : Math.max(44, Math.min(76, (rail.height - 142) / (Nav.visibleDestinations.length + 1)))
 
         Column {
             anchors.centerIn: parent

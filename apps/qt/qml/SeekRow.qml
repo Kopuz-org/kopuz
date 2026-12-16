@@ -4,6 +4,8 @@ import QtQuick.Layouts
 
 RowLayout {
     id: row
+    LayoutMirroring.enabled: false
+    LayoutMirroring.childrenInherit: true
     property bool clocks: true
     property bool remaining: false
     property real factor: 1

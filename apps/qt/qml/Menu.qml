@@ -100,7 +100,7 @@ Popup {
 
     contentItem: Flickable {
         id: scroller
-        LayoutMirroring.enabled: Api.locale.textDirection === Qt.RightToLeft
+        LayoutMirroring.enabled: Api.rtl
         LayoutMirroring.childrenInherit: true
         implicitHeight: column.implicitHeight
         contentHeight: column.implicitHeight
@@ -204,7 +204,7 @@ Popup {
                 }
                 Icon {
                     visible: !!option.submenu
-                    name: LayoutMirroring.enabled ? "back" : "chevron_right"
+                    name: "chevron_right"
                     size: 18
                     color: Theme.m3onSurfaceVariant
                 }

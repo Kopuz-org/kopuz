@@ -3,6 +3,8 @@ import QtQuick.Layouts
 
 RowLayout {
     id: controls
+    LayoutMirroring.enabled: false
+    LayoutMirroring.childrenInherit: true
     property real factor: 1
     property bool large: false
     readonly property real buttonSize: Math.round(Theme.spacing.large * 2 * factor)

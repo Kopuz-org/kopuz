@@ -30,6 +30,7 @@ TestCase {
     function test_queueAtStartup_data() { return test_supportingPane_data() }
 
     function test_queueAtStartup(data) {
+        failOnWarning(/Radius .*cannot be less than 0/)
         Theme.forced = data.tag
         Store.configView = { config: {} }
         Daemon.page = "nosetup,minimum,library:songs,queue"

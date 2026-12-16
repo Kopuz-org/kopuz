@@ -73,6 +73,59 @@ TestCase {
         compare(Daemon.language, "auto")
     }
 
+    Component { id: player; PlayerBar { width: 1280 } }
+    Component {
+        id: shelf
+        Shelf {
+            LayoutMirroring.enabled: Api.rtl
+            LayoutMirroring.childrenInherit: true
+            width: 800
+            model: 20
+            delegate: Tile { title: "Album" }
+        }
+    }
+
+    function test_rtl_data() { return [{tag:"kopuz"}, {tag:"material"}] }
+    function test_rtl(data) {
+        Theme.forced = data.tag
+        UiPrefs.load([])
+        const bar = createTemporaryObject(player, test)
+        const info = findChild(bar, "playerInfo")
+        const utilities = findChild(bar, "playerUtilities")
+        const center = findChild(bar, "playerCenter")
+        const transport = center.children[0]
+        for (const language of ["en", "ar", "he", "en"]) {
+            Store.configView = { config: { language, reduceAnimations: true } }
+            const reverse = language !== "en"
+            for (const width of [720, 1280]) {
+                bar.width = width
+                waitForPolish(bar)
+                verify(reverse ? utilities.x + utilities.width <= info.x : info.x + info.width <= utilities.x)
+                compare(info.LayoutMirroring.enabled, reverse)
+                verify(!transport.LayoutMirroring.enabled)
+                verify(transport.children[1].x < transport.children[3].x)
+            }
+            const row = createTemporaryObject(shelf, test)
+            waitForRendering(row)
+            const list = row.viewport
+            compare(row.reversed, reverse)
+            const start = list.contentX
+            compare(row.currentPage, 0)
+            const forward = findChild(row, "shelfForward")
+            const back = findChild(row, "shelfBack")
+            verify(!forward.disabled && back.disabled)
+            forward.clicked()
+            verify(reverse ? list.contentX < start : list.contentX > start)
+            compare(row.currentPage, 1)
+            back.clicked()
+            compare(list.contentX, start)
+            row.showPage(2)
+            compare(row.currentPage, 2)
+            row.showPage(0)
+            compare(list.contentX, start)
+        }
+    }
+
     function test_liveBindings() {
         Daemon.translations = {
             en: { home: "Home", qt_theme_source: "Theme source", mac_new_playlist: "New Playlist" },
@@ -94,6 +147,7 @@ TestCase {
     }
 
     function cleanup() {
+        Theme.forced = ""
         Api.waiting = []
         Daemon.translations = ({})
         Store.configView = { config: {} }

@@ -29,6 +29,8 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
+            LayoutMirroring.enabled: Api.rtl
+            LayoutMirroring.childrenInherit: true
             Layout.fillHeight: true
             spacing: Theme.spacing.normal
             Cover {

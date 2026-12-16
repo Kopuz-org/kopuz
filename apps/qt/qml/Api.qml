@@ -221,6 +221,7 @@ QtObject {
     }
 
     readonly property var locale: language === "auto" ? Qt.locale() : Qt.locale(language === "gr" ? "el" : language)
+    readonly property bool rtl: locale.textDirection === Qt.RightToLeft
     function timestamp(unix) {
         return unix > 0 ? new Date(unix * 1000).toLocaleString(locale, Locale.ShortFormat) : ""
     }

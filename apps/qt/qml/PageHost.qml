@@ -13,7 +13,7 @@ FocusScope {
     property bool frozen: false
     property bool awaiting: false
     property int generation: 0
-    property var snapshot: null
+    readonly property bool snapshot: cover.status === Image.Ready
     property bool settled: false
     readonly property bool waiting: awaiting || !settled || Api.initialReads > 0
     onWaitingChanged: if (!waiting && frozen) Qt.callLater(whenReady)
@@ -95,14 +95,14 @@ FocusScope {
         if (!selected || selected.survives || frozen) return
         const mine = ++generation
         leave.stop()
-        snapshot = null
+        cover.source = ""
         frozen = true
         awaiting = requested
         settled = false
         patience.restart()
         selected.grabToImage(result => {
             if (host && host.generation === mine && host.frozen && !leave.running)
-                host.snapshot = result
+                cover.source = result.url
         })
     }
     function rebuild() {
@@ -131,7 +131,7 @@ FocusScope {
     }
     function release() {
         frozen = false
-        snapshot = null
+        cover.source = ""
     }
     Timer { id: settle; interval:50; onTriggered: host.settled = true }
     Timer { id: patience; interval:1500; onTriggered: host.reveal() }
@@ -139,9 +139,7 @@ FocusScope {
         id: cover
         anchors.fill: parent
         z: 1
-        source: host.snapshot?.url ?? ""
-        visible: !!host.snapshot
-        cache: false
+        visible: host.snapshot
     }
     NumberAnimation {
         id: leave

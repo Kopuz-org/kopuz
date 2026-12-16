@@ -131,7 +131,8 @@ ColumnLayout {
     Component {
         id: hero
         Item {
-            implicitHeight: banner.implicitHeight
+            implicitHeight: section.editing || UiPrefs.values.homeHeroHeight !== UiPrefs.defaults.homeHeroHeight
+                ? banner.implicitHeight : Math.min(banner.implicitHeight, Math.max(168, section.page.height * 0.6))
             HomeHero {
                 id: banner
                 anchors.fill: parent

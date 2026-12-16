@@ -79,7 +79,8 @@ MouseArea {
             owner.axis = across ? 1 : 2
         const lateral = owner.axis === 1
         const target = lateral ? (horizontal ? wheel : null) : owner
-        const distance = lateral && (!shifted || delta.x) ? delta.x : delta.y
+        const distance = lateral && (!shifted || delta.x) ? delta.x
+            : shifted && horizontal && LayoutMirroring.enabled ? -delta.y : delta.y
         if (target && target.horizontal === lateral && distance)
             target.move(pixels ? -distance : -distance * target.step / 120, !pixels && !phased)
         if (gesture && event.phase !== Qt.ScrollEnd)

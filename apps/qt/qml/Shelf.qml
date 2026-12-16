@@ -14,7 +14,7 @@ ColumnLayout {
         if (positions && positionKey && list.count && list.width > 0) {
             list.forceLayout()
             const offset = positions.get(positionKey) || 0
-            list.contentX = list.wheel.clamp(list.wheel.lowest + offset)
+            list.contentX = list.wheel.clamp(start + direction * offset)
         }
     }
     property Timer restore: Timer {
@@ -30,18 +30,22 @@ ColumnLayout {
     readonly property alias viewport: list
     readonly property real pageWidth: Math.max(0, list.width - list.leftMargin - list.rightMargin)
     readonly property real pageStep: pageWidth + list.spacing
-    readonly property int currentPage: Math.max(0, Math.round((list.contentX - list.wheel.lowest) / pageStep))
+    readonly property bool reversed: list.effectiveLayoutDirection === Qt.RightToLeft
+    readonly property int direction: reversed ? -1 : 1
+    readonly property real start: reversed ? list.wheel.highest : list.wheel.lowest
+    readonly property real offset: direction * (list.contentX - start)
+    readonly property int currentPage: Math.max(0, Math.round(offset / pageStep))
 
     spacing: 12
 
     property var more: null
     property real rowHeight: tileWidth + Theme.spacing.extraLarge * 2
-    function step(direction) {
-        list.wheel.move(direction * pageStep, true)
+    function step(delta) {
+        list.wheel.move(direction * delta * pageStep, true)
     }
 
     function showPage(index) {
-        list.wheel.move(list.wheel.lowest + index * pageStep - list.contentX, false)
+        list.wheel.move(start + direction * index * pageStep - list.contentX, false)
     }
 
     RowLayout {
@@ -81,7 +85,7 @@ ColumnLayout {
             id: back
             objectName: "shelfBack"
             visible: shelf.alwaysArrows || list.contentWidth + list.leftMargin + list.rightMargin > list.width
-            disabled: list.atXBeginning
+            disabled: shelf.reversed ? list.atXEnd : list.atXBeginning
             icon: "chevron_left"
             tip: Api.t("discover_scroll_back")
             onClicked: shelf.step(-1)
@@ -89,7 +93,7 @@ ColumnLayout {
         IconButton {
             objectName: "shelfForward"
             visible: back.visible
-            disabled: list.atXEnd
+            disabled: shelf.reversed ? list.atXBeginning : list.atXEnd
             icon: "chevron_right"
             tip: Api.t("discover_scroll_forward")
             onClicked: shelf.step(1)
@@ -117,7 +121,7 @@ ColumnLayout {
             onModelChanged: if (shelf.positionKey) shelf.restore.restart()
             onContentXChanged: {
                 if (shelf.positions && shelf.positionKey && !shelf.restore.running && count && contentWidth > 0)
-                    shelf.positions.set(shelf.positionKey, contentX - wheel.lowest)
+                    shelf.positions.set(shelf.positionKey, shelf.direction * (contentX - shelf.start))
             }
             activeFocusOnTab: count > 0 && !!Nav.rowTarget(currentItem)
             keyNavigationEnabled: activeFocusOnTab

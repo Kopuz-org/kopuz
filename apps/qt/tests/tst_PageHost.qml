@@ -91,7 +91,7 @@ TestCase {
         const radio = host.currentItem
         Store.switchingTo = "b"
         verify(host.frozen && !radio.enabled)
-        tryVerify(() => !!host.snapshot)
+        tryCompare(host, "snapshot", true)
         Store.activeSource = {name:"Library",id:"b"}
         Store.switchingTo = ""
         Api.initialReads = 1
@@ -125,7 +125,7 @@ TestCase {
         Nav.back()
         tryCompare(host.selected,"opacity",1)
         Store.switchingTo = "b"
-        tryVerify(() => !!host.snapshot)
+        tryCompare(host, "snapshot", true)
         Store.activeSource = {id:"b",name:"Studio"}
         Store.switchingTo = ""
         tryVerify(() => !host.frozen)

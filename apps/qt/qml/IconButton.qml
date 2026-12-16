@@ -44,9 +44,9 @@ Item {
         anchors.fill: parent
         radius: !Theme.material ? Theme.corner(button.round) : area.pressed ? button.squared : (button.toggle && button.checked ? button.squared : button.round)
         property real join: area.pressed ? 10 : button.checked ? button.round : 5
-        topLeftRadius: button.connected ? (button.first ? button.round : join) : radius
+        topLeftRadius: button.connected ? ((button.LayoutMirroring.enabled ? button.last : button.first) ? button.round : join) : radius
         bottomLeftRadius: topLeftRadius
-        topRightRadius: button.connected ? (button.last ? button.round : join) : radius
+        topRightRadius: button.connected ? ((button.LayoutMirroring.enabled ? button.first : button.last) ? button.round : join) : radius
         bottomRightRadius: topRightRadius
         Behavior on join { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
         color: {

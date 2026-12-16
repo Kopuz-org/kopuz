@@ -43,7 +43,8 @@ ApplicationWindow {
     readonly property bool framelessDrag: Desktop.titlebar !== "system" && Desktop.frame !== "off" && visibility !== Window.FullScreen
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
     readonly property int playerHeight: UiPrefs.playerHeight(scene.width / uiScale)
-    readonly property real uiScale: Math.min(scene.width / 720, scene.height / 480, UiPrefs.values.scale / 100)
+    readonly property real uiScale: scene.width > 0 && scene.height > 0
+        ? Math.min(scene.width / 720, scene.height / 480, UiPrefs.values.scale / 100) : 1
     readonly property real floatingInset: Nav.nowPlaying || !picked.visible ? 0
         : Math.ceil((picked.height + picked.anchors.bottomMargin - bottomInset) / uiScale)
     Binding {
@@ -532,7 +533,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
-            readonly property bool rtl: Api.locale.textDirection === Qt.RightToLeft
+            readonly property bool rtl: Api.rtl
             readonly property bool rightPanel: (UiPrefs.values.panelSide === "right") !== rtl
             readonly property bool hasSidebar: !Theme.material && Nav.railVisible
             readonly property bool merged: hasSidebar || (rail.visible && rail.expanded)
@@ -666,6 +667,8 @@ ApplicationWindow {
 
                     Rectangle {
                         id: backBar
+                        LayoutMirroring.enabled: Api.rtl
+                        LayoutMirroring.childrenInherit: true
                         anchors.top: stack.top
                         anchors.horizontalCenter: stack.horizontalCenter
                         width: stack.width
@@ -1089,6 +1092,8 @@ ApplicationWindow {
 
     SelectionBar {
         id: picked
+        LayoutMirroring.enabled: Api.rtl
+        LayoutMirroring.childrenInherit: true
         parent: scene
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom

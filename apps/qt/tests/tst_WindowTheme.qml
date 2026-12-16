@@ -82,12 +82,12 @@ TestCase {
         if (item instanceof Text && item.text) {
             verify(Theme.contrast(item.color, fill) >= 4.5, item.text + " on " + fill)
             ++counts.text
-        } else if (item instanceof IconButton) {
+        } else if (item.iconColor !== undefined && item.connected !== undefined) {
             const ground = item.connected ? (item.checked ? Theme.primary : Theme.surfaceContainerHighest)
                 : item.kind === "tonal" ? Theme.secondaryContainer : fill
             verify(Theme.contrast(item.iconColor, ground) >= 3, item.icon + " on " + ground)
             ++counts.icons
-        } else if (item instanceof PlayBlob) {
+        } else if (item.ink !== undefined && item.fill !== undefined) {
             verify(Theme.contrast(item.ink, item.fill) >= 3)
             verify(Theme.contrast(item.fill, fill) >= 3)
             ++counts.icons
@@ -103,7 +103,7 @@ TestCase {
         Store.configView = { config: { reduceAnimations: true, uiStyle: data.style === "material" ? "UI_STYLE_MATERIAL3" : "UI_STYLE_NORMAL" } }
         Store.track = { key: "music", title: "Test song", artist: "Test artist", durationMs: 180000 }
         Daemon.page = "nosetup,nav:left,library:songs"
-        const view = createTemporaryObject(shell, test)
+        const view = createTemporaryObject(shell, test, { visible: true })
         verify(!!view)
         const root = view.contentItem
         const dark = (data.mode === "system" ? data.system : data.mode) === "dark"
@@ -120,6 +120,7 @@ TestCase {
         checkSurface(createTemporaryObject(menu, root).background, dark)
         const bar = findChild(root, "playerLoader").item
         checkSurface(bar, dark)
+        tryVerify(() => isFinite(bar.width) && bar.width > 0)
         const counts = { text: 0, icons: 0 }
         checkControls(bar, bar.color, counts)
         verify(counts.text >= 3 && counts.icons >= 5)

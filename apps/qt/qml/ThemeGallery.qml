@@ -21,11 +21,12 @@ Dialog {
     onAboutToShow: {
         grid.currentIndex = Math.max(0, names.indexOf(Theme.themeName))
         grid.positionViewAtIndex(grid.currentIndex, GridView.Contain)
-        grid.forceActiveFocus()
     }
+    onOpened: grid.forceActiveFocus()
 
     GridView {
         id: grid
+        objectName: "themeChoices"
         Layout.fillWidth: true
         Layout.preferredHeight: Math.min(contentHeight, (gallery.parent ? gallery.parent.height : 700) - 240)
         clip: true
@@ -37,6 +38,8 @@ Dialog {
         activeFocusOnTab: true
         highlightMoveDuration: 0
         Controls.ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainerHigh }
+        Keys.onShortcutOverride: event => event.accepted = event.modifiers === Qt.NoModifier &&
+            [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)
         Keys.onReturnPressed: gallery.choose(currentIndex)
         Keys.onEnterPressed: gallery.choose(currentIndex)
         Keys.onSpacePressed: gallery.choose(currentIndex)

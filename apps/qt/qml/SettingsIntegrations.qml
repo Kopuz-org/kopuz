@@ -67,6 +67,7 @@ SettingsPane {
         model: pane.integrations
         delegate: IntegrationCard {
             required property var modelData
+            objectName: "integration." + modelData.id
             integration: modelData
             onChanged: pane.load()
         }

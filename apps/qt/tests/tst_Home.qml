@@ -124,6 +124,19 @@ TestCase {
         last("RefreshForYou").fail({ message: "offline" })
         compare(lib.mixError, "offline")
     }
+    function test_shortWindow_data() { return test_browse_data() }
+    function test_shortWindow(data) {
+        Theme.forced = data.tag
+        UiPrefs.move(UiPrefs.homeOrderKey, UiPrefs.home, 1, 0)
+        const page = open()
+        fill()
+        page.anchors.fill = undefined
+        page.width = 600
+        page.height = 286
+        const play = findChild(page, "heroPlay")
+        tryVerify(() => play.visible && play.width > 0 && play.mapToItem(page, 0, play.height).y < page.height)
+        compare(UiPrefs.values.homeHeroHeight, 300)
+    }
     function test_edit_data() { return test_browse_data() }
     function test_edit(data) {
         Theme.forced = data.tag

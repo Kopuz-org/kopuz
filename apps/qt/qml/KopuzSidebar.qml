@@ -4,6 +4,8 @@ import QtQuick.Layouts
 
 Rectangle {
     id: sidebar
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     implicitWidth: UiPrefs.tileWidth
     implicitHeight: scroller.contentHeight
     color: Theme.surface

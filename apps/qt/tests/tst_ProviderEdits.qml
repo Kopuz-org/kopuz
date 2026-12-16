@@ -81,9 +81,7 @@ TestCase {
         const old = last("GetIntegrations")
         pane.load()
         compare(old, last("GetIntegrations"))
-        const card = input.parent.parent
-        let host = card
-        while (host && !(host instanceof IntegrationCard)) host = host.parent
+        const host = findChild(pane, "integration." + integration.id)
         verify(!!host)
         host.run("SetIntegrationSettings", {id:integration.id, values:[{key:"provider",value:"Ab"}]})
         last("SetIntegrationSettings").fail({message:"Denied"})

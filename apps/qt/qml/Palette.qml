@@ -401,7 +401,7 @@ Popup {
     }
 
     contentItem: ColumnLayout {
-        LayoutMirroring.enabled: Api.locale.textDirection === Qt.RightToLeft
+        LayoutMirroring.enabled: Api.rtl
         LayoutMirroring.childrenInherit: true
         spacing: 0
 

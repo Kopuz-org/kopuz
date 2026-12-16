@@ -5,6 +5,8 @@ import Kopuz
 
 Rectangle {
     id: setup
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     color: Theme.surface
     signal finished()
     property int step: 0

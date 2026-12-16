@@ -4,6 +4,8 @@ import QtQuick.Layouts
 
 Item {
     id: panel
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     required property string kind
     property bool sheet: false
     property bool onLeft: false
@@ -47,6 +49,8 @@ Item {
                 icon: panel.stacked ? "expand_more" : panel.onLeft ? "chevron_left" : "chevron_right"
                 tip: Api.t("hide_side_panel")
                 LayoutMirroring.enabled: false
+                LayoutMirroring.childrenInherit: true
+
                 Layout.preferredWidth: implicitWidth
                 onClicked: panel.fold()
             }

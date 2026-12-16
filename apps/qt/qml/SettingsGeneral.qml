@@ -70,7 +70,6 @@ SettingsPane {
         }
         SettingRow {
             title: Api.t("theme_editor")
-            subtitle: Api.t("theme_description")
             TextButton {
                 text: Api.t("marketplace_theme_open_editor")
                 icon: "edit"

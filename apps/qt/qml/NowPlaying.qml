@@ -4,6 +4,8 @@ import QtQuick.Layouts
 
 Rectangle {
     id: player
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     property var stageWindow: null
     property real leadingInset: 0
     color: Theme.surface
@@ -11,7 +13,7 @@ Rectangle {
     readonly property bool liked: !!song && Store.isFavorite(song.key)
     readonly property var origin: Nav.playingFrom(song)
     readonly property bool useBar: !stageWindow && !!Store.config.fullscreenUsePlayerBar
-    readonly property bool onLeft: UiPrefs.values.sheetSide === "left"
+    readonly property bool onLeft: (UiPrefs.values.sheetSide === "left") !== Api.rtl
     readonly property bool stacked: height > width * 1.2
     readonly property bool folded: UiPrefs.values.sheetFolded
     readonly property string side: UiPrefs.values.sheetTab === "panels" && !panel.pluginTabs.length ? "queue" : UiPrefs.values.sheetTab
@@ -97,7 +99,7 @@ Rectangle {
 
     IconButton {
         id: closeButton
-        x: player.inset + player.leadingInset
+        x: Api.rtl ? player.width - width - player.inset : player.inset + player.leadingInset
         y: player.inset
         icon: "expand_more"
         kind: "tonal"
@@ -324,6 +326,8 @@ Rectangle {
             x: player.stacked ? (layout.width - width) / 2 : player.onLeft ? 0 : layout.width - width
             y: player.stacked ? layout.height - height : (layout.height - height) / 2
             visible: player.folded
+            LayoutMirroring.enabled: false
+            LayoutMirroring.childrenInherit: true
             icon: player.stacked ? "arrow_up" : player.onLeft ? "chevron_right" : "chevron_left"
             tip: Api.t("show_side_panel")
             kind: "tonal"
