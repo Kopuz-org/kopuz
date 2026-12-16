@@ -607,7 +607,7 @@ private struct NowPlayingCard: View {
     // The same plus the full buttons and the Up Next column.
     private nonisolated static let upNextWidth: CGFloat = 760
     // The symbols have different heights, which otherwise size the glass capsules a point apart.
-    private static let labelHeight: CGFloat = 18
+    private static let labelHeight: CGFloat = 22
 
     var body: some View {
         let ref = HomePage.Banner.song(track, album: album).artwork
@@ -728,14 +728,15 @@ private struct NowPlayingCard: View {
         HStack(spacing: 8) {
             Button { daemon.toggle() } label: {
                 Image(systemName: daemon.playing ? "pause.fill" : "play.fill")
+                    .frame(width: Self.labelHeight, height: Self.labelHeight)
             }
             .accessibilityLabel(daemon.playing ? "Pause" : "Play")
-            .pageAction(circle: true)
+            .pageAction(prominent: true, circle: true)
             if !track.albumID.isEmpty {
                 Button { shell.openAlbum(of: track) } label: {
                     Label("Open Album", systemImage: "square.stack").frame(height: Self.labelHeight)
                 }
-                .glassButton(prominent: true)
+                .glassButton()
             }
             if daemon.capabilities.trackRadio {
                 startMix { Playback.shared.playSong(track, radio: true) }

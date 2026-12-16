@@ -244,13 +244,27 @@ struct RedrawTests {
         #expect(saved.wrappedValue[visibility: "album"] == .visible)
     }
 
+    @Test @MainActor func automaticToolbarMetricsAndPlaybackProminence() throws {
+        #expect(InterfaceScale.overrideSize(at: 100) == nil)
+        #expect(InterfaceScale.overrideSize(at: 110) == nil)
+        #expect(InterfaceScale.overrideSize(at: 80) == .small)
+        #expect(InterfaceScale.overrideSize(at: 125) == .large)
+        let source = try Self.source("InterfaceScale.swift")
+        #expect(!source.contains(#".transformEnvironment(\.controlSize)"#))
+        let home = try Self.source("HomePage.swift")
+        let play = try #require(home.range(of: #".accessibilityLabel(daemon.playing ? "Pause" : "Play")"#))
+        let action = home[play.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(action.hasPrefix(".pageAction(prominent: true, circle: true)"))
+        #expect(try Self.source("Appearance.swift").contains(".buttonStyle(.glassProminent)"))
+    }
+
     @Test @MainActor func switchingInspectorKeepsToolbarAndPicker() async throws {
         let shell = Shell.shared
         let previous = (shell.inspector, shell.pane)
         defer { (shell.inspector, shell.pane) = previous }
         shell.inspector = true
         shell.pane = .queue
-        let controller = NSHostingController(rootView: InspectorColumn(room: ColumnRoom()))
+        let controller = NSHostingController(rootView: InspectorColumn(room: ColumnRoom()).modifier(InterfaceScale()))
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false

@@ -4,21 +4,31 @@ struct InterfaceScale: ViewModifier {
     static let values = [80, 90, 100, 110, 125, 140]
     @WindowSetting("interface.scale") private var percent = 100
 
+    static func overrideSize(at percent: Int) -> ControlSize? {
+        switch percent {
+        case 80, 90: .small
+        case 125, 140: .large
+        default: nil
+        }
+    }
+
     func body(content: Content) -> some View {
-        let scale = Self.values.contains(percent) ? percent : 100
-        content
-            .transformEnvironment(\.font) { font in
-                if scale != 100, font == nil {
-                    font = .system(size: NSFont.systemFontSize * CGFloat(scale) / 100)
+        // Writing even the existing controlSize makes it explicit. Toolbars need automatic sizing.
+        if percent == 100 || !Self.values.contains(percent) {
+            content
+        } else {
+            let ratio = CGFloat(percent) / 100
+            let scaled = content
+                .transformEnvironment(\.font) { font in
+                    if font == nil { font = .system(size: NSFont.systemFontSize * ratio) }
                 }
+                .transformEnvironment(\.defaultMinListRowHeight) { $0 *= ratio }
+            if let size = Self.overrideSize(at: percent) {
+                scaled.controlSize(size)
+            } else {
+                scaled
             }
-            .transformEnvironment(\.controlSize) { size in
-                if scale <= 90 { size = .small }
-                if scale >= 125 { size = .large }
-            }
-            .transformEnvironment(\.defaultMinListRowHeight) { height in
-                height *= CGFloat(scale) / 100
-            }
+        }
     }
 }
 

@@ -224,9 +224,14 @@ struct InspectorColumn: View {
             // toolbar, and with it the full height of the window.
             .toolbar {
                 if !shell.fullPlayer {
-                    if shell.inspector { InspectorSwitcher() }
-                    InspectorToggle()
-                    SearchButton()
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if shell.inspector { InspectorSwitcher() }
+                        InspectorToggle()
+                    }
+                    if #available(macOS 26, *) {
+                        ToolbarSpacer(.fixed, placement: .primaryAction)
+                    }
+                    ToolbarItem(placement: .primaryAction) { SearchButton() }
                 }
             }
             .inspectorColumnWidth(min: 260, ideal: 290, max: min(420, 300 + room.extra * 0.6))
