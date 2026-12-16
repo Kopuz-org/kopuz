@@ -423,3 +423,49 @@ import SwiftUI
     selection.reconcile(old: ["a", "a", "b"], new: ["a", "a", "b", "c"])
     #expect(selection.picked.count == 4)
 }
+
+@Test func libraryFiltersUseInclusiveYearsAndOmitInactiveConstraints() {
+    var filter = LibraryFilter()
+    #expect(filter.tracks == Kopuz_V1_TrackFilter())
+    #expect(filter.albums == Kopuz_V1_AlbumQuery())
+    filter.search = "Björk"
+    filter.genre = "Pop"
+    filter.decade = 1990
+    filter.favorites = true
+    filter.downloaded = true
+    #expect(filter.tracks.favorite && filter.tracks.downloaded)
+    #expect(filter.tracks.search == filter.albums.search)
+    #expect(filter.tracks.genre == "Pop")
+    #expect(filter.tracks.yearFrom == 1990 && filter.albums.yearTo == 1999)
+    #expect(LibraryFilter.decades(1983, 2004) == [1980, 1990, 2000])
+    #expect(LibraryFilter.decades(0, 2004).isEmpty)
+    #expect(LibraryFilter.decades(2010, 2000).isEmpty)
+}
+
+@Test func playlistGridFiltersInsideFoldersAndRetainsFolderOrder() {
+    let entries = ["Beta", "Alpha", "Delta", "Gamma"].enumerated().map { index, name in
+        Playlist.with {
+            $0.id = name
+            $0.name = name
+            $0.trackKeys = Array(repeating: "track", count: index + 1)
+        }
+    }
+    let folder = Kopuz_V1_PlaylistFolderInfo.with {
+        $0.id = "folder"
+        $0.name = "Mixes"
+        $0.playlistIds = ["Gamma", "Alpha"]
+    }
+    func grid(_ query: String = "", inside: Bool = false, by order: GridOrder = .title, descending: Bool = false) -> [LibraryCard] {
+        LibraryCard.playlists(entries, folders: [folder], inside: inside ? folder : nil,
+                              filter: LibraryFilter(search: query), sort: order, descending: descending,
+                              server: false, downloads: ["track"])
+    }
+    #expect(grid().map(\.title) == ["Mixes", "Beta", "Delta"])
+    #expect(grid("ALP").map(\.title) == ["Alpha"])
+    #expect(grid("mIx").map(\.title) == ["Mixes"])
+    #expect(grid(inside: true).map(\.title) == ["Gamma", "Alpha"])
+    #expect(grid(by: .songs, descending: true).map(\.title) == ["Mixes", "Delta", "Beta"])
+    #expect(grid().last?.downloaded == 3)
+    #expect(GridOrder.played.albumField == .lastPlayed)
+    #expect(GridOrder.albums.artistField == .albumCount)
+}

@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            Self.keepForText(event) || Self.playPause(on: event) ? nil : event
+            Self.keepForText(event) || Shell.shared.libraryShortcut(event) || Self.playPause(on: event) ? nil : event
         }
         ScrollActivity.start()
         // All player windows share one subscription, including when the library is closed.

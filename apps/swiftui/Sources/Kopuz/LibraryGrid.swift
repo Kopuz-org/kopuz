@@ -1,0 +1,492 @@
+import KopuzProto
+import SwiftUI
+
+enum GridFacet: String {
+    case albums, artists, playlists
+
+    var sorting: [GridOrder] {
+        switch self {
+        case .albums: [.title, .artist, .year, .played, .added]
+        case .artists: [.title, .songs, .albums]
+        case .playlists: [.title, .songs]
+        }
+    }
+
+    var noun: String {
+        switch self {
+        case .albums: "album"
+        case .artists: "artist"
+        case .playlists: "playlist"
+        }
+    }
+}
+
+enum GridOrder: String {
+    case title = "Name", artist = "Artist", year = "Year", played = "Last Played"
+    case added = "Recently Added", songs = "Song Count", albums = "Album Count"
+
+    var albumField: Kopuz_V1_AlbumOrderField {
+        switch self {
+        case .artist: .artist
+        case .year: .year
+        case .played: .lastPlayed
+        case .added: .recentlyAdded
+        default: .title
+        }
+    }
+
+    var artistField: Kopuz_V1_ArtistOrderField {
+        switch self {
+        case .songs: .trackCount
+        case .albums: .albumCount
+        default: .name
+        }
+    }
+}
+
+struct LibraryCard: Identifiable {
+    let title: String
+    let subtitle: String
+    let artwork: Kopuz_V1_ArtworkRef?
+    let route: Route
+    let target: PlayTarget?
+    var playlist: Playlist?
+    var folder: Kopuz_V1_PlaylistFolderInfo?
+    var downloaded = 0
+
+    var id: Route { route }
+
+    var symbol: String {
+        if folder != nil { return "folder" }
+        if playlist != nil { return "music.note.list" }
+        if case .artist = route { return "music.microphone" }
+        return "square.stack"
+    }
+
+    static func playlists(_ all: [Playlist], folders: [Kopuz_V1_PlaylistFolderInfo],
+                          inside: Kopuz_V1_PlaylistFolderInfo?, filter: LibraryFilter,
+                          sort: GridOrder, descending: Bool, server: Bool, downloads: Set<String>) -> [Self] {
+        let catalog = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var cards: [Self] = []
+        let entries: [Playlist]
+        if let inside {
+            entries = inside.playlistIds.compactMap { catalog[$0] }.filter { filter.matches($0.name) }
+        } else {
+            for folder in folders where filter.matches(folder.name) {
+                let first = folder.playlistIds.first.flatMap { catalog[$0] }
+                cards.append(Self(title: folder.name, subtitle: counted(folder.playlistIds.count, "playlist"),
+                                  artwork: first?.hasArtwork == true ? first?.artwork : nil,
+                                  route: .playlistFolder(folder.id), target: nil, folder: folder))
+            }
+            let filed = Set(folders.flatMap(\.playlistIds))
+            entries = all.filter { filter.matches($0.name) && (!filter.search.isEmpty || !filed.contains($0.id)) }
+                .sorted { a, b in
+                    if sort == .songs, a.trackKeys.count != b.trackKeys.count {
+                        return descending ? a.trackKeys.count > b.trackKeys.count : a.trackKeys.count < b.trackKeys.count
+                    }
+                    return a.name.localizedStandardCompare(b.name) == (descending ? .orderedDescending : .orderedAscending)
+                }
+        }
+        for playlist in entries {
+            let count = counted(playlist.trackKeys.count, "song")
+            cards.append(Self(title: playlist.name, subtitle: server ? "Server Playlist · \(count)" : count,
+                              artwork: playlist.hasArtwork ? playlist.artwork : nil,
+                              route: .playlist(playlist.id), target: .playlist(playlist.id), playlist: playlist,
+                              downloaded: playlist.trackKeys.count(where: { downloads.contains($0) })))
+        }
+        return cards
+    }
+
+    @MainActor @ViewBuilder var menu: some View {
+        switch route {
+        case .album(let id, let title): AlbumMenu(id: id, title: title)
+        case .artist(let key, let name): ArtistMenu(key: key, name: name)
+        case .playlist: if let playlist { PlaylistActions(playlist: playlist) }
+        case .playlistFolder: if let folder { FolderMenu(folder: folder) }
+        default: EmptyView()
+        }
+    }
+
+    @MainActor func songs(_ api: KopuzClient, playlists: [Playlist]) async throws -> [Track] {
+        switch route {
+        case .album(let id, _):
+            return try await readAll { page in
+                let result = try await api.getAlbumTracks(.with { $0.id = id; $0.page = page })
+                return (result.items, result.total)
+            }
+        case .artist(let key, _):
+            return try await readAll { page in
+                let result = try await api.getArtistTracks(.with { $0.key = key; $0.page = page })
+                return (result.items, result.total)
+            }
+        default:
+            let keys = playlist?.trackKeys ?? folder?.playlistIds.flatMap { id in
+                playlists.first { $0.id == id }?.trackKeys ?? []
+            } ?? []
+            let songs = try await api.getTracksByKeys(.with { $0.keys = keys }).items
+            let lookup = Dictionary(songs.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            return keys.compactMap { lookup[$0] }
+        }
+    }
+}
+
+struct LibraryGridPage: View {
+    private var daemon: Daemon { .shared }
+    let facet: GridFacet
+    let folderID: String?
+    @AppStorage private var sort: GridOrder
+    @AppStorage private var descending: Bool
+    @AppStorage private var list: Bool
+    @AppStorage private var size: Int
+    @AppStorage("library.images") private var images = true
+    @State private var cards: [LibraryCard]?
+    @State private var letters: [Kopuz_V1_LetterOffset] = []
+    @State private var downloads = Set<String>()
+    @State private var filter = LibraryFilter()
+    @State private var error: String?
+    @State private var retry = 0
+    @State private var selection = RowSelection()
+    @State private var position = ScrollPosition(idType: Route.self)
+    @State private var width: CGFloat = 900
+    @State private var typed = ""
+    @State private var lastTyped = ContinuousClock.now
+    @FocusState private var focused: Bool
+
+    init(_ facet: GridFacet, folderID: String? = nil) {
+        self.facet = facet
+        self.folderID = folderID
+        let key = facet.rawValue
+        _sort = AppStorage(wrappedValue: .title, "\(key).order")
+        _descending = AppStorage(wrappedValue: false, "\(key).descending")
+        _list = AppStorage(wrappedValue: false, "\(key).list")
+        _size = AppStorage(wrappedValue: 180, "\(key).tile")
+    }
+
+    private var folder: Kopuz_V1_PlaylistFolderInfo? { daemon.folders.first { $0.id == folderID } }
+    private var title: LocalizedStringKey { folderID == nil ? LocalizedStringKey(fluent(facet.rawValue)) : "\(folder?.name ?? "Folder")" }
+    private var columns: Int { list ? 1 : max(1, Int((width - 56 + 18) / CGFloat(size + 18))) }
+
+    private struct Request: Equatable {
+        let filter: LibraryFilter
+        let sort: GridOrder
+        let descending: Bool
+        let generation: Int
+        let retry: Int
+        let folder: String?
+        let source: String?
+    }
+
+    var body: some View {
+        let request = Request(filter: filter, sort: sort, descending: descending,
+                              generation: daemon.generation(facet == .albums ? .albums : facet == .artists ? .artists : .playlists),
+                              retry: retry, folder: folderID, source: daemon.activeSource?.id)
+        VStack(spacing: 0) {
+            header
+            LibraryFilterBar(filter: $filter, scope: facet == .albums ? .albums : .names)
+            controls
+            if let error {
+                ContentUnavailableView {
+                    Label("Couldn’t Load Library", systemImage: "exclamationmark.triangle")
+                } description: { Text(error) } actions: { Button("Retry") { retry += 1 } }
+            } else if let cards {
+                if folderID != nil && folder == nil {
+                    ContentUnavailableView {
+                        Label("Folder Not Found", systemImage: "folder.badge.questionmark")
+                    } actions: { Button("Playlists") { Shell.shared.select(.playlists) } }
+                } else if cards.isEmpty {
+                    if folder != nil, !filter.narrowed {
+                        ContentUnavailableView("Empty Folder", systemImage: "folder", description: Text("Use Move to Folder in a playlist’s menu."))
+                    } else {
+                        EmptyLibrary(filter: $filter, playlists: facet == .playlists)
+                    }
+                } else {
+                    grid(cards)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .navigationTitle(title)
+        .task(id: request) { await load(request) }
+        .onChange(of: daemon.playlists) { if facet == .playlists { updatePlaylists() } }
+        .onChange(of: daemon.folders) { if facet == .playlists { updatePlaylists() } }
+        .task(id: [daemon.jobs.count, daemon.generation(.tracks)]) {
+            guard facet == .playlists, daemon.capabilities.downloads, let api = daemon.api else { return }
+            if let read = try? await api.getDownloads(.init()), !Task.isCancelled {
+                downloads = Set(read.keys)
+                updatePlaylists()
+            }
+        }
+    }
+
+    private var header: some View {
+        PageHeader(title: title) {
+            if let folder {
+                MoreActionsMenu { FolderMenu(folder: folder) }
+            } else if facet == .playlists, folderID == nil {
+                if daemon.capabilities.folders {
+                    Button("New Folder…", systemImage: "folder.badge.plus") { daemon.newFolder() }
+                }
+                if daemon.capabilities.playlists != .none {
+                    Button("New Playlist…", systemImage: "plus") { Shell.shared.prompt = .newPlaylist([]) }
+                    Button("Import Playlist…", systemImage: "square.and.arrow.down") { Shell.shared.importingPlaylist = true }
+                }
+            }
+        }
+    }
+
+    private var controls: some View {
+        HStack {
+            if let cards { Text(counted(cards.count, facet.noun)).foregroundStyle(.secondary) }
+            Spacer()
+            if !letters.isEmpty {
+                Menu("Jump to Letter", systemImage: "textformat.abc") {
+                    ForEach(letters, id: \.letter) { item in
+                        Button(item.letter) { jump(Int(item.offset)) }
+                    }
+                }.fixedSize()
+            }
+            if folderID == nil {
+                LibraryRefresh(playlists: facet == .playlists)
+                Picker("Sort By", selection: $sort) {
+                    ForEach(facet.sorting, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().fixedSize()
+                Button(descending ? "Descending" : "Ascending", systemImage: descending ? "arrow.down" : "arrow.up") {
+                    descending.toggle()
+                }.labelStyle(.iconOnly)
+            }
+            Menu("View", systemImage: "slider.horizontal.3") {
+                GridOptions(list: $list, size: $size)
+            }.labelStyle(.iconOnly).fixedSize()
+        }
+        .padding(.horizontal, 28).padding(.vertical, 8)
+    }
+
+    private func grid(_ cards: [LibraryCard]) -> some View {
+        let items = Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: columns)
+        let selected = selection.picked.compactMap { cards.indices.contains($0) ? cards[$0] : nil }
+        return ScrollView {
+            LazyVGrid(columns: items, spacing: list ? 4 : 24) {
+                ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                    let picked = selection.picked.contains(index)
+                    entry(card, index: index)
+                        .overlay(alignment: .topLeading) {
+                            if picked {
+                                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, Color.accentColor).font(.title2).padding(6)
+                            }
+                        }
+                        .overlay {
+                            if picked || (focused && selection.cursor == index) {
+                                RoundedRectangle(cornerRadius: 8).strokeBorder(.tint, lineWidth: 2)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .accessibilityAddTraits(picked ? .isSelected : [])
+                        .id(card.id)
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, 28).padding(.vertical, 6)
+        }
+        .scrollPosition($position)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .focusable().focusEffectDisabled().focused($focused)
+        .onKeyPress(phases: [.down, .repeat]) { key in handle(key, cards: cards) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !selected.isEmpty {
+                SelectionBar(count: selected.count, clear: { selection.clear() }, resolve: { try await resolve(selected) }) {
+                    if selected.count == 1 {
+                        selected[0].menu
+                    } else {
+                        Button("Play", systemImage: "play") { run(selected) { daemon.play(tracks: $0) } }
+                        Button("Add to Favorites", systemImage: "heart") {
+                            run(selected) { songs in
+                                for song in songs { daemon.setFavorite(song.key, true) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func entry(_ card: LibraryCard, index: Int) -> some View {
+        let open = { activate(card, index: index, flags: NSEvent.modifierFlags) }
+        Group {
+            if list {
+                Button(action: open) {
+                    HStack(spacing: 12) {
+                        if images {
+                            Artwork(ref: card.artwork, symbol: card.symbol).cover(36, radius: facet == .artists ? 18 : 5)
+                        }
+                        Text(card.title).lineLimit(1)
+                        Spacer()
+                        Text(card.subtitle).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .padding(6).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { card.menu }
+            } else {
+                Tile(title: card.title, subtitle: card.subtitle, artwork: card.artwork,
+                     symbol: card.symbol, round: facet == .artists, target: card.target,
+                     play: card.target.map { target in { Playback.shared.play(target) } },
+                     open: open, menu: AnyView(card.menu))
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if !list, let playlist = card.playlist, !playlist.trackKeys.isEmpty, daemon.capabilities.downloads {
+                let complete = card.downloaded == playlist.trackKeys.count
+                Button(complete ? "Remove Downloads" : "Download", systemImage: complete ? "checkmark.circle.fill" : "arrow.down.circle.fill") {
+                    if complete { daemon.removeDownloads(playlist.trackKeys) }
+                    else { daemon.download(playlist.trackKeys.filter { !downloads.contains($0) }) }
+                }
+                .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2).padding(6)
+                .help("\(card.downloaded) of \(playlist.trackKeys.count) downloaded")
+            }
+        }
+    }
+
+    private func activate(_ card: LibraryCard, index: Int, flags: NSEvent.ModifierFlags) {
+        focused = true
+        if flags.contains(.command) || !selection.picked.isEmpty {
+            selection.pick(index, extending: flags.contains(.shift))
+        } else {
+            selection.cursor = index
+            Shell.shared.open(card.route)
+        }
+    }
+
+    private func jump(_ index: Int) {
+        guard let cards, cards.indices.contains(index) else { return }
+        selection.cursor = index
+        position.scrollTo(id: cards[index].id)
+    }
+
+    private func handle(_ key: KeyPress, cards: [LibraryCard]) -> KeyPress.Result {
+        let cursor = selection.cursor ?? 0
+        if key.modifiers.contains(.command) {
+            guard key.key == "a" else { return .ignored }
+            selection.selectAll(cards.count)
+            return .handled
+        }
+        switch key.key {
+        case .escape where !selection.picked.isEmpty: selection.clear()
+        case .return where cards.indices.contains(cursor): activate(cards[cursor], index: cursor, flags: [])
+        case .upArrow, .downArrow, .leftArrow, .rightArrow:
+            let step = key.key == .upArrow ? -columns : key.key == .downArrow ? columns : key.key == .leftArrow ? -1 : 1
+            let index = selection.cursor == nil ? 0 : min(max(0, cursor + step), cards.count - 1)
+            if key.modifiers.contains(.shift) {
+                if selection.picked.isEmpty { selection.pick(cursor, extending: false) }
+                selection.pick(index, extending: true)
+            }
+            jump(index)
+        default:
+            guard key.characters.count == 1, key.characters.first?.isLetter == true else { return .ignored }
+            let now = ContinuousClock.now
+            if lastTyped.duration(to: now) > .milliseconds(900) { typed = "" }
+            lastTyped = now
+            typed += key.characters.lowercased()
+            if let index = cards.firstIndex(where: { $0.title.lowercased().hasPrefix(typed) }) { jump(index) }
+        }
+        return .handled
+    }
+
+    private func resolve(_ selected: [LibraryCard]) async throws -> [Track] {
+        guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
+        let playlists = daemon.playlists
+        var tracks: [Track] = []
+        for card in selected {
+            try Task.checkCancellation()
+            tracks += try await card.songs(api, playlists: playlists)
+        }
+        return tracks
+    }
+
+    private func run(_ selected: [LibraryCard], action: @escaping ([Track]) -> Void) {
+        Task {
+            do {
+                let songs = try await resolve(selected)
+                guard !songs.isEmpty else { return }
+                action(songs)
+                selection.clear()
+            } catch { daemon.raise(.init(level: .error, text: Daemon.describe(error))) }
+        }
+    }
+
+    private func show(_ new: [LibraryCard]) {
+        if !selection.picked.isEmpty {
+            selection.reconcile(old: cards?.map(\.id) ?? [], new: new.map(\.id))
+        }
+        cards = new
+        error = nil
+    }
+
+    private func updatePlaylists() {
+        show(LibraryCard.playlists(daemon.playlists, folders: daemon.folders, inside: folder,
+                                   filter: filter, sort: sort, descending: descending,
+                                   server: !daemon.capabilities.folders, downloads: downloads))
+    }
+
+    private func load(_ request: Request) async {
+        guard let api = daemon.api else { return }
+        letters = []
+        do {
+            switch facet {
+            case .albums:
+                var query = request.filter.albums
+                query.sort = [.with { $0.field = request.sort.albumField; $0.descending = request.descending }]
+                let albums = try await readAll { page in
+                    let result = try await api.getAlbums(.with { $0.query = query; $0.page = page })
+                    return (result.albums, result.total)
+                }
+                try Task.checkCancellation()
+                show(albums.map { album in
+                    LibraryCard(title: album.title, subtitle: album.artist, artwork: album.hasArtwork ? album.artwork : nil,
+                                route: .album(id: album.id, title: album.title), target: .album(album.id))
+                })
+                let index = try? await api.getAlbumLetters(query)
+                if !Task.isCancelled { letters = index?.letters ?? [] }
+            case .artists:
+                let query = Kopuz_V1_ArtistQuery.with {
+                    if !request.filter.search.isEmpty { $0.search = request.filter.search }
+                    $0.sort = [.with { $0.field = request.sort.artistField; $0.descending = request.descending }]
+                }
+                let artists = try await readAll { page in
+                    let result = try await api.getArtists(.with { $0.query = query; $0.page = page })
+                    return (result.artists, result.total)
+                }
+                try Task.checkCancellation()
+                show(artists.map { artist in
+                    LibraryCard(title: artist.name, subtitle: counted(artist.trackCount, "song"),
+                                artwork: artist.hasArtwork ? artist.artwork : nil,
+                                route: .artist(key: artist.key, name: artist.name), target: .artist(artist.key))
+                })
+                let index = try? await api.getArtistLetters(query)
+                if !Task.isCancelled { letters = index?.letters ?? [] }
+            case .playlists:
+                if folderID == nil { daemon.syncOnce(.playlistSync) }
+                updatePlaylists()
+            }
+        } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
+    }
+}
+
+struct GridOptions: View {
+    @Binding var list: Bool
+    @Binding var size: Int
+    var body: some View {
+        Picker("View", selection: $list) {
+            Text("Grid").tag(false)
+            Text("List").tag(true)
+        }
+        if !list {
+            Picker("Tile Size", selection: $size) {
+                Text("Small").tag(140)
+                Text("Medium").tag(180)
+                Text("Large").tag(240)
+            }
+        }
+    }
+}

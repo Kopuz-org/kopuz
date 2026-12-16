@@ -210,6 +210,9 @@ struct LockNote: View {
 }
 
 private struct GeneralSettings: View {
+    @AppStorage("albums.list") private var list = false
+    @AppStorage("albums.tile") private var size = 180
+    @AppStorage("library.images") private var images = true
     @State private var artwork = false
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
@@ -222,6 +225,12 @@ private struct GeneralSettings: View {
                 UpdateRow()
             }
             Section {
+                GridOptions(list: Binding(get: { list }, set: { value in
+                    for facet in ["albums", "artists", "playlists"] { UserDefaults.standard.set(value, forKey: "\(facet).list") }
+                }), size: Binding(get: { size }, set: { value in
+                    for facet in ["albums", "artists", "playlists"] { UserDefaults.standard.set(value, forKey: "\(facet).tile") }
+                }))
+                Toggle("Show artwork in lists", isOn: $images)
                 Toggle("Fetch missing artwork automatically", isOn: preferences.binding(\.autoFetchCovers) { .autoFetchCovers($0) })
                     .setting(.autoFetchCovers)
                 Button("Artwork Settings…") { artwork = true }

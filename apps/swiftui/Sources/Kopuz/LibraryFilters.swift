@@ -1,0 +1,211 @@
+import KopuzProto
+import SwiftUI
+
+struct LibraryFilter: Equatable, Codable {
+    var search = ""
+    var genre = ""
+    var decade: UInt32 = 0
+    var downloaded = false
+    var favorites = false
+
+    var narrowed: Bool { self != LibraryFilter() }
+
+    var tracks: Kopuz_V1_TrackFilter {
+        .with {
+            if !search.isEmpty { $0.search = search }
+            if !genre.isEmpty { $0.genre = genre }
+            if decade > 0 { $0.yearFrom = decade; $0.yearTo = decade + 9 }
+            if downloaded { $0.downloaded = true }
+            if favorites { $0.favorite = true }
+        }
+    }
+
+    var albums: Kopuz_V1_AlbumQuery {
+        .with {
+            if !search.isEmpty { $0.search = search }
+            if !genre.isEmpty { $0.genre = genre }
+            if decade > 0 { $0.yearFrom = decade; $0.yearTo = decade + 9 }
+        }
+    }
+
+    static func decades(_ first: UInt32, _ last: UInt32) -> [UInt32] {
+        guard first > 0, last >= first, last < 10_000 else { return [] }
+        return Array(stride(from: first / 10 * 10, through: last, by: 10))
+    }
+
+    func matches(_ name: String) -> Bool {
+        search.isEmpty || name.localizedCaseInsensitiveContains(search)
+    }
+}
+
+struct LibraryFilterBar: View {
+    enum Scope { case songs, favorites, albums, names }
+    @Binding var filter: LibraryFilter
+    let scope: Scope
+    @State private var text = ""
+    @State private var genres: [String] = []
+    @State private var decades: [UInt32] = []
+    @FocusState private var focused: Bool
+    private var daemon: Daemon { .shared }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("Filter", text: $text, prompt: Text("Filter"))
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .frame(minWidth: 100, maxWidth: 260)
+                .overlay(alignment: .trailing) {
+                    if !text.isEmpty {
+                        Button("Clear Filter Text", systemImage: "xmark.circle.fill") { text = "" }
+                            .labelStyle(.iconOnly).buttonStyle(.plain)
+                            .foregroundStyle(.secondary).padding(.trailing, 6)
+                    }
+                }
+            if scope != .names {
+                ViewThatFits(in: .horizontal) {
+                    filters.fixedSize()
+                    Menu("Filters", systemImage: "line.3.horizontal.decrease.circle") { filters }
+                        .labelStyle(.iconOnly).fixedSize()
+                }
+            }
+            if filter.narrowed || !text.isEmpty {
+                Button("Clear") { text = ""; filter = .init() }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 6)
+        .onChange(of: filter.search, initial: true) { _, value in text = value }
+        .onChange(of: Shell.shared.focusFilter) { focused = true }
+        .task(id: text) {
+            let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard query != filter.search else { return }
+            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(180)) }
+            if !Task.isCancelled { filter.search = query }
+        }
+        .task(id: daemon.generation(.albums)) {
+            guard scope != .names, let api = daemon.api else { return }
+            let options = try? await api.getGenres(.init()).genres
+            guard !Task.isCancelled else { return }
+            genres = options?.filter { !$0.isEmpty } ?? []
+            func year(descending: Bool) async throws -> UInt32 {
+                try await api.getAlbums(.with {
+                    $0.query.yearFrom = 1
+                    $0.query.sort = [.with { $0.field = .year; $0.descending = descending }]
+                    $0.page.limit = 1
+                }).albums.first?.year ?? 0
+            }
+            let first = try? await year(descending: false)
+            let last = try? await year(descending: true)
+            if !Task.isCancelled { decades = LibraryFilter.decades(first ?? 0, last ?? 0) }
+        }
+    }
+
+    @ViewBuilder private var filters: some View {
+        if scope == .songs {
+            Toggle("Favorites", systemImage: "heart", isOn: $filter.favorites).toggleStyle(.button)
+        }
+        if scope != .albums, daemon.capabilities.downloads || filter.downloaded {
+            Toggle("Downloaded", systemImage: "arrow.down.circle", isOn: $filter.downloaded).toggleStyle(.button)
+        }
+        if !genres.isEmpty || !filter.genre.isEmpty {
+            Menu(filter.genre.isEmpty ? "Genre" : filter.genre) {
+                Picker("Genre", selection: $filter.genre) {
+                    Text("Any").tag("")
+                    ForEach(genres, id: \.self) { Text($0).tag($0) }
+                }.pickerStyle(.inline)
+            }.fixedSize()
+        }
+        if !decades.isEmpty || filter.decade > 0 {
+            Menu(filter.decade == 0 ? "Years" : "\(filter.decade)–\(filter.decade + 9)") {
+                Picker("Years", selection: $filter.decade) {
+                    Text("Any").tag(UInt32(0))
+                    ForEach(decades, id: \.self) { year in
+                        Text("\(String(year))–\(String(year + 9))").tag(year)
+                    }
+                }.pickerStyle(.inline)
+            }.fixedSize()
+        }
+    }
+}
+
+struct LibraryRefresh: View {
+    var favorites = false
+    var playlists = false
+    private var daemon: Daemon { .shared }
+
+    private var kind: Kopuz_V1_JobKind? {
+        let capabilities = daemon.capabilities
+        if favorites { return capabilities.favoritesSync == .favoritesSyncPaginated ? .favoritesSync : nil }
+        if playlists, !capabilities.folders, capabilities.albums == .remote { return .playlistSync }
+        if capabilities.scanFolders { return .scan }
+        return capabilities.sync ? .librarySync : nil
+    }
+
+    var body: some View {
+        if let kind {
+            if let job = daemon.runningJobs.first(where: { $0.kind == kind }) {
+                JobProgressView(job: job).frame(maxWidth: 200)
+            } else {
+                Button("Refresh", systemImage: "arrow.clockwise") { daemon.startJob(kind) }
+                    .labelStyle(.iconOnly)
+                    .help(kind == .scan ? "Rescan Library" : favorites ? "Refresh Favorites" : playlists ? "Refresh Playlists" : "Refresh Music Library")
+            }
+        }
+    }
+}
+
+struct EmptyLibrary: View {
+    @Binding var filter: LibraryFilter
+    var favorites = false
+    var playlists = false
+    private var daemon: Daemon { .shared }
+    @Environment(\.openSettings) private var openSettings
+
+    @ViewBuilder var body: some View {
+        let source = daemon.activeSource
+        if filter.narrowed {
+            ContentUnavailableView {
+                Label("No Matches", systemImage: "magnifyingglass")
+            } actions: {
+                Button("Clear Filters") { filter = .init() }
+            }
+        } else if daemon.network.offlineMode != .off {
+            ContentUnavailableView("No Offline Music", systemImage: "wifi.slash")
+        } else if source?.anonymous == true && (favorites || playlists) {
+            ContentUnavailableView(favorites ? "Sign In to See Favorites" : "Sign In to See Playlists", systemImage: "person.crop.circle")
+        } else if let source, !source.authenticated || source.anonymous {
+            ContentUnavailableView {
+                Label("Sign In to \(source.name)", systemImage: "person.crop.circle")
+            } actions: {
+                Button("Sign In…", action: sources)
+            }
+        } else if favorites {
+            ContentUnavailableView("No Favorites", systemImage: "heart", description: Text("Click the heart on a song to add it here."))
+        } else if playlists {
+            ContentUnavailableView {
+                Label("No Playlists", systemImage: "music.note.list")
+            } actions: {
+                if daemon.capabilities.playlists != .none {
+                    Button("New Playlist…") { Shell.shared.prompt = .newPlaylist([]) }
+                }
+            }
+        } else {
+            ContentUnavailableView {
+                Label("No Music", systemImage: "music.note")
+            } actions: {
+                if daemon.capabilities.scanFolders, daemon.musicFolders.isEmpty {
+                    Button("Add Folder…", action: sources)
+                } else {
+                    LibraryRefresh().labelStyle(.titleAndIcon)
+                }
+            }
+            .task(id: source?.id) { daemon.syncOnce(.librarySync) }
+        }
+    }
+
+    private func sources() {
+        UserDefaults.standard.set("sources", forKey: "settings.tab")
+        openSettings()
+    }
+}

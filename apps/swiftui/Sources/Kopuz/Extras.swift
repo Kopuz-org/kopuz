@@ -13,10 +13,7 @@ struct FoldersPage: View {
     @State private var tracks: [Track]?
     @State private var error: String?
 
-    private var roots: [String] {
-        guard let field = daemon.activeSource?.settings.first(where: { $0.key == "directories" }), field.hasValue else { return [] }
-        return (try? JSONDecoder().decode([String].self, from: Data(field.value.utf8))) ?? []
-    }
+    private var roots: [String] { daemon.musicFolders }
 
     var body: some View {
         ScrollView {

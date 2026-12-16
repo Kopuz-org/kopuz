@@ -127,6 +127,24 @@ final class Shell {
     private var browsePath: [Route] = []
     private var searchPath: [Route] = []
     var focusSearch = false
+    var focusFilter = false
+
+    func libraryShortcut(_ event: NSEvent) -> Bool {
+        let sections: [Destination] = [.playlists, .library, .albums, .artists]
+        guard let section, let window = event.window, window.attachedSheet == nil,
+              window.sheetParent == nil, !fullPlayer, !Palette.shared.isOpen,
+              !searching, path.isEmpty, !(window.firstResponder is NSText),
+              section == .favorites || sections.contains(section) else { return false }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if flags.isEmpty, event.charactersIgnoringModifiers == "/" {
+            focusFilter.toggle()
+            return true
+        }
+        guard event.keyCode == 48, flags.subtracting(.shift) == .control,
+              let index = sections.firstIndex(of: section) else { return false }
+        select(sections[(index + (flags.contains(.shift) ? sections.count - 1 : 1)) % sections.count])
+        return true
+    }
     var query = "" {
         didSet {
             let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty

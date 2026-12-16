@@ -127,6 +127,14 @@ func localLibraryRoundTrip() async throws {
     try await eventually { player.playlists.first { $0.id == result.id }?.trackKeys.count == 4 }
     let playlist = try #require(player.playlists.first { $0.id == result.id })
     let originalOrder = playlist.trackKeys
+    let filtered = LibraryCard.playlists(player.playlists, folders: player.folders, inside: nil,
+                                         filter: LibraryFilter(search: "list"), sort: .songs,
+                                         descending: true, server: false, downloads: [])
+    let card = try #require(filtered.first { $0.playlist?.id == playlist.id })
+    let selected = try await card.songs(api, playlists: player.playlists)
+    #expect(selected.map(\.key) == originalOrder)
+    let matching = try await api.getTracks(.with { $0.filter = LibraryFilter(search: "Second").tracks })
+    #expect(matching.total == 1)
     await player.removeRows([0, 2], from: playlist)
     #expect(player.playlists.first { $0.id == result.id }?.trackKeys == [originalOrder[1], originalOrder[3]])
     let undo = try #require(player.notice?.undo)

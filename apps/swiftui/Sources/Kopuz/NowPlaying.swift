@@ -565,6 +565,9 @@ struct PlaylistNamePrompt: View {
                 .focused($focused)
                 .onSubmit(submit)
             HStack {
+                if case .newPlaylist(let tracks) = prompt, tracks.isEmpty, daemon.capabilities.folders {
+                    Button("Add Folder…", systemImage: "folder", action: importFolder)
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
@@ -579,6 +582,27 @@ struct PlaylistNamePrompt: View {
         .onAppear {
             if case .rename(let playlist) = prompt { name = playlist.name }
             focused = true
+        }
+    }
+
+    private func importFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let prefix = url.path.hasSuffix("/") ? url.path : url.path + "/"
+        dismiss()
+        Task {
+            guard let api = daemon.api else { return }
+            do {
+                let songs = try await readAll { page in
+                    let result = try await api.getFolderTracks(.with { $0.prefix = prefix; $0.page = page })
+                    return (result.items, result.total)
+                }
+                daemon.createPlaylist(url.lastPathComponent, with: songs)
+            } catch {
+                daemon.raise(.init(level: .error, text: Daemon.describe(error)))
+            }
         }
     }
 

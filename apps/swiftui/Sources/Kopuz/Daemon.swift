@@ -622,6 +622,22 @@ final class Daemon {
         }
     }
 
+    @ObservationIgnored private var synced: [String: Set<Kopuz_V1_JobKind>] = [:]
+
+    func syncOnce(_ kind: Kopuz_V1_JobKind) {
+        guard let source = activeSource, source.authenticated, capabilities.sync,
+              network.offlineMode == .off, !network.internetDown,
+              kind == .playlistSync ? !capabilities.folders : !capabilities.scanFolders,
+              !jobs.values.contains(where: { $0.kind == kind }),
+              synced[source.id, default: []].insert(kind).inserted else { return }
+        startJob(kind)
+    }
+
+    var musicFolders: [String] {
+        guard let field = activeSource?.settings.first(where: { $0.key == "directories" }), field.hasValue else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: Data(field.value.utf8))) ?? []
+    }
+
     func startJob(_ kind: Kopuz_V1_JobKind) {
         Task { _ = await perform { try await $0.startJob(.with { $0.kind = kind }) } }
     }

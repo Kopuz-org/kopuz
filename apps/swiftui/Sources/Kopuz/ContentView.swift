@@ -29,7 +29,7 @@ struct ContentView: View {
                             case .album(let id, let title): AlbumPage(id: id, title: title)
                             case .artist(let key, let name): ArtistPage(key: key, name: name)
                             case .playlist(let id): PlaylistPage(id: id)
-                            case .playlistFolder(let id): PlaylistsPage(folderID: id)
+                            case .playlistFolder(let id): LibraryGridPage(.playlists, folderID: id)
                             case .genre(let name): GenrePage(genre: name)
                             case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
                             }
@@ -131,11 +131,11 @@ struct ContentView: View {
         } else {
             switch shell.section ?? .home {
             case .home: HomePage()
-            case .artists: ArtistsPage()
-            case .albums: AlbumsPage()
+            case .artists: LibraryGridPage(.artists)
+            case .albums: LibraryGridPage(.albums)
             case .library: SongsPage()
             case .favorites: FavoritesPage()
-            case .playlists: PlaylistsPage()
+            case .playlists: LibraryGridPage(.playlists)
             case .discover: DiscoverPage()
             case .radio: RadioPage()
             case .genres: GenresPage()
