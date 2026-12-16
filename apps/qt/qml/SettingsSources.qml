@@ -232,6 +232,15 @@ SettingsPane {
             }
         }
         SettingRow {
+            visible: !!pane.source?.capabilities?.uploads
+            title: Api.t("upload_music")
+            TextButton {
+                text: Api.t("upload_choose_files")
+                icon: "open_new"
+                onClicked: Nav.uploadRequested(pane.source)
+            }
+        }
+        SettingRow {
             title: qsTr("Status")
             subtitle: pane.source ? pane.stateTitle(pane.source.state) || qsTr("Unknown") : ""
             IconButton {

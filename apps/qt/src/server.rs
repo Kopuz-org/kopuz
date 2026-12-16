@@ -102,6 +102,12 @@ async fn handle(link: &'static Link, request: &Request, route: &str) -> Response
             Err(failure) => Response::json(500, failure.json()),
         };
     }
+    if route == "inspect-upload" && request.method == "POST" {
+        return match inspect_upload(&request.body).await {
+            Ok(json) => Response::json(200, json),
+            Err(failure) => Response::json(500, failure.json()),
+        };
+    }
     if route == "upload" && request.method == "POST" {
         return match upload(link, &request.body).await {
             Ok(()) => Response::json(200, "{}".to_owned()),
@@ -389,16 +395,57 @@ struct NewAlbum {
     artist: Option<String>,
 }
 
+async fn inspect_upload(body: &[u8]) -> Result<String, Failure> {
+    let paths: Vec<String> = serde_json::from_slice(body)
+        .map_err(|error| Failure::invalid(format!("invalid selection: {error}")))?;
+    let mut files = Vec::new();
+    for path in paths {
+        let metadata = tokio::fs::metadata(&path).await;
+        let (size, error) = match metadata {
+            Ok(info) if info.is_file() => (info.len(), None),
+            Ok(_) => continue,
+            Err(error) => (0, Some(error.to_string())),
+        };
+        files.push(serde_json::json!({ "path":path, "bytes":size, "error":error }));
+    }
+    Ok(serde_json::json!({ "files":files, "limit":api::MAX_MUSIC_UPLOAD_BYTES }).to_string())
+}
+
+async fn read_upload(path: &str, room: usize, album: bool) -> Result<Vec<u8>, Failure> {
+    let too_large = || {
+        Failure::invalid(i18n::t(if album {
+            "upload_album_too_large"
+        } else {
+            "music_upload_too_large"
+        }))
+    };
+    let failed = |error: std::io::Error| Failure::invalid(format!("{path}: {error}"));
+    let file = tokio::fs::File::open(path).await.map_err(failed)?;
+    let info = file.metadata().await.map_err(failed)?;
+    if !info.is_file() || info.len() > room as u64 {
+        return Err(too_large());
+    }
+    let mut content = Vec::with_capacity(info.len() as usize + 1);
+    file.take(room as u64 + 1)
+        .read_to_end(&mut content)
+        .await
+        .map_err(failed)?;
+    if content.len() > room {
+        return Err(too_large());
+    }
+    Ok(content)
+}
+
 async fn upload(link: &'static Link, body: &[u8]) -> Result<(), Failure> {
     use api::SourceApi as _;
     let request: UploadRequest = serde_json::from_slice(body)
         .map_err(|error| Failure::invalid(format!("a malformed upload: {error}")))?;
     let api = grpc(link)?;
     let mut files = Vec::with_capacity(request.files.len());
+    let mut room = api::MAX_MUSIC_UPLOAD_BYTES;
     for path in &request.files {
-        let content = tokio::fs::read(path)
-            .await
-            .map_err(|error| Failure::invalid(format!("{path}: {error}")))?;
+        let content = read_upload(path, room, request.new_album.is_some()).await?;
+        room -= content.len();
         let filename = std::path::Path::new(path)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -430,4 +477,31 @@ async fn upload(link: &'static Link, body: &[u8]) -> Result<(), Failure> {
         }
     };
     sent.map_err(|error| Failure::invalid(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{inspect_upload, read_upload};
+
+    #[tokio::test]
+    async fn upload_selection_checks_size_before_reading() -> Result<(), String> {
+        let path = "Cargo.toml";
+        let expected = tokio::fs::read(path).await.unwrap();
+        let reply = inspect_upload(br#"["Cargo.toml", "src", "missing-audio-file"]"#)
+            .await
+            .map_err(|error| error.message)?;
+        let data: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(data["files"][0]["bytes"], expected.len());
+        assert!(data["files"][1]["error"].is_string());
+        assert_eq!(data["limit"], api::MAX_MUSIC_UPLOAD_BYTES);
+        assert!(read_upload(path, expected.len() - 1, false).await.is_err());
+        assert!(read_upload(path, expected.len() - 1, true).await.is_err());
+        assert_eq!(
+            read_upload(path, expected.len(), false)
+                .await
+                .map_err(|error| error.message)?,
+            expected
+        );
+        Ok(())
+    }
 }

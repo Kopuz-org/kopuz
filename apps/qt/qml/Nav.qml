@@ -508,7 +508,7 @@ QtObject {
     signal fullScreenRequested
     signal fileRequested(var spec)
     signal batchEditRequested(var tracks)
-    signal uploadRequested
+    signal uploadRequested(var source)
     signal detailsRequested(var playlist)
 
     function forward() {
@@ -608,7 +608,7 @@ QtObject {
         if (Store.canEditPlaylists)
             entries.push({ label: Api.t("import_playlist"), icon: "open_new", submenu: true, action: () => nav.importPlaylist() })
         if (Store.capabilities.uploads)
-            entries.push({ label: qsTr("Upload Music…"), icon: "open_new", action: () => nav.uploadRequested() })
+            entries.push({ label: Api.t("upload_music"), icon: "open_new", action: () => nav.uploadRequested(Store.activeSource) })
         return entries
     }
 

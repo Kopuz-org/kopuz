@@ -57,7 +57,7 @@ QtObject {
         { id: "playlist.new", group: Api.t("library"), label: qsTr("New Playlist…"), icon: "playlist_add", keys: ["Ctrl+N"], when: () => Store.canEditPlaylists, run: () => Nav.newPlaylist([]) },
         { id: "playlist.new_folder", group: Api.t("library"), label: qsTr("New Playlist Folder…"), icon: "folder", keys: [], when: () => !!Store.capabilities.folders, run: () => Nav.newPlaylistFolder() },
         { id: "playlist.import", group: Api.t("library"), label: qsTr("Import Playlist…"), icon: "open_new", keys: [], when: () => Store.canEditPlaylists, run: () => Nav.importPlaylist() },
-        { id: "library.upload", group: Api.t("library"), label: qsTr("Upload Music…"), icon: "open_new", keys: [], when: () => !!Store.capabilities.uploads, run: () => Nav.uploadRequested() },
+        { id: "library.upload", group: Api.t("library"), label: Api.t("upload_music"), icon: "open_new", keys: [], when: () => !!Store.capabilities.uploads, run: () => Nav.uploadRequested(Store.activeSource) },
         { id: "go.open_link", group: qsTr("Go"), label: qsTr("Open a Kopuz Link…"), icon: "link", keys: [], run: () => Nav.prompt({ title: qsTr("Open a Kopuz link"), icon: "link", placeholder: "kopuz://", confirm: Api.t("palette_hint_open"), input: true, done: text => { if (text.trim()) Api.call("OpenListenLink", { link: text.trim() }) } }) },
         { id: "downloads.add_url", group: Api.t("library"), label: Api.t("downloader_add_url"), icon: "download", keys: [], run: () => Nav.downloadUrl() },
         { id: "network.offline", group: Api.t("library"), label: qsTr("Toggle Offline Mode"), icon: "wifi_off", keys: [], run: () => Api.call("SetOffline", { offline: Store.network.offlineMode !== "OFFLINE_MODE_REQUESTED" }, reply => Store.network = reply) },

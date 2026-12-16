@@ -874,7 +874,7 @@ ApplicationWindow {
         function onPaletteRequested(query) { commandPalette.show(query) }
         function onShortcutsRequested() { shortcutsSheet.open() }
         function onDownloadUrl() { urlDownload.show() }
-        function onUploadRequested() { uploader.start() }
+        function onUploadRequested(source) { uploader.start(source) }
         function onDetailsRequested(playlist) { playlistDetails.start(playlist) }
         function onStageRequested() { stage.toggle() }
         function onFullScreenRequested() {

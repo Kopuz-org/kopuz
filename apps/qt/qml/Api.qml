@@ -16,7 +16,7 @@ QtObject {
             const calls = api.waiting
             api.waiting = []
             for (const queued of calls)
-                api.call(queued.name, queued.request, queued.done, queued.fail)
+                api.post(queued.name, queued.request, queued.done, queued.fail, queued.local)
         }
     }
 
@@ -34,8 +34,12 @@ QtObject {
     }
 
     function call(name, request, done, fail) {
+        post(name, request, done, fail, false)
+    }
+
+    function post(name, request, done, fail, local) {
         if (!Daemon.base) {
-            waiting.push({ name: name, request: request, done: done, fail: fail })
+            waiting.push({ name, request, done, fail, local })
             return
         }
         const xhr = new XMLHttpRequest()
@@ -62,33 +66,13 @@ QtObject {
             else
                 api.failed(error.message, error.code || 0)
         }
-        xhr.open("POST", Daemon.base + "/call/" + name)
+        xhr.open("POST", Daemon.base + (local ? "/" : "/call/") + name)
         xhr.setRequestHeader("Content-Type", "application/json")
         xhr.send(JSON.stringify(request || {}))
     }
 
-    function upload(body, done, fail) {
-        const xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState !== XMLHttpRequest.DONE)
-                return
-            if (xhr.status === 200) {
-                api.settle(done, {})
-                return
-            }
-            let error = { message: qsTr("Upload failed") }
-            try {
-                error = JSON.parse(xhr.responseText)
-            } catch (ignored) {
-            }
-            if (fail)
-                api.settle(fail, error)
-            else
-                api.failed(error.message, error.code || 0)
-        }
-        xhr.open("POST", Daemon.base + "/upload")
-        xhr.setRequestHeader("Content-Type", "application/json")
-        xhr.send(JSON.stringify(body))
+    function upload(body, done, fail, inspect = false) {
+        post(inspect ? "inspect-upload" : "upload", body, done, fail, true)
     }
 
     function all(name, request, page, done, fail, size) {
