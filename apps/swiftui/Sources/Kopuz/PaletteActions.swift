@@ -39,6 +39,15 @@ enum PaletteTarget {
             rows.append(PaletteItem(id: "action-playlist", section: .commands, title: String(localized: "Add to Playlist…"),
                                     symbol: "text.badge.plus", submenu: .addToPlaylist(name, songs)) {})
         }
+        func plugins(_ place: Kopuz_V1_ActionPlace, tracks: [String] = [], album: String? = nil, artist: String? = nil) {
+            for action in Plugins.shared.actions(for: place) {
+                rows.append(PaletteItem(id: "plugin-\(action.plugin)-\(action.id)", section: .commands,
+                                        title: action.hasAsk ? "\(action.label)…" : action.label,
+                                        subtitle: action.plugin, symbol: "puzzlepiece.extension") {
+                    Plugins.shared.run(action, tracks: tracks, album: album, artist: artist)
+                })
+            }
+        }
         func station(_ source: Kopuz_V1_QueueContext) {
             add("station", "Start Station", "dot.radiowaves.left.and.right") { daemon.play(source) }
         }
@@ -97,6 +106,7 @@ enum PaletteTarget {
             add("share", "Copy Link", "link") { daemon.copyTrackLink(key) }
             add("info", "Get Info", "info.circle") { TagSheets.shared.sheet = .info(track) }
             if caps.deleteFromDisk { add("delete", "Delete from Disk…", "trash") { daemon.confirmDelete([track]) } }
+            plugins(.track, tracks: [key])
         case .album(let id, let title):
             add("play", "Play", "play.fill") { Playback.shared.play(.album(id)) }
             if caps.albumRadio { station(.albumRadio(id)) }
@@ -110,11 +120,13 @@ enum PaletteTarget {
             add("delete", caps.deleteFromDisk ? "Delete Album…" : "Remove from Cache…", "trash") {
                 daemon.confirmDeleteAlbum(id: id, title: title)
             }
+            plugins(.album, album: id)
         case .artist(let key, _):
             add("play", "Play", "play.fill") { Playback.shared.play(.artist(key)) }
             if caps.artistRadio { station(.artistRadio(key)) }
             add("enqueue", "Add to Queue", "text.badge.plus") { Task { daemon.enqueue(await daemon.artistTracks(key), next: false) } }
             pin(.artist, key)
+            plugins(.artist, artist: key)
         case .playlist(let playlist):
             let menu = PlaylistActions(playlist: playlist)
             if !playlist.trackKeys.isEmpty {
