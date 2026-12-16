@@ -216,6 +216,11 @@ TestCase {
             tryCompare(Theme, "surface", Qt.color(next.surface))
             tryCompare(Theme, "surfaceContainer", Qt.color(next.surfaceContainer))
             tryCompare(Theme, "primary", Qt.color(next.primary))
+            Theme.coverPalette = { light: original, source: original.primary }
+            compare(Theme.surface, Qt.color(next.surface))
+            Store.configView = { config: { reduceAnimations: true } }
+            compare(Theme.surface, Qt.color(original.surface))
+            compare(Theme.primary, Qt.color(original.primary))
         } finally {
             Store.configView = { config: { reduceAnimations: true } }
             Theme.coverPalette = null

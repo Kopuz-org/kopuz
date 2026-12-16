@@ -107,11 +107,47 @@ Item {
     readonly property string appearance: Store.lockFor("theme") ? "style" : UiPrefs.values.appearance
     readonly property bool dark: appearance === "dark" || (appearance !== "light" && Desktop.dark)
     readonly property var coverScheme: coverPalette ? (dark ? coverPalette.dark : coverPalette.light) : null
+    // A Behavior keeps running after it is disabled. Drive every cover role from
+    // one clock so changing the motion preference settles the entire scheme.
+    readonly property bool animateCover: easing && spatial && followsCover && source === "cover"
+    property var coverFrom: null
+    property var coverTo: null
+    property real coverProgress: 1
+    readonly property var displayedCover: {
+        if (!coverFade.running)
+            return coverTo
+        const colors = {}
+        for (const role in coverTo)
+            colors[role] = coverFrom[role] ? mix(coverFrom[role], coverTo[role], coverProgress) : coverTo[role]
+        return colors
+    }
+    onAnimateCoverChanged: if (!animateCover) coverFade.stop()
+    onCoverSchemeChanged: {
+        const previous = displayedCover
+        coverFade.stop()
+        coverTo = legible(coverScheme) ? coverScheme : null
+        if (animateCover && previous && coverTo
+            && (Qt.color(previous.surface).hslLightness < 0.5) === (Qt.color(coverTo.surface).hslLightness < 0.5)) {
+            coverFrom = previous
+            coverFade.start()
+        }
+    }
+    NumberAnimation {
+        id: coverFade
+        target: theme
+        property: "coverProgress"
+        from: 0
+        to: 1
+        duration: 600
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: theme.curve.standard
+    }
+
     readonly property var copper: JSON.parse(Daemon.copperPalette())
     readonly property var scheme: {
         if (source === "cover") {
-            if (coverScheme && legible(coverScheme))
-                return coverScheme
+            if (displayedCover)
+                return displayedCover
             if (themeName === "system" || UiPrefs.values.themeSource === "cover")
                 return dark ? copper.dark : copper.light
             return dark ? ({}) : Palettes.materialLight
@@ -252,7 +288,8 @@ Item {
     readonly property bool useArtworkAccent: followsCover && source !== "cover" && artworkAccent.a
         && contrast(artworkAccent, surface) >= 3
     readonly property color accent: hyprAccent || (useArtworkAccent ? artworkAccent : scheme.primary || "#d0bcff")
-    property color primary: accent
+    property color animatedAccent: accent
+    property color primary: spatial && followsCover && source !== "cover" ? animatedAccent : accent
     readonly property color primaryText: readable(primary, textGround)
     readonly property color primaryIndicator: readable(primary, textGround, 3)
     property color m3onPrimary: readable(scheme.onPrimary || "#381e72", primary)
@@ -299,29 +336,10 @@ Item {
         return Qt.tint(base, alpha(over, opacity))
     }
 
-    // Keep foreground contrast derived from the animated fill at every frame.
-    component CoverFade: Behavior {
-        enabled: theme.easing && theme.spatial && theme.followsCover && theme.source === "cover"
+    Behavior on animatedAccent {
+        enabled: theme.easing && theme.spatial && theme.followsCover && theme.source !== "cover"
         ColorAnimation { duration: 600; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard }
     }
-    CoverFade on primary { enabled: theme.easing && theme.spatial && theme.followsCover }
-    CoverFade on primaryContainer {}
-    CoverFade on secondary {}
-    CoverFade on secondaryContainer {}
-    CoverFade on tertiary {}
-    CoverFade on tertiaryContainer {}
-    CoverFade on errorContainer {}
-    CoverFade on surface {}
-    CoverFade on surfaceDim {}
-    CoverFade on surfaceBright {}
-    CoverFade on surfaceContainerLowest {}
-    CoverFade on surfaceContainerLow {}
-    CoverFade on surfaceContainer {}
-    CoverFade on surfaceContainerHigh {}
-    CoverFade on surfaceContainerHighest {}
-    CoverFade on outlineVariant {}
-    CoverFade on inverseSurface {}
-    CoverFade on inversePrimary {}
 
     readonly property real desktopRadius: {
         if (material)
