@@ -5,7 +5,7 @@ struct ContentView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     @FocusState private var searchFocused: Bool
-    @State private var width: CGFloat = 1280
+    @State private var room = ColumnRoom()
     @State private var columns = NavigationSplitViewVisibility.all
     @AppStorage("queue.left") private var queueLeft = false
     @Environment(\.windowIsFullScreen) private var fullScreen
@@ -13,25 +13,15 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var shell = shell
-        // The sidebar and inspector belong to separate split views. Reserve at
-        // least 375 points between them for the header actions and transport.
-        let extra = max(0, width - 900)
-        let layout = SidebarLayout.shared
-        let separate = layout.separate && (!shell.inspector || width >= 1260)
         NavigationSplitView(columnVisibility: Binding(
             get: { shell.fullPlayer ? .detailOnly : columns },
             set: { if !shell.fullPlayer { columns = $0 } }
         )) {
-            Sidebar(separate: separate)
-                .toolbar(removing: shell.fullPlayer ? .sidebarToggle : nil)
-                .themedColumn()
-                .navigationSplitViewColumnWidth(min: 190, ideal: layout.right ? 220 : CGFloat(layout.width), max: shell.inspector ? min(420, 225 + extra * 0.4) : 420)
+            SidebarColumn(room: room)
         } detail: {
             HStack(spacing: 0) {
                 if queueLeft && shell.inspector {
-                    InspectorPane()
-                        .themedColumn()
-                        .frame(width: min(320, max(260, width * 0.26)))
+                    LeftInspectorColumn(room: room)
                     Divider()
                 }
                 NavigationStack(path: $shell.path) {
@@ -57,12 +47,7 @@ struct ContentView: View {
                 // Search swaps the whole stack, results for the pages that were open; sliding those
                 // off as a pop would show the page under them for a moment.
                 .transaction(value: shell.searching) { $0.disablesAnimations = true }
-                if separate {
-                    Divider()
-                    List(selection: $shell.section) { PlaylistSections() }
-                        .listStyle(.sidebar)
-                        .frame(width: min(CGFloat(layout.width), width * 0.29))
-                }
+                PlaylistColumn(room: room)
             }
         }
         .disabled(daemon.switching)
@@ -87,17 +72,7 @@ struct ContentView: View {
         .inspector(isPresented: Binding(get: { !shell.fullPlayer && !queueLeft && shell.inspector }, set: { shown in
             if !shell.fullPlayer && !queueLeft { shell.inspector = shown }
         })) {
-            InspectorPane()
-                .themedColumn()
-                // Toolbar content of its own gives the inspector its section of the window
-                // toolbar, and with it the full height of the window.
-                .toolbar {
-                    if !shell.fullPlayer {
-                        if shell.inspector { InspectorSwitcher() }
-                        InspectorToggle()
-                    }
-                }
-                .inspectorColumnWidth(min: 260, ideal: 290, max: min(420, 300 + extra * 0.6))
+            InspectorColumn(room: room)
         }
         .onKeyPress(.escape) {
             guard shell.inspector, !Palette.shared.isOpen, !shell.fullPlayer, !shell.searching else { return .ignored }
@@ -105,7 +80,7 @@ struct ContentView: View {
             return .handled
         }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { min(1450, $0.size.width) } action: { room.width = $0 }
         .clearToolbar()
         .background {
             if #available(macOS 26.0, *), fullScreen {
@@ -202,6 +177,71 @@ struct ContentView: View {
             case .playlist(let id): PlaylistPage(id: id)
             }
         }
+    }
+}
+
+/// Only column sizing reads the changing width. Above 1450 all columns have hit their caps.
+@MainActor @Observable
+final class ColumnRoom {
+    var width: CGFloat = 1280
+    var extra: CGFloat { max(0, width - 900) }
+    var separate: Bool { SidebarLayout.shared.separate && (!Shell.shared.inspector || width >= 1260) }
+}
+
+private struct SidebarColumn: View {
+    let room: ColumnRoom
+
+    var body: some View {
+        let shell = Shell.shared
+        let layout = SidebarLayout.shared
+        Sidebar(separate: room.separate)
+            .toolbar(removing: shell.fullPlayer ? .sidebarToggle : nil)
+            .themedColumn()
+            .navigationSplitViewColumnWidth(min: 190, ideal: layout.right ? 220 : CGFloat(layout.width),
+                                            max: shell.inspector ? min(420, 225 + room.extra * 0.4) : 420)
+    }
+}
+
+private struct PlaylistColumn: View {
+    let room: ColumnRoom
+
+    var body: some View {
+        @Bindable var shell = Shell.shared
+        if room.separate {
+            Divider()
+            List(selection: $shell.section) { PlaylistSections() }
+                .listStyle(.sidebar)
+                .frame(width: min(CGFloat(SidebarLayout.shared.width), room.width * 0.29))
+        }
+    }
+}
+
+private struct LeftInspectorColumn: View {
+    let room: ColumnRoom
+
+    var body: some View {
+        InspectorPane()
+            .themedColumn()
+            .frame(width: min(320, max(260, room.width * 0.26)))
+    }
+}
+
+private struct InspectorColumn: View {
+    let room: ColumnRoom
+
+    var body: some View {
+        let shell = Shell.shared
+        InspectorPane()
+            .themedColumn()
+            // Toolbar content of its own gives the inspector its section of the window
+            // toolbar, and with it the full height of the window.
+            .toolbar {
+                if !shell.fullPlayer {
+                    if shell.inspector { InspectorSwitcher() }
+                    InspectorToggle()
+                }
+            }
+            .inspectorColumnWidth(min: 260, ideal: 290, max: min(420, 300 + room.extra * 0.6))
     }
 }
 
