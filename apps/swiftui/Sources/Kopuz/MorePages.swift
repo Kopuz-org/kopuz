@@ -359,8 +359,6 @@ struct StatsPage: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    .padding(4)
-                    .glassPanel(radius: 12)
                 }
                 if let error {
                     HStack {

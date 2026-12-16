@@ -19,13 +19,13 @@ struct CutPicker: View {
 
     var body: some View {
         if daemon.capabilities.musicVideos, let cut = daemon.track?.cut {
-            Picker("Version", selection: Binding(get: { cut }, set: { daemon.setVersion($0) })) {
+            Picker("Version", selection: Binding(get: { daemon.requestedVersion ?? cut }, set: { daemon.setVersion($0) })) {
                 Text(fluent("track_version_song")).tag(Kopuz_V1_TrackVersion.song)
                 Text(fluent("track_version_video")).tag(Kopuz_V1_TrackVersion.video)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .disabled(daemon.loading)
+            .disabled(daemon.loading && daemon.requestedVersion == nil)
             .help("Switch between song and video")
         }
     }

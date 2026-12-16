@@ -549,9 +549,17 @@ final class Daemon {
         seek(to: min(max(0, position() + seconds), duration))
     }
 
+    private(set) var requestedVersion: Kopuz_V1_TrackVersion?
+
     func setVersion(_ version: Kopuz_V1_TrackVersion) {
-        guard capabilities.musicVideos, track?.counterpart.version == version else { return }
-        send { try await $0.setVersion(.with { $0.version = version }) }
+        guard requestedVersion == nil, capabilities.musicVideos, track?.counterpart.version == version else { return }
+        requestedVersion = version
+        Task {
+            defer { requestedVersion = nil }
+            guard let result = await perform({ try await $0.setVersion(.with { $0.version = version }) }),
+                  state.rev < result.rev, let latest = try? await api?.getPlayerState(.init()) else { return }
+            show(latest)
+        }
     }
 
     func setSleepTimer(_ choice: SleepAfter?) {
