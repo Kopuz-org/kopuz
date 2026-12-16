@@ -12,6 +12,45 @@ Dialog {
     property bool busy: false
     property string error
     signal added(string id)
+    property var offered: null
+    property int serial: 0
+
+    function startOffer(offer) {
+        if (visible) {
+            Store.raise(Api.t("link_unknown"), "NOTICE_LEVEL_ERROR")
+            return
+        }
+        offered = offer
+        open()
+    }
+
+    function prefill(offer) {
+        const chosen = services.find(item => item.id === offer.service)
+        if (!chosen) {
+            error = Api.t("link_unknown")
+            offered = null
+            return
+        }
+        choose(chosen)
+        name.text = offer.fields.get("name") || ""
+        const next = Object.assign({}, answers)
+        for (const field of chosen.fields || []) {
+            if (["FIELD_KIND_TAG_TEXT", "FIELD_KIND_TAG_TOGGLE", "FIELD_KIND_TAG_URL", "FIELD_KIND_TAG_RADIO", "FIELD_KIND_TAG_CHOICE"].includes(field.kind.tag)
+                    && offer.fields.has(field.key) && !["name", "username", "password"].includes(field.key))
+                next[field.key] = offer.fields.get(field.key)
+        }
+        answers = next
+        login.text = offer.fields.get("username") || ""
+        password.text = offer.fields.get("password") || ""
+    }
+    onClosed: {
+        ++serial
+        check.stop()
+        offered = null
+        login.text = ""
+        password.text = ""
+        answers = {}
+    }
 
     property var probe: []
     property bool probing: false
@@ -56,7 +95,17 @@ Dialog {
 
     onOpened: {
         reset()
-        Api.call("GetServices", {}, reply => dialog.services = reply.services || [], () => {})
+        const mine = ++serial
+        Api.call("GetServices", {}, reply => {
+            if (!dialog || mine !== dialog.serial)
+                return
+            dialog.services = reply.services || []
+            if (dialog.offered)
+                dialog.prefill(dialog.offered)
+        }, failure => {
+            if (dialog && mine === dialog.serial)
+                dialog.error = failure.message
+        })
     }
 
     function choose(chosen) {
@@ -116,12 +165,17 @@ Dialog {
                 const done = () => {
                     dialog.busy = false
                     Store.loadSources()
-                    if (!Store.activeSource)
+                    if (!Store.activeSource && !dialog.offered)
                         Store.selectSource(source.id)
                     dialog.added(source.id)
                     dialog.close()
                 }
-                if (dialog.signIn === "SIGN_IN_KIND_BROWSER")
+                if (dialog.offered && reply.signIn === "SIGN_IN_KIND_PASSWORD" && login.text && password.text) {
+                    Api.call("LoginSource", { serverId: source.id, username: login.text, password: password.text }, done, failure => {
+                        Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
+                        done()
+                    })
+                } else if (reply.signIn === "SIGN_IN_KIND_BROWSER")
                     Api.call("AuthenticateSource", { id: source.id }, done, done)
                 else
                     done()
@@ -176,7 +230,7 @@ Dialog {
                         }
                         Item { Layout.fillWidth: true }
                         Rectangle {
-                            visible: tile.modelData.experimental
+                            visible: !!tile.modelData.experimental
                             implicitWidth: beta.implicitWidth + 12
                             implicitHeight: 20
                             radius: 10
@@ -228,6 +282,22 @@ Dialog {
                     check.restart()
                 }
             }
+        }
+    }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: !!dialog.offered && dialog.signIn === "SIGN_IN_KIND_PASSWORD"
+        TextInputField {
+            id: login
+            Layout.fillWidth: true
+            placeholder: Api.t("username")
+        }
+        TextInputField {
+            id: password
+            Layout.fillWidth: true
+            placeholder: Api.t("password")
+            secret: true
         }
     }
 
@@ -293,7 +363,7 @@ Dialog {
             visible: !!dialog.service
             kind: "text"
             text: Api.t("go_back")
-            onClicked: dialog.reset()
+            onClicked: { dialog.offered = null; dialog.reset() }
         },
         TextButton {
             visible: !!dialog.service

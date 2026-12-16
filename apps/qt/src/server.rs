@@ -142,8 +142,11 @@ fn grpc(link: &'static Link) -> Result<&'static client::GrpcApi, Failure> {
     if let Some(api) = API.get() {
         return Ok(api);
     }
-    let api = client::GrpcApi::new(link.socket.clone())
-        .map_err(|error| Failure::invalid(error.to_string()))?;
+    let api = match &link.address {
+        client::Address::Socket(path) => client::GrpcApi::new(path.clone()),
+        client::Address::Tcp(host) => client::GrpcApi::connect_tcp(host.clone()),
+    }
+    .map_err(|error| Failure::invalid(error.to_string()))?;
     Ok(API.get_or_init(|| api))
 }
 

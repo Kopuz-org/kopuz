@@ -16,7 +16,8 @@ const SERVICE: &str = "kopuz.v1.Kopuz";
 
 pub struct Link {
     pub runtime: tokio::runtime::Runtime,
-    pub socket: PathBuf,
+    pub address: client::Address,
+    pub managed: bool,
     channel: Channel,
     service: ServiceDescriptor,
 }
@@ -48,12 +49,15 @@ impl Failure {
     }
 }
 
+pub fn socket() -> Option<PathBuf> {
+    std::env::var_os("KOPUZ_SOCKET")
+        .map(PathBuf::from)
+        .or_else(client::default_socket_path)
+}
+
 pub fn link() -> Option<&'static Link> {
     static LINK: OnceLock<Option<Link>> = OnceLock::new();
     LINK.get_or_init(|| {
-        let socket = std::env::var_os("KOPUZ_SOCKET")
-            .map(PathBuf::from)
-            .or_else(client::default_socket_path)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
             .enable_all()
@@ -67,10 +71,25 @@ pub fn link() -> Option<&'static Link> {
             )
             .ok()?;
         let service = pool.get_service_by_name(SERVICE)?;
+        let (channel, address, managed) = if let Ok(host) = std::env::var("KOPUZ_DAEMON_ADDR") {
+            let endpoint = Endpoint::from_shared(format!("http://{host}"))
+                .inspect_err(|_| tracing::error!("invalid daemon address"))
+                .ok()?;
+            (endpoint.connect_lazy(), client::Address::Tcp(host), false)
+        } else {
+            let path = socket()?;
+            let managed = std::env::var_os("KOPUZ_SOCKET").is_none();
+            (
+                channel(path.clone()),
+                client::Address::Socket(path),
+                managed,
+            )
+        };
         Some(Link {
-            channel: channel(socket.clone()),
+            channel,
             runtime,
-            socket,
+            address,
+            managed,
             service,
         })
     })

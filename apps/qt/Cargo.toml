@@ -22,6 +22,7 @@ proto = { package = "kopuz-proto", path = "../../shared/proto" }
 config = { package = "kopuz-config", path = "../../shared/config" }
 utils = { package = "kopuz-utils", path = "../../shared/utils" }
 directories = "6"
+url = "2"
 i18n = { package = "kopuz-i18n", path = "../common/i18n" }
 tonic = "0.12"
 prost = "0.13"

@@ -101,9 +101,29 @@ ApplicationWindow {
         }
     }
 
+    function acceptOpen(request) {
+        openRequests.accept(request)
+    }
+    OpenRequests {
+        id: openRequests
+        onRaiseWindow: {
+            if (Nav.mini)
+                Nav.mini = false
+            if (window.visibility === Window.Minimized)
+                window.showNormal()
+            else if (!window.visible)
+                window.show()
+            window.raise()
+            window.requestActivate()
+        }
+        onAddSource: offer => offered.startOffer(offer)
+    }
+    AddSourceDialog {
+        id: offered
+        onAdded: id => Store.selectSource(id)
+    }
+
     Component.onCompleted: {
-        if (Daemon.link)
-            Api.call("OpenListenLink", { link: Daemon.link })
         const before = Nav.section
         for (const part of Daemon.page.split(",").filter(part => !!part)) {
             if (part === "nowplaying")
@@ -524,7 +544,7 @@ ApplicationWindow {
         Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
             const prefs = reply.prefs || []
             const start = prefs.find(pref => pref.key === "ui.start")
-            if (!Daemon.page && !Daemon.link && start && Nav.section === "home") {
+            if (!Daemon.page && !openRequests.pending.length && start && Nav.section === "home") {
                 try {
                     const id = JSON.parse(start.value)
                     if (id !== "home" && Nav.destinations.some(item => item.id === id))
@@ -542,13 +562,17 @@ ApplicationWindow {
                 } catch (ignored) {}
             }
             const position = prefs.find(pref => pref.key === "nav_position")
+            openRequests.ready = true
             if (window.navPinned)
                 return
             if (position)
                 Nav.position = position.value === "left" ? "left" : "top"
             else
                 window.adoptGpuiNav()
-        }, () => window.setupChecked = false)
+        }, () => {
+            window.setupChecked = false
+            openRequests.ready = true
+        })
     }
     Loader {
         anchors.fill: parent

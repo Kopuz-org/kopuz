@@ -1,14 +1,15 @@
 mod daemon;
 mod hyprland;
+mod launch;
 mod link;
 mod palette;
 mod server;
 mod translate;
 
-use std::ffi::{c_char, c_int};
+use std::ffi::{CString, c_char, c_int};
 
 unsafe extern "C" {
-    fn kopuz_exec(url: *const c_char) -> c_int;
+    fn kopuz_exec(url: *const c_char, open: *const c_char) -> c_int;
     pub(crate) fn kopuz_retranslate();
 }
 
@@ -25,7 +26,18 @@ fn main() {
         utils::logs::set_log_dir(dir);
     }
     cxx_qt::init_qml_module!("Kopuz");
-    let code = unsafe { kopuz_exec(c"qrc:/qt/qml/Kopuz/qml/Main.qml".as_ptr()) };
+    let tcp = std::env::var("KOPUZ_DAEMON_ADDR").ok();
+    let socket = link::socket();
+    let message = serde_json::json!({
+        "tcp": tcp.is_some() || cfg!(windows),
+        "address": tcp.or_else(|| socket.map(|p| p.to_string_lossy().into_owned())),
+        "launch": launch::current(),
+    });
+    let Ok(payload) = CString::new(message.to_string()) else {
+        tracing::error!("could not encode open requests");
+        return;
+    };
+    let code = unsafe { kopuz_exec(c"qrc:/qt/qml/Kopuz/qml/Main.qml".as_ptr(), payload.as_ptr()) };
     std::process::exit(code);
 }
 

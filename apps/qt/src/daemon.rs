@@ -21,7 +21,6 @@ pub mod qobject {
         #[qproperty(QString, status)]
         #[qproperty(QString, base)]
         #[qproperty(QString, page)]
-        #[qproperty(QString, link)]
         type Daemon = super::DaemonRust;
 
         #[qsignal]
@@ -80,21 +79,12 @@ pub struct DaemonRust {
     status: QString,
     base: QString,
     page: QString,
-    link: QString,
 }
 
 impl cxx_qt::Initialize for qobject::Daemon {
     fn initialize(mut self: Pin<&mut Self>) {
-        let mut args = std::env::args().skip_while(|arg| arg != "--page").skip(1);
-        if let Some(page) = args.next() {
-            self.as_mut().set_page(QString::from(page));
-        }
-        let opened = std::env::args()
-            .skip(1)
-            .find(|arg| arg.starts_with("kopuz://") || arg.starts_with("https://kopuz.moe/"));
-        if let Some(opened) = opened {
-            self.as_mut().set_link(QString::from(opened));
-        }
+        self.as_mut()
+            .set_page(QString::from(crate::launch::current().page.as_str()));
         let Some(link) = link() else {
             return;
         };
@@ -124,7 +114,10 @@ fn queue(
 async fn follow(link: &'static Link, thread: CxxQtThread<qobject::Daemon>) {
     loop {
         let answers = || async { link.call("GetStatus", "{}").await.is_ok() };
-        if let Err(reason) = client::launch::start(link.socket.clone(), answers).await {
+        if link.managed
+            && let client::Address::Socket(socket) = &link.address
+            && let Err(reason) = client::launch::start(socket.clone(), answers).await
+        {
             report(&thread, false, &reason);
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             continue;

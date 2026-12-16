@@ -1,3 +1,5 @@
+#include "open_requests.h"
+
 #include <QtCore/QEvent>
 #include <QtCore/QTranslator>
 #include <QtGui/QFontInfo>
@@ -79,7 +81,7 @@ extern "C" void kopuz_retranslate()
     }
 }
 
-extern "C" int kopuz_exec(const char *url)
+extern "C" int kopuz_exec(const char *url, const char *open)
 {
     static int argc = 1;
     static char name[] = "kopuz-qt";
@@ -89,6 +91,11 @@ extern "C" int kopuz_exec(const char *url)
     QApplication::setOrganizationName(QStringLiteral("Kopuz"));
     QApplication::setDesktopFileName(QStringLiteral("moe.kopuz.kopuz.qt"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Kopuz/assets/logo.png")));
+    const auto message = QJsonDocument::fromJson(open).object();
+    OpenRequests requests(message["address"].toString(), message["tcp"].toBool());
+    app.installEventFilter(&requests);
+    if (requests.handedOff(message["launch"].toObject()))
+        return 0;
     KopuzTranslator translator;
     app.installTranslator(&translator);
     QQmlApplicationEngine engine;
@@ -101,6 +108,7 @@ extern "C" int kopuz_exec(const char *url)
         return 1;
     }
     engine.rootObjects().first()->installEventFilter(&hints);
+    requests.attach(engine.rootObjects().first());
     int code = app.exec();
     g_engine = nullptr;
     return code;

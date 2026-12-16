@@ -237,7 +237,12 @@ QtObject {
     }
 
     function copyLink(track) {
-        Api.call("GetTrackWebUrl", { key: track.key }, reply => nav.copy(reply.url || track.artist + " - " + track.title, qsTr("Copied")))
+        Api.call("GetTrackWebUrl", { key: track.key }, reply => {
+            if (reply.url)
+                nav.copy(reply.url, qsTr("Copied"))
+            else
+                Store.raise(Api.t("share_no_page"), "NOTICE_LEVEL_ERROR")
+        })
     }
 
     function rowTarget(item) {
