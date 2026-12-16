@@ -10,7 +10,7 @@ Item {
     property Item trailing: null
     signal clicked
 
-    implicitHeight: subtitle ? 68 : 56
+    implicitHeight: Math.max(subtitle ? 68 : 56, line.implicitHeight + 16)
 
     Rectangle {
         anchors.fill: parent
@@ -24,6 +24,7 @@ Item {
     }
 
     RowLayout {
+        id: line
         anchors.fill: parent
         anchors.leftMargin: 16
         anchors.rightMargin: 16
@@ -56,6 +57,7 @@ Item {
         }
         Item {
             id: end
+            visible: !!item.trailing
             implicitWidth: item.trailing ? item.trailing.implicitWidth : 0
             implicitHeight: item.trailing ? item.trailing.implicitHeight : 0
         }

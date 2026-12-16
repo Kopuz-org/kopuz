@@ -91,7 +91,7 @@ Item {
         name: button.icon
         size: button.iconSize
         color: button.iconColor
-        scale: area.pressed ? 0.88 : 1
+        scale: Theme.spatial && area.pressed ? 0.96 : 1
 
         Behavior on scale {
             NumberAnimation {
@@ -104,7 +104,7 @@ Item {
 
     Tooltip {
         text: button.tip
-        shown: area.containsMouse && button.tip.length > 0
+        shown: (area.containsMouse || area.activeFocus) && !area.pressed && button.tip.length > 0
     }
 
     Rectangle {

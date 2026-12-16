@@ -130,7 +130,7 @@ Item {
             text: modelData.text || "♪"
             wrapMode: Text.Wrap
             horizontalAlignment: view.centered ? Text.AlignHCenter : Text.AlignLeft
-            color: current ? Theme.m3onSurface : index < view.active ? Theme.alpha(Theme.m3onSurface, 0.45) : Theme.alpha(Theme.m3onSurface, 0.3)
+            color: current ? (Theme.followsCover ? Theme.primary : Theme.m3onSurface) : Theme.m3onSurfaceVariant
             font.pixelSize: view.scaledSize
             font.weight: Font.Bold
             layer.enabled: !!Store.config.lyricsDepthBlur && view.active >= 0 && !current
@@ -139,7 +139,7 @@ Item {
                 blurMax: 16
                 blur: Math.min(1, Math.abs(line.index - view.active) * (Store.config.lyricsDepthBlurStrength || 100) / 1000)
             }
-            scale: current ? 1 : 0.94
+            scale: current || !Theme.spatial ? 1 : 0.96
             transformOrigin: view.centered ? Item.Center : Item.Left
             Behavior on color { ColorAnimation { duration: Theme.anim.normal } }
             Behavior on scale { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial } }

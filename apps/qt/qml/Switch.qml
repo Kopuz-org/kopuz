@@ -46,7 +46,7 @@ Item {
 
     Rectangle {
         id: handle
-        property real d: area.pressed ? 28 : control.checked ? 24 : 16
+        property real d: area.pressed ? 28 : control.checked ? 24 : area.containsMouse ? 20 : 16
         width: d
         height: d
         radius: d / 2
@@ -61,13 +61,14 @@ Item {
             visible: control.checked
             name: "check"
             size: 16
-            color: Theme.m3onPrimaryContainer
+            color: Theme.primary
         }
     }
 
     MouseArea {
         id: area
         anchors.fill: parent
+        hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: control.toggled(!control.checked)
     }

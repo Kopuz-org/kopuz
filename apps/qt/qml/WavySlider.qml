@@ -20,7 +20,19 @@ Item {
     activeFocusOnTab: !disabled
     Accessible.role: Accessible.Slider
     Accessible.name: label
-    Accessible.focusable: true
+    Accessible.focusable: !disabled
+    Accessible.description: Math.round(shown * 100) + "%"
+    Accessible.onIncreaseAction: adjust(value + keyStep)
+    Accessible.onDecreaseAction: adjust(value - keyStep)
+
+    function adjust(next) {
+        if (disabled)
+            return
+        const bounded = Math.max(0, Math.min(1, next))
+        moved(bounded)
+        committed(bounded)
+    }
+
     Keys.onShortcutOverride: event => event.accepted = event.modifiers === Qt.NoModifier && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End].indexOf(event.key) >= 0
     Keys.onPressed: event => {
         if (slider.disabled || event.modifiers !== Qt.NoModifier)
@@ -38,9 +50,7 @@ Item {
         else
             return
         event.accepted = true
-        next = Math.max(0, Math.min(1, next))
-        slider.moved(next)
-        slider.committed(next)
+        slider.adjust(next)
     }
 
     Rectangle {
@@ -68,7 +78,7 @@ Item {
     readonly property bool dragging: area.pressed
     readonly property real shown: area.pressed ? area.held : Math.max(0, Math.min(1, value))
     readonly property real handleX: shown * width
-    property real amplitude: wavy && !Theme.still && !classic && !area.pressed && !disabled ? waveAmplitude : 0
+    property real amplitude: wavy && Theme.spatial && !classic && !area.pressed && !disabled ? waveAmplitude : 0
     property real phase: 0
 
     Behavior on amplitude {
@@ -160,7 +170,7 @@ Item {
     }
 
     Rectangle {
-        visible: slider.classic && !slider.disabled && (area.containsMouse || area.pressed)
+        visible: slider.classic && !slider.disabled && (area.containsMouse || area.pressed || slider.activeFocus)
         width: 12
         height: 12
         radius: 6
@@ -215,9 +225,7 @@ Item {
                 return
             }
             const step = Store.config.volumeScrollStep || 0.05
-            const next = Math.max(0, Math.min(1, slider.value + Math.sign(wheel.angleDelta.y) * step))
-            slider.moved(next)
-            slider.committed(next)
+            slider.adjust(slider.value + Math.sign(wheel.angleDelta.y) * step)
         }
     }
 }

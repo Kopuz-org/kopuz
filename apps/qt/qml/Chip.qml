@@ -8,12 +8,12 @@ Item {
     property string icon
     signal clicked
 
-    implicitHeight: 34
+    implicitHeight: Math.max(34, Theme.font.normal + 16)
     implicitWidth: row.implicitWidth + 28
 
     Rectangle {
         anchors.fill: parent
-        radius: chip.selected && Theme.material ? Theme.rounding.small : height / 2
+        radius: chip.selected && Theme.material ? Theme.rounding.small : Theme.corner(height / 2)
         color: chip.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
         border.width: chip.selected || !Theme.material ? 0 : 1
         border.color: Theme.outlineVariant
@@ -40,6 +40,7 @@ Item {
     RowLayout {
         id: row
         anchors.centerIn: parent
+        width: Math.min(implicitWidth, Math.max(0, chip.width - 16))
         spacing: 6
         Icon {
             name: "check"
@@ -54,6 +55,8 @@ Item {
             visible: (!chip.selected || !Theme.material) && chip.icon.length > 0
         }
         AppText {
+            Layout.fillWidth: true
+            elide: Text.ElideRight
             text: chip.text
             color: chip.selected ? (Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.m3onSurfaceVariant
             font.pixelSize: Theme.font.normal

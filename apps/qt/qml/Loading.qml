@@ -6,6 +6,8 @@ Item {
     property real size: 48
     property color color: Theme.primary
 
+    Accessible.role: Accessible.ProgressBar
+    Accessible.name: qsTr("Loading")
     implicitWidth: size
     implicitHeight: size
 
@@ -13,13 +15,13 @@ Item {
     property real turn: 0
 
     SequentialAnimation on morph {
-        running: loading.visible
+        running: loading.visible && Theme.spatial
         loops: Animation.Infinite
         NumberAnimation { to: 1; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
         NumberAnimation { to: 0; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
     }
     NumberAnimation on turn {
-        running: loading.visible
+        running: loading.visible && Theme.spatial
         loops: Animation.Infinite
         from: 0
         to: 360

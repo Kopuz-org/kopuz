@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Shapes
 
@@ -17,12 +18,12 @@ MouseArea {
     hoverEnabled: true
     cursorShape: disabled ? Qt.ArrowCursor : Qt.PointingHandCursor
     enabled: !disabled
-    activeFocusOnTab: focusable
+    activeFocusOnTab: focusable && enabled
 
     Accessible.role: role
     Accessible.name: label
-    Accessible.focusable: focusable
-    Accessible.onPressAction: stateLayer.activated()
+    Accessible.focusable: focusable && enabled
+    Accessible.onPressAction: if (stateLayer.enabled) stateLayer.activated()
 
     Connections {
         target: stateLayer
@@ -57,7 +58,8 @@ MouseArea {
         bottomRightRadius: tint.bottomRightRadius
         color: "transparent"
         border.width: 2
-        border.color: Theme.primary
+        border.color: visible && stateLayer.surface && stateLayer.surface.color.a > 0.8
+            ? Theme.readable(Theme.primary, stateLayer.surface.color, 3) : Theme.primary
         visible: stateLayer.activeFocus
         z: 1
     }
@@ -117,6 +119,8 @@ MouseArea {
     }
 
     onPressed: mouse => {
+        if (!Theme.material || !Theme.spatial)
+            return
         ripple.cx = mouse.x
         ripple.cy = mouse.y
         rippleAnimation.restart()

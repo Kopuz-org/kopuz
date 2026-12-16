@@ -19,14 +19,14 @@ Item {
 
     signal clicked
 
-    implicitHeight: height_
+    implicitHeight: Math.max(height_, Theme.font.normal + 14)
     implicitWidth: row.implicitWidth + (icon ? 40 : 48)
     opacity: disabled ? 0.38 : 1
 
     Rectangle {
         id: shape
         anchors.fill: parent
-        radius: area.pressed && Theme.material ? height / 4 : height / 2
+        radius: Theme.corner(area.pressed && Theme.material ? height / 4 : height / 2)
         color: {
             if (!Theme.material)
                 return button.kind === "filled" ? Theme.m3onSurface : button.kind === "tonal" ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
@@ -56,6 +56,7 @@ Item {
     RowLayout {
         id: row
         anchors.centerIn: parent
+        width: Math.min(implicitWidth, Math.max(0, button.width - 16))
         spacing: 8
 
         Icon {
@@ -65,10 +66,12 @@ Item {
             color: button.content
         }
         AppText {
+            Layout.fillWidth: true
+            elide: Text.ElideRight
             text: button.text
             color: button.content
             font.pixelSize: Theme.font.normal
-            font.weight: Theme.material ? Font.DemiBold : Font.Bold
+            font.weight: Font.DemiBold
         }
     }
 }

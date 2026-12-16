@@ -10,14 +10,16 @@ ColumnLayout {
     property bool error: false
     signal action()
 
-    spacing: 10
-    width: Math.min(420, parent ? parent.width - 48 : 420)
+    Accessible.role: error ? Accessible.AlertMessage : Accessible.StaticText
+    Accessible.name: [title, detail].filter(Boolean).join(". ")
+    spacing: Theme.spacing.smaller
+    width: Math.max(0, Math.min(420, parent ? parent.width - 48 : 420))
 
     Rectangle {
         Layout.alignment: Qt.AlignHCenter
         Layout.preferredWidth: 72
         Layout.preferredHeight: 72
-        radius: Theme.material ? 24 : 36
+        radius: Theme.material ? Theme.rounding.large : 36
         color: empty.error ? Theme.errorContainer : Theme.surfaceContainerHigh
         Icon {
             anchors.centerIn: parent

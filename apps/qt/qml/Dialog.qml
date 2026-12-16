@@ -43,11 +43,11 @@ Popup {
     }
 
     enter: Transition {
-        NumberAnimation { property: "scale"; from: 0.9; to: 1; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial }
+        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial }
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
     }
     exit: Transition {
-        NumberAnimation { property: "scale"; to: 0.95; duration: Theme.anim.small }
+        NumberAnimation { property: "scale"; to: 0.98; duration: Theme.anim.fastSpatial }
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }
     }
 
@@ -71,7 +71,8 @@ Popup {
             visible: dialog.title.length > 0
             text: dialog.title
             color: Theme.m3onSurface
-            font.pixelSize: 24
+            font.pixelSize: Theme.font.title
+            font.weight: Font.DemiBold
             horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : Text.AlignLeft
             wrapMode: Text.Wrap
         }

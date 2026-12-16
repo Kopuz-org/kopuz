@@ -1,44 +1,25 @@
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 
-Item {
-    id: tooltip
-    property string text
+Controls.ToolTip {
+    id: tip
     property bool shown: false
-
-    anchors.horizontalCenter: parent.horizontalCenter
-    anchors.bottom: parent.top
-    anchors.bottomMargin: 6
-    width: label.implicitWidth + 16
-    height: 24
-    z: 100
-    visible: opacity > 0
-    opacity: 0
-
-    Timer {
-        id: delay
-        interval: 600
-        running: tooltip.shown
-        onTriggered: tooltip.opacity = 1
-    }
-    onShownChanged: if (!shown) opacity = 0
-
-    Rectangle {
-        anchors.fill: parent
-        radius: 6
+    visible: shown && text.length > 0
+    delay: 500
+    margins: 6
+    horizontalPadding: 10
+    verticalPadding: 6
+    width: Math.min(implicitWidth, 340)
+    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small } }
+    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small } }
+    background: Rectangle {
+        radius: Theme.rounding.small
         color: Theme.inverseSurface
     }
-
-    AppText {
-        id: label
-        anchors.centerIn: parent
-        text: tooltip.text
+    contentItem: AppText {
+        text: tip.text
         color: Theme.inverseOnSurface
         font.pixelSize: Theme.font.smaller
-    }
-
-    Behavior on opacity {
-        NumberAnimation {
-            duration: Theme.anim.small
-        }
+        wrapMode: Text.Wrap
     }
 }

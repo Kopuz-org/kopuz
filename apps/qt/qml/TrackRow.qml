@@ -21,11 +21,11 @@ Item {
 
     readonly property bool current: Store.track !== null && Store.track.key === track.key
     readonly property color ink: Theme.material && selected ? Theme.m3onPrimaryContainer
-        : Theme.material && current ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+        : Theme.material && current ? (Theme.useArtworkAccent ? Theme.m3onPrimaryContainer : Theme.m3onSecondaryContainer) : Theme.m3onSurface
     readonly property color detail: Theme.material && (current || selected) ? ink : Theme.m3onSurfaceVariant
     readonly property bool favorite: Store.isFavorite(track.key)
 
-    implicitHeight: UiPrefs.compact ? 44 : 56
+    implicitHeight: Math.max(UiPrefs.compact ? 44 : 56, Theme.font.normal * 2.5 + 10)
     Accessible.role: Accessible.ListItem
     Accessible.name: (track.title || "") + (track.artist ? ", " + track.artist : "")
     Accessible.selected: selected
@@ -43,12 +43,12 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.bottomMargin: Theme.material ? 2 : 0
-        radius: !Theme.material ? Theme.rounding.small : row.current ? height / 2 : 5
-        topLeftRadius: Theme.material && row.first && !row.current ? 18 : radius
+        radius: !Theme.material ? Theme.rounding.small : row.current ? Theme.corner(height / 2) : Math.min(5, Theme.rounding.small)
+        topLeftRadius: Theme.material && row.first && !row.current ? Theme.corner(18) : radius
         topRightRadius: topLeftRadius
-        bottomLeftRadius: Theme.material && row.last && !row.current ? 18 : radius
+        bottomLeftRadius: Theme.material && row.last && !row.current ? Theme.corner(18) : radius
         bottomRightRadius: bottomLeftRadius
-        color: Theme.material ? (row.selected ? Theme.primaryContainer : row.current ? Theme.secondaryContainer : Theme.surfaceContainerLow)
+        color: Theme.material ? (row.selected || (row.current && Theme.useArtworkAccent) ? Theme.primaryContainer : row.current ? Theme.secondaryContainer : Theme.surfaceContainerLow)
             : row.selected ? Theme.alpha(Theme.primary, 0.2) : row.current ? Theme.alpha(Theme.primary, 0.1) : "transparent"
         Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
         Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
@@ -105,7 +105,7 @@ Item {
             Layout.preferredWidth: 24
             horizontalAlignment: Text.AlignRight
             text: row.position + 1
-            color: row.current ? Theme.primary : Theme.alpha(Theme.m3onSurface, 0.6)
+            color: row.current ? Theme.primary : row.detail
             font.pixelSize: Theme.font.normal
             font.features: { "tnum": 1 }
         }
@@ -118,7 +118,7 @@ Item {
                 anchors.fill: parent
                 visible: !row.numbered && Store.config.showRowImages !== false
                 artwork: row.track.artwork || null
-                radius: Theme.rounding.small - 2
+                radius: Math.max(0, Theme.rounding.small - 2)
             }
 
             AppText {
@@ -132,7 +132,7 @@ Item {
 
             Rectangle {
                 anchors.fill: parent
-                radius: row.numbered ? width / 2 : Theme.rounding.small - 2
+                radius: row.numbered ? width / 2 : Math.max(0, Theme.rounding.small - 2)
                 color: row.numbered ? "transparent" : Theme.alpha(Theme.scrim, 0.45)
                 visible: area.containsMouse || playArea.containsMouse || row.current
 

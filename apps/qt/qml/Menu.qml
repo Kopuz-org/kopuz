@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 Popup {
     id: menu
+    readonly property int rowHeight: Math.max(42, Theme.font.normal + 22)
     property var entries: []
     property int current: -1
     property bool counted: false
@@ -31,7 +32,7 @@ Popup {
     function step(by) {
         if (entries.length === 0)
             return
-        let next = current
+        let next = current < 0 && by < 0 ? 0 : current
         let found = -1
         for (let tries = 0; tries < entries.length; tries++) {
             next = (next + by + entries.length) % entries.length
@@ -45,8 +46,8 @@ Popup {
         current = found
         let top = 0
         for (let i = 0; i < found; i++)
-            top += entries[i].divider ? 9 : 42
-        const bottom = top + 42
+            top += entries[i].divider ? 9 : rowHeight
+        const bottom = top + rowHeight
         if (top < scroller.contentY)
             scroller.contentY = top
         else if (bottom > scroller.contentY + scroller.height)
@@ -71,11 +72,11 @@ Popup {
     transformOrigin: Popup.TopLeft
 
     enter: Transition {
-        NumberAnimation { property: "scale"; from: 0.85; to: 1; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
+        NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.effects }
     }
     exit: Transition {
-        NumberAnimation { property: "scale"; to: 0.92; duration: Theme.anim.small; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standardAccel }
+        NumberAnimation { property: "scale"; to: 0.98; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standardAccel }
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }
     }
 
@@ -157,11 +158,13 @@ Popup {
     Component {
         id: entry
         Item {
-            implicitHeight: 42
+            implicitHeight: menu.rowHeight
             opacity: option.disabled ? 0.45 : 1
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.rounding.small
+                border.width: menu.current === position ? 2 : 0
+                border.color: option.checked ? Theme.m3onSecondaryContainer : Theme.primary
                 color: option.checked ? Theme.secondaryContainer : menu.current === position ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
                 StateLayer {
                     focusable: false

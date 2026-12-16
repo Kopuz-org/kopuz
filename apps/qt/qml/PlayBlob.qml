@@ -40,7 +40,7 @@ Item {
         name: Store.playing ? "pause" : "play"
         size: blob.size * 0.46
         color: blob.ink
-        scale: area.pressed ? 0.86 : 1
+        scale: Theme.spatial && area.pressed ? 0.96 : 1
         Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
     }
 }

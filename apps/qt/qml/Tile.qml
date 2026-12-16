@@ -79,7 +79,7 @@ Item {
         artwork: tile.artwork
         icon: tile.icon
         radius: tile.round ? width / 2 : Theme.material ? Theme.rounding.large : Theme.rounding.normal
-        scale: !Theme.material ? 1 : area.pressed ? 0.97 : tile.hovered ? 1.03 : 1
+        scale: !Theme.material || !Theme.spatial ? 1 : area.pressed ? 0.98 : tile.hovered ? 1.015 : 1
 
         Behavior on scale {
             NumberAnimation {
@@ -114,7 +114,7 @@ Item {
             color: Theme.primaryContainer
             visible: tile.playable && !tile.round && !tile.asRow
             opacity: tile.hovered ? 1 : 0
-            scale: tile.hovered ? 1 : 0.6
+            scale: tile.hovered || !Theme.spatial ? 1 : 0.9
 
             Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
             Behavior on scale {

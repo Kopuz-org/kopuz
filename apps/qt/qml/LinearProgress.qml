@@ -4,6 +4,8 @@ Item {
     id: bar
     property real value: -1
     readonly property bool indeterminate: value < 0
+    Accessible.role: Accessible.ProgressBar
+    Accessible.name: indeterminate ? qsTr("Loading") : Math.round(value * 100) + "%"
     implicitHeight: 4
 
     Rectangle {
@@ -35,8 +37,10 @@ Item {
             height: parent.height
             radius: height / 2
             color: Theme.primary
-            NumberAnimation on x {
-                running: bar.indeterminate && bar.visible
+            property real offset: 0
+            x: Theme.spatial ? offset : (bar.width - width) / 2
+            NumberAnimation on offset {
+                running: bar.indeterminate && bar.visible && Theme.spatial
                 loops: Animation.Infinite
                 from: -sweep.width
                 to: bar.width
