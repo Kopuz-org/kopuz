@@ -650,11 +650,11 @@ extension View {
 
     // A List's scroll edge draws a rectangular material and a divider on the cover wash.
     // Fade only the scroll content so the pinned controls stay directly on the artwork.
-    func playingPaneEdges<Header: View>(bottom: CGFloat = 0, fade: CGFloat = 36, @ViewBuilder header: () -> Header = { EmptyView() }) -> some View {
+    func playingPaneEdges<Header: View>(bottom: CGFloat = 0, fade: CGFloat = 36, topInset: CGFloat? = nil, @ViewBuilder header: () -> Header = { EmptyView() }) -> some View {
         VStack(spacing: 0) {
             header()
             self
-                .safeAreaPadding(.top, fade * 5 / 6)
+                .safeAreaPadding(.top, topInset ?? fade * 5 / 6)
                 .safeAreaPadding(.bottom, bottom + fade * 5 / 6)
                 .contentMargins(.trailing, 6, for: .scrollIndicators)
                 .withoutEdgeMaterial()

@@ -226,7 +226,7 @@ struct PaletteView: View {
                 field(items)
                 if !items.isEmpty || !query.isEmpty {
                     list(items)
-                    footer
+                    footer(showActions: selected(items)?.target != nil)
                 }
             }
             .frame(width: 640)
@@ -252,7 +252,7 @@ struct PaletteView: View {
                 Text(section.title).font(.callout.weight(.medium)).foregroundStyle(.secondary)
             }
             SearchField(text: drill == nil ? $query : $actionFilter, focus: focus,
-                        prompt: String(localized: "Search or type a command")) { selector in
+                        prompt: String(localized: "Search or type a command"), borderless: true) { selector in
                 switch selector {
                 case #selector(NSResponder.moveDown(_:)): move(1, in: items)
                 case #selector(NSResponder.moveUp(_:)): move(-1, in: items)
@@ -270,7 +270,8 @@ struct PaletteView: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        .padding(.top, 14)
+        .padding(.bottom, 2)
     }
 
     private func list(_ items: [PaletteItem]) -> some View {
@@ -281,7 +282,8 @@ struct PaletteView: View {
                 ForEach(groups, id: \.section) { (group: Rows) in
                     HStack {
                         if group.section == .current, let name = daemon.track?.title {
-                            Text("Current Song: \(name)").lineLimit(1)
+                            Text("Current Song").fixedSize()
+                            Text(verbatim: name).fontWeight(.regular).lineLimit(1).truncationMode(.tail)
                         } else {
                             Text(group.section.title)
                         }
@@ -289,9 +291,10 @@ struct PaletteView: View {
                             ProgressView().controlSize(.small)
                         }
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
+                    .listRowInsets(Self.insets)
+                    .listRowSeparator(.hidden)
                     .selectionDisabled()
                     ForEach(group.rows) { item in
                         HStack(spacing: 0) {
@@ -300,9 +303,11 @@ struct PaletteView: View {
                             if let target = item.target {
                                 Button("Actions for \(target.name)", systemImage: "chevron.forward") { enter(target) }
                                     .buttonStyle(.borderless).labelStyle(.iconOnly)
-                                    .help("Show Actions (Tab)").padding(.trailing, 16)
+                                    .help("Show Actions (Tab)")
                             }
                         }
+                        .listRowInsets(Self.insets)
+                        .listRowSeparator(.hidden)
                         .disabled(item.inactive)
                         .opacity(item.inactive ? 0.45 : 1)
                         .tag(item.id)
@@ -318,12 +323,25 @@ struct PaletteView: View {
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
-            .playingPaneEdges(fade: 16)
-            .frame(height: min(360, CGFloat(max(1, items.count)) * 44 + CGFloat(groups.count) * 24 + 16))
+            .environment(\.defaultMinListRowHeight, 28)
+            .contentMargins(.vertical, 0, for: .scrollContent)
+            .playingPaneEdges(fade: 22, topInset: 0)
+            .frame(height: listHeight(items, headers: groups.count))
             .onChange(of: selectedID) { _, id in
                 if let id { proxy.scrollTo(id) }
             }
         }
+    }
+
+    private static let insets = EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10)
+
+    private func listHeight(_ items: [PaletteItem], headers: Int) -> CGFloat {
+        var height: CGFloat = 40 + CGFloat(headers) * 28
+        for item in items {
+            height += item.subtitle?.isEmpty == false ? 36 : 28
+            if height >= 360 { return 360 }
+        }
+        return max(96, height)
     }
 
     private struct Rows {
@@ -342,16 +360,16 @@ struct PaletteView: View {
     }
 
     private func row(_ item: PaletteItem) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Group {
                 if let artwork = item.artwork {
                     Artwork(ref: artwork, symbol: item.symbol)
-                        .cover(30, radius: item.round ? 15 : 5)
+                        .cover(24, radius: item.round ? 12 : 4)
                 } else {
                     Image(systemName: item.symbol)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 24, height: 24)
                 }
             }
             VStack(alignment: .leading, spacing: 1) {
@@ -371,24 +389,27 @@ struct PaletteView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
+        .frame(minHeight: 26)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 
-    private var footer: some View {
+    private func footer(showActions: Bool) -> some View {
         HStack(spacing: 18) {
-            Text("↑↓ Move")
-            Text("↩ Open")
-            Text("Tab Actions")
+            Label("Move", systemImage: "arrow.up.arrow.down")
+            Label("Open", systemImage: "return")
+            if drill != nil || showActions {
+                Label(drill == nil ? "Actions" : "Back", systemImage: "arrow.right.to.line")
+            }
             Spacer()
-            Text(drill != nil ? "Esc Back" : query.isEmpty ? "Esc Close" : "Esc Clear")
+            Label(drill != nil ? "Back" : query.isEmpty ? "Close" : "Clear", systemImage: "escape")
         }
+        .labelStyle(.titleAndIcon)
         .font(.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 14)
     }
 
     private var searching: Bool { drill == nil && parsed.needsSearch && searchedFor != parsed }
@@ -725,7 +746,7 @@ struct PaletteView: View {
         }
         for action in Plugins.shared.actions(for: .palette) {
             add("plugin-\(action.plugin)-\(action.id)", action.hasAsk ? "\(action.label)…" : action.label, "puzzlepiece.extension", keywords: ["plugin", action.plugin], subtitle: action.plugin) {
-                Plugins.shared.run(action, tracks: daemon.track.map { [$0.key] } ?? [])
+                Plugins.shared.run(action)
             }
         }
         return items

@@ -61,7 +61,7 @@ enum PaletteTarget {
             }
         case .track(let track):
             let key = track.key
-            add("play", "Play", "play") { daemon.play(tracks: [track]) }
+            add("play", "Play", "play.fill") { daemon.play(tracks: [track]) }
             add("next", "Play Next", "text.line.first.and.arrowtriangle.forward") { daemon.enqueue([track], next: true) }
             add("enqueue", "Add to Queue", "text.line.last.and.arrowtriangle.forward") { daemon.enqueue([track], next: false) }
             addToPlaylist { [track] }
@@ -98,7 +98,7 @@ enum PaletteTarget {
             add("info", "Get Info", "info.circle") { TagSheets.shared.sheet = .info(track) }
             if caps.deleteFromDisk { add("delete", "Delete from Disk…", "trash") { daemon.confirmDelete([track]) } }
         case .album(let id, let title):
-            add("play", "Play", "play") { Playback.shared.play(.album(id)) }
+            add("play", "Play", "play.fill") { Playback.shared.play(.album(id)) }
             if caps.albumRadio { station(.albumRadio(id)) }
             add("enqueue", "Add to Queue", "text.badge.plus") { Task { daemon.enqueue(await daemon.albumTracks(id), next: false) } }
             addToPlaylist { await daemon.albumTracks(id) }
@@ -111,14 +111,14 @@ enum PaletteTarget {
                 daemon.confirmDeleteAlbum(id: id, title: title)
             }
         case .artist(let key, _):
-            add("play", "Play", "play") { Playback.shared.play(.artist(key)) }
+            add("play", "Play", "play.fill") { Playback.shared.play(.artist(key)) }
             if caps.artistRadio { station(.artistRadio(key)) }
             add("enqueue", "Add to Queue", "text.badge.plus") { Task { daemon.enqueue(await daemon.artistTracks(key), next: false) } }
             pin(.artist, key)
         case .playlist(let playlist):
             let menu = PlaylistActions(playlist: playlist)
             if !playlist.trackKeys.isEmpty {
-                add("play", "Play", "play") { Playback.shared.play(.playlist(playlist.id)) }
+                add("play", "Play", "play.fill") { Playback.shared.play(.playlist(playlist.id)) }
                 add("enqueue", "Add to Queue", "text.badge.plus") { Task { daemon.enqueue(await menu.songs(), next: false) } }
                 add("export", "Export as M3U…", "square.and.arrow.up") { menu.exportM3U() }
             }
@@ -145,7 +145,7 @@ enum PaletteTarget {
             if item.hasTrack { rows = Self.track(item.track).actions() }
             else {
                 add("open", "Open", "arrow.up.right") { shell.open(item) }
-                if item.kind.playable { add("play", "Play", "play") { Playback.shared.playCatalog(kind: item.kind, id: item.id) } }
+                if item.kind.playable { add("play", "Play", "play.fill") { Playback.shared.playCatalog(kind: item.kind, id: item.id) } }
             }
             let marks = CatalogMarks.shared
             let actions = item.actions

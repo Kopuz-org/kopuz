@@ -665,7 +665,7 @@ extension View {
     @ViewBuilder
     func glassPanel(radius: CGFloat) -> some View {
         if #available(macOS 26.0, *) {
-            modifier(ThemedGlass(shape: .rect(cornerRadius: radius, style: .continuous)))
+            glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
         } else {
             background(.bar, in: .rect(cornerRadius: radius, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 3)

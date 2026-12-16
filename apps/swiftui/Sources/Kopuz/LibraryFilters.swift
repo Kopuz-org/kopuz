@@ -42,6 +42,7 @@ struct SearchField: NSViewRepresentable {
     @Binding var text: String
     let focus: Bool
     var prompt = String(localized: "Filter")
+    var borderless = false
     var command: ((Selector) -> Bool)?
 
     final class Field: NSSearchField, NSSearchFieldDelegate {
@@ -88,6 +89,13 @@ struct SearchField: NSViewRepresentable {
         field.delegate = field
         field.command = command
         if command != nil { field.controlSize = .large }
+        if borderless {
+            field.isBezeled = false
+            field.isBordered = false
+            field.drawsBackground = false
+            field.focusRingType = .none
+            field.font = .systemFont(ofSize: 20)
+        }
         field.focus = focus
         field.target = field
         field.action = #selector(Field.filter)

@@ -902,6 +902,9 @@ import SwiftUI
     }
     try await update()
     let field = try #require(findField(controller.view))
+    #expect(field.focusRingType == .none)
+    #expect(!field.isBezeled && !field.drawsBackground)
+    #expect((field.font?.pointSize ?? 0) > NSFont.systemFontSize)
     let editor = NSTextView()
     func send(_ selector: Selector) -> Bool {
         field.control(field, textView: editor, doCommandBy: selector)
