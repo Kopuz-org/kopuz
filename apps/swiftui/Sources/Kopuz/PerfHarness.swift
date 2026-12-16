@@ -270,6 +270,20 @@ final class PerfHarness {
     /// or `limit` frames pass.
     func scrollToEnd(of scroll: NSScrollView, speed: CGFloat, limit: Int) async {
         let point = centre(of: scroll)
+        await driveScroll(scroll, limit: limit) { self.scroll(at: point, dy: speed) }
+    }
+
+    /// Move the document directly for split comparisons without posting input events.
+    func advanceDocument(_ scroll: NSScrollView, speed: CGFloat, limit: Int) async {
+        await driveScroll(scroll, limit: limit) {
+            let clip = scroll.contentView
+            let next = clip.bounds.offsetBy(dx: 0, dy: speed)
+            clip.scroll(to: clip.constrainBoundsRect(next).origin)
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
+
+    private func driveScroll(_ scroll: NSScrollView, limit: Int, step: () -> Void) async {
         var left = limit
         var still = 0
         travelled = 0
@@ -277,7 +291,7 @@ final class PerfHarness {
         // The end is where the page stops moving: content insets under the toolbar make the
         // document height alone an unreliable bottom.
         while left > 0, still < 5 {
-            self.scroll(at: point, dy: speed)
+            step()
             await frame()
             travelled = scroll.contentView.bounds.origin.y
             let y = scroll.contentView.bounds.origin.y

@@ -1,6 +1,7 @@
 #if KOPUZ_PERF
 import AppKit
 import KopuzProto
+import SwiftUI
 
 /// The scripted Kopuz scenarios perf/run.sh measures. Started when `KOPUZ_PERF_OUT` names the
 /// file to write; the app quits when they are done.
@@ -56,6 +57,13 @@ enum PerfScenarios {
             await h.measure(name) { await h.scrollToEnd(of: scroll, speed: speed, limit: 900) }
         }
         let albums = (try? await daemon.api?.getAlbums(.with { $0.page.limit = 6 }))?.albums ?? []
+
+        if only?.contains("split") == true {
+            await measureSplit(h, album: albums.first, rounds: rounds, speed: speed)
+            h.finish()
+            NSApp.terminate(nil)
+            return
+        }
 
         if let shots = ProcessInfo.processInfo.environment["KOPUZ_PERF_SHOTS"] {
             for (name, destination) in [("songs", Destination.library), ("albums", .albums)] {
@@ -183,6 +191,84 @@ enum PerfScenarios {
         }
         h.finish()
         NSApp.terminate(nil)
+    }
+
+    /// Capture the system split animation itself. Changing the window frame exercises a
+    /// different AppKit layout path. Keep opening and closing separate for the hitch trace.
+    private static func measureSplit(_ h: PerfHarness, album: Album?, rounds: Int, speed: CGFloat) async {
+        let shell = Shell.shared
+        shell.inspector = true
+        await h.frames(60)
+        func sidebar(in view: NSView) -> NSSplitViewController? {
+            if let split = view as? NSSplitView, let controller = split.delegate as? NSSplitViewController,
+               controller.splitViewItems.first?.behavior == .sidebar { return controller }
+            for child in view.subviews {
+                if let result = sidebar(in: child) { return result }
+            }
+            return nil
+        }
+        func scroll(_ name: String, _ view: NSScrollView?) async {
+            guard let view else { return }
+            h.scrollToTop(view)
+            await h.frames(10)
+            await h.measure(name + "-scroll") { await h.advanceDocument(view, speed: speed, limit: 150) }
+            h.scrollToTop(view)
+            await h.frames(18)
+        }
+        for screen in ["home", "songs", "albums", "album", "search"] {
+            if screen == "album", album == nil { continue }
+            await h.measure(screen + "-open") {
+                switch screen {
+                case "home": shell.select(.home)
+                case "songs": shell.select(.library)
+                case "albums": shell.select(.albums)
+                case "album":
+                    if let album { shell.open(.album(id: album.id, title: album.title)) }
+                default: shell.query = "Track"
+                }
+                await h.frames(32)
+            }
+            await h.frames(36)
+            await scroll(screen, h.pageScrollView())
+            guard let root = h.window.contentView, let controller = sidebar(in: root) else {
+                NSLog("perf: missing split controller on %@", screen)
+                continue
+            }
+            for _ in 0..<rounds {
+                for side in ["sidebar", "inspector"] {
+                    for action in ["close", "open"] {
+                        await h.measure("\(screen)-\(side)-\(action)") {
+                            if side == "sidebar" { controller.toggleSidebar(nil) } else { shell.inspector.toggle() }
+                            await h.frames(32)
+                        }
+                        await h.frames(9)
+                    }
+                }
+            }
+        }
+
+        // Settings is a separate window without the library split view.
+        let settings = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+        settings.setFrame(NSRect(x: 260, y: 100, width: 820, height: 660), display: false)
+        await h.measure("settings-open") {
+            settings.orderFront(nil)
+            await h.frames(32)
+        }
+        await h.frames(45)
+        func form(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView,
+               (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height + 5 { return scroll }
+            for child in view.subviews {
+                if let result = form(in: child) { return result }
+            }
+            return nil
+        }
+        if let root = settings.contentView { await scroll("settings", form(in: root)) }
+        await h.measure("settings-appearance") {
+            UserDefaults.standard.set("appearance", forKey: "settings.tab")
+            await h.frames(32)
+        }
+        settings.orderOut(nil)
     }
 
     private static func capture(_ window: NSWindow, to path: String) {

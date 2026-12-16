@@ -26,6 +26,14 @@ into the app; a normal build leaves them out.
 speed in points per frame (default 40). `KOPUZ_PERF_SHOTS=<dir>` first saves the window at the top
 and part way down Songs and Albums, for checking that a change leaves the look alone.
 
+Set `KOPUZ_PERF_ONLY=split` alone to measure navigation, document scrolling and the native
+sidebar and inspector toggles on Home, Songs, Albums, album detail and Search. This run
+also opens, scrolls and switches tabs in Settings. Use a private defaults domain starting
+in Songs with the sidebar visible, a populated queue, an album long enough to scroll,
+and tracks matching “Track”. For Instruments, record Frame Lifetimes and Hitches and
+align the trace to each JSON line using `start_uptime`. Compare main and render times
+separately because they can overlap. The studio's display cannot validate 120 Hz delivery.
+
 Set `KOPUZ_PERF_ONLY=inspector-switch` to measure the first Lyrics load separately from
 repeat switches. Each round switches between Lyrics and Up Next twice with 24 frames per
 selection. Start with a queued track that has synced lyrics for a representative first load.
