@@ -596,6 +596,7 @@ struct StatsPage: View {
                 SongsTable(.listening)
             }
         }
+        .uncappedPage()
         .navigationTitle(fluent("mac_listening"))
         .task(id: "\(days)-\(daemon.generation(.recents))-\(retry)") {
             guard let api = daemon.api else { return }

@@ -518,10 +518,7 @@ private struct ShellChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         let shell = Shell.shared
-        let pageWidth = SidebarLayout.shared.pageWidth
         content
-            .frame(maxWidth: pageWidth > 0 ? CGFloat(pageWidth) : .infinity)
-            .frame(maxWidth: .infinity)
             .safeAreaInset(edge: .top, spacing: 0) { StatusBanners() }
             .toolbar {
                 if !shell.fullPlayer {

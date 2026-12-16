@@ -508,7 +508,7 @@ final class PageInsets {
     }
 }
 
-private struct SplitPage: ViewModifier {
+struct SplitPage: ViewModifier {
     @State private var insets = PageInsets()
 
     func body(content: Content) -> some View {
@@ -520,6 +520,10 @@ private struct SplitPage: ViewModifier {
             let trailing = stable.trailing - edges.trailing
             let width = max(0, proxy.size.width - leading - trailing)
             content
+                // The Page Width setting caps the content, not the scroll views, so the wheel and
+                // the scroll edge effect still reach the column's edges.
+                .contentMargins(.horizontal, Self.margin(width: width), for: .scrollContent)
+                .environment(\.pageMargin, Self.margin(width: width))
                 .frame(width: width, height: proxy.size.height)
                 // Only the moving inspector can cover the document's trailing edge.
                 // Keep this path fixed when the sidebar changes the leading safe area.
@@ -531,6 +535,37 @@ private struct SplitPage: ViewModifier {
                     insets.update(edges, resizing: resizing)
                 }
         }
+    }
+}
+
+/// Lines chrome pinned outside a page's scroll view up with the content the Page Width
+/// setting caps inside it.
+private struct PageInset: ViewModifier {
+    @Environment(\.pageMargin) private var margin
+
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, margin)
+    }
+}
+
+extension View {
+    func pageInset() -> some View { modifier(PageInset()) }
+
+    /// A native Table ignores horizontal content margins, so a page built on one fills the
+    /// column the way Music's song lists do, its header included.
+    func uncappedPage() -> some View {
+        contentMargins(.horizontal, 0, for: .scrollContent).environment(\.pageMargin, 0)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var pageMargin: CGFloat = 0
+}
+
+extension SplitPage {
+    /// The side margin that centres a page's content in the Page Width setting's cap.
+    static func margin(width: CGFloat, cap: Int = SidebarLayout.shared.pageWidth) -> CGFloat {
+        cap > 0 ? max(0, (width - CGFloat(cap)) / 2) : 0
     }
 }
 

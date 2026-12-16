@@ -8,6 +8,7 @@ struct SongsPage: View {
             PageHeader(fluent("search_filter_songs"))
             SongsTable()
         }
+        .uncappedPage()
         .navigationTitle(fluent("search_filter_songs"))
     }
 }
@@ -18,6 +19,7 @@ struct FavoritesPage: View {
             PageHeader(fluent("favorites"))
             SongsTable(.favorites)
         }
+        .uncappedPage()
         .navigationTitle(fluent("favorites"))
     }
 }

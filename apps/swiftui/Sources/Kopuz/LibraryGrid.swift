@@ -202,12 +202,14 @@ struct LibraryGridPage: View {
                               retry: retry, folder: folderID, source: daemon.activeSource?.id)
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
-                header
+                header.pageInset()
                 if !folderMissing {
                     LibraryFilterBar(filter: filterBinding, scope: facet == .albums ? .albums : .names)
+                        .pageInset()
                     controls(proxy)
                         .frame(minWidth: 0, maxWidth: .infinity)
                         .onGeometryChange(for: Bool.self) { $0.size.width < 560 } action: { compactControls = $0 }
+                        .pageInset()
                 }
                 if folderMissing {
                     PlaylistCatalogGap(missing: fluent("playlist_folder_missing"), symbol: "folder",

@@ -105,3 +105,10 @@ import Testing
     #expect(sortedSongs(tracks, by: .title, descending: false).map(\.title) == ["Alpha", "Beta", "Mid", "Zed"])
     #expect(sortedSongs(tracks, by: .duration, descending: true).map(\.title) == ["Beta", "Zed", "Mid", "Alpha"])
 }
+
+@Test @MainActor func pageWidthCapsTheContentAndLeavesNarrowPagesAlone() {
+    #expect(SplitPage.margin(width: 1600, cap: 1400) == 100)
+    #expect(SplitPage.margin(width: 1200, cap: 1400) == 0)
+    #expect(SplitPage.margin(width: 2400, cap: 0) == 0)
+    #expect(SplitPage.margin(width: 2400, cap: 1920) == 240)
+}
