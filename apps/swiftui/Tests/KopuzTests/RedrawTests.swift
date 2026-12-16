@@ -116,6 +116,31 @@ struct RedrawTests {
         #expect(table.contains(".contentShape(.interaction, Rectangle())"))
     }
 
+    @Test @MainActor func windowBackgroundAndFontFollowSavedConfiguration() async throws {
+        let window = WindowPreferences()
+        var config = Kopuz_V1_Config()
+        config.coverArtBackground = true
+        config.customBackgroundPath = "/missing/picture"
+        config.customFontPath = "/missing/font"
+        config.coverArtDarkening = 75
+        config.coverArtBlur = 35
+        window.update(config)
+        #expect(window.backdrop.cover)
+        #expect(window.backdrop.path == config.customBackgroundPath)
+        #expect(window.backdrop.opacity == 0.25)
+        #expect(window.backdrop.radius == 35)
+        #expect(window.fontPath == config.customFontPath)
+        #expect(await BackgroundImage.thumbnail(config.customBackgroundPath) == nil)
+        #expect(await InterfaceFont.load(config.customFontPath, size: 13) == nil)
+        #expect(InterfaceFont.installed("Kopuz missing family", size: 13) == nil)
+        #expect(InterfaceFont.installed("Helvetica", size: 13) != nil)
+        config.customBackgroundPath = ""
+        config.customFontPath = ""
+        window.update(config)
+        #expect(window.backdrop.path.isEmpty)
+        #expect(window.fontPath.isEmpty)
+    }
+
     @Test @MainActor func glassKeepsItsThemeWhenTheWindowResignsFocus() throws {
         var environment = EnvironmentValues()
         for theme in [WindowTheme(["bg": "#2e3440"]), WindowTheme(["bg": "#fef9dd"]),

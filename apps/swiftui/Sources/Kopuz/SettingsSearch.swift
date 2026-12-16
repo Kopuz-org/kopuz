@@ -48,6 +48,8 @@ struct SettingEntry: Identifiable, Sendable {
     }
 
     static let entries: [SettingEntry] = [
+        .init("general", "font", "Interface font", "Choose an installed family by name."),
+        .init("appearance", "customFontPath", "Font file", "Choose or remove a font file."),
         .init("general", "scale", "Interface size", "Adjust text, controls and list row height."),
         .init("general", "similar", "Show similar artists", "Suggest related artists on artist pages."),
         .init("general", "setup", "Run Setup Again", "Choose a language, add music and configure playback, services and privacy."),
@@ -83,6 +85,8 @@ struct SettingEntry: Identifiable, Sendable {
         .init("appearance", "theme", "Theme", "Appearance, colors, light, dark and album artwork."),
         .init("appearance", "liveThemePath", "Live theme", "Reload a theme file when it changes."),
         .init("appearance", "customThemes", "Custom themes", "Install and manage themes."),
+        .init("appearance", "coverArtBackground", "Window background", "Use the playing cover, darken it or blur it."),
+        .init("appearance", "customBackgroundPath", "Custom image", "Choose or remove a background picture."),
         .init("playback", "volumeScrollStep", "Volume step", "How far the volume moves with the scroll wheel."),
         .init("playback", "outputDevice", "Output device", "Speakers, headphones or system default."),
         .init("playback", "exclusiveOutput", "Exclusive access", "Take the device for Kopuz alone so nothing else mixes into the signal."),
@@ -229,6 +233,11 @@ extension Kopuz_V1_ConfigEdit.OneOf_Edit {
         case .streamQuality: .streamQuality
         case .syncIntervalMinutes: .syncIntervalMinutes
         case .theme: .theme
+        case .coverArtBackground: .coverArtBackground
+        case .coverArtDarkening: .coverArtDarkening
+        case .coverArtBlur: .coverArtBlur
+        case .customBackgroundPath: .customBackgroundPath
+        case .customFontPath: .customFontPath
         case .tracingEnabled: .tracingEnabled
         case .volumeScrollStep: .volumeScrollStep
         default: nil

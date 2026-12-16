@@ -168,6 +168,8 @@ final class WindowPreferences {
     private(set) var fullscreenUsePlayerBar = false
     private(set) var autoCheckUpdates = false
     private(set) var theme = WindowTheme()
+    private(set) var backdrop = WindowBackdrop()
+    private(set) var fontPath = ""
     var preview: WindowTheme?
     private(set) var usesArtwork = false
     private(set) var livePath: String?
@@ -175,6 +177,9 @@ final class WindowPreferences {
 
     func update(_ config: Kopuz_V1_Config) {
         language = config.language
+        fontPath = config.customFontPath
+        backdrop = WindowBackdrop(cover: config.coverArtBackground, path: config.customBackgroundPath,
+                                  darkening: config.coverArtDarkening, blur: config.coverArtBlur)
         reduceAnimations = config.reduceAnimations
         showRowImages = config.showRowImages
         showSourceToggle = config.showSourceToggle
@@ -369,6 +374,12 @@ struct ArtworkBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let options = Preferences.shared.window.backdrop
+        if options.cover || !options.path.isEmpty {
+            BackgroundImage(options: options)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         if let accent {
             LinearGradient(colors: [accent.opacity(0.15), accent.opacity(0.03)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -534,6 +545,8 @@ struct AppearanceSettings: View {
                 Button("Browse Community Themes…") { community = true }
                 if let error { Text(error).foregroundStyle(.red) }
             }
+            BackdropSettings()
+            FontFileSettings()
         }
         .sheet(isPresented: $editing) {
             ThemeEditor(id: custom == nil ? nil : config.theme, name: custom?.name ?? "", vars: ThemeColors.vars(for: config))
