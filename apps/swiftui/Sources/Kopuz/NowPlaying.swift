@@ -214,6 +214,8 @@ private struct PlayerColumn: View {
     let metrics: Metrics
     let reduceMotion: Bool
 
+    private var crossfade: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.25) }
+
     var body: some View {
         let cover = metrics.cover
         // The transport needs about 260pt; below that the text runs a little past the cover.
@@ -229,6 +231,7 @@ private struct PlayerColumn: View {
                         .id(artwork).transition(.opacity)
                 }
             }
+            .appAnimation(crossfade, value: artwork)
             .pictureMenu(artwork, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
                 if let track = daemon.track { TrackMenu(track: track, play: nil) }
             }
@@ -236,10 +239,12 @@ private struct PlayerColumn: View {
             .scaleEffect(daemon.playing ? 1 : 0.95)
             .appAnimation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
             .padding(.bottom, 24)
-            info
-                .id(track?.key).transition(.opacity)
-                .frame(height: 90)
-                .padding(.bottom, 16)
+            ZStack {
+                info.id(track?.key).transition(.opacity)
+            }
+            .appAnimation(crossfade, value: track?.key)
+            .frame(height: 90)
+            .padding(.bottom, 16)
             if !metrics.useBar {
                 LargeSeekBar()
                     .environment(\.colorScheme, .dark)
