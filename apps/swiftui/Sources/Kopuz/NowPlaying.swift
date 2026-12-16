@@ -283,26 +283,12 @@ private struct PlayerColumn: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if let track {
                 FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 30, height: 30)
-                    .glassCircle()
-                Menu {
+                    .pageAction(circle: true)
+                MoreActionsMenu {
                     TrackMenu(track: track, play: nil)
                     Divider()
                     PlaybackOptions()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .bold))
-                        .frame(width: 30, height: 30)
-                        .glassCircle()
-                        .contentShape(.circle)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More")
-                .accessibilityLabel("More")
             }
         }
     }

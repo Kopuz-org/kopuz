@@ -94,47 +94,48 @@ private struct StationCard: View {
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
 
     var body: some View {
-        HStack(spacing: 12) {
-            icon
-                .frame(width: 52, height: 52)
-                .clipShape(.rect(cornerRadius: 8, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
-                }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(station.name)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                Text(station.description_p.isEmpty ? station.tags.prefix(3).joined(separator: ", ") : fluentIfKey(station.description_p))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 0)
-            let state = state
-            if state == .loading {
-                PlayGlyph(state: .loading)
-                    .foregroundStyle(.tint)
-            } else if hovering, state != .idle {
-                PlayGlyph(state: state)
-                    .foregroundStyle(.tint)
-            } else if state != .idle {
-                Image(systemName: "waveform")
-                    .symbolEffect(.variableColor.iterative, isActive: state == .playing && !reduceMotion)
-                    .foregroundStyle(.tint)
-            } else if hovering {
-                Image(systemName: "play.fill")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(10)
-        .glassCard(radius: 12)
-        .contentShape(.rect)
-        .scrollQuietHover($hovering)
-        .onTapGesture {
+        Button {
             Playback.shared.press(.station(station.id)) { play(station.streams.first?.id ?? "") }
+        } label: {
+            HStack(spacing: 12) {
+                icon
+                    .frame(width: 52, height: 52)
+                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(station.name)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                    Text(station.description_p.isEmpty ? station.tags.prefix(3).joined(separator: ", ") : fluentIfKey(station.description_p))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                let state = state
+                if state == .loading {
+                    PlayGlyph(state: .loading)
+                        .foregroundStyle(.tint)
+                } else if hovering, state != .idle {
+                    PlayGlyph(state: state)
+                        .foregroundStyle(.tint)
+                } else if state != .idle {
+                    Image(systemName: "waveform")
+                        .symbolEffect(.variableColor.iterative, isActive: state == .playing && !reduceMotion)
+                        .foregroundStyle(.tint)
+                } else if hovering {
+                    Image(systemName: "play.fill")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 6)
         }
+        .buttonBorderShape(.roundedRectangle(radius: 12))
+        .glassButton()
+        .scrollQuietHover($hovering)
         .contextMenu {
             if station.streams.count > 1 {
                 ForEach(station.streams, id: \.id) { stream in
@@ -154,8 +155,6 @@ private struct StationCard: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
 
     @ViewBuilder
@@ -280,7 +279,7 @@ struct CategoryCard: View {
                 .clipShape(.rect(cornerRadius: 10, style: .continuous))
                 .contentShape(.rect(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(TilePressStyle())
+        .buttonStyle(.plain)
         .scrollQuietHover($hovering)
         .help(title)
     }

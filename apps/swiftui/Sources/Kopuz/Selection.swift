@@ -164,7 +164,7 @@ struct SelectAllSongs: View {
     var body: some View {
         if let picking {
             Button("Select All", systemImage: "checkmark.circle", action: picking.selectAll)
-                .buttonStyle(ActionButtonStyle(circle: true))
+                .pageAction(circle: true)
                 .labelStyle(.iconOnly)
                 .accessibilityLabel("Select All")
                 .help("Select All")

@@ -41,7 +41,7 @@ struct CatalogShelfView: View {
                     LazyHStack(spacing: 8) {
                         ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
                             Button(item.title) { shell.open(item) }
-                                .buttonStyle(ActionButtonStyle())
+                                .pageAction()
                                 .contextMenu { CatalogItemMenu(item: item) }
                         }
                     }
@@ -391,7 +391,7 @@ struct CatalogDetailPage: View {
                         if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
                     }
                 }
-                .buttonStyle(ActionButtonStyle(prominent: true))
+                .pageAction(prominent: true)
             } else if detail.hasPlaybackID {
                 let playlist = PlayTarget.catalog(.playlist, detail.playbackID)
                 let state = Playback.shared.state(of: playlist)
@@ -400,7 +400,7 @@ struct CatalogDetailPage: View {
                 } label: {
                     PlayLabel(state: state)
                 }
-                .buttonStyle(ActionButtonStyle(prominent: true))
+                .pageAction(prominent: true)
                 .help(state.help)
             }
             if CatalogMarks.shared.offers(.follow, detail.actions) {

@@ -721,10 +721,10 @@ private struct NowPlayingCard: View {
     private var buttons: some View {
         HStack(spacing: 8) {
             Button { daemon.toggle() } label: {
-                Image(systemName: daemon.playing ? "pause.fill" : "play.fill").frame(width: 30, height: 30)
+                Image(systemName: daemon.playing ? "pause.fill" : "play.fill")
             }
             .accessibilityLabel(daemon.playing ? "Pause" : "Play")
-            .buttonStyle(.plain).glassCircle()
+            .pageAction(circle: true)
             if !track.albumID.isEmpty {
                 Button { shell.openAlbum(of: track) } label: {
                     Label("Open Album", systemImage: "square.stack").frame(height: Self.labelHeight)
@@ -735,8 +735,7 @@ private struct NowPlayingCard: View {
                 startMix { Playback.shared.playSong(track, radio: true) }
             }
             FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
-                .frame(width: 28, height: 28)
-                .glassCircle()
+                .pageAction(circle: true)
         }
     }
 

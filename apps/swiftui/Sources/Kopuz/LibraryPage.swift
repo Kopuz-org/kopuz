@@ -46,13 +46,17 @@ struct PlayButtons: View {
     private func buttons(labelled: Bool) -> some View {
         let state = playback.state(of: target)
         let shuffling = playback.state(of: target, shuffle: true) == .loading
-        return HStack(spacing: ActionButtonStyle.spacing) {
+        return HStack(spacing: 10) {
             Button {
                 playback.press(target, start: play)
             } label: {
-                if labelled { PlayLabel(state: state) } else { PlayGlyph(state: state) }
+                Group {
+                    if labelled { PlayLabel(state: state) } else { PlayGlyph(state: state) }
+                }
+                .fontWeight(.semibold)
+                .foregroundStyle(.primary)
             }
-            .buttonStyle(ActionButtonStyle(prominent: true, circle: !labelled))
+            .pageAction(prominent: true, circle: !labelled)
             .help(state.help)
             .accessibilityLabel(state.help)
             Button(action: shuffle) {
@@ -68,7 +72,7 @@ struct PlayButtons: View {
                     Image(systemName: "shuffle")
                 }
             }
-            .buttonStyle(ActionButtonStyle(circle: !labelled))
+            .pageAction(circle: !labelled)
             .help("Shuffle")
             .accessibilityLabel("Shuffle")
         }
@@ -270,6 +274,7 @@ struct SongsTable: View {
             TableColumn("") { song in
                 if !song.track.key.isEmpty {
                     FavoriteButton(key: song.track.key, favorite: favorites.contains(song.track.key))
+                        .buttonStyle(.plain)
                         .opacity(favorites.contains(song.track.key) ? 1 : 0.3)
                 }
             }

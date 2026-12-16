@@ -161,6 +161,7 @@ struct TrackRow: View {
             Group {
                 if hovering || daemon.isFavorite(track.key) {
                     FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                        .buttonStyle(.plain)
                 }
             }
             .frame(minWidth: 22, minHeight: 22)
@@ -308,7 +309,7 @@ struct FavoriteButton: View {
                 .frame(minWidth: 22, minHeight: 22)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .accessibilityLabel(favorite ? "Remove from Favorites" : "Add to Favorites")
         .help(favorite ? "Remove from Favorites" : "Add to Favorites")
         .disabled(key.isEmpty)
     }
@@ -338,7 +339,7 @@ struct Tile: View {
         Group {
             if let open {
                 Button(action: open) { card }
-                    .buttonStyle(TilePressStyle())
+                    .buttonStyle(.plain)
             } else {
                 card
                     .accessibilityAddTraits(.isButton)
@@ -394,9 +395,9 @@ struct Tile: View {
                         Button {
                             if let target { Playback.shared.press(target, start: play) } else { play() }
                         } label: {
-                            CoverGlyph { PlayGlyph(state: state) }
+                            PlayGlyph(state: state)
                         }
-                        .buttonStyle(CoverGlyphStyle())
+                        .pageAction(circle: true)
                         .help(state.help)
                         .accessibilityLabel(state.help)
                         .padding(8)
@@ -404,12 +405,7 @@ struct Tile: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if let menu, hovering {
-                        Menu { menu } label: { CoverGlyph { Image(systemName: "ellipsis") } }
-                            .menuStyle(.button)
-                            .buttonStyle(.plain)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
-                            .help("More")
+                        MoreActionsMenu { menu }
                             .padding(8)
                     }
                 }
@@ -464,22 +460,18 @@ struct RowCard: View {
             }
             .padding(4)
             .padding(.trailing, 6)
-            .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quaternary.opacity(0.5)))
-            }
             .contentShape(.rect(cornerRadius: 10, style: .continuous))
             .accessibilityElement(children: .combine)
         }
-        .buttonStyle(TilePressStyle())
+        .buttonStyle(.plain)
         .overlay(alignment: .trailing) {
             if hovering || state == .loading || state == .playing {
                 Button {
                     Playback.shared.press(target, start: play)
                 } label: {
-                    CoverGlyph { PlayGlyph(state: state) }
+                    PlayGlyph(state: state)
                 }
-                .buttonStyle(CoverGlyphStyle())
+                .pageAction(circle: true)
                 .help(state.help)
                 .accessibilityLabel(state.help)
                 .padding(.trailing, 10)
@@ -555,50 +547,6 @@ extension SectionHeader where Trailing == EmptyView {
 
     init(title: Text, seeAll: (() -> Void)? = nil) {
         self.init(title: title, seeAll: seeAll) { EmptyView() }
-    }
-}
-
-/// A white glyph on a dark translucent disc, legible over any cover.
-private struct CoverGlyph<Glyph: View>: View {
-    @ViewBuilder var glyph: Glyph
-
-    var body: some View {
-        glyph
-            .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(.primary)
-            .frame(width: 30, height: 30)
-            .glassCircle()
-            .contentShape(.circle)
-    }
-}
-
-struct TilePressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.75 : 1)
-    }
-}
-
-/// A cover's round button: brighter under the pointer, dimmed while pressed.
-private struct CoverGlyphStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HoverBody(configuration: configuration)
-    }
-
-    private struct HoverBody: View {
-        let configuration: Configuration
-        @State private var hovering = false
-        @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-
-        var body: some View {
-            let reduceMotion = Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
-            configuration.label
-                .brightness(hovering ? 0.12 : 0)
-                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1)
-                .opacity(configuration.isPressed ? 0.8 : 1)
-                .animation(reduceMotion ? nil : .snappy(duration: 0.12), value: configuration.isPressed)
-                .scrollQuietHover($hovering)
-        }
     }
 }
 
@@ -763,93 +711,36 @@ extension PageHeader where Trailing == EmptyView {
     }
 }
 
-struct ActionButtonStyle: ButtonStyle {
-    static let height: CGFloat = 32
-    static let spacing: CGFloat = 10
-    var prominent = false
-    /// An icon-only button: a circle of the row's height.
-    var circle = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        ActionButtonBody(configuration: configuration, prominent: prominent, circle: circle)
-    }
-}
-
-private struct ActionButtonBody: View {
-    @Environment(\.playerAccent) private var accent
-
-    private var labelColor: Color {
-        if #available(macOS 26.0, *) { return accent ?? .accentColor }
-        guard let accent else { return .white }
-        return ThemeColors.scheme(accent) == .light ? .black : .white
-    }
-
-    let configuration: ButtonStyleConfiguration
-    let prominent: Bool
-    let circle: Bool
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        configuration.label
-            .labelStyle(ActionLabelStyle(iconOnly: circle))
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(prominent ? AnyShapeStyle(labelColor) : AnyShapeStyle(.primary))
-            .padding(.horizontal, circle ? 0 : 16)
-            .frame(width: circle ? ActionButtonStyle.height : nil, height: ActionButtonStyle.height)
-            .modifier(ActionButtonBacking(prominent: prominent))
-            .brightness(prominent && hovering && enabled && !configuration.isPressed ? 0.06 : 0)
-            .contentShape(.capsule)
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
-            .scrollQuietHover($hovering)
-    }
-}
-
-private struct ActionLabelStyle: LabelStyle {
-    let iconOnly: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
-            configuration.icon
-            if !iconOnly { configuration.title }
-        }
-    }
-}
-
-private struct ActionButtonBacking: ViewModifier {
-    @Environment(\.playerAccent) private var accent
-    let prominent: Bool
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.modifier(ThemedGlass(glass: .regular.interactive(), shape: .capsule))
-        } else if prominent {
-            content.background(accent ?? Color.accentColor, in: .capsule)
+extension View {
+    @ViewBuilder
+    func pageAction(prominent: Bool = false, circle: Bool = false) -> some View {
+        if circle {
+            labelStyle(.iconOnly)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .glassButton(prominent: prominent)
         } else {
-            content.background(.quaternary, in: .capsule)
+            labelStyle(.titleAndIcon)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .glassButton(prominent: prominent)
         }
     }
 }
 
-/// The trailing circle of a page's action row, holding the actions used less than the buttons.
 struct MoreActionsMenu<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         Menu(content: content) {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: ActionButtonStyle.height, height: ActionButtonStyle.height)
-                .modifier(ActionButtonBacking(prominent: false))
-                .contentShape(.circle)
+            Image(systemName: "ellipsis").frame(width: 16, height: 16)
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
         .menuIndicator(.hidden)
+        .pageAction(circle: true)
         .fixedSize()
-        .help("More")
         .accessibilityLabel("More")
+        .help("More")
     }
 }
 
@@ -965,7 +856,7 @@ struct CatalogMarkButton: View {
             Label(title, systemImage: on ? "checkmark" : "plus")
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(ActionButtonStyle(circle: compact))
+        .pageAction(circle: compact)
         .accessibilityLabel(help)
         .help(help)
     }

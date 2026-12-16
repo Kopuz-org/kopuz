@@ -268,7 +268,7 @@ struct AlbumPage: View {
                         }
                     }
                 } actions: {
-                    HStack(spacing: ActionButtonStyle.spacing) {
+                    HStack(spacing: 10) {
                         PlayButtons(target: .album(id)) {
                             Playback.shared.play(.album(id))
                         } shuffle: {
@@ -395,7 +395,7 @@ struct ArtistPage: View {
                     artwork: artist?.hasArtwork == true ? artist?.artwork : nil,
                     facts: facts
                 ) {
-                    HStack(spacing: ActionButtonStyle.spacing) {
+                    HStack(spacing: 10) {
                         PlayButtons(target: .artist(key)) {
                             Playback.shared.play(.artist(key))
                         } shuffle: {
@@ -569,7 +569,7 @@ struct PlaylistPage: View {
                 ) {
                     EmptyView()
                 } actions: {
-                    HStack(spacing: ActionButtonStyle.spacing) {
+                    HStack(spacing: 10) {
                         PlayButtons(target: .playlist(id)) {
                             Playback.shared.play(.playlist(id))
                         } shuffle: {

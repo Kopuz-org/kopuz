@@ -317,14 +317,14 @@ private struct TopResultCard: View {
                 Button(action: press) {
                     PlayLabel(state: state)
                 }
-                .buttonStyle(ActionButtonStyle(prominent: true))
+                .pageAction(prominent: true)
                 .help(state.help)
                 .padding(.top, 8)
             }
             Spacer(minLength: 0)
         }
         .padding(14)
-        .glassCard(radius: 14)
+        .glassPanel(radius: 14)
         .contentShape(.rect(cornerRadius: 14))
         .onTapGesture(count: 2) { if !playback.isCurrent(target) { play() } }
         .onTapGesture { open?() }

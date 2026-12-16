@@ -37,11 +37,10 @@ struct FoldersPage: View {
                                 }
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(12)
-                                    .contentShape(.rect(cornerRadius: 12))
-                                    .glassCard(radius: 12)
+                                    .padding(6)
                             }
-                            .buttonStyle(.plain)
+                            .buttonBorderShape(.roundedRectangle(radius: 12))
+                            .glassButton()
                             .help(folder)
                             .contextMenu {
                                 Button("Show in Finder", systemImage: "folder") {

@@ -140,6 +140,7 @@ private struct NowPlaying: View {
                             .help(track.title)
                         if favorite && !compact {
                             FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                                .buttonStyle(.plain)
                                 .font(.system(size: 12, weight: .medium))
                         }
                     }
@@ -700,26 +701,6 @@ extension View {
             safeAreaBar(edge: .top, spacing: 0, content: bar)
         } else {
             safeAreaInset(edge: .top, spacing: 0) { bar().background(.bar) }
-        }
-    }
-
-    /// A round glass backing for an icon button that floats over content.
-    @ViewBuilder
-    func glassCircle() -> some View {
-        if #available(macOS 26.0, *) {
-            modifier(ThemedGlass(glass: .regular.interactive(), shape: .circle))
-        } else {
-            background(.regularMaterial, in: .circle)
-        }
-    }
-
-    /// A pressable glass card, for tiles that act as buttons.
-    @ViewBuilder
-    func glassCard(radius: CGFloat) -> some View {
-        if #available(macOS 26.0, *) {
-            modifier(ThemedGlass(glass: .regular.interactive(), shape: .rect(cornerRadius: radius, style: .continuous)))
-        } else {
-            background(.quaternary.opacity(0.6), in: .rect(cornerRadius: radius, style: .continuous))
         }
     }
 }
