@@ -97,10 +97,11 @@ Rectangle {
         }
         PanelToggle {}
         StatusCluster {}
+        OfflineChip { compact: bar.width < 1160 }
         SourceButton {
             visible: Store.config.showSourceToggle !== false
             compact: !railOnly
-            railOnly: bar.width < 840
+            railOnly: bar.width < 900 || (Store.offline && bar.width < 1100)
             Layout.leftMargin: 4
         }
         IconButton {

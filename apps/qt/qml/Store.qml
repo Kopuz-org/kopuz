@@ -402,6 +402,7 @@ Item {
             }
             stopping = new Set([...stopping].filter(id => !!next[id]))
         }, () => {})
+        checkBrowser()
         Api.call("GetNetworkStatus", {}, reply => network = reply, () => {})
         Api.call("GetUpdateStatus", {}, reply => update = reply, () => {})
         bump(["TABLE_TRACKS", "TABLE_ALBUMS", "TABLE_ARTISTS", "TABLE_PLAYLISTS", "TABLE_FAVORITES", "TABLE_RECENTS", "TABLE_STATIONS"])
@@ -722,8 +723,56 @@ Item {
         Api.call("EditQueue", { shuffleUpcoming: {} })
     }
 
+    property string switchingTo: ""
+    property string browserSource: ""
+    property var browserAvailable: null
+    signal passwordRequested(var source)
+    function toggleOffline() {
+        Api.call("SetOffline", {offline: !offline}, reply => network = reply)
+    }
+    function checkBrowser() {
+        Api.call("CanOpenBrowser", {}, reply => browserAvailable = !!reply.available, () => browserAvailable = null)
+    }
+    function loginKind(source) {
+        return source?.state === "SOURCE_STATE_AUTH_EXPIRED" && source.reauth && source.reauth !== "SIGN_IN_KIND_UNSPECIFIED"
+            ? source.reauth : source?.signIn
+    }
+    function canSignIn(source) {
+        return ["SIGN_IN_KIND_PASSWORD","SIGN_IN_KIND_BROWSER"].includes(loginKind(source))
+    }
+    function signIn(source) {
+        if (loginKind(source) === "SIGN_IN_KIND_PASSWORD")
+            passwordRequested(source)
+        else if (loginKind(source) === "SIGN_IN_KIND_BROWSER")
+            browserSignIn(source.id)
+    }
+    function browserSignIn(id) {
+        if (browserSource) return
+        if (browserAvailable === false) {
+            raise(Api.t("browser_sign_in_needs_host"), "NOTICE_LEVEL_ERROR")
+            return
+        }
+        browserSource = id
+        Api.call("AuthenticateSource", { id }, () => {
+            browserSource = ""
+            loadSources()
+            raise(Api.t("signed_in"))
+        }, error => {
+            browserSource = ""
+            raise(error.message, "NOTICE_LEVEL_ERROR")
+        })
+    }
     function selectSource(id) {
-        Api.call("SelectSource", { id: id }, () => reload())
+        if (switchingTo) return
+        switchingTo = id
+        Api.call("SelectSource", { id }, source => {
+            switchingTo = ""
+            reload()
+            signIn(source)
+        }, error => {
+            switchingTo = ""
+            raise(error.message, "NOTICE_LEVEL_ERROR")
+        })
     }
 
     readonly property bool canEditPlaylists: !!capabilities.playlists && capabilities.playlists !== "PLAYLIST_CAPABILITY_NONE"

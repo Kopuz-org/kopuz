@@ -10,13 +10,22 @@ Item {
 
     readonly property var active: Store.activeSource
     readonly property var service: active && active.service ? active.service : null
-    readonly property string stateName: active && active.state ? active.state : ""
-    readonly property color stateColor: {
-        if (stateName === "SOURCE_STATE_ONLINE") return Theme.success
-        if (stateName === "SOURCE_STATE_CHECKING") return "#e6c84f"
-        if (stateName === "SOURCE_STATE_AUTH_EXPIRED") return "#f0a050"
-        if (stateName === "SOURCE_STATE_OFFLINE") return Theme.error
-        return Theme.outline
+    readonly property string stateName: Store.switchingTo ? "SOURCE_STATE_CHECKING" : active?.state || ""
+    readonly property color stateColor: stateName === "SOURCE_STATE_CHECKING" ? Theme.warning
+        : ["SOURCE_STATE_AUTH_EXPIRED", "SOURCE_STATE_OFFLINE"].includes(stateName) ? Theme.error : Theme.success
+    component Dot: Rectangle {
+        id: dot
+        implicitWidth: Theme.spacing.smaller
+        implicitHeight: implicitWidth
+        radius: width / 2
+        color: button.stateColor
+        SequentialAnimation on opacity {
+            running: button.visible && button.stateName === "SOURCE_STATE_CHECKING" && Theme.spatial
+            loops: Animation.Infinite
+            onRunningChanged: if (!running) dot.opacity = 1
+            NumberAnimation { to: 0.3; duration: Theme.anim.extraLarge * 2 }
+            NumberAnimation { to: 1; duration: Theme.anim.extraLarge * 2 }
+        }
     }
 
     Rectangle {
@@ -31,7 +40,8 @@ Item {
             id: area
             radius: card.radius
             label: button.active ? button.active.name : qsTr("No source")
-            onActivated: menu.visible ? menu.close() : menu.open()
+            onActivated: menu.visible ? menu.close() : menu.show(button)
+            Tooltip { text: area.label; shown: button.railOnly && (area.containsMouse || area.activeFocus) }
         }
     }
 
@@ -43,6 +53,12 @@ Item {
         color: button.service && button.service.accent ? button.service.accent : Theme.primary
     }
 
+    Dot {
+        visible: button.railOnly
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Theme.spacing.small
+    }
     RowLayout {
         id: line
         visible: button.compact
@@ -61,12 +77,7 @@ Item {
             font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
-        Rectangle {
-            implicitWidth: 7
-            implicitHeight: 7
-            radius: 3.5
-            color: button.stateColor
-        }
+        Dot {}
         Icon {
             name: "expand_more"
             size: 14
@@ -108,13 +119,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
-                Rectangle {
-                    visible: button.stateName !== "" && button.stateName !== "SOURCE_STATE_ONLINE"
-                    implicitWidth: 6
-                    implicitHeight: 6
-                    radius: 3
-                    color: button.stateColor
-                }
+                Dot {}
                 AppText {
                     Layout.fillWidth: true
                     text: button.stateName === "SOURCE_STATE_OFFLINE" ? Api.t("offline_mark")
@@ -135,11 +140,5 @@ Item {
         }
     }
 
-    Menu {
-        id: menu
-        x: button.compact ? button.width - width : 0
-        y: button.height + 6
-        width: Math.max(button.width, 240)
-        entries: Store.sources.map(item => ({ label: item.name, checked: item.active, action: () => Store.selectSource(item.id) }))
-    }
+    SourcePopup { id: menu }
 }

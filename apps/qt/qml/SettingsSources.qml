@@ -72,8 +72,8 @@ SettingsPane {
     function stateColor(state) {
         switch (state) {
         case "SOURCE_STATE_ONLINE": return Theme.success
-        case "SOURCE_STATE_CHECKING": return "#e6c84f"
-        case "SOURCE_STATE_AUTH_EXPIRED": return "#f0a050"
+        case "SOURCE_STATE_CHECKING": return Theme.warning
+        case "SOURCE_STATE_AUTH_EXPIRED": return Theme.error
         case "SOURCE_STATE_OFFLINE": return Theme.error
         default: return Theme.outline
         }
@@ -82,7 +82,7 @@ SettingsPane {
     function signIn() {
         const kind = source.state === "SOURCE_STATE_AUTH_EXPIRED" && source.reauth !== "SIGN_IN_KIND_UNSPECIFIED" ? source.reauth : source.signIn
         if (kind === "SIGN_IN_KIND_PASSWORD")
-            password.open()
+            Store.passwordRequested(source)
         else if (kind === "SIGN_IN_KIND_BROWSER")
             offerSessions(source)
         else
@@ -90,11 +90,7 @@ SettingsPane {
     }
 
     function browserSignIn(id) {
-        Store.raise(qsTr("Finish signing in in the browser window"))
-        Api.call("AuthenticateSource", { id: id }, () => {
-            Store.loadSources()
-            Store.raise(Api.t("signed_in"))
-        })
+        Store.browserSignIn(id)
     }
 
     function offerSessions(source) {
@@ -153,6 +149,16 @@ SettingsPane {
         }
     }
 
+    EmptyState {
+        Layout.alignment: Qt.AlignHCenter
+        visible: !Store.sources.length
+        title: Api.t("no_saved_servers")
+        icon: "library"
+    }
+    HostAccessWarning {
+        visible: !!pane.source?.capabilities?.browserPlayback && Store.browserAvailable === false
+        message: Api.t("browser_playback_needs_host")
+    }
     Flow {
         Layout.fillWidth: true
         Layout.topMargin: -16
@@ -227,7 +233,8 @@ SettingsPane {
             subtitle: pane.source && pane.source.service ? Api.text(pane.source.service.name) + (pane.source.detail ? "  ·  " + pane.source.detail : "") : ""
             TextButton {
                 visible: !!pane.source && !pane.source.active
-                text: qsTr("Use This Source")
+                text: Api.t(Store.switchingTo === pane.source?.id ? "connecting" : "source_use")
+                disabled: !!Store.switchingTo
                 onClicked: Store.selectSource(pane.source.id)
             }
         }
@@ -281,7 +288,7 @@ SettingsPane {
         }
         SettingRow {
             id: account
-            visible: !!pane.source && pane.source.signIn !== "SIGN_IN_KIND_NONE" && pane.source.signIn !== "SIGN_IN_KIND_UNSPECIFIED"
+            visible: Store.canSignIn(pane.source) || ["SIGN_IN_KIND_BROWSER", "SIGN_IN_KIND_PASSWORD"].includes(pane.source?.reauth)
             readonly property bool signedIn: !!pane.source && pane.source.authenticated && pane.source.state !== "SOURCE_STATE_AUTH_EXPIRED"
             title: Api.t("source_account")
             subtitle: signedIn ? Api.t("signed_in") : qsTr("Not signed in")
@@ -294,7 +301,8 @@ SettingsPane {
             TextButton {
                 id: signInButton
                 visible: !account.signedIn
-                text: qsTr("Sign In")
+                disabled: !!Store.browserSource
+                text: Api.t(Store.browserSource === pane.source?.id ? "waiting_for_browser" : "login")
                 onClicked: pane.signIn()
             }
         }
@@ -362,49 +370,6 @@ SettingsPane {
                 values: Api.formValues(pane.source.settings, pane.answers, false).concat(Api.formValues(pane.source.settings, pane.answers, true))
             }, () => Store.loadSources())
         }
-    }
-
-    Dialog {
-        id: password
-        title: pane.source ? qsTr("Sign in to %1").arg(pane.source.name) : ""
-        property string error
-        onOpened: {
-            error = ""
-            user.text = ""
-            secret.text = ""
-            user.focusInput()
-        }
-        TextInputField {
-            id: user
-            Layout.fillWidth: true
-            placeholder: Api.t("username")
-        }
-        TextInputField {
-            id: secret
-            Layout.fillWidth: true
-            placeholder: Api.t("password")
-            secret: true
-            onAccepted: if (!login.disabled) login.clicked()
-        }
-        AppText {
-            Layout.fillWidth: true
-            visible: password.error.length > 0
-            text: password.error
-            color: Theme.error
-            wrapMode: Text.Wrap
-        }
-        actions: [
-            TextButton { kind: "text"; text: Api.t("cancel"); onClicked: password.close() },
-            TextButton {
-                id: login
-                text: qsTr("Sign In")
-                disabled: !user.text || !secret.text
-                onClicked: Api.call("LoginSource", { serverId: pane.source.id, username: user.text, password: secret.text }, () => {
-                    Store.loadSources()
-                    password.close()
-                }, error => password.error = error.message)
-            }
-        ]
     }
 
     Dialog {

@@ -48,5 +48,16 @@ Rectangle {
 
         PanelToggle {}
         StatusCluster {}
+        OfflineChip { compact: bar.width < 1060 }
+        SourceButton {
+            visible: Store.config.showSourceToggle !== false
+            compact: !railOnly
+            railOnly: bar.width < 900
+        }
+        IconButton {
+            icon: "settings"
+            tip: Api.t("settings")
+            onClicked: Nav.go("settings")
+        }
     }
 }

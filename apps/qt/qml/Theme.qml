@@ -241,6 +241,7 @@ Item {
     property color m3onTertiary: readable(scheme.onTertiary || "#492532", tertiary)
     property color tertiaryContainer: scheme.tertiaryContainer || "#633b48"
     property color m3onTertiaryContainer: readable(scheme.onTertiaryContainer || "#ffd8e4", tertiaryContainer)
+    readonly property color warning: readable("#efad42", textGround, 3)
     readonly property color success: surface.hslLightness > 0.5 ? "#2e7d32" : "#7fd37f"
     property color error: readable(scheme.error || "#f2b8b5", textGround)
     property color m3onError: readable(scheme.onError || "#601410", error)

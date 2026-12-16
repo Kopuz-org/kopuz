@@ -4,6 +4,7 @@ import QtQuick.Layouts
 Dialog {
     id: dialog
     property var services: []
+    readonly property bool canSubmit: !busy && !blocked && !!service && !(touched && problems.length)
     property var service: null
     property var answers: ({})
     property var problems: []
@@ -44,6 +45,7 @@ Dialog {
         password.text = offer.fields.get("password") || ""
     }
     onClosed: {
+        ++revision
         ++serial
         check.stop()
         offered = null
@@ -54,27 +56,41 @@ Dialog {
 
     property var probe: []
     property bool probing: false
-    function runProbe() {
-        probing = true
+    property int revision: 0
+    property int probed: -1
+    readonly property bool blocked: service !== null && signIn === "SIGN_IN_KIND_BROWSER" && Store.browserAvailable === false
+
+    function changed() {
+        ++revision
         probe = []
-        Api.call("ProbeSourceDraft", draft(), reply => {
-            dialog.probing = false
-            if (reply.folders)
-                dialog.probe = (reply.folders.folders || []).map(folder => ({
-                    ok: folder.exists && folder.readable && folder.audioFiles > 0,
-                    text: !folder.exists ? qsTr("%1 doesn't exist").arg(folder.path)
-                        : !folder.readable ? qsTr("%1 can't be read").arg(folder.path)
-                        : qsTr("%1: %2%3 audio files").arg(folder.path).arg(folder.audioFiles || 0).arg(folder.atLeast ? "+" : "")
-                }))
-            else if (reply.server)
-                dialog.probe = [reply.server.reachable !== undefined ? { ok: true, text: qsTr("The server answers") }
-                    : reply.server.unreachable !== undefined ? { ok: false, text: qsTr("The server can't be reached") }
-                    : { ok: false, text: qsTr("The server answered with status %1").arg(reply.server.status) }]
-            else
-                dialog.probe = [{ ok: true, text: qsTr("Nothing to try before signing in") }]
+        problems = []
+        probing = false
+        check.restart()
+    }
+    function runProbe(after) {
+        const mine = revision
+        const request = draft()
+        probing = true
+        Api.call("ProbeSourceDraft", request, reply => {
+            if (mine !== revision) return
+            probing = false
+            probed = mine
+            probe = []
+            if (reply.folders) {
+                const count = (reply.folders.folders || []).reduce((n, folder) =>
+                    n + (folder.exists && folder.readable ? Number(folder.audioFiles || 0) : 0), 0)
+                probe = [{ok:count > 0, text:Api.t(count ? "onboarding_probe_found" : "onboarding_probe_empty", {count})}]
+            } else if (reply.server && (reply.server.unreachable !== undefined || reply.server.status >= 500)) {
+                const url = (service.fields || []).find(field => field.kind.tag === "FIELD_KIND_TAG_URL")
+                probe = [{ok:false, text:Api.t("onboarding_probe_unreachable", {url: answers[url?.key] || request.name})}]
+            }
+            if (after) after(probe.some(item => !item.ok))
         }, failure => {
-            dialog.probing = false
-            dialog.probe = [{ ok: false, text: failure.message }]
+            if (mine !== revision) return
+            probing = false
+            probed = mine
+            probe = [{ok:false, text:failure.message}]
+            if (after) after(true)
         })
     }
 
@@ -82,7 +98,9 @@ Dialog {
     title: service ? qsTr("Add %1").arg(Api.text(service.name)) : qsTr("Add a Source")
 
     function reset() {
+        ++revision
         check.stop()
+        signIn = "SIGN_IN_KIND_NONE"
         service = null
         answers = ({})
         problems = []
@@ -99,7 +117,7 @@ Dialog {
         Api.call("GetServices", {}, reply => {
             if (!dialog || mine !== dialog.serial)
                 return
-            dialog.services = reply.services || []
+            dialog.services = (reply.services || []).slice().sort((a,b) => Api.text(a.name).toLowerCase().localeCompare(Api.text(b.name).toLowerCase()))
             if (dialog.offered)
                 dialog.prefill(dialog.offered)
         }, failure => {
@@ -116,7 +134,8 @@ Dialog {
         probe = []
         touched = false
         error = ""
-        check.restart()
+        signIn = "SIGN_IN_KIND_NONE"
+        changed()
     }
 
     function draft() {
@@ -132,10 +151,15 @@ Dialog {
     Timer {
         id: check
         interval: 250
-        onTriggered: Api.call("CheckSourceDraft", dialog.draft(), reply => {
-            dialog.problems = reply.problems || []
-            dialog.signIn = reply.signIn || "SIGN_IN_KIND_NONE"
-        }, () => {})
+        onTriggered: {
+            const mine = dialog.revision
+            Api.call("CheckSourceDraft", dialog.draft(), reply => {
+                if (mine !== dialog.revision || dialog.busy) return
+                dialog.problems = reply.problems || []
+                dialog.signIn = reply.signIn || "SIGN_IN_KIND_NONE"
+                if (!dialog.problems.length && !dialog.blocked && !dialog.offered) dialog.runProbe()
+            }, () => {})
+        }
     }
 
     readonly property var fieldProblems: {
@@ -150,45 +174,70 @@ Dialog {
     }
 
     function submit() {
+        if (busy || !service || blocked) return
+        check.stop()
+        const mine = ++revision
+        const tried = probed === mine - 1
+        probing = false
         touched = true
         busy = true
         error = ""
         const request = draft()
         Api.call("CheckSourceDraft", request, reply => {
-            const problem = (reply.problems || [])[0]
+            if (mine !== revision) return
+            signIn = reply.signIn || "SIGN_IN_KIND_NONE"
+            problems = reply.problems || []
+            if (blocked) {
+                busy = false
+                return
+            }
+            const problem = problems[0]
             if (problem) {
                 dialog.busy = false
                 dialog.error = Api.text(problem.label)
                 return
             }
-            Api.call("UpsertSource", request, source => {
-                const done = () => {
-                    dialog.busy = false
-                    Store.loadSources()
-                    if (!Store.activeSource && !dialog.offered)
-                        Store.selectSource(source.id)
-                    dialog.added(source.id)
-                    dialog.close()
-                }
-                if (dialog.offered && reply.signIn === "SIGN_IN_KIND_PASSWORD" && login.text && password.text) {
-                    Api.call("LoginSource", { serverId: source.id, username: login.text, password: password.text }, done, failure => {
-                        Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
-                        done()
-                    })
-                } else if (reply.signIn === "SIGN_IN_KIND_BROWSER")
-                    Api.call("AuthenticateSource", { id: source.id }, done, done)
-                else
-                    done()
-            }, failure => {
-                dialog.busy = false
-                dialog.error = failure.message
+            if (tried) save(request, reply)
+            else runProbe(warning => {
+                if (warning) busy = false
+                else save(request, reply)
             })
+        }, failure => {
+            if (mine !== revision) return
+            dialog.busy = false
+            dialog.error = failure.message
+        })
+    }
+
+    function save(request, reply) {
+        Api.call("UpsertSource", request, source => {
+            const done = () => {
+                dialog.busy = false
+                Store.loadSources()
+                if (!Store.activeSource && !dialog.offered)
+                    Store.selectSource(source.id)
+                dialog.added(source.id)
+                dialog.close()
+            }
+            if (dialog.offered && reply.signIn === "SIGN_IN_KIND_PASSWORD" && login.text && password.text) {
+                Api.call("LoginSource", { serverId: source.id, username: login.text, password: password.text }, done, failure => {
+                    Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
+                    done()
+                })
+            } else {
+                if (reply.signIn === "SIGN_IN_KIND_BROWSER") Store.browserSignIn(source.id)
+                done()
+            }
         }, failure => {
             dialog.busy = false
             dialog.error = failure.message
         })
     }
 
+    HostAccessWarning {
+        visible: dialog.blocked
+        message: Api.t("browser_sign_in_needs_host")
+    }
     AppText {
         Layout.fillWidth: true
         visible: !dialog.service
@@ -210,7 +259,7 @@ Dialog {
                 id: tile
                 required property var modelData
                 Layout.fillWidth: true
-                Layout.preferredHeight: 120
+                Layout.preferredHeight: Math.max(Theme.spacing.large * 6, content.implicitHeight + 2 * Theme.spacing.normal)
                 radius: 16
                 color: Theme.surfaceContainerHighest
                 StateLayer {
@@ -219,6 +268,7 @@ Dialog {
                     onActivated: dialog.choose(tile.modelData)
                 }
                 ColumnLayout {
+                    id: content
                     anchors.fill: parent
                     anchors.margins: 12
                     spacing: 4
@@ -230,15 +280,18 @@ Dialog {
                         }
                         Item { Layout.fillWidth: true }
                         Rectangle {
-                            visible: !!tile.modelData.experimental
+                            Layout.maximumWidth: Math.max(0, tile.width - Theme.spacing.extraLarge * 3)
+                            visible: !!tile.modelData.experimental || !!tile.modelData.sponsored
                             implicitWidth: beta.implicitWidth + 12
                             implicitHeight: 20
                             radius: 10
                             color: Theme.tertiaryContainer
                             AppText {
                                 id: beta
+                                width: parent.width - Theme.spacing.small
+                                elide: Text.ElideRight
                                 anchors.centerIn: parent
-                                text: qsTr("Beta")
+                                text: [tile.modelData.sponsored ? Api.t("sponsored") : "", tile.modelData.experimental ? Api.t("experimental") : ""].filter(Boolean).join(" · ")
                                 color: Theme.m3onTertiaryContainer
                                 font.pixelSize: Theme.font.small
                                 font.weight: Font.Bold
@@ -270,6 +323,7 @@ Dialog {
 
     SettingsCard {
         visible: !!dialog.service
+        enabled: !dialog.busy
         SettingRow {
             title: Api.t("source_name")
             TextInputField {
@@ -278,8 +332,7 @@ Dialog {
                 placeholder: dialog.service ? Api.text(dialog.service.name) : ""
                 onEdited: {
                     dialog.touched = true
-                    dialog.probe = []
-                    check.restart()
+                    dialog.changed()
                 }
             }
         }
@@ -302,6 +355,7 @@ Dialog {
     }
 
     SchemaForm {
+        enabled: !dialog.busy
         visible: !!dialog.service
         fields: dialog.service ? dialog.service.fields || [] : []
         answers: dialog.answers
@@ -311,8 +365,7 @@ Dialog {
             next[key] = value
             dialog.answers = next
             dialog.touched = true
-            dialog.probe = []
-            check.restart()
+            dialog.changed()
         }
     }
 
@@ -352,7 +405,7 @@ Dialog {
 
     AppText {
         Layout.fillWidth: true
-        visible: !!dialog.service && dialog.error.length > 0
+        visible: dialog.error.length > 0
         text: dialog.error
         color: Theme.error
         wrapMode: Text.Wrap
@@ -363,20 +416,15 @@ Dialog {
             visible: !!dialog.service
             kind: "text"
             text: Api.t("go_back")
+            disabled: dialog.busy
             onClicked: { dialog.offered = null; dialog.reset() }
         },
-        TextButton {
-            visible: !!dialog.service
-            kind: "text"
-            text: dialog.probing ? qsTr("Trying…") : qsTr("Try It")
-            disabled: dialog.probing
-            onClicked: dialog.runProbe()
-        },
+        Loading { visible: dialog.probing; size: Theme.spacing.large },
         TextButton { kind: "text"; text: Api.t("cancel"); onClicked: dialog.close() },
         TextButton {
             visible: !!dialog.service
             text: dialog.signIn === "SIGN_IN_KIND_BROWSER" ? qsTr("Add and Sign In") : Api.t("add")
-            disabled: dialog.busy || (dialog.touched && dialog.problems.length > 0)
+            disabled: !dialog.canSubmit
             onClicked: dialog.submit()
         }
     ]

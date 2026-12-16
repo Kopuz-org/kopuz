@@ -214,12 +214,12 @@ TestCase {
         const menu = findChild(view, "toggleRail")
         tryVerify(() => menu.visible && source.y >= menu.height)
         Store.materialTopBar = true
-        tryVerify(() => !menu.visible && source.mapToItem(view, 0, 0).y === 10)
+        tryVerify(() => !menu.visible && !source.visible)
         const toggle = findChild(toolbar, "toggleRail")
         mouseClick(toggle)
-        tryVerify(() => view.expanded && source.width > 180)
+        tryVerify(() => view.expanded && !source.visible)
         Store.materialTopBar = false
-        tryVerify(() => menu.visible && source.y >= menu.height)
+        tryVerify(() => menu.visible && source.visible && source.width > 180 && source.y >= menu.height)
     }
 
     function test_split_panes() {

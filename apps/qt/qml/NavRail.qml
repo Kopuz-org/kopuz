@@ -44,11 +44,17 @@ Rectangle {
         }
         SourceButton {
             objectName: "railSource"
-            visible: Store.config.showSourceToggle !== false
+            visible: !Store.materialTopBar && Store.config.showSourceToggle !== false
             railOnly: !rail.expanded
             Layout.alignment: Qt.AlignHCenter
             Layout.fillWidth: rail.expanded
             Layout.bottomMargin: 10
+        }
+
+        OfflineChip {
+            visible: Store.offline && !Store.materialTopBar
+            compact: !rail.expanded
+            Layout.alignment: Qt.AlignHCenter
         }
 
         Flickable {
@@ -142,6 +148,7 @@ Rectangle {
         }
 
         DrawerItem {
+            visible: !Store.materialTopBar
             Layout.fillWidth: true
             icon: "settings"
             label: Api.t("settings")

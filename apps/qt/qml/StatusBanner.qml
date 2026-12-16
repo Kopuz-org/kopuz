@@ -136,18 +136,12 @@ Item {
         Strip {
             id: networkRow
             objectName: "networkStrip"
-            offered: !banners.dismissedNetwork && (banners.down || banners.manualOffline || !!banners.source)
-            glyph: banners.down || banners.manualOffline ? "wifi_off" : "cloud"
-            message: banners.down ? Api.t("error_network_down") : banners.manualOffline ? Api.t("offline_mode_on")
-                : Api.t("back_online_switch_to", { source: banners.source })
-            action: banners.down ? "" : banners.manualOffline ? Api.t("offline_mode_turn_off") : Api.t("switch_to_server")
+            offered: !banners.dismissedNetwork && (banners.down || (!!banners.source && !banners.manualOffline))
+            glyph: banners.down ? "wifi_off" : "cloud"
+            message: banners.down ? Api.t("error_network_down") : Api.t("back_online_switch_to", { source: banners.source })
+            action: banners.down ? "" : Api.t("switch_to_server")
             dismissible: !banners.down
-            onRun: {
-                if (banners.manualOffline)
-                    Api.call("SetOffline", { offline: false }, reply => Store.network = reply)
-                else
-                    Store.selectSource(Store.network.leftSource)
-            }
+            onRun: Store.selectSource(Store.network.leftSource)
             onDismissed: banners.dismissedNetwork = true
         }
         Strip {
