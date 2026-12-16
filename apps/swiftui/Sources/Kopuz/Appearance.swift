@@ -147,8 +147,7 @@ enum ThemeColors {
 struct AppLanguage: ViewModifier {
     func body(content: Content) -> some View {
         let saved = Preferences.shared.window.language
-        let code = Strings.selected == "gr" ? "el" : Strings.selected
-        let locale = saved.isEmpty || saved == "auto" ? Locale.autoupdatingCurrent : Locale(identifier: code)
+        let locale = saved.isEmpty || saved == "auto" ? Locale.autoupdatingCurrent : Strings.locale
         content
             .environment(\.locale, locale)
             .environment(\.layoutDirection, fluent("is_rtl") == "true" ? .rightToLeft : .leftToRight)
@@ -473,7 +472,7 @@ struct ThemeDocument: Codable, Equatable {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         let safe = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "_")
-        panel.nameFieldStringValue = (safe.isEmpty ? "Theme" : safe) + ".kopuz-theme.json"
+        panel.nameFieldStringValue = (safe.isEmpty ? fluent("settings_group_theme") : safe) + ".kopuz-theme.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -500,19 +499,17 @@ struct AppearanceSettings: View {
                         Text(Strings.languages[code] ?? code).tag(code)
                     }
                 }.setting(.language)
-                Picker("Scroll Bars", selection: $followSystem) {
-                    Text("When Scrolling").tag(false)
-                    Text("Follow System").tag(true)
+                Picker(fluent("mac_scroll_bars"), selection: $followSystem) {
+                    Text(fluent("mac_when_scrolling")).tag(false)
+                    Text(Strings.label("sample_rate_mode_system", "Follow System")).tag(true)
                 }
-                .help("Takes effect the next time Kopuz opens.")
-                Text("This macOS preview is in English. The selected language applies to shared labels and messages.")
-                    .foregroundStyle(.secondary)
+                .help(fluent("mac_takes_effect_the_next_time_kopuz_opens"))
             }
-            Section("Theme") {
-                Picker("Colors", selection: prefs.binding(\.theme) { .theme($0) }) {
-                    Text("System").tag(config.theme == "default" ? "default" : "system")
-                    Text("Album Artwork").tag("album-art")
-                    Text("Live Theme").tag("live")
+            Section(fluent("settings_group_theme")) {
+                Picker(fluent("colors"), selection: prefs.binding(\.theme) { .theme($0) }) {
+                    Text(fluent("theme_mode_system")).tag(config.theme == "default" ? "default" : "system")
+                    Text(fluent("mac_album_artwork")).tag("album-art")
+                    Text(fluent("mac_live_theme")).tag("live")
                     Divider()
                     ForEach(ThemeColors.builtIns, id: \.id) { item in
                         Text(ThemeColors.title(item.id)).tag(item.id == "default" ? "default-dark" : item.id)
@@ -527,22 +524,22 @@ struct AppearanceSettings: View {
                     }
                 }.setting(.theme)
                 if config.theme == "live" {
-                    LabeledContent("JSON File") {
+                    LabeledContent(fluent("mac_json_file")) {
                         Text(ThemeColors.liveURL(config.liveThemePath).path).lineLimit(1).truncationMode(.middle)
-                        Button("Choose…") { chooseFile(live: true) }
-                        Button("Reset") { prefs.edit(.liveThemePath("")) }
+                        Button(fluent("choose") + "…") { chooseFile(live: true) }
+                        Button(fluent("theme_reset")) { prefs.edit(.liveThemePath("")) }
                     }.setting(.liveThemePath)
                 }
                 HStack {
-                    Button(custom == nil ? "Create Theme…" : "Edit Theme…") { editing = true }
-                    Button("Import…") { chooseFile(live: false) }
-                    Button("Export…") { export() }
+                    Button(custom == nil ? fluent("mac_create_theme") + "…" : fluent("mac_edit_theme") + "…") { editing = true }
+                    Button(fluent("import") + "…") { chooseFile(live: false) }
+                    Button(fluent("export") + "…") { export() }
                     if custom != nil {
-                        Button("Delete…", role: .destructive) { removing = true }
+                        Button(fluent("delete") + "…", role: .destructive) { removing = true }
                             .disabled(prefs.lock(.theme) != nil)
                     }
                 }.setting(.customThemes)
-                Button("Browse Community Themes…") { community = true }
+                Button(fluent("mac_browse_community_themes") + "…") { community = true }
                 if let error { Text(error).foregroundStyle(.red) }
             }
             BackdropSettings()
@@ -552,8 +549,8 @@ struct AppearanceSettings: View {
             ThemeEditor(id: custom == nil ? nil : config.theme, name: custom?.name ?? "", vars: ThemeColors.vars(for: config))
         }
         .sheet(isPresented: $community) { CommunityThemes() }
-        .confirmationDialog("Delete this theme?", isPresented: $removing) {
-            Button("Delete", role: .destructive) {
+        .confirmationDialog(fluent("mac_delete_this_theme_question"), isPresented: $removing) {
+            Button(fluent("delete"), role: .destructive) {
                 prefs.deleteTheme(id: config.theme)
             }.disabled(prefs.lock(.theme) != nil)
         }
@@ -623,12 +620,12 @@ private struct CommunityThemes: View {
 
     var body: some View {
         VStack {
-            Text("Community Themes").font(.headline)
-            Text("Install a shared palette or create one in the theme editor.")
+            Text(fluent("mac_community_themes")).font(.headline)
+            Text(fluent("mac_install_a_shared_palette_or_create"))
                 .foregroundStyle(.secondary)
             HStack {
-                Button("Open Theme Editor…") { editor = true }
-                Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
+                Button(fluent("marketplace_theme_open_editor") + "…") { editor = true }
+                Button(fluent("refresh"), systemImage: "arrow.clockwise") { refresh += 1 }
                     .disabled(catalog == nil && error == nil)
             }
             if let error { Text(error) }
@@ -652,29 +649,29 @@ private struct CommunityThemes: View {
                         let id = "community-" + theme.id
                         if prefs.config.customThemes[id] != nil {
                             if prefs.config.theme == id {
-                                Label("Active", systemImage: "checkmark").foregroundStyle(.secondary)
+                                Label(fluent("active_server"), systemImage: "checkmark").foregroundStyle(.secondary)
                             } else {
-                                Button("Apply") { prefs.edit(.theme(id)) }.setting(.theme)
+                                Button(fluent("marketplace_theme_apply")) { prefs.edit(.theme(id)) }.setting(.theme)
                             }
-                            Button("Remove", systemImage: "trash", role: .destructive) { removing = id }
+                            Button(fluent("remove"), systemImage: "trash", role: .destructive) { removing = id }
                                 .labelStyle(.iconOnly)
                                 .disabled(prefs.config.theme == id && prefs.lock(.theme) != nil)
                                 .setting(.customThemes)
                         } else {
-                            Button("Install") { prefs.saveTheme(id: id, name: theme.name, vars: theme.vars) }
+                            Button(fluent("plugin_install")) { prefs.saveTheme(id: id, name: theme.name, vars: theme.vars) }
                                 .setting(.customThemes)
                         }
                     }
                 }
                 .playingPaneEdges(fade: 20)
-                .overlay { if catalog.themes.isEmpty { Text("No themes available") } }
-                .confirmationDialog("Remove this theme?", isPresented: Binding(
+                .overlay { if catalog.themes.isEmpty { Text(fluent("mac_no_themes_available")) } }
+                .confirmationDialog(fluent("mac_remove_this_theme_question"), isPresented: Binding(
                     get: { removing != nil }, set: { if !$0 { removing = nil } }
                 ), presenting: removing) { id in
-                    Button("Remove", role: .destructive) { Preferences.shared.deleteTheme(id: id) }
+                    Button(fluent("remove"), role: .destructive) { Preferences.shared.deleteTheme(id: id) }
                 }
             } else if error == nil { ProgressView() }
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(fluent("done_editing")) { dismiss() }.keyboardShortcut(.cancelAction)
         }
         .padding()
         .frame(width: 560, height: 460)
@@ -687,7 +684,7 @@ private struct CommunityThemes: View {
             catalog = nil
             error = nil
             guard let api = Daemon.shared.api else {
-                error = String(localized: "Connect to Kopuz to browse themes.")
+                error = fluent("mac_connect_to_kopuz_to_browse_themes")
                 return
             }
             do { catalog = try await api.getCommunityThemes(.init()) }

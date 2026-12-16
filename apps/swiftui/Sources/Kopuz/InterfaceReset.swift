@@ -15,6 +15,23 @@ enum InterfaceGroup: String, CaseIterable {
     case shortcuts = "Keyboard Shortcuts"
     case all = "Interface"
 
+    var displayName: String {
+        switch self {
+        case .general: fluent("general")
+        case .navigation: fluent("interface_nav")
+        case .sidebar: fluent("interface_sidebar")
+        case .panel: Strings.label("interface_panel", "Playlists Panel")
+        case .home: fluent("home")
+        case .library: fluent("library")
+        case .notifications: fluent("notifications")
+        case .palette: fluent("command_palette")
+        case .player: fluent("settings_player")
+        case .nowPlaying: Strings.label("interface_notifications_track", "Now Playing")
+        case .shortcuts: fluent("keyboard_shortcuts")
+        case .all: fluent("settings_group_interface")
+        }
+    }
+
     var sections: [Self] {
         self == .all ? Self.allCases.filter { $0 != .all } : [self]
     }
@@ -106,14 +123,14 @@ struct InterfaceReset: View {
 
     var body: some View {
         if SettingsSelection.shared.query.isEmpty {
-            Button("Reset \(group.rawValue)…") { confirming = true }
-                .confirmationDialog("Reset \(group.rawValue)?", isPresented: $confirming) {
-                    Button("Reset \(group.rawValue)", role: .destructive) { group.reset() }
+            Button(fluent("mac_reset_arg1", ["v1": group.displayName]) + "…") { confirming = true }
+                .confirmationDialog(fluent("mac_reset_arg1_question", ["v1": group.displayName]), isPresented: $confirming) {
+                    Button(fluent("mac_reset_arg1", ["v1": group.displayName]), role: .destructive) { group.reset() }
                 } message: {
                     if group == .all || group == .panel {
-                        Text("Restore the default layout and remove sidebar pins. Your music and playlists will stay in your library.")
+                        Text(fluent("mac_restore_the_default_layout_and_remove"))
                     } else {
-                        Text("Restore the default settings for this section.")
+                        Text(fluent("mac_restore_the_default_settings_for_this_section"))
                     }
                 }
         }

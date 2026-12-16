@@ -204,7 +204,7 @@ private struct SchemaField: View {
     private var control: some View {
         switch field.kind.tag {
         case .secret:
-            SecureField(label, text: text, prompt: secretsHeld ? Text("Saved") : placeholder)
+            SecureField(label, text: text, prompt: secretsHeld ? Text(fluent("setting_saved")) : placeholder)
                 .focused($editing)
         case .url:
             TextField(label, text: text, prompt: placeholder)
@@ -219,11 +219,11 @@ private struct SchemaField: View {
         case .directory:
             LabeledContent(label) {
                 HStack {
-                    Text(value.isEmpty ? String(localized: "None") : (value as NSString).abbreviatingWithTildeInPath)
+                    Text(value.isEmpty ? fluent("library_group_none") : (value as NSString).abbreviatingWithTildeInPath)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Button("Choose…") {
+                    Button(fluent("choose") + "…") {
                         if let path = chooseFolders(multiple: false).first { value = path }
                     }
                 }
@@ -266,7 +266,7 @@ private struct SchemaField: View {
     private var choices: some View {
         Picker(label, selection: $value) {
             if !field.kind.options.contains(where: { $0.value == value }) {
-                Text("Choose…").tag(value)
+                Text(fluent("choose") + "…").tag(value)
             }
             ForEach(field.kind.options, id: \.value) { option in
                 Text(option.hasUnavailable ? "\(option.label.string) (\(option.unavailable.string))" : option.label.string)
@@ -301,7 +301,7 @@ private struct FolderListField: View {
             .frame(minHeight: 90, maxHeight: 140)
             .overlay {
                 if paths.isEmpty {
-                    Text("No folders yet")
+                    Text(fluent("mac_no_folders_yet"))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -312,7 +312,7 @@ private struct FolderListField: View {
                 } label: {
                     Image(systemName: "plus").frame(width: 22, height: 18)
                 }
-                .accessibilityLabel("Add Folder")
+                .accessibilityLabel(fluent("add_folder"))
                 .disabled(remote.map { !$0.active || !$0.authenticated } ?? false)
                 .sheet(isPresented: $browsing) {
                     if let remote {
@@ -327,13 +327,13 @@ private struct FolderListField: View {
                     let after = before.filter { $0 != selection }
                     store(after)
                     self.selection = nil
-                    Daemon.shared.raise(.init(level: .info, text: "Removed \((selection as NSString).lastPathComponent)") {
+                    Daemon.shared.raise(.init(level: .info, text: fluent("mac_removed_arg1", ["v1": "\((selection as NSString).lastPathComponent)"])) {
                         if paths == after { store(before) }
                     })
                 } label: {
                     Image(systemName: "minus").frame(width: 22, height: 18)
                 }
-                .accessibilityLabel("Remove Folder")
+                .accessibilityLabel(fluent("mac_remove_folder"))
                 .disabled(selection == nil)
             }
             .buttonStyle(.borderless)
@@ -352,7 +352,7 @@ func chooseFolders(multiple: Bool) -> [String] {
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.allowsMultipleSelection = multiple
-    panel.prompt = String(localized: "Choose")
+    panel.prompt = fluent("choose")
     return panel.runModal() == .OK ? panel.urls.map(\.path) : []
 }
 

@@ -15,7 +15,7 @@ struct DownloadBatch {
     private(set) var inFlight = Set<String>()
     var pending: Int { inFlight.count }
     private(set) var failed: [String] = []
-    var summary: String { String(localized: "\(items.count - failed.count - pending) downloaded, \(failed.count) failed") }
+    var summary: String { fluent("mac_arg1_downloaded_arg2_failed", ["v1": "\(items.count - failed.count - pending)", "v2": "\(failed.count)"]) }
 
     mutating func update(job id: String, statuses: [Kopuz_V1_DownloadItemStatus]) {
         if job != id {
@@ -99,7 +99,7 @@ final class Downloads {
         guard !outcome.stopped, !outcome.automatic || !outcome.success else { return true }
         let message = outcome.success ? batch.summary : "\(batch.summary). \(outcome.message)"
         Daemon.shared.raise(Notice(level: outcome.success ? .info : .error, text: message, job: .download,
-                                  actionLabel: String(localized: "View")) { Shell.shared.select(.downloads) })
+                                  actionLabel: fluent("view")) { Shell.shared.select(.downloads) })
         return true
     }
 }
@@ -112,7 +112,7 @@ extension Daemon {
         Task {
             if let result = await perform({ try await $0.startDownloads(.with { $0.keys = keys }) }) {
                 Downloads.shared.started(id: result.jobID, keys: keys)
-                raise(Notice(level: .info, text: String(localized: "Downloading \(counted(keys.count, "song"))")))
+                raise(Notice(level: .info, text: fluent("mac_downloading_arg1", ["v1": counted(keys.count, .song)])))
             }
         }
     }
@@ -126,13 +126,13 @@ extension Daemon {
 
 struct DownloadButton: View {
     let keys: [String]
-    var title: LocalizedStringKey = "Download"
+    var title: String = fluent("downloader_download")
 
     var body: some View {
         let busy = !Downloads.shared.batch.inFlight.isDisjoint(with: keys)
         Button { Daemon.shared.download(keys) } label: {
             if busy {
-                Label { Text("Downloading…") } icon: { ProgressView().controlSize(.small) }
+                Label { Text(fluent("mac_downloading") + "…") } icon: { ProgressView().controlSize(.small) }
             } else { Label(title, systemImage: "arrow.down.circle") }
         }
         .disabled(busy || keys.isEmpty)
@@ -145,17 +145,17 @@ struct DownloadQueue: View {
     private var batch: DownloadBatch { Downloads.shared.batch }
 
     var body: some View {
-        ToolbarPopover(title: "Downloads") {
-            Button("Show All", action: showAll)
+        ToolbarPopover(title: fluent("downloader")) {
+            Button(fluent("menu_show_all"), action: showAll)
         } rows: {
             if batch.items.isEmpty {
-                PopoverEmpty(title: "No Active Downloads", symbol: "arrow.down.circle")
+                PopoverEmpty(title: fluent("mac_no_active_downloads"), symbol: "arrow.down.circle")
             } else {
                 ForEach(batch.items.prefix(20)) { item in
                     DownloadRow(item: item, track: tracks[item.id])
                 }
                 if batch.items.count > 20 {
-                    Button("Show All Downloads", action: showAll)
+                    Button(fluent("mac_show_all_downloads"), action: showAll)
                 }
             }
         }
@@ -220,8 +220,8 @@ struct DownloadsPage: View {
             VStack(alignment: .leading, spacing: 34) {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 2) {
-                        PageHeader("Downloads")
-                        Text("Save music from a link or a search, and keep your source's songs on this Mac.")
+                        PageHeader(fluent("downloader"))
+                        Text(fluent("mac_save_music_from_a_link_or"))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 28)
                     }
@@ -230,17 +230,17 @@ struct DownloadsPage: View {
                 if !batch.items.isEmpty { activeList }
                 else if loaded, activeJob == nil, kept.isEmpty, history.isEmpty {
                     ContentUnavailableView {
-                        Label("No Downloads", systemImage: "arrow.down.circle")
+                        Label(fluent("mac_no_downloads"), systemImage: "arrow.down.circle")
                     } description: {
-                        Text("Add a link or download songs from your library.")
+                        Text(fluent("mac_add_a_link_or_download_songs_from_your_library"))
                     } actions: {
-                        Button("Add URL") { addingURL = true }
+                        Button(fluent("mac_add_url")) { addingURL = true }
                     }
                     .frame(maxWidth: .infinity)
                 }
                 if !kept.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        SectionHeading(title: "On This Mac")
+                        SectionHeading(title: fluent("mac_on_this_mac"))
                             .padding(.horizontal, 28)
                         TrackRows(tracks: kept) { Playback.shared.play(row: $0, of: kept, in: .songs("downloads")) }
                             .padding(.horizontal, 18)
@@ -250,27 +250,27 @@ struct DownloadsPage: View {
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Downloads")
+        .navigationTitle(fluent("downloader"))
         .toolbar {
             if !Shell.shared.fullPlayer {
                 ToolbarItemGroup {
-                    Button("Add URL", systemImage: "plus") { addingURL = true }
-                        .help("Add URL")
+                    Button(fluent("mac_add_url"), systemImage: "plus") { addingURL = true }
+                        .help(fluent("mac_add_url"))
                     if let job = activeJob {
-                        Button("Stop", systemImage: "stop.circle") { daemon.cancelJob(job.id) }
+                        Button(fluent("stop"), systemImage: "stop.circle") { daemon.cancelJob(job.id) }
                             .disabled(daemon.stoppingJobs.contains(job.id))
                     } else if !batch.items.isEmpty {
-                        Button("Clear", systemImage: "xmark.circle") { Downloads.shared.clear() }.help("Clear Queue")
+                        Button(fluent("clear"), systemImage: "xmark.circle") { Downloads.shared.clear() }.help(fluent("mac_clear_queue"))
                     }
-                    Button("Options", systemImage: "slider.horizontal.3") { options = true }
-                        .help("Downloader options")
+                    Button(fluent("downloader_options"), systemImage: "slider.horizontal.3") { options = true }
+                        .help(fluent("mac_downloader_options"))
                 }
             }
         }
         .sheet(isPresented: $options) { ServiceOptionsSheet(kind: .downloader) }
         .sheet(isPresented: $addingURL) {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Download from URL").font(.title2.bold())
+                Text(fluent("mac_download_from_url")).font(.title2.bold())
                 fetch
                 if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle")
@@ -279,7 +279,7 @@ struct DownloadsPage: View {
                 if let candidates { ScrollView { results(candidates) }.frame(height: 240) }
                 HStack {
                     Spacer()
-                    Button("Cancel", role: .cancel) { addingURL = false }
+                    Button(fluent("cancel"), role: .cancel) { addingURL = false }
                         .keyboardShortcut(.cancelAction)
                 }
             }
@@ -302,12 +302,12 @@ struct DownloadsPage: View {
         Group {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    TextField("Link", text: $url, prompt: Text("Paste a link to a song, video or playlist"))
+                    TextField(fluent("mac_link"), text: $url, prompt: Text(fluent("mac_paste_a_link_to_a_song_video_or_playlist")))
                         .textFieldStyle(.roundedBorder)
                         .focused($linkFocused)
                         .onSubmit { start(url) }
                     if !formats.isEmpty {
-                        Picker("Format", selection: $format) {
+                        Picker(fluent("library_column_format"), selection: $format) {
                             ForEach(formats, id: \.value) { option in
                                 Text(option.label.string).tag(option.value)
                             }
@@ -315,15 +315,15 @@ struct DownloadsPage: View {
                         .labelsHidden()
                         .fixedSize()
                     }
-                    Button("Download") { start(url) }
+                    Button(fluent("downloader_download")) { start(url) }
                         .disabled(starting || url.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 HStack {
-                    TextField("Search", text: $query, prompt: Text("Or search for something to download"))
+                    TextField(fluent("search"), text: $query, prompt: Text(fluent("mac_or_search_for_something_to_download")))
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(search)
                     if searching { ProgressView().controlSize(.small) }
-                    Button("Search", action: search)
+                    Button(fluent("search"), action: search)
                         .disabled(searching || query.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -335,14 +335,14 @@ struct DownloadsPage: View {
     private func results(_ candidates: [Kopuz_V1_DownloadCandidate]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                SectionHeading(title: "Results")
+                SectionHeading(title: fluent("mac_results"))
                 Spacer()
-                Button("Clear") { self.candidates = nil }
+                Button(fluent("clear")) { self.candidates = nil }
                     .buttonStyle(.link)
             }
             .padding(.horizontal, 28)
             if candidates.isEmpty {
-                Text("No Results").foregroundStyle(.secondary).padding(.horizontal, 28)
+                Text(fluent("mac_no_results")).foregroundStyle(.secondary).padding(.horizontal, 28)
             }
             ForEach(candidates, id: \.url) { candidate in
                 HStack(spacing: 12) {
@@ -368,10 +368,10 @@ struct DownloadsPage: View {
                             .foregroundStyle(.secondary)
                     }
                     if requested.contains(candidate.url) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Added")
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel(fluent("mac_added"))
                     } else {
-                        Button("Download", systemImage: "arrow.down.circle") { start(candidate.url) }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless).help("Download").disabled(starting)
+                        Button(fluent("downloader_download"), systemImage: "arrow.down.circle") { start(candidate.url) }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless).help(fluent("downloader_download")).disabled(starting)
                     }
                 }
                 .padding(.vertical, 6)
@@ -383,12 +383,12 @@ struct DownloadsPage: View {
     private var activeList: some View {
         LazyVStack(alignment: .leading, spacing: 10) {
             HStack {
-                SectionHeading(title: "Queue")
+                SectionHeading(title: fluent("shortcuts_queue"))
                 Spacer()
                 if activeJob == nil {
                     Text(batch.summary).foregroundStyle(.secondary)
                     if !batch.failed.isEmpty {
-                        Button("Retry Failed") { daemon.download(batch.failed) }
+                        Button(Strings.label("retry_failed", "Retry Failed")) { daemon.download(batch.failed) }
                     }
                 }
             }
@@ -404,9 +404,9 @@ struct DownloadsPage: View {
     private var historyList: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                SectionHeading(title: "History")
+                SectionHeading(title: fluent("catalog_page_history"))
                 Spacer()
-                Button("Clear History") {
+                Button(Strings.label("downloader_clear_history", "Clear History")) {
                     Task {
                         _ = await daemon.perform { try await $0.clearDownloaderHistory(.init()) }
                         await load()
@@ -428,7 +428,7 @@ struct DownloadsPage: View {
                     }
                     Spacer()
                     if entry.state == .failed {
-                        Button("Retry") { start(entry.url, format: entry.format) }
+                        Button(fluent("retry")) { start(entry.url, format: entry.format) }
                             .buttonStyle(.borderless)
                     }
                 }
@@ -450,7 +450,7 @@ struct DownloadsPage: View {
                 _ = try await api.downloadUrl(.with { $0.url = link; $0.format = format })
                 requested.insert(link)
                 if link == url.trimmingCharacters(in: .whitespaces) { url = ""; addingURL = false }
-                daemon.raise(Notice(level: .info, text: String(localized: "Download started")))
+                daemon.raise(Notice(level: .info, text: fluent("mac_download_started")))
             } catch {
                 if addingURL { failure = Daemon.describe(error) }
                 else { daemon.raise(Notice(level: .error, text: Daemon.describe(error))) }
@@ -513,7 +513,7 @@ struct ServiceOptionsSheet: View {
             .frame(minHeight: 320)
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }
+                Button(fluent("done_editing")) { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
             .padding(16)

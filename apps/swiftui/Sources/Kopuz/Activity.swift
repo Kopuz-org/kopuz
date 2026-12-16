@@ -15,10 +15,10 @@ struct JobOutcome: Identifiable {
         self.stopped = stopped
         success = finished.ok && !stopped
         automatic = finished.automatic
-        if stopped { message = String(localized: "Stopped") }
-        else if finished.ok { message = String(localized: "Done") }
+        if stopped { message = fluent("job_stopped") }
+        else if finished.ok { message = fluent("done_editing") }
         else if finished.hasError { message = finished.error.displayMessage }
-        else { message = String(localized: "Job failed") }
+        else { message = fluent("mac_job_failed") }
     }
 
     var notification: Notice? {
@@ -38,12 +38,12 @@ struct ActivityButtons: View {
         let count = daemon.jobs.count
         let pending = batch.pending
         let failed = batch.failed.count
-        Button("Activity", systemImage: "waveform.path.ecg") { open.toggle() }
+        Button(fluent("activity"), systemImage: "waveform.path.ecg") { open.toggle() }
             .badge(count)
-            .help("Activity")
-            .accessibilityValue(Text("\(count) running"))
+            .help(fluent("activity"))
+            .accessibilityValue(Text(fluent("mac_arg1_running", ["v1": "\(count)"])))
             .popover(isPresented: $open) { ActivityList() }
-        Button("Downloads", systemImage: "arrow.down.circle") { downloads.toggle() }
+        Button(fluent("downloader"), systemImage: "arrow.down.circle") { downloads.toggle() }
             .badge(failed > 0 ? Text("!") : pending > 0 ? Text("\(pending)") : nil)
             .popover(isPresented: $downloads) {
                 DownloadQueue {
@@ -51,8 +51,8 @@ struct ActivityButtons: View {
                     Shell.shared.select(.downloads)
                 }
             }
-            .help(pending + failed > 0 ? String(localized: "\(pending) pending, \(failed) failed") : String(localized: "Downloads"))
-            .accessibilityValue(Text("\(pending) pending, \(failed) failed"))
+            .help(pending + failed > 0 ? fluent("mac_arg1_pending_arg2_failed", ["v1": "\(pending)", "v2": "\(failed)"]) : fluent("downloader"))
+            .accessibilityValue(Text(fluent("mac_arg1_pending_arg2_failed", ["v1": "\(pending)", "v2": "\(failed)"])))
         NotificationBell()
     }
 }
@@ -60,7 +60,7 @@ struct ActivityButtons: View {
 /// Keep the system popover's material visible behind the entire contents. Only long
 /// collections need a scroll view, including when a message wraps across several lines.
 struct ToolbarPopover<Actions: View, Rows: View>: View {
-    let title: LocalizedStringKey
+    let title: String
     @ViewBuilder var actions: () -> Actions
     @ViewBuilder var rows: () -> Rows
 
@@ -83,7 +83,7 @@ struct ToolbarPopover<Actions: View, Rows: View>: View {
 }
 
 struct PopoverEmpty: View {
-    let title: LocalizedStringKey
+    let title: String
     let symbol: String
 
     var body: some View {
@@ -118,24 +118,24 @@ private struct ActivityList: View {
     var body: some View {
         let running = daemon.runningJobs
         let finished = daemon.finishedJobs
-        ToolbarPopover(title: "Activity") {
+        ToolbarPopover(title: fluent("activity")) {
             if daemon.capabilities.scanFolders, !running.contains(where: { $0.kind == .scan }) {
-                Button("Rescan Library", systemImage: "arrow.clockwise") { daemon.startJob(.scan) }
+                Button(fluent("rescan_library"), systemImage: "arrow.clockwise") { daemon.startJob(.scan) }
             }
         } rows: {
             if running.isEmpty && finished.isEmpty {
-                PopoverEmpty(title: "No Activity", symbol: "waveform.path.ecg")
+                PopoverEmpty(title: fluent("mac_no_activity"), symbol: "waveform.path.ecg")
             } else {
                 ForEach(running, id: \.id) { job in
                     VStack(alignment: .leading, spacing: 4) {
                         JobProgressView(job: job)
                         if job.kind == .audioRip {
-                            Button("Show Details") { RipSession.shared.present(RipSession.shared.keys) }
+                            Button(fluent("mac_show_details")) { RipSession.shared.present(RipSession.shared.keys) }
                                 .buttonStyle(.link)
                         }
                         if job.automatic || (!job.hasMessage && !job.phase.isEmpty) || (job.hasTotal && job.hasMessage) {
                             HStack {
-                                if job.automatic { Label("Scheduled", systemImage: "clock") }
+                                if job.automatic { Label(fluent("job_scheduled"), systemImage: "clock") }
                                 if !job.hasMessage { Text(job.phase) }
                                 Spacer()
                                 if job.hasTotal && job.hasMessage { Text("\(job.current) / \(job.total)").monospacedDigit() }

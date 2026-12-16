@@ -6,6 +6,25 @@ enum SongField: String, CaseIterable {
     case genre = "Genre", plays = "Plays", rating = "Rating", duration = "Time"
     case format = "Format", sampleRate = "Sample Rate", depth = "Bit Depth", bitrate = "Bitrate", year = "Year"
 
+    var displayName: String {
+        switch self {
+        case .liked: fluent("mac_order_liked")
+        case .added: Strings.label("sort_field_date_added", "Date Added")
+        case .title: fluent("title")
+        case .artist: fluent("artist")
+        case .album: fluent("album")
+        case .genre: fluent("genre")
+        case .plays: fluent("plays")
+        case .rating: fluent("library_column_rating")
+        case .duration: fluent("time")
+        case .format: fluent("library_column_format")
+        case .sampleRate: Strings.label("sample_rate", "Sample Rate")
+        case .depth: Strings.label("bit_depth", "Bit Depth")
+        case .bitrate: fluent("bitrate")
+        case .year: fluent("listening_year")
+        }
+    }
+
     var serverField: Kopuz_V1_TrackSortField? {
         switch self {
         case .title: .title
@@ -91,7 +110,7 @@ struct LibrarySong: Identifiable {
         case .year: year == 0 ? "" : String(year)
         default: track.album
         }
-        return label.isEmpty ? String(localized: "Unknown") : label
+        return label.isEmpty ? fluent("unknown_genre") : label
     }
 }
 

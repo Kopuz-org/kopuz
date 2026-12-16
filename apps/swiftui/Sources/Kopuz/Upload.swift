@@ -10,16 +10,16 @@ struct SourceStorage: View {
     @State private var error: String?
 
     var body: some View {
-        Section("Storage") {
+        Section(fluent("mac_storage")) {
             if let quota {
-                LabeledContent("Available", value: quota.remainingBytes.formatted(.byteCount(style: .file)))
+                LabeledContent(fluent("mac_available"), value: quota.remainingBytes.formatted(.byteCount(style: .file).locale(Strings.locale)))
                 if quota.quotaBytes > 0 {
-                    ProgressView("Used", value: Double(min(quota.usedBytes, quota.quotaBytes)), total: Double(quota.quotaBytes))
+                    ProgressView(fluent("mac_used"), value: Double(min(quota.usedBytes, quota.quotaBytes)), total: Double(quota.quotaBytes))
                 }
             }
             if let error { Text(error).foregroundStyle(.secondary) }
             if source.capabilities.uploads {
-                Button("Upload Music…") { uploading = true }
+                Button(Strings.label("upload_music", "Upload Music") + "…") { uploading = true }
                     .sheet(isPresented: $uploading) { MusicUploadSheet(source: source) { revision += 1 } }
             }
         }
@@ -74,7 +74,7 @@ struct UploadEntry: Identifiable {
         id = url
         do {
             size = try UploadFile(url).size
-            status = size > Self.maxBytes ? .failed(String(localized: "Larger than 500 MB")) : .waiting
+            status = size > Self.maxBytes ? .failed(fluent("mac_larger_than_500_mb")) : .waiting
         } catch {
             size = 0
             status = .failed(error.localizedDescription)
@@ -113,11 +113,11 @@ struct MusicUploadSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Upload to \(source.name)").font(.title2.bold())
+            Text(fluent("mac_upload_to_arg1", ["v1": source.name])).font(.title2.bold())
             HStack {
-                Label("Drop audio files here", systemImage: "square.and.arrow.down")
+                Label(fluent("upload_drop_hint"), systemImage: "square.and.arrow.down")
                 Spacer()
-                Button("Choose Audio Files…") {
+                Button(fluent("mac_choose_audio_files") + "…") {
                     let panel = NSOpenPanel()
                     panel.allowedContentTypes = [.audio]
                     panel.allowsMultipleSelection = true
@@ -132,9 +132,9 @@ struct MusicUploadSheet: View {
                 List(entries) { entry in row(entry) }.frame(height: 182)
             }
             if targets.newAlbums || !targets.albums.isEmpty {
-                Picker("Album", selection: $destination) {
-                    Text("From File Tags").tag(Destination.tags)
-                    if targets.newAlbums { Text("New Album").tag(Destination.new) }
+                Picker(fluent("album"), selection: $destination) {
+                    Text(fluent("mac_from_file_tags")).tag(Destination.tags)
+                    if targets.newAlbums { Text(fluent("mac_new_album")).tag(Destination.new) }
                     ForEach(targets.albums, id: \.id) { album in
                         Text(album.hasArtist ? "\(album.title) · \(album.artist)" : album.title)
                             .tag(Destination.existing(album.id))
@@ -142,26 +142,26 @@ struct MusicUploadSheet: View {
                 }
             }
             if destination == .new {
-                TextField("Album Title", text: $title)
-                TextField("Artist (Optional)", text: $artist)
+                TextField(fluent("mac_album_title"), text: $title)
+                TextField(fluent("mac_artist_optional"), text: $artist)
             }
             if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             HStack {
                 if sending {
                     let done = entries.count { $0.status == .done }
                     ProgressView(value: Double(done), total: Double(entries.count)).frame(maxWidth: 200)
-                    Text("\(done) of \(entries.count)").monospacedDigit()
+                    Text(fluent("mac_arg1_of_arg2", ["v1": "\(done)", "v2": "\(entries.count)"])).monospacedDigit()
                 }
                 Spacer()
-                Button("Cancel", role: .cancel) {
+                Button(fluent("cancel"), role: .cancel) {
                     if pending.isEmpty { dismiss() } else { discarding = true }
                 }
                 .keyboardShortcut(.cancelAction)
-                .confirmationDialog("Discard pending uploads?", isPresented: $discarding) {
-                    Button("Discard", role: .destructive) { dismiss() }
-                    Button("Keep Editing", role: .cancel) {}
+                .confirmationDialog(fluent("mac_discard_pending_uploads_question"), isPresented: $discarding) {
+                    Button(fluent("discard_changes"), role: .destructive) { dismiss() }
+                    Button(fluent("mac_keep_editing"), role: .cancel) {}
                 }
-                Button("Upload \(pending.count)") { Task { await upload(pending) } }
+                Button(fluent("mac_upload_arg1", ["v1": "\(pending.count)"])) { Task { await upload(pending) } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(pending.isEmpty || (destination == .new && title.trimmingCharacters(in: .whitespaces).isEmpty))
             }
@@ -179,7 +179,7 @@ struct MusicUploadSheet: View {
     private func add(_ urls: [URL]) -> Bool {
         guard !sending else { return false }
         let added = UploadEntry.append(urls, to: &entries)
-        error = added ? nil : String(localized: "Choose an audio file that isn’t listed yet.")
+        error = added ? nil : fluent("mac_choose_an_audio_file_that_isn_t_listed_yet")
         return added
     }
 
@@ -192,22 +192,22 @@ struct MusicUploadSheet: View {
                 }
             }
             Spacer()
-            Text(entry.size.formatted(.byteCount(style: .file))).foregroundStyle(.secondary)
+            Text(entry.size.formatted(.byteCount(style: .file).locale(Strings.locale))).foregroundStyle(.secondary)
             switch entry.status {
             case .sending: ProgressView().controlSize(.small)
-            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Uploaded")
+            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel(fluent("upload_done"))
             case .waiting, .failed:
                 if case .failed = entry.status {
-                    Button("Retry") {
+                    Button(fluent("retry")) {
                         if let index = entries.firstIndex(where: { $0.id == entry.id }) {
                             entries[index] = UploadEntry(entry.id)
                         }
                     }
                 } else {
-                    Image(systemName: "clock").accessibilityLabel("Waiting")
+                    Image(systemName: "clock").accessibilityLabel(fluent("mac_waiting"))
                 }
-                Button("Remove", systemImage: "minus.circle") { entries.removeAll { $0.id == entry.id } }
-                    .labelStyle(.iconOnly).accessibilityLabel("Remove \(entry.id.lastPathComponent)")
+                Button(fluent("remove"), systemImage: "minus.circle") { entries.removeAll { $0.id == entry.id } }
+                    .labelStyle(.iconOnly).accessibilityLabel(fluent("mac_remove_arg1", ["v1": "\(entry.id.lastPathComponent)"]))
             }
         }
         .buttonStyle(.borderless)
@@ -223,7 +223,7 @@ struct MusicUploadSheet: View {
             do {
                 let files = try indices.map { try UploadFile(entries[$0].id) }
                 guard files.reduce(0, { $0 + $1.size }) <= UploadEntry.maxBytes else {
-                    for index in indices { entries[index].status = .failed(String(localized: "The album is larger than 500 MB.")) }
+                    for index in indices { entries[index].status = .failed(fluent("mac_the_album_is_larger_than_500_mb")) }
                     return
                 }
                 for index in indices { entries[index].status = .sending }
@@ -254,7 +254,7 @@ struct MusicUploadSheet: View {
                 do {
                     let file = try UploadFile(entries[index].id)
                     guard file.size <= UploadEntry.maxBytes else {
-                        entries[index].status = .failed(String(localized: "Larger than 500 MB"))
+                        entries[index].status = .failed(fluent("mac_larger_than_500_mb"))
                         continue
                     }
                     _ = try await api.uploadTrack(requestProducer: { [destination] writer in
@@ -272,7 +272,7 @@ struct MusicUploadSheet: View {
         }
         let count = indices.count { entries[$0].status == .done }
         if count > 0 {
-            daemon.raise(.init(level: .info, text: String(localized: "Uploaded \(counted(count, "song"))")))
+            daemon.raise(.init(level: .info, text: fluent("mac_uploaded_arg1", ["v1": counted(count, .song)])))
             uploaded()
             if daemon.activeSource?.id == id { daemon.startJob(.librarySync) }
         }
@@ -331,7 +331,7 @@ final class RipSession {
     func disconnected() {
         guard busy else { return }
         jobID = nil
-        message = String(localized: "Connection lost. Check Activity before trying again.")
+        message = fluent("mac_connection_lost_check_activity_before_trying")
         failed = true
         stopping = false
     }
@@ -339,7 +339,7 @@ final class RipSession {
     func finished(_ outcome: JobOutcome) {
         guard outcome.kind == .audioRip, outcome.id == jobID || starting else { return }
         jobID = nil
-        message = stopping || outcome.stopped ? String(localized: "Cancelled") : outcome.message
+        message = stopping || outcome.stopped ? fluent("mac_cancelled") : outcome.message
         failed = !stopping && !outcome.stopped && !outcome.success
         stopping = false
     }
@@ -349,10 +349,10 @@ struct RipSheet: View {
     var body: some View {
         @Bindable var session = RipSession.shared
         VStack(alignment: .leading, spacing: 16) {
-            Text("Save Audio").font(.title2.bold())
+            Text(fluent("mac_save_audio")).font(.title2.bold())
             HStack {
-                TextField("Output folder", text: $session.folder)
-                Button("Choose…") {
+                TextField(fluent("mac_output_folder"), text: $session.folder)
+                Button(fluent("choose") + "…") {
                     if let path = chooseFolders(multiple: false).first { session.folder = path }
                 }
             }
@@ -363,7 +363,7 @@ struct RipSheet: View {
                 }
                 .progressViewStyle(.linear)
             } else if session.busy {
-                ProgressView("Preparing audio…").progressViewStyle(.linear)
+                ProgressView(fluent("mac_preparing_audio") + "…").progressViewStyle(.linear)
             } else if let message = session.message {
                 Label(message, systemImage: session.failed ? "exclamationmark.triangle" : "info.circle")
                     .foregroundStyle(session.failed ? Color.red : Color.secondary)
@@ -372,12 +372,12 @@ struct RipSheet: View {
             HStack {
                 Spacer()
                 if session.busy {
-                    Button(session.stopping ? "Stopping…" : "Cancel") { Task { await session.stop() } }
+                    Button(session.stopping ? fluent("mac_stopping") + "…" : fluent("cancel")) { Task { await session.stop() } }
                         .disabled(session.stopping || session.starting)
-                    Button("Hide") { session.shown = false }.keyboardShortcut(.cancelAction)
+                    Button(fluent("cd_rip_hide")) { session.shown = false }.keyboardShortcut(.cancelAction)
                 } else {
-                    Button(session.message == nil ? "Cancel" : "Close") { session.shown = false }.keyboardShortcut(.cancelAction)
-                    Button("Start") { Task { await session.start() } }
+                    Button(session.message == nil ? fluent("cancel") : fluent("close")) { session.shown = false }.keyboardShortcut(.cancelAction)
+                    Button(fluent("mac_start")) { Task { await session.start() } }
                         .disabled(session.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .keyboardShortcut(.defaultAction)
                 }

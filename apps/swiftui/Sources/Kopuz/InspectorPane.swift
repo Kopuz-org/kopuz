@@ -25,7 +25,7 @@ struct InspectorPane: View {
                     }
                     .playingPaneEdges()
                 } else {
-                    ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
+                    ContentUnavailableView(fluent("mac_not_playing"), systemImage: "puzzlepiece.extension")
                 }
             }
         }
@@ -37,7 +37,7 @@ struct InspectorSwitcher: View {
     var body: some View {
         @Bindable var shell = Shell.shared
         let panes = Pane.available
-        let picker = Picker("Pane", selection: $shell.pane) {
+        let picker = Picker(fluent("mac_pane"), selection: $shell.pane) {
             ForEach(panes) { pane in
                 Text(pane.title).tag(pane)
             }
@@ -118,13 +118,13 @@ struct QueuePane: View {
                 } else {
                     if shell.showsQueueHistory { rows(items.prefix(position)) }
                     if current != nil, items.indices.contains(position) {
-                        Text("Now").font(.headline).listRowSeparator(.hidden).selectionDisabled().id("now")
+                        Text(fluent("mac_now")).font(.headline).listRowSeparator(.hidden).selectionDisabled().id("now")
                         rows(items[position...position])
                     }
                     upcomingHeader(upcoming)
                         .listRowSeparator(.hidden).selectionDisabled()
                     if upcoming.isEmpty && !items.isEmpty {
-                        Text("No Songs Up Next").foregroundStyle(.secondary).selectionDisabled()
+                        Text(fluent("mac_no_songs_up_next")).foregroundStyle(.secondary).selectionDisabled()
                     }
                     rows(upcoming)
                 }
@@ -135,7 +135,7 @@ struct QueuePane: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if !radio, !items.isEmpty, let origin = Shell.shared.playingFrom {
                         Button(origin.name) { Shell.shared.open(origin.route) }
-                            .buttonStyle(.link).lineLimit(1).help("Playing from \(origin.name)")
+                            .buttonStyle(.link).lineLimit(1).help(fluent("mac_playing_from_arg1", ["v1": origin.name]))
                     }
                     if !items.isEmpty {
                         let hasHistory = !classic && position > 0
@@ -145,7 +145,7 @@ struct QueuePane: View {
                                 Button {
                                     follow(proxy)
                                 } label: {
-                                    if !following { Label("Follow", systemImage: "scope") }
+                                    if !following { Label(fluent("catalog_follow"), systemImage: "scope") }
                                     else { Text("\(split)/\(items.count) · \(Duration.seconds(Double(contents.duration) / 1000).clock)") }
                                 }
                                 .buttonStyle(.borderless)
@@ -153,7 +153,7 @@ struct QueuePane: View {
                                 .lineLimit(1)
                                 .padding(.leading, hasHistory ? 118 : 0)
                                 .padding(.trailing, hasHistory ? 24 : 0)
-                                .help("Jump to Current Song")
+                                .help(Strings.label("jump_to_current_song", "Jump to Current Song"))
                             }
                         }
                         .frame(maxWidth: .infinity, minHeight: 28, alignment: .trailing)
@@ -170,11 +170,11 @@ struct QueuePane: View {
             .overlay {
                 if let error {
                     ContentUnavailableView {
-                        Label("Couldn’t Load Queue", systemImage: "exclamationmark.triangle")
-                    } description: { Text(error) } actions: { Button("Retry") { retry += 1 } }
+                        Label(fluent("mac_couldn_t_load_queue"), systemImage: "exclamationmark.triangle")
+                    } description: { Text(error) } actions: { Button(fluent("retry")) { retry += 1 } }
                 } else if daemon.queueLength == 0 && items.isEmpty {
-                    ContentUnavailableView("Nothing Playing", systemImage: "list.bullet",
-                                           description: Text("Songs you play or add to the queue show up here."))
+                    ContentUnavailableView(Strings.label("nothing_playing", "Nothing Playing"), systemImage: "list.bullet",
+                                           description: Text(fluent("mac_songs_you_play_or_add_to_the_queue_show_up_here")))
                 }
             }
             .contextMenu(forSelectionType: UInt32.self) { indexes in
@@ -272,13 +272,13 @@ struct QueuePane: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityValue(shell.showsQueueHistory ? "Expanded" : "Collapsed")
+        .accessibilityValue(shell.showsQueueHistory ? fluent("mac_expanded") : fluent("mac_collapsed"))
     }
 
     private func upcomingHeader(_ upcoming: ArraySlice<Kopuz_V1_QueueItem>) -> some View {
         let remaining = upcoming.count
         return HStack(spacing: 6) {
-            Text(classic ? "Up Next" : "Playing Next")
+            Text(classic ? fluent("up_next") : fluent("mac_playing_next"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
             if remaining > 0 {
@@ -292,15 +292,15 @@ struct QueuePane: View {
                     Button(fluent("save_queue_as_playlist"), systemImage: "text.badge.plus") { save() }
                         .help(fluent("save_queue_as_playlist"))
                 }
-                Button("Shuffle Up Next", systemImage: "shuffle") { daemon.editQueue(.shuffleUpcoming(.init())) }
-                    .help("Shuffle Up Next")
+                Button(fluent("mac_shuffle_up_next"), systemImage: "shuffle") { daemon.editQueue(.shuffleUpcoming(.init())) }
+                    .help(fluent("mac_shuffle_up_next"))
                     .disabled(upcoming.count < 2)
-                Button("Clear Up Next", systemImage: "trash") { clear(Array(upcoming)) }
-                    .help("Clear Up Next")
+                Button(fluent("mac_clear_up_next"), systemImage: "trash") { clear(Array(upcoming)) }
+                    .help(fluent("mac_clear_up_next"))
                     .disabled(upcoming.isEmpty)
                 if daemon.capabilities.mixRadio, !items.isEmpty {
                     Menu {
-                        Button("Start a Mix from the Queue", systemImage: "dot.radiowaves.left.and.right") {
+                        Button(fluent("mac_start_a_mix_from_the_queue"), systemImage: "dot.radiowaves.left.and.right") {
                             daemon.play(.with { $0.mixRadio = .with { $0.keys = items.map(\.track.key) } })
                         }
                     } label: {
@@ -309,7 +309,7 @@ struct QueuePane: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("Queue Actions")
+                    .help(fluent("mac_queue_actions"))
                 }
             }
             .labelStyle(.iconOnly)
@@ -330,12 +330,12 @@ struct QueuePane: View {
                 moveUp: index > 0 ? { shift(index, to: index - 1) } : nil,
                 moveDown: index < last ? { shift(index, to: index + 1) } : nil,
                 remove: { remove([index]) },
-                removeTitle: "Remove from Queue"
+                removeTitle: fluent("remove_from_queue")
             ))
         } else if !picked.isEmpty {
             TrackMenu(tracks: picked.map(\.track), edits: RowEdits(
                 remove: { remove(picked.map(\.index)) },
-                removeTitle: "Remove from Queue"
+                removeTitle: fluent("remove_from_queue")
             ))
         }
     }
@@ -355,8 +355,8 @@ struct QueuePane: View {
         guard let first = removed.first else { return }
         contents.remove(Set(indexes))
         selection = []
-        let what = removed.count == 1 ? first.track.title : counted(removed.count, "song")
-        let undo = Notice(level: .info, text: String(localized: "Removed \(what) from Queue")) { [daemon] in
+        let what = removed.count == 1 ? first.track.title : counted(removed.count, .song)
+        let undo = Notice(level: .info, text: fluent("mac_removed_arg1_from_queue", ["v1": "\(what)"])) { [daemon] in
             daemon.editQueue(removed.map { item in
                 .insert(.with { $0.index = item.index; $0.keys = [item.track.key] })
             })
@@ -394,7 +394,7 @@ struct QueuePane: View {
     private func clear(_ upcoming: [Kopuz_V1_QueueItem]) {
         let keys = upcoming.map(\.track.key)
         contents.remove(Set(upcoming.map(\.index)))
-        let undo = Notice(level: .info, text: String(localized: "Cleared Up Next")) { [daemon] in
+        let undo = Notice(level: .info, text: fluent("mac_cleared_up_next")) { [daemon] in
             daemon.editQueue(.replaceUpcoming(.with { $0.keys = keys }))
         }
         daemon.editQueue(.clearUpcoming_p(.init()), success: undo)
@@ -418,7 +418,7 @@ private struct QueueRow: View {
         HStack(spacing: 10) {
             if numbered {
                 Group {
-                    if current { Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint).accessibilityLabel("Playing") }
+                    if current { Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint).accessibilityLabel(fluent("mac_playing")) }
                     else { Text(String(index + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                 }.frame(minWidth: 18)
             }
@@ -427,7 +427,7 @@ private struct QueueRow: View {
                     .overlay {
                         if !numbered && current {
                             RoundedRectangle(cornerRadius: 5).fill(.black.opacity(0.35))
-                            Image(systemName: "speaker.wave.2.fill").foregroundStyle(.white).accessibilityLabel("Playing")
+                            Image(systemName: "speaker.wave.2.fill").foregroundStyle(.white).accessibilityLabel(fluent("mac_playing"))
                         }
                     }
             }
@@ -444,9 +444,9 @@ private struct QueueRow: View {
             .help("\(track.title)\n\(track.artist)")
             if selected || hovering {
                 HStack(spacing: 6) {
-                    Button("Move Up", systemImage: "chevron.up") { if index > 0 { shift(index - 1) } }.disabled(index == 0)
-                    Button("Move Down", systemImage: "chevron.down") { shift(index + 1) }.disabled(Int(index) + 1 >= count)
-                    Button("Remove", systemImage: "minus.circle", action: remove)
+                    Button(Strings.label("move_up", "Move Up"), systemImage: "chevron.up") { if index > 0 { shift(index - 1) } }.disabled(index == 0)
+                    Button(Strings.label("move_down", "Move Down"), systemImage: "chevron.down") { shift(index + 1) }.disabled(Int(index) + 1 >= count)
+                    Button(fluent("remove"), systemImage: "minus.circle", action: remove)
                 }.labelStyle(.iconOnly).buttonStyle(.borderless)
             } else {
                 Text(track.durationText).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -573,18 +573,18 @@ struct LyricsPane: View {
                 }
             } else if let failure {
                 ContentUnavailableView {
-                    Label("Couldn’t Load Lyrics", systemImage: "exclamationmark.triangle")
-                } description: { Text(failure) } actions: { Button("Retry") { retry += 1 } }
+                    Label(fluent("mac_couldn_t_load_lyrics"), systemImage: "exclamationmark.triangle")
+                } description: { Text(failure) } actions: { Button(fluent("retry")) { retry += 1 } }
             } else if loading {
-                ProgressView("Loading Lyrics…")
+                ProgressView(fluent("mac_loading_lyrics") + "…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView(
-                    "No Lyrics",
+                    fluent("mac_no_lyrics"),
                     systemImage: "quote.bubble",
                     description: daemon.track == nil
-                        ? Text("Play a song to see its lyrics.")
-                        : Text("Lyrics aren't available for this song.")
+                        ? Text(fluent("mac_play_a_song_to_see_its_lyrics"))
+                        : Text(fluent("mac_lyrics_aren_t_available_for_this_song"))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -995,7 +995,7 @@ private struct LyricLineView: View {
                 }
                 .opacity(style.opacity)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Instrumental")
+                .accessibilityLabel(fluent("instrumental_break"))
             }
         }
         .opacity(line.background ? 0.7 : 1)

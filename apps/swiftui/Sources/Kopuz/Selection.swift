@@ -98,7 +98,7 @@ struct SelectionBar<More: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("\(count) selected").monospacedDigit().lineLimit(1)
+            Text(fluent("mac_arg1_selected", ["v1": "\(count)"])).monospacedDigit().lineLimit(1)
             ViewThatFits(in: .horizontal) {
                 actions.fixedSize()
                 actions.labelStyle(.iconOnly)
@@ -107,16 +107,16 @@ struct SelectionBar<More: View>: View {
             if busy {
                 ProgressView().controlSize(.small)
             } else {
-                Menu("More", systemImage: "ellipsis") { more }
+                Menu(fluent("mac_more"), systemImage: "ellipsis") { more }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .labelStyle(.iconOnly)
                     .fixedSize()
-                    .help("More")
+                    .help(fluent("mac_more"))
             }
-            Button("Clear Selection", systemImage: "xmark.circle.fill", action: clear)
+            Button(fluent("mac_clear_selection"), systemImage: "xmark.circle.fill", action: clear)
                 .labelStyle(.iconOnly)
-                .help("Clear Selection")
+                .help(fluent("mac_clear_selection"))
                 .disabled(busy)
         }
         .buttonStyle(.borderless)
@@ -128,12 +128,12 @@ struct SelectionBar<More: View>: View {
 
     private var actions: some View {
         HStack(spacing: 12) {
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+            Button(fluent("play_next"), systemImage: "text.line.first.and.arrowtriangle.forward") {
                 Task { await run { Daemon.shared.enqueue($0, next: true) } }
-            }.help("Play Next")
-            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+            }.help(fluent("play_next"))
+            Button(fluent("add_to_queue"), systemImage: "text.line.last.and.arrowtriangle.forward") {
                 Task { await run { Daemon.shared.enqueue($0, next: false) } }
-            }.help("Add to Queue")
+            }.help(fluent("add_to_queue"))
             if Daemon.shared.capabilities.playlists != .none {
                 AddToPlaylistMenu {
                     var picked: [Track] = []
@@ -141,16 +141,16 @@ struct SelectionBar<More: View>: View {
                     return picked
                 }
                 .fixedSize()
-                .help("Add to Playlist")
+                .help(fluent("add_to_playlist"))
             }
             if Daemon.shared.capabilities.downloads {
-                Button("Download", systemImage: "arrow.down.circle") {
+                Button(fluent("downloader_download"), systemImage: "arrow.down.circle") {
                     Task { await run { Daemon.shared.download($0.filter { !$0.offline }.map(\.key)) } }
-                }.help("Download")
+                }.help(fluent("downloader_download"))
             }
             if let delete {
-                Button("Delete…", systemImage: "trash", role: .destructive, action: delete)
-                    .help("Delete from Disk…")
+                Button(fluent("delete") + "…", systemImage: "trash", role: .destructive, action: delete)
+                    .help(fluent("delete_from_disk") + "…")
             }
         }
     }
@@ -187,11 +187,11 @@ struct SelectAllSongs: View {
     @Environment(\.trackPicking) private var picking
     var body: some View {
         if let picking {
-            Button("Select All", systemImage: "checkmark.circle", action: picking.selectAll)
+            Button(Strings.label("select_all", "Select All"), systemImage: "checkmark.circle", action: picking.selectAll)
                 .pageAction(circle: true)
                 .labelStyle(.iconOnly)
-                .accessibilityLabel("Select All")
-                .help("Select All")
+                .accessibilityLabel(Strings.label("select_all", "Select All"))
+                .help(Strings.label("select_all", "Select All"))
         }
     }
 }
@@ -311,10 +311,10 @@ private struct TrackSelection: ViewModifier {
             guard selection.cursor != nil || !selection.picked.isEmpty else { return .ignored }
             if let remove {
                 let alert = NSAlert()
-                alert.messageText = String(localized: "Remove \(counted(indexes.count, "song")) from the playlist?")
-                alert.informativeText = String(localized: "The files will stay in your library.")
-                alert.addButton(withTitle: String(localized: "Remove"))
-                alert.addButton(withTitle: String(localized: "Cancel"))
+                alert.messageText = fluent("mac_remove_arg1_from_the_playlist_question", ["v1": counted(indexes.count, .song)])
+                alert.informativeText = fluent("mac_the_files_will_stay_in_your_library")
+                alert.addButton(withTitle: fluent("remove"))
+                alert.addButton(withTitle: fluent("cancel"))
                 alert.buttons.first?.hasDestructiveAction = true
                 guard alert.runModal() == .alertFirstButtonReturn else { return .handled }
                 remove(indexes)

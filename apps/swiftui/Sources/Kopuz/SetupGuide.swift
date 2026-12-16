@@ -53,8 +53,8 @@ struct RunSetupButton: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        LabeledContent("Setup") {
-            Button("Run Setup Again…") {
+        LabeledContent(fluent("mac_setup")) {
+            Button(Strings.label("onboarding_run_again", "Run Setup Again") + "…") {
                 Task {
                     if await Setup.shared.write(complete: false) {
                         dismiss()
@@ -95,13 +95,13 @@ enum SetupStep: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .language: "Language"
-        case .music: "Music"
-        case .appearance: "Appearance"
-        case .playback: "Playback"
-        case .services: "Services"
-        case .privacy: "Privacy"
-        case .ready: "Ready"
+        case .language: fluent("language")
+        case .music: fluent("music")
+        case .appearance: fluent("appearance")
+        case .playback: fluent("settings_group_playback")
+        case .services: fluent("settings_group_services")
+        case .privacy: fluent("onboarding_privacy_title")
+        case .ready: fluent("mac_ready")
         }
     }
 
@@ -167,13 +167,13 @@ private struct SetupGuide: View {
                             .font(.title2)
                     }
                     .foregroundStyle(item == step ? Color.accentColor : Color.secondary)
-                    .accessibilityLabel("Step \(item.rawValue + 1) of 6, \(item.title)")
+                    .accessibilityLabel(fluent("mac_step_arg1_of_6_arg2", ["v1": "\(item.rawValue + 1)", "v2": item.title]))
                     .accessibilityAddTraits(step == item ? .isSelected : [])
                 }
             }
             .frame(width: 156, alignment: .leading)
             VStack(alignment: .leading, spacing: 16) {
-                Text(step == .language ? "Welcome to Kopuz" : step.title)
+                Text(step == .language ? fluent("welcome_title") : step.title)
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($headingFocused)
@@ -186,11 +186,11 @@ private struct SetupGuide: View {
                         .lineLimit(3).help(error)
                 }
                 HStack(spacing: 12) {
-                    if step != .language { Button("Back", action: back).glassButton() }
-                    if step != .ready { Button("Skip Setup") { finish(skip: true) }.buttonStyle(.link) }
+                    if step != .language { Button(fluent("go_back"), action: back).glassButton() }
+                    if step != .ready { Button(fluent("mac_skip_setup")) { finish(skip: true) }.buttonStyle(.link) }
                     Spacer()
                     if canContinue {
-                        Button(step == .ready ? "Start Listening" : "Continue", action: advance)
+                        Button(step == .ready ? Strings.label("start_listening", "Start Listening") : fluent("continue"), action: advance)
                             .keyboardShortcut(.defaultAction)
                             .glassButton(prominent: true)
                             .focused($nextFocused)
@@ -249,15 +249,15 @@ private struct SetupGuide: View {
         switch step {
         case .language:
             VStack(alignment: .leading, spacing: 20) {
-                Text("Choose your language, add music and set up playback. You can change these options later in Settings.")
+                Text(fluent("mac_choose_your_language_add_music_and"))
                     .font(.title3).fixedSize(horizontal: false, vertical: true)
                 Picker(fluent("language"), selection: prefs.binding(\.language) { .language($0) }) {
-                    Text("Automatic").tag("auto")
+                    Text(fluent("mac_automatic")).tag("auto")
                     ForEach(Strings.languages.keys.sorted(), id: \.self) { code in
                         Text(Strings.languages[code] ?? code).tag(code)
                     }
                 }.setting(.language)
-                Label("If you already use Kopuz on this Mac, your library is here.", systemImage: "music.note.house")
+                Label(fluent("mac_if_you_already_use_kopuz_on"), systemImage: "music.note.house")
                     .foregroundStyle(.secondary)
             }
         case .music:
@@ -279,11 +279,11 @@ private struct SetupGuide: View {
         case .privacy:
             GroupedSettingsForm {
                 Toggle(isOn: prefs.binding(\.autoCheckUpdates) { .autoCheckUpdates($0) }) {
-                    Text("Check for updates automatically")
-                    Text("Kopuz asks GitHub for the latest release.")
+                    Text(fluent("mac_check_for_updates_automatically"))
+                    Text(fluent("mac_kopuz_asks_github_for_the_latest_release"))
                 }.setting(.autoCheckUpdates)
                 if selected?.capabilities.watchHistory == true {
-                    Toggle("Pause listening history", isOn: prefs.binding(\.pauseWatchHistory) { .pauseWatchHistory($0) })
+                    Toggle(fluent("mac_pause_listening_history"), isOn: prefs.binding(\.pauseWatchHistory) { .pauseWatchHistory($0) })
                         .setting(.pauseWatchHistory)
                 }
             }
@@ -296,27 +296,27 @@ private struct SetupGuide: View {
             if let source = selected {
                 Text(source.name).font(.title2.bold())
                 if daemon.network.internetDown && !source.worksOffline {
-                    Label("Check your internet connection.", systemImage: "wifi.slash")
+                    Label(fluent("mac_check_your_internet_connection"), systemImage: "wifi.slash")
                 } else if source.requiresLogin {
-                    Text(source.state == .authExpired ? "Sign in again to continue." : "Waiting for sign-in.")
-                    Button("Sign In…") { login = source }.glassButton(prominent: true)
+                    Text(source.state == .authExpired ? fluent("mac_sign_in_again_to_continue") : fluent("mac_waiting_for_sign_in") + ".")
+                    Button(Strings.label("hub_sign_in", "Sign In") + "…") { login = source }.glassButton(prominent: true)
                 } else if source.state == .offline {
-                    Label("Can’t reach \(source.detail.isEmpty ? source.name : source.detail).", systemImage: "wifi.exclamationmark")
+                    Label(fluent("mac_can_t_reach_arg1", ["v1": source.detail.isEmpty ? source.name : source.detail]), systemImage: "wifi.exclamationmark")
                 } else {
-                    ProgressView("Connecting…")
+                    ProgressView(fluent("mac_connecting") + "…")
                     if slow {
-                        Text(source.detail.isEmpty ? "This is taking longer than usual." : "Check the address \(source.detail).")
+                        Text(source.detail.isEmpty ? fluent("mac_this_is_taking_longer_than_usual") : fluent("mac_check_the_address_arg1", ["v1": source.detail]))
                     }
                 }
                 if slow || source.state == .offline || failure != nil {
                     HStack {
-                        if !source.detail.isEmpty { Button("Edit URL…", action: back) }
-                        Button("Retry") { pass += 1 }
+                        if !source.detail.isEmpty { Button(fluent("edit_url") + "…", action: back) }
+                        Button(fluent("retry")) { pass += 1 }
                     }
                 }
             } else if failure != nil {
-                Button("Retry") { pass += 1 }
-            } else { ProgressView("Connecting…") }
+                Button(fluent("retry")) { pass += 1 }
+            } else { ProgressView(fluent("mac_connecting") + "…") }
         }
     }
 
@@ -325,20 +325,20 @@ private struct SetupGuide: View {
             if step == .ready {
                 Image(systemName: failure == nil ? "checkmark.circle" : "exclamationmark.triangle")
                     .font(.system(size: 44)).foregroundStyle(.secondary)
-                Text("Ready to Listen").font(.title.bold())
-            } else { Text("Building Your Library").font(.title2.bold()) }
+                Text(fluent("mac_ready_to_listen")).font(.title.bold())
+            } else { Text(Strings.label("first_run_sync_title", "Building Your Library")).font(.title2.bold()) }
             if busy || filling || !jobs.isEmpty {
                 ProgressView(value: SetupStep.fraction(jobs)).progressViewStyle(.linear)
                 ForEach(jobs, id: \.id) { job in JobProgressView(job: job) }
-                Text("Your library will keep updating in the background.").foregroundStyle(.secondary)
+                Text(fluent("mac_your_library_will_keep_updating_in")).foregroundStyle(.secondary)
             } else {
                 if let summary { Text(summary) }
-                else if added == nil { Text("No source added.") }
+                else if added == nil { Text(fluent("mac_no_source_added")) }
                 if failure != nil {
-                    Button("Retry") { pass += 1 }
+                    Button(fluent("retry")) { pass += 1 }
                 } else if tracks == 0, selected?.capabilities.scanFolders == true {
-                    Text("No music was found in these folders.")
-                    Button("Add Another Folder…", action: back)
+                    Text(fluent("mac_no_music_was_found_in_these_folders"))
+                    Button(fluent("mac_add_another_folder") + "…", action: back)
                 }
             }
         }
@@ -353,7 +353,7 @@ private struct SetupGuide: View {
         Task {
             guard await setup.write(complete: true) else { return }
             if skip {
-                daemon.raise(.init(level: .info, text: "Run setup again in Settings › General."))
+                daemon.raise(.init(level: .info, text: fluent("mac_run_setup_again_in_settings_general")))
             } else {
                 Shell.shared.select(.library)
             }
@@ -371,11 +371,11 @@ private struct SetupGuide: View {
             defer { busy = false }
             do {
                 if let previous, previous != added {
-                    guard await daemon.activateSource(previous) else { failure = "Couldn’t restore your previous source."; return }
+                    guard await daemon.activateSource(previous) else { failure = fluent("mac_couldn_t_restore_your_previous_source"); return }
                 }
                 if !originalIDs.contains(added) {
                     _ = try await api.deleteSource(.with { $0.id = added })
-                    daemon.raise(.init(level: .info, text: "Removed the source added during setup."))
+                    daemon.raise(.init(level: .info, text: fluent("mac_removed_the_source_added_during_setup")))
                 }
                 self.added = nil
                 scanning = false
@@ -397,7 +397,7 @@ private struct SetupGuide: View {
             let totals = try await (songs.total, albums.total)
             guard !Task.isCancelled else { return }
             tracks = totals.0
-            summary = "\(counted(totals.0, "song")) · \(counted(totals.1, "album"))"
+            summary = "\(counted(totals.0, .song)) · \(counted(totals.1, .album))"
         } catch { if !Task.isCancelled { failure = Daemon.describe(error) } }
     }
 
@@ -407,7 +407,7 @@ private struct SetupGuide: View {
         failure = nil
         defer { if !Task.isCancelled { busy = false } }
         do {
-            guard await daemon.activateSource(id) else { failure = "Couldn’t select this source."; return }
+            guard await daemon.activateSource(id) else { failure = fluent("mac_couldn_t_select_this_source"); return }
             guard !Task.isCancelled, let source = selected else { return }
             if source.requiresLogin {
                 if source.loginKind == .password { login = source }
@@ -444,7 +444,7 @@ private struct SetupGuide: View {
                     try await Task.sleep(for: .milliseconds(500))
                     continue
                 }
-                if snapshot.contains(where: { $0.state != .finished }) { failure = "The library update didn’t finish." }
+                if snapshot.contains(where: { $0.state != .finished }) { failure = fluent("mac_the_library_update_didn_t_finish") }
                 break
             }
             await counts()
@@ -460,11 +460,11 @@ private struct SetupAppearance: View {
         let config = prefs.config
         @Bindable var sidebar = SidebarLayout.shared
         GroupedSettingsForm {
-            Section("Theme") {
-                Picker("Colors", selection: prefs.binding(\.theme) { .theme($0) }) {
-                    Text("System").tag(config.theme == "default" ? "default" : "system")
-                    Text("Album Artwork").tag("album-art")
-                    Text("Live Theme").tag("live")
+            Section(fluent("settings_group_theme")) {
+                Picker(fluent("colors"), selection: prefs.binding(\.theme) { .theme($0) }) {
+                    Text(fluent("theme_mode_system")).tag(config.theme == "default" ? "default" : "system")
+                    Text(fluent("mac_album_artwork")).tag("album-art")
+                    Text(fluent("mac_live_theme")).tag("live")
                     ForEach(ThemeColors.builtIns, id: \.id) { item in
                         Text(ThemeColors.title(item.id)).tag(item.id == "default" ? "default-dark" : item.id)
                     }
@@ -472,7 +472,7 @@ private struct SetupAppearance: View {
                         Text(config.customThemes[id]?.name ?? id).tag(id)
                     }
                 }.setting(.theme)
-                Picker("Background", selection: Binding(
+                Picker(fluent("settings_group_background"), selection: Binding(
                     get: { !config.coverArtBackground ? 0 : config.coverArtBlur == 0 ? 1 : 2 },
                     set: { value in
                         var edits: [Kopuz_V1_ConfigEdit.OneOf_Edit] = [.coverArtBackground(value != 0)]
@@ -482,23 +482,23 @@ private struct SetupAppearance: View {
                         prefs.editAll(edits)
                     }
                 )) {
-                    Text("Off").tag(0)
-                    Text("Cover").tag(1)
-                    Text("Blurred").tag(2)
+                    Text(fluent("crossfade_off")).tag(0)
+                    Text(fluent("cover_art_background_cover")).tag(1)
+                    Text(fluent("cover_art_background_blurred")).tag(2)
                 }.setting(.coverArtBackground).setting(.coverArtBlur)
             }
-            Section("Layout") {
-                Picker("Player", selection: prefs.binding(\.playerBarPosition) { .playerBarPosition($0) }) {
-                    Text("Top").tag(Kopuz_V1_PlayerBarPosition.top)
-                    Text("Bottom").tag(Kopuz_V1_PlayerBarPosition.bottom)
+            Section(fluent("listen_now_layout")) {
+                Picker(fluent("settings_player"), selection: prefs.binding(\.playerBarPosition) { .playerBarPosition($0) }) {
+                    Text(fluent("position_top")).tag(Kopuz_V1_PlayerBarPosition.top)
+                    Text(fluent("position_bottom")).tag(Kopuz_V1_PlayerBarPosition.bottom)
                 }.setting(.playerBarPosition)
-                Picker("Playlists", selection: $sidebar.right) {
-                    Text("Left").tag(false)
-                    Text("Right").tag(true)
+                Picker(fluent("playlists"), selection: $sidebar.right) {
+                    Text(fluent("interface_sheet_side_left")).tag(false)
+                    Text(fluent("interface_sheet_side_right")).tag(true)
                 }
-                Picker("Queue", selection: $queueLeft) {
-                    Text("Left").tag(true)
-                    Text("Right").tag(false)
+                Picker(fluent("shortcuts_queue"), selection: $queueLeft) {
+                    Text(fluent("interface_sheet_side_left")).tag(true)
+                    Text(fluent("interface_sheet_side_right")).tag(false)
                 }
             }
         }
@@ -511,22 +511,22 @@ private struct SetupPlayback: View {
     var body: some View {
         let config = prefs.config
         GroupedSettingsForm {
-            Picker("Previous button", selection: prefs.binding(\.backBehavior) { .backBehavior($0) }) {
-                Text("Rewind, then go back").tag(Kopuz_V1_BackBehavior.rewindThenPrev)
-                Text("Always go back").tag(Kopuz_V1_BackBehavior.alwaysPrev)
+            Picker(fluent("mac_previous_button"), selection: prefs.binding(\.backBehavior) { .backBehavior($0) }) {
+                Text(fluent("mac_rewind_then_go_back")).tag(Kopuz_V1_BackBehavior.rewindThenPrev)
+                Text(fluent("mac_always_go_back")).tag(Kopuz_V1_BackBehavior.alwaysPrev)
             }.setting(.backBehavior)
-            Toggle("Keep recently played songs offline", isOn: Binding(
+            Toggle(fluent("mac_keep_recently_played_songs_offline"), isOn: Binding(
                 get: { !config.hasOfflineCacheEnabled || config.offlineCacheEnabled },
                 set: { prefs.edit(.offlineCacheEnabled($0)) }
             )).setting(.offlineCacheEnabled)
             if !config.hasOfflineCacheEnabled || config.offlineCacheEnabled {
-                Picker("Use up to", selection: Binding(
+                Picker(fluent("mac_use_up_to"), selection: Binding(
                     get: { config.offlineCacheMaxBytes },
                     set: { prefs.edit(.offlineCacheMaxBytes($0)) }
                 )) {
                     let values = [1, 2, 5, 10, 20, 50].map { UInt64($0) << 30 }
                     ForEach(Set(values + [config.offlineCacheMaxBytes]).sorted(), id: \.self) { bytes in
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)).tag(bytes)
+                        Text(Int64(clamping: bytes).formatted(.byteCount(style: .file).locale(Strings.locale))).tag(bytes)
                     }
                 }.setting(.offlineCacheMaxBytes)
             }

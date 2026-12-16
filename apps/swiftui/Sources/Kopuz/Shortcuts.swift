@@ -40,7 +40,7 @@ struct KeyCombo: Hashable {
     /// The combination the way a menu prints it.
     var label: String {
         (control ? "\u{2303}" : "") + (option ? "\u{2325}" : "") + (shift ? "\u{21E7}" : "") + (command ? "\u{2318}" : "")
-            + (Self.named[key]?.1 ?? key.uppercased())
+            + (key == "space" ? fluent("mac_space") : Self.named[key]?.1 ?? key.uppercased())
     }
 
     var stored: String {
@@ -105,15 +105,15 @@ enum Command: String, CaseIterable, Identifiable {
         case .seekForward: Strings.label("seek_forward", "Skip Forward 5 Seconds")
         case .seekBack: Strings.label("seek_backward", "Skip Back 5 Seconds")
         case .shuffle: Strings.label("shuffle", "Shuffle")
-        case .loop: String(localized: "Repeat")
+        case .loop: fluent("mac_repeat")
         case .mute: Strings.label("toggle_mute", "Mute")
         case .volumeUp: Strings.label("volume_up", "Increase Volume")
         case .volumeDown: Strings.label("volume_down", "Decrease Volume")
         case .currentSong: Strings.label("jump_to_current_song", "Go to Current Song")
         case .palette: Strings.label("command_palette", "Command Palette")
         case .nowPlaying: Strings.label("now_playing", "Now Playing")
-        case .queue: Strings.label("up_next", "Show Up Next")
-        case .lyrics: Strings.label("lyrics", "Show Lyrics")
+        case .queue: fluent("mac_show_up_next")
+        case .lyrics: fluent("mac_show_lyrics")
         case .newPlaylist: Strings.label("create_new_playlist", "New Playlist")
         case .back: Strings.label("go_back", "Back")
         case .forward: Strings.label("go_forward", "Forward")
@@ -253,18 +253,29 @@ extension View {
 extension Command {
     enum Group: String, CaseIterable, Identifiable {
         case playback = "Playback", queue = "Queue", library = "Library", navigation = "Navigation", view = "View", app = "App"
+
+        var displayName: String {
+            switch self {
+            case .playback: fluent("settings_group_playback")
+            case .queue: fluent("shortcuts_queue")
+            case .library: fluent("library")
+            case .navigation: fluent("interface_nav")
+            case .view: fluent("view")
+            case .app: fluent("shortcuts_app")
+            }
+        }
         var id: Self { self }
 
         var commands: [Command] { Command.allCases.filter { $0.group == self } }
 
         var fixed: [(String, String)] {
             switch self {
-            case .playback: [("Play or Pause", "Space")]
-            case .queue: [("Move Song", "⌥↑ / ⌥↓"), ("Remove Song", "⌫")]
-            case .library: [("Filter", "/"), ("Select All", "⌘A")]
-            case .navigation: [("Next Library View", "⌃⇥")]
-            case .view: [("Mini Player", "⌃M")]
-            case .app: [("Keyboard Shortcuts", "?"), ("Settings", "⌘,")]
+            case .playback: [(fluent("mac_play_or_pause"), fluent("mac_space"))]
+            case .queue: [(fluent("mac_move_song"), "⌥↑ / ⌥↓"), (fluent("mac_remove_song"), "⌫")]
+            case .library: [(fluent("mac_filter"), "/"), (Strings.label("select_all", "Select All"), "⌘A")]
+            case .navigation: [(fluent("mac_next_library_view"), "⌃⇥")]
+            case .view: [(Strings.label("mini_player", "Mini Player"), "⌃M")]
+            case .app: [(fluent("keyboard_shortcuts"), "?"), (fluent("settings"), "⌘,")]
             }
         }
     }
@@ -293,14 +304,14 @@ struct ShortcutsSheet: View {
     var body: some View {
         VStack(spacing: 18) {
             HStack {
-                Text("Keyboard Shortcuts").font(.title2.bold())
+                Text(fluent("keyboard_shortcuts")).font(.title2.bold())
                 Spacer()
-                Button("Edit Shortcuts…") {
+                Button(fluent("mac_edit_shortcuts") + "…") {
                     dismiss()
                     UserDefaults.standard.set("shortcuts", forKey: "settings.tab")
                     openSettings()
                 }
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(fluent("done_editing")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
             ScrollView {
                 HStack(alignment: .top, spacing: 30) {
@@ -317,7 +328,7 @@ struct ShortcutsSheet: View {
     private func column(_ groups: [Command.Group]) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(groups) { group in
-                Text(LocalizedStringKey(group.rawValue)).font(.headline).padding(.top, 6)
+                Text(group.displayName).font(.headline).padding(.top, 6)
                 Divider()
                 ForEach(group.fixed, id: \.0) { name, key in
                     row(name, key)
@@ -349,16 +360,16 @@ struct ShortcutsSettings: View {
     var body: some View {
         let shown = Command.Group.allCases.flatMap(\.commands).filter {
             filter.isEmpty || $0.title.localizedStandardContains(filter)
-                || $0.group.rawValue.localizedStandardContains(filter)
+                || $0.group.displayName.localizedStandardContains(filter)
                 || shortcuts.label($0)?.localizedStandardContains(filter) == true
         }
         SettingsForm {
-            TextField("Filter Shortcuts", text: $filter)
+            TextField(fluent("mac_filter_shortcuts"), text: $filter)
             if shown.isEmpty { ContentUnavailableView.search(text: filter) }
             ForEach(Command.Group.allCases) { group in
                 let rows = shown.filter { $0.group == group }
                 if !rows.isEmpty {
-                    Section(LocalizedStringKey(group.rawValue)) {
+                    Section(group.displayName) {
                         ForEach(rows) { command in
                             LabeledContent(command.title) {
                                 ShortcutRecorder(command: command, focused: $focused, recording: $recording)
@@ -369,7 +380,7 @@ struct ShortcutsSettings: View {
             }
             Section {
                 HStack {
-                    Text("Click a shortcut, then press the new keys with Command, Control or Option. Delete removes it and Escape cancels.")
+                    Text(fluent("mac_click_a_shortcut_then_press_the"))
                         .foregroundStyle(.secondary)
                     Spacer()
                     InterfaceReset(.shortcuts)
@@ -398,31 +409,31 @@ private struct ShortcutRecorder: View {
     var body: some View {
         HStack(spacing: 6) {
             if let conflict {
-                Text("\(conflict.combo.label) is assigned to \(conflict.owner.title).")
+                Text(fluent("mac_arg1_is_assigned_to_arg2", ["v1": "\(conflict.combo.label)", "v2": conflict.owner.title]))
                     .foregroundStyle(.red)
-                Button("Reassign") {
+                Button(fluent("mac_reassign")) {
                     shortcuts.set(command, to: conflict.combo, reassign: true)
                     self.conflict = nil
                 }
-                Button("Cancel") { self.conflict = nil }
+                Button(fluent("cancel")) { self.conflict = nil }
             } else if shortcuts.isCustom(command), monitor == nil {
-                Circle().fill(.tint).frame(width: 5, height: 5).accessibilityLabel("Customized")
-                Button("Reset", systemImage: "arrow.uturn.backward") { assign(command.standard) }
+                Circle().fill(.tint).frame(width: 5, height: 5).accessibilityLabel(fluent("mac_customized"))
+                Button(fluent("theme_reset"), systemImage: "arrow.uturn.backward") { assign(command.standard) }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .help("Restore the Standard Shortcut")
+                    .help(fluent("mac_restore_the_standard_shortcut"))
             }
             Button {
                 if monitor == nil { record() } else { stop() }
             } label: {
-                Text(monitor != nil ? String(localized: "Press Keys…") : shortcuts.label(command) ?? String(localized: "None"))
+                Text(monitor != nil ? fluent("mac_press_keys") + "…" : shortcuts.label(command) ?? fluent("library_group_none"))
                     .monospacedDigit()
                     .frame(minWidth: 84)
             }
             .focused(focused, equals: command)
             .foregroundStyle(monitor != nil ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
             if monitor != nil {
-                Button("Clear") { assign(nil); stop() }
+                Button(fluent("clear")) { assign(nil); stop() }
             }
         }
         .onChange(of: recording) { if recording != command, monitor != nil { stop() } }

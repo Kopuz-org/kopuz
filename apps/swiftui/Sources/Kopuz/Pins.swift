@@ -12,7 +12,18 @@ final class Pins {
     static let shared = Pins()
 
     struct Pin: Codable, Hashable, Identifiable {
-        enum Kind: String, Codable { case album, artist, playlist, folder }
+        enum Kind: String, Codable {
+            case album, artist, playlist, folder
+
+            var displayName: String {
+                switch self {
+                case .album: fluent("album")
+                case .artist: fluent("artist")
+                case .playlist: fluent("pinned_playlist")
+                case .folder: fluent("pinned_folder")
+                }
+            }
+        }
         var kind: Kind
         var rawID: String
         var name: String
@@ -160,7 +171,7 @@ struct PinItem: View {
 
     var body: some View {
         let pinned = Pins.shared.isPinned(pin.kind, pin.rawID)
-        Button(pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: pinned ? "pin.slash" : "pin") {
+        Button(pinned ? Strings.label("unpin_from_sidebar", "Unpin from Sidebar") : Strings.label("pin_to_sidebar", "Pin to Sidebar"), systemImage: pinned ? "pin.slash" : "pin") {
             Pins.shared.toggle(pin)
         }
     }
@@ -176,7 +187,7 @@ struct PinnedSection: View {
         @Bindable var shell = shell
         Group {
             if pins.shown, !pins.pins.isEmpty {
-                Section("Pinned", isExpanded: $shell.pinnedExpanded) {
+                Section(fluent("pinned"), isExpanded: $shell.pinnedExpanded) {
                     ForEach(pins.pins) { pin in
                         row(pin)
                             .focusable()
@@ -185,8 +196,8 @@ struct PinnedSection: View {
                                 pins.move(pin, by: delta)
                                 return .handled
                             }
-                            .accessibilityAction(named: "Move Up") { pins.move(pin, by: -1) }
-                            .accessibilityAction(named: "Move Down") { pins.move(pin, by: 1) }
+                            .accessibilityAction(named: Strings.label("move_up", "Move Up")) { pins.move(pin, by: -1) }
+                            .accessibilityAction(named: Strings.label("move_down", "Move Down")) { pins.move(pin, by: 1) }
                     }
                     .onMove { from, to in
                         guard let start = from.first else { return }
@@ -203,7 +214,7 @@ struct PinnedSection: View {
         let label = Label {
             VStack(alignment: .leading) {
                 Text(pin.name).lineLimit(1)
-                Text(pin.kind.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)
+                Text(pin.kind.displayName).font(.caption).foregroundStyle(.secondary)
             }
         } icon: {
             Artwork(ref: artwork(pin), symbol: pin.symbol)
@@ -261,8 +272,8 @@ struct PictureItems: View {
 
     var body: some View {
         Divider()
-        Button("Copy Image", systemImage: "doc.on.doc") { Pictures.copy(ref) }
-        Button("Save Image…", systemImage: "square.and.arrow.down") { Pictures.save(ref, name: name) }
+        Button(Strings.label("copy_image", "Copy Image"), systemImage: "doc.on.doc") { Pictures.copy(ref) }
+        Button(fluent("mac_save_image") + "…", systemImage: "square.and.arrow.down") { Pictures.save(ref, name: name) }
     }
 }
 
@@ -283,14 +294,14 @@ enum Pictures {
         Task {
             let daemon = Daemon.shared
             guard let (data, _) = await full(ref), let image = NSImage(data: data) else {
-                daemon.raise(Notice(level: .error, text: fluent("image_copy_failed", ["error": String(localized: "No picture")])))
+                daemon.raise(Notice(level: .error, text: fluent("image_copy_failed", ["error": fluent("mac_no_picture")])))
                 return
             }
             NSPasteboard.general.clearContents()
             if NSPasteboard.general.writeObjects([image]) {
                 daemon.raise(Notice(level: .info, text: fluent("image_copied")))
             } else {
-                daemon.raise(Notice(level: .error, text: fluent("image_copy_failed", ["error": String(localized: "The clipboard did not take the image")])))
+                daemon.raise(Notice(level: .error, text: fluent("image_copy_failed", ["error": fluent("mac_the_clipboard_did_not_take_the_image")])))
             }
         }
     }
@@ -299,7 +310,7 @@ enum Pictures {
         Task {
             let daemon = Daemon.shared
             guard let (data, type) = await full(ref) else {
-                daemon.raise(Notice(level: .error, text: fluent("image_save_failed", ["error": String(localized: "No picture")])))
+                daemon.raise(Notice(level: .error, text: fluent("image_save_failed", ["error": fluent("mac_no_picture")])))
                 return
             }
             let ext = UTType(mimeType: type)?.preferredFilenameExtension ?? "jpg"

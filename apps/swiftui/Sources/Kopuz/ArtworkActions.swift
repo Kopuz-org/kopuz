@@ -7,13 +7,13 @@ struct ArtworkActions: View {
     var removable = false
 
     var body: some View {
-        Button("Choose Artwork…", systemImage: "photo") { choose() }
+        Button(fluent("mac_choose_artwork") + "…", systemImage: "photo") { choose() }
         if removable {
-            Button("Remove Artwork…", systemImage: "trash", role: .destructive) {
+            Button(fluent("mac_remove_artwork") + "…", systemImage: "trash", role: .destructive) {
                 let alert = NSAlert()
-                alert.messageText = String(localized: "Remove this artwork?")
-                alert.addButton(withTitle: String(localized: "Remove"))
-                alert.addButton(withTitle: String(localized: "Cancel"))
+                alert.messageText = fluent("mac_remove_this_artwork_question")
+                alert.addButton(withTitle: fluent("remove"))
+                alert.addButton(withTitle: fluent("cancel"))
                 alert.buttons.first?.hasDestructiveAction = true
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
                 Task { _ = await Daemon.shared.perform { [target] in try await $0.removeArtwork(target) } }

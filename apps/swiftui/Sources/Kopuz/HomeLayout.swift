@@ -4,19 +4,19 @@ enum HomeShelf: String, CaseIterable, Identifiable, Codable {
     case forYou, featured, jump, listen, additions, releases, genre, artists, playlists, recents, catalog
     var id: Self { self }
 
-    var title: LocalizedStringKey {
+    var title: String {
         switch self {
-        case .forYou: "For You"
-        case .featured: "Featured Album"
-        case .jump: "Jump Back In"
-        case .listen: "Listen Now"
-        case .additions: "Recently Added"
-        case .releases: "New Releases"
-        case .genre: "Made for You"
-        case .artists: "Top Artists"
-        case .playlists: "Your Playlists"
-        case .recents: "Recently Played"
-        case .catalog: "Recommendations"
+        case .forYou: Strings.label("for_you", "For You")
+        case .featured: fluent("featured_album")
+        case .jump: Strings.label("jump_back_in", "Jump Back In")
+        case .listen: fluent("home_section_listen_now")
+        case .additions: fluent("recently_added")
+        case .releases: fluent("new_releases")
+        case .genre: Strings.label("made_for_you", "Made for You")
+        case .artists: fluent("top_artists")
+        case .playlists: fluent("mac_your_playlists")
+        case .recents: Strings.label("recently_played", "Recently Played")
+        case .catalog: fluent("home_section_catalog")
         }
     }
 }
@@ -74,7 +74,7 @@ struct HomeSettings: View {
     @HomeArrangement private var layout
 
     var body: some View {
-        Section("Home") {
+        Section(fluent("home")) {
             ForEach(layout.order) { row in
                 ShelfEditor(row: row, layout: $layout)
                     .settingTarget(row == layout.order.first ? "home" : "home.\(row.id)")
@@ -94,23 +94,23 @@ struct ShelfEditor: View {
             Text(row.title).fontWeight(.medium).lineLimit(1)
             Spacer(minLength: 4)
             if row == .listen {
-                Picker("Listen Now Layout", selection: $layout.list) {
-                    Text("Cards").tag(false)
-                    Text("List").tag(true)
+                Picker(fluent("mac_listen_now_layout"), selection: $layout.list) {
+                    Text(fluent("layout_cards")).tag(false)
+                    Text(fluent("layout_list")).tag(true)
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
             } else if row == .featured {
-                Button("Shorter", systemImage: "minus") { layout.resize(layout.height - 40) }
+                Button(fluent("mac_shorter"), systemImage: "minus") { layout.resize(layout.height - 40) }
                     .disabled(layout.height == 220)
                 Text("\(layout.height) pt").monospacedDigit()
-                Button("Taller", systemImage: "plus") { layout.resize(layout.height + 40) }
+                Button(fluent("mac_taller"), systemImage: "plus") { layout.resize(layout.height + 40) }
                     .disabled(layout.height == 800)
             }
-            Button("Move Up", systemImage: "chevron.up") { layout.move(row, by: -1) }
+            Button(Strings.label("move_up", "Move Up"), systemImage: "chevron.up") { layout.move(row, by: -1) }
                 .disabled(row == layout.order.first)
-            Button("Move Down", systemImage: "chevron.down") { layout.move(row, by: 1) }
+            Button(Strings.label("move_down", "Move Down"), systemImage: "chevron.down") { layout.move(row, by: 1) }
                 .disabled(row == layout.order.last)
-            Button(hidden ? "Show Section" : "Hide Section", systemImage: hidden ? "eye.slash" : "eye") {
+            Button(hidden ? fluent("mac_show_section") : fluent("mac_hide_section"), systemImage: hidden ? "eye.slash" : "eye") {
                 if hidden { layout.hidden.remove(row) } else { layout.hidden.insert(row) }
             }
         }

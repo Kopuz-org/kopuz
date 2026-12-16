@@ -19,14 +19,14 @@ struct CutPicker: View {
 
     var body: some View {
         if daemon.capabilities.musicVideos, let cut = daemon.track?.cut {
-            Picker("Version", selection: Binding(get: { daemon.requestedVersion ?? cut }, set: { daemon.setVersion($0) })) {
+            Picker(fluent("track_version"), selection: Binding(get: { daemon.requestedVersion ?? cut }, set: { daemon.setVersion($0) })) {
                 Text(fluent("track_version_song")).tag(Kopuz_V1_TrackVersion.song)
                 Text(fluent("track_version_video")).tag(Kopuz_V1_TrackVersion.video)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
             .disabled(daemon.loading && daemon.requestedVersion == nil)
-            .help("Switch between song and video")
+            .help(fluent("mac_switch_between_song_and_video"))
         }
     }
 }
@@ -53,14 +53,14 @@ struct MusicVideo: View {
             if let failure {
                 VStack {
                     Text(failure).multilineTextAlignment(.center)
-                    Button("Retry") { retry += 1 }
+                    Button(fluent("retry")) { retry += 1 }
                 }
                 .padding()
             } else {
                 PictureLayer(layer: layer)
-                    .accessibilityLabel("Music video")
+                    .accessibilityLabel(fluent("music_video"))
                 if waitingForPicture {
-                    ProgressView("Loading video…")
+                    ProgressView(fluent("mac_loading_video") + "…")
                 }
             }
         }

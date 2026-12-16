@@ -43,7 +43,7 @@ struct RadioPage: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    PageHeader(title: "Radio") {
+                    PageHeader(title: fluent("radio")) {
                         SearchField(text: $query, focus: false, prompt: fluent("radio_search_stations")) { command in
                             guard command == #selector(NSResponder.moveDown(_:)), let first = order.first else { return false }
                             move(to: first, reader: reader)
@@ -71,13 +71,13 @@ struct RadioPage: View {
                         failure(searchError) { retry += 1 }
                     } else if results.isEmpty {
                         if stale {
-                            ProgressView("Loading Stations…").frame(maxWidth: .infinity, minHeight: 140)
+                            ProgressView(fluent("mac_loading_stations") + "…").frame(maxWidth: .infinity, minHeight: 140)
                         } else {
                             ContentUnavailableView {
-                                Label(text.isEmpty ? "No Stations" : "No Stations Match", systemImage: "radio")
+                                Label(text.isEmpty ? fluent("mac_no_stations") : fluent("mac_no_stations_match"), systemImage: "radio")
                             } actions: {
-                                if text.isEmpty { Button("Retry") { retry += 1 } }
-                                else { Button("Clear Search") { query = "" } }
+                                if text.isEmpty { Button(fluent("retry")) { retry += 1 } }
+                                else { Button(Strings.label("discover_clear_search", "Clear Search")) { query = "" } }
                             }
                         }
                     } else {
@@ -95,7 +95,7 @@ struct RadioPage: View {
                 return .handled
             }
         }
-        .navigationTitle("Radio")
+        .navigationTitle(fluent("radio"))
         .task(id: "\(daemon.activeSource?.id ?? "")-\(daemon.generation(.servers))-\(daemon.generation(.stations))-\(reload)") {
             guard let api = daemon.api else { return }
             do {
@@ -134,7 +134,7 @@ struct RadioPage: View {
     private func failure(_ text: String, retry: @escaping () -> Void) -> some View {
         HStack {
             Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-            Button("Retry", action: retry)
+            Button(fluent("retry"), action: retry)
         }
         .padding(.horizontal, 28)
     }
@@ -248,7 +248,7 @@ private struct StationCard: View {
             }
             HStack {
                 if station.streams.count <= 1 {
-                    Button("Play", systemImage: "play.fill", action: firstStream)
+                    Button(fluent("play"), systemImage: "play.fill", action: firstStream)
                         .disabled(station.streams.isEmpty)
                         .help(station.streams.isEmpty ? fluent("radio_no_streams") : name)
                 } else {
@@ -334,8 +334,8 @@ struct GenresPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                PageHeader("Genres")
-                Loadable(value: genres, error: error, isEmpty: \.isEmpty, empty: ("No Genres", "guitars")) { genres in
+                PageHeader(fluent("genres"))
+                Loadable(value: genres, error: error, isEmpty: \.isEmpty, empty: (fluent("mac_no_genres"), "guitars")) { genres in
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 18)], alignment: .leading, spacing: 18) {
                         ForEach(genres) { genre in GenreCard(info: genre) }
                     }
@@ -344,7 +344,7 @@ struct GenresPage: View {
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Genres")
+        .navigationTitle(fluent("genres"))
         .retryableLoad(id: daemon.generation(.albums)) {
             guard let api = daemon.api else { return }
             do {
@@ -372,8 +372,8 @@ struct GenreCard: View {
     var body: some View {
         CategoryCard(title: genre, artwork: info.artwork) { shell.open(.genre(genre)) }
             .contextMenu {
-                Button("Play", systemImage: "play") { play(shuffle: false) }
-                Button("Shuffle", systemImage: "shuffle") { play(shuffle: true) }
+                Button(fluent("play"), systemImage: "play") { play(shuffle: false) }
+                Button(fluent("shuffle"), systemImage: "shuffle") { play(shuffle: true) }
             }
     }
 
@@ -453,7 +453,7 @@ struct GenrePage: View {
         let displayed = tracks.map(order.apply)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                PageHeader(title: LocalizedStringKey(genre)) {
+                PageHeader(title: genre) {
                     if let displayed, !displayed.isEmpty {
                         PlayButtons(target: target) {
                             Playback.shared.play(target, tracks: displayed)
@@ -462,22 +462,22 @@ struct GenrePage: View {
                         }
                     }
                 }
-                Loadable(value: displayed, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { songs in
+                Loadable(value: displayed, error: error, isEmpty: \.isEmpty, empty: (fluent("mac_no_songs"), "music.note")) { songs in
                     HStack {
-                        Text(counted(songs.count, "song")).foregroundStyle(.secondary)
+                        Text(counted(songs.count, .song)).foregroundStyle(.secondary)
                         Spacer()
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 18) {
                                 ForEach(GenreOrder.Column.allCases, id: \.self) { column in
                                     Button { order.cycle(column) } label: {
                                         HStack(spacing: 4) {
-                                            Text(LocalizedStringKey(column.rawValue))
+                                            Text(column.displayName)
                                             if order.column == column {
                                                 Image(systemName: order.descending ? "chevron.down" : "chevron.up")
                                             }
                                         }
                                     }
-                                    .accessibilityValue(order.column == column ? (order.descending ? "Descending" : "Ascending") : "Unsorted")
+                                    .accessibilityValue(order.column == column ? (order.descending ? fluent("sort_descending") : fluent("sort_ascending")) : fluent("mac_unsorted"))
                                 }
                             }
                             .buttonStyle(.borderless)
@@ -535,17 +535,17 @@ private struct ListeningChart: View {
         let stub = Double(bars.map(\.plays).max() ?? 1) / 70
         Chart(bars) { bar in
             BarMark(
-                x: .value("Day", Date(timeIntervalSince1970: TimeInterval(bar.id) * 86_400 + 43_200)),
-                y: .value("Plays", bar.plays == 0 ? stub : Double(bar.plays))
+                x: .value(fluent("mac_day"), Date(timeIntervalSince1970: TimeInterval(bar.id) * 86_400 + 43_200)),
+                y: .value(fluent("plays"), bar.plays == 0 ? stub : Double(bar.plays))
             )
             .foregroundStyle(bar.plays == 0 ? Color.secondary.opacity(0.5) : Color.accentColor)
             .cornerRadius(2)
-            .accessibilityValue(Text("\(bar.plays) plays"))
+            .accessibilityValue(Text(fluent("mac_arg1_plays", ["v1": "\(bar.plays)"])))
         }
         .chartYAxis { AxisMarks(position: .leading) }
         .frame(height: 180)
         .padding(.horizontal, 28)
-        .accessibilityLabel("Listening history")
+        .accessibilityLabel(fluent("mac_listening_history"))
     }
 }
 
@@ -563,16 +563,16 @@ struct StatsPage: View {
         GeometryReader { geometry in
             let show = expanded ?? (geometry.size.height >= 700)
             VStack(alignment: .leading, spacing: 8) {
-                PageHeader(title: "Listening") {
-                    Button(show ? "Hide Statistics" : "Show Statistics", systemImage: show ? "chevron.up" : "chevron.down") {
+                PageHeader(title: fluent("mac_listening")) {
+                    Button(show ? fluent("mac_hide_statistics") : fluent("mac_show_statistics"), systemImage: show ? "chevron.up" : "chevron.down") {
                         expanded = !show
                     }.labelStyle(.iconOnly)
-                    Picker("Period", selection: $days) {
+                    Picker(fluent("mac_period"), selection: $days) {
                         Text(fluent("listening_day")).tag(UInt32(1))
-                        Text("Week").tag(UInt32(7))
-                        Text("Month").tag(UInt32(30))
-                        Text("Year").tag(UInt32(365))
-                        Text("All Time").tag(UInt32(0))
+                        Text(fluent("mac_week")).tag(UInt32(7))
+                        Text(fluent("mac_month")).tag(UInt32(30))
+                        Text(fluent("listening_year")).tag(UInt32(365))
+                        Text(Strings.label("listening_all_time", "All Time")).tag(UInt32(0))
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
@@ -581,7 +581,7 @@ struct StatsPage: View {
                 if let error {
                     HStack {
                         Text(error).foregroundStyle(.secondary).lineLimit(2)
-                        Button("Retry") { retry += 1 }
+                        Button(fluent("retry")) { retry += 1 }
                     }.padding(.horizontal, 28)
                 } else if show {
                     ScrollView { statistics.padding(.vertical, 12) }
@@ -591,7 +591,7 @@ struct StatsPage: View {
                 SongsTable(.listening)
             }
         }
-        .navigationTitle("Listening")
+        .navigationTitle(fluent("mac_listening"))
         .task(id: "\(days)-\(daemon.generation(.recents))-\(retry)") {
             guard let api = daemon.api else { return }
             error = nil
@@ -606,20 +606,20 @@ struct StatsPage: View {
     }
 
     private var statistics: some View {
-        Loadable(value: stats, error: nil, isEmpty: { $0.plays == 0 }, empty: ("Nothing Played Yet", "chart.bar")) { stats in
+        Loadable(value: stats, error: nil, isEmpty: { $0.plays == 0 }, empty: (fluent("mac_nothing_played_yet"), "chart.bar")) { stats in
             VStack(alignment: .leading, spacing: 28) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
-                    figure("Plays", "\(stats.plays)", "play.circle")
-                    figure("Listening time", Duration.seconds(Int64(stats.seconds)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)), "clock")
-                    figure("Artists", "\(stats.artists.count)", "music.microphone")
+                    figure(fluent("plays"), "\(stats.plays)", "play.circle")
+                    figure(fluent("mac_listening_time"), Duration.seconds(Int64(stats.seconds)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2).locale(Strings.locale)), "clock")
+                    figure(fluent("artists"), "\(stats.artists.count)", "music.microphone")
                 }
                 .padding(.horizontal, 28)
                 let bars = ListeningBucket.grouped(stats.days, days: days)
                 if !bars.isEmpty { ListeningChart(bars: bars) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 28, alignment: .top)], alignment: .leading, spacing: 34) {
-                    ranking("Top Songs", stats.tracks.prefix(10).map { ($0.title, $0.artist, $0.plays) })
-                    ranking("Top Artists", stats.artists.prefix(10).map { ($0.name, $0.detail, $0.plays) })
-                    ranking("Top Albums", stats.albums.prefix(10).map { ($0.name, $0.detail, $0.plays) })
+                    ranking(fluent("mac_top_songs"), stats.tracks.prefix(10).map { ($0.title, $0.artist, $0.plays) })
+                    ranking(fluent("top_artists"), stats.artists.prefix(10).map { ($0.name, $0.detail, $0.plays) })
+                    ranking(Strings.label("listening_top_albums", "Top Albums"), stats.albums.prefix(10).map { ($0.name, $0.detail, $0.plays) })
                 }
                 .padding(.horizontal, 28)
             }
@@ -627,7 +627,7 @@ struct StatsPage: View {
         }
     }
 
-    private func figure(_ title: LocalizedStringKey, _ value: String, _ symbol: String) -> some View {
+    private func figure(_ title: String, _ value: String, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: symbol)
                 .font(.subheadline)
@@ -641,7 +641,7 @@ struct StatsPage: View {
         .background(.quinary, in: .rect(cornerRadius: 12, style: .continuous))
     }
 
-    private func ranking(_ title: LocalizedStringKey, _ rows: [(String, String, UInt32)]) -> some View {
+    private func ranking(_ title: String, _ rows: [(String, String, UInt32)]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.title3.bold())
@@ -662,7 +662,7 @@ struct StatsPage: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    Text(counted(row.2, "play"))
+                    Text(counted(row.2, .play))
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }

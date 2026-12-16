@@ -18,10 +18,10 @@ struct SearchPage: View {
             VStack(alignment: .leading, spacing: 34) {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Search")
+                        Text(fluent("search"))
                             .font(.largeTitle.bold())
                             .accessibilityAddTraits(.isHeader)
-                        Text("Results for \u{201C}\(query)\u{201D}")
+                        Text(fluent("mac_results_for_named_arg1", ["v1": "\(query)"]))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -32,7 +32,7 @@ struct SearchPage: View {
                         ScrollView(.horizontal) {
                             LazyHStack(spacing: 8) {
                                 ForEach(Array(filters.enumerated()), id: \.element.id) { index, option in
-                                    chip(LocalizedStringKey(option.label.string), selected: filter == option.id || (filter == nil && index == 0)) {
+                                    chip(option.label.string, selected: filter == option.id || (filter == nil && index == 0)) {
                                         filter = index == 0 ? nil : option.id
                                     }
                                 }
@@ -55,7 +55,7 @@ struct SearchPage: View {
                 proxy.size.width >= 1300 ? .withAlbum : proxy.size.width >= 1000 ? .double : .single
             } action: { columns = $0 }
         }
-        .navigationTitle("Search")
+        .navigationTitle(fluent("search"))
         .retryableLoad(id: "\(query)-\(filter ?? "")") {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let api = daemon.api else { return }
@@ -103,7 +103,7 @@ struct SearchPage: View {
     @ViewBuilder
     private func sections(_ results: Kopuz_V1_SearchResults) -> some View {
         if results.hasCorrection {
-            Text("Showing results for \(Text(results.correction).bold())")
+            Text(correctionLabel(results.correction))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 28)
         }
@@ -112,7 +112,7 @@ struct SearchPage: View {
             if wide, !results.tracks.isEmpty {
                 HStack(alignment: .top, spacing: 18) {
                     VStack(alignment: .leading, spacing: 10) {
-                        SectionHeading(title: "Top Result")
+                        SectionHeading(title: fluent("mac_top_result"))
                         top
                     }
                     .frame(width: 340, alignment: .leading)
@@ -122,7 +122,7 @@ struct SearchPage: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionHeading(title: "Top Result")
+                    SectionHeading(title: fluent("mac_top_result"))
                     top.frame(maxWidth: 420, alignment: .leading)
                 }
                 .padding(.horizontal, 28)
@@ -135,7 +135,7 @@ struct SearchPage: View {
         }
         let artists = artists(results)
         if !artists.isEmpty, filter == nil {
-            Shelf(title: "Artists", tileWidth: 150) {
+            Shelf(title: fluent("artists"), tileWidth: 150) {
                 ForEach(artists, id: \.key) { artist in
                     Tile(
                         title: artist.name,
@@ -151,7 +151,7 @@ struct SearchPage: View {
             }
         }
         if !results.albums.isEmpty {
-            Shelf(title: "Albums") {
+            Shelf(title: fluent("albums")) {
                 ForEach(results.albums, id: \.id) { album in
                     Tile(
                         title: album.title,
@@ -167,11 +167,11 @@ struct SearchPage: View {
             }
         }
         if !playlists.isEmpty {
-            Shelf(title: "Playlists") {
+            Shelf(title: fluent("playlists")) {
                 ForEach(playlists, id: \.id) { playlist in
                     Tile(
                         title: playlist.name,
-                        subtitle: counted(playlist.trackKeys.count, "song"),
+                        subtitle: counted(playlist.trackKeys.count, .song),
                         artwork: playlist.hasArtwork ? playlist.artwork : nil,
                         symbol: "music.note.list",
                         target: .playlist(playlist.id),
@@ -192,7 +192,7 @@ struct SearchPage: View {
                 if loadingMore {
                     ProgressView().controlSize(.small)
                 } else {
-                    Button("Load More", action: more)
+                    Button(fluent("mac_load_more"), action: more)
                 }
                 Spacer()
             }
@@ -206,7 +206,7 @@ struct SearchPage: View {
         if let album = results.albums.first(where: { $0.title.localizedStandardContains(words) || $0.artist.localizedStandardContains(words) }) {
             return TopResultCard(
                 title: album.title,
-                detail: String(localized: "Album · \(album.artist)"),
+                detail: fluent("mac_album_arg1", ["v1": album.artist]),
                 artwork: album.hasArtwork ? album.artwork : nil,
                 target: .album(album.id),
                 play: { Playback.shared.play(.album(album.id)) },
@@ -216,7 +216,7 @@ struct SearchPage: View {
         guard let track = results.tracks.first else { return nil }
         return TopResultCard(
             title: track.title,
-            detail: String(localized: "Song · \(track.artist)"),
+            detail: fluent("mac_song_arg1", ["v1": track.artist]),
             artwork: track.hasArtwork ? track.artwork : nil,
             target: .track(track.key),
             play: {
@@ -237,10 +237,10 @@ struct SearchPage: View {
         let perColumn = Int((Double(shown.count) / Double(columns)).rounded(.up))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                SectionHeading(title: "Songs")
+                SectionHeading(title: fluent("search_filter_songs"))
                 Spacer()
                 if tracks.count > limit {
-                    Button(allSongs ? "Show Less" : "Show All") {
+                    Button(allSongs ? Strings.label("discover_show_less", "Show Less") : fluent("menu_show_all")) {
                         withAnimation(.snappy(duration: 0.25)) { allSongs.toggle() }
                     }
                     .buttonStyle(.link)
@@ -264,7 +264,7 @@ struct SearchPage: View {
         }
     }
 
-    private func chip(_ title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).padding(.horizontal, 4)
         }
@@ -336,4 +336,10 @@ private struct TopResultCard: View {
     private func press() {
         playback.press(target, start: play)
     }
+}
+
+private func correctionLabel(_ correction: String) -> AttributedString {
+    var text = AttributedString(fluent("mac_showing_results_for_arg1", ["v1": correction]))
+    if let range = text.range(of: correction) { text[range].inlinePresentationIntent = .stronglyEmphasized }
+    return text
 }

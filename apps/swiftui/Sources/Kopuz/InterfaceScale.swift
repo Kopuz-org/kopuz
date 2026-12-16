@@ -36,7 +36,7 @@ struct InterfaceScale: ViewModifier {
                     let loaded = await InterfaceFont.load(choice.path, size: choice.size)
                     guard !Task.isCancelled else { return }
                     if loaded == nil {
-                        Daemon.shared.raise(.init(level: .error, text: String(localized: "Could not load the selected font file.")))
+                        Daemon.shared.raise(.init(level: .error, text: fluent("mac_could_not_load_the_selected_font_file")))
                     }
                     font = loaded
                 } else {
@@ -69,12 +69,12 @@ struct InterfacePreferences: View {
     @WindowSetting("artists.similar") private var showSimilar = true
 
     var body: some View {
-        Section("Interface") {
-            Picker("Interface size", selection: $scale) {
+        Section(fluent("settings_group_interface")) {
+            Picker(fluent("interface_scale"), selection: $scale) {
                 ForEach(InterfaceScale.values, id: \.self) { value in Text("\(value)%").tag(value) }
             }
             .settingTarget("scale")
-            Toggle("Show similar artists", isOn: $showSimilar).settingTarget("similar")
+            Toggle(fluent("mac_show_similar_artists"), isOn: $showSimilar).settingTarget("similar")
             InterfaceFontSettings()
             InterfaceReset(.general)
         }
@@ -109,7 +109,7 @@ private struct InterfaceFontSettings: View {
             // Accessibility can replace a field's value without beginning an edit.
             if !focused { apply() }
         })
-        TextField("Font Family", text: text, prompt: Text("System"))
+        TextField(fluent("mac_font_family"), text: text, prompt: Text(fluent("theme_mode_system")))
             .focused($focused)
             .onAppear { draft = family }
             .onChange(of: family) { draft = family }
@@ -118,7 +118,7 @@ private struct InterfaceFontSettings: View {
             .onDisappear { apply() }
             .settingTarget("font")
         if !family.isEmpty, InterfaceFont.installed(family, size: 13) == nil {
-            Text("Font not found. Using the fallback font.").foregroundStyle(.secondary)
+            Text(fluent("mac_font_not_found_using_the_fallback_font")).foregroundStyle(.secondary)
         }
     }
 
@@ -136,19 +136,19 @@ struct FontFileSettings: View {
 
     var body: some View {
         let path = prefs.config.customFontPath
-        Section("Interface Font") {
-            LabeledContent("Font File") {
+        Section(Strings.label("interface_font", "Interface Font")) {
+            LabeledContent(fluent("mac_font_file")) {
                 HStack {
                     if !path.isEmpty {
                         Text(path).lineLimit(1).truncationMode(.middle).help(path)
-                        Button("Remove") { prefs.edit(.customFontPath("")) }
+                        Button(fluent("remove")) { prefs.edit(.customFontPath("")) }
                     }
-                    Button("Choose Font…") { choosing = true }
+                    Button(fluent("choose_font") + "…") { choosing = true }
                 }
             }
             .setting(.customFontPath)
             if !path.isEmpty, !family.isEmpty, InterfaceFont.installed(family, size: 13) != nil {
-                Text("The installed family takes precedence over this file.").foregroundStyle(.secondary)
+                Text(fluent("mac_the_installed_family_takes_precedence_over")).foregroundStyle(.secondary)
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.font]) { result in

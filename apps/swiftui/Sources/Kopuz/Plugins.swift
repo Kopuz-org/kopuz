@@ -70,8 +70,8 @@ final class Plugins {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = question
-        alert.addButton(withTitle: String(localized: "Run"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: fluent("mac_run"))
+        alert.addButton(withTitle: fluent("cancel"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
@@ -142,7 +142,7 @@ private struct PluginPanelView: View {
             }
         }
         if showEmpty && loaded && blocks.isEmpty {
-            ContentUnavailableView("Nothing Here", systemImage: "puzzlepiece.extension")
+            ContentUnavailableView(fluent("mac_nothing_here"), systemImage: "puzzlepiece.extension")
         }
         Color.clear.frame(height: 0)
             .task(id: "\(panel.plugin)-\(panel.id)-\(String(describing: target))") {
@@ -225,14 +225,14 @@ extension Kopuz_V1_PluginInfo {
 
     var newPermissions: [String] {
         let grants = [
-            "$server": String(localized: "Connect to the configured server"),
-            "$library:read": String(localized: "Read your library"),
-            "$audio:read": String(localized: "Read audio"),
-            "$storage:own": String(localized: "Keep its own data"),
-            "$playback:control": String(localized: "Control playback"),
-            "$folders:read": String(localized: "Read selected folders")
+            "$server": fluent("mac_connect_to_the_configured_server"),
+            "$library:read": fluent("mac_read_your_library"),
+            "$audio:read": fluent("mac_read_audio"),
+            "$storage:own": fluent("mac_keep_its_own_data"),
+            "$playback:control": fluent("mac_control_playback"),
+            "$folders:read": fluent("mac_read_selected_folders")
         ]
-        return update.addedHosts.map { grants[$0] ?? String(localized: "Connect to \($0)") }
+        return update.addedHosts.map { grants[$0] ?? fluent("mac_connect_to_arg1", ["v1": "\($0)"]) }
     }
 }
 
@@ -247,9 +247,9 @@ struct PluginsSettings: View {
         SettingsForm {
             if let failure {
                 LabeledContent {
-                    Button("Retry") { Task { await load() } }
+                    Button(fluent("retry")) { Task { await load() } }
                 } label: {
-                    Text("Couldn’t Load Plugins")
+                    Text(fluent("mac_couldn_t_load_plugins"))
                     Text(failure).textSelection(.enabled)
                 }
             } else if let catalog {
@@ -261,15 +261,15 @@ struct PluginsSettings: View {
                 }
                 let installed = catalog.plugins.filter { $0.hasInstalledVersion }
                 let available = catalog.plugins.filter { !$0.hasInstalledVersion }
-                Section("Installed") {
+                Section(fluent("plugins_installed")) {
                     if installed.isEmpty {
-                        Text("No plugins installed").foregroundStyle(.secondary)
+                        Text(fluent("mac_no_plugins_installed")).foregroundStyle(.secondary)
                     }
                     ForEach(installed, id: \.id) { row($0) }
                 }
-                Section("Marketplace") {
+                Section(fluent("marketplace")) {
                     if available.isEmpty && !catalog.hasMarketplaceError {
-                        Text("No plugins available").foregroundStyle(.secondary)
+                        Text(fluent("mac_no_plugins_available")).foregroundStyle(.secondary)
                     }
                     ForEach(available, id: \.id) { row($0) }
                 }
@@ -292,7 +292,7 @@ struct PluginsSettings: View {
                     if plugin.origin == .official {
                         Image(systemName: "checkmark.seal.fill")
                             .foregroundStyle(.tint)
-                            .help("Official plugin")
+                            .help(fluent("mac_official_plugin"))
                     }
                     Text(version(plugin))
                         .font(.caption)
@@ -304,15 +304,15 @@ struct PluginsSettings: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 8) {
-                    Text(plugin.origin == .official ? "Official" : "Community")
-                    if plugin.system { Text("System") }
-                    if !plugin.sandboxed { Text("Native") }
-                    if plugin.integration { Text("Integration") }
+                    Text(plugin.origin == .official ? fluent("plugin_official") : fluent("plugin_community"))
+                    if plugin.system { Text(fluent("theme_mode_system")) }
+                    if !plugin.sandboxed { Text(fluent("mac_native")) }
+                    if plugin.integration { Text(fluent("plugin_integration")) }
                 }
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 if plugin.hasUpdate, !plugin.newPermissions.isEmpty {
-                    Label("New permissions: \(plugin.newPermissions.joined(separator: ", "))", systemImage: "exclamationmark.triangle")
+                    Label(fluent("mac_new_permissions_arg1", ["v1": "\(plugin.newPermissions.joined(separator: ", "))"]), systemImage: "exclamationmark.triangle")
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -327,7 +327,7 @@ struct PluginsSettings: View {
                         Text(plugin.author).font(.caption).foregroundStyle(.secondary)
                     }
                     if plugin.hasHomepage, let url = URL(string: plugin.homepage) {
-                        Link("Website", destination: url).font(.caption)
+                        Link(fluent("mac_website"), destination: url).font(.caption)
                     }
                 }
             }
@@ -344,21 +344,21 @@ struct PluginsSettings: View {
         } else if plugin.hasInstalledVersion {
             VStack(alignment: .trailing, spacing: 6) {
                 if plugin.hasUpdate {
-                    Button("Update") { install(plugin) }
+                    Button(fluent("plugin_update")) { install(plugin) }
                         .glassButton(prominent: true)
                 }
                 if plugin.integration {
-                    Button("Set Up…") {
+                    Button(Strings.label("plugin_set_up", "Set Up") + "…") {
                         UserDefaults.standard.set("integrations", forKey: "settings.tab")
                         SettingsSelection.shared.query = ""
                     }
                 }
                 if !plugin.system && plugin.origin == .community {
-                    Button("Uninstall", role: .destructive) { uninstall(plugin) }
+                    Button(fluent("mac_uninstall"), role: .destructive) { uninstall(plugin) }
                 }
             }
         } else if plugin.origin == .community {
-            Button("Install") { install(plugin) }
+            Button(fluent("plugin_install")) { install(plugin) }
         }
     }
 
@@ -370,13 +370,13 @@ struct PluginsSettings: View {
     private func permissions(_ plugin: Kopuz_V1_PluginInfo) -> [String] {
         var parts: [String] = []
         if !plugin.services.isEmpty { parts.append(plugin.services.joined(separator: ", ")) }
-        if !plugin.network.isEmpty { parts.append(String(localized: "Connects to \(plugin.network.joined(separator: ", "))")) }
-        if plugin.readsLibrary { parts.append(String(localized: "Reads your library")) }
-        if plugin.readsFolders { parts.append(String(localized: "Reads music folders")) }
-        if plugin.readsAudio { parts.append(String(localized: "Reads audio")) }
-        if plugin.controlsPlayback { parts.append(String(localized: "Controls playback")) }
-        if plugin.keepsStorage { parts.append(String(localized: "Keeps its own data")) }
-        if !plugin.sandboxed { parts.append(String(localized: "Not sandboxed")) }
+        if !plugin.network.isEmpty { parts.append(fluent("mac_connects_to_arg1", ["v1": "\(plugin.network.joined(separator: ", "))"])) }
+        if plugin.readsLibrary { parts.append(fluent("mac_reads_your_library")) }
+        if plugin.readsFolders { parts.append(fluent("mac_reads_music_folders")) }
+        if plugin.readsAudio { parts.append(fluent("mac_reads_audio")) }
+        if plugin.controlsPlayback { parts.append(fluent("mac_controls_playback")) }
+        if plugin.keepsStorage { parts.append(fluent("mac_keeps_its_own_data")) }
+        if !plugin.sandboxed { parts.append(fluent("mac_not_sandboxed")) }
         return parts
     }
 
@@ -398,10 +398,10 @@ struct PluginsSettings: View {
         let requests = plugin.hasUpdate ? plugin.newPermissions : permissions(plugin)
         if !requests.isEmpty {
             let alert = NSAlert()
-            alert.messageText = String(localized: "Allow these permissions for \(plugin.name)?")
+            alert.messageText = fluent("mac_allow_these_permissions_for_arg1_question", ["v1": plugin.name])
             alert.informativeText = requests.joined(separator: "\n")
-            alert.addButton(withTitle: String(localized: "Allow"))
-            alert.addButton(withTitle: String(localized: "Cancel"))
+            alert.addButton(withTitle: fluent("mac_allow"))
+            alert.addButton(withTitle: fluent("cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         busy = plugin.id
@@ -419,9 +419,9 @@ struct PluginsSettings: View {
 
     private func uninstall(_ plugin: Kopuz_V1_PluginInfo) {
         let alert = NSAlert()
-        alert.messageText = String(localized: "Uninstall \(plugin.name)?")
-        alert.addButton(withTitle: String(localized: "Uninstall"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.messageText = fluent("mac_uninstall_arg1_question", ["v1": plugin.name])
+        alert.addButton(withTitle: fluent("mac_uninstall"))
+        alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         busy = plugin.id

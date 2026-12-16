@@ -66,6 +66,7 @@ enum Strings {
     }
 
     static var selected: String { current.table.language }
+    static var locale: Locale { Locale(identifier: selected == "gr" ? "el" : selected) }
 
     /// Keep the native menu wording in English and share translations with the other clients.
     static func label(_ key: String, _ english: String) -> String {
@@ -87,6 +88,7 @@ enum Strings {
     static func lookup(_ key: String, _ arguments: [String: String]) -> String {
         let table = current.table
         guard let pattern = table.patterns[key] else { return humanized(key) }
+        if !pattern.contains("{"), !pattern.contains("\n") { return pattern }
         return render(pattern, arguments, language: table.language)
     }
 
@@ -128,7 +130,7 @@ enum Strings {
         return messages
     }
 
-    private static func render(_ pattern: String, _ arguments: [String: String], language: String) -> String {
+    static func render(_ pattern: String, _ arguments: [String: String], language: String) -> String {
         var output = ""
         var rest = Substring(pattern)
         while let open = rest.firstIndex(of: "{") {

@@ -118,7 +118,7 @@ struct LibraryWindowReader: NSViewRepresentable {
 
 struct PlayerWindows: Scene {
     var body: some Scene {
-        Window("Mini Player", id: "mini") {
+        Window(Strings.label("mini_player", "Mini Player"), id: "mini") {
             MiniPlayer()
                 .modifier(AppAppearance())
         }
@@ -126,7 +126,7 @@ struct PlayerWindows: Scene {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
 
-        Window("Now Playing", id: "presentation") {
+        Window(Strings.label("interface_notifications_track", "Now Playing"), id: "presentation") {
             NowPlayingView(separateWindow: true)
                 .modifier(AppAppearance())
                 .modifier(WindowLayout())
@@ -345,12 +345,12 @@ private struct MiniPlayer: View {
                     .cover(68, radius: 7)
                     .accessibilityHidden(true)
                 VStack(spacing: 4) {
-                    Text(track?.title ?? String(localized: "Not Playing")).font(.headline)
+                    Text(track?.title ?? fluent("mac_not_playing")).font(.headline)
                     if let track { Text(track.artist).foregroundStyle(.secondary) }
                     HStack(spacing: 8) {
-                        Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
+                        Button(fluent("shuffle"), systemImage: "shuffle") { daemon.toggleShuffle() }
                             .foregroundStyle(daemon.shuffle ? Color.accentColor : .secondary)
-                            .accessibilityValue(daemon.shuffle ? "On" : "Off")
+                            .accessibilityValue(daemon.shuffle ? fluent("mac_on") : fluent("crossfade_off"))
                         Transport(modes: false)
                         VolumeButton(showsOutput: true)
                         if let track {
@@ -363,11 +363,11 @@ private struct MiniPlayer: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 VStack(spacing: 15) {
-                    Button("Restore Library", systemImage: "arrow.up.left.and.arrow.down.right") { restore() }
+                    Button(fluent("mac_restore_library"), systemImage: "arrow.up.left.and.arrow.down.right") { restore() }
                         .buttonStyle(.borderless)
-                        .help("Restore Library")
-                    Menu("More", systemImage: "ellipsis.circle") {
-                        Button("Show Library") { PlayerWindow.showLibrary(openWindow) }
+                        .help(fluent("mac_restore_library"))
+                    Menu(fluent("mac_more"), systemImage: "ellipsis.circle") {
+                        Button(fluent("mac_show_library")) { PlayerWindow.showLibrary(openWindow) }
                         Divider()
                         PlaybackOptions()
                     }

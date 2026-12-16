@@ -41,7 +41,7 @@ struct LibraryFilter: Equatable, Codable {
 struct SearchField: NSViewRepresentable {
     @Binding var text: String
     let focus: Bool
-    var prompt = String(localized: "Filter")
+    var prompt = fluent("mac_filter")
     var borderless = false
     var command: ((Selector) -> Bool)?
 
@@ -131,14 +131,14 @@ struct LibraryFilterBar: View {
                 .frame(minWidth: 100, maxWidth: 260)
             if scope != .names {
                 if compact {
-                    Menu("Filters", systemImage: "line.3.horizontal.decrease.circle") { filters }
-                        .labelStyle(.iconOnly).fixedSize().help("Filters")
+                    Menu(fluent("mac_filters"), systemImage: "line.3.horizontal.decrease.circle") { filters }
+                        .labelStyle(.iconOnly).fixedSize().help(fluent("mac_filters"))
                 } else {
                     filters
                 }
             }
             if filter.favorites || filter.downloaded || !filter.genre.isEmpty || filter.decade > 0 {
-                Button("Clear") { text = ""; filter = .init() }
+                Button(fluent("clear")) { text = ""; filter = .init() }
             }
             Spacer(minLength: 0)
         }
@@ -174,23 +174,23 @@ struct LibraryFilterBar: View {
 
     @ViewBuilder private var filters: some View {
         if scope == .songs {
-            Toggle("Favorites", systemImage: "heart", isOn: $filter.favorites).toggleStyle(.button)
+            Toggle(fluent("favorites"), systemImage: "heart", isOn: $filter.favorites).toggleStyle(.button)
         }
         if scope != .albums, daemon.capabilities.downloads || filter.downloaded {
-            Toggle("Downloaded", systemImage: "arrow.down.circle", isOn: $filter.downloaded).toggleStyle(.button)
+            Toggle(fluent("library_chip_downloaded"), systemImage: "arrow.down.circle", isOn: $filter.downloaded).toggleStyle(.button)
         }
         if !genres.isEmpty || !filter.genre.isEmpty {
-            Menu(filter.genre.isEmpty ? "Genre" : filter.genre) {
-                Picker("Genre", selection: $filter.genre) {
-                    Text("Any").tag("")
+            Menu(filter.genre.isEmpty ? fluent("genre") : filter.genre) {
+                Picker(fluent("genre"), selection: $filter.genre) {
+                    Text(fluent("library_chip_any")).tag("")
                     ForEach(genres, id: \.self) { Text($0).tag($0) }
                 }.pickerStyle(.inline)
             }.fixedSize()
         }
         if !decades.isEmpty || filter.decade > 0 {
-            Menu(filter.decade == 0 ? "Years" : "\(filter.decade)–\(filter.decade + 9)") {
-                Picker("Years", selection: $filter.decade) {
-                    Text("Any").tag(UInt32(0))
+            Menu(filter.decade == 0 ? fluent("library_chip_years") : "\(filter.decade)–\(filter.decade + 9)") {
+                Picker(fluent("library_chip_years"), selection: $filter.decade) {
+                    Text(fluent("library_chip_any")).tag(UInt32(0))
                     ForEach(decades, id: \.self) { year in
                         Text("\(String(year))–\(String(year + 9))").tag(year)
                     }
@@ -220,10 +220,10 @@ struct LibraryRefresh: View {
             }
             let syncing = daemon.jobs.values.contains { $0.kind == kind }
             if favorites || playlists || !syncing {
-                Button("Refresh", systemImage: "arrow.clockwise") { daemon.startJob(kind) }
+                Button(fluent("refresh"), systemImage: "arrow.clockwise") { daemon.startJob(kind) }
                     .disabled(syncing)
                     .labelStyle(.iconOnly)
-                    .help(kind == .scan ? "Rescan Library" : favorites ? "Refresh Favorites" : playlists ? "Refresh Playlists" : "Refresh Music Library")
+                    .help(kind == .scan ? fluent("rescan_library") : favorites ? fluent("mac_refresh_favorites") : playlists ? fluent("mac_refresh_playlists") : fluent("refresh_music_library"))
             }
         }
     }
@@ -240,41 +240,41 @@ struct EmptyLibrary: View {
         let source = daemon.activeSource
         if filter.narrowed {
             ContentUnavailableView {
-                Label("No Matches", systemImage: "magnifyingglass")
+                Label(fluent("mac_no_matches"), systemImage: "magnifyingglass")
             } actions: {
-                Button("Clear Filters") { filter = .init() }
+                Button(fluent("mac_clear_filters")) { filter = .init() }
             }
         } else if daemon.network.offlineMode != .off {
             ContentUnavailableView {
-                Label("No Downloaded Songs", systemImage: "wifi.slash")
+                Label(fluent("mac_no_downloaded_songs"), systemImage: "wifi.slash")
             } actions: {
-                Button("Turn Off Offline Mode") { daemon.setOffline(false) }
+                Button(Strings.label("offline_mode_turn_off", "Turn Off Offline Mode")) { daemon.setOffline(false) }
                     .disabled(daemon.network.internetDown)
             }
         } else if source?.anonymous == true && (favorites || playlists) {
-            ContentUnavailableView(favorites ? "Sign In to See Favorites" : "Sign In to See Playlists", systemImage: "person.crop.circle")
+            ContentUnavailableView(favorites ? fluent("mac_sign_in_to_see_favorites") : fluent("mac_sign_in_to_see_playlists"), systemImage: "person.crop.circle")
         } else if let source, !source.authenticated || source.anonymous {
             ContentUnavailableView {
-                Label("Sign In to \(source.name)", systemImage: "person.crop.circle")
+                Label(fluent("mac_sign_in_to_arg1", ["v1": source.name]), systemImage: "person.crop.circle")
             } actions: {
-                Button("Sign In…", action: sources)
+                Button(Strings.label("hub_sign_in", "Sign In") + "…", action: sources)
             }
         } else if favorites {
-            ContentUnavailableView("No Favorites", systemImage: "heart", description: Text("Click the heart on a song to add it here."))
+            ContentUnavailableView(fluent("mac_no_favorites"), systemImage: "heart", description: Text(fluent("mac_click_the_heart_on_a_song_to_add_it_here")))
         } else if playlists {
             ContentUnavailableView {
-                Label("No Playlists", systemImage: "music.note.list")
+                Label(fluent("mac_no_playlists"), systemImage: "music.note.list")
             } actions: {
                 if daemon.capabilities.playlists != .none {
-                    Button("New Playlist…") { Shell.shared.prompt = .newPlaylist([]) }
+                    Button(fluent("mac_new_playlist") + "…") { Shell.shared.prompt = .newPlaylist([]) }
                 }
             }
         } else {
             ContentUnavailableView {
-                Label("No Music", systemImage: "music.note")
+                Label(fluent("mac_no_music"), systemImage: "music.note")
             } actions: {
                 if daemon.capabilities.scanFolders, daemon.musicFolders.isEmpty {
-                    Button("Add Folder…", action: sources)
+                    Button(fluent("add_folder") + "…", action: sources)
                 } else {
                     LibraryRefresh().labelStyle(.titleAndIcon)
                 }

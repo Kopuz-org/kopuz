@@ -99,15 +99,15 @@ struct HomePage: View {
     var body: some View {
         let track = daemon.track
         ScrollView {
-            PageHeader(title: "Home") {
+            PageHeader(title: fluent("home")) {
                 if editing {
-                    Button("Reset…") { confirmReset = true }
-                        .confirmationDialog("Reset Home?", isPresented: $confirmReset) {
-                            Button("Reset Home", role: .destructive) { _layout.reset() }
+                    Button(fluent("theme_reset") + "…") { confirmReset = true }
+                        .confirmationDialog(fluent("mac_reset_home_question"), isPresented: $confirmReset) {
+                            Button(fluent("mac_reset_home"), role: .destructive) { _layout.reset() }
                         }
-                    Button("Done") { editing = false }.buttonStyle(.borderedProminent)
+                    Button(fluent("done_editing")) { editing = false }.buttonStyle(.borderedProminent)
                 } else {
-                    Button("Customize Home", systemImage: "slider.horizontal.3") {
+                    Button(fluent("customize_home"), systemImage: "slider.horizontal.3") {
                         editing = true
                         focused = true
                     }
@@ -118,22 +118,22 @@ struct HomePage: View {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("Getting Started").font(.headline).accessibilityAddTraits(.isHeader)
+                            Text(fluent("mac_getting_started")).font(.headline).accessibilityAddTraits(.isHeader)
                             Spacer()
-                            Button("Dismiss Tips", systemImage: "xmark.circle.fill") { tipsDismissed = true }
-                                .buttonStyle(.borderless).labelStyle(.iconOnly).help("Dismiss Tips")
+                            Button(fluent("mac_dismiss_tips"), systemImage: "xmark.circle.fill") { tipsDismissed = true }
+                                .buttonStyle(.borderless).labelStyle(.iconOnly).help(fluent("mac_dismiss_tips"))
                         }
                         Button {
                             Command.palette.run()
                         } label: {
                             Label {
-                                Text("Search or run a command")
+                                Text(fluent("mac_search_or_run_a_command"))
                                 if let key = Shortcuts.shared.combo(.palette) { Text(key.label).foregroundStyle(.secondary) }
                             } icon: { Image(systemName: "magnifyingglass") }
                         }
                         .buttonStyle(.link)
-                        Label("Click the cover to open Now Playing.", systemImage: "music.note")
-                        Label("Switch sources at the top of the sidebar.", systemImage: "sidebar.left")
+                        Label(fluent("mac_click_the_cover_to_open_now_playing"), systemImage: "music.note")
+                        Label(fluent("mac_switch_sources_at_the_top_of_the_sidebar"), systemImage: "sidebar.left")
                     }
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -174,14 +174,14 @@ struct HomePage: View {
                     if empty && !editing && (restricted || daemon.capabilities.pages.isEmpty) {
                         if restricted {
                             ContentUnavailableView {
-                                Label("No Downloads", systemImage: "wifi.slash")
-                            } description: { Text("Connect to your source to find more music.") } actions: {
-                                Button("Go Online") { daemon.setOffline(false) }
+                                Label(fluent("mac_no_downloads"), systemImage: "wifi.slash")
+                            } description: { Text(fluent("mac_connect_to_your_source_to_find_more_music")) } actions: {
+                                Button(fluent("mac_go_online")) { daemon.setOffline(false) }
                             }
                         } else {
                             ContentUnavailableView {
-                                Label("No Albums Found", systemImage: "music.note.house")
-                            } actions: { Button("Add Source…") { addingSource = true } }
+                                Label(fluent("mac_no_albums_found"), systemImage: "music.note.house")
+                            } actions: { Button(fluent("add_source") + "…") { addingSource = true } }
                         }
                     }
                 }
@@ -189,7 +189,7 @@ struct HomePage: View {
                 .padding(.bottom, fullScreen ? 28 : 24)
             }
         }
-        .navigationTitle("Home")
+        .navigationTitle(fluent("home"))
         .focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(.escape) {
             guard editing else { return .ignored }
@@ -260,7 +260,7 @@ struct HomePage: View {
             if !playlists.isEmpty {
                 Shelf(title: row.title, tileWidth: 150, seeAll: { shell.select(.playlists) }) {
                     ForEach(playlists, id: \.id) { playlist in
-                        Tile(title: playlist.name, subtitle: counted(playlist.trackKeys.count, "song"),
+                        Tile(title: playlist.name, subtitle: counted(playlist.trackKeys.count, .song),
                              artwork: playlist.hasArtwork ? playlist.artwork : nil, symbol: "music.note.list",
                              target: .playlist(playlist.id), play: { Playback.shared.play(.playlist(playlist.id)) },
                              open: { shell.open(.playlist(playlist.id)) }, menu: AnyView(PlaylistActions(playlist: playlist)))
@@ -273,7 +273,7 @@ struct HomePage: View {
 
     @State private var columns = 1
 
-    @ViewBuilder private func albums(_ items: [Album], title: LocalizedStringKey) -> some View {
+    @ViewBuilder private func albums(_ items: [Album], title: String) -> some View {
         if !items.isEmpty {
             Shelf(title: title, tileWidth: 150, seeAll: { shell.select(.albums) }) {
                 ForEach(items, id: \.id) { album in albumTile(album).frame(width: 150) }
@@ -398,7 +398,7 @@ private struct RankedArtist: View {
                 Artwork(ref: .with { $0.target.artistKey = artist.id }, symbol: "person.fill").cover(44, radius: 22)
                 VStack(alignment: .leading) {
                     Text(artist.name).foregroundStyle(hovering ? Color.accentColor : .primary)
-                    Text(counted(artist.plays, "play")).font(.callout).foregroundStyle(.secondary)
+                    Text(counted(artist.plays, .play)).font(.callout).foregroundStyle(.secondary)
                 }.lineLimit(1)
                 Spacer(minLength: 0)
             }.contentShape(.rect)
@@ -423,7 +423,7 @@ private struct HomeMix: View {
     var body: some View {
         Group {
             if let tracks, !tracks.isEmpty {
-                Shelf(title: "For You", tileWidth: 150, refresh: { refresh += 1 }) {
+                Shelf(title: Strings.label("for_you", "For You"), tileWidth: 150, refresh: { refresh += 1 }) {
                     ForEach(tracks.indices, id: \.self) { index in
                         let song = tracks[index]
                         let play = { Playback.shared.playSong(song, radio: true) }
@@ -434,13 +434,13 @@ private struct HomeMix: View {
                 }
             } else if let error {
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "For You")
+                    SectionHeader(title: Strings.label("for_you", "For You"))
                     Text(error).foregroundStyle(.secondary).textSelection(.enabled)
-                    Button("Retry") { refresh += 1 }
+                    Button(fluent("retry")) { refresh += 1 }
                 }.padding(.horizontal, 28)
             } else if tracks == nil {
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "For You")
+                    SectionHeader(title: Strings.label("for_you", "For You"))
                     Color.clear.frame(height: 150).overlay(alignment: .leading) {
                         HStack(spacing: 18) {
                             ForEach(0..<8, id: \.self) { _ in
@@ -448,7 +448,7 @@ private struct HomeMix: View {
                             }
                         }
                     }.clipped()
-                    .overlay { ProgressView("Loading For You…") }
+                    .overlay { ProgressView(fluent("mac_loading_for_you") + "…") }
                 }.padding(.horizontal, 28)
             }
         }
@@ -494,14 +494,14 @@ private struct FeaturedAlbum: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Featured Album")
+                .accessibilityLabel(fluent("featured_album"))
                 .accessibilityValue(album.title)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(album.title)
                         .font(.system(size: heading == .large ? 38 : 26, weight: .bold))
                         .lineLimit(2).help(album.title).onTapGesture { Shell.shared.open(.album(id: album.id, title: album.title)) }
                     if !album.artist.isEmpty && (layout.height >= 260 || heading != .compact) {
-                        Text("by \(album.artist)").font(.title3).lineLimit(1).allowsHitTesting(false)
+                        Text(fluent("mac_by_arg1", ["v1": album.artist])).font(.title3).lineLimit(1).allowsHitTesting(false)
                     }
                     actions(album)
                 }
@@ -510,7 +510,7 @@ private struct FeaturedAlbum: View {
                 .environment(\.colorScheme, .dark)
             } else {
                 RoundedRectangle(cornerRadius: 14).fill(.quaternary).overlay {
-                    Label("Play an album to feature it here.", systemImage: "square.stack").foregroundStyle(.secondary)
+                    Label(fluent("mac_play_an_album_to_feature_it_here"), systemImage: "square.stack").foregroundStyle(.secondary)
                 }
             }
         }
@@ -530,7 +530,7 @@ private struct FeaturedAlbum: View {
                         start = initial
                         layout.resize(initial + Int(drag.translation.height))
                     }.onEnded { _ in start = nil })
-                    .accessibilityLabel("Resize Featured Album")
+                    .accessibilityLabel(fluent("mac_resize_featured_album"))
                     .accessibilityAdjustableAction { direction in
                         layout.resize(layout.height + (direction == .increment ? 40 : -40))
                     }
@@ -552,15 +552,15 @@ private struct FeaturedAlbum: View {
         return HStack(spacing: 10) {
             Button { Playback.shared.play(target, .album(album.id), at: 0) } label: {
                 ViewThatFits(in: .horizontal) {
-                    Label("Start Listening", systemImage: "play.fill").fixedSize()
-                    Image(systemName: "play.fill").accessibilityLabel("Start Listening")
+                    Label(Strings.label("start_listening", "Start Listening"), systemImage: "play.fill").fixedSize()
+                    Image(systemName: "play.fill").accessibilityLabel(Strings.label("start_listening", "Start Listening"))
                 }
                 .fontWeight(.semibold)
                 .foregroundStyle(.white)
             }
             .glassButton(prominent: true)
             .buttonBorderShape(.capsule)
-            .help("Play this album")
+            .help(fluent("mac_play_this_album"))
             Button {
                 for song in songs where daemon.isFavorite(song.key) == favorite {
                     daemon.setFavorite(song.key, !favorite)
@@ -573,13 +573,13 @@ private struct FeaturedAlbum: View {
             .glassButton()
             .buttonBorderShape(.circle)
             .disabled(songs.isEmpty)
-            .accessibilityLabel(favorite ? "Remove Album from Favorites" : "Add Album to Favorites")
+            .accessibilityLabel(favorite ? fluent("mac_remove_album_from_favorites") : fluent("mac_add_album_to_favorites"))
             Menu {
                 AlbumMenu(id: album.id, title: album.title, tracks: songs.isEmpty ? nil : songs)
             } label: {
                 Image(systemName: "ellipsis").frame(width: 16, height: 16)
             }
-            .accessibilityLabel("More Actions")
+            .accessibilityLabel(fluent("mac_more_actions"))
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .labelStyle(.iconOnly)
@@ -703,7 +703,7 @@ private struct NowPlayingCard: View {
 
     private var queuePosition: String? {
         guard let index = daemon.queueIndex, daemon.queueLength > 0 else { return nil }
-        return "Track \((Int(index) + 1).formatted()) of \(Int(daemon.queueLength).formatted()) in queue"
+        return fluent("mac_track_arg1_of_arg2_in_queue", ["v1": (Int(index) + 1).formatted(), "v2": Int(daemon.queueLength).formatted()])
     }
 
     @ViewBuilder
@@ -730,11 +730,11 @@ private struct NowPlayingCard: View {
                 Image(systemName: daemon.playing ? "pause.fill" : "play.fill")
                     .frame(width: Self.labelHeight, height: Self.labelHeight)
             }
-            .accessibilityLabel(daemon.playing ? "Pause" : "Play")
+            .accessibilityLabel(daemon.playing ? fluent("device_change_pause") : fluent("play"))
             .pageAction(prominent: true, circle: true)
             if !track.albumID.isEmpty {
                 Button { shell.openAlbum(of: track) } label: {
-                    Label("Open Album", systemImage: "square.stack").frame(height: Self.labelHeight)
+                    Label(fluent("mac_open_album"), systemImage: "square.stack").frame(height: Self.labelHeight)
                 }
                 .glassButton()
             }
@@ -748,7 +748,7 @@ private struct NowPlayingCard: View {
 
     private func startMix(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label("Start Mix", systemImage: "sparkles").frame(height: Self.labelHeight)
+            Label(fluent("mac_start_mix"), systemImage: "sparkles").frame(height: Self.labelHeight)
         }
         .glassButton()
         .foregroundStyle(.primary)

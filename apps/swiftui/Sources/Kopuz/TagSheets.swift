@@ -48,18 +48,18 @@ struct BatchMetadataEditor: View {
                 Artwork(ref: tracks.first(where: \.hasArtwork)?.artwork, symbol: "music.note.list")
                     .cover(56, radius: 6)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Editing \(tracks.count) songs")
+                    Text(fluent("mac_editing_arg1_songs", ["v1": "\(tracks.count)"]))
                         .font(.headline)
                         .lineLimit(1)
-                    Text("Writes directly to the files. No undo.")
+                    Text(fluent("mac_writes_directly_to_the_files_no_undo"))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
             Form {
-                TextField("Artist:", text: $artist, prompt: Text(placeholder(\.artist)))
+                TextField(fluent("artist") + ":", text: $artist, prompt: Text(placeholder(\.artist)))
                     .focused($focused)
-                TextField("Album:", text: $album, prompt: Text(placeholder(\.album)))
+                TextField(fluent("album") + ":", text: $album, prompt: Text(placeholder(\.album)))
             }
             .formStyle(.columns)
             .onSubmit(save)
@@ -74,14 +74,14 @@ struct BatchMetadataEditor: View {
                 if saving {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Saving \(done + 1) of \(tracks.count)…")
+                    Text(fluent("mac_saving_arg1_of_arg2", ["v1": "\(done + 1)", "v2": "\(tracks.count)"]) + "…")
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button(fluent("cancel"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save", action: save)
+                Button(fluent("save"), action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
             }
@@ -95,7 +95,7 @@ struct BatchMetadataEditor: View {
     private func placeholder(_ field: KeyPath<Track, String>) -> String {
         let values = Set(tracks.map { $0[keyPath: field] })
         if values.count == 1, let value = values.first, !value.isEmpty { return value }
-        return values.count > 1 ? String(localized: "Mixed, leave unchanged") : String(localized: "Leave unchanged")
+        return values.count > 1 ? fluent("mac_mixed_leave_unchanged") : fluent("metadata_batch_keep")
     }
 
     private var typedArtist: String? { typed(artist) }
@@ -131,13 +131,13 @@ struct BatchMetadataEditor: View {
                     _ = try await api.updateTrackMetadata(patch)
                     done += 1
                 } catch {
-                    self.error = String(localized: "Saved \(done) of \(patches.count) songs, then: \(Daemon.describe(error))")
+                    self.error = fluent("mac_saved_arg1_of_arg2_songs_then_arg3", ["v1": "\(done)", "v2": "\(patches.count)", "v3": "\(Daemon.describe(error))"])
                     saving = false
                     return
                 }
             }
             saving = false
-            daemon.raise(Notice(level: .info, text: String(localized: "Updated \(tracks.count) songs")))
+            daemon.raise(Notice(level: .info, text: fluent("mac_updated_arg1_songs", ["v1": "\(tracks.count)"])))
             dismiss()
         }
     }
@@ -204,22 +204,22 @@ struct TrackInfoSheet: View {
                     TrackFacts(track: loaded)
                     HStack {
                         if Daemon.shared.capabilities.editTags {
-                            Button("Edit…") { editing = true }
+                            Button(fluent("edit") + "…") { editing = true }
                         }
                         Spacer()
-                        Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                        Button(fluent("done_editing")) { dismiss() }.keyboardShortcut(.defaultAction)
                     }
                 }
             } else if let failure {
-                Text("Couldn’t Load Song Info").font(.headline)
+                Text(fluent("mac_couldn_t_load_song_info")).font(.headline)
                 Text(failure).textSelection(.enabled)
                 HStack {
                     Spacer()
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button("Retry") { attempt += 1 }.keyboardShortcut(.defaultAction)
+                    Button(fluent("cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(fluent("retry")) { attempt += 1 }.keyboardShortcut(.defaultAction)
                 }
             } else {
-                ProgressView("Loading Song Info…").frame(maxWidth: .infinity)
+                ProgressView(fluent("mac_loading_song_info") + "…").frame(maxWidth: .infinity)
             }
         }
         .padding(24)
@@ -227,10 +227,10 @@ struct TrackInfoSheet: View {
         .interactiveDismissDisabled(editing)
         .task(id: attempt) {
             failure = nil
-            guard let api = Daemon.shared.api else { failure = "Not connected to Kopuz."; return }
+            guard let api = Daemon.shared.api else { failure = fluent("mac_not_connected_to_kopuz"); return }
             do {
                 loaded = try await api.getTracksByKeys(.with { $0.keys = [track.key] }).items.first
-                if loaded == nil { failure = "This song is no longer available." }
+                if loaded == nil { failure = fluent("mac_this_song_is_no_longer_available") }
             } catch {
                 failure = Daemon.describe(error)
             }
@@ -257,7 +257,7 @@ private struct TagEditor: View {
     private var hasCover: Bool { preview != nil || (draft.cover == nil && track.hasArtwork) }
 
     var body: some View {
-        Text("Edit Song Info").font(.headline)
+        Text(fluent("mac_edit_song_info")).font(.headline)
         HStack(alignment: .top, spacing: 20) {
             VStack {
                 Button(action: choose) {
@@ -268,30 +268,30 @@ private struct TagEditor: View {
                     .cover(104)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(hasCover ? "Change Photo" : "Add Photo")
-                .help(hasCover ? "Change Photo" : "Add Photo")
+                .accessibilityLabel(hasCover ? Strings.label("change_photo", "Change Photo") : Strings.label("add_photo", "Add Photo"))
+                .help(hasCover ? Strings.label("change_photo", "Change Photo") : Strings.label("add_photo", "Add Photo"))
                 HStack {
-                    Button(hasCover ? "Change…" : "Add…", action: choose)
+                    Button(hasCover ? fluent("change") + "…" : fluent("add") + "…", action: choose)
                     if hasCover {
-                        Button("Remove Photo", systemImage: "trash", role: .destructive) {
+                        Button(Strings.label("remove_photo", "Remove Photo"), systemImage: "trash", role: .destructive) {
                             draft.unreadableCover = false
                             preview = nil
                             draft.cover = track.hasArtwork ? .with { $0.remove = .init() } : nil
                             error = nil
                         }
                         .labelStyle(.iconOnly)
-                        .help("Remove Photo")
+                        .help(Strings.label("remove_photo", "Remove Photo"))
                     }
                 }
                 .controlSize(.small)
             }
             Form {
-                TextField("Title:", text: $draft.title).focused($focused)
-                TextField("Artist:", text: $draft.artist)
-                TextField("Album:", text: $draft.album)
+                TextField(fluent("title") + ":", text: $draft.title).focused($focused)
+                TextField(fluent("artist") + ":", text: $draft.artist)
+                TextField(fluent("album") + ":", text: $draft.album)
                 HStack {
-                    TextField("Track:", text: $draft.number, prompt: Text("None"))
-                    TextField("Disc:", text: $draft.disc, prompt: Text("None"))
+                    TextField(fluent("replay_gain_mode_track") + ":", text: $draft.number, prompt: Text(fluent("library_group_none")))
+                    TextField(fluent("mac_disc") + ":", text: $draft.disc, prompt: Text(fluent("library_group_none")))
                 }
             }
             .formStyle(.columns)
@@ -299,35 +299,35 @@ private struct TagEditor: View {
         }
         .disabled(saving)
         if !draft.validNumbers {
-            Text("Enter only digits for track and disc, or leave them blank to clear them.").foregroundStyle(.red)
+            Text(fluent("mac_enter_only_digits_for_track_and")).foregroundStyle(.red)
         }
         if let error {
             HStack {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 if draft.unreadableCover {
-                    Button("Ignore") {
+                    Button(fluent("mac_ignore")) {
                         draft.unreadableCover = false
                         self.error = nil
                     }
                 }
             }
         }
-        Text("Saving changes the tags in the audio file.").italic().foregroundStyle(.secondary)
+        Text(fluent("mac_saving_changes_the_tags_in_the_audio_file")).italic().foregroundStyle(.secondary)
         HStack {
             if saving { ProgressView().controlSize(.small) }
             Spacer()
-            Button("Cancel", role: .cancel) {
+            Button(fluent("cancel"), role: .cancel) {
                 if draft == TagDraft(track) { finish(track) } else { discard = true }
             }
             .keyboardShortcut(.cancelAction)
-            Button("Save", action: save)
+            Button(fluent("save"), action: save)
                 .keyboardShortcut(.defaultAction)
                 .disabled(draft.patch(for: track) == nil)
         }
         .disabled(saving)
-        .confirmationDialog("Discard changes?", isPresented: $discard, titleVisibility: .visible) {
-            Button("Discard Changes", role: .destructive) { finish(track) }
-            Button("Keep Editing", role: .cancel) {}
+        .confirmationDialog(fluent("mac_discard_changes_question"), isPresented: $discard, titleVisibility: .visible) {
+            Button(fluent("mac_discard_changes"), role: .destructive) { finish(track) }
+            Button(fluent("mac_keep_editing"), role: .cancel) {}
         }
         .onAppear { focused = true }
     }
@@ -340,7 +340,7 @@ private struct TagEditor: View {
             let data = await Task.detached { try? Data(contentsOf: url) }.value
             guard let data, let image = NSImage(data: data), image.isValid else {
                 draft.unreadableCover = true
-                fail("Couldn’t read this cover. Choose another image.")
+                fail(fluent("mac_couldn_t_read_this_cover_choose_another_image"))
                 return
             }
             draft.unreadableCover = false
@@ -357,7 +357,7 @@ private struct TagEditor: View {
 
     private func save() {
         guard !saving, let patch = draft.patch(for: track) else { return }
-        guard let api = Daemon.shared.api else { fail("Not connected to Kopuz."); return }
+        guard let api = Daemon.shared.api else { fail(fluent("mac_not_connected_to_kopuz")); return }
         saving = true
         Task {
             defer { saving = false }
@@ -386,21 +386,21 @@ private struct TrackFacts: View {
 
     private var facts: [(String, String)] {
         var rows: [(String, String)] = []
-        func add(_ label: String.LocalizationValue, _ value: String) {
-            if !value.isEmpty { rows.append((String(localized: label) + ":", value)) }
+        func add(_ label: String, _ value: String) {
+            if !value.isEmpty { rows.append((label + ":", value)) }
         }
-        add("Title", track.title)
-        add("Artist", TagDraft(track).artist)
-        add("Album", track.album)
-        if track.hasTrackNumber { add("Track", "\(track.trackNumber)") }
-        if track.hasDiscNumber { add("Disc", "\(track.discNumber)") }
-        if track.durationMs > 0 { add("Duration", track.durationText) }
-        if track.khz > 0 { add("Sample Rate", String(format: "%.1f kHz", Double(track.khz) / 1000)) }
-        if track.bitDepth > 0 { add("Bit Depth", "\(track.bitDepth)-bit") }
-        if track.bitrate > 0 { add("Bitrate", "\(track.bitrate) kbps") }
-        if track.hasMusicbrainzReleaseID { add("MusicBrainz Release", track.musicbrainzReleaseID) }
-        if track.hasMusicbrainzRecordingID { add("MusicBrainz Recording", track.musicbrainzRecordingID) }
-        if track.hasMusicbrainzTrackID { add("MusicBrainz Track", track.musicbrainzTrackID) }
+        add(fluent("title"), track.title)
+        add(fluent("artist"), TagDraft(track).artist)
+        add(fluent("album"), track.album)
+        if track.hasTrackNumber { add(fluent("replay_gain_mode_track"), "\(track.trackNumber)") }
+        if track.hasDiscNumber { add(fluent("mac_disc"), "\(track.discNumber)") }
+        if track.durationMs > 0 { add(fluent("duration"), track.durationText) }
+        if track.khz > 0 { add(Strings.label("sample_rate", "Sample Rate"), String(format: "%.1f kHz", Double(track.khz) / 1000)) }
+        if track.bitDepth > 0 { add(Strings.label("bit_depth", "Bit Depth"), fluent("mac_arg1_bit", ["v1": "\(track.bitDepth)"])) }
+        if track.bitrate > 0 { add(fluent("bitrate"), "\(track.bitrate) kbps") }
+        if track.hasMusicbrainzReleaseID { add(Strings.label("musicbrainz_release", "MusicBrainz Release"), track.musicbrainzReleaseID) }
+        if track.hasMusicbrainzRecordingID { add(Strings.label("musicbrainz_recording", "MusicBrainz Recording"), track.musicbrainzRecordingID) }
+        if track.hasMusicbrainzTrackID { add(Strings.label("musicbrainz_track", "MusicBrainz Track"), track.musicbrainzTrackID) }
         return rows
     }
 }

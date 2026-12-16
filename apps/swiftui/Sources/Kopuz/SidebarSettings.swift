@@ -49,7 +49,7 @@ final class SidebarLayout {
     func resetPanelOrder() {
         let saved = panelOrder
         panelOrder = []
-        Daemon.shared.raise(.init(level: .info, text: "Playlist order reset") { [weak self] in
+        Daemon.shared.raise(.init(level: .info, text: fluent("mac_playlist_order_reset")) { [weak self] in
             self?.panelOrder = saved
         })
     }
@@ -64,23 +64,23 @@ struct SidebarSettings: View {
 
     var body: some View {
         @Bindable var layout = layout
-        Section("Navigation") {
-            Picker("Start page", selection: $start) {
+        Section(fluent("interface_nav")) {
+            Picker(fluent("mac_start_page"), selection: $start) {
                 ForEach(Destination.roots, id: \.self) { page in Text(page.title).tag(page.key) }
             }
             .settingTarget("start")
-            Picker("Page width", selection: $layout.pageWidth) {
-                Text("Standard").tag(1400)
-                Text("Wide").tag(1920)
-                Text("Full").tag(0)
+            Picker(fluent("interface_page_width"), selection: $layout.pageWidth) {
+                Text(fluent("interface_page_width_standard")).tag(1400)
+                Text(fluent("interface_page_width_wide")).tag(1920)
+                Text(fluent("interface_motion_full")).tag(0)
             }
             .settingTarget("width")
-            Toggle("Show source switcher", isOn: Preferences.shared.binding(\.showSourceToggle) { .showSourceToggle($0) })
+            Toggle(fluent("mac_show_source_switcher"), isOn: Preferences.shared.binding(\.showSourceToggle) { .showSourceToggle($0) })
                 .setting(.showSourceToggle)
             InterfaceReset(.navigation)
         }
-        Section("Sidebar") {
-            DisclosureGroup("Destinations") {
+        Section(fluent("interface_sidebar")) {
+            DisclosureGroup(fluent("mac_destinations")) {
                 let roots = layout.destinations
                 ForEach(roots, id: \.self) { page in
                     HStack {
@@ -95,26 +95,26 @@ struct SidebarSettings: View {
             PanelToggles()
             InterfaceReset(.sidebar)
         }
-        Section("Playlists Panel") {
-            Toggle("Show panel", isOn: $layout.panel)
+        Section(Strings.label("interface_panel", "Playlists Panel")) {
+            Toggle(fluent("mac_show_panel"), isOn: $layout.panel)
             .settingTarget("playlists")
-            Picker("Side", selection: $layout.right) {
-                Text("Left").tag(false)
-                Text("Right").tag(true)
+            Picker(fluent("interface_panel_side"), selection: $layout.right) {
+                Text(fluent("interface_sheet_side_left")).tag(false)
+                Text(fluent("interface_sheet_side_right")).tag(true)
             }
-            Picker("Width", selection: $layout.width) {
+            Picker(fluent("mac_width"), selection: $layout.width) {
                 ForEach([200, 260, 320, 380], id: \.self) { width in Text("\(width) pt").tag(width) }
             }
             if pins.pins.isEmpty {
-                Text("No pinned items").foregroundStyle(.secondary)
+                Text(fluent("mac_no_pinned_items")).foregroundStyle(.secondary)
             } else {
                 ForEach(pins.pins) { pin in
                     HStack {
                         Label(pin.name, systemImage: pin.symbol)
-                        Text(pin.kind.rawValue.capitalized).foregroundStyle(.secondary)
+                        Text(pin.kind.displayName).foregroundStyle(.secondary)
                         Spacer()
                         moves(first: pin == pins.pins.first, last: pin == pins.pins.last) { pins.move(pin, by: $0) }
-                        Button("Unpin", systemImage: "pin.slash") { pins.toggle(pin) }.labelStyle(.iconOnly)
+                        Button(fluent("mac_unpin"), systemImage: "pin.slash") { pins.toggle(pin) }.labelStyle(.iconOnly)
                     }
                 }
             }
@@ -124,8 +124,8 @@ struct SidebarSettings: View {
 
     private func moves(first: Bool, last: Bool, action: @escaping (Int) -> Void) -> some View {
         HStack {
-            Button("Move Up", systemImage: "chevron.up") { action(-1) }.disabled(first)
-            Button("Move Down", systemImage: "chevron.down") { action(1) }.disabled(last)
+            Button(Strings.label("move_up", "Move Up"), systemImage: "chevron.up") { action(-1) }.disabled(first)
+            Button(Strings.label("move_down", "Move Down"), systemImage: "chevron.down") { action(1) }.disabled(last)
         }.labelStyle(.iconOnly)
     }
 }
@@ -133,8 +133,8 @@ struct SidebarSettings: View {
 struct PanelToggles: View {
     var body: some View {
         @Bindable var layout = SidebarLayout.shared
-        Toggle("Show pinned items", isOn: Binding(get: { Pins.shared.shown }, set: { Pins.shared.setShown($0) }))
-        Toggle("Show playlists", isOn: $layout.playlists)
-        Toggle("Show playlist covers", isOn: $layout.covers)
+        Toggle(fluent("interface_panel_show_pins"), isOn: Binding(get: { Pins.shared.shown }, set: { Pins.shared.setShown($0) }))
+        Toggle(fluent("interface_panel_show_playlists"), isOn: $layout.playlists)
+        Toggle(fluent("interface_panel_playlist_covers"), isOn: $layout.covers)
     }
 }

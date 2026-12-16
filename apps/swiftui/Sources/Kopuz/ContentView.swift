@@ -52,7 +52,7 @@ struct ContentView: View {
         .disabled(daemon.switching)
         .overlay {
             if daemon.switching {
-                ZStack { Rectangle().fill(.regularMaterial); ProgressView("Switching Source…") }
+                ZStack { Rectangle().fill(.regularMaterial); ProgressView(fluent("mac_switching_source") + "…") }
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: daemon.switching)
@@ -125,7 +125,7 @@ struct ContentView: View {
         .sheet(isPresented: $shell.quickControls) {
             VStack {
                 GroupedSettingsForm { IntegrationControls(quick: true) }
-                Button("Done") { shell.quickControls = false }.keyboardShortcut(.defaultAction)
+                Button(fluent("done_editing")) { shell.quickControls = false }.keyboardShortcut(.defaultAction)
             }
             .frame(width: 420, height: 340)
             .padding()
@@ -281,7 +281,7 @@ struct Sidebar: View {
             }
             Divider()
             PanelToggles()
-            Button("Customize Sidebar…") {
+            Button(fluent("mac_customize_sidebar") + "…") {
                 UserDefaults.standard.set("general", forKey: "settings.tab")
                 openSettings()
             }
@@ -353,7 +353,7 @@ private struct PlaylistSections: View {
         if layout.playlists {
             Section(isExpanded: $shell.playlistsExpanded) {
                 let rows = items
-                if rows.isEmpty { Text("No playlists yet").foregroundStyle(.secondary) }
+                if rows.isEmpty { Text(fluent("mac_no_playlists_yet")).foregroundStyle(.secondary) }
                 ForEach(rows) { item in
                     Group {
                         switch item {
@@ -380,23 +380,23 @@ private struct PlaylistSections: View {
                     Text(fluent("playlists")).lineLimit(1)
                     Spacer(minLength: 4)
                     if !layout.panelOrder.isEmpty {
-                        Menu("Playlist Options", systemImage: "ellipsis.circle") {
-                            Button("Reset Order") { layout.resetPanelOrder() }
+                        Menu(fluent("mac_playlist_options"), systemImage: "ellipsis.circle") {
+                            Button(fluent("mac_reset_order")) { layout.resetPanelOrder() }
                         }.menuIndicator(.hidden)
                     }
                     if daemon.capabilities.folders {
                         Button { daemon.newFolder() } label: {
-                            Label("New Folder", systemImage: "folder.badge.plus")
+                            Label(fluent("new_folder"), systemImage: "folder.badge.plus")
                                 .frame(minWidth: 24, minHeight: 24).contentShape(.rect)
                         }
-                        .help("New Folder")
+                        .help(fluent("new_folder"))
                     }
                     if daemon.capabilities.playlists != .none {
                         Button { shell.prompt = .newPlaylist([]) } label: {
-                            Label("New Playlist", systemImage: "plus")
+                            Label(fluent("mac_new_playlist"), systemImage: "plus")
                                 .frame(minWidth: 24, minHeight: 24).contentShape(.rect)
                         }
-                        .help("New Playlist")
+                        .help(fluent("mac_new_playlist"))
                     }
                 }
                 .labelStyle(.iconOnly)
@@ -428,7 +428,7 @@ private struct PlaylistSections: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? "Collapse folder" : "Expand folder")
+                .accessibilityLabel(expanded ? fluent("mac_collapse_folder") : fluent("mac_expand_folder"))
             }
         }
         .contextMenu { FolderMenu(folder: folder) }
@@ -449,7 +449,7 @@ private extension View {
 /// included, so each page carries the toast and the toolbar itself.
 private struct ShellChrome: ViewModifier {
     private func help(_ command: Command) -> String {
-        [command == .back ? "Back" : "Forward", Shortcuts.shared.label(command)].compactMap { $0 }.joined(separator: "  ")
+        [command == .back ? fluent("go_back") : fluent("go_forward"), Shortcuts.shared.label(command)].compactMap { $0 }.joined(separator: "  ")
     }
 
     func body(content: Content) -> some View {
@@ -463,15 +463,15 @@ private struct ShellChrome: ViewModifier {
                 if !shell.fullPlayer {
                     ToolbarItemGroup(placement: .primaryAction) { ActivityButtons() }
                     ToolbarItemGroup(placement: .navigation) {
-                        Button("Back", systemImage: "chevron.left") { Command.back.run() }
+                        Button(fluent("go_back"), systemImage: "chevron.left") { Command.back.run() }
                             .disabled(!shell.canGoBack)
                             .help(help(.back))
-                        Button("Forward", systemImage: "chevron.right") { Command.forward.run() }
+                        Button(fluent("go_forward"), systemImage: "chevron.right") { Command.forward.run() }
                             .disabled(!shell.canGoForward)
                             .help(help(.forward))
-                        Button("Refresh Everything", systemImage: "arrow.clockwise") { Daemon.shared.refresh() }
+                        Button(fluent("mac_refresh_everything"), systemImage: "arrow.clockwise") { Daemon.shared.refresh() }
                             .disabled(Daemon.shared.refreshing)
-                            .help("Refresh Everything")
+                            .help(fluent("mac_refresh_everything"))
                     }
                 }
             }
@@ -480,9 +480,9 @@ private struct ShellChrome: ViewModifier {
 
 struct SearchButton: View {
     var body: some View {
-        Button("Search", systemImage: "magnifyingglass") { Command.palette.run() }
+        Button(fluent("search"), systemImage: "magnifyingglass") { Command.palette.run() }
             .keyboardShortcut("f")
-            .help([String(localized: "Search"), Shortcuts.shared.label(.palette)].compactMap { $0 }.joined(separator: "  "))
+            .help([fluent("search"), Shortcuts.shared.label(.palette)].compactMap { $0 }.joined(separator: "  "))
     }
 }
 
@@ -503,10 +503,10 @@ private struct InspectorMode: View {
 private struct InspectorToggle: View {
     var body: some View {
         let shell = Shell.shared
-        Button(shell.inspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing") {
+        Button(shell.inspector ? fluent("mac_hide_inspector") : fluent("mac_show_inspector"), systemImage: "sidebar.trailing") {
             shell.inspector.toggle()
         }
-        .help(shell.inspector ? "Hide Inspector" : "Show Inspector")
+        .help(shell.inspector ? fluent("mac_hide_inspector") : fluent("mac_show_inspector"))
     }
 }
 
@@ -594,14 +594,14 @@ private struct PlaylistRow: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text(playlist.name).lineLimit(1).truncationMode(.tail)
-                    Text(counted(playlist.trackKeys.count, "song")).font(.caption).foregroundStyle(.secondary)
+                    Text(counted(playlist.trackKeys.count, .song)).font(.caption).foregroundStyle(.secondary)
                 }
                 if Playback.shared.isCurrent(.playlist(playlist.id)) {
                     Spacer(minLength: 0)
                     Image(systemName: daemon.playing ? "waveform" : "pause.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tint)
-                        .accessibilityLabel(daemon.playing ? "Playing" : "Paused")
+                        .accessibilityLabel(daemon.playing ? fluent("mac_playing") : fluent("mac_paused"))
                 }
             }
         } icon: {
@@ -654,26 +654,26 @@ private struct SidebarStatus: View {
             }
             if !daemon.network.internetDown, daemon.network.hasLeftSource,
                let source = daemon.sources.first(where: { $0.id == daemon.network.leftSource && !$0.active }) {
-                Button("Return to \(source.name)", systemImage: "wifi") { daemon.selectSource(source.id) }
+                Button(fluent("mac_return_to_arg1", ["v1": source.name]), systemImage: "wifi") { daemon.selectSource(source.id) }
             } else if !daemon.network.internetDown, daemon.network.offlineMode == .automatic {
-                Button("Go Back Online", systemImage: "wifi") { daemon.setOffline(false) }
+                Button(fluent("mac_go_back_online"), systemImage: "wifi") { daemon.setOffline(false) }
             } else if daemon.network.offlineMode != .off || daemon.network.internetDown {
                 Button {
                     daemon.setOffline(false)
                 } label: {
-                    Label(daemon.network.offlineMode == .requested ? "Working Offline" : "No Internet", systemImage: "wifi.slash")
+                    Label(daemon.network.offlineMode == .requested ? fluent("mac_working_offline") : fluent("mac_no_internet"), systemImage: "wifi.slash")
                 }
-                .help(daemon.network.offlineMode == .requested ? "Click to go back online" : "Kopuz plays what it has offline until the connection is back")
+                .help(daemon.network.offlineMode == .requested ? fluent("mac_click_to_go_back_online") : fluent("mac_kopuz_plays_what_it_has_offline"))
                 .disabled(daemon.network.offlineMode != .requested)
             }
             Button {
                 openSettings()
             } label: {
-                Label("Settings", systemImage: "gearshape")
+                Label(fluent("settings"), systemImage: "gearshape")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
-            .help("Settings (\u{2318},)")
+            .help(fluent("settings") + " (⌘,)")
         }
         .buttonStyle(.accessoryBar)
         .lineLimit(1)
@@ -721,8 +721,8 @@ struct SourceMenu: View {
 
     var body: some View {
         Menu {
-            Text("Sources (\(daemon.sources.count))")
-            Picker("Source", selection: Binding(
+            Text(fluent("mac_sources_arg1", ["v1": "\(daemon.sources.count)"]))
+            Picker(fluent("source"), selection: Binding(
                 get: { daemon.activeSource?.id ?? "" },
                 set: { daemon.selectSource($0) }
             )) {
@@ -730,23 +730,23 @@ struct SourceMenu: View {
                     let unavailable = daemon.network.internetDown && !source.worksOffline && !source.active
                     Label("\(source.name) · \(source.service.name.string)", systemImage: unavailable ? "wifi.slash" : source.service.icon.symbol)
                         .foregroundStyle(unavailable ? .secondary : .primary)
-                        .help(unavailable ? "No Internet Connection" : source.name)
+                        .help(unavailable ? fluent("mac_no_internet_connection") : source.name)
                         .tag(source.id)
                 }
             }
             .pickerStyle(.inline)
             SourceAccounts()
             Divider()
-            Toggle("Offline Mode", isOn: Binding(get: { daemon.network.offlineMode != .off }, set: { daemon.setOffline($0) }))
-            Button("Add or Manage Sources…") {
+            Toggle(Strings.label("offline_mode", "Offline Mode"), isOn: Binding(get: { daemon.network.offlineMode != .off }, set: { daemon.setOffline($0) }))
+            Button(fluent("mac_add_or_manage_sources") + "…") {
                 UserDefaults.standard.set("sources", forKey: "settings.tab")
                 openSettings()
             }
-            Button("Settings…") { openSettings() }
+            Button(fluent("settings") + "…") { openSettings() }
         } label: {
             Label {
                 HStack(spacing: 6) {
-                    Text(daemon.activeSource?.name ?? String(localized: "No Source"))
+                    Text(daemon.activeSource?.name ?? fluent("mac_no_source"))
                         .font(.headline)
                         .lineLimit(1)
                     Spacer(minLength: 0)
@@ -769,7 +769,7 @@ struct SourceMenu: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .help("Music source")
+        .help(fluent("mac_music_source"))
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -797,19 +797,19 @@ private struct StatusBanners: View {
             case .failed(let update): offer(update, failed: true)
             case .downloading(let download):
                 HStack {
-                    Text("Downloading Kopuz \(download.version)…")
+                    Text(fluent("mac_downloading_kopuz_arg1", ["v1": download.version]) + "…")
                     ProgressView(value: download.hasTotal ? Double(download.done) : nil, total: max(1, Double(download.total)))
                         .frame(maxWidth: 140)
                 }.padding(8)
             case .ready:
                 HStack {
-                    Text("Kopuz is ready to restart.")
-                    Button("Quit to Update") { NSApp.terminate(nil) }
+                    Text(fluent("mac_kopuz_is_ready_to_restart"))
+                    Button(fluent("mac_quit_to_update")) { NSApp.terminate(nil) }
                 }.padding(8)
             default: EmptyView()
             }
             if daemon.network.internetDown {
-                Label("No Internet Connection", systemImage: "wifi.slash").padding(8)
+                Label(fluent("mac_no_internet_connection"), systemImage: "wifi.slash").padding(8)
             }
             if let job = daemon.runningJobs.first(where: { $0.kind == .scan }) {
                 JobProgressView(job: job).padding(8)
@@ -818,7 +818,7 @@ private struct StatusBanners: View {
                 HStack {
                     Label(error, systemImage: "exclamationmark.triangle").textSelection(.enabled)
                     Spacer()
-                    Button("Dismiss", systemImage: "xmark") { daemon.playbackError = nil }.labelStyle(.iconOnly)
+                    Button(fluent("mac_dismiss"), systemImage: "xmark") { daemon.playbackError = nil }.labelStyle(.iconOnly)
                 }.padding(8)
             }
         }
@@ -830,15 +830,15 @@ private struct StatusBanners: View {
     @ViewBuilder private func offer(_ update: Kopuz_V1_AvailableUpdate, failed: Bool) -> some View {
         if Preferences.shared.window.autoCheckUpdates && dismissed != update.version {
             HStack {
-                Text(failed ? "Couldn’t update to \(update.version)" : "Kopuz \(update.version) is available")
+                Text(failed ? fluent("mac_couldn_t_update_to_arg1", ["v1": update.version]) : fluent("mac_kopuz_arg1_is_available", ["v1": update.version]))
                 Spacer()
                 if update.installable {
-                    Button(failed ? "Retry" : "Install") { daemon.installUpdate() }
+                    Button(failed ? fluent("retry") : fluent("plugin_install")) { daemon.installUpdate() }
                 }
                 if let url = URL(string: update.releaseURL), url.scheme == "https" {
-                    Link("View Release", destination: url)
+                    Link(Strings.label("view_release", "View Release"), destination: url)
                 }
-                Button("Dismiss", systemImage: "xmark") { dismissed = update.version }.labelStyle(.iconOnly)
+                Button(fluent("mac_dismiss"), systemImage: "xmark") { dismissed = update.version }.labelStyle(.iconOnly)
             }.padding(8)
         }
     }
@@ -848,10 +848,10 @@ private struct Connecting: View {
     private var daemon: Daemon { .shared }
     @State private var delayed = false
 
-    private var title: LocalizedStringKey {
-        if daemon.setupFailed { return "Couldn’t Connect to Kopuz" }
-        if daemon.starting { return "Starting Kopuz" }
-        return daemon.attempts == 0 ? "Connecting to Kopuz" : "Reconnecting to Kopuz (Attempt \(daemon.attempts))"
+    private var title: String {
+        if daemon.setupFailed { return fluent("mac_couldn_t_connect_to_kopuz") }
+        if daemon.starting { return fluent("mac_starting_kopuz") }
+        return daemon.attempts == 0 ? fluent("mac_connecting_to_kopuz") : fluent("mac_reconnecting_to_kopuz_attempt_arg1", ["v1": "\(daemon.attempts)"])
     }
 
     var body: some View {
@@ -863,11 +863,11 @@ private struct Connecting: View {
             }
         } actions: {
             if daemon.setupFailed {
-                Button("Quit Kopuz") { NSApp.terminate(nil) }
+                Button(fluent("tray_quit")) { NSApp.terminate(nil) }
             } else {
                 ProgressView().controlSize(.small)
                 if delayed && !daemon.starting {
-                    Button("Retry Now") { daemon.retryNow() }
+                    Button(Strings.label("retry_now", "Retry Now")) { daemon.retryNow() }
                 }
             }
         }
@@ -886,11 +886,11 @@ private struct Welcome: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Welcome to Kopuz", systemImage: "music.note.house")
+            Label(fluent("welcome_title"), systemImage: "music.note.house")
         } description: {
-            Text("Add your music to get started: folders on this Mac, a server like Jellyfin or Navidrome, or a streaming service.")
+            Text(fluent("mac_add_your_music_to_get_started"))
         } actions: {
-            Button("Add Music…") { adding = true }
+            Button(fluent("mac_add_music") + "…") { adding = true }
                 .glassButton(prominent: true)
                 .controlSize(.large)
         }

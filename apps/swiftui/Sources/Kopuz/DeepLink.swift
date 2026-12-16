@@ -155,7 +155,7 @@ struct LinkHandler: ViewModifier {
                 do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
                 drain()
             }
-            .alert("This link can’t be opened", isPresented: $invalidLink) {}
+            .alert(Strings.label("link_unknown", "This link can’t be opened"), isPresented: $invalidLink) {}
             .onChange(of: daemon.connected) { drain() }
             .sheet(item: $offer) { offer in
                 AddSourceSheet(offer: offer) { id in daemon.selectSource(id) }

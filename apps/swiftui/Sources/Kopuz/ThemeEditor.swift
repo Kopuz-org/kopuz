@@ -54,11 +54,11 @@ struct ThemeEditor: View {
                 editor
             }
             HStack {
-                Button("Cancel", role: .cancel) { choose(.cancel) }.keyboardShortcut(.cancelAction)
-                if dirty { Text("Edited").foregroundStyle(.secondary) }
+                Button(fluent("cancel"), role: .cancel) { choose(.cancel) }.keyboardShortcut(.cancelAction)
+                if dirty { Text(fluent("mac_edited")).foregroundStyle(.secondary) }
                 Spacer()
-                Button("Reset") { choose(.reset) }.disabled(!dirty)
-                Button("Save") {
+                Button(fluent("theme_reset")) { choose(.reset) }.disabled(!dirty)
+                Button(fluent("save")) {
                     prefs.saveTheme(id: selected, name: name, vars: draft.vars)
                     dismiss()
                 }
@@ -70,14 +70,14 @@ struct ThemeEditor: View {
         }
         .frame(minWidth: 804, idealWidth: 860, minHeight: 450, idealHeight: 600)
         .interactiveDismissDisabled(dirty)
-        .confirmationDialog(deleting ? "Delete this theme?" : "Discard unsaved changes?",
+        .confirmationDialog(deleting ? fluent("mac_delete_this_theme_question") : fluent("mac_discard_unsaved_changes_question"),
                             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                             presenting: pending) { next in
-            Button(deleting ? "Delete" : "Discard", role: .destructive) { change(next) }
-            Button("Cancel", role: .cancel) {}
+            Button(deleting ? fluent("delete") : fluent("discard_changes"), role: .destructive) { change(next) }
+            Button(fluent("cancel"), role: .cancel) {}
         }
-        .confirmationDialog("Publish this theme, author name and description to the community?", isPresented: $confirming) {
-            Button("Submit") { submit() }
+        .confirmationDialog(fluent("mac_publish_this_theme_author_name_and_question"), isPresented: $confirming) {
+            Button(fluent("mac_submit")) { submit() }
         }
         .onChange(of: preview ? draft.vars : nil) { _, variables in
             prefs.window.preview = variables.map { WindowTheme($0) }
@@ -92,7 +92,7 @@ struct ThemeEditor: View {
         List(selection: Binding(get: { selected }, set: { id in
             if let id, id != selected { choose(.open(id)) }
         })) {
-            Section("Saved Themes") {
+            Section(fluent("mac_saved_themes")) {
                 ForEach(saved, id: \.self) { id in
                     let theme = prefs.config.customThemes[id]
                     Label {
@@ -107,9 +107,9 @@ struct ThemeEditor: View {
         .listStyle(.sidebar)
         .bottomBar {
             HStack {
-                Button("New Theme", systemImage: "plus") { choose(.open(nil)) }
+                Button(fluent("new_theme"), systemImage: "plus") { choose(.open(nil)) }
                 Spacer()
-                Button("Delete", systemImage: "trash", role: .destructive) { choose(.delete) }
+                Button(fluent("delete"), systemImage: "trash", role: .destructive) { choose(.delete) }
                     .labelStyle(.iconOnly)
                     .disabled(selected == nil || selected == prefs.config.theme && prefs.lock(.theme) != nil)
                     .setting(.customThemes)
@@ -121,51 +121,51 @@ struct ThemeEditor: View {
     private var editor: some View {
         GroupedSettingsForm {
             Section {
-                TextField("Name", text: $draft.name)
+                TextField(fluent("source_name"), text: $draft.name)
                 HStack {
-                    Button("Duplicate") {
-                        new(ThemeDocument(name: name.isEmpty ? "My Custom Theme" : "Copy of \(name)", vars: draft.vars))
+                    Button(fluent("duplicate")) {
+                        new(ThemeDocument(name: name.isEmpty ? fluent("my_custom_theme") : fluent("mac_copy_of_arg1", ["v1": "\(name)"]), vars: draft.vars))
                     }
-                    Button("Import…") { importFile() }
-                    Button("Export…") {
+                    Button(fluent("import") + "…") { importFile() }
+                    Button(fluent("export") + "…") {
                         do { try draft.export() } catch { problem = error.localizedDescription }
                     }
                 }
                 if let problem { Text(problem).foregroundStyle(.red) }
             }
-            Section("Quick Start") {
+            Section(fluent("theme_quick_start")) {
                 HStack {
-                    ColorPicker("Seed", selection: $seed, supportsOpacity: false)
-                    Picker("Appearance", selection: $dark) {
-                        Text("Dark").tag(true)
-                        Text("Light").tag(false)
+                    ColorPicker(fluent("mac_seed"), selection: $seed, supportsOpacity: false)
+                    Picker(fluent("appearance"), selection: $dark) {
+                        Text(fluent("theme_group_dark")).tag(true)
+                        Text(fluent("theme_group_light")).tag(false)
                     }
                     .labelsHidden().pickerStyle(.segmented).fixedSize()
-                    Button("Generate") {
+                    Button(fluent("theme_generate")) {
                         imageTask?.cancel()
                         draft.vars = ThemeColors.generated(from: seed, dark: dark)
                     }
                 }
                 HStack {
-                    Menu("From Preset") {
+                    Menu(fluent("mac_from_preset")) {
                         ForEach(ThemeColors.builtIns, id: \.id) { theme in
                             Button(ThemeColors.title(theme.id)) { apply(theme.vars) }
                         }
                     }.fixedSize()
-                    Button("From Image…") { pickImage() }
-                    Button("From Cover") { useCover() }
+                    Button(fluent("theme_from_image") + "…") { pickImage() }
+                    Button(fluent("mac_from_cover")) { useCover() }
                         .disabled(Daemon.shared.playingArtwork == nil)
                 }
             }
-            Section("Preview") {
+            Section(fluent("preview")) {
                 ThemeSample(vars: draft.vars)
-                Toggle("Live Preview", isOn: $preview)
+                Toggle(fluent("theme_live_preview"), isOn: $preview)
                 if let ratio = ThemeColors.minimumContrast(draft.vars), ratio < 4.5 {
-                    Label("Low contrast (\(ratio, format: .number.precision(.fractionLength(2))) to 1). Aim for at least 4.5 to 1.",
+                    Label(fluent("mac_low_contrast_arg1_to_1_aim", ["v1": Double(ratio).formatted(.number.precision(.fractionLength(2)).locale(Strings.locale))]),
                           systemImage: "exclamationmark.triangle")
                 }
             }
-            Section("Colors") {
+            Section(fluent("colors")) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 246), spacing: 22)], spacing: 10) {
                     ForEach(ThemeColors.keys, id: \.self) { key in
                         ThemeColorField(key: key, value: Binding(
@@ -174,10 +174,10 @@ struct ThemeEditor: View {
                     }
                 }
             }
-            DisclosureGroup("Share with the Community") {
-                TextField("Author", text: $author)
-                TextField("Description", text: $details)
-                Button("Submit…") { confirming = true }
+            DisclosureGroup(fluent("mac_share_with_the_community")) {
+                TextField(fluent("theme_share_author"), text: $author)
+                TextField(fluent("playlist_description"), text: $details)
+                Button(fluent("mac_submit") + "…") { confirming = true }
                     .disabled(submitting || author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.isEmpty)
                 if let result { Text(result) }
             }
@@ -254,7 +254,7 @@ struct ThemeEditor: View {
 
     private func generate(from image: NSImage?) {
         guard let image, let samples = CoverWash.sample(image), let first = samples.first else {
-            problem = String(localized: "Couldn’t read colors from this image.")
+            problem = fluent("mac_couldn_t_read_colors_from_this_image")
             return
         }
         problem = nil
@@ -275,7 +275,7 @@ struct ThemeEditor: View {
             guard let api = Daemon.shared.api else { return }
             do {
                 _ = try await api.submitCommunityTheme(submission)
-                result = String(localized: "Theme submitted.")
+                result = fluent("mac_theme_submitted")
             } catch { result = Daemon.describe(error) }
         }
     }
@@ -288,7 +288,7 @@ private struct ThemeColorField: View {
     @FocusState private var editing: Bool
 
     private var title: String {
-        key == "bg" ? String(localized: "Background") : key.replacingOccurrences(of: "-", with: " ").capitalized
+        fluent(key)
     }
 
     var body: some View {
@@ -297,7 +297,7 @@ private struct ThemeColorField: View {
                 get: { Color(hex: value) ?? .primary },
                 set: { value = ThemeColors.hex($0) }
             ), supportsOpacity: false)
-            TextField("\(title) Hex", text: $input)
+            TextField(fluent("mac_arg1_hex", ["v1": "\(title)"]), text: $input)
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
                 .font(.body.monospaced())
@@ -333,8 +333,8 @@ private struct ThemeSample: View {
                 .frame(width: 48, height: 48)
                 .background(colors["raised"] ?? .gray, in: .rect(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 4) {
-                Text("Now Playing").font(.headline).foregroundStyle(colors["text"] ?? .primary)
-                Text("Artist and album").foregroundStyle(colors["text-muted"] ?? .secondary)
+                Text(Strings.label("interface_notifications_track", "Now Playing")).font(.headline).foregroundStyle(colors["text"] ?? .primary)
+                Text(fluent("mac_artist_and_album")).foregroundStyle(colors["text-muted"] ?? .secondary)
             }
             Spacer()
             Image(systemName: "heart.fill").foregroundStyle(colors["highlight"] ?? .pink)

@@ -8,7 +8,7 @@ struct RowEdits {
     var moveUp: (() -> Void)?
     var moveDown: (() -> Void)?
     var remove: (() -> Void)?
-    var removeTitle: LocalizedStringKey = "Remove from Playlist"
+    var removeTitle: String = fluent("remove_from_playlist")
     /// Deleting the songs' files, offered where the source deletes from disk.
     var delete = false
 }
@@ -44,25 +44,25 @@ struct TrackMenu: View {
         if !tracks.isEmpty {
             if tracks.count > 1 { Text("\(tracks[0].title) +\(tracks.count - 1)") }
             if let play {
-                Button("Play", systemImage: "play", action: play)
+                Button(fluent("play"), systemImage: "play", action: play)
             }
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+            Button(fluent("play_next"), systemImage: "text.line.first.and.arrowtriangle.forward") {
                 daemon.enqueue(tracks, next: true)
             }
-            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+            Button(fluent("add_to_queue"), systemImage: "text.line.last.and.arrowtriangle.forward") {
                 daemon.enqueue(tracks, next: false)
             }
             if let one, capabilities.trackRadio {
-                Button("Start Station", systemImage: "dot.radiowaves.left.and.right") {
+                Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") {
                     daemon.play(.trackRadio(one.key))
                 }
             }
             if let one, capabilities.sonicPath {
-                Button("Start Sonic Path Here", systemImage: "point.bottomleft.filled.forward.to.point.topright.scurvepath") {
+                Button(Strings.label("sonic_path_start", "Start Sonic Path Here"), systemImage: "point.bottomleft.filled.forward.to.point.topright.scurvepath") {
                     SonicPathStart.shared.mark(one.key)
                 }
                 if SonicPathStart.shared.from != nil {
-                    Button("Sonic Path to Here", systemImage: "point.bottomleft.forward.to.point.topright.filled.scurvepath") {
+                    Button(Strings.label("sonic_path_end", "Sonic Path to Here"), systemImage: "point.bottomleft.forward.to.point.topright.filled.scurvepath") {
                         SonicPathStart.shared.finish(at: one.key)
                     }
                 }
@@ -73,7 +73,7 @@ struct TrackMenu: View {
                 AddToPlaylistMenu { tracks }
             }
             let favorite = keys.allSatisfy(daemon.isFavorite)
-            Button(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "heart.slash" : "heart") {
+            Button(favorite ? fluent("remove_from_favorites") : fluent("add_to_favorites"), systemImage: favorite ? "heart.slash" : "heart") {
                 for key in keys { daemon.setFavorite(key, !favorite) }
             }
             if capabilities.ratings {
@@ -84,7 +84,7 @@ struct TrackMenu: View {
                 CatalogRateItems(item: catalog)
             }
             if let one, capabilities.dontRecommend {
-                Button("Don't Recommend", systemImage: "hand.thumbsdown") { dontRecommend(one) }
+                Button(fluent("dont_recommend"), systemImage: "hand.thumbsdown") { dontRecommend(one) }
             }
 
             if capabilities.downloads || capabilities.ripAudio || hub.room != nil {
@@ -92,41 +92,41 @@ struct TrackMenu: View {
             }
             if capabilities.downloads {
                 if tracks.allSatisfy(\.offline) {
-                    Button("Remove Download", systemImage: "arrow.down.circle.dotted") { daemon.removeDownloads(keys) }
+                    Button(fluent("remove_download"), systemImage: "arrow.down.circle.dotted") { daemon.removeDownloads(keys) }
                 } else {
                     DownloadButton(keys: tracks.filter { !$0.offline }.map(\.key))
                 }
             }
             if capabilities.ripAudio {
-                Button("Save Audio To…", systemImage: "square.and.arrow.down") { daemon.ripAudio(keys) }
+                Button(fluent("mac_save_audio_to") + "…", systemImage: "square.and.arrow.down") { daemon.ripAudio(keys) }
             }
             if hub.room != nil {
-                Button("Add to Jam", systemImage: "person.2.wave.2") { hub.enqueue(keys) }
+                Button(fluent("mac_add_to_jam"), systemImage: "person.2.wave.2") { hub.enqueue(keys) }
             }
 
             if let one {
                 Divider()
                 if one.credits.contains(where: { !$0.key.isEmpty }) {
-                    Button("Go to Artist", systemImage: "music.microphone") { shell.openArtist(of: one) }
+                    Button(Strings.label("go_to_artist", "Go to Artist"), systemImage: "music.microphone") { shell.openArtist(of: one) }
                 }
                 if !one.albumID.isEmpty {
-                    Button("Go to Album", systemImage: "square.stack") { shell.openAlbum(of: one) }
+                    Button(Strings.label("go_to_album", "Go to Album"), systemImage: "square.stack") { shell.openAlbum(of: one) }
                 }
-                Button("Copy Link", systemImage: "link") { daemon.copyTrackLink(one.key) }
-                Button("Get Info", systemImage: "info.circle") { TagSheets.shared.sheet = .info(one) }
+                Button(fluent("mac_copy_link"), systemImage: "link") { daemon.copyTrackLink(one.key) }
+                Button(fluent("mac_get_info"), systemImage: "info.circle") { TagSheets.shared.sheet = .info(one) }
             } else if tracks.count > 1, capabilities.editTags {
                 Divider()
-                Button("Edit Info…", systemImage: "info.circle") { TagSheets.shared.sheet = .batch(tracks) }
+                Button(fluent("mac_edit_info") + "…", systemImage: "info.circle") { TagSheets.shared.sheet = .batch(tracks) }
             }
             PluginActionItems(place: .track, tracks: keys)
 
             if edits.moveUp != nil || edits.moveDown != nil {
                 Divider()
                 if let moveUp = edits.moveUp {
-                    Button("Move Up", systemImage: "chevron.up", action: moveUp)
+                    Button(Strings.label("move_up", "Move Up"), systemImage: "chevron.up", action: moveUp)
                 }
                 if let moveDown = edits.moveDown {
-                    Button("Move Down", systemImage: "chevron.down", action: moveDown)
+                    Button(Strings.label("move_down", "Move Down"), systemImage: "chevron.down", action: moveDown)
                 }
             }
             let history = catalog.map { CatalogHistoryItem.offered($0) } ?? false
@@ -140,7 +140,7 @@ struct TrackMenu: View {
                     CatalogHistoryItem(item: catalog)
                 }
                 if deletes {
-                    Button("Delete from Disk…", systemImage: "trash", role: .destructive) {
+                    Button(fluent("delete_from_disk") + "…", systemImage: "trash", role: .destructive) {
                         daemon.confirmDelete(tracks)
                     }
                 }
@@ -153,7 +153,7 @@ struct TrackMenu: View {
         Task {
             if await daemon.perform({ try await $0.dontRecommend(.with { $0.key = key }) }) != nil {
                 if daemon.track?.key == key { daemon.next() }
-                daemon.raise(Notice(level: .info, text: String(localized: "You'll hear less like this")))
+                daemon.raise(Notice(level: .info, text: fluent("mac_you_ll_hear_less_like_this")))
             }
         }
     }
@@ -164,12 +164,12 @@ struct TrackMenu: View {
 struct AddToPlaylistMenu: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
-    var title: LocalizedStringKey = "Add to Playlist"
+    var title: String = fluent("add_to_playlist")
     let tracks: () async -> [Track]
 
     var body: some View {
         Menu(title, systemImage: "text.badge.plus") {
-            Button("New Playlist…", systemImage: "plus") {
+            Button(fluent("mac_new_playlist") + "…", systemImage: "plus") {
                 Task {
                     let picked = await tracks()
                     if !picked.isEmpty { shell.prompt = .newPlaylist(picked) }
@@ -193,12 +193,12 @@ struct RatingMenu: View {
     let keys: [String]
 
     var body: some View {
-        Menu("Rating", systemImage: "star") {
+        Menu(fluent("library_column_rating"), systemImage: "star") {
             ForEach(1...5, id: \.self) { stars in
                 Button(String(repeating: "\u{2605}", count: stars)) { rate(UInt32(stars)) }
             }
             Divider()
-            Button("Clear Rating") { rate(0) }
+            Button(Strings.label("clear_rating", "Clear Rating")) { rate(0) }
         }
     }
 
@@ -232,10 +232,10 @@ struct CatalogRateItems: View {
         let actions = item.actions
         if Self.offered(actions) {
             let rating = CatalogChanges.shared.rating(item)
-            Button(rating == .like ? "Remove Like" : "Like", systemImage: rating == .like ? "hand.thumbsup.fill" : "hand.thumbsup") {
+            Button(rating == .like ? Strings.label("catalog_unlike", "Remove Like") : fluent("catalog_like"), systemImage: rating == .like ? "hand.thumbsup.fill" : "hand.thumbsup") {
                 rate(rating == .like ? .none : .like)
             }
-            Button(rating == .dislike ? "Remove Dislike" : "Dislike", systemImage: rating == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown") {
+            Button(rating == .dislike ? Strings.label("catalog_undislike", "Remove Dislike") : fluent("catalog_dislike"), systemImage: rating == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown") {
                 rate(rating == .dislike ? .none : .dislike)
             }
         }
@@ -258,7 +258,7 @@ struct CatalogHistoryItem: View {
 
     var body: some View {
         if Self.offered(item) {
-            Button("Remove from History", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") {
+            Button(Strings.label("catalog_remove_history", "Remove from History"), systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") {
                 CatalogChanges.shared.remove(item, changed: changed)
             }
         }
@@ -280,15 +280,15 @@ struct AlbumMenu: View {
         let capabilities = daemon.capabilities
         let keys = (tracks ?? []).map(\.key)
         if playback {
-            Button("Play", systemImage: "play") { Playback.shared.play(.album(id)) }
-            Button("Shuffle", systemImage: "shuffle") { Playback.shared.play(.album(id), shuffle: true) }
+            Button(fluent("play"), systemImage: "play") { Playback.shared.play(.album(id)) }
+            Button(fluent("shuffle"), systemImage: "shuffle") { Playback.shared.play(.album(id), shuffle: true) }
         }
-        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+        Button(fluent("add_to_queue"), systemImage: "text.line.last.and.arrowtriangle.forward") {
             Task { daemon.enqueue(await songs(), next: false) }
         }
         .disabled(tracks?.isEmpty == true)
         if capabilities.albumRadio {
-            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(id)) }
+            Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(id)) }
         }
         PinItem(pin: .init(kind: .album, id: id, name: title))
         if capabilities.editTags {
@@ -303,35 +303,35 @@ struct AlbumMenu: View {
             Divider()
         }
         if let tracks {
-            DownloadItems(tracks: tracks, title: "Download")
+            DownloadItems(tracks: tracks, title: fluent("downloader_download"))
         } else if capabilities.downloads {
-            Button("Download", systemImage: "arrow.down.circle") {
+            Button(fluent("downloader_download"), systemImage: "arrow.down.circle") {
                 Task { daemon.download(await songs().filter { !$0.offline }.map(\.key)) }
             }
-            Button("Remove Download", systemImage: "arrow.down.circle.dotted") {
+            Button(fluent("remove_download"), systemImage: "arrow.down.circle.dotted") {
                 Task { daemon.removeDownloads(await songs().filter(\.offline).map(\.key)) }
             }
         }
         if capabilities.ripAudio {
-            Button("Save Audio To…", systemImage: "square.and.arrow.down") {
+            Button(fluent("mac_save_audio_to") + "…", systemImage: "square.and.arrow.down") {
                 Task { daemon.ripAudio(await songs().map(\.key)) }
             }
             .disabled(tracks?.isEmpty == true)
         }
         if Hub.shared.room != nil {
-            Button("Add to Jam", systemImage: "person.2.wave.2") {
+            Button(fluent("mac_add_to_jam"), systemImage: "person.2.wave.2") {
                 Task { Hub.shared.enqueue(await songs().map(\.key)) }
             }
             .disabled(tracks?.isEmpty == true)
         }
         PluginActionItems(place: .album, tracks: keys, album: id)
         Divider()
-        Button("Copy Link", systemImage: "link") {
+        Button(fluent("mac_copy_link"), systemImage: "link") {
             Task { daemon.copyAlbumLink(id, firstSong: await songs().first?.key) }
         }
         Divider()
         let fromDisk = capabilities.deleteFromDisk
-        Button(fromDisk ? "Delete Album…" : "Remove from Cache…", systemImage: "trash", role: .destructive) {
+        Button(fromDisk ? fluent("delete_album") + "…" : fluent("remove_from_cache") + "…", systemImage: "trash", role: .destructive) {
             daemon.confirmDeleteAlbum(id: id, title: title)
         }
     }
@@ -356,34 +356,34 @@ struct ArtistMenu: View {
         let capabilities = daemon.capabilities
         let keys = (tracks ?? []).map(\.key)
         if playback {
-            Button("Play", systemImage: "play") { Playback.shared.play(.artist(key)) }
-            Button("Shuffle", systemImage: "shuffle") { Playback.shared.play(.artist(key), shuffle: true) }
+            Button(fluent("play"), systemImage: "play") { Playback.shared.play(.artist(key)) }
+            Button(fluent("shuffle"), systemImage: "shuffle") { Playback.shared.play(.artist(key), shuffle: true) }
         }
-        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+        Button(fluent("add_to_queue"), systemImage: "text.line.last.and.arrowtriangle.forward") {
             Task { daemon.enqueue(await songs(), next: false) }
         }
         .disabled(tracks?.isEmpty == true)
         if capabilities.artistRadio {
-            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.artistRadio(key)) }
+            Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") { daemon.play(.artistRadio(key)) }
         }
         if let remote, remote.hasMixRadio {
-            Button("Start Mix", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(remote.mixRadio)) }
+            Button(fluent("mac_start_mix"), systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(remote.mixRadio)) }
         }
         PinItem(pin: .init(kind: .artist, id: key, name: name ?? key))
         if capabilities.editTags {
             ArtworkActions(target: .with { $0.artistKey = key })
         }
-        Button("Refresh Artist Artwork", systemImage: "arrow.clockwise") {
+        Button(fluent("mac_refresh_artist_artwork"), systemImage: "arrow.clockwise") {
             Task { _ = await daemon.perform { [key] in try await $0.refreshArtistArtwork(.with { $0.keys = [key] }) } }
         }
         if let tracks, capabilities.downloads {
             Divider()
-            DownloadItems(tracks: tracks, title: "Download All")
+            DownloadItems(tracks: tracks, title: fluent("mac_download_all"))
         }
         if let remote, remote.hasWebURL, let url = URL(string: remote.webURL) {
             Divider()
             ShareLink(item: url)
-            Button("Copy Link", systemImage: "link") { daemon.copyLink(url.absoluteString) }
+            Button(fluent("mac_copy_link"), systemImage: "link") { daemon.copyLink(url.absoluteString) }
         }
         PluginActionItems(place: .artist, tracks: keys, artist: key)
     }
@@ -402,20 +402,20 @@ struct FolderMenu: View {
     var body: some View {
         PinItem(pin: .init(kind: .folder, id: folder.id, name: folder.name))
         Divider()
-        Button("Rename Folder…", systemImage: "pencil", action: rename)
+        Button(fluent("rename_folder") + "…", systemImage: "pencil", action: rename)
         Divider()
-        Button("Delete Folder…", systemImage: "trash", role: .destructive, action: delete)
+        Button(fluent("delete_folder") + "…", systemImage: "trash", role: .destructive, action: delete)
     }
 
     func rename() {
         let alert = NSAlert()
-        alert.messageText = String(localized: "Rename Folder")
+        alert.messageText = fluent("rename_folder")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
         field.stringValue = folder.name
-        field.placeholderString = String(localized: "Folder Name")
+        field.placeholderString = fluent("mac_folder_name")
         alert.accessoryView = field
-        alert.addButton(withTitle: String(localized: "Rename"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: fluent("mac_rename"))
+        alert.addButton(withTitle: fluent("cancel"))
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let name = field.stringValue.trimmingCharacters(in: .whitespaces)
@@ -432,10 +432,10 @@ struct FolderMenu: View {
 
     func delete() {
         let alert = NSAlert()
-        alert.messageText = String(localized: "Delete \u{201C}\(folder.name)\u{201D}?")
-        alert.informativeText = String(localized: "The playlists in it are kept.")
-        alert.addButton(withTitle: String(localized: "Delete"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.messageText = fluent("mac_delete_named_arg1_question", ["v1": folder.name])
+        alert.informativeText = fluent("mac_the_playlists_in_it_are_kept")
+        alert.addButton(withTitle: fluent("delete"))
+        alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let id = folder.id
@@ -475,7 +475,7 @@ extension Daemon {
             for key in keys {
                 guard await perform({ try await $0.removeDownload(.with { $0.key = key }) }) != nil else { return }
             }
-            raise(Notice(level: .info, text: String(localized: "Removed \(counted(keys.count, "download"))")))
+            raise(Notice(level: .info, text: fluent("mac_removed_arg1", ["v1": counted(keys.count, .download)])))
         }
     }
 
@@ -494,11 +494,11 @@ extension Daemon {
         guard !tracks.isEmpty else { return }
         let alert = NSAlert()
         alert.messageText = tracks.count == 1
-            ? String(localized: "Delete \u{201C}\(tracks[0].title)\u{201D} from Disk?")
-            : String(localized: "Delete \(counted(tracks.count, "song")) from Disk?")
-        alert.informativeText = String(localized: "This can't be undone.")
-        alert.addButton(withTitle: String(localized: "Delete"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+            ? fluent("mac_delete_named_arg1_from_disk_question", ["v1": tracks[0].title])
+            : fluent("mac_delete_arg1_from_disk_question", ["v1": counted(tracks.count, .song)])
+        alert.informativeText = fluent("mac_this_can_t_be_undone")
+        alert.addButton(withTitle: fluent("delete"))
+        alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let keys = tracks.map(\.key)
@@ -516,13 +516,13 @@ extension Daemon {
         let fromDisk = capabilities.deleteFromDisk
         let alert = NSAlert()
         alert.messageText = fromDisk
-            ? String(localized: "Delete \u{201C}\(title)\u{201D}?")
-            : String(localized: "Remove \u{201C}\(title)\u{201D} from the Cache?")
+            ? fluent("mac_delete_named_arg1_question", ["v1": "\(title)"])
+            : fluent("mac_remove_named_arg1_from_the_cache_question", ["v1": "\(title)"])
         alert.informativeText = fromDisk
-            ? String(localized: "Its files are deleted from disk. This can't be undone.")
-            : String(localized: "It stays at the source.")
-        alert.addButton(withTitle: fromDisk ? String(localized: "Delete") : String(localized: "Remove"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+            ? fluent("mac_its_files_are_deleted_from_disk")
+            : fluent("mac_it_stays_at_the_source")
+        alert.addButton(withTitle: fromDisk ? fluent("delete") : fluent("remove"))
+        alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {

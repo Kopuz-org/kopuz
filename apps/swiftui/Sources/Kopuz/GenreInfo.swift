@@ -45,7 +45,18 @@ struct GenreInfo: Identifiable {
 }
 
 struct GenreOrder {
-    enum Column: String, CaseIterable { case title = "Song", artist = "Artist", album = "Album", time = "Time" }
+    enum Column: String, CaseIterable {
+        case title = "Song", artist = "Artist", album = "Album", time = "Time"
+
+        var displayName: String {
+            switch self {
+            case .title: fluent("track_version_song")
+            case .artist: fluent("artist")
+            case .album: fluent("album")
+            case .time: fluent("time")
+            }
+        }
+    }
     private(set) var column: Column?
     private(set) var descending = false
 

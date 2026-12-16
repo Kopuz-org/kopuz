@@ -41,10 +41,10 @@ struct PlaylistImportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Import Playlist").font(.headline)
-            Button("Choose M3U, M3U8, or CSV File…") { chooseFile() }
+            Text(fluent("mac_import_playlist")).font(.headline)
+            Button(fluent("mac_choose_m3u_m3u8_or_csv_file") + "…") { chooseFile() }
             Divider()
-            TextField("Public Spotify playlist or album link", text: $link)
+            TextField(fluent("mac_public_spotify_playlist_or_album_link"), text: $link)
                 .textFieldStyle(.roundedBorder)
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -54,8 +54,8 @@ struct PlaylistImportSheet: View {
             HStack {
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Import Link") {
+                Button(fluent("cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(fluent("mac_import_link")) {
                     let url = trimmed
                     run { .external(.with { $0.link = url }) }
                 }

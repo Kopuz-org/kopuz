@@ -18,7 +18,7 @@ struct FoldersPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                PageHeader(title: "Folders") {
+                PageHeader(title: fluent("folders")) {
                     if let path {
                         breadcrumbs(path)
                     }
@@ -43,7 +43,7 @@ struct FoldersPage: View {
                             .glassButton()
                             .help(folder)
                             .contextMenu {
-                                Button("Show in Finder", systemImage: "folder") {
+                                Button(fluent("mac_show_in_finder"), systemImage: "folder") {
                                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
                                 }
                             }
@@ -51,14 +51,14 @@ struct FoldersPage: View {
                     }
                     .padding(.horizontal, 28)
                 } else if path == nil {
-                    ContentUnavailableView("No Music Folders", systemImage: "folder", description: Text("Add folders to this source in Settings."))
+                    ContentUnavailableView(fluent("mac_no_music_folders"), systemImage: "folder", description: Text(fluent("mac_add_folders_to_this_source_in_settings")))
                         .frame(maxWidth: .infinity, minHeight: 280)
                 }
                 if path != nil {
                     Loadable(value: tracks, error: error, isEmpty: \.isEmpty) { tracks in
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(alignment: .center) {
-                                SectionHeading(title: "Songs")
+                                SectionHeading(title: fluent("search_filter_songs"))
                                 Spacer()
                                 let list = PlayTarget.songs("folder\u{1F}\(path ?? "")")
                                 PlayButtons(target: list) {
@@ -76,7 +76,7 @@ struct FoldersPage: View {
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle(path.map { ($0 as NSString).lastPathComponent } ?? String(localized: "Folders"))
+        .navigationTitle(path.map { ($0 as NSString).lastPathComponent } ?? fluent("folders"))
         .task(id: path) {
             guard let path else { return }
             children = []
@@ -96,7 +96,7 @@ struct FoldersPage: View {
             trail.append(current)
         }
         return HStack(spacing: 4) {
-            Button("All Folders") { self.path = nil }
+            Button(fluent("mac_all_folders")) { self.path = nil }
                 .buttonStyle(.link)
             ForEach(trail, id: \.self) { step in
                 Image(systemName: "chevron.right")
@@ -146,7 +146,7 @@ struct SourceAccounts: View {
     var body: some View {
         Group {
             if accounts.count > 1, let source = daemon.activeSource {
-                Picker("Account", selection: Binding(
+                Picker(fluent("source_account"), selection: Binding(
                     get: { accounts.firstIndex(where: \.active) ?? 0 },
                     set: { switchTo(accounts[$0], on: source.id) }
                 )) {
@@ -244,7 +244,7 @@ struct AudioOutputMenu: View {
             Button { open.toggle() } label: { label }
             .buttonStyle(.plain)
             .help(help)
-            .accessibilityLabel("Audio Output")
+            .accessibilityLabel(fluent("mac_audio_output"))
             .accessibilityValue(deviceName ?? "")
             .popover(isPresented: $open, arrowEdge: .bottom) {
                 PopoverContent { outputList }
@@ -257,17 +257,17 @@ struct AudioOutputMenu: View {
 
     private var outputList: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Audio Output")
+            Text(fluent("mac_audio_output"))
                 .font(.subheadline.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-            if loadingOutputs { ProgressView("Finding outputs…").controlSize(.small) }
+            if loadingOutputs { ProgressView(fluent("mac_finding_outputs") + "…").controlSize(.small) }
             VStack(alignment: .leading, spacing: 2) {
                 let route = outputs.first(where: \.isDefault)
                 let current = daemon.output.flatMap { $0.systemDefault ? $0 : nil }
                 let name = route?.name ?? current?.name
                 outputRow(
                     id: "",
-                    title: name.map { "System Default (\($0))" } ?? "System Default",
+                    title: name.map { fluent("mac_system_default_arg1", ["v1": "\($0)"]) } ?? Strings.label("sign_in_browser_auto", "System Default"),
                     symbol: route?.kind.symbol ?? current?.kind.symbol ?? "hifispeaker"
                 )
                 ForEach(outputs, id: \.id) { output in
@@ -276,7 +276,7 @@ struct AudioOutputMenu: View {
             }
             .disabled(!daemon.connected || daemon.external != nil || preferences.lock(.outputDevice) != nil)
             if daemon.external != nil {
-                Text("Local outputs apply when Kopuz plays audio directly.")
+                Text(fluent("mac_local_outputs_apply_when_kopuz_plays"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -290,14 +290,14 @@ struct AudioOutputMenu: View {
             }
             if !available.isEmpty || playingAway || loadingReceivers || receiverError != nil {
                 Divider()
-                Text("Play On")
+                Text(Strings.label("external_play_on", "Play On"))
                     .font(.subheadline.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                AudioOutputRow(title: "This Mac", symbol: "laptopcomputer", selected: !playingAway) {
+                AudioOutputRow(title: fluent("mac_this_mac"), symbol: "laptopcomputer", selected: !playingAway) {
                     if playingAway { select(nil, source: source) }
                 }
                 .disabled(selecting)
-                if loadingReceivers { ProgressView("Finding devices…").controlSize(.small) }
+                if loadingReceivers { ProgressView(fluent("mac_finding_devices") + "…").controlSize(.small) }
                 if let receiverError { failure(receiverError) }
                 ForEach(available, id: \.id) { receiver in
                     AudioOutputRow(
@@ -313,7 +313,7 @@ struct AudioOutputMenu: View {
             }
             if let url = Self.soundSettings {
                 Divider()
-                AudioOutputRow(title: "AirPlay and Sound Settings…", symbol: "airplayaudio") {
+                AudioOutputRow(title: fluent("mac_airplay_and_sound_settings") + "…", symbol: "airplayaudio") {
                     AirPlayPicker.cancelPending()
                     open = false
                     NSWorkspace.shared.open(url)
@@ -341,7 +341,7 @@ struct AudioOutputMenu: View {
         HStack {
             Text(text).font(.caption).foregroundStyle(.secondary)
             Spacer()
-            Button("Retry") { retry += 1 }.controlSize(.small)
+            Button(fluent("retry")) { retry += 1 }.controlSize(.small)
         }
     }
 
@@ -375,8 +375,8 @@ struct AudioOutputMenu: View {
     }
 
     private var help: String {
-        if let deviceName { return "Playing on \(deviceName)" }
-        return "Audio Output"
+        if let deviceName { return fluent("mac_playing_on_arg1", ["v1": "\(deviceName)"]) }
+        return fluent("mac_audio_output")
     }
 
     private var source: String {
@@ -400,7 +400,7 @@ struct AudioOutputMenu: View {
         loadingReceivers = request.connected
         guard request.connected, let api = daemon.api else {
             outputs = []
-            outputError = String(localized: "Connecting to Kopuz…")
+            outputError = fluent("mac_connecting_to_kopuz") + "…"
             return
         }
         // New receivers can arrive after opening. The popover cancels both reads on dismissal.
@@ -585,7 +585,7 @@ struct ArtistAboutView: View {
         VStack(alignment: .leading, spacing: 34) {
             if let about, about.hasBiography, !about.biography.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionHeading(title: "About \(name)")
+                    SectionHeading(title: fluent("mac_about_arg1", ["v1": "\(name)"]))
                     Text(about.biography)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: 720, alignment: .leading)
@@ -593,10 +593,10 @@ struct ArtistAboutView: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
+                        Button(expanded ? fluent("mac_less") : fluent("mac_more")) { withAnimation { expanded.toggle() } }
                             .buttonStyle(.link)
                         if about.hasLink, let url = URL(string: about.link) {
-                            Link("Read More", destination: url)
+                            Link(fluent("mac_read_more"), destination: url)
                         }
                     }
                 }
@@ -605,7 +605,7 @@ struct ArtistAboutView: View {
             let others = similar.isEmpty ? (about?.similar ?? []) : similar
             if showSimilar, !others.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionHeading(title: "Similar Artists")
+                    SectionHeading(title: Strings.label("similar_artists", "Similar Artists"))
                         .padding(.horizontal, 28)
                     FlowChips(names: others.map(\.name)) { index in
                         let artist = others[index]

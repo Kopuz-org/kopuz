@@ -194,7 +194,7 @@ final class Playback {
             let key = CatalogCache.Key(kind: kind, id: id)
             guard let detail = await daemon.perform({ try await CatalogCache.shared.fetch(key, api: $0) }) else { return nil }
             guard !detail.tracks.isEmpty else {
-                daemon.raise(Notice(level: .error, text: String(localized: "Nothing to Play")))
+                daemon.raise(Notice(level: .error, text: fluent("mac_nothing_to_play")))
                 return nil
             }
             guard await daemon.start(.tracks(detail.tracks), shuffle: shuffle ? true : nil) else { return nil }
@@ -256,7 +256,7 @@ struct PlayGlyph: View {
         if state == .loading {
             Image(systemName: "progress.indicator")
                 .symbolEffect(.variableColor.iterative, isActive: !reduceMotion)
-                .accessibilityLabel("Loading")
+                .accessibilityLabel(fluent("mac_loading"))
         } else {
             Image(systemName: state == .playing ? "pause.fill" : "play.fill")
                 .contentTransition(.symbolEffect(.replace))
@@ -272,7 +272,7 @@ struct PlayLabel: View {
 
     var body: some View {
         Label {
-            Text(state == .playing ? "Pause" : "Play")
+            Text(state == .playing ? fluent("device_change_pause") : fluent("play"))
         } icon: {
             PlayGlyph(state: state)
         }
@@ -280,12 +280,12 @@ struct PlayLabel: View {
 }
 
 extension Playback.State {
-    var help: LocalizedStringKey {
+    var help: String {
         switch self {
-        case .playing: "Pause"
-        case .paused: "Resume"
-        case .loading: "Loading"
-        case .idle: "Play"
+        case .playing: fluent("device_change_pause")
+        case .paused: fluent("mac_resume")
+        case .loading: fluent("mac_loading")
+        case .idle: fluent("play")
         }
     }
 }

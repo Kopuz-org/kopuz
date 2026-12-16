@@ -12,7 +12,7 @@ struct IntegrationControls: View {
     var body: some View {
         Section {
             // An empty Form section never mounts its task.
-            if loading { ProgressView("Loading controls…").controlSize(.small) }
+            if loading { ProgressView(fluent("mac_loading_controls") + "…").controlSize(.small) }
             if let error { Label(error, systemImage: "exclamationmark.triangle") }
             ForEach(panels, id: \.id) { panel in
                 ForEach(panel.sections, id: \.key) { section in
@@ -36,7 +36,7 @@ struct IntegrationControls: View {
                 }
             }
             if quick, !loading, panels.allSatisfy({ $0.sections.allSatisfy { !$0.controls.contains(where: \.quick) } }) {
-                Text("No quick controls available").foregroundStyle(.secondary)
+                Text(fluent("mac_no_quick_controls_available")).foregroundStyle(.secondary)
             }
         }
         .task(id: revision) {

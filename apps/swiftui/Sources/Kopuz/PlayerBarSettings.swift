@@ -3,6 +3,14 @@ import SwiftUI
 
 enum BarSize: String, CaseIterable {
     case small, normal, large
+
+    var displayName: String {
+        switch self {
+        case .small: fluent("library_tile_small")
+        case .normal: fluent("stream_quality_normal")
+        case .large: fluent("library_tile_large")
+        }
+    }
     var scale: CGFloat {
         switch self {
         case .small: 0.88
@@ -30,46 +38,46 @@ struct PlayerBarSettings: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Section("Mini Player") {
-            Toggle("Hide the title bar", isOn: $frameless)
+        Section(Strings.label("mini_player", "Mini Player")) {
+            Toggle(fluent("mac_hide_the_title_bar"), isOn: $frameless)
             .settingTarget("mini")
-            Toggle("Minimize Kopuz while Mini Player is open", isOn: $hideLibrary)
+            Toggle(fluent("mac_minimize_kopuz_while_mini_player_is_open"), isOn: $hideLibrary)
         }
-        Section("Menu Bar") {
+        Section(fluent("mac_menu_bar")) {
             Toggle(isOn: $menuEnabled) {
-                Text("Show Kopuz in the menu bar")
-                Text("Control playback and reopen Kopuz after closing the library window.")
+                Text(fluent("mac_show_kopuz_in_the_menu_bar"))
+                Text(fluent("mac_control_playback_and_reopen_kopuz_after"))
             }
             .settingTarget("menu")
             .onChange(of: menuEnabled) { PlaybackMenu.shared.configure(openWindow) }
-            Toggle("Show lyrics in the menu bar", isOn: $menuLyrics)
+            Toggle(fluent("mac_show_lyrics_in_the_menu_bar"), isOn: $menuLyrics)
                 .disabled(!menuEnabled)
                 .onChange(of: menuLyrics) { PlaybackMenu.shared.configure(openWindow) }
         }
-        Section("Player") {
-            Picker("Position", selection: preferences.binding(\.playerBarPosition) { .playerBarPosition($0) }) {
-                Text("Bottom").tag(Kopuz_V1_PlayerBarPosition.bottom)
-                Text("Top").tag(Kopuz_V1_PlayerBarPosition.top)
+        Section(fluent("settings_player")) {
+            Picker(fluent("mac_position"), selection: preferences.binding(\.playerBarPosition) { .playerBarPosition($0) }) {
+                Text(fluent("position_bottom")).tag(Kopuz_V1_PlayerBarPosition.bottom)
+                Text(fluent("position_top")).tag(Kopuz_V1_PlayerBarPosition.top)
             }.setting(.playerBarPosition)
-            Toggle("Use player bar in full screen", isOn: preferences.binding(\.fullscreenUsePlayerBar) { .fullscreenUsePlayerBar($0) })
+            Toggle(fluent("mac_use_player_bar_in_full_screen"), isOn: preferences.binding(\.fullscreenUsePlayerBar) { .fullscreenUsePlayerBar($0) })
                 .setting(.fullscreenUsePlayerBar)
-            Picker("Bar size", selection: $size) {
-                ForEach(BarSize.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+            Picker(fluent("mac_bar_size"), selection: $size) {
+                ForEach(BarSize.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             .settingTarget("bar")
-            Picker("Cover size", selection: $cover) {
-                Text("Small").tag(34)
-                Text("Medium").tag(44)
-                Text("Large").tag(54)
+            Picker(fluent("interface_player_cover"), selection: $cover) {
+                Text(fluent("library_tile_small")).tag(34)
+                Text(fluent("library_tile_medium")).tag(44)
+                Text(fluent("library_tile_large")).tag(54)
             }
-            DisclosureGroup("Show in player bar") {
-                Toggle("Shuffle", isOn: $shuffle)
-                Toggle("Repeat", isOn: $loop)
-                Toggle("Volume", isOn: $volume)
-                Toggle("Queue", isOn: $queue)
-                Toggle("Lyrics", isOn: $lyrics)
-                Toggle("Favorite", isOn: $favorite)
-                Toggle("Audio quality", isOn: $quality)
+            DisclosureGroup(fluent("mac_show_in_player_bar")) {
+                Toggle(fluent("shuffle"), isOn: $shuffle)
+                Toggle(fluent("mac_repeat"), isOn: $loop)
+                Toggle(fluent("volume"), isOn: $volume)
+                Toggle(fluent("shortcuts_queue"), isOn: $queue)
+                Toggle(fluent("lyrics"), isOn: $lyrics)
+                Toggle(fluent("mac_favorite"), isOn: $favorite)
+                Toggle(fluent("mac_audio_quality"), isOn: $quality)
             }
             InterfaceReset(.player)
         }
@@ -82,16 +90,16 @@ struct VolumeStep: View {
 
     var body: some View {
         let value = draft ?? Double(preferences.config.volumeScrollStep)
-        LabeledContent("Volume scroll step") {
+        LabeledContent(Strings.label("volume_scroll_step", "Volume scroll step")) {
             Slider(value: Binding(get: { value }, set: { draft = $0 }), in: 0...0.5, step: 0.01) { editing in
                 if !editing, let draft {
                     preferences.edit(.volumeScrollStep(Float(draft))) { $0.volumeScrollStep = Float(draft) }
                     self.draft = nil
                 }
             }
-            .accessibilityLabel("Volume scroll step")
+            .accessibilityLabel(Strings.label("volume_scroll_step", "Volume scroll step"))
             .frame(width: 170)
-            Text(value > 0 ? value.formatted(.percent.precision(.fractionLength(0))) : "Off")
+            Text(value > 0 ? value.formatted(.percent.precision(.fractionLength(0))) : fluent("crossfade_off"))
                 .monospacedDigit().frame(minWidth: 42, alignment: .trailing)
         }
         .setting(.volumeScrollStep)

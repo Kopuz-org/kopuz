@@ -3,6 +3,14 @@ import SwiftUI
 
 enum SheetBackdrop: String, CaseIterable {
     case artwork, palette, solid
+
+    var displayName: String {
+        switch self {
+        case .artwork: fluent("mac_artwork")
+        case .palette: fluent("mac_palette")
+        case .solid: fluent("mac_solid")
+        }
+    }
 }
 
 struct NowPlayingSettings: View {
@@ -15,41 +23,41 @@ struct NowPlayingSettings: View {
 
     var body: some View {
         @Bindable var shell = Shell.shared
-        Section("Now Playing") {
-            Picker("Opens on", selection: $shell.nowPlayingSide) {
-                Text("Artwork Only").tag(Pane?.none)
+        Section(Strings.label("interface_notifications_track", "Now Playing")) {
+            Picker(fluent("interface_nav_start"), selection: $shell.nowPlayingSide) {
+                Text(fluent("mac_artwork_only")).tag(Pane?.none)
                 ForEach(Pane.available) { pane in
                     Text(pane.title).tag(Optional(pane))
                 }
             }
             .settingTarget("sheet")
-            Picker("Panel side", selection: $sheetLeft) {
-                Text("Left").tag(true)
-                Text("Right").tag(false)
+            Picker(fluent("interface_sheet_side"), selection: $sheetLeft) {
+                Text(fluent("interface_sheet_side_left")).tag(true)
+                Text(fluent("interface_sheet_side_right")).tag(false)
             }
-            Picker("Queue and lyrics column", selection: $queueLeft) {
-                Text("Left").tag(true)
-                Text("Right").tag(false)
+            Picker(fluent("mac_queue_and_lyrics_column"), selection: $queueLeft) {
+                Text(fluent("interface_sheet_side_left")).tag(true)
+                Text(fluent("interface_sheet_side_right")).tag(false)
             }
-            Picker("Queue style", selection: $classic) {
-                Text("Sections").tag(false)
-                Text("Classic").tag(true)
+            Picker(fluent("interface_queue_style"), selection: $classic) {
+                Text(fluent("interface_queue_style_sections")).tag(false)
+                Text(fluent("interface_queue_style_classic")).tag(true)
             }
-            LabeledContent("Lyrics size") {
+            LabeledContent(fluent("interface_lyrics_size")) {
                 Slider(value: $lyricsSize, in: 80...300, step: 10)
-                    .accessibilityLabel("Lyrics size")
+                    .accessibilityLabel(fluent("interface_lyrics_size"))
                     .accessibilityValue(Text("\(Int(lyricsSize))%"))
                 Text("\(Int(lyricsSize))%").monospacedDigit().frame(width: 44, alignment: .trailing)
             }
-            Picker("Backdrop", selection: $backdrop) {
-                ForEach(SheetBackdrop.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+            Picker(fluent("interface_sheet_backdrop"), selection: $backdrop) {
+                ForEach(SheetBackdrop.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
-            Picker("Cover size", selection: $hero) {
-                Text("Automatic").tag(0)
-                Text("Small").tag(260)
-                Text("Medium").tag(360)
-                Text("Large").tag(480)
-                Text("Extra Large").tag(700)
+            Picker(fluent("interface_player_cover"), selection: $hero) {
+                Text(fluent("mac_automatic")).tag(0)
+                Text(fluent("library_tile_small")).tag(260)
+                Text(fluent("library_tile_medium")).tag(360)
+                Text(fluent("library_tile_large")).tag(480)
+                Text(Strings.label("interface_player_cover_extra_large", "Extra Large")).tag(700)
             }
             InterfaceReset(.nowPlaying)
         }
@@ -159,7 +167,7 @@ struct NowPlayingView: View {
                 .padding(.vertical, 20)
             }
         } else {
-            ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
+            ContentUnavailableView(fluent("mac_not_playing"), systemImage: "puzzlepiece.extension")
         }
     }
 }
@@ -248,7 +256,7 @@ private struct PlayerColumn: View {
     private var info: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(track?.title ?? String(localized: "Not Playing"))
+                Text(track?.title ?? fluent("mac_not_playing"))
                     .font(.system(size: cover >= 380 ? 20 : 17, weight: .semibold))
                     .lineLimit(1)
                 if let track {
@@ -257,14 +265,14 @@ private struct PlayerColumn: View {
                         .font(.system(size: cover >= 380 ? 17 : 15))
                         .foregroundStyle(.white.opacity(0.65))
                         .lineLimit(1)
-                        .help("Go to Artist")
+                        .help(Strings.label("go_to_artist", "Go to Artist"))
                     if !track.albumID.isEmpty, !track.album.isEmpty {
                         Button(track.album) { shell.openAlbum(of: track) }
                             .buttonStyle(.plain)
                             .font(.system(size: cover >= 380 ? 15 : 13))
                             .foregroundStyle(.white.opacity(0.5))
                             .lineLimit(1)
-                            .help("Go to Album")
+                            .help(Strings.label("go_to_album", "Go to Album"))
                     }
                     let bitrate = track.bitrate > 0 ? "\(track.bitrate) kbps" : ""
                     let detail = [quality ? track.qualityLine : "", bitrate].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -305,14 +313,14 @@ private struct PlaybackToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
-            Button("Close Now Playing", systemImage: "xmark") { close() }
+            Button(fluent("mac_close_now_playing"), systemImage: "xmark") { close() }
                 .keyboardShortcut(.cancelAction)
-                .help("Close Now Playing")
-            Button("Mini Player", systemImage: "pip.enter") {
+                .help(fluent("mac_close_now_playing"))
+            Button(Strings.label("mini_player", "Mini Player"), systemImage: "pip.enter") {
                 openWindow(id: "mini")
                 close()
             }
-            .help("Open Mini Player")
+            .help(fluent("mac_open_mini_player"))
         }
         if Daemon.shared.capabilities.musicVideos, Daemon.shared.track?.cut != nil {
             ToolbarItem(placement: .principal) { CutPicker() }
@@ -326,7 +334,7 @@ private struct PlaybackToolbar: ToolbarContent {
                 VolumeRow()
                     .controlSize(.regular)
                     .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Volume")
+                    .accessibilityLabel(fluent("volume"))
                     .padding(.trailing, 5)
             }
         }
@@ -349,7 +357,7 @@ private struct PaneControls: View {
                 }
                 .glassButton(prominent: side == pane)
                 .accessibilityAddTraits(side == pane ? .isSelected : [])
-                .help(side == pane ? "Hide \(Text(pane.title))" : "Show \(Text(pane.title))")
+                .help(side == pane ? fluent("mac_hide_arg1", ["v1": pane.title]) : fluent("mac_show_arg1", ["v1": pane.title]))
             }
         }
         .labelStyle(.iconOnly)
@@ -390,32 +398,32 @@ private struct LargeTransport: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Toggle("Shuffle", systemImage: "shuffle", isOn: Binding(
+            Toggle(fluent("shuffle"), systemImage: "shuffle", isOn: Binding(
                 get: { daemon.shuffle }, set: { _ in daemon.toggleShuffle() }
             ))
             .toggleStyle(.button)
             .font(.system(size: 14, weight: .semibold))
-            .help(daemon.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On")
+            .help(daemon.shuffle ? fluent("mac_turn_shuffle_off") : fluent("mac_turn_shuffle_on"))
             Spacer(minLength: 4)
-            Button("Previous", systemImage: "backward.end.fill") { daemon.previous() }
+            Button(fluent("mac_previous"), systemImage: "backward.end.fill") { daemon.previous() }
                 .frame(width: 52, height: 52)
                 .font(.system(size: 26))
             Spacer(minLength: 4)
-            Button(daemon.playing ? "Pause" : "Play", systemImage: daemon.playing ? "pause.fill" : "play.fill") { daemon.toggle() }
+            Button(daemon.playing ? fluent("device_change_pause") : fluent("play"), systemImage: daemon.playing ? "pause.fill" : "play.fill") { daemon.toggle() }
                 .frame(width: 64, height: 64)
                 .font(.system(size: 38))
                 .contentTransition(.symbolEffect(.replace))
             Spacer(minLength: 4)
-            Button("Next", systemImage: "forward.end.fill") { daemon.next() }
+            Button(fluent("mac_next"), systemImage: "forward.end.fill") { daemon.next() }
                 .frame(width: 52, height: 52)
                 .font(.system(size: 26))
             Spacer(minLength: 4)
-            Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
+            Button(fluent("mac_repeat"), systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
                 .foregroundStyle(daemon.loop == .queue || daemon.loop == .track ? Color.accentColor : .white)
-                .accessibilityValue(daemon.loop == .track ? "One Song" : daemon.loop == .queue ? "All Songs" : "Off")
+                .accessibilityValue(daemon.loop == .track ? fluent("mac_one_song") : daemon.loop == .queue ? fluent("mac_all_songs") : fluent("crossfade_off"))
                 .font(.system(size: 14, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
-                .help("Repeat")
+                .help(fluent("mac_repeat"))
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
@@ -544,19 +552,19 @@ struct PlaylistNamePrompt: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title)
                 .font(.headline)
-            TextField("Name", text: $name, prompt: Text("Playlist Name"))
+            TextField(fluent("source_name"), text: $name, prompt: Text(fluent("playlist_name_input")))
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
                 .focused($focused)
                 .onSubmit(submit)
             HStack {
                 if case .newPlaylist(let tracks) = prompt, tracks.isEmpty, daemon.capabilities.folders {
-                    Button("Add Folder…", systemImage: "folder", action: importFolder)
+                    Button(fluent("add_folder") + "…", systemImage: "folder", action: importFolder)
                 }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button(fluent("cancel"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(isNew ? "Create" : "Rename", action: submit)
+                Button(isNew ? fluent("create") : fluent("mac_rename"), action: submit)
                     .keyboardShortcut(.defaultAction)
                     .disabled(trimmed.isEmpty)
             }
@@ -596,11 +604,11 @@ struct PlaylistNamePrompt: View {
         return false
     }
 
-    private var title: LocalizedStringKey {
+    private var title: String {
         switch prompt {
-        case .newPlaylist(let tracks) where !tracks.isEmpty: "New Playlist with \(counted(tracks.count, "song"))"
-        case .newPlaylist: "New Playlist"
-        case .rename: "Rename Playlist"
+        case .newPlaylist(let tracks) where !tracks.isEmpty: fluent("mac_new_playlist_with_arg1", ["v1": counted(tracks.count, .song)])
+        case .newPlaylist: fluent("mac_new_playlist")
+        case .rename: fluent("rename_playlist")
         }
     }
 
@@ -638,7 +646,7 @@ struct NoticeToast: View {
                 .buttonStyle(.link)
                 .padding(.leading, 6)
             }
-            Button("Dismiss", systemImage: "xmark.circle.fill") { Daemon.shared.dismissNotice(notice.id) }
+            Button(fluent("mac_dismiss"), systemImage: "xmark.circle.fill") { Daemon.shared.dismissNotice(notice.id) }
                 .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
         }
         .font(.callout.weight(.medium))

@@ -192,7 +192,7 @@ struct SectionHeading: View {
     let title: Text
     var more: (() -> Void)?
 
-    init(title: LocalizedStringKey, more: (() -> Void)? = nil) {
+    init(title: String, more: (() -> Void)? = nil) {
         self.title = Text(title)
         self.more = more
     }
@@ -209,10 +209,10 @@ struct SectionHeading: View {
 
 /// "12 songs, 43 minutes", the line Music puts under a track list.
 func songsAndLength(_ tracks: [Track]) -> String {
-    var line = counted(tracks.count, "song")
+    var line = counted(tracks.count, .song)
     let total = tracks.reduce(UInt64(0)) { $0 + $1.durationMs }
     if total > 0 {
-        line += ", " + Duration.milliseconds(Int64(total)).formatted(.units(allowed: [.hours, .minutes], width: .wide))
+        line += ", " + Duration.milliseconds(Int64(total)).formatted(.units(allowed: [.hours, .minutes], width: .wide).locale(Strings.locale))
     }
     return line
 }
@@ -262,7 +262,7 @@ struct AlbumPage: View {
                             Button(album.artist) { shell.open(.artist(key: album.artistKey, name: album.artist)) }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(.tint)
-                                .help("Go to Artist")
+                                .help(Strings.label("go_to_artist", "Go to Artist"))
                         } else {
                             Text(album.artist).foregroundStyle(.secondary)
                         }
@@ -330,7 +330,7 @@ struct AlbumPage: View {
         let groups = Self.discGroups(tracks)
         if groups.count > 1 {
             ForEach(groups, id: \.disc) { group in
-                Text("Disc \(group.disc)")
+                Text(fluent("mac_disc_arg1", ["v1": "\(group.disc)"]))
                     .font(.headline)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 28)
@@ -412,7 +412,7 @@ struct ArtistPage: View {
                         topSongs(tracks)
                     }
                     if !albums.isEmpty {
-                        Shelf(title: "Albums") {
+                        Shelf(title: fluent("albums")) {
                             ForEach(albums, id: \.id) { album in
                                 Tile(
                                     title: album.title,
@@ -486,10 +486,10 @@ struct ArtistPage: View {
         let perColumn = Int((Double(shown.count) / Double(columns)).rounded(.up))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                SectionHeading(title: "Top Songs")
+                SectionHeading(title: fluent("mac_top_songs"))
                 Spacer()
                 if tracks.count > limit {
-                    Button(allSongs ? "Show Less" : "Show All") {
+                    Button(allSongs ? Strings.label("discover_show_less", "Show Less") : fluent("menu_show_all")) {
                         withAnimation(.snappy(duration: 0.25)) { allSongs.toggle() }
                     }
                     .buttonStyle(.link)
@@ -513,8 +513,8 @@ struct ArtistPage: View {
     private var facts: String {
         guard let artist else { return "" }
         var parts: [String] = []
-        if artist.albumCount > 0 { parts.append(counted(artist.albumCount, "album")) }
-        parts.append(counted(artist.trackCount, "song"))
+        if artist.albumCount > 0 { parts.append(counted(artist.albumCount, .album)) }
+        parts.append(counted(artist.trackCount, .song))
         return parts.joined(separator: " · ")
     }
 }
@@ -588,10 +588,10 @@ struct PlaylistPage: View {
                     value: tracks,
                     error: error,
                     isEmpty: \.isEmpty,
-                    empty: ("This Playlist Is Empty", "music.note.list"),
+                    empty: (Strings.label("playlist_empty", "This Playlist Is Empty"), "music.note.list"),
                     emptyDescription: editable
-                        ? "Add songs from their menu, or drag them onto the playlist in the sidebar."
-                        : "Songs added to this playlist appear here."
+                        ? fluent("mac_add_songs_from_their_menu_or")
+                        : fluent("mac_songs_added_to_this_playlist_appear_here")
                 ) { tracks in
                     TrackRows(
                         tracks: tracks,
@@ -651,17 +651,17 @@ struct PlaylistActions: View {
         let editable = capabilities.playlists != .none
         let holder = daemon.folders.first { $0.playlistIds.contains(playlist.id) }
         if playback {
-            Button("Play", systemImage: "play") { Playback.shared.play(.playlist(playlist.id)) }
+            Button(fluent("play"), systemImage: "play") { Playback.shared.play(.playlist(playlist.id)) }
                 .disabled(empty)
-            Button("Shuffle", systemImage: "shuffle") { Playback.shared.play(.playlist(playlist.id), shuffle: true) }
+            Button(fluent("shuffle"), systemImage: "shuffle") { Playback.shared.play(.playlist(playlist.id), shuffle: true) }
                 .disabled(empty)
         }
-        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+        Button(fluent("add_to_queue"), systemImage: "text.line.last.and.arrowtriangle.forward") {
             Task { daemon.enqueue(await songs(), next: false) }
         }
         .disabled(empty)
         if capabilities.playlistRadio {
-            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(playlist.id)) }
+            Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(playlist.id)) }
         }
         PinItem(pin: .init(kind: .playlist, id: playlist.id, name: playlist.name))
         if editable {
@@ -669,13 +669,13 @@ struct PlaylistActions: View {
         }
         if let tracks, capabilities.downloads, !tracks.isEmpty {
             Divider()
-            DownloadItems(tracks: tracks, title: "Download Playlist")
+            DownloadItems(tracks: tracks, title: fluent("mac_download_playlist"))
         }
         if capabilities.folders || holder != nil || !empty || editable {
             Divider()
         }
         if capabilities.folders {
-            Menu("Move to Folder", systemImage: "folder") {
+            Menu(fluent("move_to_folder"), systemImage: "folder") {
                 ForEach(daemon.folders, id: \.id) { folder in
                     Toggle(folder.name, isOn: .init(
                         get: { folder.id == holder?.id },
@@ -683,19 +683,19 @@ struct PlaylistActions: View {
                     ))
                 }
                 if !daemon.folders.isEmpty { Divider() }
-                Button("New Folder…", systemImage: "folder.badge.plus") { daemon.newFolder(moving: playlist) }
+                Button(fluent("new_folder") + "…", systemImage: "folder.badge.plus") { daemon.newFolder(moving: playlist) }
             }
         }
         if holder != nil {
-            Button("Remove from Folder", systemImage: "folder.badge.minus") { move(to: nil) }
+            Button(fluent("remove_from_folder"), systemImage: "folder.badge.minus") { move(to: nil) }
         }
         if !empty {
-            Button("Export as M3U…", systemImage: "square.and.arrow.up") { exportM3U() }
+            Button(fluent("export_m3u") + "…", systemImage: "square.and.arrow.up") { exportM3U() }
         }
         if editable {
-            Button("Rename Playlist…", systemImage: "pencil") { shell.prompt = .rename(playlist) }
+            Button(fluent("rename_playlist") + "…", systemImage: "pencil") { shell.prompt = .rename(playlist) }
             Divider()
-            Button("Delete Playlist…", systemImage: "trash", role: .destructive) {
+            Button(fluent("delete_playlist") + "…", systemImage: "trash", role: .destructive) {
                 confirmDelete()
             }
         }
@@ -703,10 +703,10 @@ struct PlaylistActions: View {
 
     func confirmDelete() {
         let alert = NSAlert()
-        alert.messageText = String(localized: "Delete \u{201C}\(playlist.name)\u{201D}?")
-        alert.informativeText = String(localized: "The songs stay in your library.")
-        alert.addButton(withTitle: String(localized: "Delete"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.messageText = fluent("mac_delete_named_arg1_question", ["v1": playlist.name])
+        alert.informativeText = fluent("mac_the_songs_stay_in_your_library")
+        alert.addButton(withTitle: fluent("delete"))
+        alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         if shell.section == .playlist(playlist.id) { shell.section = .playlists }
@@ -758,7 +758,7 @@ struct PlaylistActions: View {
             }
             do {
                 try text.write(to: url, atomically: true, encoding: .utf8)
-                daemon.raise(Notice(level: .info, text: String(localized: "Saved \(counted(answer.items.count, "song")) to the playlist file")))
+                daemon.raise(Notice(level: .info, text: fluent("mac_saved_arg1_to_the_playlist_file", ["v1": counted(answer.items.count, .song)])))
             } catch {
                 daemon.raise(Notice(level: .error, text: error.localizedDescription))
             }
@@ -769,13 +769,13 @@ struct PlaylistActions: View {
 extension Daemon {
     func newFolder(moving playlist: Playlist? = nil) {
         let alert = NSAlert()
-        alert.messageText = String(localized: "New Folder")
-        if let playlist { alert.informativeText = String(localized: "“\(playlist.name)” moves into it.") }
+        alert.messageText = fluent("new_folder")
+        if let playlist { alert.informativeText = fluent("mac_named_arg1_moves_into_it", ["v1": playlist.name]) }
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.placeholderString = String(localized: "Folder Name")
+        field.placeholderString = fluent("mac_folder_name")
         alert.accessoryView = field
-        alert.addButton(withTitle: String(localized: "Create"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: fluent("create"))
+        alert.addButton(withTitle: fluent("cancel"))
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -810,7 +810,7 @@ extension Daemon {
         }
         await loadPlaylists()
         let remaining = playlists.first { $0.id == id }?.trackKeys
-        raise(.init(level: .info, text: String(localized: "Removed \(counted(indexes.count, "song")) from \(playlist.name)")) { [weak self] in
+        raise(.init(level: .info, text: fluent("mac_removed_arg1_from_arg2", ["v1": counted(indexes.count, .song), "v2": playlist.name])) { [weak self] in
             guard let self else { return }
             Task {
                 guard let current = self.playlists.first(where: { $0.id == id }) else { return }

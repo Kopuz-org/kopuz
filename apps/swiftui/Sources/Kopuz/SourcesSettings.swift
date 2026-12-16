@@ -17,12 +17,12 @@ struct SourcesSettings: View {
                     .tag(source.id)
                     .contextMenu {
                         if !source.active {
-                            Button("Use This Source") { activate(source) }
+                            Button(Strings.label("source_use", "Use This Source")) { activate(source) }
                         }
                     }
             }
             .overlay {
-                if daemon.sources.isEmpty { Text("No saved sources").foregroundStyle(.secondary) }
+                if daemon.sources.isEmpty { Text(fluent("mac_no_saved_sources")).foregroundStyle(.secondary) }
             }
             .listStyle(.bordered)
             .alternatingRowBackgrounds()
@@ -33,13 +33,13 @@ struct SourcesSettings: View {
                 } label: {
                     Image(systemName: "plus").frame(width: 24, height: 20)
                 }
-                .help("Add a source")
+                .help(Strings.label("mac_add_a_source", "Add a source"))
                 Button {
                     if let source = selected { remove(source) }
                 } label: {
                     Image(systemName: "minus").frame(width: 24, height: 20)
                 }
-                .help("Remove the selected source")
+                .help(fluent("mac_remove_the_selected_source"))
                 .disabled(selected?.permanent ?? true)
             }
             .buttonStyle(.borderless)
@@ -51,7 +51,7 @@ struct SourcesSettings: View {
                 SourceDetail(source: source, connecting: connecting == source.id) { activate(source) }
                     .id(source.id)
             } else {
-                ContentUnavailableView("No Source Selected", systemImage: "music.note.house", description: Text("Select a source to see its settings."))
+                ContentUnavailableView(fluent("mac_no_source_selected"), systemImage: "music.note.house", description: Text(fluent("mac_select_a_source_to_see_its_settings")))
                     .frame(maxHeight: .infinity)
             }
         }
@@ -83,10 +83,10 @@ struct SourcesSettings: View {
 
     private func remove(_ source: Source) {
         let alert = NSAlert()
-        alert.messageText = String(localized: "Remove \u{201C}\(source.name)\u{201D}?")
-        alert.informativeText = String(localized: "Its library goes with it. Music files on disk and accounts on the service stay as they are.")
-        alert.addButton(withTitle: String(localized: "Remove"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.messageText = fluent("mac_remove_named_arg1_question", ["v1": source.name])
+        alert.informativeText = fluent("mac_its_library_goes_with_it_music")
+        alert.addButton(withTitle: fluent("remove"))
+        alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
@@ -120,7 +120,7 @@ private struct SourceRow: View {
             if source.active {
                 Image(systemName: "checkmark")
                     .foregroundStyle(.tint)
-                    .help("The source Kopuz plays from")
+                    .help(fluent("mac_the_source_kopuz_plays_from"))
             }
         }
         .padding(.vertical, 2)
@@ -150,10 +150,10 @@ struct SourceStateBadge: View {
 
     var title: String {
         switch state {
-        case .online: String(localized: "Online")
-        case .authExpired: String(localized: "Signed out")
-        case .offline: String(localized: "Offline")
-        case .checking: String(localized: "Checking")
+        case .online: fluent("source_state_online")
+        case .authExpired: Strings.label("mac_signed_out", "Signed out")
+        case .offline: fluent("offline_mark")
+        case .checking: fluent("mac_checking")
         default: ""
         }
     }
@@ -189,16 +189,16 @@ private struct SourceDetail: View {
     var body: some View {
         GroupedSettingsForm {
             Section {
-                LabeledContent("Service") {
+                LabeledContent(fluent("mac_service")) {
                     Text(source.service.name.string)
                 }
-                LabeledContent("Status") {
+                LabeledContent(fluent("mac_status")) {
                     HStack(spacing: 8) {
                         if source.hasState {
                             SourceStateBadge(state: source.state)
                             Text(SourceStateBadge(state: source.state).title)
                         }
-                        Button(testing ? "Testing…" : "Test Connection") { test() }
+                        Button(testing ? fluent("mac_testing") + "…" : Strings.label("connection_test", "Test Connection")) { test() }
                             .disabled(testing)
                     }
                 }
@@ -206,27 +206,27 @@ private struct SourceDetail: View {
                     ForEach(report, id: \.self) { line in
                         Text(line).font(.caption).foregroundStyle(.secondary)
                     }
-                    Button("Copy Report", systemImage: "doc.on.doc") {
+                    Button(Strings.label("connection_copy_report", "Copy Report"), systemImage: "doc.on.doc") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(report.joined(separator: "\n"), forType: .string)
                     }
                 }
                 if source.capabilities.browserPlayback && !browserAvailable {
-                    Label("This source needs a browser for playback.", systemImage: "exclamationmark.triangle")
+                    Label(fluent("mac_this_source_needs_a_browser_for_playback"), systemImage: "exclamationmark.triangle")
                 }
                 if source.loginKind != .none, source.loginKind != .unspecified {
-                    LabeledContent("Account") {
+                    LabeledContent(fluent("source_account")) {
                         if source.authenticated && source.state != .authExpired {
-                            Button("Sign Out") { signOut() }
+                            Button(Strings.label("sign_out", "Sign Out")) { signOut() }
                         } else {
-                            Button("Sign In…") { signingIn = true }
+                            Button(Strings.label("hub_sign_in", "Sign In") + "…") { signingIn = true }
                         }
                     }
                 }
                 if connecting {
-                    ProgressView("Connecting…").controlSize(.small)
+                    ProgressView(fluent("mac_connecting") + "…").controlSize(.small)
                 } else if !source.active {
-                    Button("Use This Source", action: activate)
+                    Button(Strings.label("source_use", "Use This Source"), action: activate)
                 }
             }
             if source.capabilities.storageQuota || source.capabilities.uploads {
@@ -270,11 +270,11 @@ private struct SourceDetail: View {
                     default: "·"
                     }
                     let step = switch check.step {
-                    case .reach: String(localized: "Reach the server")
-                    case .session: String(localized: "Session")
-                    case .signedInPlayback: String(localized: "Playback when signed in")
-                    case .anonymousPlayback: String(localized: "Playback when signed out")
-                    case .playbackToken: String(localized: "Playback token")
+                    case .reach: fluent("mac_reach_the_server")
+                    case .session: fluent("mac_session")
+                    case .signedInPlayback: fluent("mac_playback_when_signed_in")
+                    case .anonymousPlayback: fluent("mac_playback_when_signed_out")
+                    case .playbackToken: fluent("connection_step_playback_token")
                     default: ""
                     }
                     return "\(mark) \(step)\(check.detail.isEmpty ? "" : ": \(check.detail)")"
@@ -308,12 +308,12 @@ struct PasswordSignIn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Sign in to \(source.name)")
+            Text(fluent("mac_sign_in_to_arg1", ["v1": source.name]))
                 .font(.headline)
             Form {
-                TextField("Username", text: $username)
+                TextField(fluent("username"), text: $username)
                     .textContentType(.username)
-                SecureField("Password", text: $password)
+                SecureField(fluent("password"), text: $password)
                     .textContentType(.password)
             }
             if let error {
@@ -323,9 +323,9 @@ struct PasswordSignIn: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button(fluent("cancel"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Sign In") { submit() }
+                Button(Strings.label("hub_sign_in", "Sign In")) { submit() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy)
             }
@@ -342,8 +342,8 @@ struct PasswordSignIn: View {
     }
 
     private func submit() {
-        guard !username.trimmingCharacters(in: .whitespaces).isEmpty else { error = "Enter your username."; return }
-        guard !password.isEmpty else { error = "Enter your password."; return }
+        guard !username.trimmingCharacters(in: .whitespaces).isEmpty else { error = fluent("username_required"); return }
+        guard !password.isEmpty else { error = fluent("password_required"); return }
         busy = true
         let request = Kopuz_V1_SourceLoginRequest.with {
             $0.serverID = source.id
@@ -410,12 +410,12 @@ struct AddSourceSheet: View {
             if let service {
                 form(service)
             } else {
-                Text("Add a Source").font(.title2.bold()).padding(.top, 18)
+                Text(fluent("mac_add_a_source")).font(.title2.bold()).padding(.top, 18)
                 SourcePicker(choose: choose)
             }
             HStack {
                 if service != nil, initialService == nil {
-                    Button("Back") {
+                    Button(fluent("go_back")) {
                         service = nil
                         error = nil
                     }
@@ -427,11 +427,11 @@ struct AddSourceSheet: View {
                         .lineLimit(2)
                 }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button(fluent("cancel"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 if service != nil {
                     let willSignIn = signIn == .browser || signIn == .password
-                    Button(willSignIn ? "Add and Sign In" : "Add") { submit() }
+                    Button(willSignIn ? fluent("mac_add_and_sign_in") : fluent("add")) { submit() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(busy || (signIn == .browser && !browserAvailable) || (touched && !problems.isEmpty))
                 }
@@ -441,9 +441,9 @@ struct AddSourceSheet: View {
         .frame(width: 520, height: 540)
         .disabled(busy)
         .interactiveDismissDisabled(busy)
-        .confirmationDialog("Add this source anyway?", isPresented: $confirm, titleVisibility: .visible) {
-            Button("Add Anyway") { submit(profile: selectedProfile, confirmed: true) }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(fluent("mac_add_this_source_anyway_question"), isPresented: $confirm, titleVisibility: .visible) {
+            Button(fluent("mac_add_anyway")) { submit(profile: selectedProfile, confirmed: true) }
+            Button(fluent("cancel"), role: .cancel) {}
         } message: { Text(probe?.warning ?? "") }
         .task {
             if let initialService {
@@ -454,7 +454,7 @@ struct AddSourceSheet: View {
                 }
             } else if let offer, let list = await daemon.perform({ try await $0.getServices(.init()) }) {
                 guard let selected = list.services.first(where: { $0.id == offer.service }) else {
-                    error = String(localized: "This music service is unavailable.")
+                    error = fluent("mac_this_music_service_is_unavailable")
                     return
                 }
                 choose(selected)
@@ -468,24 +468,24 @@ struct AddSourceSheet: View {
     private func form(_ service: Kopuz_V1_ServiceInfo) -> some View {
         GroupedSettingsForm {
             Section {
-                LabeledContent("Service") {
+                LabeledContent(fluent("mac_service")) {
                     Label {
                         Text(service.name.string)
                     } icon: {
                         ServiceIcon(icon: service.icon, size: 16)
                     }
                 }
-                TextField("Name", text: $name, prompt: Text(service.name.string))
+                TextField(fluent("source_name"), text: $name, prompt: Text(service.name.string))
             }
             SchemaFields(fields: service.fields, answers: $answers, problems: touched ? fieldProblems : [:])
             if signIn == .browser && !browserAvailable {
-                Text("The music service can’t open a browser to sign in.")
+                Text(fluent("mac_the_music_service_can_t_open"))
             }
             if signIn == .browser, !profiles.isEmpty {
                 BrowserProfilePicker(profiles: profiles) { submit(profile: $0) }
             }
             if let probe, probed == draft { DraftTest(response: probe) }
-            else if problems.isEmpty { ProgressView("Checking…").controlSize(.small) }
+            else if problems.isEmpty { ProgressView(fluent("mac_checking") + "…").controlSize(.small) }
             let general = problems.filter { !$0.hasField }
             if touched, !general.isEmpty {
                 Section {
@@ -572,7 +572,7 @@ struct AddSourceSheet: View {
                     return
                 }
                 if check.signIn == .browser, profile == nil, !(try await api.canOpenBrowser(.init()).available) {
-                    error = "Kopuz can’t open a browser on this device."
+                    error = fluent("mac_kopuz_can_t_open_a_browser_on_this_device")
                     return
                 }
                 if probed != draft {
@@ -651,9 +651,9 @@ struct IntegrationsSettings: View {
     @ViewBuilder private var integrationFailure: some View {
         if let failure {
             LabeledContent {
-                Button("Retry") { request += 1 }
+                Button(fluent("retry")) { request += 1 }
             } label: {
-                Text("Couldn’t Load Integrations")
+                Text(fluent("mac_couldn_t_load_integrations"))
                 Text(failure).textSelection(.enabled)
             }
         }
@@ -661,10 +661,10 @@ struct IntegrationsSettings: View {
 
     @ViewBuilder private var discord: some View {
         let config = preferences.config
-        optionalToggle("Show what's playing on Discord", config.hasDiscordPresence ? config.discordPresence : nil, key: .discordPresence) { .discordPresence($0) }
-        optionalToggle("Show the source", config.hasDiscordPresenceSource ? config.discordPresenceSource : nil, key: .discordPresenceSource) { .discordPresenceSource($0) }
-        optionalToggle("Upload local artwork", config.hasDiscordPresenceUploadCover ? config.discordPresenceUploadCover : nil, key: .discordPresenceUploadCover) { .discordPresenceUploadCover($0) }
-        optionalToggle("Add a Listen button", config.hasDiscordPresenceListenButton ? config.discordPresenceListenButton : nil, key: .discordPresenceListenButton) { .discordPresenceListenButton($0) }
+        optionalToggle(fluent("mac_show_what_s_playing_on_discord"), config.hasDiscordPresence ? config.discordPresence : nil, key: .discordPresence) { .discordPresence($0) }
+        optionalToggle(fluent("mac_show_the_source"), config.hasDiscordPresenceSource ? config.discordPresenceSource : nil, key: .discordPresenceSource) { .discordPresenceSource($0) }
+        optionalToggle(fluent("mac_upload_local_artwork"), config.hasDiscordPresenceUploadCover ? config.discordPresenceUploadCover : nil, key: .discordPresenceUploadCover) { .discordPresenceUploadCover($0) }
+        optionalToggle(fluent("mac_add_a_listen_button"), config.hasDiscordPresenceListenButton ? config.discordPresenceListenButton : nil, key: .discordPresenceListenButton) { .discordPresenceListenButton($0) }
     }
 
     private func load() async {
@@ -681,7 +681,7 @@ struct IntegrationsSettings: View {
 
     /// An optional setting the daemon leaves unset until it is chosen; unset reads as on.
     private func optionalToggle(
-        _ title: LocalizedStringKey,
+        _ title: String,
         _ value: Bool?,
         key: Kopuz_V1_SettingKey,
         edit: @escaping (Kopuz_V1_OptionalBool) -> Kopuz_V1_ConfigEdit.OneOf_Edit
@@ -710,17 +710,17 @@ private struct IntegrationSection: View {
             LabeledContent {
                 HStack {
                     if integration.configured {
-                        Button("Disconnect") {
+                        Button(fluent("integration_disconnect")) {
                             run { try await $0.clearIntegration(.with { $0.id = integration.id }) }
                         }
                     }
                     switch integration.connect {
                     case .webSignIn:
-                        Button(integration.configured ? "Reconnect" : "Connect…") {
+                        Button(integration.configured ? fluent("reconnect") : fluent("first_run_step_connect") + "…") {
                             run { try await $0.authenticateIntegration(.with { $0.id = integration.id }) }
                         }
                     case .browserProfile:
-                        Menu(integration.configured ? "Reconnect" : "Connect") {
+                        Menu(integration.configured ? fluent("reconnect") : fluent("first_run_step_connect")) {
                             ForEach(profiles, id: \.id) { profile in
                                 Button("\(profile.browser): \(profile.name)") {
                                     run { try await $0.connectIntegrationFromBrowser(.with {
@@ -743,7 +743,7 @@ private struct IntegrationSection: View {
             } label: {
                 Label {
                     Text(integration.name.string)
-                    Text(integration.configured ? "Connected" : "Not connected")
+                    Text(integration.configured ? fluent("mac_connected") : fluent("mac_not_connected"))
                 } icon: {
                     ServiceIcon(icon: integration.icon, size: 18)
                 }

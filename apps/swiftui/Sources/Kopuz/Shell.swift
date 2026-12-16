@@ -100,21 +100,21 @@ enum Destination: Hashable {
 
     static func root(_ key: String) -> Self? { roots.first { $0.key == key } }
 
-    var title: LocalizedStringKey {
+    var title: String {
         switch self {
-        case .home: LocalizedStringKey(fluent("home"))
-        case .artists: LocalizedStringKey(fluent("artists"))
-        case .albums: LocalizedStringKey(fluent("albums"))
-        case .library: LocalizedStringKey(fluent("search_filter_songs"))
-        case .favorites: LocalizedStringKey(fluent("favorites"))
-        case .playlists: LocalizedStringKey(fluent("playlists"))
-        case .discover: LocalizedStringKey(fluent("discover"))
-        case .radio: LocalizedStringKey(fluent("radio"))
-        case .genres: "Genres"
-        case .stats: "Listening"
-        case .downloads: LocalizedStringKey(fluent("downloads"))
-        case .folders: "Folders"
-        case .playlist: LocalizedStringKey(fluent("pinned_playlist"))
+        case .home: fluent("home")
+        case .artists: fluent("artists")
+        case .albums: fluent("albums")
+        case .library: fluent("search_filter_songs")
+        case .favorites: fluent("favorites")
+        case .playlists: fluent("playlists")
+        case .discover: fluent("discover")
+        case .radio: fluent("radio")
+        case .genres: fluent("genres")
+        case .stats: fluent("mac_listening")
+        case .downloads: fluent("downloads")
+        case .folders: fluent("folders")
+        case .playlist: fluent("pinned_playlist")
         }
     }
 
@@ -186,11 +186,11 @@ enum Pane: Hashable, Identifiable, RawRepresentable {
         [.queue, .lyrics] + Plugins.shared.panels(for: .nowPlaying).map { .plugin($0.paneID) }
     }
 
-    @MainActor var title: LocalizedStringKey {
+    @MainActor var title: String {
         switch self {
-        case .queue: "Up Next"
-        case .lyrics: "Lyrics"
-        case .plugin(let id): "\(Plugins.shared.panels.first { $0.paneID == id }?.title ?? String(localized: "Plugins"))"
+        case .queue: fluent("up_next")
+        case .lyrics: fluent("lyrics")
+        case .plugin(let id): Plugins.shared.panels.first { $0.paneID == id }?.title ?? fluent("plugins")
         }
     }
 

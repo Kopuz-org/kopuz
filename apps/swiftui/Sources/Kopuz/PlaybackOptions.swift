@@ -32,20 +32,20 @@ struct PlaybackOptions: View {
     var body: some View {
         let timer = daemon.sleepTimer
         if daemon.capabilities.musicVideos, let cut = daemon.track?.cut {
-            Button(cut == .song ? "Switch to Video" : "Switch to Song") {
+            Button(cut == .song ? fluent("mac_switch_to_video") : fluent("mac_switch_to_song")) {
                 daemon.setVersion(cut == .song ? .video : .song)
                 if cut == .song { Shell.shared.fullPlayer = true }
             }
             .disabled(daemon.loading)
         }
         if daemon.hasQuickControls {
-            Button("Integration Controls…", systemImage: "switch.2") { Shell.shared.quickControls = true }
+            Button(fluent("mac_integration_controls") + "…", systemImage: "switch.2") { Shell.shared.quickControls = true }
         }
         if NSScreen.screens.count > 1 {
-            Button("Player on Other Display", systemImage: "display.2") { openWindow(id: "presentation") }
+            Button(fluent("mac_player_on_other_display"), systemImage: "display.2") { openWindow(id: "presentation") }
         }
-        Menu("Playback Speed", systemImage: "speedometer") {
-            Picker("Playback Speed", selection: Binding(get: { daemon.speed }, set: { daemon.setSpeed($0) })) {
+        Menu(Strings.label("playback_speed", "Playback Speed"), systemImage: "speedometer") {
+            Picker(Strings.label("playback_speed", "Playback Speed"), selection: Binding(get: { daemon.speed }, set: { daemon.setSpeed($0) })) {
                 ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { speed in
                     Text("\(speed.formatted())×").tag(speed)
                 }
@@ -53,19 +53,19 @@ struct PlaybackOptions: View {
             .pickerStyle(.inline)
             .labelsHidden()
         }
-        Menu("Sleep Timer", systemImage: "moon") {
+        Menu(Strings.label("sleep_timer", "Sleep Timer"), systemImage: "moon") {
             if let deadline = timer.deadline {
-                Text("Pauses at \(deadline, style: .time)")
+                Text(fluent("mac_pauses_at_arg1", ["v1": deadline.formatted(.dateTime.hour().minute().locale(Strings.locale))]))
                 Divider()
             }
-            Picker("Sleep Timer", selection: Binding(
+            Picker(Strings.label("sleep_timer", "Sleep Timer"), selection: Binding(
                 get: { timer.choice }, set: { daemon.setSleepTimer($0) }
             )) {
-                Text("Off").tag(nil as SleepAfter?)
+                Text(fluent("crossfade_off")).tag(nil as SleepAfter?)
                 ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
-                    Text("\(minutes) minutes").tag(SleepAfter.minutes(minutes))
+                    Text(fluent("mac_arg1_minutes", ["v1": "\(minutes)"])).tag(SleepAfter.minutes(minutes))
                 }
-                Text("End of Song").tag(SleepAfter.endOfTrack)
+                Text(fluent("mac_end_of_song")).tag(SleepAfter.endOfTrack)
             }
             .pickerStyle(.inline)
             .labelsHidden()

@@ -72,7 +72,7 @@ final class Hub {
                 $0.playNext = next
             }) }
             if done != nil {
-                Daemon.shared.raise(Notice(level: .info, text: String(localized: "Added to the Jam")))
+                Daemon.shared.raise(Notice(level: .info, text: fluent("mac_added_to_the_jam")))
                 await loadJam()
             }
         }
@@ -98,11 +98,11 @@ extension Kopuz_V1_HubOauthProvider {
 }
 
 extension Kopuz_V1_JamControlPolicy {
-    var title: LocalizedStringKey {
+    var title: String {
         switch self {
-        case .everyone: "Everyone controls playback"
-        case .hostOnly: "Only the host controls anything"
-        default: "Host controls playback, everyone adds songs"
+        case .everyone: fluent("mac_everyone_controls_playback")
+        case .hostOnly: fluent("mac_only_the_host_controls_anything")
+        default: fluent("mac_host_controls_playback_everyone_adds_songs")
         }
     }
 }
@@ -114,9 +114,9 @@ struct AccountSettings: View {
 
     static func summary(enabled: Bool, signedIn: Bool, key: Bool, sync: Kopuz_V1_HubSyncStatus?) -> String {
         if !enabled { return fluent("hub_sync_status_off") }
-        if !signedIn { return String(localized: "Signed Out") }
+        if !signedIn { return fluent("mac_signed_out") }
         if !key { return fluent("hub_key_needed") }
-        guard let sync else { return String(localized: "Checking…") }
+        guard let sync else { return fluent("mac_checking") + "…" }
         if sync.syncing { return fluent("hub_sync_status_syncing") }
         if sync.pendingOps > 0 { return fluent("hub_sync_status_pending", ["count": String(sync.pendingOps)]) }
         return fluent("hub_sync_status_synced")
@@ -169,37 +169,37 @@ private struct HubSignIn: View {
 
     var body: some View {
         Section {
-            Picker("Account", selection: $creating) {
-                Text("Sign In").tag(false)
-                Text("Create Account").tag(true)
+            Picker(fluent("source_account"), selection: $creating) {
+                Text(Strings.label("hub_sign_in", "Sign In")).tag(false)
+                Text(Strings.label("hub_create_account", "Create Account")).tag(true)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             if creating {
-                TextField("Name", text: $name)
+                TextField(fluent("source_name"), text: $name)
                     .textContentType(.name)
             }
-            TextField("Email", text: $email)
+            TextField(fluent("hub_email"), text: $email)
                 .textContentType(.username)
                 .autocorrectionDisabled()
             HStack {
                 Group {
                     if showPassword {
-                        TextField("Password", text: $password).autocorrectionDisabled()
+                        TextField(fluent("password"), text: $password).autocorrectionDisabled()
                     } else {
-                        SecureField("Password", text: $password)
+                        SecureField(fluent("password"), text: $password)
                             .textContentType(creating ? .newPassword : .password)
                     }
                 }
                 .focused($passwordFocused)
                 .onSubmit(submit)
-                Button(showPassword ? "Hide Password" : "Show Password", systemImage: showPassword ? "eye.slash" : "eye") {
+                Button(showPassword ? fluent("mac_hide_password") : fluent("mac_show_password"), systemImage: showPassword ? "eye.slash" : "eye") {
                     showPassword.toggle()
                     passwordFocused = true
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
-                .help(showPassword ? "Hide Password" : "Show Password")
+                .help(showPassword ? fluent("mac_hide_password") : fluent("mac_show_password"))
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.circle.fill")
@@ -209,7 +209,7 @@ private struct HubSignIn: View {
             HStack {
                 Spacer()
                 if working { ProgressView().controlSize(.small) }
-                Button(creating ? "Create Account" : "Sign In", action: submit)
+                Button(creating ? Strings.label("hub_create_account", "Create Account") : Strings.label("hub_sign_in", "Sign In"), action: submit)
                     .keyboardShortcut(.defaultAction)
                     .disabled(working || email.isEmpty || password.isEmpty || (creating && name.isEmpty))
             }
@@ -217,12 +217,12 @@ private struct HubSignIn: View {
             Text("Kopuz Hub")
         } footer: {
             if !Preferences.shared.config.usesPublicHub {
-                Text("An account syncs your favorites, playlists and history between devices, and lets you listen together in a Jam.")
+                Text(fluent("mac_an_account_syncs_your_favorites_playlists"))
                     .foregroundStyle(.secondary)
             }
         }
         if !Preferences.shared.config.usesPublicHub {
-            Section("Or Continue With") {
+            Section(fluent("mac_or_continue_with")) {
                 HStack {
                     ForEach([Kopuz_V1_HubOauthProvider.apple, .google, .facebook], id: \.self) { provider in
                         Button {
@@ -270,7 +270,7 @@ private struct HubSignIn: View {
                 let result = try await call(api)
                 password = ""
                 if result.linkedExistingAccount {
-                    daemon.raise(Notice(level: .info, text: String(localized: "Linked to your existing account")))
+                    daemon.raise(Notice(level: .info, text: fluent("mac_linked_to_your_existing_account")))
                 }
                 await Hub.shared.load()
             } catch {
@@ -312,23 +312,23 @@ private struct SignedInSections: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Sign Out", action: signOut)
+                Button(Strings.label("sign_out", "Sign Out"), action: signOut)
             }
             if !Preferences.shared.config.usesPublicHub, !status.user.linkedIdentities.isEmpty {
-                LabeledContent("Linked", value: status.user.linkedIdentities.map(\.provider.title).joined(separator: ", "))
+                LabeledContent(fluent("mac_linked"), value: status.user.linkedIdentities.map(\.provider.title).joined(separator: ", "))
             }
-            LabeledContent("Server", value: status.hubURL)
+            LabeledContent(fluent("server"), value: status.hubURL)
         }
         Section {
             if let sync {
-                if sync.syncing { ProgressView("Syncing…").controlSize(.small) }
+                if sync.syncing { ProgressView(fluent("mac_syncing") + "…").controlSize(.small) }
                 if sync.lastSyncedAtUnix > 0 {
-                    LabeledContent("Last Synced") {
+                    LabeledContent(fluent("mac_last_synced")) {
                         Text(Date(timeIntervalSince1970: TimeInterval(sync.lastSyncedAtUnix)), style: .relative)
                     }
                 }
                 if sync.pendingOps > 0 {
-                    LabeledContent("Waiting to Send", value: "\(sync.pendingOps)")
+                    LabeledContent(fluent("mac_waiting_to_send"), value: "\(sync.pendingOps)")
                 }
                 if sync.hasLastError {
                     Label(sync.lastError, systemImage: "exclamationmark.triangle.fill")
@@ -337,7 +337,7 @@ private struct SignedInSections: View {
             }
             HStack {
                 Spacer()
-                Button("Sync Now") {
+                Button(Strings.label("hub_sync_now", "Sync Now")) {
                     Task {
                         if let answer = await daemon.perform({ try await $0.hubSyncNow(.init()) }) { sync = answer }
                     }
@@ -345,11 +345,11 @@ private struct SignedInSections: View {
                 .disabled(sync?.enabled == false || sync?.syncing == true)
             }
         } header: {
-            Text("Sync")
+            Text(fluent("mac_sync"))
         }
         Section {
             if let key, key.present {
-                LabeledContent("Fingerprint") {
+                LabeledContent(fluent("mac_fingerprint")) {
                     Text(key.fingerprint)
                         .font(.body.monospaced())
                         .textSelection(.enabled)
@@ -357,18 +357,18 @@ private struct SignedInSections: View {
                 HStack {
                     Spacer()
                     if Preferences.shared.config.usesPublicHub {
-                        Button("Import…") { importing = true }
+                        Button(fluent("import") + "…") { importing = true }
                     }
-                    Button(showCode ? "Hide Recovery Code" : "Show Recovery Code") {
+                    Button(showCode ? Strings.label("hub_key_hide", "Hide Recovery Code") : Strings.label("hub_key_show", "Show Recovery Code")) {
                         showCode.toggle()
                         if !showCode { revealed = nil }
                     }
-                    Button("Copy Recovery Code") {
+                    Button(fluent("mac_copy_recovery_code")) {
                         Task {
                             guard let answer = await daemon.perform({ try await $0.exportHubAccountKey(.init()) }) else { return }
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(answer.recoveryCode, forType: .string)
-                            daemon.raise(Notice(level: .info, text: String(localized: "Recovery code copied")))
+                            daemon.raise(Notice(level: .info, text: fluent("hub_key_copied")))
                         }
                     }
                 }
@@ -391,13 +391,13 @@ private struct SignedInSections: View {
                 }
             } else {
                 Text(Preferences.shared.config.usesPublicHub ? fluent("hub_public_key_missing")
-                     : "Your account key encrypts what syncs. Create one on your first device, then import its recovery code on the others.")
+                     : fluent("mac_your_account_key_encrypts_what_syncs"))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
-                    Button("Import…") { importing = true }
-                    Button("Create Key") {
+                    Button(fluent("import") + "…") { importing = true }
+                    Button(fluent("mac_create_key")) {
                         Task {
                             if let answer = await daemon.perform({ try await $0.createHubAccountKey(.init()) }) { key = answer }
                         }
@@ -405,9 +405,9 @@ private struct SignedInSections: View {
                 }
             }
         } header: {
-            Text("Account Key")
+            Text(fluent("mac_account_key"))
         }
-        Section("Devices") {
+        Section(fluent("hub_devices")) {
             ForEach(devices, id: \.deviceID) { device in
                 HStack {
                     Image(systemName: symbol(device.platform))
@@ -416,9 +416,9 @@ private struct SignedInSections: View {
                         Text(device.name)
                         Group {
                             if device.isCurrent {
-                                Text("This device")
+                                Text(fluent("hub_this_device"))
                             } else if device.lastSeenAtUnix > 0 {
-                                Text("Seen \(Date(timeIntervalSince1970: TimeInterval(device.lastSeenAtUnix)), style: .relative) ago")
+                                Text(fluent("mac_last_seen_arg1", ["v1": Date(timeIntervalSince1970: TimeInterval(device.lastSeenAtUnix)).formatted(.relative(presentation: .numeric).locale(Strings.locale))]))
                             }
                         }
                         .font(.caption)
@@ -426,25 +426,25 @@ private struct SignedInSections: View {
                     }
                     Spacer()
                     if !device.isCurrent {
-                        Button("Remove", role: .destructive) { revoke(device) }
+                        Button(fluent("remove"), role: .destructive) { revoke(device) }
                     }
                 }
             }
         }
         .sheet(isPresented: $importing, onDismiss: { code = "" }) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Import Account Key").font(.headline)
+                Text(fluent("mac_import_account_key")).font(.headline)
                 Text(key?.present == true
-                     ? "Save your current recovery code first. Import the code from a device that syncs successfully to replace this device’s key."
-                     : "Paste the recovery code from a device that already has the key.")
+                     ? fluent("mac_save_your_current_recovery_code_first")
+                     : fluent("mac_paste_the_recovery_code_from_a"))
                     .foregroundStyle(.secondary)
-                SecureField("Recovery code", text: $code)
+                SecureField(fluent("hub_key_code_placeholder"), text: $code)
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Spacer()
-                    Button("Cancel", role: .cancel) { importing = false }
+                    Button(fluent("cancel"), role: .cancel) { importing = false }
                         .keyboardShortcut(.cancelAction)
-                    Button("Import") {
+                    Button(fluent("import")) {
                         let code = code
                         Task {
                             if let answer = await daemon.perform({ try await $0.importHubAccountKey(.with { $0.recoveryCode = code }) }) {
@@ -523,18 +523,18 @@ private struct JamSection: View {
                     .foregroundStyle(.orange)
             }
             if let room = hub.room {
-                LabeledContent(room.name.isEmpty ? String(localized: "Jam") : room.name) {
+                LabeledContent(room.name.isEmpty ? fluent("hub_jam") : room.name) {
                     HStack {
                         Text(room.inviteCode)
                             .font(.body.monospaced())
                             .textSelection(.enabled)
-                        Button("Copy Invite") {
+                        Button(fluent("mac_copy_invite")) {
                             NSPasteboard.general.clearContents()
                             if NSPasteboard.general.setString(room.inviteURL.isEmpty ? room.inviteCode : room.inviteURL, forType: .string) {
                                 daemon.raise(.init(level: .info, text: fluent("hub_jam_invite_copied")))
                             }
                         }
-                        Button("Leave", role: .destructive) {
+                        Button(fluent("mac_leave"), role: .destructive) {
                             Task {
                                 _ = await daemon.perform { try await $0.jamLeave(.init()) }
                                 await hub.loadJam()
@@ -543,26 +543,26 @@ private struct JamSection: View {
                     }
                 }
                 if !room.inviteURL.isEmpty {
-                    LabeledContent("Invite Link") {
+                    LabeledContent(fluent("mac_invite_link")) {
                         Text(room.inviteURL).textSelection(.enabled).privacySensitive()
                     }
                 }
-                LabeledContent("Control") { Text(room.policy.title) }
-                LabeledContent("People (\(room.members.count))") {
-                    Text(room.members.map { $0.isHost ? "\($0.displayName) (\(String(localized: "host")))" : $0.displayName }.joined(separator: ", "))
+                LabeledContent(fluent("mac_control")) { Text(room.policy.title) }
+                LabeledContent(fluent("mac_people_arg1", ["v1": "\(room.members.count)"])) {
+                    Text(room.members.map { $0.isHost ? "\($0.displayName) (\(Strings.label("jam_host", "host")))" : $0.displayName }.joined(separator: ", "))
                         .multilineTextAlignment(.trailing)
                 }
             } else {
-                TextField("Room Name", text: $name, prompt: Text("Optional"))
-                Picker("Control", selection: $policy) {
+                TextField(fluent("mac_room_name"), text: $name, prompt: Text(fluent("mac_optional")))
+                Picker(fluent("mac_control"), selection: $policy) {
                     ForEach([Kopuz_V1_JamControlPolicy.hostTransportSharedQueue, .everyone, .hostOnly], id: \.self) {
                         Text($0.title).tag($0)
                     }
                 }
-                Toggle("Start with my queue", isOn: $seed)
+                Toggle(fluent("mac_start_with_my_queue"), isOn: $seed)
                 HStack {
                     Spacer()
-                    Button("Start Jam") {
+                    Button(fluent("hub_jam_start")) {
                         let (name, policy, seed) = (name, policy, seed)
                         Task {
                             _ = await daemon.perform { try await $0.jamCreate(.with {
@@ -575,9 +575,9 @@ private struct JamSection: View {
                     }
                 }
                 HStack {
-                    TextField("Invite Code", text: $code)
+                    TextField(fluent("mac_invite_code"), text: $code)
                         .autocorrectionDisabled()
-                    Button("Join") {
+                    Button(fluent("mac_join")) {
                         let code = code.trimmingCharacters(in: .whitespaces)
                         Task {
                             if await daemon.perform({ try await $0.jamJoin(.with { $0.inviteCode = code }) }) != nil {
@@ -590,17 +590,17 @@ private struct JamSection: View {
                 }
             }
         } header: {
-            Text("Jam")
+            Text(fluent("hub_jam"))
         } footer: {
             if hub.room == nil {
-                Text("Listen along with friends: everyone hears the same queue at the same moment, from their own source.")
+                Text(fluent("mac_listen_along_with_friends_everyone_hears"))
                     .foregroundStyle(.secondary)
             }
         }
         if let room = hub.room {
             Section {
                 if room.playback.queue.isEmpty {
-                    Text("Nothing queued").foregroundStyle(.secondary)
+                    Text(fluent("mac_nothing_queued")).foregroundStyle(.secondary)
                 }
                 ForEach(Array(room.playback.queue.enumerated()), id: \.element.entryID) { index, entry in
                     HStack {
@@ -616,11 +616,11 @@ private struct JamSection: View {
                         }
                         Spacer()
                         if room.isHost || room.policy == .everyone {
-                            Button("Play", systemImage: "play.fill") { jump(to: index) }
+                            Button(fluent("play"), systemImage: "play.fill") { jump(to: index) }
                                 .labelStyle(.iconOnly)
                                 .buttonStyle(.borderless)
                         }
-                        Button("Remove", systemImage: "xmark.circle.fill") { remove(entry) }
+                        Button(fluent("remove"), systemImage: "xmark.circle.fill") { remove(entry) }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.borderless)
                             .foregroundStyle(.secondary)
@@ -628,13 +628,13 @@ private struct JamSection: View {
                 }
                 HStack {
                     Spacer()
-                    Button("Add Current Song") {
+                    Button(fluent("mac_add_current_song")) {
                         if let key = daemon.track?.key { hub.enqueue([key]) }
                     }
                     .disabled(daemon.track == nil)
                 }
             } header: {
-                Text("Jam Queue (\(room.playback.queue.count))")
+                Text(fluent("mac_jam_queue_arg1", ["v1": "\(room.playback.queue.count)"]))
             }
             .task(id: room.roomID) {
                 while !Task.isCancelled, hub.room != nil {
@@ -679,15 +679,15 @@ private struct HubPasskeys: View {
             }
             ForEach(keys, id: \.id) { key in
                 LabeledContent(key.name) {
-                    Button("Remove…", role: .destructive) { removing = key }
+                    Button(fluent("remove") + "…", role: .destructive) { removing = key }
                 }
             }
         }
         .task(id: Hub.shared.status?.hubURL) { await load() }
-        .confirmationDialog("Remove this passkey?", isPresented: Binding(
+        .confirmationDialog(fluent("mac_remove_this_passkey_question"), isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), presenting: removing) { key in
-            Button("Remove", role: .destructive) {
+            Button(fluent("remove"), role: .destructive) {
                 Task {
                     do {
                         _ = try await Daemon.shared.api?.hubDeletePasskey(.with { $0.passkeyID = key.id })

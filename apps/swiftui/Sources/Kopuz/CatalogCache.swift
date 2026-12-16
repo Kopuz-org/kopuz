@@ -101,11 +101,11 @@ struct CatalogRecovery: View {
 
     var body: some View {
         if failure.signedOut {
-            let name = Daemon.shared.activeSource?.name ?? String(localized: "Your Music Source")
+            let name = Daemon.shared.activeSource?.name ?? fluent("mac_your_music_source")
             ContentUnavailableView {
-                Label("Sign In to \(name)", systemImage: "person.crop.circle")
+                Label(fluent("mac_sign_in_to_arg1", ["v1": "\(name)"]), systemImage: "person.crop.circle")
             } actions: {
-                Button("Sign In…") {
+                Button(Strings.label("hub_sign_in", "Sign In") + "…") {
                     UserDefaults.standard.set("sources", forKey: "settings.tab")
                     SettingsSelection.shared.query = ""
                     openSettings()
@@ -114,11 +114,11 @@ struct CatalogRecovery: View {
             }
         } else {
             ContentUnavailableView {
-                Label("Couldn’t Load Music", systemImage: "exclamationmark.triangle")
+                Label(fluent("mac_couldn_t_load_music"), systemImage: "exclamationmark.triangle")
             } description: {
                 Text(failure.message)
             } actions: {
-                Button("Retry", action: retry)
+                Button(fluent("retry"), action: retry)
             }
         }
     }
@@ -130,12 +130,12 @@ struct CatalogPlaceholder: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Loading music").font(.title2.bold())
+            Text(fluent("mac_loading_music")).font(.title2.bold())
             HStack(spacing: 18) {
                 ForEach(0..<4) { _ in
                     VStack(alignment: .leading, spacing: 8) {
                         RoundedRectangle(cornerRadius: 10).fill(.quaternary).aspectRatio(1, contentMode: .fit)
-                        Text("Album title")
+                        Text(Strings.label("mac_album_title", "Album title"))
                     }
                 }
             }
@@ -143,7 +143,7 @@ struct CatalogPlaceholder: View {
         .padding(.horizontal, 28)
         .redacted(reason: .placeholder)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Loading music")
+        .accessibilityLabel(fluent("mac_loading_music"))
         .opacity(pulse ? 0.55 : 1)
         .onAppear {
             guard !reduced, !Preferences.shared.window.reduceAnimations else { return }

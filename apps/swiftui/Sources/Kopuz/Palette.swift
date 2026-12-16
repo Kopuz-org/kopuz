@@ -54,13 +54,13 @@ final class Palette {
 struct PaletteSettings: View {
     var body: some View {
         @Bindable var palette = Palette.shared
-        Section("Command Palette") {
-            Toggle("Remember history", isOn: $palette.history).settingTarget("paletteHistory")
-            Picker("Recent items kept", selection: $palette.limit) {
+        Section(fluent("command_palette")) {
+            Toggle(fluent("mac_remember_history"), isOn: $palette.history).settingTarget("paletteHistory")
+            Picker(fluent("mac_recent_items_kept"), selection: $palette.limit) {
                 ForEach([3, 5, 10, 20], id: \.self) { count in Text("\(count)").tag(count) }
             }
             .disabled(!palette.history).settingTarget("paletteLimit")
-            Toggle("Current track first", isOn: $palette.currentFirst).settingTarget("paletteCurrent")
+            Toggle(fluent("mac_current_track_first"), isOn: $palette.currentFirst).settingTarget("paletteCurrent")
             InterfaceReset(.palette)
         }
     }
@@ -92,21 +92,21 @@ struct PaletteItem: Identifiable {
     enum Section: Int, CaseIterable {
         case top, songs, albums, artists, playlists, suggestions, current, recent, searches, commands, places, settings, search
 
-        var title: LocalizedStringKey {
+        var title: String {
             switch self {
-            case .top: "Top Result"
-            case .current: "Current Song"
-            case .recent: "Recent Commands"
-            case .searches: "Recent Searches"
-            case .suggestions: "Suggestions"
-            case .songs: "Songs"
-            case .albums: "Albums"
-            case .artists: "Artists"
-            case .playlists: "Playlists"
-            case .commands: "Commands"
-            case .places: "Go To"
-            case .settings: "Settings"
-            case .search: "Search"
+            case .top: fluent("mac_top_result")
+            case .current: fluent("mac_current_song")
+            case .recent: fluent("mac_recent_commands")
+            case .searches: Strings.label("palette_recent_searches", "Recent Searches")
+            case .suggestions: fluent("palette_suggestions")
+            case .songs: fluent("search_filter_songs")
+            case .albums: fluent("albums")
+            case .artists: fluent("artists")
+            case .playlists: fluent("playlists")
+            case .commands: fluent("palette_commands")
+            case .places: Strings.label("palette_navigate", "Go To")
+            case .settings: fluent("settings")
+            case .search: fluent("search")
             }
         }
     }
@@ -152,7 +152,7 @@ struct PaletteItem: Identifiable {
     }
 
     static func setting(_ entry: SettingEntry) -> Self {
-        Self(id: "setting-\(entry.id)", section: .settings, title: entry.title, subtitle: entry.tab.capitalized,
+        Self(id: "setting-\(entry.id)", section: .settings, title: entry.title, subtitle: entry.tabTitle,
              symbol: "gearshape", keywords: [entry.detail, "settings"], remembered: true, action: .setting(entry))
     }
 
@@ -237,7 +237,7 @@ struct PaletteView: View {
             .glassPanel(radius: 22, tint: (colors["bg"] ?? Color(nsColor: .windowBackgroundColor)).opacity(0.52))
             .padding(.top, 32)
         }
-        .task(id: "\(retry):\(query)") { await search() }
+        .task(id: "\(Strings.selected):\(retry):\(query)") { await search() }
         .onChange(of: query) { selection = nil }
         .onChange(of: actionFilter) { selection = nil }
         .accessibilityAddTraits(.isModal)
@@ -249,14 +249,14 @@ struct PaletteView: View {
     private func field(_ items: [PaletteItem]) -> some View {
         HStack(spacing: 12) {
             if let drill {
-                Button("Back", systemImage: "chevron.backward") { leaveDrill() }
+                Button(fluent("go_back"), systemImage: "chevron.backward") { leaveDrill() }
                     .labelStyle(.iconOnly).buttonStyle(.plain)
                 Text(drill.name).lineLimit(1).font(.headline)
             } else if let section = parsed.section {
                 Text(section.title).font(.callout.weight(.medium)).foregroundStyle(.primary.opacity(0.78))
             }
             SearchField(text: drill == nil ? $query : $actionFilter, focus: focus,
-                        prompt: String(localized: "Search or type a command"), borderless: true) { selector in
+                        prompt: fluent("mac_search_or_type_a_command"), borderless: true) { selector in
                 switch selector {
                 case #selector(NSResponder.moveDown(_:)): move(1, in: items)
                 case #selector(NSResponder.moveUp(_:)): move(-1, in: items)
@@ -286,7 +286,7 @@ struct PaletteView: View {
                 ForEach(groups, id: \.section) { (group: Rows) in
                     HStack {
                         if group.section == .current, let name = daemon.track?.title {
-                            Text("Current Song").fixedSize()
+                            Text(fluent("mac_current_song")).fixedSize()
                             Text(verbatim: name).fontWeight(.regular).lineLimit(1).truncationMode(.tail)
                         } else {
                             Text(group.section.title)
@@ -305,9 +305,9 @@ struct PaletteView: View {
                             Button { run(item) } label: { row(item) }
                                 .buttonStyle(.plain)
                             if let target = item.target {
-                                Button("Actions for \(target.name)", systemImage: "chevron.forward") { enter(target) }
+                                Button(fluent("mac_actions_for_arg1", ["v1": target.name]), systemImage: "chevron.forward") { enter(target) }
                                     .buttonStyle(.borderless).labelStyle(.iconOnly)
-                                    .help("Show Actions (Tab)")
+                                    .help(fluent("mac_show_actions_tab"))
                             }
                         }
                         .listRowInsets(Self.insets)
@@ -319,7 +319,7 @@ struct PaletteView: View {
                     }
                 }
                 if items.isEmpty {
-                    Text(searching ? "Searching…" : "No Results")
+                    Text(searching ? fluent("mac_searching") + "…" : fluent("mac_no_results"))
                         .foregroundStyle(.primary.opacity(0.78))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
@@ -400,13 +400,13 @@ struct PaletteView: View {
 
     private func footer(showActions: Bool) -> some View {
         HStack(spacing: 18) {
-            Label("Move", systemImage: "arrow.up.arrow.down")
-            Label("Open", systemImage: "return")
+            Label(fluent("palette_hint_move"), systemImage: "arrow.up.arrow.down")
+            Label(fluent("palette_hint_open"), systemImage: "return")
             if drill != nil || showActions {
-                Label(drill == nil ? "Actions" : "Back", systemImage: "arrow.right.to.line")
+                Label(drill == nil ? fluent("palette_hint_actions") : fluent("go_back"), systemImage: "arrow.right.to.line")
             }
             Spacer()
-            Label(drill != nil ? "Back" : query.isEmpty ? "Close" : "Clear", systemImage: "escape")
+            Label(drill != nil ? fluent("go_back") : query.isEmpty ? fluent("close") : fluent("clear"), systemImage: "escape")
         }
         .labelStyle(.titleAndIcon)
         .font(.caption)
@@ -570,7 +570,7 @@ struct PaletteView: View {
 
     private var searchEverywhere: PaletteItem {
         let text = trimmed
-        return PaletteItem(id: "search", section: .search, title: String(localized: "Search for \u{201C}\(text)\u{201D}"), subtitle: String(localized: "Show all results"), symbol: "magnifyingglass") {
+        return PaletteItem(id: "search", section: .search, title: fluent("mac_search_for_named_arg1", ["v1": "\(text)"]), subtitle: fluent("mac_show_all_results"), symbol: "magnifyingglass") {
             shell.fullPlayer = false
             shell.query = text
         }
@@ -581,7 +581,7 @@ struct PaletteView: View {
         var rows: [PaletteItem] = []
         if failed {
             rows.append(PaletteItem(id: "retry", section: parsed.section ?? .songs,
-                                    title: String(localized: "Search failed. Retry"), symbol: "arrow.clockwise", staysOpen: true) {
+                                    title: fluent("mac_search_failed_retry"), symbol: "arrow.clockwise", staysOpen: true) {
                 searchedFor = nil
                 retry += 1
             })
@@ -608,7 +608,7 @@ struct PaletteView: View {
             }
             for artist in artists {
                 rows.append(PaletteItem(id: "artist-\(artist.key)", section: .artists, title: artist.name,
-                                        subtitle: counted(artist.trackCount, "song"), symbol: "music.microphone",
+                                        subtitle: counted(artist.trackCount, .song), symbol: "music.microphone",
                                         artwork: artist.hasArtwork ? artist.artwork : nil, round: true, target: .artist(artist.key, artist.name)) {
                     shell.fullPlayer = false
                     shell.open(.artist(key: artist.key, name: artist.name))
@@ -648,7 +648,7 @@ struct PaletteView: View {
         }
         for playlist in daemon.playlists.lazy.filter({ text.isEmpty || Self.score($0.name, text) != nil }).prefix(5) {
             rows.append(PaletteItem(id: "playlist-\(playlist.id)", section: .playlists, title: playlist.name,
-                                    subtitle: counted(playlist.trackKeys.count, "song"), symbol: "music.note.list",
+                                    subtitle: counted(playlist.trackKeys.count, .song), symbol: "music.note.list",
                                     artwork: playlist.hasArtwork ? playlist.artwork : nil, target: .playlist(playlist)) {
                 shell.select(.playlist(playlist.id))
             })
@@ -670,29 +670,29 @@ struct PaletteView: View {
         }
         let track = daemon.track
         if track != nil {
-            add("toggle", daemon.playing ? String(localized: "Pause") : String(localized: "Play"), daemon.playing ? "pause.fill" : "play.fill", shortcut: "Space", keywords: ["play", "pause", "resume", "stop"]) { daemon.toggle() }
-            add("next", String(localized: "Next Song"), "forward.fill", shortcut: Shortcuts.shared.label(.next), keywords: ["skip"]) { daemon.next() }
-            add("previous", String(localized: "Previous Song"), "backward.fill", shortcut: Shortcuts.shared.label(.previous), keywords: ["back"]) { daemon.previous() }
+            add("toggle", daemon.playing ? fluent("device_change_pause") : fluent("play"), daemon.playing ? "pause.fill" : "play.fill", shortcut: fluent("mac_space"), keywords: ["play", "pause", "resume", "stop"]) { daemon.toggle() }
+            add("next", fluent("mac_next_song"), "forward.fill", shortcut: Shortcuts.shared.label(.next), keywords: ["skip"]) { daemon.next() }
+            add("previous", fluent("mac_previous_song"), "backward.fill", shortcut: Shortcuts.shared.label(.previous), keywords: ["back"]) { daemon.previous() }
         }
-        add("shuffle", daemon.shuffle ? String(localized: "Turn Off Shuffle") : String(localized: "Turn On Shuffle"), "shuffle", keywords: ["random"]) { daemon.toggleShuffle() }
-        add("repeat", String(localized: "Change Repeat"), daemon.loop == .track ? "repeat.1" : "repeat", shortcut: Shortcuts.shared.label(.loop), keywords: ["loop"]) { daemon.cycleLoop() }
+        add("shuffle", daemon.shuffle ? fluent("mac_turn_off_shuffle") : fluent("mac_turn_on_shuffle"), "shuffle", keywords: ["random"]) { daemon.toggleShuffle() }
+        add("repeat", fluent("mac_change_repeat"), daemon.loop == .track ? "repeat.1" : "repeat", shortcut: Shortcuts.shared.label(.loop), keywords: ["loop"]) { daemon.cycleLoop() }
         if let track, !palette.currentFirst {
             let favorite = daemon.isFavorite(track.key)
-            add("favorite", favorite ? String(localized: "Remove Current Song from Favorites") : String(localized: "Add Current Song to Favorites"), favorite ? "heart.slash" : "heart", keywords: ["like", "love", "heart"], subtitle: track.title) {
+            add("favorite", favorite ? fluent("mac_remove_current_song_from_favorites") : fluent("mac_add_current_song_to_favorites"), favorite ? "heart.slash" : "heart", keywords: ["like", "love", "heart"], subtitle: track.title) {
                 daemon.setFavorite(track.key, !favorite)
             }
-            add("current", String(localized: "Go to Current Song"), "music.note", shortcut: Shortcuts.shared.label(.currentSong), keywords: ["album", "reveal"], subtitle: track.title) {
+            add("current", fluent("mac_go_to_current_song"), "music.note", shortcut: Shortcuts.shared.label(.currentSong), keywords: ["album", "reveal"], subtitle: track.title) {
                 shell.fullPlayer = false
                 shell.openAlbum(of: track)
             }
             if track.credits.contains(where: { !$0.key.isEmpty }) {
-                add("artist", String(localized: "Go to Current Artist"), "music.microphone", subtitle: track.artist) {
+                add("artist", fluent("mac_go_to_current_artist"), "music.microphone", subtitle: track.artist) {
                     shell.fullPlayer = false
                     shell.openArtist(of: track)
                 }
             }
             if daemon.capabilities.trackRadio {
-                add("station", String(localized: "Start Station from Current Song"), "dot.radiowaves.left.and.right", keywords: ["radio", "mix"], subtitle: track.title) {
+                add("station", fluent("mac_start_station_from_current_song"), "dot.radiowaves.left.and.right", keywords: ["radio", "mix"], subtitle: track.title) {
                     daemon.play(.trackRadio(track.key))
                 }
             }
@@ -716,10 +716,10 @@ struct PaletteView: View {
             }
             add("command-\(command.rawValue)", command.title, symbol, shortcut: Shortcuts.shared.label(command), keywords: aliases) { command.run() }
         }
-        items.append(PaletteItem(id: "palette", section: .commands, title: String(localized: "Command Palette"),
+        items.append(PaletteItem(id: "palette", section: .commands, title: fluent("command_palette"),
                                  shortcut: Shortcuts.shared.label(.palette), staysOpen: true) { query = "" })
-        add("settings", String(localized: "Settings"), "gearshape", shortcut: "⌘,") { openSettings() }
-        add("url", String(localized: "Add URL Download"), "link") {
+        add("settings", fluent("settings"), "gearshape", shortcut: "⌘,") { openSettings() }
+        add("url", fluent("mac_add_url_download"), "link") {
             shell.select(.downloads)
             shell.focusDownloadURL = true
         }
@@ -727,18 +727,18 @@ struct PaletteView: View {
            let page = CatalogCache.shared.page(.init(kind: .playlist, id: id)), page.fresh(),
            page.detail.kind == .playlist, page.detail.hasPrivacy {
             if daemon.capabilities.playlistDetails {
-                add("edit-source", String(localized: "Edit Details…"), "pencil", subtitle: page.detail.title) {
+                add("edit-source", Strings.label("playlist_edit_details", "Edit Details") + "…", "pencil", subtitle: page.detail.title) {
                     palette.requestedPlaylistAction = .edit(id)
                 }
             }
             if daemon.capabilities.playlists != .none {
-                add("delete-source", String(localized: "Delete Playlist…"), "trash", subtitle: page.detail.title) {
+                add("delete-source", fluent("delete_playlist") + "…", "trash", subtitle: page.detail.title) {
                     palette.requestedPlaylistAction = .delete(id)
                 }
             }
         }
         if daemon.capabilities.mixRadio, daemon.queueLength > 0 {
-            add("mix", String(localized: "Mix from Queue"), "dot.radiowaves.left.and.right") {
+            add("mix", Strings.label("mix_from_queue", "Mix from Queue"), "dot.radiowaves.left.and.right") {
                 Task {
                     guard let items = await daemon.perform({ try await QueueContents.read($0) }), !items.isEmpty else { return }
                     daemon.play(.with { $0.mixRadio.keys = items.map(\.track.key) })
@@ -746,37 +746,37 @@ struct PaletteView: View {
             }
         }
         if !SidebarLayout.shared.panelOrder.isEmpty {
-            add("pins", String(localized: "Reset Pin Order"), "arrow.counterclockwise") { SidebarLayout.shared.resetPanelOrder() }
+            add("pins", fluent("mac_reset_pin_order"), "arrow.counterclockwise") { SidebarLayout.shared.resetPanelOrder() }
         }
-        add("shortcuts", String(localized: "Keyboard Shortcuts"), "keyboard", shortcut: "?") {
+        add("shortcuts", fluent("keyboard_shortcuts"), "keyboard", shortcut: "?") {
             shell.showingShortcuts = true
         }
-        add("fullscreen", String(localized: "Toggle Full Screen"), "arrow.up.left.and.arrow.down.right") {
+        add("fullscreen", fluent("menu_toggle_full_screen"), "arrow.up.left.and.arrow.down.right") {
             PlayerWindow.library?.toggleFullScreen(nil)
         }
-        add("mini", String(localized: "Mini Player"), "pip", shortcut: "⌃M") {
+        add("mini", Strings.label("mini_player", "Mini Player"), "pip", shortcut: "⌃M") {
             PlayerWindow.toggleMini(openWindow)
         }
         if NSScreen.screens.count > 1 {
-            add("presentation", String(localized: "Player on Other Display"), "display.2") { openWindow(id: "presentation") }
+            add("presentation", fluent("mac_player_on_other_display"), "display.2") { openWindow(id: "presentation") }
         }
-        add("nowplaying", shell.fullPlayer ? String(localized: "Close Now Playing") : String(localized: "Show Now Playing"), "play.rectangle", shortcut: Shortcuts.shared.label(.nowPlaying), keywords: ["full", "player"]) { shell.fullPlayer.toggle() }
-        add("queue", String(localized: "Show Up Next"), "list.bullet", shortcut: Shortcuts.shared.label(.queue), keywords: ["queue"]) { shell.show(.queue) }
-        add("lyrics", String(localized: "Show Lyrics"), "quote.bubble", shortcut: Shortcuts.shared.label(.lyrics), keywords: ["words"]) { shell.show(.lyrics) }
+        add("nowplaying", shell.fullPlayer ? fluent("mac_close_now_playing") : fluent("mac_show_now_playing"), "play.rectangle", shortcut: Shortcuts.shared.label(.nowPlaying), keywords: ["full", "player"]) { shell.fullPlayer.toggle() }
+        add("queue", fluent("mac_show_up_next"), "list.bullet", shortcut: Shortcuts.shared.label(.queue), keywords: ["queue"]) { shell.show(.queue) }
+        add("lyrics", fluent("mac_show_lyrics"), "quote.bubble", shortcut: Shortcuts.shared.label(.lyrics), keywords: ["words"]) { shell.show(.lyrics) }
         if daemon.capabilities.playlists != .none {
-            add("newplaylist", String(localized: "New Playlist…"), "plus", shortcut: Shortcuts.shared.label(.newPlaylist), keywords: ["create"]) { shell.prompt = .newPlaylist([]) }
+            add("newplaylist", fluent("mac_new_playlist") + "…", "plus", shortcut: Shortcuts.shared.label(.newPlaylist), keywords: ["create"]) { shell.prompt = .newPlaylist([]) }
         }
-        add("mute", daemon.state.muted ? String(localized: "Unmute") : String(localized: "Mute"), daemon.state.muted ? "speaker.wave.2" : "speaker.slash", keywords: ["volume", "sound"]) { daemon.toggleMute() }
+        add("mute", daemon.state.muted ? fluent("unmute") : fluent("toggle_mute"), daemon.state.muted ? "speaker.wave.2" : "speaker.slash", keywords: ["volume", "sound"]) { daemon.toggleMute() }
         let offline = daemon.network.offlineMode == .requested
-        add("offline", offline ? String(localized: "Go Online") : String(localized: "Work Offline"), offline ? "wifi" : "wifi.slash", keywords: ["network", "internet"]) { daemon.setOffline(!offline) }
+        add("offline", offline ? fluent("mac_go_online") : fluent("mac_work_offline"), offline ? "wifi" : "wifi.slash", keywords: ["network", "internet"]) { daemon.setOffline(!offline) }
         if daemon.capabilities.scanFolders {
-            add("rescan", String(localized: "Rescan Library"), "arrow.clockwise", keywords: ["scan", "refresh"]) { daemon.startJob(.scan) }
+            add("rescan", fluent("rescan_library"), "arrow.clockwise", keywords: ["scan", "refresh"]) { daemon.startJob(.scan) }
         }
         if daemon.capabilities.sync {
-            add("sync", String(localized: "Sync Library Now"), "arrow.triangle.2.circlepath", keywords: ["refresh", "update"]) { daemon.startJob(.librarySync) }
+            add("sync", fluent("mac_sync_library_now"), "arrow.triangle.2.circlepath", keywords: ["refresh", "update"]) { daemon.startJob(.librarySync) }
         }
         for source in daemon.sources where !source.active {
-            add("source-\(source.id)", String(localized: "Switch to \(source.name)"), "music.note.house", keywords: ["source", "service"]) { daemon.selectSource(source.id) }
+            add("source-\(source.id)", fluent("mac_switch_to_arg1", ["v1": source.name]), "music.note.house", keywords: ["source", "service"]) { daemon.selectSource(source.id) }
         }
         for action in Plugins.shared.actions(for: .palette) {
             add("plugin-\(action.plugin)-\(action.id)", action.hasAsk ? "\(action.label)…" : action.label, "puzzlepiece.extension", keywords: ["plugin", action.plugin], subtitle: action.plugin) {
@@ -789,7 +789,7 @@ struct PaletteView: View {
     private var places: [PaletteItem] {
         let destinations = Sidebar.listen(daemon.capabilities) + Sidebar.library(daemon.capabilities) + [.playlists]
         let items = destinations.map { destination in
-            PaletteItem(id: "go-\(destination)", section: .places, title: String(localized: destination.resource), symbol: destination.symbol, keywords: ["go", "open", "page"], remembered: true) {
+            PaletteItem(id: "go-\(destination)", section: .places, title: destination.resource, symbol: destination.symbol, keywords: ["go", "open", "page"], remembered: true) {
                 shell.fullPlayer = false
                 shell.select(destination)
             }
@@ -798,22 +798,22 @@ struct PaletteView: View {
     }
 
     private var settings: [PaletteItem] {
-        let tabs: [(String, String.LocalizationValue, String, [String])] = [
-            ("appearance", "Appearance Settings", "paintpalette", ["theme", "language", "colors"]),
-            ("shortcuts", "Keyboard Shortcut Settings", "keyboard", ["keys"]),
-            ("general", "General Settings", "gearshape", ["updates", "library", "offline", "cache"]),
-            ("playback", "Playback Settings", "play.circle", ["output", "device", "crossfade", "quality"]),
-            ("sound", "Sound Settings", "slider.vertical.3", ["equalizer", "eq", "replaygain", "volume"]),
-            ("lyrics", "Lyrics Settings", "quote.bubble", ["romanize", "offset"]),
-            ("sources", "Sources", "music.note.house", ["add", "server", "jellyfin", "sign in", "account"]),
-            ("account", "Account Settings", "person.crop.circle", ["hub", "sync", "jam", "devices"]),
-            ("integrations", "Integrations", "link", ["discord", "lastfm", "scrobble"]),
-            ("plugins", "Plugins", "puzzlepiece.extension", ["install", "extensions"]),
-            ("advanced", "Advanced Settings", "wrench.and.screwdriver", ["remote", "logging", "socket"]),
+        let tabs: [(String, String, String, [String])] = [
+            ("appearance", fluent("mac_appearance_settings"), "paintpalette", ["theme", "language", "colors"]),
+            ("shortcuts", fluent("mac_keyboard_shortcut_settings"), "keyboard", ["keys"]),
+            ("general", fluent("mac_general_settings"), "gearshape", ["updates", "library", "offline", "cache"]),
+            ("playback", fluent("mac_playback_settings"), "play.circle", ["output", "device", "crossfade", "quality"]),
+            ("sound", fluent("mac_sound_settings"), "slider.vertical.3", ["equalizer", "eq", "replaygain", "volume"]),
+            ("lyrics", fluent("mac_lyrics_settings"), "quote.bubble", ["romanize", "offset"]),
+            ("sources", fluent("sources"), "music.note.house", ["add", "server", "jellyfin", "sign in", "account"]),
+            ("account", fluent("mac_account_settings"), "person.crop.circle", ["hub", "sync", "jam", "devices"]),
+            ("integrations", fluent("mac_integrations"), "link", ["discord", "lastfm", "scrobble"]),
+            ("plugins", fluent("plugins"), "puzzlepiece.extension", ["install", "extensions"]),
+            ("advanced", fluent("mac_advanced_settings"), "wrench.and.screwdriver", ["remote", "logging", "socket"]),
         ]
         let rows = SettingEntry.available.map { PaletteItem.setting($0) }
         return rows + tabs.map { tab, title, symbol, keywords in
-            PaletteItem(id: "settings-\(tab)", section: .settings, title: String(localized: title), symbol: symbol,
+            PaletteItem(id: "settings-\(tab)", section: .settings, title: title, symbol: symbol,
                         keywords: ["settings", "preferences"] + keywords, remembered: true, action: .tab(tab))
         }
     }
@@ -838,21 +838,21 @@ struct PaletteView: View {
 
 extension Destination {
     /// The page's name for places that show it as plain text.
-    var resource: String.LocalizationValue {
+    var resource: String {
         switch self {
-        case .home: "Home"
-        case .artists: "Artists"
-        case .albums: "Albums"
-        case .library: "Songs"
-        case .favorites: "Favorites"
-        case .playlists: "All Playlists"
-        case .discover: "Discover"
-        case .radio: "Radio"
-        case .genres: "Genres"
-        case .stats: "Listening"
-        case .downloads: "Downloads"
-        case .folders: "Folders"
-        case .playlist: "Playlist"
+        case .home: fluent("home")
+        case .artists: fluent("artists")
+        case .albums: fluent("albums")
+        case .library: fluent("search_filter_songs")
+        case .favorites: fluent("favorites")
+        case .playlists: fluent("mac_all_playlists")
+        case .discover: fluent("discover")
+        case .radio: fluent("radio")
+        case .genres: fluent("genres")
+        case .stats: fluent("mac_listening")
+        case .downloads: fluent("downloader")
+        case .folders: fluent("folders")
+        case .playlist: fluent("pinned_playlist")
         }
     }
 }

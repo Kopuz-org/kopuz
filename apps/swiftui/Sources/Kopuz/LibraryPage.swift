@@ -5,20 +5,20 @@ import SwiftUI
 struct SongsPage: View {
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader("Songs")
+            PageHeader(fluent("search_filter_songs"))
             SongsTable()
         }
-        .navigationTitle("Songs")
+        .navigationTitle(fluent("search_filter_songs"))
     }
 }
 
 struct FavoritesPage: View {
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader("Favorites")
+            PageHeader(fluent("favorites"))
             SongsTable(.favorites)
         }
-        .navigationTitle("Favorites")
+        .navigationTitle(fluent("favorites"))
     }
 }
 
@@ -62,7 +62,7 @@ struct PlayButtons: View {
             Button(action: shuffle) {
                 if labelled {
                     Label {
-                        Text("Shuffle")
+                        Text(fluent("shuffle"))
                     } icon: {
                         if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
                     }
@@ -73,8 +73,8 @@ struct PlayButtons: View {
                 }
             }
             .pageAction(circle: !labelled)
-            .help("Shuffle")
-            .accessibilityLabel("Shuffle")
+            .help(fluent("shuffle"))
+            .accessibilityLabel(fluent("shuffle"))
         }
     }
 }
@@ -153,8 +153,8 @@ struct SongsTable: View {
             controls
             if let error {
                 ContentUnavailableView {
-                    Label("Couldn’t Load Songs", systemImage: "exclamationmark.triangle")
-                } description: { Text(error) } actions: { Button("Retry") { retry += 1 } }
+                    Label(fluent("mac_couldn_t_load_songs"), systemImage: "exclamationmark.triangle")
+                } description: { Text(error) } actions: { Button(fluent("retry")) { retry += 1 } }
             } else if let window {
                 if window.total == 0 {
                     EmptyLibrary(filter: filterBinding, favorites: favorites)
@@ -174,47 +174,47 @@ struct SongsTable: View {
     private var controls: some View {
         HStack {
             if let window {
-                Text(activity && field == .plays ? "Most Played Songs" : counted(window.total, "song"))
+                Text(activity && field == .plays ? fluent("mac_most_played_songs") : counted(window.total, .song))
                     .foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             if !activity { LibraryRefresh(favorites: favorites) }
             if favorites, daemon.capabilities.hasFavoritesPlaylist {
-                Button("Start Station", systemImage: "dot.radiowaves.left.and.right") {
+                Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") {
                     daemon.play(.playlistRadio(daemon.capabilities.favoritesPlaylist))
-                }.labelStyle(.iconOnly).help("Start Station")
+                }.labelStyle(.iconOnly).help(fluent("mac_start_station"))
             }
-            Menu("Sort By", systemImage: "arrow.up.arrow.down") {
-                Picker("Sort By", selection: Binding(get: { field }, set: { arrange($0) })) {
-                    ForEach(SongField.allCases.filter { $0 != .liked || favorites }, id: \.self) { Text($0.rawValue).tag($0) }
+            Menu(Strings.label("sort_by", "Sort By"), systemImage: "arrow.up.arrow.down") {
+                Picker(Strings.label("sort_by", "Sort By"), selection: Binding(get: { field }, set: { arrange($0) })) {
+                    ForEach(SongField.allCases.filter { $0 != .liked || favorites }, id: \.self) { Text($0.displayName).tag($0) }
                 }
                 if field != .liked {
-                    Picker("Order", selection: $descending) {
-                        Text("Ascending").tag(false)
-                        Text("Descending").tag(true)
+                    Picker(fluent("mac_order"), selection: $descending) {
+                        Text(fluent("sort_ascending")).tag(false)
+                        Text(fluent("sort_descending")).tag(true)
                     }
                 }
             }
             .fixedSize().labelStyle(.iconOnly)
-            Menu("View", systemImage: "slider.horizontal.3") {
-                Picker("Group By", selection: Binding(get: { group }, set: { value in
+            Menu(fluent("view"), systemImage: "slider.horizontal.3") {
+                Picker(Strings.label("library_group_by", "Group By"), selection: Binding(get: { group }, set: { value in
                     group = value
                     if let new = SongField(rawValue: value) { arrange(new) }
                 })) {
-                    Text("None").tag("")
-                    ForEach([SongField.album, .artist, .year], id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                    Text(fluent("library_group_none")).tag("")
+                    ForEach([SongField.album, .artist, .year], id: \.self) { Text($0.displayName).tag($0.rawValue) }
                 }
-                Picker("Density", selection: $compact) {
-                    Text("Comfortable").tag(false)
-                    Text("Compact").tag(true)
+                Picker(fluent("mac_density"), selection: $compact) {
+                    Text(fluent("library_density_comfortable")).tag(false)
+                    Text(fluent("library_density_compact")).tag(true)
                 }
                 Divider()
                 ForEach(SongField.optionalColumns, id: \.self) { item in
-                    Toggle(item.rawValue, isOn: Binding(get: { visible(item) }, set: { shown in
+                    Toggle(item.displayName, isOn: Binding(get: { visible(item) }, set: { shown in
                         columns.value[visibility: item.rawValue] = shown ? .visible : .hidden
                     }))
                 }
-                Button("Reset Columns") { columns.value = .init() }
+                Button(fluent("mac_reset_columns")) { columns.value = .init() }
             }
             .fixedSize().labelStyle(.iconOnly)
             if let window, window.total > 0 {
@@ -248,7 +248,7 @@ struct SongsTable: View {
         let covers = images && !compact
         let selected = selection
         return Table(of: LibrarySong.self, selection: $selection, sortOrder: sortOrder, columnCustomization: columns.binding) {
-            TableColumn("Title", sortUsing: SongOrder(field: .title)) { song in
+            TableColumn(fluent("title"), sortUsing: SongOrder(field: .title)) { song in
                 if song.track.key.isEmpty {
                     RoundedRectangle(cornerRadius: 4).fill(.quaternary)
                         .frame(height: covers ? 28 : 16)
@@ -263,7 +263,7 @@ struct SongsTable: View {
             .disabledCustomizationBehavior(.visibility)
             if !narrow {
                 TableColumnForEach(SongField.optionalColumns, id: \.self) { column in
-                    TableColumn(Text(column.rawValue), sortUsing: SongOrder(field: column)) { song in
+                    TableColumn(Text(column.displayName), sortUsing: SongOrder(field: column)) { song in
                         SongValue(song: song, field: column)
                     }
                     .width(min: 60, ideal: column == .artist || column == .album ? 160 : 90, max: 600)
@@ -350,10 +350,10 @@ struct SongsTable: View {
         } else if !picked.isEmpty && picked.count == indexes.count {
             TrackMenu(tracks: picked, play: { daemon.play(tracks: picked) }, edits: RowEdits(delete: true))
         } else if !indexes.isEmpty {
-            Button("Play") { perform(indexes, window: window) { daemon.play(tracks: $0) } }
-            Button("Play Next") { perform(indexes, window: window) { daemon.enqueue($0, next: true) } }
-            Button("Add to Queue") { perform(indexes, window: window) { daemon.enqueue($0, next: false) } }
-            Button("Add to Favorites") {
+            Button(fluent("play")) { perform(indexes, window: window) { daemon.play(tracks: $0) } }
+            Button(fluent("play_next")) { perform(indexes, window: window) { daemon.enqueue($0, next: true) } }
+            Button(fluent("add_to_queue")) { perform(indexes, window: window) { daemon.enqueue($0, next: false) } }
+            Button(fluent("add_to_favorites")) {
                 perform(indexes, window: window) { songs in
                     for song in songs { daemon.setFavorite(song.key, true) }
                 }
@@ -444,9 +444,9 @@ private struct SongTitle: View {
                 if starting {
                     PlayGlyph(state: .loading)
                 } else if hover {
-                    Button("Play", systemImage: "play.fill", action: play).labelStyle(.iconOnly).buttonStyle(.plain)
+                    Button(fluent("play"), systemImage: "play.fill", action: play).labelStyle(.iconOnly).buttonStyle(.plain)
                 } else if current {
-                    Image(systemName: "speaker.wave.2.fill").accessibilityLabel("Playing")
+                    Image(systemName: "speaker.wave.2.fill").accessibilityLabel(fluent("mac_playing"))
                 } else {
                     Text(String(song.id + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
@@ -457,14 +457,14 @@ private struct SongTitle: View {
                         if track.offline || track.cached {
                             Image(systemName: track.offline ? "checkmark.circle.fill" : "internaldrive.fill")
                                 .font(.caption).background(.background, in: .circle)
-                                .help(track.offline ? "Downloaded" : "Cached")
+                                .help(track.offline ? fluent("library_chip_downloaded") : fluent("cached_mark"))
                         }
                     }
             }
             VStack(alignment: .leading) {
                 HStack(spacing: 4) {
                     Text(track.title).foregroundStyle(current ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                    if track.explicit { Image(systemName: "e.square.fill").accessibilityLabel("Explicit") }
+                    if track.explicit { Image(systemName: "e.square.fill").accessibilityLabel(fluent("explicit")) }
                 }
                 if narrow {
                     Text("\(track.artist) · \(track.album) · \(track.durationText)").font(.caption).foregroundStyle(.secondary)
@@ -488,11 +488,11 @@ private struct SongValue: View {
                 switch field {
                 case .artist:
                     if track.credits.contains(where: { !$0.key.isEmpty }) {
-                        Button(track.artist) { Shell.shared.openArtist(of: track) }.buttonStyle(.plain).help("Go to Artist")
+                        Button(track.artist) { Shell.shared.openArtist(of: track) }.buttonStyle(.plain).help(Strings.label("go_to_artist", "Go to Artist"))
                     } else { Text(track.artist) }
                 case .album:
                     if track.albumID.isEmpty { Text(track.album) }
-                    else { Button(track.album) { Shell.shared.openAlbum(of: track) }.buttonStyle(.plain).help("Go to Album") }
+                    else { Button(track.album) { Shell.shared.openAlbum(of: track) }.buttonStyle(.plain).help(Strings.label("go_to_album", "Go to Album")) }
                 case .genre: Text(song.genre.isEmpty ? "-" : song.genre)
                 case .plays: Text(song.plays.formatted()).monospacedDigit()
                 case .rating:
@@ -500,7 +500,7 @@ private struct SongValue: View {
                 case .duration: Text(track.durationText).monospacedDigit()
                 case .format: Text(track.format)
                 case .sampleRate: if track.khz > 0 { Text(String(format: "%.1f kHz", Double(track.khz) / 1000)) }
-                case .depth: if track.bitDepth > 0 { Text("\(track.bitDepth)-bit") }
+                case .depth: if track.bitDepth > 0 { Text(fluent("mac_arg1_bit", ["v1": "\(track.bitDepth)"])) }
                 case .bitrate: if track.bitrate > 0 { Text("\(track.bitrate) kbps") }
                 default: EmptyView()
                 }

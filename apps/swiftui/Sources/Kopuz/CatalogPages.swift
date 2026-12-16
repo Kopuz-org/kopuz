@@ -225,7 +225,7 @@ private struct ShelfContent: View {
         .overlay(alignment: .topLeading) {
             if item.explicit {
                 Image(systemName: "e.square.fill")
-                    .accessibilityLabel("Explicit")
+                    .accessibilityLabel(fluent("explicit"))
                     .foregroundStyle(.white, .black)
                     .padding(8)
                     .allowsHitTesting(false)
@@ -261,16 +261,16 @@ struct CatalogItemMenu: View {
         } else {
             let marks = CatalogMarks.shared
             if item.kind.playable {
-                Button("Play", systemImage: "play") { Playback.shared.playCatalog(kind: item.kind, id: item.id) }
-                Button("Shuffle", systemImage: "shuffle") { Playback.shared.playCatalog(kind: item.kind, id: item.id, shuffle: true) }
+                Button(fluent("play"), systemImage: "play") { Playback.shared.playCatalog(kind: item.kind, id: item.id) }
+                Button(fluent("shuffle"), systemImage: "shuffle") { Playback.shared.playCatalog(kind: item.kind, id: item.id, shuffle: true) }
             } else {
-                Button("Open", systemImage: "arrow.up.right") { shell.open(item) }
+                Button(fluent("palette_hint_open"), systemImage: "arrow.up.right") { shell.open(item) }
             }
             if item.kind == .playlist, daemon.capabilities.playlistRadio {
-                Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(item.id)) }
+                Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(item.id)) }
             }
             if item.kind == .album, daemon.capabilities.albumRadio {
-                Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(item.id)) }
+                Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(item.id)) }
             }
             if marks.offers(.follow, item.actions) || marks.offers(.save, item.actions) || CatalogRateItems.offered(item.actions) {
                 Divider()
@@ -280,7 +280,7 @@ struct CatalogItemMenu: View {
             if item.hasWebURL, let url = URL(string: item.webURL) {
                 Divider()
                 ShareLink(item: url)
-                Button("Copy Link", systemImage: "link") { daemon.copyLink(url.absoluteString) }
+                Button(fluent("mac_copy_link"), systemImage: "link") { daemon.copyLink(url.absoluteString) }
             }
             if CatalogHistoryItem.offered(item) {
                 Divider()
@@ -320,14 +320,14 @@ extension Kopuz_V1_CatalogItemKind {
         }
     }
 
-    var title: LocalizedStringKey {
+    var title: String {
         switch self {
-        case .album: "Album"
-        case .playlist: "Playlist"
-        case .artist: "Artist"
-        case .podcast: "Podcast"
-        case .episode: "Episode"
-        case .video: "Video"
+        case .album: fluent("album")
+        case .playlist: fluent("pinned_playlist")
+        case .artist: fluent("artist")
+        case .podcast: fluent("mac_podcast")
+        case .episode: fluent("mac_episode")
+        case .video: fluent("track_version_video")
         default: ""
         }
     }
@@ -363,7 +363,7 @@ struct CatalogDetailPage: View {
                 if let failure { CatalogRecovery(failure: failure) { retry += 1 } }
                 if let detail, failure?.signedOut != true {
                     if Self.isEmpty(detail), !loading {
-                        ContentUnavailableView("Nothing Here", systemImage: kind.symbol)
+                        ContentUnavailableView(fluent("mac_nothing_here"), systemImage: kind.symbol)
                     } else {
                         content(detail)
                             .opacity(loading ? 0.55 : 1)
@@ -386,7 +386,7 @@ struct CatalogDetailPage: View {
                             .cover(radius: 12).frame(width: 24, height: 24)
                         Text(detail.title).font(.headline).lineLimit(1)
                         if let songs = artistSongs(detail), !songs.isEmpty {
-                            Button("Play", systemImage: "play.fill") { Playback.shared.play(target, tracks: songs) }
+                            Button(fluent("play"), systemImage: "play.fill") { Playback.shared.play(target, tracks: songs) }
                                 .labelStyle(.iconOnly)
                         }
                     }
@@ -452,7 +452,7 @@ struct CatalogDetailPage: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.tint)
-                        .help("Go to Artist")
+                        .help(Strings.label("go_to_artist", "Go to Artist"))
                     } else {
                         Text(detail.subtitle).foregroundStyle(.secondary)
                     }
@@ -461,7 +461,7 @@ struct CatalogDetailPage: View {
                 actions(detail)
             }
         } else {
-            PageHeader(title: LocalizedStringKey(detail?.title ?? title)) {
+            PageHeader(title: detail?.title ?? title) {
                 if let detail, detail.hasPlaybackID {
                     PlayButtons(target: .catalog(.playlist, detail.playbackID)) {
                         Playback.shared.playCatalog(kind: .playlist, id: detail.playbackID)
@@ -501,9 +501,9 @@ struct CatalogDetailPage: View {
                 CatalogShelfView(shelf: shelf, artist: detail.header == .artist ? detail.title : nil)
                 if shelf.hasContinuation {
                     if loadingShelf == index {
-                        ProgressView("Loading…").progressViewStyle(.linear).padding(.horizontal, 28)
+                        ProgressView(fluent("mac_loading") + "…").progressViewStyle(.linear).padding(.horizontal, 28)
                     } else {
-                        Button("Show More") { Task { await extend(index, shelf: shelf) } }
+                        Button(Strings.label("discover_show_more", "Show More")) { Task { await extend(index, shelf: shelf) } }
                             .buttonStyle(.link)
                             .disabled(loadingShelf != nil)
                             .padding(.horizontal, 28)
@@ -512,14 +512,14 @@ struct CatalogDetailPage: View {
             }
         }
         if detail.header == .artist, detail.hasDescription_p, !detail.description_p.isEmpty {
-            GroupBox("About") {
+            GroupBox(fluent("artist_about")) {
                 Text(detail.description_p).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
             }
             .padding(.horizontal, 28)
         }
         if detail.hasContinuation {
-            Button(loadingMore ? "Loading…" : "Load More") { Task { await more() } }
+            Button(loadingMore ? fluent("mac_loading") + "…" : fluent("mac_load_more")) { Task { await more() } }
                 .disabled(loadingMore)
                 .frame(maxWidth: .infinity)
                 .whileVisible(detail.continuation) { await more() }
@@ -544,7 +544,7 @@ struct CatalogDetailPage: View {
                     Playback.shared.shuffle(target, .playlistRadio(detail.shuffleRadio))
                 } label: {
                     Label {
-                        Text("Shuffle")
+                        Text(fluent("shuffle"))
                     } icon: {
                         if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
                     }
@@ -574,16 +574,16 @@ struct CatalogDetailPage: View {
     private func more(_ detail: Kopuz_V1_CatalogDetail) -> some View {
         let capabilities = daemon.capabilities
         let item = CatalogItem.with { $0.actions = detail.actions }
-        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+        Button(fluent("add_to_queue"), systemImage: "text.line.last.and.arrowtriangle.forward") {
             daemon.enqueue(detail.tracks, next: false)
         }
         .disabled(detail.tracks.isEmpty)
         if detail.hasMixRadio {
-            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(detail.mixRadio)) }
+            Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(detail.mixRadio)) }
         } else if kind == .playlist, capabilities.playlistRadio {
-            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(detail.id)) }
+            Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(detail.id)) }
         } else if kind == .album, capabilities.albumRadio {
-            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(detail.id)) }
+            Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(detail.id)) }
         }
         if capabilities.playlists != .none, !detail.tracks.isEmpty {
             Divider()
@@ -591,7 +591,7 @@ struct CatalogDetailPage: View {
         }
         if capabilities.downloads, !detail.tracks.isEmpty {
             Divider()
-            DownloadItems(tracks: detail.tracks, title: "Download All")
+            DownloadItems(tracks: detail.tracks, title: fluent("mac_download_all"))
         }
         let marks = CatalogMarks.shared
         let save = marks.offers(.follow, detail.actions) && marks.offers(.save, detail.actions)
@@ -610,7 +610,7 @@ struct CatalogDetailPage: View {
         if detail.hasWebURL, let url = URL(string: detail.webURL) {
             Divider()
             ShareLink(item: url)
-            Button("Copy Link", systemImage: "link") { daemon.copyLink(url.absoluteString) }
+            Button(fluent("mac_copy_link"), systemImage: "link") { daemon.copyLink(url.absoluteString) }
         }
         if CatalogHistoryItem.offered(item) {
             Divider()
@@ -623,11 +623,11 @@ struct CatalogDetailPage: View {
             let owned = detail.hasPrivacy
             if owned, capabilities.playlistDetails {
                 Divider()
-                Button("Edit Details…", systemImage: "pencil") { editing = true }
+                Button(Strings.label("playlist_edit_details", "Edit Details") + "…", systemImage: "pencil") { editing = true }
             }
             if capabilities.playlists != .none, owned || detail.actions.hasSaveRef {
                 if !(owned && capabilities.playlistDetails) { Divider() }
-                Button(owned ? "Delete Playlist…" : "Remove from Library…", systemImage: "trash", role: .destructive) {
+                Button(owned ? fluent("delete_playlist") + "…" : fluent("remove_from_library") + "…", systemImage: "trash", role: .destructive) {
                     deleteAtSource(detail, owned: owned)
                 }
             }
@@ -638,15 +638,15 @@ struct CatalogDetailPage: View {
         let service = daemon.activeSource?.service.name.string ?? ""
         let alert = NSAlert()
         if owned {
-            alert.messageText = String(localized: "Delete This Playlist?")
-            alert.informativeText = String(localized: "\u{201C}\(detail.title)\u{201D} will be deleted from \(service) for good.")
-            alert.addButton(withTitle: String(localized: "Delete"))
+            alert.messageText = Strings.label("playlist_delete_title", "Delete This Playlist?")
+            alert.informativeText = fluent("mac_named_arg1_will_be_deleted_from_arg2_for_good", ["v1": detail.title, "v2": "\(service)"])
+            alert.addButton(withTitle: fluent("delete"))
         } else {
-            alert.messageText = String(localized: "Remove from Your Library?")
-            alert.informativeText = String(localized: "\u{201C}\(detail.title)\u{201D} leaves your \(service) library. The playlist itself stays on \(service).")
-            alert.addButton(withTitle: String(localized: "Remove"))
+            alert.messageText = Strings.label("playlist_unsave_title", "Remove from Your Library?")
+            alert.informativeText = fluent("mac_named_arg1_leaves_your_arg2_library", ["v1": detail.title, "v2": "\(service)", "v3": "\(service)"])
+            alert.addButton(withTitle: fluent("remove"))
         }
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         guard owned else {
@@ -678,7 +678,7 @@ struct CatalogDetailPage: View {
     private func facts(_ detail: Kopuz_V1_CatalogDetail) -> String {
         var facts: [String] = []
         if detail.hasYear { facts.append(detail.year) }
-        if detail.header != .detail, !detail.tracks.isEmpty { facts.append(counted(detail.tracks.count, "song")) }
+        if detail.header != .detail, !detail.tracks.isEmpty { facts.append(counted(detail.tracks.count, .song)) }
         if detail.hasMonthlyListeners { facts.append(detail.monthlyListeners) }
         if detail.hasPlays { facts.append(detail.plays) }
         if detail.hasOwner { facts.append(detail.owner) }
@@ -765,28 +765,28 @@ struct PlaylistDetailsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Edit Details")
+            Text(Strings.label("playlist_edit_details", "Edit Details"))
                 .font(.headline)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Description")
+                Text(fluent("playlist_description"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                TextField("Description", text: $description, prompt: Text("Add a Description"), axis: .vertical)
+                TextField(fluent("playlist_description"), text: $description, prompt: Text(fluent("mac_add_a_description")), axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .labelsHidden()
                     .lineLimit(3...6)
             }
-            Picker("Who Can See It", selection: $privacy) {
-                Text("Public").tag(Kopuz_V1_PlaylistPrivacy.public)
-                Text("Unlisted").tag(Kopuz_V1_PlaylistPrivacy.unlisted)
-                Text("Private").tag(Kopuz_V1_PlaylistPrivacy.private)
+            Picker(Strings.label("playlist_privacy", "Who Can See It"), selection: $privacy) {
+                Text(fluent("playlist_privacy_public")).tag(Kopuz_V1_PlaylistPrivacy.public)
+                Text(fluent("playlist_privacy_unlisted")).tag(Kopuz_V1_PlaylistPrivacy.unlisted)
+                Text(fluent("playlist_privacy_private")).tag(Kopuz_V1_PlaylistPrivacy.private)
             }
             .pickerStyle(.radioGroup)
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button(fluent("cancel"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save", action: save)
+                Button(fluent("save"), action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(saving)
             }
@@ -837,9 +837,9 @@ struct CatalogFeed: View {
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else if shelves.isEmpty, phase == .failed {
                 ContentUnavailableView {
-                    Label("Couldn't Load", systemImage: "exclamationmark.triangle")
+                    Label(fluent("mac_couldn_t_load"), systemImage: "exclamationmark.triangle")
                 } actions: {
-                    Button("Try Again") { attempt += 1 }
+                    Button(Strings.label("update_retry", "Try Again")) { attempt += 1 }
                 }
                 .frame(maxWidth: .infinity, minHeight: 160)
             }
@@ -930,17 +930,17 @@ struct DiscoverPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
-                PageHeader(title: "Discover") {
+                PageHeader(title: fluent("discover")) {
                     Button { retry += 1 } label: {
                         Label {
-                            Text("Refresh")
+                            Text(fluent("refresh"))
                         } icon: {
                             if refreshing { PlayGlyph(state: .loading) } else { Image(systemName: "arrow.clockwise") }
                         }
                     }
                     .labelStyle(.iconOnly)
                     .disabled(refreshing)
-                    .help("Refresh")
+                    .help(fluent("refresh"))
                 }
                 if let failure = failures.values.first(where: \.signedOut) {
                     CatalogRecovery(failure: failure) { retry += 1 }
@@ -957,7 +957,7 @@ struct DiscoverPage: View {
             .padding(.bottom, 24)
             .animation(Preferences.shared.window.reduceAnimations ? nil : .easeOut(duration: 0.18), value: refreshing)
         }
-        .navigationTitle("Discover")
+        .navigationTitle(fluent("discover"))
         .task(id: request) { await load() }
     }
 
@@ -984,9 +984,9 @@ struct DiscoverPage: View {
             }
             if let genres {
                 VStack(alignment: .leading, spacing: 14) {
-                    SectionHeading(title: "Browse Genres")
+                    SectionHeading(title: fluent("browse_genres"))
                     if genres.isEmpty {
-                        Text("No Genres").foregroundStyle(.secondary)
+                        Text(fluent("mac_no_genres")).foregroundStyle(.secondary)
                     } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 18)], spacing: 18) {
                             ForEach(genres) { genre in GenreCard(info: genre) }
@@ -997,7 +997,7 @@ struct DiscoverPage: View {
             } else if let failure = failures["genres"] {
                 CatalogRecovery(failure: failure) { retry += 1 }
             } else if !hasContent, !refreshing {
-                ContentUnavailableView("Nothing Here", systemImage: "safari", description: Text("Search for a song, artist or album."))
+                ContentUnavailableView(fluent("mac_nothing_here"), systemImage: "safari", description: Text(fluent("mac_search_for_a_song_artist_or_album")))
             }
         }
     }
@@ -1069,12 +1069,12 @@ struct DiscoverPage: View {
         if let rows {
             if !rows.mixes.isEmpty {
                 CatalogShelfView(shelf: .with {
-                    $0.title = String(localized: "Mixes for You")
+                    $0.title = fluent("mac_mixes_for_you")
                     $0.items = rows.mixes
                 })
             }
             if !rows.neverPlayed.isEmpty {
-                Shelf(title: "Never Played") {
+                Shelf(title: Strings.label("discover_never_played", "Never Played")) {
                     ForEach(rows.neverPlayed, id: \.id) { album in
                         Tile(
                             title: album.title,
@@ -1089,7 +1089,7 @@ struct DiscoverPage: View {
             }
             if !rows.forgottenFavorites.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionHeading(title: "Forgotten Favorites")
+                    SectionHeading(title: Strings.label("discover_forgotten_favorites", "Forgotten Favorites"))
                         .padding(.horizontal, 28)
                     TrackRows(tracks: Array(rows.forgottenFavorites.prefix(20)), oneClick: true) {
                         Playback.shared.playSong(rows.forgottenFavorites[$0], radio: daemon.capabilities.trackRadio)
@@ -1144,9 +1144,9 @@ private struct ForYouCard: View {
             }
             .frame(width: 170, height: 140)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Your Mix")
+                Text(fluent("mac_your_mix"))
                     .font(.title.bold())
-                Text("\(counted(tracks.count, "song")) picked from what you love.")
+                Text(fluent("mac_arg1_picked_from_what_you_love", ["v1": counted(tracks.count, .song)]))
                     .foregroundStyle(.secondary)
                 PlayButtons(target: .songs("mix")) {
                     Playback.shared.play(.songs("mix"), tracks: tracks)

@@ -152,7 +152,7 @@ final class Daemon {
         } catch {
             setupFailed = true
             status = (error as? URLError)?.code == .badURL
-                ? String(localized: "KOPUZ_DAEMON_ADDR needs a host and port, such as localhost:5000.")
+                ? fluent("mac_kopuz_daemon_addr_needs_a_host")
                 : error.localizedDescription
             return
         }
@@ -195,10 +195,10 @@ final class Daemon {
                         try await self.handle(envelope.event)
                     }
                 }
-                status = String(localized: "kopuzd closed the connection")
+                status = fluent("mac_kopuzd_closed_the_connection")
             } catch {
                 starting = false
-                status = (error as? RPCError)?.code == .deadlineExceeded ? "The music service isn’t answering." : Self.describe(error)
+                status = (error as? RPCError)?.code == .deadlineExceeded ? fluent("mac_the_music_service_isn_t_answering") : Self.describe(error)
                 if !Task.isCancelled, api == nil, launchIfNeeded, starts < 3,
                    child?.isRunning != true, !Self.socketTaken(socket) {
                     starts += 1
@@ -217,8 +217,8 @@ final class Daemon {
     }
 
     static func mismatch(_ revision: UInt32) -> String {
-        let target = revision < Contract.wireRevision ? "the music service (kopuzd)" : "the Kopuz app"
-        return "Update \(target). The service uses protocol \(revision) and this app uses \(Contract.wireRevision)."
+        let target = revision < Contract.wireRevision ? fluent("mac_the_music_service_kopuzd") : fluent("mac_the_kopuz_app")
+        return fluent("mac_update_arg1_the_service_uses_protocol", ["v1": "\(target)", "v2": "\(revision)", "v3": "\(Contract.wireRevision)"])
     }
 
     private func waitForRetry() async {
@@ -390,7 +390,7 @@ final class Daemon {
     func refresh() {
         guard !refreshing else { return }
         refreshing = true
-        raise(.init(level: .info, text: "Refreshing everything…"))
+        raise(.init(level: .info, text: fluent("mac_refreshing_everything") + "…"))
         Task {
             defer { refreshing = false }
             await reloadEverything()
@@ -670,7 +670,7 @@ final class Daemon {
     @discardableResult
     func start(_ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool? = nil) async -> Bool {
         let mix = context.isMix
-        if mix { raise(Notice(level: .info, text: String(localized: "Starting Station…"))) }
+        if mix { raise(Notice(level: .info, text: fluent("mac_starting_station") + "…")) }
         let replaced = track != nil
         // A mix starts on its seed, which the daemon pins at the front.
         let index = index ?? (mix ? 0 : nil)
@@ -697,10 +697,10 @@ final class Daemon {
                 $0.mode = next ? .playNext : .append
                 $0.context = .tracks(tracks)
             }) }) != nil else { return }
-            let what = tracks.count == 1 ? tracks[0].title : counted(tracks.count, "song")
+            let what = tracks.count == 1 ? tracks[0].title : counted(tracks.count, .song)
             raise(Notice(level: .info, text: next
-                ? String(localized: "\(what) Plays Next")
-                : String(localized: "Added \(what) to Queue")))
+                ? fluent("mac_arg1_plays_next", ["v1": "\(what)"])
+                : fluent("mac_added_arg1_to_queue", ["v1": "\(what)"])))
         }
     }
 

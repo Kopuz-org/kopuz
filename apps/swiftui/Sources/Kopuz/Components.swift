@@ -159,7 +159,7 @@ struct TrackRow: View {
             }
             if track.offline {
                 Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(.secondary)
-                    .accessibilityLabel("Downloaded").help("Downloaded")
+                    .accessibilityLabel(fluent("library_chip_downloaded")).help(fluent("library_chip_downloaded"))
             }
             Group {
                 if hovering || daemon.isFavorite(track.key) {
@@ -189,7 +189,7 @@ struct TrackRow: View {
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("More")
+                    .help(fluent("mac_more"))
                 }
             }
             .frame(width: 22, height: 22)
@@ -228,7 +228,7 @@ struct TrackRow: View {
         .contextMenu { actions }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Play", play)
+        .accessibilityAction(named: fluent("play"), play)
     }
 
     private var playingNow: Bool { current && daemon.playing }
@@ -253,7 +253,7 @@ struct TrackRow: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help(playingNow ? "Pause" : "Play")
+            .help(playingNow ? fluent("device_change_pause") : fluent("play"))
         } else if current {
             Image(systemName: "waveform")
                 .font(.system(size: 13, weight: .semibold))
@@ -267,7 +267,7 @@ struct TrackRow: View {
         if let picking, !picking.selection.picked.isEmpty {
             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(.tint)
-                .accessibilityLabel(selected ? "Selected" : "Not Selected")
+                .accessibilityLabel(selected ? fluent("radio_selected") : fluent("mac_not_selected"))
         } else if numbered {
             if hovering || current || loading {
                 indicator(onCover: false)
@@ -312,8 +312,8 @@ struct FavoriteButton: View {
                 .frame(minWidth: 22, minHeight: 22)
                 .contentShape(.rect)
         }
-        .accessibilityLabel(favorite ? "Remove from Favorites" : "Add to Favorites")
-        .help(favorite ? "Remove from Favorites" : "Add to Favorites")
+        .accessibilityLabel(favorite ? fluent("remove_from_favorites") : fluent("add_to_favorites"))
+        .help(favorite ? fluent("remove_from_favorites") : fluent("add_to_favorites"))
         .disabled(key.isEmpty)
     }
 }
@@ -485,7 +485,7 @@ struct RowCard: View {
         .onDisappear { hovering = false }
         .modifier(TileMenu(menu: menu))
         .modifier(SongDrag(key: drag))
-        .accessibilityAction(named: "Play") { Playback.shared.press(target, start: play) }
+        .accessibilityAction(named: fluent("play")) { Playback.shared.press(target, start: play) }
         .help(title)
     }
 }
@@ -508,7 +508,7 @@ struct SectionHeader<Trailing: View>: View {
     var seeAll: (() -> Void)?
     @ViewBuilder var trailing: Trailing
 
-    init(title: LocalizedStringKey, seeAll: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
+    init(title: String, seeAll: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.init(title: Text(title), seeAll: seeAll, trailing: trailing)
     }
 
@@ -529,7 +529,7 @@ struct SectionHeader<Trailing: View>: View {
             if let seeAll {
                 Button(action: seeAll) {
                     HStack(spacing: 3) {
-                        Text("See All")
+                        Text(fluent("mac_see_all"))
                         Image(systemName: "chevron.forward")
                             .font(.system(size: 10, weight: .semibold))
                     }
@@ -544,7 +544,7 @@ struct SectionHeader<Trailing: View>: View {
 }
 
 extension SectionHeader where Trailing == EmptyView {
-    init(title: LocalizedStringKey, seeAll: (() -> Void)? = nil) {
+    init(title: String, seeAll: (() -> Void)? = nil) {
         self.init(title: title, seeAll: seeAll) { EmptyView() }
     }
 
@@ -627,7 +627,7 @@ final class ShelfPaging {
 /// A titled, horizontally scrolling row of content, the way Music lays out its shelves. The
 /// header carries the paging arrows while the row overflows, and a "See All" link.
 struct Shelf<Content: View>: View {
-    let title: LocalizedStringKey
+    let title: String
     var tileWidth: CGFloat = 170
     /// Opens the shelf's full page from the header's "See All" link.
     var seeAll: (() -> Void)?
@@ -643,7 +643,7 @@ struct Shelf<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: title, seeAll: seeAll) {
-                if let refresh { Button("Refresh", action: refresh).buttonStyle(.link) }
+                if let refresh { Button(fluent("refresh"), action: refresh).buttonStyle(.link) }
                 if paging.overflow { pager }
             }
             .padding(.horizontal, Self.margin)
@@ -671,14 +671,14 @@ struct Shelf<Content: View>: View {
 
     private var pager: some View {
         HStack(spacing: 2) {
-            pageButton("chevron.backward", label: "Previous Page", enabled: paging.back) { page(by: -1) }
-            pageButton("chevron.forward", label: "Next Page", enabled: paging.forward) { page(by: 1) }
+            pageButton("chevron.backward", label: fluent("mac_previous_page"), enabled: paging.back) { page(by: -1) }
+            pageButton("chevron.forward", label: fluent("mac_next_page"), enabled: paging.forward) { page(by: 1) }
         }
     }
 
     private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
 
-    private func pageButton(_ symbol: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
+    private func pageButton(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
@@ -710,7 +710,7 @@ func shelfSpacing(width: CGFloat, tile: CGFloat) -> CGFloat {
 
 /// A page title with optional trailing controls, for pages without a header image.
 struct PageHeader<Trailing: View>: View {
-    let title: LocalizedStringKey
+    let title: String
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
@@ -727,7 +727,7 @@ struct PageHeader<Trailing: View>: View {
 }
 
 extension PageHeader where Trailing == EmptyView {
-    init(_ title: LocalizedStringKey) {
+    init(_ title: String) {
         self.init(title: title) { EmptyView() }
     }
 }
@@ -760,8 +760,8 @@ struct MoreActionsMenu<Content: View>: View {
         .menuIndicator(.hidden)
         .pageAction(circle: true)
         .fixedSize()
-        .accessibilityLabel("More")
-        .help("More")
+        .accessibilityLabel(fluent("mac_more"))
+        .help(fluent("mac_more"))
     }
 }
 
@@ -834,14 +834,14 @@ final class SonicPathStart {
 
     func mark(_ key: String) {
         from = key
-        Daemon.shared.raise(Notice(level: .info, text: String(localized: "Sonic path starts here. Pick \u{201C}Sonic Path to Here\u{201D} on another song.")))
+        Daemon.shared.raise(Notice(level: .info, text: fluent("mac_sonic_path_starts_here_pick_named")))
     }
 
     func finish(at to: String) {
         guard let from else { return }
         self.from = nil
         let daemon = Daemon.shared
-        daemon.raise(Notice(level: .info, text: String(localized: "Starting radio…")))
+        daemon.raise(Notice(level: .info, text: fluent("mac_starting_radio") + "…"))
         Task {
             _ = await daemon.perform { try await $0.setQueue(.with {
                 $0.mode = .replace
@@ -879,19 +879,19 @@ struct CatalogMarkButton: View {
         .help(help)
     }
 
-    private var title: LocalizedStringKey {
+    private var title: String {
         let on = marks.isOn(mark, actions)
         return switch mark {
-        case .follow: on ? "Subscribed" : "Subscribe"
-        case .save: on ? "Saved" : "Save"
+        case .follow: on ? fluent("mac_subscribed") : fluent("mac_subscribe")
+        case .save: on ? fluent("setting_saved") : fluent("save")
         }
     }
 
-    private var help: LocalizedStringKey {
+    private var help: String {
         let on = marks.isOn(mark, actions)
         return switch mark {
-        case .follow: on ? "Unsubscribe" : "Subscribe"
-        case .save: on ? "Remove from Library" : "Save to Library"
+        case .follow: on ? fluent("mac_unsubscribe") : fluent("mac_subscribe")
+        case .save: on ? fluent("remove_from_library") : Strings.label("catalog_save", "Save to Library")
         }
     }
 }
@@ -904,13 +904,13 @@ struct CatalogMarkItems: View {
     var body: some View {
         if marks.offers(.follow, actions) {
             let on = marks.isOn(.follow, actions)
-            Button(on ? "Unsubscribe" : "Subscribe", systemImage: on ? "person.badge.minus" : "person.badge.plus") {
+            Button(on ? fluent("mac_unsubscribe") : fluent("mac_subscribe"), systemImage: on ? "person.badge.minus" : "person.badge.plus") {
                 marks.toggle(.follow, actions)
             }
         }
         if marks.offers(.save, actions) {
             let on = marks.isOn(.save, actions)
-            Button(on ? "Remove from Library" : "Save to Library", systemImage: on ? "minus.circle" : "plus.circle") {
+            Button(on ? fluent("remove_from_library") : Strings.label("catalog_save", "Save to Library"), systemImage: on ? "minus.circle" : "plus.circle") {
                 marks.toggle(.save, actions)
             }
         }
@@ -921,7 +921,7 @@ struct CatalogMarkItems: View {
 struct DownloadItems: View {
     private var daemon: Daemon { .shared }
     let tracks: [Track]
-    let title: LocalizedStringKey
+    let title: String
 
     var body: some View {
         if daemon.capabilities.downloads {
@@ -931,12 +931,12 @@ struct DownloadItems: View {
                 DownloadButton(keys: missing, title: title)
             }
             if !kept.isEmpty {
-                Button("Remove Download", systemImage: "arrow.down.circle.dotted") {
+                Button(fluent("remove_download"), systemImage: "arrow.down.circle.dotted") {
                     Task {
                         for key in kept {
                             guard await daemon.perform({ try await $0.removeDownload(.with { $0.key = key }) }) != nil else { return }
                         }
-                        daemon.raise(Notice(level: .info, text: String(localized: "Removed \(counted(kept.count, "download"))")))
+                        daemon.raise(Notice(level: .info, text: fluent("mac_removed_arg1", ["v1": counted(kept.count, .download)])))
                     }
                 }
             }
@@ -948,7 +948,7 @@ extension Daemon {
     func copyLink(_ url: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
-        raise(Notice(level: .info, text: String(localized: "Link Copied")))
+        raise(Notice(level: .info, text: fluent("mac_link_copied")))
     }
 
     /// Copy the source's page for a library album, or for its first song when the album has none.
@@ -961,7 +961,7 @@ extension Daemon {
                       page.hasURL {
                 copyLink(page.url)
             } else {
-                raise(Notice(level: .error, text: String(localized: "This album has no page to share")))
+                raise(Notice(level: .error, text: fluent("mac_this_album_has_no_page_to_share")))
             }
         }
     }
@@ -1000,9 +1000,9 @@ struct Loadable<Value, Content: View>: View {
     let value: Value?
     let error: String?
     var isEmpty: (Value) -> Bool = { _ in false }
-    var empty: (title: LocalizedStringKey, symbol: String) = ("Nothing Here", "music.note")
-    var emptyDescription: LocalizedStringKey?
-    var emptyAction: (title: LocalizedStringKey, perform: () -> Void)?
+    var empty: (title: String, symbol: String) = (fluent("mac_nothing_here"), "music.note")
+    var emptyDescription: String?
+    var emptyAction: (title: String, perform: () -> Void)?
     @Environment(\.retryLoad) private var retry
     @ViewBuilder var content: (Value) -> Content
 
@@ -1022,11 +1022,11 @@ struct Loadable<Value, Content: View>: View {
             }
         } else if let error {
             ContentUnavailableView {
-                Label("Couldn't Load", systemImage: "exclamationmark.triangle")
+                Label(fluent("mac_couldn_t_load"), systemImage: "exclamationmark.triangle")
             } description: {
                 Text(error).textSelection(.enabled)
             } actions: {
-                if let retry { Button("Retry Now") { retry.wrappedValue += 1 } }
+                if let retry { Button(Strings.label("retry_now", "Retry Now")) { retry.wrappedValue += 1 } }
             }
             .modifier(FillsVisibleArea())
         } else {
@@ -1067,16 +1067,23 @@ func readAll<Item>(
     }
 }
 
-/// "1 song", "12 songs": the count with its noun inflected for the user's language.
-/// Inflecting takes about a millisecond, which a grid of tiles pays on every redraw, so each
-/// phrase is made once.
-func counted(_ count: some BinaryInteger, _ noun: String) -> String {
-    let n = Int(count)
-    let key = "\(n) \(noun)"
+/// Cards reuse the same count phrases across redraws and language changes.
+func counted(_ count: some BinaryInteger, _ noun: CountNoun) -> String {
+    let n = String(count)
+    let key = "\(Strings.selected)|\(noun.rawValue)|\(n)"
     if let phrase = countedPhrases.withLock({ $0[key] }) { return phrase }
-    let phrase = String(AttributedString(localized: "^[\(n) \(noun)](inflect: true)").characters)
+    let phrase = fluent(noun.rawValue, ["count": n])
     countedPhrases.withLock { $0[key] = phrase }
     return phrase
+}
+
+enum CountNoun: String, CaseIterable {
+    case song = "showcase_song_count"
+    case album = "album_count"
+    case artist = "artist_count"
+    case playlist = "playlist_folder_count"
+    case download = "mac_download_count"
+    case play = "mac_play_count"
 }
 
 private let countedPhrases = Mutex<[String: String]>([:])

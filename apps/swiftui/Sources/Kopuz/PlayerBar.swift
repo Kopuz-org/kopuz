@@ -193,7 +193,7 @@ private struct NowPlaying: View {
                 .id(track.key)
                 .transition(.opacity)
             } else {
-                Text("Not Playing")
+                Text(fluent("mac_not_playing"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
             }
@@ -212,7 +212,7 @@ private struct NowPlaying: View {
 extension Track {
     var qualityLine: String {
         var parts = [format.uppercased()]
-        if bitDepth > 0 { parts.append("\(bitDepth)-bit") }
+        if bitDepth > 0 { parts.append(fluent("mac_arg1_bit", ["v1": "\(bitDepth)"])) }
         if khz > 0 { parts.append(String(format: "%.1f kHz", Double(khz) / 1000)) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -294,9 +294,9 @@ private struct BarCover: View {
             if let track { TrackMenu(track: track, play: nil) }
         }
         .animation(reduceMotion || Preferences.shared.window.reduceAnimations ? nil : .easeOut(duration: 0.12), value: reveal)
-        .help(open ? "Open Full Player" : "Not Playing")
+        .help(open ? fluent("mac_open_full_player") : fluent("mac_not_playing"))
         .accessibilityHidden(!open)
-        .accessibilityLabel("Open full player")
+        .accessibilityLabel(Strings.label("mac_open_full_player", "Open full player"))
     }
 }
 
@@ -357,34 +357,34 @@ struct Transport: View {
     var body: some View {
         HStack(spacing: 6) {
             if modes && shuffle {
-                Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
+                Button(fluent("shuffle"), systemImage: "shuffle") { daemon.toggleShuffle() }
                     .transportStyle(size: 28, lit: daemon.shuffle)
                     .font(.system(size: 12, weight: .semibold))
-                    .accessibilityValue(daemon.shuffle ? "On" : "Off")
+                    .accessibilityValue(daemon.shuffle ? fluent("mac_on") : fluent("crossfade_off"))
                     .help(Command.shuffle.tooltip)
                     .padding(.trailing, 2)
             }
-            Button("Previous", systemImage: "backward.fill") { daemon.previous() }
+            Button(fluent("mac_previous"), systemImage: "backward.fill") { daemon.previous() }
                 .transportStyle(size: 30, primary: true)
                 .font(.system(size: 14))
                 .help(Command.previous.tooltip)
-            Button(daemon.playing ? "Pause" : "Play", systemImage: daemon.playing ? "pause.fill" : "play.fill") {
+            Button(daemon.playing ? fluent("device_change_pause") : fluent("play"), systemImage: daemon.playing ? "pause.fill" : "play.fill") {
                 daemon.toggle()
             }
             .transportStyle(size: 32, primary: true)
             .font(.system(size: 17))
             .contentTransition(.symbolEffect(.replace))
-            .help(daemon.playing ? "Pause" : "Play")
-            Button("Next", systemImage: "forward.fill") { daemon.next() }
+            .help(daemon.playing ? fluent("device_change_pause") : fluent("play"))
+            Button(fluent("mac_next"), systemImage: "forward.fill") { daemon.next() }
                 .transportStyle(size: 30, primary: true)
                 .font(.system(size: 14))
                 .help(Command.next.tooltip)
             if modes && loop {
-                Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
+                Button(fluent("mac_repeat"), systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
                     .transportStyle(size: 28, lit: daemon.loop == .queue || daemon.loop == .track)
                     .font(.system(size: 12, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
-                    .accessibilityValue(daemon.loop == .track ? "One Song" : daemon.loop == .queue ? "All Songs" : "Off")
+                    .accessibilityValue(daemon.loop == .track ? fluent("mac_one_song") : daemon.loop == .queue ? fluent("mac_all_songs") : fluent("crossfade_off"))
                     .help(Command.loop.tooltip)
                     .padding(.leading, 2)
             }
@@ -412,7 +412,7 @@ private struct Extras: View {
                 if showLyrics { paneButton(.lyrics) }
                 if showQueue { paneButton(.queue) }
                 if daemon.hasQuickControls {
-                    Button("Integration Controls", systemImage: "slider.horizontal.3") { quick.toggle() }
+                    Button(fluent("mac_integration_controls"), systemImage: "slider.horizontal.3") { quick.toggle() }
                         .transportStyle(size: 28, lit: quick)
                         .popover(isPresented: $quick) {
                             PopoverContent {
@@ -423,12 +423,12 @@ private struct Extras: View {
                         }
                 }
             }
-            Menu("More", systemImage: "ellipsis") {
+            Menu(fluent("mac_more"), systemImage: "ellipsis") {
                 if compact {
                     if showLyrics { paneButton(.lyrics) }
                     if showQueue { paneButton(.queue) }
                 }
-                Button("Mini Player", systemImage: "pip") { openWindow(id: "mini") }
+                Button(Strings.label("mini_player", "Mini Player"), systemImage: "pip") { openWindow(id: "mini") }
                 if let track = daemon.track {
                     Divider()
                     TrackMenu(track: track, play: nil)
@@ -460,7 +460,7 @@ private struct Extras: View {
         }
             .transportStyle(size: 28, lit: selected)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .help(pane == .queue ? Command.queue.tooltip : pane == .lyrics ? Command.lyrics.tooltip : String(localized: "Plugins"))
+            .help(pane == .queue ? Command.queue.tooltip : pane == .lyrics ? Command.lyrics.tooltip : fluent("plugins"))
     }
 }
 
@@ -552,11 +552,11 @@ struct VolumeButton: View {
     private var daemon: Daemon { .shared }
 
     var body: some View {
-        Button("Volume", systemImage: daemon.volumeSymbol) { open.toggle() }
+        Button(fluent("volume"), systemImage: daemon.volumeSymbol) { open.toggle() }
             .transportStyle(size: 28)
             .overlay { VolumeScroll() }
             .accessibilityValue(Text(Double(daemon.muted ? 0 : daemon.volume), format: .percent))
-            .help("Volume")
+            .help(fluent("volume"))
             .popover(isPresented: $open) {
                 HStack(spacing: 12) {
                     if showsOutput { AudioOutputMenu() }
@@ -578,14 +578,14 @@ struct VolumeRow: View {
             set: { daemon.setVolume(Float($0)) }
         )
         HStack(spacing: 8) {
-            Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.muted ? "speaker.slash.fill" : "speaker.fill") {
+            Button(daemon.muted ? fluent("unmute") : fluent("toggle_mute"), systemImage: daemon.muted ? "speaker.slash.fill" : "speaker.fill") {
                 daemon.toggleMute()
             }
             .buttonStyle(.plain)
             .labelStyle(.iconOnly)
             .frame(width: 18)
             Slider(value: volume, in: 0...1, onEditingChanged: { daemon.holdingVolume = $0 }) {
-                Text("Volume")
+                Text(fluent("volume"))
             }
             .labelsHidden()
             .frame(minWidth: showsMaximum ? 128 : 76, maxWidth: .infinity)
@@ -616,7 +616,7 @@ struct PlaybackClock: View {
             Text(duration > 0 ? (remaining ? "-" + Duration.seconds(max(0, duration - position)).clock : Duration.seconds(duration).clock) : "")
         }
         .buttonStyle(.plain)
-        .help(remaining ? "Show Duration" : "Show Time Remaining")
+        .help(remaining ? fluent("mac_show_duration") : fluent("mac_show_time_remaining"))
         .disabled(duration <= 0)
     }
 }
@@ -679,7 +679,7 @@ struct Scrubber: View {
                 scrub = nil
             }
         }) {
-            Text("Position")
+            Text(fluent("mac_position"))
         }
         .labelsHidden()
         .accessibilityValue(Text(Duration.seconds(position).clock))

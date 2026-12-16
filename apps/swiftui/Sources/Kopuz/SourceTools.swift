@@ -5,11 +5,11 @@ extension Kopuz_V1_DraftProbe {
     var warning: String? {
         switch outcome {
         case .folders(let list) where !list.folders.contains(where: { $0.exists && $0.readable && $0.audioFiles > 0 }):
-            return "No readable audio files were found in the selected folders."
+            return fluent("mac_no_readable_audio_files_were_found")
         case .server(let server):
             switch server.outcome {
-            case .unreachable: return "The server is unreachable. Check the address."
-            case .status(let code) where code >= 500: return "The server returned HTTP \(code)."
+            case .unreachable: return fluent("mac_the_server_is_unreachable_check_the_address")
+            case .status(let code) where code >= 500: return fluent("mac_the_server_returned_http_arg1", ["v1": "\(code)"])
             default: return nil
             }
         default: return nil
@@ -26,20 +26,20 @@ struct DraftTest: View {
             case .folders(let list):
                 ForEach(list.folders, id: \.path) { folder in
                     LabeledContent(folder.path) {
-                        if !folder.exists { Text("Not found") }
-                        else if !folder.readable { Text("No read access") }
-                        else if folder.atLeast { Text("At least \(folder.audioFiles) audio files") }
-                        else { Text("\(folder.audioFiles) audio files") }
+                        if !folder.exists { Text(fluent("mac_not_found")) }
+                        else if !folder.readable { Text(fluent("mac_no_read_access")) }
+                        else if folder.atLeast { Text(fluent("mac_at_least_arg1_audio_files", ["v1": "\(folder.audioFiles)"])) }
+                        else { Text(fluent("mac_arg1_audio_files", ["v1": "\(folder.audioFiles)"])) }
                     }
                 }
             case .server(let server):
                 switch server.outcome {
-                case .reachable: Label("Connected", systemImage: "checkmark.circle")
-                case .unreachable: Label("Server unavailable", systemImage: "exclamationmark.triangle")
+                case .reachable: Label(fluent("mac_connected"), systemImage: "checkmark.circle")
+                case .unreachable: Label(fluent("mac_server_unavailable"), systemImage: "exclamationmark.triangle")
                 case .status(let code): Text("HTTP \(String(code))")
                 case nil: EmptyView()
                 }
-            case .notProbeable: Text("Sign in to test this source.")
+            case .notProbeable: Text(fluent("mac_sign_in_to_test_this_source"))
             case nil: EmptyView()
             }
         }
@@ -59,7 +59,7 @@ struct SourceFolderBrowser: View {
         let path = stack.last ?? "/"
         VStack {
             HStack {
-                Button("Back", systemImage: "chevron.backward") { stack.removeLast() }
+                Button(fluent("go_back"), systemImage: "chevron.backward") { stack.removeLast() }
                     .disabled(stack.count < 2)
                 Text(path).lineLimit(1).truncationMode(.middle)
                 Spacer()
@@ -78,12 +78,12 @@ struct SourceFolderBrowser: View {
             .overlay {
                 if let error { Text(error) }
                 else if entries == nil { ProgressView() }
-                else if entries?.isEmpty == true { Text("No subfolders") }
+                else if entries?.isEmpty == true { Text(fluent("no_subfolders")) }
             }
             HStack {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(fluent("cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Choose This Folder") {
+                Button(fluent("mac_choose_this_folder")) {
                     choose(path)
                     dismiss()
                 }.keyboardShortcut(.defaultAction).disabled(entries == nil)
@@ -118,7 +118,7 @@ struct RadioRegistries: View {
         let entries = preferences.config.radioRegistries
         let url = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let duplicate = entries.contains { $0.url == url }
-        Section("Radio Registries") {
+        Section(fluent("radio_registries")) {
             DisclosureGroup(fluent("radio_registries_active", [
                 "enabled_count": String(entries.filter(\.enabled).count), "total": String(entries.count)
             ]), isExpanded: $expanded) {
@@ -136,17 +136,17 @@ struct RadioRegistries: View {
                         .toggleStyle(.checkbox)
                         Spacer()
                         if !entry.isDefault {
-                            Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                            Button(fluent("remove"), systemImage: "minus.circle", role: .destructive) {
                                 removed = entry
                                 preferences.edit(.radioRegistries(.with { $0.remove.url = entry.url }))
                             }
                             .labelStyle(.iconOnly)
-                            .help("Remove Registry")
+                            .help(fluent("mac_remove_registry"))
                         }
                     }
                 }
                 HStack {
-                    Button("Add Registry…") { address = ""; result = nil; adding = true }
+                    Button(fluent("mac_add_registry") + "…") { address = ""; result = nil; adding = true }
                     if checking { ProgressView().controlSize(.small) }
                     if let result { Text(result).font(.caption) }
                 }
@@ -157,7 +157,7 @@ struct RadioRegistries: View {
         .onChange(of: entries) {
             guard let removed, !entries.contains(where: { $0.url == removed.url }) else { return }
             self.removed = nil
-            Daemon.shared.raise(.init(level: .info, text: "Registry removed") {
+            Daemon.shared.raise(.init(level: .info, text: fluent("mac_registry_removed")) {
                 if !preferences.config.radioRegistries.contains(where: { $0.url == removed.url }) { put(removed) }
             })
         }
@@ -171,8 +171,8 @@ struct RadioRegistries: View {
                 HStack {
                     if checking { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("Cancel", role: .cancel) { adding = false }.keyboardShortcut(.cancelAction)
-                    Button("Add") { validate(.with { $0.url = url; $0.enabled = true }) }
+                    Button(fluent("cancel"), role: .cancel) { adding = false }.keyboardShortcut(.cancelAction)
+                    Button(fluent("add")) { validate(.with { $0.url = url; $0.enabled = true }) }
                         .disabled(url.isEmpty || duplicate)
                         .keyboardShortcut(.defaultAction)
                 }
@@ -196,7 +196,7 @@ struct RadioRegistries: View {
             guard let api = Daemon.shared.api else { return }
             do {
                 let info = try await api.validateRadioRegistry(.with { $0.url = entry.url })
-                result = String(localized: "\(info.stations) stations")
+                result = fluent("mac_arg1_stations", ["v1": "\(info.stations)"])
                 put(entry)
                 if address.trimmingCharacters(in: .whitespacesAndNewlines) == entry.url { address = ""; adding = false }
             } catch { result = Daemon.describe(error) }

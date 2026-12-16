@@ -71,13 +71,13 @@ struct NotificationSettings: View {
     @WindowSetting("notifications.track") private var track = TrackNotification.off
 
     var body: some View {
-        Section("Notifications") {
-            Toggle("Show errors", isOn: Binding(get: { !hideErrors }, set: { hideErrors = !$0 }))
+        Section(fluent("notifications")) {
+            Toggle(fluent("mac_show_errors"), isOn: Binding(get: { !hideErrors }, set: { hideErrors = !$0 }))
             .settingTarget("notifications")
-            Picker("Song changes", selection: $track) {
-                Text("Off").tag(TrackNotification.off)
-                Text("In Kopuz").tag(TrackNotification.app)
-                Text("Desktop").tag(TrackNotification.desktop)
+            Picker(fluent("mac_song_changes"), selection: $track) {
+                Text(fluent("crossfade_off")).tag(TrackNotification.off)
+                Text(fluent("plugin_native")).tag(TrackNotification.app)
+                Text(fluent("mac_desktop")).tag(TrackNotification.desktop)
             }
             .onChange(of: track) { _, choice in
                 guard choice == .desktop else { return }
@@ -86,13 +86,13 @@ struct NotificationSettings: View {
                           (try? await UNUserNotificationCenter.current().requestAuthorization(options: .alert)) == true else {
                         if track == .desktop {
                             track = .app
-                            Daemon.shared.raise(.init(level: .warning, text: "Desktop notifications are unavailable. Song changes will appear in Kopuz."))
+                            Daemon.shared.raise(.init(level: .warning, text: fluent("mac_desktop_notifications_are_unavailable_song_changes")))
                         }
                         return
                     }
                 }
             }
-            DisclosureGroup("Job notifications") {
+            DisclosureGroup(fluent("mac_job_notifications")) {
                 ForEach(Kopuz_V1_JobKind.allCases.filter { !$0.title.isEmpty }, id: \.self) { kind in
                     JobNotification(kind: kind)
                 }
@@ -122,18 +122,18 @@ struct NotificationBell: View {
 
     var body: some View {
         let unseen = daemon.notices.unseen
-        Button("Notifications", systemImage: "bell") { open.toggle() }
+        Button(fluent("notifications"), systemImage: "bell") { open.toggle() }
             .badge(unseen > 99 ? Text("99+") : unseen > 0 ? Text("\(unseen)") : nil)
-            .accessibilityValue(Text("\(unseen) unread"))
-            .help("Notifications")
+            .accessibilityValue(Text(fluent("mac_arg1_unread", ["v1": "\(unseen)"])))
+            .help(fluent("notifications"))
             .popover(isPresented: $open) {
-                ToolbarPopover(title: "Notifications") {
+                ToolbarPopover(title: fluent("notifications")) {
                     if !daemon.notices.history.isEmpty {
-                        Button("Clear") { daemon.clearNotices() }
+                        Button(fluent("clear")) { daemon.clearNotices() }
                     }
                 } rows: {
                     if daemon.notices.history.isEmpty {
-                        PopoverEmpty(title: "No Notifications", symbol: "bell")
+                        PopoverEmpty(title: fluent("mac_no_notifications"), symbol: "bell")
                     } else {
                         ForEach(daemon.notices.history) { notice in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {

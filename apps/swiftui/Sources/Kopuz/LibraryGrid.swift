@@ -12,11 +12,11 @@ enum GridFacet: String {
         }
     }
 
-    var noun: String {
+    var noun: CountNoun {
         switch self {
-        case .albums: "album"
-        case .artists: "artist"
-        case .playlists: "playlist"
+        case .albums: .album
+        case .artists: .artist
+        case .playlists: .playlist
         }
     }
 }
@@ -24,6 +24,18 @@ enum GridFacet: String {
 enum GridOrder: String {
     case title = "Name", artist = "Artist", year = "Year", played = "Last Played"
     case added = "Recently Added", songs = "Song Count", albums = "Album Count"
+
+    var displayName: String {
+        switch self {
+        case .title: fluent("source_name")
+        case .artist: fluent("artist")
+        case .year: fluent("listening_year")
+        case .played: Strings.label("sort_field_last_played", "Last Played")
+        case .added: fluent("recently_added")
+        case .songs: fluent("mac_song_count")
+        case .albums: fluent("mac_album_count")
+        }
+    }
 
     var albumField: Kopuz_V1_AlbumOrderField {
         switch self {
@@ -74,7 +86,7 @@ struct LibraryCard: Identifiable {
         } else {
             for folder in folders where filter.matches(folder.name) {
                 let first = folder.playlistIds.first.flatMap { catalog[$0] }
-                cards.append(Self(title: folder.name, subtitle: counted(folder.playlistIds.count, "playlist"),
+                cards.append(Self(title: folder.name, subtitle: counted(folder.playlistIds.count, .playlist),
                                   artwork: first?.hasArtwork == true ? first?.artwork : nil,
                                   route: .playlistFolder(folder.id), target: nil, folder: folder))
             }
@@ -88,8 +100,8 @@ struct LibraryCard: Identifiable {
                 }
         }
         for playlist in entries {
-            let count = counted(playlist.trackKeys.count, "song")
-            cards.append(Self(title: playlist.name, subtitle: server ? "Server Playlist · \(count)" : count,
+            let count = counted(playlist.trackKeys.count, .song)
+            cards.append(Self(title: playlist.name, subtitle: server ? fluent("mac_server_playlist_arg1", ["v1": "\(count)"]) : count,
                               artwork: playlist.hasArtwork ? playlist.artwork : nil,
                               route: .playlist(playlist.id), target: .playlist(playlist.id), playlist: playlist,
                               downloaded: playlist.trackKeys.count(where: { downloads.contains($0) })))
@@ -168,7 +180,7 @@ struct LibraryGridPage: View {
     }
 
     private var folder: Kopuz_V1_PlaylistFolderInfo? { daemon.folders.first { $0.id == folderID } }
-    private var title: LocalizedStringKey { folderID == nil ? LocalizedStringKey(fluent(facet.rawValue)) : "\(folder?.name ?? "Folder")" }
+    private var title: String { folderID == nil ? fluent(facet.rawValue) : (folder?.name ?? fluent("pinned_folder")) }
     private var columns: Int { list ? 1 : gridColumns }
 
     private struct Request: Equatable {
@@ -179,6 +191,7 @@ struct LibraryGridPage: View {
         let retry: Int
         let folder: String?
         let source: String?
+        let language = Strings.selected
     }
 
     var body: some View {
@@ -194,16 +207,16 @@ struct LibraryGridPage: View {
                     .onGeometryChange(for: Bool.self) { $0.size.width < 560 } action: { compactControls = $0 }
                 if let error {
                     ContentUnavailableView {
-                        Label("Couldn’t Load Library", systemImage: "exclamationmark.triangle")
-                    } description: { Text(error) } actions: { Button("Retry") { retry += 1 } }
+                        Label(fluent("mac_couldn_t_load_library"), systemImage: "exclamationmark.triangle")
+                    } description: { Text(error) } actions: { Button(fluent("retry")) { retry += 1 } }
                 } else if let cards {
                     if folderID != nil && folder == nil {
                         ContentUnavailableView {
-                            Label("Folder Not Found", systemImage: "folder.badge.questionmark")
-                        } actions: { Button("Playlists") { Shell.shared.select(.playlists) } }
+                            Label(fluent("mac_folder_not_found"), systemImage: "folder.badge.questionmark")
+                        } actions: { Button(fluent("playlists")) { Shell.shared.select(.playlists) } }
                     } else if cards.isEmpty {
                         if folder != nil, !filter.narrowed {
-                            ContentUnavailableView("Empty Folder", systemImage: "folder", description: Text("Use Move to Folder in a playlist’s menu."))
+                            ContentUnavailableView(fluent("mac_empty_folder"), systemImage: "folder", description: Text(fluent("mac_use_move_to_folder_in_a_playlist_s_menu")))
                         } else {
                             EmptyLibrary(filter: filterBinding, playlists: facet == .playlists)
                         }
@@ -244,14 +257,14 @@ struct LibraryGridPage: View {
 
     @ViewBuilder private var playlistActions: some View {
         if daemon.capabilities.folders {
-            Button("New Folder…", systemImage: "folder.badge.plus") { daemon.newFolder() }
-                .help("New Folder…")
+            Button(fluent("new_folder") + "…", systemImage: "folder.badge.plus") { daemon.newFolder() }
+                .help(fluent("new_folder") + "…")
         }
         if daemon.capabilities.playlists != .none {
-            Button("New Playlist…", systemImage: "plus") { Shell.shared.prompt = .newPlaylist([]) }
-                .help("New Playlist…")
-            Button("Import Playlist…", systemImage: "square.and.arrow.down") { Shell.shared.importingPlaylist = true }
-                .help("Import Playlist…")
+            Button(fluent("mac_new_playlist") + "…", systemImage: "plus") { Shell.shared.prompt = .newPlaylist([]) }
+                .help(fluent("mac_new_playlist") + "…")
+            Button(fluent("mac_import_playlist") + "…", systemImage: "square.and.arrow.down") { Shell.shared.importingPlaylist = true }
+                .help(fluent("mac_import_playlist") + "…")
         }
     }
 
@@ -260,13 +273,13 @@ struct LibraryGridPage: View {
             if let cards { Text(counted(cards.count, facet.noun)).foregroundStyle(.secondary).lineLimit(1) }
             Spacer()
             if !letters.isEmpty {
-                let jumpMenu = Menu("Jump to Letter", systemImage: "textformat.abc") {
+                let jumpMenu = Menu(fluent("mac_jump_to_letter"), systemImage: "textformat.abc") {
                     ForEach(letters, id: \.letter) { item in
                         Button(item.letter) { jump(Int(item.offset), proxy: proxy, anchor: .top) }
                     }
                 }.fixedSize()
                 if compactControls {
-                    jumpMenu.labelStyle(.iconOnly).help("Jump to Letter")
+                    jumpMenu.labelStyle(.iconOnly).help(fluent("mac_jump_to_letter"))
                 } else {
                     jumpMenu
                 }
@@ -275,26 +288,26 @@ struct LibraryGridPage: View {
                 LibraryRefresh(playlists: facet == .playlists)
                 if !compactControls {
                     sortPicker.labelsHidden().fixedSize()
-                    Button(descending ? "Descending" : "Ascending", systemImage: descending ? "arrow.down" : "arrow.up") {
+                    Button(descending ? fluent("sort_descending") : fluent("sort_ascending"), systemImage: descending ? "arrow.down" : "arrow.up") {
                         descending.toggle()
                     }.labelStyle(.iconOnly)
                 }
             }
-            Menu("View", systemImage: "slider.horizontal.3") {
+            Menu(fluent("view"), systemImage: "slider.horizontal.3") {
                 if compactControls, folderID == nil {
                     sortPicker
-                    Toggle("Descending", isOn: $descending)
+                    Toggle(fluent("sort_descending"), isOn: $descending)
                     Divider()
                 }
                 GridOptions(list: $list, size: $size)
-            }.labelStyle(.iconOnly).fixedSize().help("View Options")
+            }.labelStyle(.iconOnly).fixedSize().help(fluent("mac_view_options"))
         }
         .padding(.horizontal, 28).padding(.vertical, 8)
     }
 
     private var sortPicker: some View {
-        Picker("Sort By", selection: $sort) {
-            ForEach(facet.sorting, id: \.self) { Text($0.rawValue).tag($0) }
+        Picker(Strings.label("sort_by", "Sort By"), selection: $sort) {
+            ForEach(facet.sorting, id: \.self) { Text($0.displayName).tag($0) }
         }
     }
 
@@ -336,8 +349,8 @@ struct LibraryGridPage: View {
                     if selected.count == 1 {
                         selected[0].menu
                     } else {
-                        Button("Play", systemImage: "play") { run(selected) { daemon.play(tracks: $0) } }
-                        Button("Add to Favorites", systemImage: "heart") {
+                        Button(fluent("play"), systemImage: "play") { run(selected) { daemon.play(tracks: $0) } }
+                        Button(fluent("add_to_favorites"), systemImage: "heart") {
                             run(selected) { songs in
                                 for song in songs { daemon.setFavorite(song.key, true) }
                             }
@@ -375,12 +388,12 @@ struct LibraryGridPage: View {
         .overlay(alignment: .topTrailing) {
             if !list, let playlist = card.playlist, !playlist.trackKeys.isEmpty, daemon.capabilities.downloads {
                 let complete = card.downloaded == playlist.trackKeys.count
-                Button(complete ? "Remove Downloads" : "Download", systemImage: complete ? "checkmark.circle.fill" : "arrow.down.circle.fill") {
+                Button(complete ? fluent("mac_remove_downloads") : fluent("downloader_download"), systemImage: complete ? "checkmark.circle.fill" : "arrow.down.circle.fill") {
                     if complete { daemon.removeDownloads(playlist.trackKeys) }
                     else { daemon.download(playlist.trackKeys.filter { !downloads.contains($0) }) }
                 }
                 .labelStyle(.iconOnly).buttonStyle(.plain).font(.title2).padding(6)
-                .help("\(card.downloaded) of \(playlist.trackKeys.count) downloaded")
+                .help(fluent("mac_arg1_of_arg2_downloaded", ["v1": "\(card.downloaded)", "v2": "\(playlist.trackKeys.count)"]))
             }
         }
     }
@@ -496,7 +509,7 @@ struct LibraryGridPage: View {
                 }
                 try Task.checkCancellation()
                 show(artists.map { artist in
-                    LibraryCard(title: artist.name, subtitle: counted(artist.trackCount, "song"),
+                    LibraryCard(title: artist.name, subtitle: counted(artist.trackCount, .song),
                                 artwork: artist.hasArtwork ? artist.artwork : nil,
                                 route: .artist(key: artist.key, name: artist.name), target: .artist(artist.key))
                 })
@@ -514,15 +527,15 @@ struct GridOptions: View {
     @Binding var list: Bool
     @Binding var size: Int
     var body: some View {
-        Picker("View", selection: $list) {
-            Text("Grid").tag(false)
-            Text("List").tag(true)
+        Picker(fluent("view"), selection: $list) {
+            Text(fluent("mac_grid")).tag(false)
+            Text(fluent("layout_list")).tag(true)
         }
         if !list {
-            Picker("Tile Size", selection: $size) {
-                Text("Small").tag(140)
-                Text("Medium").tag(180)
-                Text("Large").tag(240)
+            Picker(Strings.label("library_tile_size", "Tile Size"), selection: $size) {
+                Text(fluent("library_tile_small")).tag(140)
+                Text(fluent("library_tile_medium")).tag(180)
+                Text(fluent("library_tile_large")).tag(240)
             }
         }
     }

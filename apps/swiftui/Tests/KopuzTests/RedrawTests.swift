@@ -337,7 +337,7 @@ struct RedrawTests {
         let source = try Self.source("InterfaceScale.swift")
         #expect(!source.contains(#".transformEnvironment(\.controlSize)"#))
         let home = try Self.source("HomePage.swift")
-        let play = try #require(home.range(of: #".accessibilityLabel(daemon.playing ? "Pause" : "Play")"#))
+        let play = try #require(home.range(of: #".accessibilityLabel(daemon.playing ? fluent("device_change_pause") : fluent("play"))"#))
         let action = home[play.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
         #expect(action.hasPrefix(".pageAction(prominent: true, circle: true)"))
         #expect(try Self.source("Appearance.swift").contains(".buttonStyle(.glassProminent)"))

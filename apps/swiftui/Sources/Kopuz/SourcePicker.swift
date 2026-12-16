@@ -12,19 +12,19 @@ enum MusicGroup: Int, CaseIterable {
         else { self = .streaming }
     }
 
-    var name: LocalizedStringKey {
+    var name: String {
         switch self {
-        case .folders: "Local Folders"
-        case .server: "Your Server"
-        case .streaming: "Streaming"
+        case .folders: fluent("mac_local_folders")
+        case .server: Strings.label("plugin_your_server", "Your Server")
+        case .streaming: fluent("settings_group_streaming")
         }
     }
 
-    var hint: LocalizedStringKey {
+    var hint: String {
         switch self {
-        case .folders: "Choose folders on this Mac or a connected drive."
-        case .server: "Connect with the address of your music server."
-        case .streaming: "Listen with an account you already use."
+        case .folders: fluent("mac_choose_folders_on_this_mac_or_a_connected_drive")
+        case .server: fluent("mac_connect_with_the_address_of_your_music_server")
+        case .streaming: fluent("mac_listen_with_an_account_you_already_use")
         }
     }
 }
@@ -54,8 +54,8 @@ struct SourcePicker: View {
                                             VStack(alignment: .leading, spacing: 3) {
                                                 HStack {
                                                     Text(service.name.string).font(.headline)
-                                                    if service.experimental { Text("Beta").foregroundStyle(.secondary) }
-                                                    if service.sponsored { Text("Sponsored").foregroundStyle(.secondary) }
+                                                    if service.experimental { Text(fluent("mac_beta")).foregroundStyle(.secondary) }
+                                                    if service.sponsored { Text(Strings.label("sponsored", "Sponsored")).foregroundStyle(.secondary) }
                                                 }
                                                 Text(service.summary.string).foregroundStyle(.secondary).font(.callout)
                                             }
@@ -79,12 +79,12 @@ struct SourcePicker: View {
                 .task { focus = services.first?.id }
             } else if let failure {
                 ContentUnavailableView {
-                    Label("Couldn’t Load Services", systemImage: "exclamationmark.triangle")
-                } description: { Text(failure) } actions: { Button("Retry") { attempt += 1 } }
+                    Label(fluent("mac_couldn_t_load_services"), systemImage: "exclamationmark.triangle")
+                } description: { Text(failure) } actions: { Button(fluent("retry")) { attempt += 1 } }
             } else if services != nil {
-                ContentUnavailableView("No Music Services", systemImage: "music.note.list")
+                ContentUnavailableView(fluent("mac_no_music_services"), systemImage: "music.note.list")
             } else {
-                ProgressView("Loading Services…")
+                ProgressView(fluent("mac_loading_services") + "…")
             }
         }
         .task(id: attempt) {
@@ -126,22 +126,22 @@ struct SourceSignIn: View {
             PasswordSignIn(source: source)
         } else {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Sign in to \(source.name)").font(.headline)
+                Text(fluent("mac_sign_in_to_arg1", ["v1": source.name])).font(.headline)
                 if let profiles {
                     if !profiles.isEmpty {
-                        Text("Use an existing browser profile").foregroundStyle(.secondary)
+                        Text(fluent("mac_use_an_existing_browser_profile")).foregroundStyle(.secondary)
                         BrowserProfilePicker(profiles: profiles, choose: authenticate)
                     }
-                    if !browserAvailable { Text("Kopuz can’t open a browser on this device.") }
+                    if !browserAvailable { Text(fluent("mac_kopuz_can_t_open_a_browser_on_this_device")) }
                 } else {
-                    ProgressView("Checking sign-in options…")
+                    ProgressView(fluent("mac_checking_sign_in_options") + "…")
                 }
                 if let error { Text(error).foregroundStyle(.red) }
                 HStack {
-                    if busy { ProgressView("Waiting for sign-in…").controlSize(.small) }
+                    if busy { ProgressView(fluent("mac_waiting_for_sign_in") + "…").controlSize(.small) }
                     Spacer()
-                    Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button("Sign In with Browser…") { authenticate(nil) }.disabled(!browserAvailable)
+                    Button(fluent("cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(fluent("mac_sign_in_with_browser") + "…") { authenticate(nil) }.disabled(!browserAvailable)
                 }
             }
             .disabled(busy)
@@ -178,7 +178,7 @@ struct BrowserProfilePicker: View {
     let choose: (String) -> Void
 
     var body: some View {
-        Menu("Use Browser Profile") {
+        Menu(fluent("mac_use_browser_profile")) {
             ForEach(profiles, id: \.id) { profile in
                 Button([profile.browser, profile.profile, profile.account].filter { !$0.isEmpty }.joined(separator: " · ")) {
                     choose(profile.id)

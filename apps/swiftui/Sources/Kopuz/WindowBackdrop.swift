@@ -9,26 +9,26 @@ struct BackdropSettings: View {
 
     var body: some View {
         let config = prefs.config
-        Section("Window Background") {
-            Toggle("Use Playing Cover", isOn: prefs.binding(\.coverArtBackground) { .coverArtBackground($0) })
+        Section(fluent("mac_window_background")) {
+            Toggle(fluent("mac_use_playing_cover"), isOn: prefs.binding(\.coverArtBackground) { .coverArtBackground($0) })
                 .setting(.coverArtBackground)
-            LabeledContent("Custom Image") {
+            LabeledContent(fluent("mac_custom_image")) {
                 HStack {
                     if !config.customBackgroundPath.isEmpty {
                         Text(config.customBackgroundPath).lineLimit(1).truncationMode(.middle)
                             .help(config.customBackgroundPath)
-                        Button("Remove") { prefs.edit(.customBackgroundPath("")) }
+                        Button(fluent("remove")) { prefs.edit(.customBackgroundPath("")) }
                     }
-                    Button("Choose Image…") { choosing = true }
+                    Button(fluent("choose_image") + "…") { choosing = true }
                 }
             }
             .setting(.customBackgroundPath)
             if let error { Text(error).foregroundStyle(.red) }
             if config.coverArtBackground || !config.customBackgroundPath.isEmpty {
-                BackgroundLevel(title: "Darkening", unit: "%", maximum: 95,
+                BackgroundLevel(title: fluent("mac_darkening"), unit: "%", maximum: 95,
                                 value: config.coverArtDarkening) { prefs.edit(.coverArtDarkening($0)) }
                     .setting(.coverArtDarkening)
-                BackgroundLevel(title: "Blur", unit: " px", maximum: 100,
+                BackgroundLevel(title: fluent("mac_blur"), unit: " px", maximum: 100,
                                 value: config.coverArtBlur) { prefs.edit(.coverArtBlur($0)) }
                     .setting(.coverArtBlur)
             }
@@ -45,7 +45,7 @@ struct BackdropSettings: View {
 }
 
 private struct BackgroundLevel: View {
-    let title: LocalizedStringKey
+    let title: String
     let unit: String
     let maximum: Double
     let value: UInt32
