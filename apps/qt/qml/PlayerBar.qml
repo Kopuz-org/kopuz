@@ -167,7 +167,16 @@ Rectangle {
             onClicked: Nav.nowPlaying = !Nav.nowPlaying
         }
     }
-    OutputPicker { id: picker; objectName: "outputPicker" }
+    readonly property bool docked: !!Nav.pane
+    onDockedChanged: if (docked) {
+        picker.close()
+        popover.close()
+    }
+    OutputPicker {
+        id: picker
+        objectName: "outputPicker"
+        onAboutToShow: popover.close()
+    }
     Controls.Popup {
         id: popover
         objectName: "quickControls"
@@ -179,8 +188,13 @@ Rectangle {
         height: Math.min((Controls.Overlay.overlay?.height || bar.height * 5) * 0.6, integration.implicitHeight + padding * 2)
         margins: bar.edge
         padding: Theme.spacing.larger
-        onOpened: Nav.openPopups++
-        onClosed: Nav.openPopups--
+        onAboutToShow: {
+            Nav.pane = ""
+            picker.close()
+            Nav.openPopups++
+        }
+        onClosed: Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+        Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
         background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
         contentItem: ScrollPage {
             scrollEdges.surface: Theme.surfaceContainerHigh

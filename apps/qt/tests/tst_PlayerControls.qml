@@ -109,13 +109,37 @@ TestCase {
         compare(groups[0].sections[0].controls.length, 6)
         panel.list = groups
         tryVerify(() => button.visible)
+        const count = Nav.openPopups
+        Nav.pane = "queue"
         button.clicked()
         tryCompare(popup, "opened", true)
+        compare(Nav.pane, "")
+        compare(Nav.openPopups, count + 1)
         tryVerify(() => panel.implicitHeight > 0)
         panel.act(groups[0], section, controls[4], 0.4)
         compare(last("ActOnIntegration").request, { id: "p", section: "section", control: "4", value: 0.4, text: "" })
+        Nav.togglePane("lyrics")
+        tryCompare(popup, "visible", false)
+        compare(Nav.openPopups, count)
+        const picker = findChild(player, "outputPicker")
+        Store.show({ output: { id: "speaker", name: "Speaker", kind: "OUTPUT_KIND_WIRED" } })
+        picker.show(button, false)
+        tryCompare(picker, "opened", true)
+        compare(Nav.pane, "")
+        button.clicked()
+        tryCompare(picker, "visible", false)
+        tryCompare(popup, "opened", true)
+        picker.show(button, false)
+        tryCompare(popup, "visible", false)
+        tryCompare(picker, "opened", true)
+        Nav.togglePane("queue")
+        tryCompare(picker, "visible", false)
+        button.clicked()
+        tryCompare(popup, "opened", true)
         panel.list = []
         tryVerify(() => !popup.visible && !button.visible)
+        compare(Nav.openPopups, count)
+        compare(Nav.pane, "")
     }
 
     function test_vanished() {
