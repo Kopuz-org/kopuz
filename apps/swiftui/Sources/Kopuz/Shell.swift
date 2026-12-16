@@ -352,6 +352,8 @@ final class Shell {
     var inspector = UserDefaults.standard.bool(forKey: "shell.inspector") {
         didSet { UserDefaults.standard.set(inspector, forKey: "shell.inspector") }
     }
+    // While the queue is selected, its split animation must not invalidate hidden lyrics.
+    var showsInspectorLyrics: Bool { pane == .lyrics && inspector }
     var pane = UserDefaults.standard.string(forKey: "shell.pane").flatMap(Pane.init) ?? .queue {
         didSet { UserDefaults.standard.set(pane.rawValue, forKey: "shell.pane") }
     }

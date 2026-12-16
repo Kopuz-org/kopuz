@@ -543,10 +543,13 @@ struct LyricsPane: View {
     var body: some View {
         let request = LyricsRequest.current
         let active = large || (lyrics != nil && Self.cache?.request == request)
-            || (Shell.shared.inspector && Shell.shared.pane == .lyrics)
+            || Shell.shared.showsInspectorLyrics
         let scale = CGFloat(min(300, max(80, percent))) / 100
         Group {
-            if let lyrics, !lyrics.synced.isEmpty {
+            if !active && Shell.shared.pane != .lyrics {
+                // Even at zero opacity, the empty state measures each layout it might use.
+                Color.clear
+            } else if let lyrics, !lyrics.synced.isEmpty {
                 SyncedLyrics(lines: lyrics.synced, large: large, scale: scale, words: request?.words == true)
                     .id(daemon.track?.key)
             } else if let lyrics, lyrics.hasPlain, !lyrics.plain.isEmpty {
@@ -635,7 +638,7 @@ struct LyricsPane: View {
 @MainActor
 private func lyricsInView(large: Bool) -> Bool {
     let shell = Shell.shared
-    return large ? shell.onScreen : shell.inspector && shell.pane == .lyrics && shell.barInView
+    return large ? shell.onScreen : shell.showsInspectorLyrics && shell.barInView
 }
 
 private enum LyricsType {

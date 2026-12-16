@@ -384,6 +384,12 @@ struct RedrawTests {
             #expect(picker(in: updated) === control)
         }
 
+        let lyricsChanged = Mutex(false)
+        withObservationTracking {
+            _ = shell.showsInspectorLyrics
+        } onChange: {
+            lyricsChanged.withLock { $0 = true }
+        }
         for visible in [false, true] {
             shell.inspector = visible
             try await Task.sleep(for: .milliseconds(50))
@@ -392,6 +398,10 @@ struct RedrawTests {
             let updated = try #require(item.view)
             #expect(picker(in: updated) === control)
         }
+        #expect(!lyricsChanged.withLock { $0 })
+        shell.pane = .lyrics
+        #expect(lyricsChanged.withLock { $0 })
+        #expect(shell.showsInspectorLyrics)
     }
 
     @Test @MainActor func sidebarDisclosurePersists() {
