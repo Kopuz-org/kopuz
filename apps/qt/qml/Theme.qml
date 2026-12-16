@@ -249,8 +249,7 @@ Item {
     readonly property bool useArtworkAccent: followsCover && source !== "cover" && artworkAccent.a
         && contrast(artworkAccent, surface) >= 3
     readonly property color accent: hyprAccent || (useArtworkAccent ? artworkAccent : scheme.primary || "#d0bcff")
-    property color animatedAccent: accent
-    property color primary: animatedAccent
+    property color primary: accent
     readonly property color primaryText: readable(primary, textGround)
     readonly property color primaryIndicator: readable(primary, textGround, 3)
     property color m3onPrimary: readable(scheme.onPrimary || "#381e72", primary)
@@ -297,10 +296,29 @@ Item {
         return Qt.tint(base, alpha(over, opacity))
     }
 
-    Behavior on animatedAccent {
-        enabled: theme.easing && theme.spatial && theme.followsCover
+    // Keep foreground contrast derived from the animated fill at every frame.
+    component CoverFade: Behavior {
+        enabled: theme.easing && theme.spatial && theme.followsCover && theme.source === "cover"
         ColorAnimation { duration: 600; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard }
     }
+    CoverFade on primary { enabled: theme.easing && theme.spatial && theme.followsCover }
+    CoverFade on primaryContainer {}
+    CoverFade on secondary {}
+    CoverFade on secondaryContainer {}
+    CoverFade on tertiary {}
+    CoverFade on tertiaryContainer {}
+    CoverFade on errorContainer {}
+    CoverFade on surface {}
+    CoverFade on surfaceDim {}
+    CoverFade on surfaceBright {}
+    CoverFade on surfaceContainerLowest {}
+    CoverFade on surfaceContainerLow {}
+    CoverFade on surfaceContainer {}
+    CoverFade on surfaceContainerHigh {}
+    CoverFade on surfaceContainerHighest {}
+    CoverFade on outlineVariant {}
+    CoverFade on inverseSurface {}
+    CoverFade on inversePrimary {}
 
     readonly property real desktopRadius: {
         if (material)

@@ -200,6 +200,29 @@ TestCase {
         compare(Desktop.titlebar, "system")
     }
 
+    function test_cover_transition() {
+        UiPrefs.set("themeSource", "cover")
+        UiPrefs.set("appearance", "light")
+        const original = Palettes.materialLight
+        const next = Object.assign({}, original, { surface: "#fff2e0", surfaceContainer: "#ffe8d9", primary: "#773300" })
+        Theme.coverPalette = { light: original, source: original.primary }
+        tryCompare(Theme, "easing", true)
+        Store.configView = { config: { reduceAnimations: false } }
+        try {
+            Theme.coverPalette = { light: next, source: next.primary }
+            compare(Theme.surface, Qt.color(original.surface))
+            compare(Theme.surfaceContainer, Qt.color(original.surfaceContainer))
+            compare(Theme.primary, Qt.color(original.primary))
+            tryCompare(Theme, "surface", Qt.color(next.surface))
+            tryCompare(Theme, "surfaceContainer", Qt.color(next.surfaceContainer))
+            tryCompare(Theme, "primary", Qt.color(next.primary))
+        } finally {
+            Store.configView = { config: { reduceAnimations: true } }
+            Theme.coverPalette = null
+        }
+        compare(Theme.surface, Qt.color("#fff7f2"))
+    }
+
     function test_missing_cover_drops_previous_colors() {
         UiPrefs.set("themeSource", "cover")
         Store.track = { artwork: { target: { track: "missing" } } }
