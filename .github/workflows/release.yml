@@ -364,6 +364,76 @@ jobs:
             dist/*.msi.sha256
           if-no-files-found: error
 
+  windows-winui-arm64:
+    # Built natively: kopuzd and the WinUI app for ARM64 Windows, packed into its own NSIS installer.
+    runs-on: windows-11-arm
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: winui-arm64
+
+      - name: Read and verify version
+        id: version
+        shell: bash
+        run: bash scripts/release-version.sh
+
+      - name: Build the daemon and command-line client
+        env:
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+        run: cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl
+
+      - name: Build WinUI installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ASSET: ${{ steps.version.outputs.asset }}
+          FLAVOR: ${{ steps.version.outputs.flavor }}
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $numeric = $env:VERSION -replace '-.*$', ''
+          $publish = Join-Path $PWD 'apps\winui\bin\publish\win-arm64'
+          $daemon = Join-Path $PWD 'target\release'
+          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-arm64 --self-contained true -p:Platform=ARM64 "-p:Version=$numeric" "-p:KopuzFlavor=$env:FLAVOR" -o $publish -nodeReuse:false
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (!$makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (!(Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (!(Test-Path $makensis)) { throw "makensis not found" }
+
+          $out = Join-Path $PWD "dist\$($env:ASSET)-WinUI_$($env:VERSION)_arm64-setup.exe"
+          $channel = if ($env:FLAVOR -eq 'nightly') { '-DNIGHTLY' } else { '-DSTABLE' }
+          & $makensis -V2 $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" apps/winui/installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+
+          Get-ChildItem dist -File -Filter *.exe | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)" | Out-File -FilePath "$($_.FullName).sha256" -Encoding ascii
+          }
+
+      - name: Upload the ARM64 WinUI installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-windows-winui-arm64' || format('kopuz-release-windows-winui-arm64-{0}', steps.version.outputs.version) }}
+          path: |
+            dist/*.exe
+            dist/*.exe.sha256
+          if-no-files-found: error
+
   android:
     # The Android app is the Compose one (apps/android), under the package id and signing key
     # the legacy app shipped with, so it updates existing installs. A nightly builds Kopuz
@@ -527,7 +597,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [source, linux, macos, windows, android]
+    needs: [source, linux, macos, windows, windows-winui-arm64, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
