@@ -289,6 +289,7 @@ fun NowPlaying(
                     PlayerControls(
                         track, player, playhead, favorite, viewModel, short, pane,
                         onPaneChange = { pane = it },
+                        artistModifier = Modifier.playerArtist(track, actions, onClose),
                         modifier = modifier,
                     )
                 }
@@ -309,6 +310,15 @@ fun NowPlaying(
     }
 }
 
+internal fun Modifier.playerArtist(track: TrackInfo, actions: TrackActions?, onClose: () -> Unit): Modifier {
+    val openArtist = actions?.openArtist ?: return this
+    if (track.artist.isBlank() || track.creditsList.none { it.key.isNotBlank() }) return this
+    return clickable(onClickLabel = t("go_to_artist")) {
+        onClose()
+        openArtist(track)
+    }
+}
+
 @Composable
 private fun PlayerControls(
     track: TrackInfo,
@@ -319,6 +329,7 @@ private fun PlayerControls(
     short: Boolean,
     pane: Pane?,
     onPaneChange: (Pane?) -> Unit,
+    artistModifier: Modifier,
     modifier: Modifier,
 ) {
     val haptics = rememberHaptics()
@@ -334,6 +345,7 @@ private fun PlayerControls(
                     Text(track.title, style = if (short) MaterialTheme.typography.titleLargeEmphasized else MaterialTheme.typography.headlineMediumEmphasized, maxLines = if (short) 1 else 2, overflow = TextOverflow.Ellipsis)
                     Text(
                         track.artist,
+                        modifier = artistModifier,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
