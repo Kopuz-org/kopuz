@@ -932,6 +932,7 @@ save_queue_as_playlist = Save queue as a playlist
 related = Related
 related_soon = Related tracks are not here yet
 playback_extras = Playback
+show_sleep_timer_button = സ്ലീപ് ടൈമർ ബട്ടൺ കാണിക്കുക
 sleep_timer = Sleep timer
 playback_speed = Playback speed
 interface_player = Player bar
