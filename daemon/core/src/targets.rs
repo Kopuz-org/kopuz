@@ -93,7 +93,6 @@ impl Targets {
             .is_some_and(|route| self.owns(&route.id))
     }
 
-    /// Connect to `id` and move the player's output there.
     /// Connect to `id` and play on it, unless a pick after `link`'s overtook it.
     pub async fn select(
         &self,

@@ -118,13 +118,16 @@ impl LibraryService {
                 if ctx.cancelled() {
                     return Ok(());
                 }
-                let _ = reader::scan_directory(
+                if let Err(error) = reader::scan_directory(
                     dir.clone(),
                     self.cover_cache.clone(),
                     &mut library,
                     progress.clone(),
                 )
-                .await;
+                .await
+                {
+                    tracing::warn!(%error, dir = %dir.display(), "scanning folder failed");
+                }
             }
 
             library.tracks.retain(|track| {
@@ -224,12 +227,18 @@ impl LibraryService {
 
             ctx.progress("indexing covers", None, None, None);
             let missing_local = reader::missing_cover_ids(&library);
-            let _ = reader::index_local_covers(
+            let covers = reader::index_local_covers(
                 &mut library,
                 self.cover_cache.clone(),
                 progress.clone(),
             )
             .await;
+            tracing::debug!(
+                attempted = covers.attempted,
+                found = covers.found,
+                missing = covers.missing,
+                "indexed local covers"
+            );
             self.persist_resolved_covers(ctx, &source, &library.albums, &missing_local)
                 .await;
 
@@ -240,7 +249,15 @@ impl LibraryService {
                     progress.clone(),
                 );
                 let missing_before = reader::missing_cover_ids(&library);
-                let _ = fetcher.fetch_missing_covers(&mut library).await;
+                let report = fetcher.fetch_missing_covers(&mut library).await;
+                if report.errors > 0 || report.missing > 0 {
+                    tracing::debug!(
+                        found = report.found,
+                        missing = report.missing,
+                        errors = report.errors,
+                        "finished fetching missing covers"
+                    );
+                }
                 self.persist_resolved_covers(ctx, &source, &library.albums, &missing_before)
                     .await;
             }

@@ -6,6 +6,7 @@ use std::path::Path;
 use config::{Browser, MusicServer, MusicService, SavedServer, Settings, Source};
 use sqlx::SqlitePool;
 
+use super::rows::{parse_service, service_str};
 use super::server_stats::PLAY_COUNTS;
 use crate::DbError;
 
@@ -906,40 +907,6 @@ pub async fn push_recent(pool: &SqlitePool, source: &Source, key: &str) -> Resul
     Ok(())
 }
 
-fn parse_service(s: &str) -> MusicService {
-    match s {
-        "Subsonic" => MusicService::Subsonic,
-        "Custom" => MusicService::Custom,
-        "YtMusic" => MusicService::YtMusic,
-        "SoundCloud" => MusicService::SoundCloud,
-        "AppleMusic" => MusicService::AppleMusic,
-        "Spotify" => MusicService::Spotify,
-        "Nextcloud" => MusicService::Nextcloud,
-        "Clippsly" => MusicService::Clippsly,
-        "Smb" => MusicService::Smb,
-        "AudioCd" => MusicService::AudioCd,
-        "Plugin" => MusicService::Plugin,
-        _ => MusicService::Jellyfin,
-    }
-}
-
-fn service_str(s: MusicService) -> &'static str {
-    match s {
-        MusicService::Jellyfin => "Jellyfin",
-        MusicService::Subsonic => "Subsonic",
-        MusicService::Custom => "Custom",
-        MusicService::YtMusic => "YtMusic",
-        MusicService::SoundCloud => "SoundCloud",
-        MusicService::AppleMusic => "AppleMusic",
-        MusicService::Spotify => "Spotify",
-        MusicService::Nextcloud => "Nextcloud",
-        MusicService::Clippsly => "Clippsly",
-        MusicService::Smb => "Smb",
-        MusicService::AudioCd => "AudioCd",
-        MusicService::Plugin => "Plugin",
-    }
-}
-
 /// An unknown id (an older row, or one written by a newer build) reads back as
 /// `None`, which the sign-in resolves to the system default browser.
 fn parse_browser(s: Option<&str>) -> Option<Browser> {
@@ -987,6 +954,21 @@ pub(super) async fn purge_source(
     conn: &mut sqlx::SqliteConnection,
     source: &str,
 ) -> Result<(), DbError> {
+    let playlists: Vec<String> =
+        sqlx::query_scalar("SELECT source_pl_id FROM playlists WHERE source = ?1")
+            .bind(source)
+            .fetch_all(&mut *conn)
+            .await?;
+    for playlist in &playlists {
+        sqlx::query("DELETE FROM folder_playlists WHERE playlist_ref = ?1")
+            .bind(playlist)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("DELETE FROM kv WHERE kind = 'pl_pull' AND name = ?1")
+            .bind(playlist)
+            .execute(&mut *conn)
+            .await?;
+    }
     for sql in [
         "DELETE FROM tracks WHERE source = ?1",
         "DELETE FROM albums WHERE source = ?1",
@@ -1004,6 +986,10 @@ pub(super) async fn purge_source(
     ] {
         sqlx::query(sql).bind(source).execute(&mut *conn).await?;
     }
+    sqlx::query("DELETE FROM kv WHERE kind = 'play_queue_synced' AND name = ?1")
+        .bind(source)
+        .execute(&mut *conn)
+        .await?;
     let miss_prefix = format!("{source}\u{1f}");
     sqlx::query("DELETE FROM kv WHERE kind = ?1 AND substr(name, 1, length(?2)) = ?2")
         .bind(crate::ARTIST_PHOTO_MISS_KIND)

@@ -3517,6 +3517,7 @@ dependencies = [
  "base64",
  "directories",
  "futures-util",
+ "hex",
  "image",
  "kopuz-api",
  "kopuz-bundled-plugins",

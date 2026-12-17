@@ -11,6 +11,7 @@ use std::sync::Arc;
 use api::{ApiError, ArtworkChange, ArtworkTarget, ArtworkUpload, Table, TrackMetadataPatch};
 use sha2::{Digest, Sha256};
 
+use crate::error::db_error;
 use crate::session::SessionHandle;
 use crate::sources::source_error;
 
@@ -23,10 +24,6 @@ pub struct MutationService {
     session: SessionHandle,
     /// Where uploaded pictures live, content-addressed.
     uploads: PathBuf,
-}
-
-fn db_error(error: db::DbError) -> ApiError {
-    ApiError::internal(format!("database error: {error}"))
 }
 
 /// The roots the active source may delete inside. A server source has none:
@@ -255,11 +252,7 @@ impl MutationService {
         };
         let previous = self.current_artwork_path(&upload.target).await?;
 
-        let mut name = String::with_capacity(72);
-        for byte in Sha256::digest(&upload.bytes) {
-            use std::fmt::Write as _;
-            let _ = write!(name, "{byte:02x}");
-        }
+        let name = hex::encode(Sha256::digest(&upload.bytes));
         let path = self.uploads.join(format!("{name}.{extension}"));
         tokio::fs::create_dir_all(&self.uploads)
             .await

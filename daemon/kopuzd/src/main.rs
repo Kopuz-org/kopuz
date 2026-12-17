@@ -27,10 +27,15 @@ usage: kopuzd [options]
   --app-icon <path>      .ico or .png registered for the app id (Windows)
   -h, --help             show this help";
 
+enum Parsed {
+    Args(ServeArgs),
+    Help,
+}
+
 fn parse_args(
     argv: impl IntoIterator<Item = String>,
     env_app_id: Option<String>,
-) -> Result<ServeArgs, String> {
+) -> Result<Parsed, String> {
     let mut args = ServeArgs::default();
     let mut app_id = None;
     let mut app_name = None;
@@ -76,7 +81,7 @@ fn parse_args(
             }
             "--offline" => args.offline = true,
             "--exit-with-app" => args.exit_with_app = true,
-            "--help" | "-h" => return Err(USAGE.to_string()),
+            "--help" | "-h" => return Ok(Parsed::Help),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -91,7 +96,7 @@ fn parse_args(
         }
         None => flavor_identity(Flavor::current()),
     };
-    Ok(args)
+    Ok(Parsed::Args(args))
 }
 
 /// Kopuz Nightly names itself; the stable daemon keeps the identity it has always had.
@@ -141,7 +146,12 @@ fn main() -> ExitCode {
     raise_open_file_limit();
 
     let args = match parse_args(std::env::args().skip(1), std::env::var("KOPUZ_APP_ID").ok()) {
-        Ok(args) => args,
+        Ok(Parsed::Args(args)) => args,
+        Ok(Parsed::Help) => {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stdout(), "{USAGE}");
+            return ExitCode::SUCCESS;
+        }
         Err(message) => {
             tracing::error!("{message}");
             return ExitCode::FAILURE;
@@ -165,6 +175,10 @@ mod tests {
             argv.iter().map(|arg| arg.to_string()),
             env.map(str::to_string),
         )
+        .and_then(|parsed| match parsed {
+            Parsed::Args(args) => Ok(args),
+            Parsed::Help => Err(USAGE.to_string()),
+        })
     }
 
     #[test]

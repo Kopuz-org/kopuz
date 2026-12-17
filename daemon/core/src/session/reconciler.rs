@@ -113,7 +113,19 @@ impl Session {
                     let _ = self.revert_transition();
                 }
                 self.phase = ApiPhase::Ended;
-                let _ = self.play_next(false, state_tx);
+                if let Err(error) = self.play_next(false, state_tx) {
+                    tracing::warn!(%error, "could not advance to the next track");
+                    let api::ApiError {
+                        code,
+                        message,
+                        reason,
+                    } = error;
+                    self.error = Some(api::ErrorBody {
+                        code,
+                        message,
+                        reason,
+                    });
+                }
                 self.publish(state_tx, false);
             }
             EngineEvent::TrackSwitched { token, .. }

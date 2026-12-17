@@ -55,7 +55,10 @@ pub async fn submit_listens(
     let client = utils::http::builder()
         .timeout(timeout)
         .build()
-        .unwrap_or_else(|_| utils::http::client());
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "ListenBrainz client fell back to the shared client");
+            utils::http::client()
+        });
     let url = "https://api.listenbrainz.org/1/submit-listens";
     let auth = auth_header(token);
     let count = listens.len();

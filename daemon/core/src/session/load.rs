@@ -65,12 +65,7 @@ impl Session {
             self.offline
                 .present(&item_id)
                 .map(PathBuf::from)
-                .filter(|path| {
-                    !matches!(
-                        path.extension().and_then(|extension| extension.to_str()),
-                        Some("audio") | Some("bin")
-                    )
-                })
+                .filter(|path| !crate::offline::is_placeholder_extension(path))
                 .or_else(|| {
                     // A cached copy plays online too, which spares the link.
                     let cached = self.offline.cache().path(&item_id)?;
@@ -546,7 +541,12 @@ impl Session {
     ) -> bool {
         self.cancel_load_task();
         self.pending_transition = None;
-        if self.external.is_none() {
+        let switched = self
+            .external
+            .as_ref()
+            .is_none_or(|ext| !std::sync::Arc::ptr_eq(&ext.player, &sink));
+        if switched {
+            self.release_external();
             self.attach_external_now(sink.clone());
         }
         let artwork = server::cover::track(self.sources.server.as_ref(), &track, 800)

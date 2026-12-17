@@ -173,8 +173,8 @@ pub async fn start_playback(access: &str, device_id: &str, uris: &[String]) -> R
 }
 
 /// Lightweight auth probe used by `validate`.
-pub(crate) async fn me(access: &str) -> Result<(), String> {
-    get_json(access, &format!("{API}/me"), &[], "me")
+pub(crate) async fn me(access: &str) -> Result<(), SourceError> {
+    fetch_json(access, &format!("{API}/me"), &[], "me")
         .await
         .map(|_| ())
 }
@@ -279,21 +279,24 @@ pub async fn playlist_entries(access: &str, playlist_id: &str) -> Result<Vec<Tra
     let mut out = Vec::new();
     let mut offset: u32 = 0;
     loop {
-        let body = get_json(
+        let resp = get_retrying(
             access,
             &format!("{API}/playlists/{playlist_id}/items"),
             &[("limit", "50".to_string()), ("offset", offset.to_string())],
             "playlist entries",
         )
         .await
-        .map_err(|e| {
-            if e.contains("403") {
-                "Spotify only exposes playlist tracks for playlists you own or collaborate on"
-                    .to_string()
-            } else {
-                e
-            }
-        })?;
+        .map_err(|error| error.to_string())?;
+        let body = read_json(resp, "playlist entries")
+            .await
+            .map_err(|(status, text)| {
+                if status.map(|status| status.as_u16()) == Some(403) {
+                    "Spotify only exposes playlist tracks for playlists you own or collaborate on"
+                        .to_string()
+                } else {
+                    text
+                }
+            })?;
         let items = body["items"].as_array().cloned().unwrap_or_default();
         if items.is_empty() {
             break;

@@ -728,8 +728,13 @@ impl Actor {
                 } else if let Some(current) = self.current.take_if(|c| c.token == token) {
                     // A LIVE session's worker can fail too: a post-EOF seek
                     // whose re-probe errors sends Failed and exits. Ignoring it
-                    // left the session in a silent Playing forever — retire it
-                    // and report, so the controller can react.
+                    // left the session in a silent Playing forever — tear down
+                    // the RT state too and report, so the controller can react.
+                    if let Some(fading) = self.fading.take() {
+                        self.retire_session(fading);
+                    }
+                    self.drop_queued();
+                    self.send_rt(RtCmd::DropAll);
                     self.retire_session(current);
                     self.emit(Event::Error {
                         token,
@@ -740,6 +745,7 @@ impl Actor {
                     // The outgoing side of a crossfade failing just ends its
                     // fade-out early; the incoming session is unaffected.
                     let from_token = fading.token;
+                    fading.eof_flag.store(true, Ordering::Release);
                     self.retire_session(fading);
                     self.publish();
                     if let Some(current) = self.current.as_ref() {
@@ -1433,7 +1439,9 @@ impl Actor {
         self.target = None;
         let mut gone = std::mem::replace(&mut self.sink, local);
         self.last_output_rebuild = None;
-        self.handle_device_error(false, true);
+        if !self.handle_device_error(false, true) {
+            tracing::warn!("the local output refused to reopen");
+        }
         gone.close();
     }
 
@@ -1446,9 +1454,10 @@ impl Actor {
         // Coalesce rather than drop: a genuine device change arriving inside
         // the window (the same hot-plug produces both signals) must still be
         // honored, on the next tick, or playback stays on the wrong device.
-        if self
-            .last_output_rebuild
-            .is_some_and(|at| at.elapsed() < Duration::from_millis(500))
+        if !moving
+            && self
+                .last_output_rebuild
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(500))
         {
             self.pending_device_rebuild =
                 Some(self.pending_device_rebuild.unwrap_or(false) | device_lost);

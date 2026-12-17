@@ -12,6 +12,7 @@ use reader::Track;
 use tokio::sync::{broadcast, watch};
 
 use crate::credentials::{CredentialStore, Credentials};
+use crate::error::db_error;
 use crate::session::{PlaybackRecorder, SessionHandle};
 
 const DISCORD_APP_ID: &str = "1470087339639443658";
@@ -1075,10 +1076,6 @@ fn clear_credentials(id: &str, credentials: &mut Credentials) {
     }
 }
 
-fn database_error(error: db::DbError) -> ApiError {
-    ApiError::internal(format!("database error: {error}"))
-}
-
 /// Whether Discord presence stays up while playback is paused; stored before the presence task sees it.
 #[derive(Clone)]
 pub struct PresencePause {
@@ -1196,7 +1193,7 @@ impl IntegrationService {
                 self.presence_pause
                     .set(paused == "true")
                     .await
-                    .map_err(database_error)?;
+                    .map_err(db_error)?;
             }
             if [PRESENCE, PRESENCE_SOURCE, UPLOAD_COVER, LISTEN_BUTTON]
                 .iter()
@@ -1213,7 +1210,7 @@ impl IntegrationService {
             self.credentials
                 .update(move |credentials| apply_credentials(&target, &values, credentials))
                 .await
-                .map_err(database_error)?;
+                .map_err(db_error)?;
         }
         self.info(id).await
     }
@@ -1236,7 +1233,7 @@ impl IntegrationService {
             self.credentials
                 .update(move |credentials| clear_credentials(&target, credentials))
                 .await
-                .map_err(database_error)?;
+                .map_err(db_error)?;
         }
         Ok(())
     }
@@ -1257,7 +1254,7 @@ impl IntegrationService {
         self.credentials
             .update(move |credentials| credentials.librefm_session_key = session_key)
             .await
-            .map_err(database_error)?;
+            .map_err(db_error)?;
         self.info(id).await
     }
 
@@ -1301,7 +1298,7 @@ impl IntegrationService {
         self.credentials
             .update(move |credentials| credentials.musicbrainz_token = token)
             .await
-            .map_err(database_error)?;
+            .map_err(db_error)?;
         self.info(id).await
     }
 }

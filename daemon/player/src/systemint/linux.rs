@@ -505,7 +505,9 @@ pub fn update_now_playing(
             );
         }
         s.metadata = b.build();
-        s.status = if playing {
+        s.status = if title.is_empty() && artist.is_empty() && album.is_empty() {
+            PlaybackStatus::Stopped
+        } else if playing {
             PlaybackStatus::Playing
         } else {
             PlaybackStatus::Paused

@@ -346,7 +346,10 @@ impl JellyfinClient {
         let http = utils::http::builder()
             .timeout(Duration::from_secs(15))
             .build()
-            .unwrap_or_else(|_| utils::http::client());
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "HTTP client fell back to the shared client");
+                utils::http::client()
+            });
         Self {
             http,
             base_url: base_url.trim_end_matches('/').to_string(),

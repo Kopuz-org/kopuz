@@ -273,12 +273,23 @@ pub fn install(
     std::fs::write(staging.join(MANIFEST_FILE), manifest)?;
     std::fs::write(staging.join(COMPONENT_FILE), component)?;
     let retired = dir.join(format!(".{id}.removing"));
-    let _ = std::fs::remove_dir_all(&retired);
+    // A crash can leave the only copy in `.removing`; keep it unless `target` already holds one.
     if target.exists() {
+        let _ = std::fs::remove_dir_all(&retired);
         std::fs::rename(&target, &retired)?;
+    } else if retired.exists()
+        && let Err(error) = std::fs::rename(&retired, &target)
+    {
+        tracing::warn!(?error, path = %retired.display(), "could not restore an interrupted plugin swap");
+        return Err(error.into());
     }
     if let Err(error) = std::fs::rename(&staging, &target) {
-        let _ = std::fs::rename(&retired, &target);
+        let _ = std::fs::remove_dir_all(&staging);
+        if retired.exists()
+            && let Err(restore) = std::fs::rename(&retired, &target)
+        {
+            tracing::error!(?restore, path = %retired.display(), "could not restore the previous plugin after a failed install");
+        }
         return Err(error.into());
     }
     let _ = std::fs::remove_dir_all(&retired);

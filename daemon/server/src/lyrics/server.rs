@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use super::LyricLine;
 use super::{
@@ -75,6 +76,40 @@ struct SubsonicPlainLyricsData {
     value: String,
 }
 
+/// Timed lines when their timing is usable, otherwise the joined text.
+fn lyrics_from_entries(entries: &[(Option<i64>, &str)], ticks_per_sec: f64) -> Option<Lyrics> {
+    let mut lines: Vec<LyricLine> = entries
+        .iter()
+        .filter(|(_, text)| !text.trim().is_empty())
+        .filter_map(|(start, text)| {
+            start.map(|ticks| LyricLine {
+                start_time: ticks as f64 / ticks_per_sec,
+                end_time: None,
+                text: (*text).to_string(),
+                chunks: Vec::new(),
+                parent_line_index: None,
+                background: false,
+                opposite_turn: false,
+            })
+        })
+        .collect();
+    lines.sort_by(|a, b| {
+        a.start_time
+            .partial_cmp(&b.start_time)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    if has_usable_line_timing(&lines) {
+        return Some(Lyrics::Synced(lines));
+    }
+
+    let text = entries
+        .iter()
+        .map(|(_, text)| *text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!text.trim().is_empty()).then_some(Lyrics::Plain(text))
+}
+
 pub(super) async fn fetch_jellyfin_lyrics(
     item_id: &str,
     server_url: &str,
@@ -108,45 +143,12 @@ pub(super) async fn fetch_jellyfin_lyrics(
         return None;
     }
 
-    let has_timestamps = data.lyrics.iter().any(|l| l.start.is_some());
-    if has_timestamps {
-        let mut lines: Vec<LyricLine> = data
-            .lyrics
-            .iter()
-            .filter(|l| !l.text.trim().is_empty())
-            .filter_map(|l| {
-                l.start.map(|ticks| LyricLine {
-                    start_time: ticks as f64 / 10_000_000.0,
-                    end_time: None,
-                    text: l.text.clone(),
-                    chunks: Vec::new(),
-                    parent_line_index: None,
-                    background: false,
-                    opposite_turn: false,
-                })
-            })
-            .collect();
-        lines.sort_by(|a, b| {
-            a.start_time
-                .partial_cmp(&b.start_time)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if has_usable_line_timing(&lines) {
-            return Some(Lyrics::Synced(lines));
-        }
-    }
-
-    let text: String = data
+    let entries: Vec<(Option<i64>, &str)> = data
         .lyrics
         .iter()
-        .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if !text.trim().is_empty() {
-        Some(Lyrics::Plain(text))
-    } else {
-        None
-    }
+        .map(|line| (line.start, line.text.as_str()))
+        .collect();
+    lyrics_from_entries(&entries, 10_000_000.0)
 }
 
 pub(super) async fn fetch_subsonic_lyrics(
@@ -160,44 +162,26 @@ pub(super) async fn fetch_subsonic_lyrics(
 ) -> Option<Lyrics> {
     let base_url = server_url.trim_end_matches('/');
     let client = utils::http::client();
-    let salt = crate::subsonic::random_salt();
-    let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
+    let auth = crate::subsonic::auth_params(username, password);
 
-    if let Some(lyrics) =
-        subsonic_get_by_id(&client, base_url, username, &token, &salt, song_id, reach).await
-    {
+    if let Some(lyrics) = subsonic_get_by_id(&client, base_url, &auth, song_id, reach).await {
         return Some(lyrics);
     }
 
-    subsonic_get_by_title(
-        &client, base_url, username, &token, &salt, artist, title, reach,
-    )
-    .await
+    subsonic_get_by_title(&client, base_url, &auth, artist, title, reach).await
 }
 
-async fn subsonic_get_by_id(
+async fn subsonic_get<T: DeserializeOwned>(
     client: &reqwest::Client,
     base_url: &str,
-    username: &str,
-    token: &str,
-    salt: &str,
-    song_id: &str,
+    endpoint: &str,
+    params: &[(String, String)],
     reach: &ProviderReach,
-) -> Option<Lyrics> {
-    let url = format!("{}/rest/getLyricsBySongId.view", base_url);
-    let params = [
-        ("u", username),
-        ("t", token),
-        ("s", salt),
-        ("v", "1.16.1"),
-        ("c", "kopuz"),
-        ("f", "json"),
-        ("id", song_id),
-    ];
-
+) -> Option<T> {
+    let url = format!("{base_url}/rest/{endpoint}");
     let resp = client
         .get(&url)
-        .query(&params)
+        .query(params)
         .timeout(SERVER_LYRICS_TIMEOUT)
         .send()
         .await
@@ -206,8 +190,21 @@ async fn subsonic_get_by_id(
     if !resp.status().is_success() {
         return None;
     }
+    resp.json().await.ok()
+}
 
-    let data: SubsonicSongLyricsEnvelope = resp.json().await.ok()?;
+async fn subsonic_get_by_id(
+    client: &reqwest::Client,
+    base_url: &str,
+    auth: &[(String, String)],
+    song_id: &str,
+    reach: &ProviderReach,
+) -> Option<Lyrics> {
+    let mut params = auth.to_vec();
+    params.push(("id".to_string(), song_id.to_string()));
+
+    let data: SubsonicSongLyricsEnvelope =
+        subsonic_get(client, base_url, "getLyricsBySongId.view", &params, reach).await?;
     if !data.response.status.eq_ignore_ascii_case("ok") {
         return None;
     }
@@ -218,82 +215,31 @@ async fn subsonic_get_by_id(
         .structured_lyrics
         .into_iter()
         .next()?;
-
-    if structured.synced {
-        let mut lines: Vec<LyricLine> = structured
-            .line
-            .iter()
-            .filter(|l| !l.value.trim().is_empty())
-            .filter_map(|l| {
-                l.start.map(|ms| LyricLine {
-                    start_time: ms as f64 / 1000.0,
-                    end_time: None,
-                    text: l.value.clone(),
-                    chunks: Vec::new(),
-                    parent_line_index: None,
-                    background: false,
-                    opposite_turn: false,
-                })
-            })
-            .collect();
-        lines.sort_by(|a, b| {
-            a.start_time
-                .partial_cmp(&b.start_time)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if has_usable_line_timing(&lines) {
-            return Some(Lyrics::Synced(lines));
-        }
-    }
-
-    let text: String = structured
+    let entries: Vec<(Option<i64>, &str)> = structured
         .line
         .iter()
-        .map(|l| l.value.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if !text.trim().is_empty() {
-        Some(Lyrics::Plain(text))
-    } else {
-        None
-    }
+        .map(|line| {
+            let start = structured.synced.then_some(line.start).flatten();
+            (start, line.value.as_str())
+        })
+        .collect();
+    lyrics_from_entries(&entries, 1000.0)
 }
 
 async fn subsonic_get_by_title(
     client: &reqwest::Client,
     base_url: &str,
-    username: &str,
-    token: &str,
-    salt: &str,
+    auth: &[(String, String)],
     artist: &str,
     title: &str,
     reach: &ProviderReach,
 ) -> Option<Lyrics> {
-    let url = format!("{}/rest/getLyrics.view", base_url);
-    let params = [
-        ("u", username),
-        ("t", token),
-        ("s", salt),
-        ("v", "1.16.1"),
-        ("c", "kopuz"),
-        ("f", "json"),
-        ("artist", artist),
-        ("title", title),
-    ];
+    let mut params = auth.to_vec();
+    params.push(("artist".to_string(), artist.to_string()));
+    params.push(("title".to_string(), title.to_string()));
 
-    let resp = client
-        .get(&url)
-        .query(&params)
-        .timeout(SERVER_LYRICS_TIMEOUT)
-        .send()
-        .await
-        .map_err(|_| reach.unreachable())
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-
-    let data: SubsonicPlainLyricsEnvelope = resp.json().await.ok()?;
+    let data: SubsonicPlainLyricsEnvelope =
+        subsonic_get(client, base_url, "getLyrics.view", &params, reach).await?;
     if !data.response.status.eq_ignore_ascii_case("ok") {
         return None;
     }

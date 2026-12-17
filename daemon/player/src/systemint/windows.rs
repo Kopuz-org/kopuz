@@ -640,7 +640,10 @@ pub fn update_now_playing(
 
     let Some(smtc) = current_smtc() else { return };
 
-    let _ = smtc.SetPlaybackStatus(if playing {
+    let cleared = title.is_empty() && artist.is_empty() && album.is_empty();
+    let _ = smtc.SetPlaybackStatus(if cleared {
+        MediaPlaybackStatus::Stopped
+    } else if playing {
         MediaPlaybackStatus::Playing
     } else {
         MediaPlaybackStatus::Paused

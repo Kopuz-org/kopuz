@@ -145,7 +145,13 @@ impl FavoritesService {
 
         if let Err(error) = source.push_favorite(key, favorite).await {
             tracing::warn!(%error, track = %track.id.uid(), "favorite push rejected; reverting");
-            let _ = source.record_favorite(&track, !favorite).await;
+            if let Err(rollback_error) = source.record_favorite(&track, !favorite).await {
+                tracing::warn!(
+                    error = %rollback_error,
+                    track = %track.id.uid(),
+                    "favorite rollback failed; local state may have diverged"
+                );
+            }
             self.bump(Table::Favorites);
             self.bump(Table::Tracks);
             if let Some(notice) = push_rejected_notice(&error) {

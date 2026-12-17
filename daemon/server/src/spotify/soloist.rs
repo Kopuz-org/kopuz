@@ -275,6 +275,28 @@ impl Soloist {
     }
 }
 
+fn apply_pending_command(
+    command: Value,
+    selected: &mut Option<Value>,
+    pending: &mut Option<Value>,
+    volume: &mut Option<Value>,
+) {
+    match command["command"].as_str() {
+        Some("set_volume") => *volume = Some(command),
+        Some("play") => {
+            if command["uri"].is_string() {
+                *selected = Some(command.clone());
+                *pending = Some(command);
+            } else {
+                *pending = selected.clone().or(Some(command));
+            }
+        }
+        Some("activate") => *pending = Some(command),
+        Some("pause") => *pending = None,
+        _ => {}
+    }
+}
+
 impl Updates {
     async fn send_frame(socket: &mut Socket, mut command: Value) -> Result<(), &'static str> {
         command["type"] = json!("command");
@@ -303,20 +325,7 @@ impl Updates {
                 _ = &mut deadline => return Err(PAIR),
                 command = self.commands.recv() => {
                     let Some(command) = command else { return Ok(false); };
-                    match command["command"].as_str() {
-                        Some("set_volume") => volume = Some(command),
-                        Some("play") => {
-                            if command["uri"].is_string() {
-                                selected = Some(command.clone());
-                                pending = Some(command);
-                            } else {
-                                pending = selected.clone().or(Some(command));
-                            }
-                        }
-                        Some("activate") => pending = Some(command),
-                        Some("pause") => pending = None,
-                        _ => {}
-                    }
+                    apply_pending_command(command, &mut selected, &mut pending, &mut volume);
                 }
                 frame = self.socket.next() => {
                     if let Some(event) = receive(frame)? {
@@ -331,20 +340,9 @@ impl Updates {
         }
         loop {
             match self.commands.try_recv() {
-                Ok(command) => match command["command"].as_str() {
-                    Some("set_volume") => volume = Some(command),
-                    Some("play") => {
-                        if command["uri"].is_string() {
-                            selected = Some(command.clone());
-                            pending = Some(command);
-                        } else {
-                            pending = selected.clone().or(Some(command));
-                        }
-                    }
-                    Some("activate") => pending = Some(command),
-                    Some("pause") => pending = None,
-                    _ => {}
-                },
+                Ok(command) => {
+                    apply_pending_command(command, &mut selected, &mut pending, &mut volume)
+                }
                 Err(mpsc::error::TryRecvError::Empty) => break,
                 Err(mpsc::error::TryRecvError::Disconnected) => return Ok(false),
             }
@@ -356,20 +354,7 @@ impl Updates {
                     biased;
                     next = self.commands.recv() => {
                         let Some(command) = next else { return Ok(false); };
-                        match command["command"].as_str() {
-                            Some("set_volume") => volume = Some(command),
-                            Some("play") => {
-                                if command["uri"].is_string() {
-                                    selected = Some(command.clone());
-                                    pending = Some(command);
-                                } else {
-                                    pending = selected.clone().or(Some(command));
-                                }
-                            }
-                            Some("activate") => pending = Some(command),
-                            Some("pause") => pending = None,
-                            _ => {}
-                        }
+                        apply_pending_command(command, &mut selected, &mut pending, &mut volume);
                     }
                     result = &mut send => {
                         result?;

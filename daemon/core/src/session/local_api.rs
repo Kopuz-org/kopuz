@@ -608,16 +608,19 @@ impl api::PlayerApi for LocalApi {
                     return Ok(());
                 }
                 // The output can be in one place: a remote player keeps playing over the target otherwise.
-                if let Some(hub_remote) = &self.hub_remote {
-                    let _ = hub_remote.leave().await;
+                if let Some(hub_remote) = &self.hub_remote
+                    && let Err(error) = hub_remote.leave().await
+                {
+                    tracing::debug!(%error, "could not stop hub remote playback for a target");
                 }
                 if overtaken() {
                     return Ok(());
                 }
                 if let Ok(sink) = self.external_sink(&source_id).await
                     && !overtaken()
+                    && let Err(error) = sink.release().await
                 {
-                    let _ = sink.release().await;
+                    tracing::debug!(%error, "could not release the source player for a target");
                 }
                 if overtaken() {
                     return Ok(());
@@ -632,13 +635,18 @@ impl api::PlayerApi for LocalApi {
                 // Each await can let a newer pick in; going home must not stop what it chose.
                 if let Some(hub_remote) = &self.hub_remote {
                     handled |= hub_remote.is_selected();
-                    hub_remote.leave().await?;
+                    if let Err(error) = hub_remote.leave().await {
+                        if overtaken() {
+                            return Ok(());
+                        }
+                        return Err(error);
+                    }
                 }
                 if overtaken() {
                     return Ok(());
                 }
                 match self.external_sink(&source_id).await {
-                    Ok(_) | Err(_) if overtaken() => Ok(()),
+                    _ if overtaken() => Ok(()),
                     Ok(sink) => {
                         sink.select_device(None).await?;
                         Ok(())
@@ -664,8 +672,9 @@ impl api::PlayerApi for LocalApi {
                 self.session.play_here();
                 if let Ok(sink) = self.external_sink(&source_id).await
                     && !overtaken()
+                    && let Err(error) = sink.select_device(None).await
                 {
-                    let _ = sink.select_device(None).await;
+                    tracing::debug!(%error, "could not stop the source player for hub remote");
                 }
                 if overtaken() {
                     return Ok(());
@@ -674,8 +683,10 @@ impl api::PlayerApi for LocalApi {
             }
             Some(id) => {
                 self.session.play_here();
-                if let Some(hub_remote) = &self.hub_remote {
-                    let _ = hub_remote.leave().await;
+                if let Some(hub_remote) = &self.hub_remote
+                    && let Err(error) = hub_remote.leave().await
+                {
+                    tracing::debug!(%error, "could not stop hub remote playback for a device");
                 }
                 let sink = self.external_sink(&source_id).await?;
                 if overtaken() {

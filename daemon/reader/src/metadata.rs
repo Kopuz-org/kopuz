@@ -367,12 +367,15 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         .flat_map(|s| s.split(';').map(|a| a.trim().to_string()))
         .filter(|s| !s.is_empty())
         .collect();
-    let existing_artist_repr = if existing_track_artists.is_empty() {
-        tag.artist().map(|a| a.to_string()).unwrap_or_default()
-    } else {
-        existing_track_artists.join(", ")
-    };
-    if artist != existing_artist_repr {
+    let incoming_artists: Vec<String> = artist
+        .split(';')
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let existing_display = tag.artist().map(|a| a.to_string()).unwrap_or_default();
+    let unchanged = existing_display.trim() == artist
+        || (!existing_track_artists.is_empty() && existing_track_artists == incoming_artists);
+    if !unchanged {
         if artist.is_empty() {
             tag.remove_artist();
         } else {

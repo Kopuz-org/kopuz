@@ -423,7 +423,7 @@ pub async fn holds_cookies(
             "SELECT host_key AS host, name, expires_utc AS expiry FROM cookies",
         ),
         BrowserEngine::Gecko => (
-            Some(profile.dir.join("cookies.sqlite")).filter(|p| p.is_file()),
+            super::mozilla::pick_cookies_path(&profile.dir),
             // Partitioned and container cookies carry origin attributes and
             // are not what a YouTube tab is sent.
             "SELECT host, name, expiry FROM moz_cookies WHERE originAttributes = ''",

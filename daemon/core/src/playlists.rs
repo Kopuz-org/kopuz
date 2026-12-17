@@ -18,6 +18,7 @@ use api::{
     PlaylistReorder, Table,
 };
 
+use crate::error::db_error;
 use crate::session::SessionHandle;
 use crate::sources::source_error;
 
@@ -26,10 +27,6 @@ pub struct PlaylistService {
     session: SessionHandle,
     favorites: std::sync::OnceLock<Arc<crate::FavoritesService>>,
     recovery: crate::sources::SessionRepair,
-}
-
-fn db_error(error: db::DbError) -> ApiError {
-    ApiError::internal(format!("database error: {error}"))
 }
 
 impl PlaylistService {

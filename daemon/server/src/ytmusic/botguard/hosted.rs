@@ -39,16 +39,14 @@ pub trait BotguardHost: Send + 'static {
 /// Serves content pots from `host`; false when a minter is already registered.
 pub fn start(host: Box<dyn BotguardHost>) -> bool {
     let (tx, rx) = mpsc::unbounded_channel();
-    if super::set_minter(tx).is_err() {
-        return false;
-    }
     if let Err(error) = std::thread::Builder::new()
         .name("botguard-host".into())
         .spawn(move || run(host, rx))
     {
         tracing::error!(%error, "failed to spawn the hosted BotGuard thread");
+        return false;
     }
-    true
+    super::set_minter(tx).is_ok()
 }
 
 struct Minter {

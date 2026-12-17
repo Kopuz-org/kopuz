@@ -191,6 +191,42 @@ impl JellyfinSink {
         self.with_state(|state| state.poll = Some(handle));
     }
 
+    async fn forward_playstate(&self, command: &'static str) -> Result<(), ApiError> {
+        let session_id = self.require_selected()?;
+        let client = self.require_client()?;
+        let generation = self.with_state(|state| state.generation);
+        client
+            .send_playstate(&session_id, command, None)
+            .await
+            .map_err(crate::sources::source_error)?;
+        if let Some(sink) = self.arc() {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if sink.with_state(|state| state.generation) != generation {
+                    return;
+                }
+                match client.session_by_id(&session_id).await {
+                    Ok(Some(remote)) => {
+                        if sink.with_state(|state| state.generation) != generation {
+                            return;
+                        }
+                        let report = jellyfin_report(&sink.session.sources(), &remote, false);
+                        if let Some(track) = report.track.as_ref() {
+                            let key = track.id.key().into_owned();
+                            sink.with_state(|state| state.playing_key = Some(key));
+                        }
+                        sink.session.report_external(report);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::debug!(%error, command, "Jellyfin refresh after transport failed");
+                    }
+                }
+            });
+        }
+        Ok(())
+    }
+
     async fn poll_session(self: Arc<Self>) {
         let mut was_playing = false;
         let mut last_position_ms = 0u64;
@@ -200,7 +236,11 @@ impl JellyfinSink {
             let Some(session_id) = self.with_state(|state| state.selected.clone()) else {
                 return;
             };
+            let generation = self.with_state(|state| state.generation);
             let Some(client) = self.client() else {
+                if self.with_state(|state| state.generation) != generation {
+                    return;
+                }
                 self.with_state(|state| {
                     state.selected = None;
                     state.playing_key = None;
@@ -211,6 +251,9 @@ impl JellyfinSink {
             let remote = match client.session_by_id(&session_id).await {
                 Ok(Some(remote)) => remote,
                 Ok(None) => {
+                    if self.with_state(|state| state.generation) != generation {
+                        return;
+                    }
                     self.with_state(|state| {
                         state.selected = None;
                         state.playing_key = None;
@@ -223,6 +266,9 @@ impl JellyfinSink {
                     continue;
                 }
             };
+            if self.with_state(|state| state.generation) != generation {
+                continue;
+            }
 
             let ended_before =
                 was_playing && last_duration_ms > 0 && last_position_ms + 5000 >= last_duration_ms;
@@ -329,16 +375,24 @@ impl ExternalDeviceController for JellyfinSink {
         });
         self.session.attach_external(sink.clone());
 
-        if let Ok(Some(remote)) = client.session_by_id(&session_id).await {
-            if remote.now_playing_item.is_some() {
-                let report = jellyfin_report(&self.session.sources(), &remote, false);
-                if let Some(track) = report.track.as_ref() {
-                    let key = track.id.key().into_owned();
-                    self.with_state(|state| state.playing_key = Some(key));
+        match client.session_by_id(&session_id).await {
+            Ok(Some(remote)) => {
+                if remote.now_playing_item.is_some() {
+                    let report = jellyfin_report(&self.session.sources(), &remote, false);
+                    if let Some(track) = report.track.as_ref() {
+                        let key = track.id.key().into_owned();
+                        self.with_state(|state| state.playing_key = Some(key));
+                    }
+                    self.session.report_external(report);
+                } else if let Some(item_id) = local_track_id
+                    && let Err(error) = client.send_play(&session_id, &[item_id], "PlayNow").await
+                {
+                    tracing::warn!(%error, %session_id, "could not start playback on the selected Jellyfin device");
                 }
-                self.session.report_external(report);
-            } else if let Some(item_id) = local_track_id {
-                let _ = client.send_play(&session_id, &[item_id], "PlayNow").await;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, %session_id, "could not read the selected Jellyfin device");
             }
         }
 
@@ -419,49 +473,11 @@ impl ExternalPlayer for JellyfinSink {
     }
 
     async fn next(&self) -> Result<(), ApiError> {
-        let session_id = self.require_selected()?;
-        let client = self.require_client()?;
-        client
-            .send_playstate(&session_id, "NextTrack", None)
-            .await
-            .map_err(crate::sources::source_error)?;
-        if let Some(sink) = self.arc() {
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-                if let Ok(Some(remote)) = client.session_by_id(&session_id).await {
-                    let report = jellyfin_report(&sink.session.sources(), &remote, false);
-                    if let Some(track) = report.track.as_ref() {
-                        let key = track.id.key().into_owned();
-                        sink.with_state(|state| state.playing_key = Some(key));
-                    }
-                    sink.session.report_external(report);
-                }
-            });
-        }
-        Ok(())
+        self.forward_playstate("NextTrack").await
     }
 
     async fn previous(&self) -> Result<(), ApiError> {
-        let session_id = self.require_selected()?;
-        let client = self.require_client()?;
-        client
-            .send_playstate(&session_id, "PreviousTrack", None)
-            .await
-            .map_err(crate::sources::source_error)?;
-        if let Some(sink) = self.arc() {
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-                if let Ok(Some(remote)) = client.session_by_id(&session_id).await {
-                    let report = jellyfin_report(&sink.session.sources(), &remote, false);
-                    if let Some(track) = report.track.as_ref() {
-                        let key = track.id.key().into_owned();
-                        sink.with_state(|state| state.playing_key = Some(key));
-                    }
-                    sink.session.report_external(report);
-                }
-            });
-        }
-        Ok(())
+        self.forward_playstate("PreviousTrack").await
     }
 
     async fn stop(&self) -> Result<(), ApiError> {
@@ -590,15 +606,20 @@ async fn apply_jellyfin_command(
                     start_index: None,
                     shuffle: None,
                 };
-                let _ = session.set_queue(request).await;
+                if let Err(error) = session.set_queue(request).await {
+                    tracing::warn!(%error, "remote Instant Mix command failed");
+                }
                 return;
             }
             // Fetch metadata for any items that have not been synced locally yet
             // so remote cast works even for freshly added server tracks.
             let mut fetched = Vec::new();
-            for id in item_ids.iter().take(50) {
-                if let Ok(item) = client.get_item(id).await {
-                    fetched.push(server::jellyfin::item_to_track(item));
+            for id in item_ids.iter() {
+                match client.get_item(id).await {
+                    Ok(item) => fetched.push(server::jellyfin::item_to_track(item)),
+                    Err(error) => {
+                        tracing::debug!(%error, %id, "remote metadata fetch failed");
+                    }
                 }
             }
             if !fetched.is_empty() {
@@ -613,6 +634,7 @@ async fn apply_jellyfin_command(
                     None,
                     Some(start_index.unwrap_or(0) as u32),
                 ),
+                // PlayInstantMix returned above; this arm only serves PlayNow.
             };
             let request = SetQueueRequest {
                 mode,
@@ -620,29 +642,40 @@ async fn apply_jellyfin_command(
                 start_index: index,
                 shuffle,
             };
-            if session.set_queue(request).await.is_ok()
-                && let Some(ticks) = start_position_ticks.filter(|ticks| *ticks > 0)
-                && mode == QueueMode::Replace
-            {
-                let _ = session
-                    .player_command(PlayerCommand::Seek {
-                        position_ms: ticks / 10_000,
-                    })
-                    .await;
+            match session.set_queue(request).await {
+                Ok(_) => {
+                    if let Some(ticks) = start_position_ticks.filter(|ticks| *ticks > 0)
+                        && mode == QueueMode::Replace
+                        && let Err(error) = session
+                            .player_command(PlayerCommand::Seek {
+                                position_ms: ticks / 10_000,
+                            })
+                            .await
+                    {
+                        tracing::warn!(%error, "remote seek after play failed");
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "remote play command failed");
+                }
             }
         }
         JellyfinRemoteCommand::Playstate {
             command,
             seek_position_ticks,
         } => {
-            if let Some(cmd) = map_playstate(command, seek_position_ticks) {
-                let _ = session.player_command(cmd).await;
+            if let Some(cmd) = map_playstate(command, seek_position_ticks)
+                && let Err(error) = session.player_command(cmd).await
+            {
+                tracing::warn!(%error, "remote playstate command failed");
             }
         }
         JellyfinRemoteCommand::General(cmd) => {
             let state = session.state();
-            if let Some(player_cmd) = map_general(cmd, state.volume, state.muted) {
-                let _ = session.player_command(player_cmd).await;
+            if let Some(player_cmd) = map_general(cmd, state.volume, state.muted)
+                && let Err(error) = session.player_command(player_cmd).await
+            {
+                tracing::warn!(%error, "remote general command failed");
             }
         }
     }
@@ -808,7 +841,11 @@ impl SubsonicJukeboxSink {
             if !self.with_state(|state| state.selected) {
                 return;
             }
+            let generation = self.with_state(|state| state.generation);
             let Some((service, client)) = self.client() else {
+                if self.with_state(|state| state.generation) != generation {
+                    return;
+                }
                 self.with_state(|state| {
                     state.selected = false;
                     state.playing_key = None;
@@ -823,6 +860,9 @@ impl SubsonicJukeboxSink {
                     continue;
                 }
             };
+            if self.with_state(|state| state.generation) != generation {
+                continue;
+            }
             let ended_before =
                 was_playing && last_duration_ms > 0 && last_position_ms + 5000 >= last_duration_ms;
             let report = jukebox_report(service, &self.session.sources(), &playlist, false);
@@ -926,17 +966,30 @@ impl ExternalDeviceController for SubsonicJukeboxSink {
         });
         self.session.attach_external(sink.clone());
 
-        if let Ok(playlist) = client.jukebox_get().await {
-            if playlist.playing && !playlist.entry.is_empty() {
-                let report = jukebox_report(service, &self.session.sources(), &playlist, false);
-                if let Some(track) = report.track.as_ref() {
-                    let key = track.id.key().into_owned();
-                    self.with_state(|state| state.playing_key = Some(key));
+        match client.jukebox_get().await {
+            Ok(playlist) => {
+                if playlist.playing && !playlist.entry.is_empty() {
+                    let report = jukebox_report(service, &self.session.sources(), &playlist, false);
+                    if let Some(track) = report.track.as_ref() {
+                        let key = track.id.key().into_owned();
+                        self.with_state(|state| state.playing_key = Some(key));
+                    }
+                    self.session.report_external(report);
+                } else if let Some(item_id) = local_track_id {
+                    match client.jukebox_set(&[item_id]).await {
+                        Ok(_) => {
+                            if let Err(error) = client.jukebox_start().await {
+                                tracing::warn!(%error, "could not start the selected Subsonic jukebox");
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not queue onto the selected Subsonic jukebox");
+                        }
+                    }
                 }
-                self.session.report_external(report);
-            } else if let Some(item_id) = local_track_id {
-                let _ = client.jukebox_set(&[item_id]).await;
-                let _ = client.jukebox_start().await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not read the selected Subsonic jukebox");
             }
         }
 

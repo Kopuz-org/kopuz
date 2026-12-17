@@ -118,10 +118,10 @@ async fn fetch_content(
                 .await
                 .map_err(|e| RegistryError::Network(e.to_string()))?;
 
-            let new_base = if let Some(idx) = url.rfind('/') {
-                url[..idx].to_string()
-            } else {
-                url
+            let authority_start = url.find("://").map_or(0, |at| at + 3);
+            let new_base = match url.rfind('/') {
+                Some(idx) if idx >= authority_start => url[..idx].to_string(),
+                _ => url.clone(),
             };
 
             Ok((text, new_base))
@@ -174,6 +174,7 @@ impl StationRegistry {
         }
 
         let mut station_errors = Vec::new();
+        let mut staged = Vec::new();
 
         for station_ref in index.stations {
             match fetch_content(&station_ref.manifest_url, Some(&base_url_or_dir)).await {
@@ -197,8 +198,7 @@ impl StationRegistry {
                                 tracing::warn!("{}", msg);
                                 station_errors.push(msg);
                             } else {
-                                self.runtime_ids.remove(&manifest.id);
-                                self.stations.insert(manifest.id.clone(), manifest);
+                                staged.push(manifest);
                             }
                         }
                         Err(e) => {
@@ -223,6 +223,10 @@ impl StationRegistry {
                 combined.push_str(&format!(" (and {} more errors)", station_errors.len() - 1));
             }
             return Err(RegistryError::StationErrors(combined));
+        }
+        for manifest in staged {
+            self.runtime_ids.remove(&manifest.id);
+            self.stations.insert(manifest.id.clone(), manifest);
         }
 
         Ok(())

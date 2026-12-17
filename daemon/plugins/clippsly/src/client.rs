@@ -456,10 +456,16 @@ impl ClippslyClient {
         let Value::Array(rows) = rows else {
             return Err(malformed());
         };
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| serde_json::from_value(row).ok())
-            .collect())
+        let mut albums = Vec::new();
+        for row in rows {
+            match serde_json::from_value(row) {
+                Ok(album) => albums.push(album),
+                Err(error) => {
+                    kopuz_plugin_sdk::debug!("skipping an album row that did not decode: {error}")
+                }
+            }
+        }
+        Ok(albums)
     }
 
     pub fn album_track_ids(&self, id: u64) -> Result<Vec<u64>, SourceError> {

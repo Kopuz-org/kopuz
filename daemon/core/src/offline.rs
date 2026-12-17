@@ -15,6 +15,12 @@ use crate::offline_cache::OfflineCache;
 /// A downloaded copy under a placeholder extension is not audio a decoder can open.
 const PLACEHOLDER_EXTENSIONS: [&str; 2] = ["audio", "bin"];
 
+pub(crate) fn is_placeholder_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| PLACEHOLDER_EXTENSIONS.contains(&extension))
+}
+
 #[derive(Clone, Default)]
 pub struct OfflineIndex {
     paths: Arc<RwLock<HashMap<String, String>>>,
@@ -80,12 +86,7 @@ impl OfflineIndex {
         let downloaded = self
             .present(item_id)
             .map(std::path::PathBuf::from)
-            .filter(|path| {
-                !path
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| PLACEHOLDER_EXTENSIONS.contains(&extension))
-            });
+            .filter(|path| !is_placeholder_extension(path));
         downloaded
             .or_else(|| self.cache.path(item_id))
             .or_else(|| self.mix_ahead.path(item_id))

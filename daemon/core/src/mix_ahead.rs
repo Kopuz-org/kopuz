@@ -9,7 +9,6 @@
 //! one, and the directory is emptied at startup.
 
 use std::collections::HashSet;
-use std::fmt::Write as _;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,11 +45,7 @@ pub fn default_dir() -> PathBuf {
 
 /// The file stem of `item_id`'s copy: a hash, as the offline cache names its files.
 fn stem(item_id: &str) -> String {
-    let mut name = String::with_capacity(64);
-    for byte in Sha256::digest(item_id.as_bytes()) {
-        let _ = write!(name, "{byte:02x}");
-    }
-    name
+    hex::encode(Sha256::digest(item_id.as_bytes()))
 }
 
 type Slot = Option<(String, JoinHandle<()>)>;

@@ -25,6 +25,7 @@ pub mod jobs;
 pub mod library;
 pub mod listen_link;
 mod m3u;
+mod marketplace;
 pub mod mix_ahead;
 pub mod mutations;
 mod network;

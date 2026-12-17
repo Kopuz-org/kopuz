@@ -25,7 +25,6 @@ pub(crate) fn queue_fingerprint(
     position_ms: u64,
 ) -> String {
     use sha2::{Digest as _, Sha256};
-    use std::fmt::Write as _;
     let mut hasher = Sha256::new();
     for id in ids {
         hasher.update(id.as_ref().as_bytes());
@@ -35,11 +34,7 @@ pub(crate) fn queue_fingerprint(
     hasher.update(current.unwrap_or_default().as_bytes());
     hasher.update([0]);
     hasher.update(whole_seconds(position_ms).to_le_bytes());
-    let mut out = String::with_capacity(64);
-    for byte in hasher.finalize() {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
+    hex::encode(hasher.finalize())
 }
 
 /// A server may store the position at a coarser precision than it was sent at,

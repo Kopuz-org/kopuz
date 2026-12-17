@@ -9,18 +9,14 @@ use api::{ApiError, PluginCatalog, PluginInfo, PluginOrigin, PluginUpdate};
 use plugin_host::market::{self, Index, Listing, MarketError};
 use tokio::sync::Mutex;
 
+use crate::marketplace::{INDEX_TTL, MAX_INDEX_BYTES};
+
 /// `KOPUZ_PLUGIN_INDEX` overrides it; a `file://` index works for testing.
 pub const DEFAULT_INDEX_URL: &str =
     "https://raw.githubusercontent.com/Kopuz-org/plugins/main/index.json";
 
-const INDEX_TTL: Duration = Duration::from_secs(10 * 60);
-
-const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
-
 /// How often the plugin directory is checked for files dropped in by hand.
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
-
-const MAX_REDIRECTS: usize = 5;
 
 pub struct PluginService {
     index_url: String,
@@ -51,67 +47,13 @@ fn market_error(error: MarketError) -> ApiError {
 
 impl PluginService {
     pub fn new(index_url: String) -> Self {
-        let http = utils::http::builder()
-            .timeout(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.url().scheme() != "https" {
-                    attempt.error("a marketplace redirect left https")
-                } else if attempt.previous().len() >= MAX_REDIRECTS {
-                    attempt.error("too many redirects")
-                } else {
-                    attempt.follow()
-                }
-            }))
-            .build()
-            .inspect_err(|error| tracing::warn!(%error, "the plugin marketplace is unreachable"))
-            .ok();
+        let http = crate::marketplace::client(Duration::from_secs(60), "plugin");
         Self {
             index_url,
             http,
             index: Mutex::new(None),
             changing: Mutex::new(()),
         }
-    }
-
-    async fn fetch(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
-        if let Some(path) = url.strip_prefix("file://") {
-            let bytes = tokio::fs::read(path)
-                .await
-                .map_err(|error| format!("{path}: {error}"))?;
-            return match bytes.len() <= limit {
-                true => Ok(bytes),
-                false => Err(format!("{url} is too large")),
-            };
-        }
-        let parsed = reqwest::Url::parse(url).map_err(|error| format!("{url}: {error}"))?;
-        // A plugin is code: never fetch it over a connection open to tampering.
-        if parsed.scheme() != "https" {
-            return Err(format!("{url} is not an https address"));
-        }
-        let http = self
-            .http
-            .as_ref()
-            .ok_or("no client to reach the marketplace with")?;
-        let mut response = http
-            .get(parsed)
-            .send()
-            .await
-            .map_err(|error| error.without_url().to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("{url} answered {}", response.status()));
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| error.without_url().to_string())?
-        {
-            if body.len() + chunk.len() > limit {
-                return Err(format!("{url} is too large"));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
     }
 
     async fn index(&self, refresh: bool) -> Result<Arc<Index>, String> {
@@ -128,7 +70,8 @@ impl PluginService {
         {
             return Ok(Arc::clone(index));
         }
-        let bytes = self.fetch(&self.index_url, MAX_INDEX_BYTES).await?;
+        let bytes =
+            crate::marketplace::fetch(self.http.as_ref(), &self.index_url, MAX_INDEX_BYTES).await?;
         let index = Arc::new(Index::parse(&bytes).map_err(|error| error.to_string())?);
         *cached = Some((Instant::now(), Arc::clone(&index)));
         Ok(index)
@@ -288,15 +231,21 @@ impl PluginService {
         }
 
         let fetch_error = |error: String| ApiError::new(api::ErrorCode::SourceUnreachable, error);
-        let manifest_bytes = self
-            .fetch(&listing.manifest.url, market::MAX_MANIFEST_BYTES)
-            .await
-            .map_err(fetch_error)?;
+        let manifest_bytes = crate::marketplace::fetch(
+            self.http.as_ref(),
+            &listing.manifest.url,
+            market::MAX_MANIFEST_BYTES,
+        )
+        .await
+        .map_err(fetch_error)?;
         market::verify(&listing.manifest, &manifest_bytes).map_err(market_error)?;
-        let component = self
-            .fetch(&listing.component.url, market::MAX_COMPONENT_BYTES)
-            .await
-            .map_err(fetch_error)?;
+        let component = crate::marketplace::fetch(
+            self.http.as_ref(),
+            &listing.component.url,
+            market::MAX_COMPONENT_BYTES,
+        )
+        .await
+        .map_err(fetch_error)?;
         market::verify(&listing.component, &component).map_err(market_error)?;
 
         let manifest_text = String::from_utf8(manifest_bytes)

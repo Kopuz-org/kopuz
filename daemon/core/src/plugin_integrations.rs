@@ -457,19 +457,31 @@ impl PluginIntegrations {
             let check = Arc::new(check);
             match check.validate().await {
                 Ok(Ok(())) => {}
-                Ok(Err(error)) => return Err(rejected(&error)),
-                Err(error) => return Err(ApiError::internal(error.to_string())),
+                Ok(Err(error)) => {
+                    self.running();
+                    return Err(rejected(&error));
+                }
+                Err(error) => {
+                    self.running();
+                    return Err(ApiError::internal(error.to_string()));
+                }
             }
             checked = Some(check);
         }
         let plugin_id = plugin.id().to_string();
-        let held = self
+        let held = match self
             .credentials
             .update(move |credentials| {
                 credentials.plugins.insert(plugin_id, answers);
             })
             .await
-            .map_err(|error| ApiError::internal(format!("database error: {error}")))?;
+        {
+            Ok(held) => held,
+            Err(error) => {
+                self.running();
+                return Err(ApiError::internal(format!("database error: {error}")));
+            }
+        };
         self.forget_found();
         // The copy that checked stays connected and runs from here.
         if let Some(check) = checked {

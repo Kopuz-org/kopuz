@@ -68,50 +68,62 @@ pub async fn get_session_key(
     Ok(body.session.key)
 }
 
+async fn submit_signed(
+    api_key: &str,
+    api_secret: &str,
+    session_key: &str,
+    method: &'static str,
+    track_metadata: &TrackMetadata<'_>,
+    timestamp: Option<&str>,
+) -> Result<String, reqwest::Error> {
+    let api_key = api_key.trim();
+    let session_key = session_key.trim();
+    let artist = track_metadata.artist_name.trim();
+    let track = track_metadata.track_name.trim();
+    let mut params: Vec<(&str, &str)> = vec![
+        ("api_key", api_key),
+        ("artist", artist),
+        ("method", method),
+        ("sk", session_key),
+        ("track", track),
+    ];
+    if let Some(timestamp) = timestamp {
+        params.push(("timestamp", timestamp));
+    }
+    if let Some(album) = track_metadata.release_name.map(str::trim)
+        && !album.is_empty()
+    {
+        params.push(("album", album));
+    }
+
+    let api_sig = make_api_sig(&params, api_secret.trim());
+    let mut form = params;
+    form.push(("api_sig", &api_sig));
+    let resp = utils::http::client()
+        .post(format!("{API_URL}?format=json"))
+        .form(&form)
+        .send()
+        .await?
+        .error_for_status()?;
+    resp.text().await
+}
+
 pub async fn submit_scrobble(
     api_key: &str,
     api_secret: &str,
     session_key: &str,
     scrobble: &Scrobble<'_>,
 ) -> Result<String, reqwest::Error> {
-    let client = utils::http::client();
-
-    let artist = scrobble.track_metadata.artist_name.trim();
-    let track = scrobble.track_metadata.track_name.trim();
     let timestamp = scrobble.timestamp.to_string();
-    let api_key = api_key.trim();
-    let session_key = session_key.trim();
-
-    let mut params: Vec<(&str, &str)> = vec![
-        ("api_key", api_key),
-        ("artist", artist),
-        ("method", "track.scrobble"),
-        ("sk", session_key),
-        ("timestamp", &timestamp),
-        ("track", track),
-    ];
-
-    if let Some(album) = scrobble.track_metadata.release_name {
-        let album_trimmed = album.trim();
-        if !album_trimmed.is_empty() {
-            params.push(("album", album_trimmed));
-        }
-    }
-
-    let api_sig = make_api_sig(&params, api_secret.trim());
-
-    let mut form = params.clone();
-    form.push(("api_sig", &api_sig));
-
-    let url = format!("{}?format=json", API_URL);
-
-    let resp = client
-        .post(url)
-        .form(&form)
-        .send()
-        .await?
-        .error_for_status()?;
-    resp.text().await
+    submit_signed(
+        api_key,
+        api_secret,
+        session_key,
+        "track.scrobble",
+        &scrobble.track_metadata,
+        Some(&timestamp),
+    )
+    .await
 }
 
 pub async fn submit_now_playing(
@@ -120,42 +132,15 @@ pub async fn submit_now_playing(
     session_key: &str,
     now_playing: &NowPlaying<'_>,
 ) -> Result<String, reqwest::Error> {
-    let client = utils::http::client();
-
-    let artist = now_playing.track_metadata.artist_name.trim();
-    let track = now_playing.track_metadata.track_name.trim();
-    let api_key = api_key.trim();
-    let session_key = session_key.trim();
-
-    let mut params: Vec<(&str, &str)> = vec![
-        ("api_key", api_key),
-        ("artist", artist),
-        ("method", "track.updateNowPlaying"),
-        ("sk", session_key),
-        ("track", track),
-    ];
-
-    if let Some(album) = now_playing.track_metadata.release_name {
-        let album_trimmed = album.trim();
-        if !album_trimmed.is_empty() {
-            params.push(("album", album_trimmed));
-        }
-    }
-
-    let api_sig = make_api_sig(&params, api_secret.trim());
-
-    let mut form = params.clone();
-    form.push(("api_sig", &api_sig));
-
-    let url = format!("{}?format=json", API_URL);
-
-    let resp = client
-        .post(url)
-        .form(&form)
-        .send()
-        .await?
-        .error_for_status()?;
-    resp.text().await
+    submit_signed(
+        api_key,
+        api_secret,
+        session_key,
+        "track.updateNowPlaying",
+        &now_playing.track_metadata,
+        None,
+    )
+    .await
 }
 
 /// A scrobble listened to at `timestamp`, so a queued offline one keeps its

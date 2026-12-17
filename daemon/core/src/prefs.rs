@@ -8,6 +8,7 @@ use api::{
     MAX_PREF_KEY_BYTES, MAX_PREF_TOTAL_BYTES, MAX_PREF_VALUE_BYTES, PrefEntry,
 };
 
+use crate::error::db_error;
 use crate::session::SessionHandle;
 
 pub struct PrefsService {
@@ -77,10 +78,6 @@ fn over_budget() -> ApiError {
     ApiError::invalid_input(format!(
         "a frontend may hold at most {MAX_PREF_TOTAL_BYTES} bytes of preferences"
     ))
-}
-
-fn db_error(error: db::DbError) -> ApiError {
-    ApiError::internal(format!("prefs database error: {error}"))
 }
 
 impl PrefsService {
