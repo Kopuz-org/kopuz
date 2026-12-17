@@ -151,7 +151,12 @@ impl HubService {
     /// The signed-in account's end-to-end key, if this device holds one. A key
     /// saved for a different account does not count.
     fn account_key(&self) -> Option<[u8; crypto::ACCOUNT_KEY_LEN]> {
-        let hub = self.credentials.snapshot().hub;
+        Self::decode_account_key(&self.credentials.snapshot().hub)
+    }
+
+    fn decode_account_key(
+        hub: &crate::credentials::HubCredentials,
+    ) -> Option<[u8; crypto::ACCOUNT_KEY_LEN]> {
         if hub.user_id.is_empty() || hub.account_key_user_id != hub.user_id {
             return None;
         }
@@ -163,22 +168,22 @@ impl HubService {
     }
 
     pub(crate) fn e2ee_key(&self, domain: &str) -> Result<(String, [u8; 32]), ApiError> {
-        let user_id = self.credentials.snapshot().hub.user_id;
-        if user_id.is_empty() {
+        let (user_id, account_key) = self.account_key_snapshot()?;
+        Ok((user_id, crypto::derive_domain_key(&account_key, domain)))
+    }
+
+    fn account_key_snapshot(&self) -> Result<(String, [u8; crypto::ACCOUNT_KEY_LEN]), ApiError> {
+        let hub = self.credentials.snapshot().hub;
+        if hub.user_id.is_empty() {
             return Err(ApiError::new(
                 ErrorCode::SourceAuthExpired,
                 "not signed in to Kopuzer hub",
             ));
         }
-        let account_key = self.account_key().ok_or_else(|| {
+        let account_key = Self::decode_account_key(&hub).ok_or_else(|| {
             ApiError::invalid_input("set up this device's Kopuzer encryption key first")
         })?;
-        Ok((user_id, crypto::derive_domain_key(&account_key, domain)))
-    }
-
-    pub(crate) fn account_key_fingerprint(&self) -> Option<String> {
-        self.account_key()
-            .map(|key| crypto::account_key_fingerprint(&key))
+        Ok((hub.user_id, account_key))
     }
 
     pub async fn account_key_status(&self) -> Result<HubAccountKeyStatus, ApiError> {
@@ -194,15 +199,8 @@ impl HubService {
     /// For the account's first device. Refuses to replace a key this device
     /// already holds, since that would orphan everything encrypted with it.
     pub async fn create_account_key(&self) -> Result<HubAccountKeyStatus, ApiError> {
-        if self.account_key().is_some() {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "this device already has an encryption key for this account",
-            ));
-        }
-        self.save_account_key(&crypto::generate_account_key())
-            .await?;
-        self.account_key_status().await
+        self.save_account_key(&crypto::generate_account_key(), false)
+            .await
     }
 
     pub async fn import_account_key(
@@ -211,17 +209,7 @@ impl HubService {
         replace: bool,
     ) -> Result<HubAccountKeyStatus, ApiError> {
         let key = crypto::decode_recovery_code(&code)?;
-        if let Some(existing) = self.account_key()
-            && existing != key
-            && !replace
-        {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "this device already has an encryption key for this account; confirm replacing it",
-            ));
-        }
-        self.save_account_key(&key).await?;
-        self.account_key_status().await
+        self.save_account_key(&key, replace).await
     }
 
     pub async fn export_account_key(&self) -> Result<String, ApiError> {
@@ -231,21 +219,43 @@ impl HubService {
         Ok(crypto::encode_recovery_code(&key))
     }
 
-    async fn save_account_key(&self, key: &[u8; crypto::ACCOUNT_KEY_LEN]) -> Result<(), ApiError> {
+    async fn save_account_key(
+        &self,
+        key: &[u8; crypto::ACCOUNT_KEY_LEN],
+        replace: bool,
+    ) -> Result<HubAccountKeyStatus, ApiError> {
         let user_id = self.current_user_id().ok_or_else(|| {
             ApiError::new(ErrorCode::SourceAuthExpired, "not signed in to Kopuzer hub")
         })?;
         let encoded = URL_SAFE_NO_PAD.encode(key);
+        let mut conflict = false;
         self.credentials
             .update(|creds| {
+                if creds.hub.user_id != user_id
+                    || (!replace
+                        && Self::decode_account_key(&creds.hub)
+                            .is_some_and(|existing| existing != *key))
+                {
+                    conflict = true;
+                    return;
+                }
                 creds.hub.account_key = encoded;
                 creds.hub.account_key_user_id = user_id;
             })
             .await
             .map_err(|error| ApiError::internal(format!("saving hub encryption key: {error}")))?;
+        if conflict {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "the account or its encryption key changed; check the account before replacing a key",
+            ));
+        }
         // Wakes the remote and sync loops, which idle until a key exists.
         self.session.invalidate(Table::Hub);
-        Ok(())
+        Ok(HubAccountKeyStatus {
+            present: true,
+            fingerprint: crypto::account_key_fingerprint(key),
+        })
     }
 
     pub(crate) async fn hub_url(&self) -> String {
@@ -410,15 +420,12 @@ impl HubService {
         response: &AuthResponse,
         attempt: Option<u64>,
     ) -> Result<HubAuthResult, ApiError> {
-        if let Some(attempt) = attempt {
-            let mut order = self.auth_order.lock().await;
-            if attempt < order.last_success {
-                return Err(ApiError::new(
-                    ErrorCode::Conflict,
-                    "a newer sign-in already finished",
-                ));
-            }
-            order.last_success = attempt;
+        let mut order = self.auth_order.lock().await;
+        if attempt.is_some_and(|attempt| attempt < order.last_success) {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "a newer sign-in already finished",
+            ));
         }
         let user = response
             .user
@@ -461,6 +468,9 @@ impl HubService {
             .await
             .map_err(|error| ApiError::internal(format!("saving hub session: {error}")))?;
 
+        if let Some(attempt) = attempt {
+            order.last_success = attempt;
+        }
         self.session.invalidate(Table::Hub);
         Ok(HubAuthResult {
             user,
@@ -473,7 +483,9 @@ impl HubService {
         self.credentials
             .update(|creds| creds.hub.clear_session())
             .await
-            .map_err(|error| ApiError::internal(format!("clearing hub session credentials: {error}")))?;
+            .map_err(|error| {
+                ApiError::internal(format!("clearing hub session credentials: {error}"))
+            })?;
         self.session.invalidate(Table::Hub);
         Ok(())
     }
@@ -892,7 +904,7 @@ impl HubService {
             .lock()
             .await
             .remove(&challenge_id)
-            .unwrap_or_else(|| 0);
+            .unwrap_or(0);
         let attempt = if attempt == 0 {
             self.begin_auth_attempt().await
         } else {
@@ -1558,7 +1570,9 @@ mod tests {
         assert!(!hub.account_key_status().await.unwrap().present);
         assert!(hub.e2ee_key("sync").is_err());
 
-        let created = hub.create_account_key().await.unwrap();
+        let (first, second) = tokio::join!(hub.create_account_key(), hub.create_account_key());
+        assert_ne!(first.is_ok(), second.is_ok());
+        let created = first.or(second).unwrap();
         assert!(created.present);
         assert!(hub.is_sync_enabled());
         assert!(!hub.is_remote_control_enabled());
@@ -1598,7 +1612,11 @@ mod tests {
             .update(|c| c.hub.account_key.clear())
             .await
             .unwrap();
-        assert!(hub.import_account_key("not a code".into(), false).await.is_err());
+        assert!(
+            hub.import_account_key("not a code".into(), false)
+                .await
+                .is_err()
+        );
         let imported = hub.import_account_key(code, false).await.unwrap();
         assert_eq!(imported.fingerprint, created.fingerprint);
         assert_eq!(hub.e2ee_key("sync").unwrap().1, sync_key);

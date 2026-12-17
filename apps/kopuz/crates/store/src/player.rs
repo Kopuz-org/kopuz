@@ -321,7 +321,13 @@ impl PlayerModel {
             playing: self.is_playing(),
         });
         crate::notify(cx);
-        self.command(PlayerCommand::Seek { position_ms, expected_token: None }, cx);
+        self.command(
+            PlayerCommand::Seek {
+                position_ms,
+                expected_token: None,
+            },
+            cx,
+        );
     }
 
     /// `volume` is 0.0..=1.0; the daemon persists it, and setting a level unmutes.

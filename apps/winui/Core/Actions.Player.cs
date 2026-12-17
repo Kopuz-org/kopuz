@@ -73,11 +73,13 @@ internal static partial class Actions
         void OnLoaded() => Update();
         Session.RatingChanged += OnRating;
         Session.RatingsLoaded += OnLoaded;
-        menu.Closed += (_, _) =>
+        menu.Closed += OnClosed;
+        void OnClosed(object? sender, object args)
         {
+            menu.Closed -= OnClosed;
             Session.RatingChanged -= OnRating;
             Session.RatingsLoaded -= OnLoaded;
-        };
+        }
         menu.Items.Add(sub);
     }
 }

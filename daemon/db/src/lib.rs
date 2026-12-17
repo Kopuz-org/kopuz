@@ -622,7 +622,10 @@ pub trait Storage: ReadStore {
     /// Store one integration credential; an empty value clears it.
     async fn set_integration_credential(&self, key: &str, value: &str) -> Result<(), DbError>;
 
-    async fn set_integration_credentials(&self, changes: &[(String, String)]) -> Result<(), DbError>;
+    async fn set_integration_credentials(
+        &self,
+        changes: &[(String, String)],
+    ) -> Result<(), DbError>;
 
     async fn set_playback_state(&self, volume: f32, muted: bool) -> Result<(), DbError>;
 

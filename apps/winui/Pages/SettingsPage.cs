@@ -855,8 +855,18 @@ public sealed partial class SettingsPage : KopuzPage
                 fromBrowser.Click += async (_, _) =>
                 {
                     fromBrowser.IsEnabled = false;
-                    if (await Imports.IntegrationFromBrowserAsync(integration.Id, name)) Reload();
-                    fromBrowser.IsEnabled = true;
+                    try
+                    {
+                        if (await Imports.IntegrationFromBrowserAsync(integration.Id, name)) Reload();
+                    }
+                    catch (Exception error) when (error is System.Runtime.InteropServices.COMException or RpcException)
+                    {
+                        Session.Notify(error is RpcException rpc ? rpc.Status.Detail : error.Message, InfoBarSeverity.Warning);
+                    }
+                    finally
+                    {
+                        fromBrowser.IsEnabled = true;
+                    }
                 };
                 controls.Children.Add(fromBrowser);
             }

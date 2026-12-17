@@ -32,7 +32,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     private string _commandError = "";
     private double _positionMs;
     private long _positionTime;
-    private ulong? _positionToken;
+    internal ulong? PositionToken { get; private set; }
     private bool _positionPlaying;
 
     internal V1.Kopuz.KopuzClient Api => _client;
@@ -304,7 +304,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 var position = update.Position;
                 _ui.TryEnqueue(() =>
                 {
-                    if (_positionToken == position.Token)
+                    if (PositionToken == position.Token)
                     {
                         SetPosition(position.PositionMs, position.Playing);
                     }
@@ -358,7 +358,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         _ui.TryEnqueue(() =>
         {
             State = state;
-            _positionToken = state.Fading?.FromToken ?? state.Intent?.Committed?.Token ?? state.Intent?.Loading?.Token;
+            PositionToken = state.Fading?.FromToken ?? state.Intent?.Committed?.Token ?? state.Intent?.Loading?.Token;
             var anchor = state.Position;
             var speed = state.Speed > 0 ? state.Speed : 1;
             var age = anchor is { Playing: true } && state.NowMs >= anchor.AtMs ? (state.NowMs - anchor.AtMs) * (double)speed : 0;

@@ -45,9 +45,8 @@ internal static class SleepTimer
     {
         Cancel(notify: false);
         _endOfTrack = true;
-        var state = Session.Daemon.State;
-        _track = state?.Row?.Key ?? Session.Daemon.Track?.Key;
-        _token = state?.Intent?.Committed?.Token ?? state?.Intent?.Loading?.Token;
+        _track = Session.Daemon.Track?.Key;
+        _token = Session.Daemon.PositionToken;
         if (!_following)
         {
             Session.Daemon.StateChanged += OnStateChanged;
@@ -80,9 +79,9 @@ internal static class SleepTimer
     {
         if (!_endOfTrack || !Session.Daemon.Connected) return;
         var state = Session.Daemon.State;
-        var now = state?.Row?.Key;
+        var now = Session.Daemon.Track?.Key;
         if (now is null) return;
-        var token = state?.Intent?.Committed?.Token ?? state?.Intent?.Loading?.Token;
+        var token = Session.Daemon.PositionToken;
         // Armed with nothing loaded: the first song to start is the one to finish.
         if (_track is null)
         {
@@ -90,7 +89,8 @@ internal static class SleepTimer
             _token = token;
             return;
         }
-        var newPlayback = token is not null && _token is not null && token != _token;
+        _token ??= token;
+        var newPlayback = token is not null && token != _token;
         if (now != _track || newPlayback || state?.Phase == Phase.Ended) Fire();
     }
 

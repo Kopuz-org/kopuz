@@ -286,6 +286,7 @@ public sealed partial class ActivityPage : KopuzPage
             }
             catch (RpcException)
             {
+                token.ThrowIfCancellationRequested();
             }
             var panel = new StackPanel { Spacing = 8 };
             panel.Children.Add(new TextBlock { Text = "Top songs", Style = (Style)Application.Current.Resources["SectionTitle"] });

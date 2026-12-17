@@ -155,7 +155,10 @@ pub(crate) async fn play(
         .sources()
         .await
         .map_err(|error| Refusal::new("listen_link_failed", error))?;
-    let previous = all.iter().find(|source| source.active).map(|source| source.id.clone());
+    let previous = all
+        .iter()
+        .find(|source| source.active)
+        .map(|source| source.id.clone());
     let candidates: Vec<SourceInfo> = all
         .into_iter()
         .filter(|source| source.service.id == link.service.id())

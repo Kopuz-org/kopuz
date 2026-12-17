@@ -65,7 +65,9 @@ internal static partial class Session
 
     public static async Task RateAsync(string key, uint stars)
     {
+        var generation = _ratingsGeneration;
         if (!await Try(token => Daemon.Api.SetStarRatingAsync(new StarRatingRequest { Key = key, Stars = stars }, cancellationToken: token).ResponseAsync)) return;
+        if (generation != _ratingsGeneration) return;
         if (!_ratingsLoaded) _ratingEdits[key] = stars;
         if (stars == 0) _ratings.Remove(key);
         else _ratings[key] = stars;

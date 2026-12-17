@@ -74,7 +74,10 @@ fn command(command: playback::Command) -> PlayerCommand {
         playback::Command::Next => PlayerCommand::Next,
         playback::Command::Previous => PlayerCommand::Previous,
         playback::Command::Stop => PlayerCommand::Stop,
-        playback::Command::Seek(position_ms) => PlayerCommand::Seek { position_ms, expected_token: None },
+        playback::Command::Seek(position_ms) => PlayerCommand::Seek {
+            position_ms,
+            expected_token: None,
+        },
         playback::Command::Volume(volume) => PlayerCommand::SetVolume {
             volume: volume.clamp(0.0, 1.0),
         },

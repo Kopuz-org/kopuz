@@ -165,7 +165,14 @@ internal static class Extras
         if (catalog.Themes.Count == 0) list.Children.Add(new TextBlock { Text = "No community themes yet." });
         var dialog = Dialogs.Create("Community themes", new ScrollViewer { Content = list, MaxHeight = 480, Padding = new Thickness(0, 0, 16, 0) }, "");
         dialog.CloseButtonText = "Done";
-        await dialog.ShowAsync();
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch (System.Runtime.InteropServices.COMException error)
+        {
+            Session.Notify(error.Message, InfoBarSeverity.Warning);
+        }
     }
 
     /// <summary>Shares one of your themes with everyone, after asking for a credit and a line about it.</summary>
@@ -291,7 +298,16 @@ internal static class Extras
         lock (LinksLock) PendingLinks.Enqueue(link.Trim());
     }
 
+    private static readonly SemaphoreSlim LinkDrain = new(1, 1);
+
     public static async Task DrainListenLinksAsync()
+    {
+        await LinkDrain.WaitAsync();
+        try { await DrainPendingLinksAsync(); }
+        finally { LinkDrain.Release(); }
+    }
+
+    private static async Task DrainPendingLinksAsync()
     {
         while (true)
         {

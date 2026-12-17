@@ -98,7 +98,7 @@ internal static class SponsorBlock
             if (seg.EndMs <= seg.StartMs + 250) continue;
             if (pos >= seg.StartMs && pos + 250 < seg.EndMs && !Skipped.Contains(seg.StartMs) && Pending.Add(seg.StartMs))
             {
-                _ = SkipAsync(daemon, seg, _trackKey, Volatile.Read(ref _generation), daemon.State?.Intent?.Committed?.Token);
+                _ = SkipAsync(daemon, seg, _trackKey, Volatile.Read(ref _generation), daemon.PositionToken);
                 return;
             }
         }

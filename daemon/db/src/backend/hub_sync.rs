@@ -146,7 +146,11 @@ pub async fn pending_ops(
         .collect())
 }
 
-pub async fn pending_count(pool: &SqlitePool, user_id: &str, hub_url: &str) -> Result<u64, DbError> {
+pub async fn pending_count(
+    pool: &SqlitePool,
+    user_id: &str,
+    hub_url: &str,
+) -> Result<u64, DbError> {
     let (count,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM hub_sync_outbox WHERE user_id = ?1 AND hub_url = ?2")
             .bind(user_id)
@@ -261,22 +265,54 @@ mod tests {
         assert_eq!(initial.last_server_seq, 0);
         assert_eq!(initial.next_client_seq, 1);
 
-        let s1 = enqueue_op(&pool, "u1", "https://kopuz.moe", "favorites", 100, "{}", 10, "fp-1")
-            .await
-            .unwrap();
-        let s2 = enqueue_op(&pool, "u1", "https://kopuz.moe", "favorites", 105, "{}", 11, "fp-1")
-            .await
-            .unwrap();
+        let s1 = enqueue_op(
+            &pool,
+            "u1",
+            "https://kopuz.moe",
+            "favorites",
+            100,
+            "{}",
+            10,
+            "fp-1",
+        )
+        .await
+        .unwrap();
+        let s2 = enqueue_op(
+            &pool,
+            "u1",
+            "https://kopuz.moe",
+            "favorites",
+            105,
+            "{}",
+            11,
+            "fp-1",
+        )
+        .await
+        .unwrap();
         assert_eq!((s1, s2), (1, 2));
-        assert_eq!(pending_count(&pool, "u1", "https://kopuz.moe").await.unwrap(), 2);
+        assert_eq!(
+            pending_count(&pool, "u1", "https://kopuz.moe")
+                .await
+                .unwrap(),
+            2
+        );
 
-        let ops = pending_ops(&pool, "u1", "https://kopuz.moe", 10).await.unwrap();
+        let ops = pending_ops(&pool, "u1", "https://kopuz.moe", 10)
+            .await
+            .unwrap();
         assert_eq!(ops.len(), 2);
         assert_eq!(ops[0].client_seq, 1);
         assert_eq!(ops[0].key_fingerprint, "fp-1");
 
-        ack_outbox(&pool, "u1", "https://kopuz.moe", 1).await.unwrap();
-        assert_eq!(pending_count(&pool, "u1", "https://kopuz.moe").await.unwrap(), 1);
+        ack_outbox(&pool, "u1", "https://kopuz.moe", 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            pending_count(&pool, "u1", "https://kopuz.moe")
+                .await
+                .unwrap(),
+            1
+        );
 
         advance_cursor(&pool, "u1", "https://kopuz.moe", 42, 999)
             .await

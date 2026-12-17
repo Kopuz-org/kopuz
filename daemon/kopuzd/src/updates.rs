@@ -40,6 +40,10 @@ const fn winui_asset_prefix(flavor: Flavor) -> &'static str {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(target_os = "windows", test)),
+    expect(dead_code, reason = "only Windows constructs NSIS frontends")
+)]
 enum Frontend {
     Gpui,
     WinUi,

@@ -98,7 +98,11 @@ fn resolve_ffmpeg() -> Option<PathBuf> {
         .map(|dir| dir.join(&program))
         .find(|candidate| candidate.is_file())
         .or_else(|| {
-            let name = format!("{}{}", program.to_string_lossy(), std::env::consts::EXE_SUFFIX);
+            let name = format!(
+                "{}{}",
+                program.to_string_lossy(),
+                std::env::consts::EXE_SUFFIX
+            );
             std::env::split_paths(&path)
                 .map(|dir| dir.join(&name))
                 .find(|candidate| candidate.is_file())
@@ -235,15 +239,7 @@ pub(crate) fn transcode_to_wav(
     let mut cmd = Command::new(program);
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
         .arg(&input.0)
-        .args([
-            "-map",
-            "0:a:0",
-            "-vn",
-            "-f",
-            "wav",
-            "-acodec",
-            "pcm_f32le",
-        ])
+        .args(["-map", "0:a:0", "-vn", "-f", "wav", "-acodec", "pcm_f32le"])
         .arg(&guard.0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

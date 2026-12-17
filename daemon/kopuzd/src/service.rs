@@ -848,7 +848,10 @@ impl Kopuz for KopuzGrpc {
         let force = request.get_ref().force;
         self.0
             .api
-            .refresh_artist_artwork(convert::refresh_artists_from_proto(request.get_ref()), force)
+            .refresh_artist_artwork(
+                convert::refresh_artists_from_proto(request.get_ref()),
+                force,
+            )
             .await
             .map_err(failed)?;
         Ok(Response::new(proto::Unit {}))

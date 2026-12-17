@@ -943,7 +943,11 @@ impl api::LibraryApi for LocalApi {
         self.library()?.album_web_url(&id).await
     }
 
-    async fn refresh_artist_artwork(&self, artists: Vec<String>, force: bool) -> Result<(), ApiError> {
+    async fn refresh_artist_artwork(
+        &self,
+        artists: Vec<String>,
+        force: bool,
+    ) -> Result<(), ApiError> {
         self.library()?.refresh_artist_artwork(artists, force).await
     }
 

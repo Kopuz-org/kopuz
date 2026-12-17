@@ -135,8 +135,16 @@ internal static class Imports
             Spacing = 12,
             Children = { new TextBlock { Text = $"Pick the browser profile that's signed in to {name}.", TextWrapping = TextWrapping.Wrap }, list },
         };
-        if (await Dialogs.Create($"Connect {name}", body, "Connect").ShowAsync() != ContentDialogResult.Primary
-            || list.SelectedItem is not Choice<BrowserProfile> chosen) return false;
+        try
+        {
+            if (await Dialogs.Create($"Connect {name}", body, "Connect").ShowAsync() != ContentDialogResult.Primary) return false;
+        }
+        catch (System.Runtime.InteropServices.COMException error)
+        {
+            Session.Notify(error.Message, InfoBarSeverity.Warning);
+            return false;
+        }
+        if (list.SelectedItem is not Choice<BrowserProfile> chosen) return false;
         return await Session.Try(token => Session.Daemon.Api.ConnectIntegrationFromBrowserAsync(
             new ConnectIntegrationFromBrowserRequest { Id = id, Profile = chosen.Value.Id }, cancellationToken: token).ResponseAsync);
     }

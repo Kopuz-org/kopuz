@@ -1378,25 +1378,19 @@ fn hub_endpoint_url(value: &str, _: &()) -> garde::Result {
 }
 
 pub fn hub_http_is_loopback(authority: &str) -> bool {
-    let authority = authority
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or(authority)
-        .to_ascii_lowercase();
-    let host = if authority.starts_with('[') {
-        authority
-            .strip_prefix('[')
-            .and_then(|rest| rest.split(']').next())
-            .unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains(['@', '\\']) {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(&format!("http://{authority}")) else {
+        return false;
     };
-    host == "localhost"
-        || host == "::1"
-        || host == "0:0:0:0:0:0:0:1"
-        || host
-            .parse::<std::net::Ipv4Addr>()
-            .is_ok_and(|address| address.is_loopback())
+    match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
 }
 
 pub fn hub_transport_allowed(url: &str) -> bool {
@@ -1518,6 +1512,27 @@ mod tests {
         EqualizerSettings, ReplayGainInfo, ReplayGainMode, ReplayGainSettings, Settings,
         SettingsLayout, loudness_gain,
     };
+
+    #[test]
+    fn hub_cleartext_requires_a_loopback_host_without_userinfo() {
+        for url in [
+            "http://localhost:8080/api",
+            "http://127.0.0.2",
+            "http://[::1]:8090/",
+        ] {
+            assert!(super::hub_transport_allowed(url));
+            assert!(super::hub_endpoint_url(url, &()).is_ok());
+        }
+        for url in [
+            "http://localhost:80@example.org",
+            "http://[::1]@example.org",
+            "http://user@localhost",
+            "http://example.org",
+        ] {
+            assert!(!super::hub_transport_allowed(url));
+            assert!(super::hub_endpoint_url(url, &()).is_err());
+        }
+    }
 
     #[test]
     fn hosted_remote_control_requires_a_separate_opt_in() {
