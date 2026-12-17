@@ -498,6 +498,10 @@ impl SessionHandle {
         self.state_rx.borrow().clone()
     }
 
+    pub(crate) fn player_watch(&self) -> watch::Receiver<PlayerState> {
+        self.state_rx.clone()
+    }
+
     /// Resolve a track the database has never seen: live search results live
     /// only in the library's transient cache, which the materializer can read.
     pub async fn materialize_track(&self, key: String) -> Result<Track, ApiError> {

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 use std::sync::Arc;
@@ -34,7 +34,7 @@ pub enum ArtworkBytes {}
 
 impl Asset for ArtworkBytes {
     type Source = ArtworkKey;
-    type Output = Result<Arc<Image>, ImageCacheError>;
+    type Output = Result<Arc<Image>, api::ApiError>;
 
     fn load(
         source: Self::Source,
@@ -51,18 +51,14 @@ impl Asset for ArtworkBytes {
         async move {
             let span = tracing::debug_span!("artwork.load", hq);
             let _entered = span.enter();
-            match call.await {
-                Ok(data) => {
-                    // Counted here: this is the one place a cover enters the process.
-                    let (width, height) = probe_size(&data.bytes).unwrap_or((0, 0));
-                    profile::artwork::loaded(data.bytes.len(), width, height);
-                    Ok(Arc::new(Image::from_bytes(
-                        image_format(&data.content_type),
-                        data.bytes,
-                    )))
-                }
-                Err(error) => Err(ImageCacheError::Asset(error.to_string().into())),
-            }
+            let data = call.await?;
+            // Counted here: this is the one place a cover enters the process.
+            let (width, height) = probe_size(&data.bytes).unwrap_or((0, 0));
+            profile::artwork::loaded(data.bytes.len(), width, height);
+            Ok(Arc::new(Image::from_bytes(
+                image_format(&data.content_type),
+                data.bytes,
+            )))
         }
     }
 }
@@ -216,11 +212,14 @@ pub fn artwork_source_at(artwork: &ArtworkRef, hq: bool, edge: Option<u32>) -> I
                 None
             }
             Some(Err(error)) => {
-                if cx.default_global::<Residents>().failed.insert(key.clone()) {
+                if cx
+                    .default_global::<Residents>()
+                    .fail(&key, error.code, Instant::now())
+                {
                     // The cover's fallback shows once its frame learns the picture failed.
                     window.request_animation_frame();
                 }
-                Some(Err(error))
+                Some(Err(ImageCacheError::Asset(error.to_string().into())))
             }
             None => None,
         };
@@ -285,12 +284,18 @@ pub struct Residents {
     live: HashMap<ArtworkKey, Resident>,
     // Per target and size, the version drawn last: what stands in while a newer one loads.
     latest: HashMap<(ArtworkTarget, bool), ArtworkKey>,
-    failed: HashSet<ArtworkKey>,
+    failed: HashMap<ArtworkKey, Failure>,
     // When each cover was first drawn, while that is recent enough to still be fading in.
     arrived: HashMap<ArtworkKey, Instant>,
     clock: u64,
     // A sweep is waiting for its redraw, so the next heartbeat does not start another.
     sweeping: bool,
+}
+
+#[derive(Default)]
+struct Failure {
+    retry_at: Option<Instant>,
+    attempts: u32,
 }
 
 struct Resident {
@@ -359,7 +364,9 @@ impl Residents {
         if let Some(at) = self.arrived.get(key) {
             return Arrival::Since(*at);
         }
-        if self.live.contains_key(key) || self.failed.contains(key) || self.previous(key).is_some()
+        if self.live.contains_key(key)
+            || self.failed.contains_key(key)
+            || self.previous(key).is_some()
         {
             return Arrival::Settled;
         }
@@ -374,14 +381,53 @@ impl Residents {
             })
     }
 
-    pub(crate) fn retry_failed(cx: &mut App) {
-        let failed = std::mem::take(&mut cx.default_global::<Self>().failed);
-        for key in &failed {
-            cx.remove_asset::<ArtworkBytes>(key);
+    fn fail(&mut self, key: &ArtworkKey, code: api::ErrorCode, now: Instant) -> bool {
+        use api::ErrorCode::{DaemonGone, SourceUnreachable};
+
+        let failure = self.failed.entry(key.clone()).or_default();
+        if failure.retry_at.is_some() {
+            return false;
         }
-        if !failed.is_empty() {
+        let first = failure.attempts == 0;
+        if matches!(code, DaemonGone | SourceUnreachable) {
+            let delay = match failure.attempts {
+                0 => 5,
+                1 => 15,
+                _ => 60,
+            };
+            failure.retry_at = Some(now + Duration::from_secs(delay));
+        }
+        failure.attempts = failure.attempts.saturating_add(1);
+        first
+    }
+
+    fn due(&mut self, now: Instant) -> Vec<ArtworkKey> {
+        self.failed
+            .iter_mut()
+            .filter_map(|(key, failure)| {
+                failure
+                    .retry_at
+                    .take_if(|at| *at <= now)
+                    .map(|_| key.clone())
+            })
+            .collect()
+    }
+
+    fn retry(keys: Vec<ArtworkKey>, cx: &mut App) {
+        for key in &keys {
+            cx.remove_asset::<ArtworkBytes>(key);
+            if !key.hq {
+                cx.remove_asset::<crate::palette::CoverPalette>(key);
+            }
+        }
+        if !keys.is_empty() {
             cx.refresh_windows();
         }
+    }
+
+    pub(crate) fn retry_failed(cx: &mut App) {
+        let failed = std::mem::take(&mut cx.default_global::<Self>().failed);
+        Self::retry(failed.into_keys().collect(), cx);
     }
 
     /// Records that `key` was drawn this frame, and says whether it was the first.
@@ -392,6 +438,10 @@ impl Residents {
 
     /// Redraws every view, cached ones too, then releases the oldest covers that frame did not draw.
     pub fn sweep(window: &mut Window, cx: &mut App) {
+        let residents = cx.default_global::<Self>();
+        // Eviction alone makes the next draw retry, without fetching covers scrolled off screen.
+        let due = residents.due(Instant::now());
+        Self::retry(due, cx);
         let residents = cx.default_global::<Self>();
         let held = residents.live.len();
         profile::artwork::tracked(held);
@@ -627,10 +677,27 @@ mod tests {
     }
 
     #[test]
+    fn temporary_failures_retry_with_backoff_but_missing_covers_wait_for_refresh() {
+        let mut residents = Residents::default();
+        let now = Instant::now();
+        let temporary = key("slow", 1, false);
+        residents.fail(&key("missing", 1, false), api::ErrorCode::NotFound, now);
+        assert!(residents.fail(&temporary, api::ErrorCode::DaemonGone, now));
+        let later = |seconds| now + Duration::from_secs(seconds);
+        assert!(!residents.fail(&temporary, api::ErrorCode::DaemonGone, later(4)));
+        assert!(residents.due(later(4)).is_empty());
+        assert_eq!(residents.due(later(5)), std::slice::from_ref(&temporary));
+        assert!(residents.due(later(6)).is_empty());
+        residents.fail(&temporary, api::ErrorCode::SourceUnreachable, later(6));
+        assert!(residents.due(later(20)).is_empty());
+        assert_eq!(residents.due(later(21)), [temporary]);
+    }
+
+    #[test]
     fn a_failed_or_released_cover_has_nothing_to_fade() {
         let mut residents = Residents::default();
         let broken = key("broken", 1, false);
-        residents.failed.insert(broken.clone());
+        residents.fail(&broken, api::ErrorCode::NotFound, Instant::now());
         assert_eq!(residents.arrival_of(&broken), Arrival::Settled);
         let gone = key("gone", 1, false);
         residents.record(&gone, &image(1), None, Instant::now());
