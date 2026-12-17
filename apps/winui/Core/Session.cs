@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 namespace Kopuz;
 
 /// <summary>What every page can reach: the daemon, the active source, favorites, playlists, navigation and notices.</summary>
-internal static class Session
+internal static partial class Session
 {
     private static DispatcherQueueTimer? _refresh;
     private static CancellationTokenSource? _load;

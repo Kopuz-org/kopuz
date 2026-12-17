@@ -17,7 +17,7 @@ public abstract record Detail
 }
 
 /// <summary>The commands a track, album, artist or playlist offers, each built once for every menu that shows it.</summary>
-internal static class Actions
+internal static partial class Actions
 {
     public static void Add(MenuFlyout menu, string label, string glyph, Action action)
     {
@@ -73,6 +73,7 @@ internal static class Actions
             Add(menu, "Edit info…", "", () => _ = EditMetadataAsync(track));
         Add(menu, "Song info", "", () => _ = ShowInfoAsync(track));
         Add(menu, "Share", "", () => _ = ShareAsync(track));
+        AddRating(menu, track.Key);
         if (Session.Capabilities.Rate)
         {
             Add(menu, "Like", "", () => _ = RateAsync(track.Key, Rating.Like));
@@ -114,6 +115,10 @@ internal static class Actions
         Separate(menu);
         Add(menu, "Share", "\uE72D", () => _ = ShareAsync(track));
         Add(menu, "Song info", "\uE946", () => _ = ShowInfoAsync(track));
+        AddRating(menu, track.Key);
+        Separate(menu);
+        AddSpeed(menu);
+        AddSleepTimer(menu);
     }
 
     public static MenuFlyout SelectionMenu(IReadOnlyList<TrackItem> items)

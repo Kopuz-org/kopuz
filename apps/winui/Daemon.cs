@@ -151,6 +151,13 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     public void Previous() => Send(token => _client.PreviousAsync(new PreviousRequest(), cancellationToken: token).ResponseAsync);
 
+    public void Pause() => Send(token => _client.PauseAsync(new PauseRequest(), cancellationToken: token).ResponseAsync);
+
+    /// <summary>0.5 to 2; the pitch moves with it.</summary>
+    internal void SetSpeed(float speed) => Send(token => _client.SetSpeedAsync(new V1.SetSpeed { Speed = speed }, cancellationToken: token).ResponseAsync);
+
+    internal float Speed => State is { Speed: > 0 } state ? state.Speed : 1;
+
     internal void Seek(ulong milliseconds) => Send(token =>
         _client.SeekAsync(new Seek { PositionMs = milliseconds }, cancellationToken: token).ResponseAsync);
 
