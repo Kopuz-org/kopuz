@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.foundation.clickable
@@ -22,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -60,7 +63,11 @@ import moe.kopuz.kopuz.compose.accounts
 import moe.kopuz.kopuz.compose.artworkSettings
 import moe.kopuz.kopuz.compose.authenticateIntegration
 import moe.kopuz.kopuz.compose.clearIntegration
+import moe.kopuz.kopuz.compose.hubAccountKeyStatus
+import moe.kopuz.kopuz.compose.hubCreateAccountKey
 import moe.kopuz.kopuz.compose.hubDevices
+import moe.kopuz.kopuz.compose.hubExportAccountKey
+import moe.kopuz.kopuz.compose.hubImportAccountKey
 import moe.kopuz.kopuz.compose.hubLogin
 import moe.kopuz.kopuz.compose.hubLogout
 import moe.kopuz.kopuz.compose.hubRegister
@@ -479,6 +486,12 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     val devices by produceState(emptyList<K.HubDeviceInfo>(), revision, status?.signedIn) {
         value = if (status?.signedIn == true) viewModel.fetch { hubDevices() }.orEmpty() else emptyList()
     }
+    // Sync and remote control stay off until this device holds the account's encryption key.
+    val key by produceState<K.HubAccountKeyStatus?>(null, revision, status?.signedIn) {
+        value = if (status?.signedIn == true) viewModel.fetch { hubAccountKeyStatus() } else null
+    }
+    var recoveryCode by remember { mutableStateOf<String?>(null) }
+    var codeInput by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -529,6 +542,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                 }
                 sync?.let { state ->
                     val label = when {
+                        config?.hubSyncEnabled == true && key?.present == false -> "hub_key_needed"
                         !state.enabled -> "hub_sync_status_off"
                         state.syncing -> "hub_sync_status_syncing"
                         state.connected -> "hub_sync_status_synced"
@@ -545,6 +559,66 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                             null
                         },
                     )
+                }
+            }
+        }
+        key?.let { keyStatus ->
+            item {
+                if (keyStatus.present) {
+                    SettingsGroup(t("hub_key_title")) {
+                        entry(
+                            t("hub_key_fingerprint", "fingerprint" to keyStatus.fingerprint),
+                            trailing = {
+                                TextButton(onClick = {
+                                    if (recoveryCode != null) recoveryCode = null
+                                    else scope.launch {
+                                        viewModel.attempt { hubExportAccountKey() }
+                                            .onSuccess { recoveryCode = it }
+                                            .onFailure(viewModel::failed)
+                                    }
+                                }) { Text(t(if (recoveryCode == null) "hub_key_show" else "hub_key_hide")) }
+                            },
+                        )
+                        recoveryCode?.let { code ->
+                            entry(code, t("hub_key_code_hint"), trailing = {
+                                Row {
+                                    TextButton(onClick = {
+                                        context.getSystemService(ClipboardManager::class.java)
+                                            ?.setPrimaryClip(ClipData.newPlainText(t("hub_key_title"), code))
+                                        viewModel.notify(t("hub_key_copied"))
+                                    }) { Text(t("hub_key_copy")) }
+                                    TextButton(onClick = { shareText(context, code) }) { Text(t("share")) }
+                                }
+                            })
+                        }
+                    }
+                } else {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(t("hub_key_title"), style = MaterialTheme.typography.titleMedium)
+                        Text(t("hub_key_missing"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedTextField(
+                            codeInput, { codeInput = it.trim() }, label = { Text(t("hub_key_code_placeholder")) }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            trailingIcon = {
+                                IconButton(onClick = {
+                                    context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                                        ?.takeIf { it.itemCount > 0 }
+                                        ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                        ?.let { codeInput = it }
+                                }) { Icon(Icons.Rounded.ContentPaste, t("paste")) }
+                            },
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(shapes = ButtonDefaults.shapes(), enabled = codeInput.isNotBlank(), onClick = {
+                                val code = codeInput
+                                run {
+                                    hubImportAccountKey(code)
+                                    codeInput = ""
+                                }
+                            }) { Text(t("hub_key_import")) }
+                            OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { run { hubCreateAccountKey() } }) { Text(t("hub_key_create")) }
+                        }
+                    }
                 }
             }
         }
