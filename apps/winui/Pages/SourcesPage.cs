@@ -279,6 +279,11 @@ public sealed partial class SourcesPage : KopuzPage
     {
         if (signIn == SignInKind.Browser)
         {
+            if (await Imports.BrowserSessionAsync(source))
+            {
+                ReloadShown();
+                return;
+            }
             Session.Notify("Finish signing in in your browser…");
             if (await Session.Try(token => Session.Daemon.Api.AuthenticateSourceAsync(new SourceId { Id = source.Id }, cancellationToken: token).ResponseAsync))
             {
@@ -349,6 +354,7 @@ public sealed partial class SourcesPage : KopuzPage
                     var check = await Session.Daemon.Api.CheckSourceDraftAsync(draft, cancellationToken: token);
                     if (check.Problems.Count > 0)
                         return string.Join("\n", check.Problems.Select(problem => WireText.Render(problem.Label, "Check the settings.")));
+                    if (await Imports.ProbeAsync(draft, token) is { } unreachable) return unreachable;
                     created = await Session.Daemon.Api.UpsertSourceAsync(draft, cancellationToken: token);
                     return null;
                 }, "Connect")) return;

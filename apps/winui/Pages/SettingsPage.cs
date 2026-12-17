@@ -815,6 +815,18 @@ public sealed partial class SettingsPage : KopuzPage
                 };
                 controls.Children.Add(connect);
             }
+            if (integration.Connect == ConnectKind.BrowserProfile)
+            {
+                var fromBrowser = new Button { Content = integration.Configured ? "Connect again" : "Connect from browser" };
+                if (!integration.Configured) fromBrowser.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+                fromBrowser.Click += async (_, _) =>
+                {
+                    fromBrowser.IsEnabled = false;
+                    if (await Imports.IntegrationFromBrowserAsync(integration.Id, name)) Reload();
+                    fromBrowser.IsEnabled = true;
+                };
+                controls.Children.Add(fromBrowser);
+            }
             if (integration.Configured)
             {
                 var clear = new Button { Content = "Disconnect" };
