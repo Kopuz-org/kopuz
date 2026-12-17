@@ -479,6 +479,7 @@ struct ArtistPage: View {
     @State private var remote: Kopuz_V1_CatalogDetail?
     @State private var songSort: SongField?
     @State private var songsDescending = false
+    @State private var albumRead: Task<Void, Never>?
     @WindowSetting("artist.albums.list") private var albumList = false
     @WindowSetting("artist.albums.sort") private var albumSort: ArtistAlbumOrder = .year
     @WindowSetting("artist.albums.descending") private var albumsDescending = true
@@ -500,7 +501,8 @@ struct ArtistPage: View {
     }
 
     private var libraryArtist: some View {
-        ScrollView {
+        let songs = songs
+        return ScrollView {
             if missing {
                 ContentUnavailableView(fluent("artist_not_found"), systemImage: "music.microphone")
                     .frame(maxWidth: .infinity, minHeight: 360)
@@ -509,7 +511,7 @@ struct ArtistPage: View {
                     EmptyView()
                 }
             } else {
-                page
+                page(songs)
             }
         }
         .trackSelection(songs, deletable: true) { index in
@@ -526,12 +528,16 @@ struct ArtistPage: View {
                 $0.id = key
             })
         }
-        .retryableLoad(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))-\(daemon.offlineReads)-\(albumSort)-\(albumsDescending)") {
+        .retryableLoad(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))-\(daemon.offlineReads)") {
             await load()
+        }
+        .onChange(of: "\(albumSort)-\(albumsDescending)") {
+            albumRead?.cancel()
+            albumRead = Task { await readAlbums() }
         }
     }
 
-    private var page: some View {
+    private func page(_ songs: [Track]?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ArtistHeader(
                 name: artist?.name ?? name,
@@ -661,11 +667,13 @@ struct ArtistPage: View {
             $0.descending = albumsDescending
         }
         do {
-            albums = try await api.getAlbums(.with {
+            let read = try await api.getAlbums(.with {
                 $0.query.artistKey = key
                 $0.query.sort = [order]
                 $0.page.limit = 200
             }).albums
+            if Task.isCancelled { return }
+            albums = read
             albumsError = nil
         } catch {
             if albums == nil, !Task.isCancelled { albumsError = Daemon.describe(error) }
@@ -728,8 +736,9 @@ struct ArtistPage: View {
     private var albumOptions: some View {
         let albums = albums ?? []
         var fields: [ArtistAlbumOrder] = [.title]
-        if albums.contains(where: { $0.year > 0 }) { fields.append(.year) }
-        if albums.contains(where: { !$0.genre.trimmingCharacters(in: .whitespaces).isEmpty }) { fields.append(.genre) }
+        // The chosen order keeps its entry so the picker always has a tag for it.
+        if albumSort == .year || albums.contains(where: { $0.year > 0 }) { fields.append(.year) }
+        if albumSort == .genre || albums.contains(where: { !$0.genre.trimmingCharacters(in: .whitespaces).isEmpty }) { fields.append(.genre) }
         let offered = fields
         return Menu(fluent("view"), systemImage: "slider.horizontal.3") {
             Picker(Strings.label("sort_by", "Sort By"), selection: $albumSort) {
@@ -808,6 +817,7 @@ func sortedSongs(_ tracks: [Track], by field: SongField, descending: Bool) -> [T
 private struct AlbumListRow: View {
     let album: Album
     @State private var hovering = false
+    @Environment(\.themeColors) private var colors
 
     var body: some View {
         Button {
@@ -825,6 +835,10 @@ private struct AlbumListRow: View {
                     .frame(minWidth: 40, alignment: .trailing)
             }
             .padding(6)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(hovering ? colors["raised"].map(AnyShapeStyle.init) ?? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
+            }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
