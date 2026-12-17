@@ -114,6 +114,7 @@ public sealed partial class MainWindow : Window
         Activated += (_, args) => _active = args.WindowActivationState != WindowActivationState.Deactivated;
         Daemon.TrackChanged += () => { if (Daemon.Track is { } track) _ = SongToasts.ShowAsync(track, _active); };
         Root.KeyDown += OnRootKeyDown;
+        InstallShortcuts();
         Closed += OnClosed;
 
         UpdateConnection();

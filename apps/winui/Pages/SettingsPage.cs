@@ -948,6 +948,10 @@ public sealed partial class SettingsPage : KopuzPage
         songToasts.Toggled += (_, _) => SongToasts.Enabled = songToasts.IsOn;
         Card("\uE7E7", "Notify me when the song changes", "Shows a Windows notification with the cover while Kopuz is in the background.", songToasts);
 
+        var shortcuts = new Button { Content = "Edit" };
+        shortcuts.Click += (_, _) => _ = Controls.ShortcutSheet.ShowAsync();
+        Card("\uE765", "Keyboard shortcuts", "See every shortcut and change the keys. Ctrl+/ opens this anywhere.", shortcuts);
+
         var setupAgain = new Button { Content = "Run setup" };
         setupAgain.Click += async (_, _) =>
         {

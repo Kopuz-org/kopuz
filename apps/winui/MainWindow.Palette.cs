@@ -28,9 +28,8 @@ public sealed partial class MainWindow
 
     private enum PaletteMode { Everything, Commands, Artists, Albums, Playlists }
 
-    private void OnPaletteKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    internal void TogglePalette()
     {
-        args.Handled = true;
         if (MiniPlayer.Visibility == Visibility.Visible) return;
         if (_palette?.IsOpen == true)
         {

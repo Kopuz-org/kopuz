@@ -12,16 +12,7 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Key="P" Modifiers="Control" Invoked="OnTogglePlayKey" />
-            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnNextKey" />
-            <KeyboardAccelerator Key="B" Modifiers="Control" Invoked="OnPreviousKey" />
-            <KeyboardAccelerator Key="E" Modifiers="Control" Invoked="OnSearchKey" />
-            <KeyboardAccelerator Key="K" Modifiers="Control" Invoked="OnPaletteKey" />
-            <KeyboardAccelerator Key="M" Modifiers="Control" Invoked="OnMiniKey" />
-            <KeyboardAccelerator Key="D" Modifiers="Control,Shift" Invoked="OnDebugOverlayKey" />
-            <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="OnBackKey" />
-        </Grid.KeyboardAccelerators>
+        <!-- Keyboard shortcuts are registered in code (Core/Shortcuts.cs) so they can be changed in Settings. -->
 
         <!-- Title bar: back, app identity, search; the caption buttons sit to the right of it. -->
         <Grid x:Name="AppTitleBar" Height="48" ColumnSpacing="8" Canvas.ZIndex="2">
