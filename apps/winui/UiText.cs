@@ -18,6 +18,40 @@ internal static partial class WireText
 
     private static string Normal(string text) => text.Trim().TrimEnd('…', ':').Trim();
 
+    private static readonly Dictionary<string, Dictionary<string, string>> OwnCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The WinUI app's own Fluent files (apps/winui/locales), for text GPUI does not show: English wording to the active
+    /// language's, through the shared keys of locales/en.ftl, the same way GPUI's files are read.
+    /// </summary>
+    private static Dictionary<string, string> Own()
+    {
+        if (OwnCache.TryGetValue(ActiveLocale, out var cached)) return cached;
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var local = ReadFtl($"Kopuz.winui.{ActiveLocale}.ftl");
+        foreach (var (key, english) in ReadFtl("Kopuz.winui.en.ftl"))
+            if (local.TryGetValue(key, out var translated) && translated.Length > 0) map.TryAdd(Normal(english), translated);
+        OwnCache[ActiveLocale] = map;
+        return map;
+    }
+
+    private static Dictionary<string, string> ReadFtl(string resource)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        using var stream = typeof(WireText).Assembly.GetManifestResourceStream(resource);
+        if (stream is null) return values;
+        using var reader = new StreamReader(stream);
+        while (reader.ReadLine() is { } line)
+        {
+            if (line.Length == 0 || !char.IsLetter(line[0])) continue;
+            var separator = line.IndexOf(" = ", StringComparison.Ordinal);
+            if (separator < 1) continue;
+            // The one placeable these files use is a literal brace, written {"{"} as Fluent requires.
+            values.TryAdd(line[..separator], line[(separator + 3)..].Trim().Replace("{\"{\"}", "{"));
+        }
+        return values;
+    }
+
     /// <summary>
     /// The active language's wording for an interface string, when GPUI has the same English text; else the string as
     /// written. A trailing "…" or ":" is kept, since it says something about the control rather than the words.
@@ -28,8 +62,13 @@ internal static partial class WireText
         // "Search…   Ctrl+K": the words translate, the key hint stays as typed.
         var gap = english.IndexOf("   ", StringComparison.Ordinal);
         if (gap > 0) return T(english[..gap]) + english[gap..];
-        if (!ReverseEnglish.Value.TryGetValue(Normal(english), out var key)) return english;
-        if (!Current().TryGetValue(key, out var local) || local.Length == 0) return english;
+        string? local = null;
+        if (ReverseEnglish.Value.TryGetValue(Normal(english), out var key) && Current().TryGetValue(key, out var shared) && shared.Length > 0
+            && !shared.Equals(English.Value.GetValueOrDefault(key), StringComparison.Ordinal))
+            local = shared;
+        // Text only this app has: its own list, line by line against Strings/en.txt.
+        local ??= Own().GetValueOrDefault(Normal(english));
+        if (local is null) return english;
         var trimmed = english.TrimEnd();
         var suffix = trimmed.EndsWith('…') ? "…" : trimmed.EndsWith(':') ? ":" : "";
         return suffix.Length > 0 && !local.EndsWith(suffix, StringComparison.Ordinal) ? local + suffix : local;
