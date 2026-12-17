@@ -33,6 +33,7 @@ public sealed partial class DetailPage : KopuzPage
     public DetailPage()
     {
         InitializeComponent();
+        HeroContent.SizeChanged += (_, args) => Wash.Height = Math.Max(Hero.MinHeight, args.NewSize.Height);
         TrackDrag.Enable(List);
         SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
         Wash.Loaded += (_, _) => UpdateWashMask(Wash.ActualWidth, Wash.ActualHeight);

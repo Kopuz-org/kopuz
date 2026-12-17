@@ -13,7 +13,8 @@
             <ListView.Header>
                 <StackPanel>
                     <Grid x:Name="Hero" MinHeight="300">
-                        <Grid x:Name="Wash" VerticalAlignment="Stretch" IsHitTestVisible="False">
+                        <!-- Sized to the content in code: a filling square cover in an unbounded header would grow as tall as the page is wide. -->
+                        <Grid x:Name="Wash" Height="300" VerticalAlignment="Top" IsHitTestVisible="False">
                             <Grid Opacity="0">
                                 <Grid x:Name="WashSource">
                                     <Image x:Name="Backdrop" Stretch="UniformToFill" kopuz:Art.Size="32" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
