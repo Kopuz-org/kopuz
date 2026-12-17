@@ -401,7 +401,8 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_hub(hub)
             .with_hub_remote(hub_remote)
             .with_hub_jam(hub_jam)
-            .with_hub_sync(hub_sync),
+            .with_hub_sync(hub_sync)
+            .with_targets(crate::targets::local()),
     );
     api.watch_plugins();
     api.start_profile_sync();

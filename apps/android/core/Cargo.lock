@@ -3600,7 +3600,9 @@ dependencies = [
  "objc2-av-foundation",
  "objc2-avf-audio",
  "objc2-core-audio",
+ "objc2-core-audio-types",
  "objc2-core-foundation",
+ "objc2-core-media",
  "objc2-foundation",
  "objc2-media-player",
  "reqwest 0.13.4",
@@ -4510,6 +4512,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-image",
+ "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation",
  "objc2-image-io",
@@ -4619,6 +4622,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05ec576860167a15dd9fce7fbee7512beb4e31f532159d3482d1f9c6caedf31d"
 dependencies = [
  "bitflags 2.13.0",
+ "block2",
  "dispatch2",
  "objc2",
  "objc2-core-audio",

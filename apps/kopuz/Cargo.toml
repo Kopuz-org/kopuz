@@ -66,6 +66,7 @@ objc2-av-foundation = "0.3.2"
 objc2-core-media = "0.3.2"
 objc2-core-video = "0.3.2"
 objc2-foundation = "0.3.2"
+raw-window-handle = "0.6.2"
 
 [workspace.lints.clippy]
 print_stdout = "deny"
