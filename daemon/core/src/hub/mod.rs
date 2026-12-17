@@ -189,9 +189,10 @@ impl HubService {
         Ok(crypto::encode_recovery_code(&key))
     }
 
-    /// Stores `key` for the signed-in account. Without `replace`, an existing
-    /// key is checked for inside the same credentials write, so a create
-    /// racing an import cannot overwrite the imported key.
+    /// Stores `key` for the signed-in account. The account and, without
+    /// `replace`, an existing key are both checked inside the credentials
+    /// write: a create racing an import cannot overwrite the imported key, and
+    /// a key is never tagged with an account other than the one it was made for.
     async fn save_account_key(
         &self,
         key: &[u8; crypto::ACCOUNT_KEY_LEN],
@@ -201,26 +202,25 @@ impl HubService {
             ApiError::new(ErrorCode::SourceAuthExpired, "not signed in to Kopuzer hub")
         })?;
         let encoded = URL_SAFE_NO_PAD.encode(key);
-        let mut kept = false;
+        let mut refused = None;
         self.credentials
             .update(|creds| {
-                if !replace
+                if creds.hub.user_id != user_id {
+                    refused = Some("the signed-in account changed while saving the key");
+                } else if !replace
                     && !creds.hub.account_key.is_empty()
                     && creds.hub.account_key_user_id == user_id
                 {
-                    kept = true;
-                    return;
+                    refused = Some("this device already has an encryption key for this account");
+                } else {
+                    creds.hub.account_key = encoded;
+                    creds.hub.account_key_user_id = user_id;
                 }
-                creds.hub.account_key = encoded;
-                creds.hub.account_key_user_id = user_id;
             })
             .await
             .map_err(|error| ApiError::internal(format!("saving hub encryption key: {error}")))?;
-        if kept {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "this device already has an encryption key for this account",
-            ));
+        if let Some(reason) = refused {
+            return Err(ApiError::new(ErrorCode::Conflict, reason));
         }
         // Wakes the remote and sync loops, which idle until a key exists.
         self.session.invalidate(Table::Hub);
