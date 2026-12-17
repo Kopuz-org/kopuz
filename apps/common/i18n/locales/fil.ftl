@@ -679,6 +679,7 @@ interface_scale_description = Pinapalaki o pinapaliit ang teksto at mga kontrol 
 
 choose = Pumili
 daemon_unreachable = Hindi maabot ang kopuz daemon
+mac_service_unreachable = Hindi maabot ang serbisyo ng Kopuz
 download_offline = I-download Offline
 go_to_album = Pumunta sa Album
 go_to_artist = Pumunta sa Artist
@@ -947,6 +948,7 @@ discover_genre_count =
        *[other] { $count } na genre
     }
 discover_read_failed = Hindi ma-load ang iyong library: { $error }
+search_failed = Hindi makapaghanap: { $error }
 palette_all_results = Lahat ng resulta para sa "{ $query }" sa Tuklasin
 palette_suggestions = Mga Mungkahi
 
@@ -2182,6 +2184,7 @@ mac_no_readable_audio_files_were_found = Walang nakitang nababasang audio file s
 mac_no_results = Walang resulta
 mac_no_saved_sources = Walang na-save na source
 mac_no_songs = Walang kanta
+mac_no_albums = Walang album
 mac_no_songs_up_next = Walang susunod na kanta
 mac_no_source_added = Walang idinagdag na source.
 mac_no_source_selected = Walang piniling source
@@ -2416,6 +2419,7 @@ mac_syncing = Nagsi-sync
 mac_system_default_arg1 = Default ng system ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Magkakabisa sa susunod na pagbukas ng Kopuz.
 mac_taller = Mas mataas
+mac_arg1_pt = { $v1 } pt
 mac_testing = Sinusubukan
 mac_that_setting_is_locked_by_a_settings_file = Naka-lock ang setting na iyon ng isang file ng mga setting.
 mac_the_album_is_larger_than_500_mb = Mas malaki sa 500 MB ang album.
@@ -2471,6 +2475,7 @@ mac_waiting_for_sign_in = Naghihintay ng pag-sign in
 mac_waiting_to_send = Naghihintay ipadala
 mac_week = Linggo
 mac_when_scrolling = Habang nag-i-scroll
+mac_scroll_bars_follow_system = Sundan ang system
 mac_width = Lapad
 mac_working_offline = Gumagamit offline
 mac_write_a_trace_of_what_the = Itala ang ginagawa ng serbisyo ng musika para sa pag-uulat ng bug.

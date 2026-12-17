@@ -713,6 +713,7 @@ interface_scale_description = Κλιμακώνει κείμενο και χει�
 
 choose = Επιλογή
 daemon_unreachable = Δεν είναι δυνατή η σύνδεση με την υπηρεσία παρασκηνίου του kopuz
+mac_service_unreachable = Δεν είναι δυνατή η σύνδεση με την υπηρεσία του Kopuz
 download_offline = Λήψη Εκτός Σύνδεσης
 go_to_album = Μετάβαση στο Άλμπουμ
 go_to_artist = Μετάβαση στον Καλλιτέχνη
@@ -981,6 +982,7 @@ discover_genre_count =
        *[other] { $count } είδη
     }
 discover_read_failed = Δεν ήταν δυνατή η φόρτωση της βιβλιοθήκης σας: { $error }
+search_failed = Αδυναμία αναζήτησης: { $error }
 palette_all_results = Όλα τα αποτελέσματα για «{ $query }» στην Ανακάλυψη
 palette_suggestions = Προτάσεις
 
@@ -2216,6 +2218,7 @@ mac_no_readable_audio_files_were_found = Δεν βρέθηκαν αναγνώσ�
 mac_no_results = Κανένα αποτέλεσμα
 mac_no_saved_sources = Δεν υπάρχουν αποθηκευμένες πηγές
 mac_no_songs = Δεν υπάρχουν τραγούδια
+mac_no_albums = Δεν υπάρχουν άλμπουμ
 mac_no_songs_up_next = Δεν υπάρχουν επόμενα τραγούδια
 mac_no_source_added = Δεν προστέθηκε πηγή.
 mac_no_source_selected = Δεν επιλέχθηκε πηγή
@@ -2450,6 +2453,7 @@ mac_syncing = Γίνεται συγχρονισμός
 mac_system_default_arg1 = Προεπιλογή συστήματος ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Ισχύει την επόμενη φορά που θα ανοίξει το Kopuz.
 mac_taller = Ψηλότερα
+mac_arg1_pt = { $v1 } pt
 mac_testing = Έλεγχος σε εξέλιξη
 mac_that_setting_is_locked_by_a_settings_file = Η ρύθμιση είναι κλειδωμένη από αρχείο ρυθμίσεων.
 mac_the_album_is_larger_than_500_mb = Το άλμπουμ υπερβαίνει τα 500 MB.
@@ -2505,6 +2509,7 @@ mac_waiting_for_sign_in = Αναμονή σύνδεσης
 mac_waiting_to_send = Αναμονή αποστολής
 mac_week = Εβδομάδα
 mac_when_scrolling = Κατά την κύλιση
+mac_scroll_bars_follow_system = Σύμφωνα με το σύστημα
 mac_width = Πλάτος
 mac_working_offline = Εργασία εκτός σύνδεσης
 mac_write_a_trace_of_what_the = Καταγραφή ενεργειών της υπηρεσίας μουσικής για αναφορές σφαλμάτων.

@@ -89,7 +89,7 @@ struct SourcePicker: View {
         }
         .task(id: attempt) {
             failure = nil
-            guard let api = Daemon.shared.api else { failure = fluent("daemon_unreachable"); return }
+            guard let api = Daemon.shared.api else { failure = fluent("mac_service_unreachable"); return }
             do {
                 services = try await api.getServices(.init()).services.sorted {
                     let a = MusicGroup($0), b = MusicGroup($1)
@@ -153,7 +153,7 @@ struct SourceSignIn: View {
             .frame(width: 440)
             .task(id: attempt) {
                 error = nil
-                guard let api = Daemon.shared.api else { error = fluent("daemon_unreachable"); return }
+                guard let api = Daemon.shared.api else { error = fluent("mac_service_unreachable"); return }
                 do {
                     browserAvailable = try await api.canOpenBrowser(.init()).available
                     profiles = try await api.getBrowserSessions(.with { $0.service = source.service.id }).sessions

@@ -689,6 +689,7 @@ interface_scale_description = Menskalakan teks dan kontrol di seluruh aplikasi.
 
 choose = Pilih
 daemon_unreachable = Tidak dapat menjangkau daemon kopuz
+mac_service_unreachable = Tidak dapat menjangkau layanan Kopuz
 download_offline = Unduh Luring
 go_to_album = Buka Album
 go_to_artist = Buka Artis
@@ -957,6 +958,7 @@ discover_genre_count =
        *[other] { $count } genre
     }
 discover_read_failed = Tidak dapat memuat pustaka Anda: { $error }
+search_failed = Tidak dapat mencari: { $error }
 palette_all_results = Semua hasil untuk "{ $query }" di Jelajahi
 palette_suggestions = Saran
 
@@ -2191,6 +2193,7 @@ mac_no_readable_audio_files_were_found = Tidak ditemukan berkas audio yang dapat
 mac_no_results = Tidak ada hasil
 mac_no_saved_sources = Tidak ada sumber tersimpan
 mac_no_songs = Tidak ada lagu
+mac_no_albums = Tidak ada album
 mac_no_songs_up_next = Tidak ada lagu berikutnya
 mac_no_source_added = Belum ada sumber yang ditambahkan.
 mac_no_source_selected = Tidak ada sumber terpilih
@@ -2425,6 +2428,7 @@ mac_syncing = Menyinkronkan
 mac_system_default_arg1 = Bawaan sistem ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Berlaku saat Kopuz dibuka kembali.
 mac_taller = Lebih tinggi
+mac_arg1_pt = { $v1 } pt
 mac_testing = Menguji
 mac_that_setting_is_locked_by_a_settings_file = Pengaturan tersebut dikunci oleh berkas pengaturan.
 mac_the_album_is_larger_than_500_mb = Album lebih besar dari 500 MB.
@@ -2480,6 +2484,7 @@ mac_waiting_for_sign_in = Menunggu proses masuk
 mac_waiting_to_send = Menunggu pengiriman
 mac_week = Minggu
 mac_when_scrolling = Saat menggulir
+mac_scroll_bars_follow_system = Ikuti sistem
 mac_width = Lebar
 mac_working_offline = Bekerja luring
 mac_write_a_trace_of_what_the = Catat aktivitas layanan musik untuk laporan masalah.

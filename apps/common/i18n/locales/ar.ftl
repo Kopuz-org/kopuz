@@ -726,6 +726,7 @@ interface_scale_description = تغيير حجم النصوص وعناصر الت
 
 choose = اختيار
 daemon_unreachable = تعذّر الوصول إلى خدمة kopuz الخلفية
+mac_service_unreachable = تعذّر الوصول إلى خدمة Kopuz
 download_offline = تنزيل للاستخدام دون اتصال
 go_to_album = الانتقال إلى الألبوم
 go_to_artist = الانتقال إلى الفنان
@@ -1000,6 +1001,7 @@ discover_genre_count =
        *[other] { $count } تصنيف
     }
 discover_read_failed = تعذّر تحميل مكتبتك: { $error }
+search_failed = تعذّر البحث: { $error }
 palette_all_results = كل نتائج "{ $query }" في «اكتشف»
 palette_suggestions = اقتراحات
 
@@ -2272,6 +2274,7 @@ mac_no_readable_audio_files_were_found = لم يُعثر على ملفات صو�
 mac_no_results = لا توجد نتائج
 mac_no_saved_sources = لا توجد مصادر محفوظة
 mac_no_songs = لا توجد أغانٍ
+mac_no_albums = لا توجد ألبومات
 mac_no_songs_up_next = لا توجد أغانٍ تالية
 mac_no_source_added = لم يُضَف أي مصدر.
 mac_no_source_selected = لم يُحدد مصدر
@@ -2506,6 +2509,7 @@ mac_syncing = جارٍ المزامنة
 mac_system_default_arg1 = إعداد النظام الافتراضي ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = يسري عند فتح Kopuz في المرة القادمة.
 mac_taller = أطول
+mac_arg1_pt = { $v1 } نقطة
 mac_testing = جارٍ الاختبار
 mac_that_setting_is_locked_by_a_settings_file = أقفل ملف إعدادات هذا الخيار.
 mac_the_album_is_larger_than_500_mb = حجم الألبوم أكبر من 500 م.ب.
@@ -2561,6 +2565,7 @@ mac_waiting_for_sign_in = بانتظار تسجيل الدخول
 mac_waiting_to_send = بانتظار الإرسال
 mac_week = أسبوع
 mac_when_scrolling = أثناء التمرير
+mac_scroll_bars_follow_system = اتباع النظام
 mac_width = العرض
 mac_working_offline = يعمل دون اتصال
 mac_write_a_trace_of_what_the = سجّل نشاط خدمة الموسيقى لتقارير الأخطاء.

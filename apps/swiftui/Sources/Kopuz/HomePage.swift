@@ -185,7 +185,7 @@ struct HomePage: View {
                         }
                     } else if nothing && !editing && track == nil && daemon.capabilities.pages.isEmpty {
                         ContentUnavailableView {
-                            Label(fluent("no_albums_found"), systemImage: "opticaldisc")
+                            Label(fluent("mac_no_albums"), systemImage: "opticaldisc")
                         } description: { Text(fluent("add_music_to_get_started")) } actions: {
                             Button(fluent("add_source") + "…") { addingSource = true }
                         }

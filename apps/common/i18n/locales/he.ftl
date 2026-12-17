@@ -717,6 +717,7 @@ interface_scale_description = משנה את גודל הטקסט והפקדים �
 
 choose = בחירה
 daemon_unreachable = לא ניתן להתחבר לשירות הרקע של kopuz
+mac_service_unreachable = לא ניתן להתחבר לשירות של Kopuz
 download_offline = הורדה למצב לא מקוון
 go_to_album = מעבר לאלבום
 go_to_artist = מעבר לאמן
@@ -985,6 +986,7 @@ discover_genre_count =
        *[other] { $count } ז’אנרים
     }
 discover_read_failed = לא ניתן לטעון את הספרייה שלכם: { $error }
+search_failed = לא ניתן לחפש: { $error }
 palette_all_results = כל התוצאות עבור "{ $query }" בגילוי
 palette_suggestions = הצעות
 
@@ -2224,6 +2226,7 @@ mac_no_readable_audio_files_were_found = לא נמצאו קובצי שמע קר�
 mac_no_results = אין תוצאות
 mac_no_saved_sources = אין מקורות שמורים
 mac_no_songs = אין שירים
+mac_no_albums = אין אלבומים
 mac_no_songs_up_next = אין שירים בהמשך התור
 mac_no_source_added = לא נוסף מקור.
 mac_no_source_selected = לא נבחר מקור
@@ -2458,6 +2461,7 @@ mac_syncing = בסנכרון
 mac_system_default_arg1 = ברירת המחדל של המערכת ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = ייכנס לתוקף בפתיחה הבאה של Kopuz.
 mac_taller = גבוה יותר
+mac_arg1_pt = { $v1 } נק׳
 mac_testing = בבדיקה
 mac_that_setting_is_locked_by_a_settings_file = הגדרה זו נעולה על ידי קובץ הגדרות.
 mac_the_album_is_larger_than_500_mb = האלבום גדול מ־500 מ״ב.
@@ -2513,6 +2517,7 @@ mac_waiting_for_sign_in = בהמתנה לכניסה
 mac_waiting_to_send = בהמתנה לשליחה
 mac_week = שבוע
 mac_when_scrolling = בעת גלילה
+mac_scroll_bars_follow_system = לפי המערכת
 mac_width = רוחב
 mac_working_offline = עבודה במצב לא מקוון
 mac_write_a_trace_of_what_the = תיעוד הפעילות של שירות המוזיקה לצורך דיווח על תקלות.

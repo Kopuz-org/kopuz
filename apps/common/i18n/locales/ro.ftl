@@ -728,6 +728,7 @@ interface_scale_description = Scalează textul și controalele în toată aplica
 
 choose = Alege
 daemon_unreachable = Nu se poate contacta daemonul kopuz
+mac_service_unreachable = Nu se poate contacta serviciul Kopuz
 download_offline = Descarcă Offline
 go_to_album = Mergi la Album
 go_to_artist = Mergi la Artist
@@ -998,6 +999,7 @@ discover_genre_count =
        *[other] { $count } de genuri
     }
 discover_read_failed = Nu s-a putut încărca biblioteca ta: { $error }
+search_failed = Nu s-a putut căuta: { $error }
 palette_all_results = Toate rezultatele pentru „{ $query }” în Descoperă
 palette_suggestions = Sugestii
 
@@ -2245,6 +2247,7 @@ mac_no_readable_audio_files_were_found = Nu s-au găsit fișiere audio lizibile 
 mac_no_results = Niciun rezultat
 mac_no_saved_sources = Nicio sursă salvată
 mac_no_songs = Nicio piesă
+mac_no_albums = Niciun album
 mac_no_songs_up_next = Nu urmează nicio piesă
 mac_no_source_added = Nu ai adăugat nicio sursă.
 mac_no_source_selected = Nicio sursă selectată
@@ -2479,6 +2482,7 @@ mac_syncing = Se sincronizează
 mac_system_default_arg1 = Implicit în sistem ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Se aplică la următoarea deschidere a aplicației Kopuz.
 mac_taller = Mai înalt
+mac_arg1_pt = { $v1 } pt
 mac_testing = Se testează
 mac_that_setting_is_locked_by_a_settings_file = Această setare este blocată de un fișier de setări.
 mac_the_album_is_larger_than_500_mb = Albumul depășește 500 MB.
@@ -2534,6 +2538,7 @@ mac_waiting_for_sign_in = Se așteaptă autentificarea
 mac_waiting_to_send = În așteptarea trimiterii
 mac_week = Săptămână
 mac_when_scrolling = La derulare
+mac_scroll_bars_follow_system = Conform sistemului
 mac_width = Lățime
 mac_working_offline = Lucru offline
 mac_write_a_trace_of_what_the = Înregistrează activitatea serviciului de muzică pentru rapoarte de erori.

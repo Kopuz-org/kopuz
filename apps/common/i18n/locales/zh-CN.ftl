@@ -685,6 +685,7 @@ interface_scale_description = 缩放整个应用中的文字和控件。
 
 choose = 选择
 daemon_unreachable = 无法连接到 kopuz 守护进程
+mac_service_unreachable = 无法连接到 Kopuz 服务
 download_offline = 离线下载
 go_to_album = 前往专辑
 go_to_artist = 前往艺人
@@ -953,6 +954,7 @@ discover_genre_count =
        *[other] { $count } 种流派
     }
 discover_read_failed = 无法加载你的媒体库：{ $error }
+search_failed = 无法搜索: { $error }
 palette_all_results = 在“发现”中查看“{ $query }”的全部结果
 palette_suggestions = 建议
 
@@ -2191,6 +2193,7 @@ mac_no_readable_audio_files_were_found = 所选文件夹中未找到可读取的
 mac_no_results = 无结果
 mac_no_saved_sources = 没有已存储的来源
 mac_no_songs = 没有歌曲
+mac_no_albums = 没有专辑
 mac_no_songs_up_next = 接下来没有歌曲
 mac_no_source_added = 未添加来源。
 mac_no_source_selected = 未选择来源
@@ -2425,6 +2428,7 @@ mac_syncing = 正在同步
 mac_system_default_arg1 = 系统默认（{ $v1 }）
 mac_takes_effect_the_next_time_kopuz_opens = 下次打开 Kopuz 时生效。
 mac_taller = 较高
+mac_arg1_pt = { $v1 } pt
 mac_testing = 正在测试
 mac_that_setting_is_locked_by_a_settings_file = 此设置已被设置文件锁定。
 mac_the_album_is_larger_than_500_mb = 此专辑大于 500 MB。
@@ -2480,6 +2484,7 @@ mac_waiting_for_sign_in = 正在等待登录
 mac_waiting_to_send = 等待发送
 mac_week = 周
 mac_when_scrolling = 滚动时
+mac_scroll_bars_follow_system = 跟随系统
 mac_width = 宽度
 mac_working_offline = 离线模式
 mac_write_a_trace_of_what_the = 记录音乐服务的活动，以便报告错误。

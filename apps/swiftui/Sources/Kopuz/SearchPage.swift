@@ -62,7 +62,7 @@ struct SearchPage: View {
                     } else if results == nil, failure == nil, catalog {
                         CatalogPlaceholder()
                     } else {
-                        Loadable(value: results, error: failure?.message, failure: { (fluent("discover_read_failed", ["error": $0]), nil) }) { results in
+                        Loadable(value: results, error: failure?.message, failure: { (fluent("search_failed", ["error": $0]), nil) }) { results in
                             sections(results)
                         }
                     }

@@ -562,7 +562,7 @@ struct ServiceOptionsSheet: View {
             loading = true
             error = nil
             defer { if !Task.isCancelled { loading = false } }
-            guard let api = daemon.api else { error = fluent("daemon_unreachable"); return }
+            guard let api = daemon.api else { error = fluent("mac_service_unreachable"); return }
             do {
                 switch kind {
                 case .artwork: fields = try await api.getArtworkSettings(.init()).fields

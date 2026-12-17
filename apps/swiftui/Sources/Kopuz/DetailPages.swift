@@ -354,7 +354,7 @@ struct AlbumPage: View {
                         MoreActionsMenu { AlbumMenu(id: id, title: album?.title ?? title, tracks: tracks, playback: false) }
                     }
                 }
-                Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: (fluent("no_tracks_found"), "music.note")) { tracks in
+                Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: (fluent("mac_no_songs"), "music.note")) { tracks in
                     VStack(alignment: .leading, spacing: 0) {
                         discs(tracks)
                         Text(songsAndLength(tracks))
@@ -550,7 +550,7 @@ struct ArtistPage: View {
             VStack(alignment: .leading, spacing: 34) {
                 Loadable(
                     value: songs, error: error, isEmpty: \.isEmpty,
-                    empty: daemon.offlineReads ? (fluent("library_empty_offline"), "icloud.slash") : (fluent("no_tracks_found"), "music.note"),
+                    empty: daemon.offlineReads ? (fluent("library_empty_offline"), "icloud.slash") : (fluent("mac_no_songs"), "music.note"),
                     emptyDescription: daemon.offlineReads ? fluent("library_empty_offline_detail") : nil,
                     emptyAction: daemon.offlineReads ? (fluent("offline_mode_turn_off"), { daemon.setOffline(false) }) : nil
                 ) { tracks in
@@ -610,7 +610,7 @@ struct ArtistPage: View {
                 } else if albums == nil {
                     ProgressView().frame(maxWidth: .infinity)
                 } else {
-                    ContentUnavailableView(fluent("no_albums_found"), systemImage: "opticaldisc")
+                    ContentUnavailableView(fluent("mac_no_albums"), systemImage: "opticaldisc")
                 }
             }
         }

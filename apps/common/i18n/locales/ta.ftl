@@ -715,6 +715,7 @@ interface_scale_description = முழு ஆப்பிலும் உரை
 
 choose = தேர்ந்தெடு
 daemon_unreachable = kopuz டீமனை அடைய முடியவில்லை
+mac_service_unreachable = Kopuz சேவையை அடைய முடியவில்லை
 download_offline = ஆஃப்லைனில் பதிவிறக்கு
 go_to_album = ஆல்பத்திற்குச் செல்
 go_to_artist = கலைஞருக்குச் செல்
@@ -983,6 +984,7 @@ discover_genre_count =
        *[other] { $count } வகைகள்
     }
 discover_read_failed = உங்கள் நூலகத்தை ஏற்ற முடியவில்லை: { $error }
+search_failed = தேட முடியவில்லை: { $error }
 palette_all_results = கண்டறி இல் "{ $query }" க்கான அனைத்து முடிவுகளும்
 palette_suggestions = பரிந்துரைகள்
 
@@ -2218,6 +2220,7 @@ mac_no_readable_audio_files_were_found = தேர்ந்தெடுத்த
 mac_no_results = முடிவுகள் இல்லை
 mac_no_saved_sources = சேமித்த மூலங்கள் இல்லை
 mac_no_songs = பாடல்கள் இல்லை
+mac_no_albums = ஆல்பங்கள் இல்லை
 mac_no_songs_up_next = அடுத்துப் பாடல்கள் இல்லை
 mac_no_source_added = மூலம் சேர்க்கப்படவில்லை.
 mac_no_source_selected = மூலம் தேர்ந்தெடுக்கப்படவில்லை
@@ -2452,6 +2455,7 @@ mac_syncing = ஒத்திசைக்கிறது
 mac_system_default_arg1 = கணினி இயல்பு ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = அடுத்த முறை Kopuz திறக்கும்போது நடைமுறைக்கு வரும்.
 mac_taller = அதிக உயரம்
+mac_arg1_pt = { $v1 } pt
 mac_testing = சோதிக்கிறது
 mac_that_setting_is_locked_by_a_settings_file = அந்த அமைப்பு அமைப்புக் கோப்பால் பூட்டப்பட்டுள்ளது.
 mac_the_album_is_larger_than_500_mb = ஆல்பம் 500 MB ஐ விடப் பெரியது.
@@ -2507,6 +2511,7 @@ mac_waiting_for_sign_in = உள்நுழைவுக்காகக் க�
 mac_waiting_to_send = அனுப்பக் காத்திருக்கிறது
 mac_week = வாரம்
 mac_when_scrolling = உருட்டும்போது
+mac_scroll_bars_follow_system = கணினியைப் பின்பற்று
 mac_width = அகலம்
 mac_working_offline = இணையமின்றி இயங்குகிறது
 mac_write_a_trace_of_what_the = பிழை அறிக்கைகளுக்கு இசைச் சேவையின் செயல்களைப் பதிவு செய்.

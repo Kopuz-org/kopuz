@@ -685,6 +685,7 @@ interface_scale_description = A szöveg és a vezérlők méretezése az egész 
 
 choose = Kiválasztás
 daemon_unreachable = A kopuz démon nem érhető el
+mac_service_unreachable = A Kopuz szolgáltatás nem érhető el
 download_offline = Letöltés offline módra
 go_to_album = Ugrás az albumhoz
 go_to_artist = Ugrás az előadóhoz
@@ -953,6 +954,7 @@ discover_genre_count =
        *[other] { $count } műfaj
     }
 discover_read_failed = Nem sikerült betölteni a könyvtáradat: { $error }
+search_failed = A keresés nem sikerült: { $error }
 palette_all_results = Összes találat erre: „{ $query }” a Felfedezésben
 palette_suggestions = Javaslatok
 
@@ -2188,6 +2190,7 @@ mac_no_readable_audio_files_were_found = A kijelölt mappákban nincs olvasható
 mac_no_results = Nincs találat
 mac_no_saved_sources = Nincs mentett forrás
 mac_no_songs = Nincs dal
+mac_no_albums = Nincs album
 mac_no_songs_up_next = Nincs következő dal
 mac_no_source_added = Nincs hozzáadott forrás.
 mac_no_source_selected = Nincs kiválasztott forrás
@@ -2422,6 +2425,7 @@ mac_syncing = Szinkronizálás folyamatban
 mac_system_default_arg1 = Rendszer alapértéke ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = A Kopuz következő megnyitásakor lép életbe.
 mac_taller = Magasabb
+mac_arg1_pt = { $v1 } pt
 mac_testing = Tesztelés
 mac_that_setting_is_locked_by_a_settings_file = Ezt a beállítást egy beállításfájl zárolta.
 mac_the_album_is_larger_than_500_mb = Az album nagyobb 500 MB-nál.
@@ -2477,6 +2481,7 @@ mac_waiting_for_sign_in = Várakozás bejelentkezésre
 mac_waiting_to_send = Küldésre vár
 mac_week = Hét
 mac_when_scrolling = Görgetéskor
+mac_scroll_bars_follow_system = Rendszer szerint
 mac_width = Szélesség
 mac_working_offline = Offline üzem
 mac_write_a_trace_of_what_the = A zenei szolgáltatás műveleteinek naplózása hibajelentésekhez.

@@ -691,6 +691,7 @@ interface_scale_description = o ante e suli sitelen e suli ilo lon ilo ale.
 
 choose = o anu
 daemon_unreachable = ilo insa Kopuz li toki ala
+mac_service_unreachable = mi ken ala toki tawa ilo Kopuz
 download_offline = o kama jo tawa linja ala
 go_to_album = o tawa kulupu pi kalama sama
 go_to_artist = o tawa jan pali
@@ -959,6 +960,7 @@ discover_genre_count =
        *[other] nasin kalama { $count }
     }
 discover_read_failed = mi ken ala lukin e poki kalama sina: { $error }
+search_failed = mi ken ala alasa: { $error }
 palette_all_results = ijo alasa ale pi "{ $query }" lon lukin sin
 palette_suggestions = wile ilo
 
@@ -2193,6 +2195,7 @@ mac_no_readable_audio_files_were_found = mi lukin ala e lipu kalama pi ken kute 
 mac_no_results = kama ala
 mac_no_saved_sources = tan kalama awen ala
 mac_no_songs = kalama ala
+mac_no_albums = kulupu kalama ala
 mac_no_songs_up_next = kalama kama ala
 mac_no_source_added = tan kalama li kama ala.
 mac_no_source_selected = tan kalama anu ala
@@ -2427,6 +2430,7 @@ mac_syncing = mi sama
 mac_system_default_arg1 = nasin pi ilo suli ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = ni li kama lon open sin pi ilo Kopuz.
 mac_taller = sewi
+mac_arg1_pt = { $v1 } pt
 mac_testing = mi alasa e ken
 mac_that_setting_is_locked_by_a_settings_file = lipu nasin li awen e nasin ni.
 mac_the_album_is_larger_than_500_mb = kulupu pi kalama sama li suli tawa 500 MB.
@@ -2482,6 +2486,7 @@ mac_waiting_for_sign_in = awen tawa kama insa
 mac_waiting_to_send = awen tawa pana
 mac_week = tenpo suno luka tu
 mac_when_scrolling = lon tenpo tawa
+mac_scroll_bars_follow_system = sama ilo
 mac_width = suli poka
 mac_working_offline = pali pi linja ala
 mac_write_a_trace_of_what_the = o sitelen e pali pi ilo kalama tawa sona pakala.

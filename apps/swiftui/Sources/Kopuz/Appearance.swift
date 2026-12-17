@@ -583,7 +583,7 @@ struct AppearanceSettings: View {
                 }.setting(.language)
                 Picker(fluent("mac_scroll_bars"), selection: $followSystem) {
                     Text(fluent("mac_when_scrolling")).tag(false)
-                    Text(Strings.label("sample_rate_mode_system", "Follow System")).tag(true)
+                    Text(fluent("mac_scroll_bars_follow_system")).tag(true)
                 }
                 .help(fluent("mac_takes_effect_the_next_time_kopuz_opens"))
             }

@@ -501,7 +501,7 @@ struct PaletteView: View {
         try? await Task.sleep(for: .milliseconds(150))
         guard !Task.isCancelled else { return }
         guard let api = daemon.api else {
-            searchError = fluent("daemon_unreachable")
+            searchError = fluent("mac_service_unreachable")
             results = nil
             artists = []
             suggestions = []

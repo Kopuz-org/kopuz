@@ -719,6 +719,7 @@ interface_scale_description = Dimensiona o texto e os controlos em toda a aplica
 
 choose = Escolher
 daemon_unreachable = Não foi possível contactar o serviço do Kopuz
+mac_service_unreachable = Não foi possível contactar o serviço do Kopuz
 download_offline = Transferir offline
 go_to_album = Ir para o álbum
 go_to_artist = Ir para o artista
@@ -987,6 +988,7 @@ discover_genre_count =
        *[other] { $count } géneros
     }
 discover_read_failed = Não foi possível carregar a sua biblioteca: { $error }
+search_failed = Não foi possível pesquisar: { $error }
 palette_all_results = Todos os resultados para "{ $query }" em Descobrir
 palette_suggestions = Sugestões
 
@@ -2222,6 +2224,7 @@ mac_no_readable_audio_files_were_found = Não foram encontrados ficheiros de áu
 mac_no_results = Sem resultados
 mac_no_saved_sources = Sem fontes guardadas
 mac_no_songs = Sem músicas
+mac_no_albums = Sem álbuns
 mac_no_songs_up_next = Sem músicas a seguir
 mac_no_source_added = Nenhuma fonte adicionada.
 mac_no_source_selected = Nenhuma fonte selecionada
@@ -2456,6 +2459,7 @@ mac_syncing = A sincronizar
 mac_system_default_arg1 = Predefinição do sistema ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Terá efeito na próxima vez que abrir o Kopuz.
 mac_taller = Mais alto
+mac_arg1_pt = { $v1 } pt
 mac_testing = A testar
 mac_that_setting_is_locked_by_a_settings_file = Um ficheiro de definições bloqueia esta definição.
 mac_the_album_is_larger_than_500_mb = O álbum tem mais de 500 MB.
@@ -2511,6 +2515,7 @@ mac_waiting_for_sign_in = A aguardar início de sessão
 mac_waiting_to_send = A aguardar envio
 mac_week = Semana
 mac_when_scrolling = Ao deslocar
+mac_scroll_bars_follow_system = Seguir o sistema
 mac_width = Largura
 mac_working_offline = Sem ligação
 mac_write_a_trace_of_what_the = Registe a atividade do serviço de música para relatórios de erros.

@@ -102,7 +102,7 @@ struct ShelfEditor: View {
             } else if row == .featured {
                 Button(fluent("mac_shorter"), systemImage: "minus") { layout.resize(layout.height - 40) }
                     .disabled(layout.height == 220)
-                Text("\(layout.height) pt").monospacedDigit()
+                Text(fluent("mac_arg1_pt", ["v1": layout.height.formatted()])).monospacedDigit()
                 Button(fluent("mac_taller"), systemImage: "plus") { layout.resize(layout.height + 40) }
                     .disabled(layout.height == 800)
             }

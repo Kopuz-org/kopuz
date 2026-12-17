@@ -222,7 +222,7 @@ struct LibraryRefresh: View {
             }
             let syncing = daemon.jobs.values.contains { $0.kind == kind }
             if (favorites || playlists) && !syncing && total > 0 {
-                Label("\(kind.title) · \(total)", systemImage: "checkmark")
+                Label("\(kind.title) · \(total.formatted())", systemImage: "checkmark")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             if favorites || playlists || !syncing {
@@ -325,7 +325,7 @@ struct EmptyLibrary: View {
             }
             .task(id: source?.id) { daemon.syncOnce(.librarySync) }
         } else {
-            ContentUnavailableView(fluent("no_tracks_found"), systemImage: "music.note")
+            ContentUnavailableView(fluent("mac_no_songs"), systemImage: "music.note")
         }
     }
 

@@ -670,6 +670,7 @@ interface_scale_description = Thu phóng chữ và nút điều khiển trong to
 
 choose = Chọn
 daemon_unreachable = Không thể kết nối tới dịch vụ nền của kopuz
+mac_service_unreachable = Không thể kết nối tới dịch vụ Kopuz
 download_offline = Tải xuống ngoại tuyến
 go_to_album = Đến album
 go_to_artist = Đến nghệ sĩ
@@ -936,6 +937,7 @@ discover_genre_count =
        *[other] { $count } thể loại
     }
 discover_read_failed = Không thể tải thư viện của bạn: { $error }
+search_failed = Không thể tìm kiếm: { $error }
 palette_all_results = Tất cả kết quả cho "{ $query }" trong Khám phá
 palette_suggestions = Gợi ý
 
@@ -2162,6 +2164,7 @@ mac_no_readable_audio_files_were_found = Không tìm thấy tệp âm thanh đ�
 mac_no_results = Không có kết quả
 mac_no_saved_sources = Không có nguồn đã lưu
 mac_no_songs = Không có bài hát
+mac_no_albums = Không có album
 mac_no_songs_up_next = Không có bài hát tiếp theo
 mac_no_source_added = Chưa thêm nguồn.
 mac_no_source_selected = Chưa chọn nguồn
@@ -2396,6 +2399,7 @@ mac_syncing = Đang đồng bộ
 mac_system_default_arg1 = Mặc định hệ thống ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Có hiệu lực vào lần mở Kopuz tiếp theo.
 mac_taller = Cao hơn
+mac_arg1_pt = { $v1 } pt
 mac_testing = Đang kiểm tra
 mac_that_setting_is_locked_by_a_settings_file = Cài đặt đó bị khóa bởi tệp cài đặt.
 mac_the_album_is_larger_than_500_mb = Album lớn hơn 500 MB.
@@ -2451,6 +2455,7 @@ mac_waiting_for_sign_in = Đang chờ đăng nhập
 mac_waiting_to_send = Đang chờ gửi
 mac_week = Tuần
 mac_when_scrolling = Khi cuộn
+mac_scroll_bars_follow_system = Theo hệ thống
 mac_width = Chiều rộng
 mac_working_offline = Đang làm việc ngoại tuyến
 mac_write_a_trace_of_what_the = Ghi hoạt động của dịch vụ nhạc để báo lỗi.

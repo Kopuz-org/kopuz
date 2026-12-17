@@ -42,7 +42,7 @@ private extension Kopuz_V1_ErrorCode {
         case .conflict: "error_code_conflict"
         case .sourceAuthExpired: "error_code_source_auth_expired"
         case .sourceUnreachable: "error_code_source_unreachable"
-        case .daemonGone: "daemon_unreachable"
+        case .daemonGone: "mac_service_unreachable"
         case .unsupported: "error_code_unsupported"
         case .internal: "error_code_internal"
         case .sourceChallenged: "error_code_source_challenged"

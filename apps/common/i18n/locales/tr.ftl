@@ -685,6 +685,7 @@ interface_scale_description = Metni ve denetimleri uygulamanın her yerinde öl�
 
 choose = Seç
 daemon_unreachable = Kopuz arka plan hizmetine ulaşılamıyor
+mac_service_unreachable = Kopuz hizmetine ulaşılamıyor
 download_offline = Çevrimdışı İndir
 go_to_album = Albüme Git
 go_to_artist = Sanatçıya Git
@@ -953,6 +954,7 @@ discover_genre_count =
        *[other] { $count } tür
     }
 discover_read_failed = Kitaplığın yüklenemedi: { $error }
+search_failed = Arama yapılamadı: { $error }
 palette_all_results = Keşfet'te “{ $query }” için tüm sonuçlar
 palette_suggestions = Öneriler
 
@@ -2177,6 +2179,7 @@ mac_no_readable_audio_files_were_found = Seçilen klasörlerde okunabilir ses do
 mac_no_results = Sonuç yok
 mac_no_saved_sources = Kayıtlı kaynak yok
 mac_no_songs = Şarkı yok
+mac_no_albums = Albüm yok
 mac_no_songs_up_next = Sırada şarkı yok
 mac_no_source_added = Kaynak eklenmedi.
 mac_no_source_selected = Kaynak seçilmedi
@@ -2411,6 +2414,7 @@ mac_syncing = Eşitleniyor
 mac_system_default_arg1 = Sistem saptanmışı ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Kopuz bir sonraki açılışında etkili olur.
 mac_taller = Daha yüksek
+mac_arg1_pt = { $v1 } pt
 mac_testing = Sınanıyor
 mac_that_setting_is_locked_by_a_settings_file = Bu ayar bir ayar dosyası tarafından kilitli.
 mac_the_album_is_larger_than_500_mb = Albüm 500 MB'tan büyük.
@@ -2466,6 +2470,7 @@ mac_waiting_for_sign_in = Giriş bekleniyor
 mac_waiting_to_send = Gönderilmeyi bekliyor
 mac_week = Hafta
 mac_when_scrolling = Kaydırırken
+mac_scroll_bars_follow_system = Sistemi izle
 mac_width = Genişlik
 mac_working_offline = Çevrimdışı çalışılıyor
 mac_write_a_trace_of_what_the = Hata raporları için müzik hizmetinin işlemlerini kaydet.

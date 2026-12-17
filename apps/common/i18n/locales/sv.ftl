@@ -707,6 +707,7 @@ interface_scale_description = Skalar text och kontroller i hela appen.
 
 choose = Välj
 daemon_unreachable = Det går inte att nå kopuz-daemonen
+mac_service_unreachable = Det går inte att nå Kopuz-tjänsten
 download_offline = Ladda ner offline
 go_to_album = Gå till album
 go_to_artist = Gå till artist
@@ -975,6 +976,7 @@ discover_genre_count =
        *[other] { $count } genrer
     }
 discover_read_failed = Kunde inte läsa in ditt bibliotek: { $error }
+search_failed = Kunde inte söka: { $error }
 palette_all_results = Alla resultat för ”{ $query }” i Upptäck
 palette_suggestions = Förslag
 
@@ -2210,6 +2212,7 @@ mac_no_readable_audio_files_were_found = Inga läsbara ljudfiler hittades i de v
 mac_no_results = Inga resultat
 mac_no_saved_sources = Inga sparade källor
 mac_no_songs = Inga låtar
+mac_no_albums = Inga album
 mac_no_songs_up_next = Inga låtar på tur
 mac_no_source_added = Ingen källa tillagd.
 mac_no_source_selected = Ingen källa vald
@@ -2444,6 +2447,7 @@ mac_syncing = Synkar
 mac_system_default_arg1 = Systemförval ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Gäller nästa gång Kopuz öppnas.
 mac_taller = Högre
+mac_arg1_pt = { $v1 } pt
 mac_testing = Testar
 mac_that_setting_is_locked_by_a_settings_file = Inställningen är låst av en inställningsfil.
 mac_the_album_is_larger_than_500_mb = Albumet är större än 500 MB.
@@ -2499,6 +2503,7 @@ mac_waiting_for_sign_in = Väntar på inloggning
 mac_waiting_to_send = Väntar på att skickas
 mac_week = Vecka
 mac_when_scrolling = Vid rullning
+mac_scroll_bars_follow_system = Följ systemet
 mac_width = Bredd
 mac_working_offline = Arbetar offline
 mac_write_a_trace_of_what_the = Logga musiktjänstens aktivitet för felrapporter.

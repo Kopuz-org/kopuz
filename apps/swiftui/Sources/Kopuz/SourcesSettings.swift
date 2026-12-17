@@ -350,7 +350,7 @@ struct PasswordSignIn: View {
             do {
                 guard let api = daemon.api else {
                     busy = false
-                    error = fluent("daemon_unreachable")
+                    error = fluent("mac_service_unreachable")
                     return
                 }
                 _ = try await api.loginSource(request)
@@ -666,7 +666,7 @@ struct IntegrationsSettings: View {
     }
 
     private func load() async {
-        guard let api = daemon.api else { failure = fluent("daemon_unreachable"); return }
+        guard let api = daemon.api else { failure = fluent("mac_service_unreachable"); return }
         do {
             let list = try await api.getIntegrations(.init()).integrations
             guard !Task.isCancelled else { return }

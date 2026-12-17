@@ -96,7 +96,7 @@ struct SidebarSettings: View {
             Picker(fluent("interface_page_width"), selection: $layout.pageWidth) {
                 Text(fluent("interface_page_width_standard")).tag(1400)
                 Text(fluent("interface_page_width_wide")).tag(1920)
-                Text(fluent("interface_motion_full")).tag(0)
+                Text(fluent("interface_page_width_full")).tag(0)
             }
             .settingTarget("width")
             Toggle(fluent("mac_show_source_switcher"), isOn: Preferences.shared.binding(\.showSourceToggle) { .showSourceToggle($0) })
@@ -127,7 +127,7 @@ struct SidebarSettings: View {
                 Text(fluent("interface_sheet_side_right")).tag(true)
             }
             Picker(fluent("mac_width"), selection: $layout.width) {
-                ForEach([200, 260, 320, 380], id: \.self) { width in Text("\(width) pt").tag(width) }
+                ForEach([200, 260, 320, 380], id: \.self) { width in Text(fluent("mac_arg1_pt", ["v1": width.formatted()])).tag(width) }
             }
             if pins.pins.isEmpty {
                 LabeledContent(fluent("pinned")) {

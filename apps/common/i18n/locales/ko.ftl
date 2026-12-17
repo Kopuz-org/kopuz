@@ -676,6 +676,7 @@ interface_scale_description = 앱 전체의 텍스트와 컨트롤 크기를 조
 
 choose = 선택
 daemon_unreachable = kopuz 데몬에 연결할 수 없습니다
+mac_service_unreachable = Kopuz 서비스에 연결할 수 없습니다
 download_offline = 오프라인 다운로드
 go_to_album = 앨범으로 이동
 go_to_artist = 아티스트로 이동
@@ -942,6 +943,7 @@ discover_genre_count =
        *[other] 장르 { $count }개
     }
 discover_read_failed = 라이브러리를 불러올 수 없습니다: { $error }
+search_failed = 검색할 수 없음: { $error }
 palette_all_results = 발견에서 "{ $query }"에 대한 모든 결과
 palette_suggestions = 추천
 
@@ -2168,6 +2170,7 @@ mac_no_readable_audio_files_were_found = 선택한 폴더에서 읽을 수 있�
 mac_no_results = 결과 없음
 mac_no_saved_sources = 저장된 소스 없음
 mac_no_songs = 곡 없음
+mac_no_albums = 앨범 없음
 mac_no_songs_up_next = 다음 곡 없음
 mac_no_source_added = 추가된 소스가 없습니다.
 mac_no_source_selected = 선택한 소스 없음
@@ -2402,6 +2405,7 @@ mac_syncing = 동기화 중
 mac_system_default_arg1 = 시스템 기본값({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = 다음에 Kopuz를 열 때 적용됩니다.
 mac_taller = 더 높게
+mac_arg1_pt = { $v1 } pt
 mac_testing = 테스트 중
 mac_that_setting_is_locked_by_a_settings_file = 설정 파일에 의해 잠긴 설정입니다.
 mac_the_album_is_larger_than_500_mb = 앨범이 500MB보다 큽니다.
@@ -2457,6 +2461,7 @@ mac_waiting_for_sign_in = 로그인 대기 중
 mac_waiting_to_send = 전송 대기 중
 mac_week = 주
 mac_when_scrolling = 스크롤할 때
+mac_scroll_bars_follow_system = 시스템 설정 따르기
 mac_width = 너비
 mac_working_offline = 오프라인 사용 중
 mac_write_a_trace_of_what_the = 버그 보고용으로 음악 서비스의 활동을 기록합니다.

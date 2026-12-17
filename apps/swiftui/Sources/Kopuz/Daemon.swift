@@ -327,7 +327,7 @@ final class Daemon {
                 ? "\(fluent(notice.code)): \(notice.message)"
                 : fluent(notice.code)
             let gone = notice.code == "daemon_gone" || notice.code == "daemon_unreachable"
-            raise(.init(level: notice.level, text: gone ? fluent("daemon_unreachable") : text, daemonGone: gone))
+            raise(.init(level: notice.level, text: gone ? fluent("mac_service_unreachable") : text, daemonGone: gone))
         case .networkStatus(let status):
             network = status
         case .update(let status):

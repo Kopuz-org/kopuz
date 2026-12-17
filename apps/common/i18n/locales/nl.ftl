@@ -711,6 +711,7 @@ interface_scale_description = Schaalt tekst en bedieningselementen in de hele ap
 
 choose = Kiezen
 daemon_unreachable = Kan de kopuz-daemon niet bereiken
+mac_service_unreachable = Kan de Kopuz-dienst niet bereiken
 download_offline = Offline downloaden
 go_to_album = Ga naar album
 go_to_artist = Ga naar artiest
@@ -979,6 +980,7 @@ discover_genre_count =
        *[other] { $count } genres
     }
 discover_read_failed = Kon je bibliotheek niet laden: { $error }
+search_failed = Kan niet zoeken: { $error }
 palette_all_results = Alle resultaten voor “{ $query }” in Ontdekken
 palette_suggestions = Suggesties
 
@@ -2214,6 +2216,7 @@ mac_no_readable_audio_files_were_found = In de geselecteerde mappen zijn geen le
 mac_no_results = Geen resultaten
 mac_no_saved_sources = Geen opgeslagen bronnen
 mac_no_songs = Geen nummers
+mac_no_albums = Geen albums
 mac_no_songs_up_next = Geen volgende nummers
 mac_no_source_added = Geen bron toegevoegd.
 mac_no_source_selected = Geen bron geselecteerd
@@ -2448,6 +2451,7 @@ mac_syncing = Bezig met synchroniseren
 mac_system_default_arg1 = Systeemstandaard ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Wordt van kracht als Kopuz opnieuw opent.
 mac_taller = Hoger
+mac_arg1_pt = { $v1 } pt
 mac_testing = Bezig met testen
 mac_that_setting_is_locked_by_a_settings_file = Deze instelling is vergrendeld door een instellingenbestand.
 mac_the_album_is_larger_than_500_mb = Het album is groter dan 500 MB.
@@ -2503,6 +2507,7 @@ mac_waiting_for_sign_in = Wachten op inloggen
 mac_waiting_to_send = Wachten op verzending
 mac_week = Week
 mac_when_scrolling = Tijdens scrollen
+mac_scroll_bars_follow_system = Systeem volgen
 mac_width = Breedte
 mac_working_offline = Offline werken
 mac_write_a_trace_of_what_the = Leg voor foutrapporten vast wat de muziekdienst doet.

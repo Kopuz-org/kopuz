@@ -701,6 +701,7 @@ interface_scale_description = 󱥄󱥣󱤇󱤨󱤉󱥠󱤉󱤎󱤬󱤎󱤄.
 
 choose = 󱥄󱤇
 daemon_unreachable = 󱤎󱤏 Kopuz 󱤧󱥬󱤂
+mac_service_unreachable = 󱤴󱤘󱤂󱥬󱥩󱤎 Kopuz
 download_offline = 󱥄󱤖󱤓󱥩󱤩󱤂
 go_to_album = o tawa kulupu pi kalama sama
 go_to_artist = o tawa jan pali
@@ -967,6 +968,7 @@ discover_genre_count =
        *[other] 󱤞 { $count }
     }
 discover_read_failed = 󱤴󱤘󱤂󱤮󱤉󱥓󱤕󱥞󱦝{ $error }
+search_failed = 󱤴󱤘󱤂󱤃󱦝{ $error }
 palette_all_results = 󱤌󱤃󱤄󱥍 "{ $query }" 󱤬󱤮󱥝
 palette_suggestions = 󱥷󱤎
 
@@ -2193,6 +2195,7 @@ mac_no_readable_audio_files_were_found = 󱤴󱤮󱤂󱤉󱤪󱤕󱥍󱤘󱤠�
 mac_no_results = 󱤖󱤂
 mac_no_saved_sources = 󱥧󱤕󱤈󱤂
 mac_no_songs = 󱤕󱤂
+mac_no_albums = 󱤟󱤕󱤂
 mac_no_songs_up_next = 󱤕󱤖󱤂
 mac_no_source_added = 󱥧󱤕󱤧󱤖󱤂.
 mac_no_source_selected = 󱥧󱤕󱤇󱤂
@@ -2427,6 +2430,7 @@ mac_syncing = 󱤴󱥖
 mac_system_default_arg1 = 󱤿󱥍󱤎󱥣 ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = 󱥁󱤧󱤖󱤬󱥇󱥝󱥍󱤎 Kopuz.
 mac_taller = 󱥚
+mac_arg1_pt = { $v1 } pt
 mac_testing = 󱤴󱤃󱤉󱤘
 mac_that_setting_is_locked_by_a_settings_file = 󱤪󱤿󱤧󱤈󱤉󱤿󱥁.
 mac_the_album_is_larger_than_500_mb = 󱤟󱥍󱤕󱥖󱤧󱥣󱥩 500 MB.
@@ -2482,6 +2486,7 @@ mac_waiting_for_sign_in = 󱤈󱥩󱤖󱤏
 mac_waiting_to_send = 󱤈󱥩󱥌
 mac_week = 󱥫󱥤󱤭󱥮
 mac_when_scrolling = 󱤬󱥫󱥩
+mac_scroll_bars_follow_system = 󱥖󱤎
 mac_width = 󱥣󱥒
 mac_working_offline = 󱥉󱥍󱤩󱤂
 mac_write_a_trace_of_what_the = 󱥄󱥠󱤉󱥉󱥍󱤎󱤕󱥩󱥡󱥈.
