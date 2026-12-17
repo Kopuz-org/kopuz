@@ -33,6 +33,8 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "StrFunc.nsh"
+${Using:StrFunc} StrStr
+${Using:StrFunc} UnStrStr
 
 !ifdef NIGHTLY
   !define OTHER_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
@@ -144,7 +146,7 @@ Section "Uninstall"
   ReadRegDWORD $0 HKCU "${UNINSTALL_KEY}" "OwnsProtocol"
   ${If} $0 == 1
     ReadRegStr $1 HKCR "kopuz\shell\open\command" ""
-    ${StrStr} $2 $1 '$INSTDIR\Kopuz.exe'
+    ${UnStrStr} $2 $1 '$INSTDIR\Kopuz.exe'
     ${If} $2 != ""
       ReadRegStr $3 HKCU "${OTHER_UNINSTALL_KEY}" "InstallLocation"
       ${If} $3 != ""
