@@ -13,7 +13,21 @@ public sealed partial class MainWindow
     {
         if (_firstRunChecked) return;
         _firstRunChecked = true;
+        if (Extras.PendingLink is { } link)
+        {
+            Extras.PendingLink = null;
+            _ = Extras.OpenListenLinkAsync(link);
+        }
         if (await FirstRun.NeededAsync()) ShowFirstRun();
+    }
+
+    /// <summary>Shows the window from the tray or the taskbar and puts it in front, for a second launch.</summary>
+    internal void BringToFront()
+    {
+        if (_closed) return;
+        AppWindow.Show();
+        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter) presenter.Restore();
+        Activate();
     }
 
     /// <summary>Opens setup from its first step; Settings uses it to run it again.</summary>

@@ -160,6 +160,14 @@ public sealed partial class SettingsPage : KopuzPage
     }
 
     /// <summary>True only when the daemon applied the edit; a refusal (a managed setting) is a successful RPC.</summary>
+    private static Button Share(CustomTheme theme)
+    {
+        var share = new Button { Content = "Share…" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(share, $"Share {theme.Name} with the community");
+        share.Click += (_, _) => _ = Extras.SubmitThemeAsync(theme);
+        return share;
+    }
+
     internal static async Task<bool> ApplyAsync(ConfigEdit edit)
     {
         try
@@ -193,6 +201,8 @@ public sealed partial class SettingsPage : KopuzPage
             {
                 var updated = _gain.Clone();
                 change(updated);
+                // Heard at once while the setting saves, as GPUI previews it.
+                _ = Session.Daemon.Api.PreviewReplayGainAsync(updated, cancellationToken: Session.Lifetime).ResponseAsync.ContinueWith(_ => { }, TaskScheduler.Default);
                 if (await ApplyAsync(new ConfigEdit { ReplayGain = updated })) _gain = updated;
             }
             finally
@@ -272,6 +282,9 @@ public sealed partial class SettingsPage : KopuzPage
             if (await ThemeEditor.EditAsync(null, null, Session.Window.CurrentPalette) is not null) Reload();
         };
         Card("\uE710", "Make your own", "Start from the current theme and change any of its 13 colours.", create, SettingKey.CustomThemes);
+        var community = new Button { Content = "Browse" };
+        community.Click += (_, _) => _ = Extras.BrowseCommunityThemesAsync(Reload);
+        Card("\uE774", "Community themes", "Themes other Kopuz users made and shared.", community);
         if (Session.Config?.CustomThemes is not { Count: > 0 } custom) return;
         foreach (var (id, theme) in custom.OrderBy(entry => entry.Value.Name, StringComparer.CurrentCultureIgnoreCase))
         {
@@ -287,7 +300,7 @@ public sealed partial class SettingsPage : KopuzPage
                 Reload();
             };
             Card("\uE790", theme.Name.Length > 0 ? theme.Name : id, Session.Config?.Theme == id ? "In use" : null,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { edit, delete } }, SettingKey.CustomThemes);
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { edit, Share(theme), delete } }, SettingKey.CustomThemes);
         }
     }
 

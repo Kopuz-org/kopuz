@@ -113,7 +113,7 @@ public sealed partial class MainWindow
                 sections.Add(new("Go to", Ranked(places, query, 4)));
                 sections.Add(new("Search", [new PaletteItem($"Search for “{query}”", "", () => Navigate(typeof(SearchPage), query))
                 {
-                    Subtitle = "All results", Hint = "Ctrl+E",
+                    Subtitle = "All results", Hint = Shortcuts.Text("search"),
                 }]));
                 break;
         }
@@ -194,15 +194,17 @@ public sealed partial class MainWindow
 
     private IEnumerable<PaletteItem> PaletteCommands()
     {
+        yield return new("Keyboard shortcuts", "\uE765", () => _ = Controls.ShortcutSheet.ShowAsync()) { Id = "shortcuts", Hint = Shortcuts.Text("shortcuts") };
         var daemon = Daemon;
         if (daemon.CanTransport)
         {
-            yield return new(daemon.Playing ? "Pause" : "Play", daemon.ToggleGlyph, daemon.Toggle) { Id = "toggle", Hint = "Ctrl+P" };
-            yield return new("Next track", "", daemon.Next) { Id = "next", Hint = "Ctrl+F" };
-            yield return new("Previous track", "", daemon.Previous) { Id = "previous", Hint = "Ctrl+B" };
+            yield return new(daemon.Playing ? "Pause" : "Play", daemon.ToggleGlyph, daemon.Toggle) { Id = "toggle", Hint = Shortcuts.Text("toggle") };
+            yield return new("Next track", "", daemon.Next) { Id = "next", Hint = Shortcuts.Text("next") };
+            yield return new("Previous track", "", daemon.Previous) { Id = "previous", Hint = Shortcuts.Text("previous") };
         }
         if (daemon.Connected)
         {
+            yield return new("Open a shared link…", "\uE71B", () => _ = Extras.AskListenLinkAsync()) { Id = "listen-link" };
             var shuffle = daemon.State?.Queue?.Shuffle == true;
             yield return new(shuffle ? "Turn shuffle off" : "Turn shuffle on", "",
                 () => daemon.SetMode(new SetMode { Shuffle = !shuffle })) { Id = "shuffle" };
@@ -229,7 +231,7 @@ public sealed partial class MainWindow
             () => SetPane(_pane == SidePane.Queue ? SidePane.None : SidePane.Queue)) { Id = "queue" };
         yield return new(_pane == SidePane.Lyrics ? "Hide lyrics" : "Show lyrics", "",
             () => SetPane(_pane == SidePane.Lyrics ? SidePane.None : SidePane.Lyrics)) { Id = "lyrics" };
-        yield return new("Mini player", "", EnterMiniPlayer) { Id = "mini", Hint = "Ctrl+M" };
+        yield return new("Mini player", "", EnterMiniPlayer) { Id = "mini", Hint = Shortcuts.Text("mini") };
         if (ContentFrame.CanGoBack) yield return new("Go back", "", GoBack) { Id = "back", Hint = "Alt+Left" };
         if (ContentFrame.CanGoForward) yield return new("Go forward", "", () => ContentFrame.GoForward()) { Id = "forward" };
         if (Session.CanEditPlaylists) yield return new("New playlist", "", () => _ = NewPlaylistAsync()) { Id = "new-playlist" };
@@ -257,7 +259,7 @@ public sealed partial class MainWindow
             if (_theme != ElementTheme.Dark) yield return new("Use dark theme", "", () => Theme = ElementTheme.Dark) { Id = "theme-dark" };
             if (_theme != ElementTheme.Default) yield return new("Follow the Windows theme", "", () => Theme = ElementTheme.Default) { Id = "theme-system" };
         }
-        yield return new("Search the library", "", FocusSearch) { Id = "search", Hint = "Ctrl+E" };
+        yield return new("Search the library", "", FocusSearch) { Id = "search", Hint = Shortcuts.Text("search") };
     }
 
     private IEnumerable<PaletteItem> PalettePlaces()

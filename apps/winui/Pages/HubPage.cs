@@ -89,6 +89,17 @@ public sealed partial class HubPage : KopuzPage
             var register = new Button { Content = "Create account" };
             register.Click += (_, _) => _ = SignInDialogAsync(register: true);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { signIn, register } };
+            foreach (var (provider, label) in new[] { (HubOauthProvider.Google, "Google"), (HubOauthProvider.Apple, "Apple"), (HubOauthProvider.Facebook, "Facebook") })
+            {
+                var oauth = new Button { Content = $"Continue with {label}" };
+                oauth.Click += async (_, _) =>
+                {
+                    oauth.IsEnabled = false;
+                    if (await Extras.HubOAuthAsync(provider, label)) Reload();
+                    oauth.IsEnabled = true;
+                };
+                buttons.Children.Add(oauth);
+            }
             var stack = new StackPanel
             {
                 Spacing = 8,

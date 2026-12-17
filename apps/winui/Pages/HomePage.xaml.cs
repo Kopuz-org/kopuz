@@ -89,6 +89,7 @@ public sealed partial class HomePage : KopuzPage
                         Play = () => Session.Daemon.Play(new QueueContext { Tracks = mixKeys }, (uint)index),
                         Menu = menu => TrackTileMenu(menu, track),
                     }).ToList(), strapline: "A mix from radios of the songs you like") { Tag = "for_you" });
+                    if (built[^1] is Shelf forYouShelf) forYouShelf.AddHeaderButton("\uE72C", "Make a new mix", async () => { await Extras.RefreshForYouAsync(); Reload(); });
                     break;
                 case "recently_added" when (await recentAlbums)?.Albums is { Count: > 0 } albums:
                     built.Add(new Shelf("Recently added", albums.DistinctBy(album => album.Id).Select(Tiles.Album).ToList(),

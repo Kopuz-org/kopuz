@@ -116,6 +116,7 @@ public sealed partial class SourcesPage : KopuzPage
         Actions.Add(menu, "Test connection", "", () => _ = TestAsync(source));
         if (source.Capabilities?.Accounts == true && source.Authenticated) Actions.Add(menu, "Switch account…", "\uE748", () => _ = SwitchAccountAsync(source));
         if (source.Capabilities?.Uploads == true && source.Authenticated) Actions.Add(menu, "Upload songs…", "\uE898", () => _ = UploadAsync(source));
+        if (source.Capabilities?.Uploads == true && source.Authenticated) Actions.Add(menu, "Upload an album…", "\uE93C", () => _ = Extras.UploadAlbumAsync(source));
         if (source.Authenticated && signIn is SignInKind.Password or SignInKind.Browser)
             Actions.Add(menu, "Sign in again…", "", () => _ = SignInAsync(source, signIn));
         if (!source.Permanent)
@@ -262,6 +263,7 @@ public sealed partial class SourcesPage : KopuzPage
     private async Task ConfigureAsync(SourceInfo source)
     {
         var form = new SchemaForm(source.Settings.Where(field => field.Kind?.Tag != FieldKindTag.Secret));
+        if (source.Capabilities?.BrowseFolders == true) form.PickFolder = () => Extras.BrowseSourceFolderAsync(source);
         if (await Dialogs.EditAsync($"{source.Name} settings", form.Body, async token =>
             {
                 var values = new SetSourceSettingsRequest { Id = source.Id };

@@ -47,6 +47,7 @@ internal static partial class Actions
         Add(menu, "Play", "", () => item.Owner.Play(item));
         Add(menu, "Play next", "", () => Session.Daemon.ChangeQueue(single, QueueMode.PlayNext));
         Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(single, QueueMode.Append));
+        Extras.AddJamItems(menu, [track.Key]);
         Separate(menu);
         if (Session.FavoritesKnown)
         {
@@ -129,6 +130,7 @@ internal static partial class Actions
         Add(menu, "Play", "", () => Session.Daemon.Play(new QueueContext { Tracks = keys }));
         Add(menu, "Play next", "", () => Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.PlayNext));
         Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.Append));
+        Extras.AddJamItems(menu, keys.Keys.ToList());
         if (Session.CanEditPlaylists) AddPlaylistSubmenu(menu, items.Select(item => item.Track).ToArray());
         if (Session.FavoritesKnown)
         {
@@ -741,6 +743,7 @@ internal static class Tiles
             if (artist.Key.Length == 0) return;
             Actions.Add(menu, "Play", "", () => Session.Daemon.Play(new QueueContext { ArtistKey = artist.Key }));
             Actions.Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(new QueueContext { ArtistKey = artist.Key }, QueueMode.Append));
+            Actions.Add(menu, "Refresh artwork", "\uE72C", () => _ = Extras.RefreshArtistArtworkAsync(artist.Key));
             if (Session.Capabilities.ArtistRadio)
                 Actions.Add(menu, "Start artist radio", "", () => Session.Daemon.Play(new QueueContext
                 {

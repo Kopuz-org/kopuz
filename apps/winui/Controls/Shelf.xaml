@@ -22,7 +22,9 @@
                 <TextBlock x:Name="HeaderText" Style="{StaticResource SectionTitle}" />
                 <TextBlock x:Name="StraplineText" Style="{StaticResource Secondary}" Visibility="Collapsed" />
             </StackPanel>
-            <HyperlinkButton x:Name="SeeAllButton" Grid.Column="1" Content="See all" Visibility="Collapsed" Click="OnSeeAll" />
+            <StackPanel x:Name="HeaderActions" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <HyperlinkButton x:Name="SeeAllButton" Content="See all" Visibility="Collapsed" Click="OnSeeAll" />
+            </StackPanel>
             <Button x:Name="LeftButton" Grid.Column="2" Style="{StaticResource SubtleButton}" Click="OnLeft" IsEnabled="False"
                     AutomationProperties.Name="Scroll left" ToolTipService.ToolTip="Scroll left">
                 <FontIcon Glyph="&#xE76B;" FontSize="12" />

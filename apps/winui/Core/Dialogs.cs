@@ -114,6 +114,9 @@ internal sealed class SchemaForm
 
     public StackPanel Body { get; } = new() { Spacing = 16, MinWidth = 380 };
 
+    /// <summary>Where a folder field browses: this PC by default, or the source's own folders when it can list them.</summary>
+    public Func<Task<string?>>? PickFolder { get; set; }
+
     public SchemaForm(IEnumerable<FieldSpec> specs)
     {
         foreach (var spec in specs) AddField(spec);
@@ -191,10 +194,11 @@ internal sealed class SchemaForm
                     {
                         try
                         {
-                            if (await Dialogs.PickFolderAsync() is not { } folder) return;
-                            if (!directories) text.Text = folder.Path;
-                            else if (!Dialogs.FolderLines(text.Text).Contains(folder.Path, StringComparer.OrdinalIgnoreCase))
-                                text.Text = string.Join(Environment.NewLine, Dialogs.FolderLines(text.Text).Append(folder.Path));
+                            var picked = PickFolder is { } pick ? await pick() : (await Dialogs.PickFolderAsync())?.Path;
+                            if (picked is null) return;
+                            if (!directories) text.Text = picked;
+                            else if (!Dialogs.FolderLines(text.Text).Contains(picked, StringComparer.OrdinalIgnoreCase))
+                                text.Text = string.Join(Environment.NewLine, Dialogs.FolderLines(text.Text).Append(picked));
                         }
                         catch (System.Runtime.InteropServices.COMException error)
                         {

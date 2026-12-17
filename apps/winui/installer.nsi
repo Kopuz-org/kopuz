@@ -106,6 +106,16 @@ Section "Install"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+
+  ; kopuz:// listen links open here only when nothing else, such as the main Kopuz app, already handles them.
+  ReadRegStr $0 HKCR "kopuz\shell\open\command" ""
+  ${If} $0 == ""
+    WriteRegStr HKCU "Software\Classes\kopuz" "" "URL:Kopuz link"
+    WriteRegStr HKCU "Software\Classes\kopuz" "URL Protocol" ""
+    WriteRegStr HKCU "Software\Classes\kopuz\DefaultIcon" "" "$INSTDIR\Kopuz.exe,0"
+    WriteRegStr HKCU "Software\Classes\kopuz\shell\open\command" "" '"$INSTDIR\Kopuz.exe" "%1"'
+    WriteRegDWORD HKCU "${UNINSTALL_KEY}" "OwnsProtocol" 1
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
@@ -113,5 +123,9 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
   !include "${UNINSTALL_LIST}"
+  ReadRegDWORD $0 HKCU "${UNINSTALL_KEY}" "OwnsProtocol"
+  ${If} $0 == 1
+    DeleteRegKey HKCU "Software\Classes\kopuz"
+  ${EndIf}
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

@@ -1,4 +1,6 @@
 using Microsoft.UI.Xaml;
+using Microsoft.Windows.AppLifecycle;
+using Windows.ApplicationModel.Activation;
 
 namespace Kopuz;
 
@@ -12,10 +14,20 @@ public partial class App : Application
         UnhandledException += (_, args) => Log(args.Exception);
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
         try
         {
+            // One window: a second launch, such as a kopuz:// link opened from a browser, goes to the window already open.
+            var main = AppInstance.FindOrRegisterForKey("kopuz-winui");
+            if (!main.IsCurrent)
+            {
+                await main.RedirectActivationToAsync(AppInstance.GetCurrent().GetActivatedEventArgs());
+                Exit();
+                return;
+            }
+            main.Activated += OnRedirected;
+            Extras.PendingLink = LinkIn(Environment.GetCommandLineArgs().Skip(1));
             _window = new MainWindow();
             _window.Activate();
         }
@@ -25,6 +37,24 @@ public partial class App : Application
             throw;
         }
     }
+
+    private void OnRedirected(object? sender, AppActivationArguments activation)
+    {
+        var link = activation.Data switch
+        {
+            IProtocolActivatedEventArgs protocol => protocol.Uri?.ToString(),
+            ILaunchActivatedEventArgs launch => LinkIn(launch.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries)),
+            _ => null,
+        };
+        _window?.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_window is MainWindow window) window.BringToFront();
+            if (link is not null) _ = Extras.OpenListenLinkAsync(link);
+        });
+    }
+
+    private static string? LinkIn(IEnumerable<string> arguments) =>
+        arguments.Select(argument => argument.Trim('"')).FirstOrDefault(Extras.IsListenLink);
 
     /// <summary>Keeps the last crash where it can be found, since an unpackaged app has no other trace of it.</summary>
     private static void Log(Exception error)
