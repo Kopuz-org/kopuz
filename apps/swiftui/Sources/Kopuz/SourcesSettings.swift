@@ -616,7 +616,7 @@ struct AddSourceSheet: View {
     }
 }
 
-/// Scrobblers and other services Kopuz reports to, each with its own form, and Discord.
+/// Scrobblers and other services Kopuz reports to, each with its own form.
 struct IntegrationsSettings: View {
     var collapsed = false
     private var daemon: Daemon { .shared }

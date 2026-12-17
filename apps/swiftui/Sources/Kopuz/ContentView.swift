@@ -89,11 +89,25 @@ struct ContentView: View {
             await Plugins.shared.load()
             await Hub.shared.load()
         }
-        .task(id: daemon.connected) { await daemon.watchQuickControls() }
+        .modifier(QuickControlsWatch())
     }
 
     private var reduceMotion: Bool {
         Preferences.shared.window.reduceAnimations || accessibilityReduceMotion
+    }
+}
+
+/// The daemon sends no event when its integration panels change, so they are read on a timer,
+/// and only while the window is in front. Its own view keeps a key window change from
+/// evaluating ContentView again.
+private struct QuickControlsWatch: ViewModifier {
+    @Environment(\.appearsActive) private var appearsActive
+    private var daemon: Daemon { .shared }
+
+    func body(content: Content) -> some View {
+        content.task(id: daemon.connected && appearsActive) {
+            if appearsActive { await daemon.watchQuickControls() }
+        }
     }
 }
 
@@ -375,11 +389,15 @@ struct Sidebar: View {
 /// Tells the shell while a sidebar list has keyboard focus, for the keys that move its rows.
 private struct SidebarFocus: ViewModifier {
     @FocusState private var focused: Bool
+    @State private var id = UUID()
 
     func body(content: Content) -> some View {
         content
             .focused($focused)
-            .onChange(of: focused) { _, focused in Shell.shared.sidebarFocused = focused }
+            .onChange(of: focused) { _, focused in
+                if focused { Shell.shared.focusedSidebars.insert(id) } else { Shell.shared.focusedSidebars.remove(id) }
+            }
+            .onDisappear { Shell.shared.focusedSidebars.remove(id) }
     }
 }
 

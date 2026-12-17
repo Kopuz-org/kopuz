@@ -1,0 +1,130 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Kopuz
+
+/// Real views in an offscreen window, checked through the AppKit objects SwiftUI builds for them.
+@MainActor
+@Suite(.serialized)
+struct ViewTests {
+    private func window<Root: View>(_ root: Root, width: CGFloat = 1280, height: CGFloat = 800) -> (NSWindow, NSHostingController<Root>) {
+        _ = NSApplication.shared
+        let controller = NSHostingController(rootView: root)
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: width, height: height),
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: width, height: height))
+        return (window, controller)
+    }
+
+    private func settle(_ window: NSWindow, _ milliseconds: Int = 400) async throws {
+        for _ in 0..<(milliseconds / 50) {
+            try await Task.sleep(for: .milliseconds(50))
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func split(_ behavior: NSSplitViewItem.Behavior, in view: NSView) -> NSSplitViewItem? {
+        if let split = view as? NSSplitView, let controller = split.delegate as? NSSplitViewController,
+           let found = controller.splitViewItems.first(where: { $0.behavior == behavior }) { return found }
+        for child in view.subviews {
+            if let found = split(behavior, in: child) { return found }
+        }
+        return nil
+    }
+
+    @Test func closingNowPlayingBringsBackThePanesItHid() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let previous = (shell.inspector, shell.pane, shell.fullPlayer)
+            defer { (shell.inspector, shell.pane, shell.fullPlayer) = previous }
+            shell.fullPlayer = false
+            shell.inspector = true
+            shell.pane = .lyrics
+            let (window, _) = window(ContentView())
+            defer { window.orderOut(nil) }
+            try await settle(window)
+            let root = try #require(window.contentView?.superview)
+            let sidebar = try #require(split(.sidebar, in: root))
+            let inspector = try #require(split(.inspector, in: root))
+            #expect(!sidebar.isCollapsed)
+            #expect(!inspector.isCollapsed)
+
+            shell.fullPlayer = true
+            try await settle(window)
+            shell.fullPlayer = false
+            try await settle(window)
+            #expect(!sidebar.isCollapsed)
+            #expect(!inspector.isCollapsed)
+            #expect(shell.inspector)
+            #expect(shell.pane == .lyrics)
+        }
+    }
+
+    @Test func aSelectionBarLeavingDoesNotClearTheOneThatReplacedIt() async throws {
+        let shell = Shell.shared
+        shell.selectionBars = [:]
+        defer { shell.selectionBars = [:] }
+        struct Bars: View {
+            var second: Bool
+            var body: some View {
+                VStack {
+                    if second {
+                        SelectionBar(count: 2, clear: {}, resolve: { [] }) { EmptyView() }.id("second")
+                    } else {
+                        SelectionBar(count: 1, clear: {}, resolve: { [] }) { EmptyView() }.id("first")
+                    }
+                }
+            }
+        }
+        let (window, controller) = window(Bars(second: false), width: 700, height: 200)
+        defer { window.orderOut(nil) }
+        try await settle(window)
+        #expect(shell.selectionBars.count == 1)
+        #expect(shell.selectionBar > 0)
+
+        controller.rootView = Bars(second: true)
+        try await settle(window)
+        #expect(shell.selectionBars.count == 1)
+        #expect(shell.selectionBar > 0)
+    }
+
+    @Test func playAndShuffleDropTheirLabelsOnlyWhereTheyDoNotFit() async throws {
+        let labelled = PlayButtons.labelledWidth
+        #expect(labelled > 80)
+        func width(room: CGFloat) async throws -> CGFloat {
+            let view = PlayButtons(target: .songs("view-test"), play: {}, shuffle: {})
+                .environment(\.actionRoom, room)
+                .fixedSize()
+            let (window, controller) = window(view, width: 600, height: 120)
+            defer { window.orderOut(nil) }
+            try await settle(window, 100)
+            return controller.view.fittingSize.width
+        }
+        let wide = try await width(room: labelled + PlayButtons.siblings)
+        let narrow = try await width(room: labelled + PlayButtons.siblings - 1)
+        // The measured width allows for Pause, which is longer than Play in English.
+        #expect(wide <= labelled + 0.5)
+        #expect(wide > narrow + 40)
+    }
+}
+
+/// Tests that drive `Shell.shared` take turns. Suites run in parallel and interleave at every
+/// await, so one test's pane toggles would otherwise land in the middle of another's.
+@MainActor
+enum SharedShell {
+    private static var busy = false
+    private static var waiting: [CheckedContinuation<Void, Never>] = []
+
+    static func run<T>(_ body: () async throws -> T) async rethrows -> T {
+        while busy { await withCheckedContinuation { waiting.append($0) } }
+        busy = true
+        defer {
+            busy = false
+            if !waiting.isEmpty { waiting.removeFirst().resume() }
+        }
+        return try await body()
+    }
+}

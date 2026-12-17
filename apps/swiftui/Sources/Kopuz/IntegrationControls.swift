@@ -7,6 +7,7 @@ struct IntegrationControls: View {
     @State private var loading = true
     @State private var error: String?
     @State private var revision = 0
+    @Environment(\.appearsActive) private var appearsActive
     private var daemon: Daemon { .shared }
 
     var body: some View {
@@ -43,7 +44,7 @@ struct IntegrationControls: View {
                 Text(fluent("mac_no_quick_controls_available")).foregroundStyle(.secondary)
             }
         }
-        .task(id: revision) {
+        .task(id: "\(revision)-\(appearsActive)") {
             guard let api = daemon.api else { return }
             while !Task.isCancelled {
                 do {
@@ -52,6 +53,8 @@ struct IntegrationControls: View {
                     if loading { loading = false }
                     if error != nil { error = nil }
                     if panels != updated { panels = updated }
+                    // Read once more when the window comes back to the front.
+                    guard appearsActive else { return }
                     try await Task.sleep(for: quick ? .milliseconds(200) : .seconds(2))
                 } catch {
                     if !Task.isCancelled {

@@ -1,4 +1,5 @@
 import AppKit
+import GRPCCore
 import KopuzProto
 import OSLog
 import SwiftUI
@@ -27,11 +28,15 @@ final class Plugins {
             self.actions = commands
             self.panels = sections
         } catch {
-            if !Task.isCancelled {
-                self.actions = []
-                self.panels = []
+            guard !Task.isCancelled else { return }
+            // A daemon built without plugins has none to show. Any other failure keeps what the
+            // last read found, so a plugin pane the user has open stays put.
+            guard (error as? RPCError)?.code == .unimplemented else {
                 daemon.raise(.failure(error))
+                return
             }
+            self.actions = []
+            self.panels = []
         }
         let shell = Shell.shared
         if !Pane.available.contains(shell.pane) { shell.pane = .queue }
@@ -264,6 +269,9 @@ struct PluginsSettings: View {
     @State private var busy: String?
     @State private var failure: String?
     @State private var installing: Kopuz_V1_PluginInfo?
+    /// The plugin an alert names. It outlives `installing` and `removing`, which clear as the
+    /// alert starts to close, so the title does not lose the name while it animates out.
+    @State private var named = ""
     @State private var removing: Kopuz_V1_PluginInfo?
 
     var body: some View {
@@ -304,7 +312,7 @@ struct PluginsSettings: View {
             }
         }
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") { await load() }
-        .alert(fluent("mac_allow_these_permissions_for_arg1_question", ["v1": installing?.name ?? ""]),
+        .alert(fluent("mac_allow_these_permissions_for_arg1_question", ["v1": named]),
                isPresented: Binding(get: { installing != nil }, set: { if !$0 { installing = nil } }),
                presenting: installing) { plugin in
             Button(fluent("mac_allow")) { install(plugin) }
@@ -312,7 +320,7 @@ struct PluginsSettings: View {
         } message: { plugin in
             Text(requestedPermissions(plugin).joined(separator: "\n"))
         }
-        .confirmationDialog(fluent("mac_uninstall_arg1_question", ["v1": removing?.name ?? ""]),
+        .confirmationDialog(fluent("mac_uninstall_arg1_question", ["v1": named]),
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { plugin in
             Button(fluent("mac_uninstall"), role: .destructive) { uninstall(plugin) }
@@ -394,7 +402,7 @@ struct PluginsSettings: View {
                     }
                 }
                 if !plugin.system && plugin.origin == .community {
-                    Button(fluent("mac_uninstall"), role: .destructive) { removing = plugin }
+                    Button(fluent("mac_uninstall"), role: .destructive) { named = plugin.name; removing = plugin }
                 }
             }
         } else if plugin.origin == .community {
@@ -438,7 +446,7 @@ struct PluginsSettings: View {
 
     private func requestInstall(_ plugin: Kopuz_V1_PluginInfo) {
         if requestedPermissions(plugin).isEmpty { install(plugin) }
-        else { installing = plugin }
+        else { named = plugin.name; installing = plugin }
     }
 
     private func install(_ plugin: Kopuz_V1_PluginInfo) {

@@ -380,64 +380,66 @@ struct RedrawTests {
     }
 
     @Test @MainActor func switchingInspectorKeepsToolbarAndPicker() async throws {
-        let shell = Shell.shared
-        let previous = (shell.inspector, shell.pane)
-        defer { (shell.inspector, shell.pane) = previous }
-        shell.inspector = true
-        shell.pane = .queue
-        let controller = NSHostingController(rootView: InspectorColumn(room: ColumnRoom()).modifier(InterfaceScale()))
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
-            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false
-        )
-        defer { window.orderOut(nil) }
-        window.toolbar = NSToolbar(identifier: "Inspector")
-        window.contentViewController = controller
-        func picker(in view: NSView) -> NSSegmentedControl? {
-            if let control = view as? NSSegmentedControl { return control }
-            for child in view.subviews {
-                if let control = picker(in: child) { return control }
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let previous = (shell.inspector, shell.pane)
+            defer { (shell.inspector, shell.pane) = previous }
+            shell.inspector = true
+            shell.pane = .queue
+            let controller = NSHostingController(rootView: InspectorColumn(room: ColumnRoom()).modifier(InterfaceScale()))
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
+                styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false
+            )
+            defer { window.orderOut(nil) }
+            window.toolbar = NSToolbar(identifier: "Inspector")
+            window.contentViewController = controller
+            func picker(in view: NSView) -> NSSegmentedControl? {
+                if let control = view as? NSSegmentedControl { return control }
+                for child in view.subviews {
+                    if let control = picker(in: child) { return control }
+                }
+                return nil
             }
-            return nil
-        }
-        let root = try #require(window.contentView?.superview)
-        root.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(50))
-        let toolbar = try #require(window.toolbar)
-        let item = try #require(toolbar.items.first)
-        let view = try #require(item.view)
-        view.layoutSubtreeIfNeeded()
-        let control = try #require(picker(in: view))
-        for (index, pane) in [(1, Pane.lyrics), (0, .queue)] {
-            control.selectedSegment = index
-            control.sendAction(control.action, to: control.target)
-            try await Task.sleep(for: .milliseconds(50))
+            let root = try #require(window.contentView?.superview)
             root.layoutSubtreeIfNeeded()
-            #expect(shell.pane == pane)
-            #expect(window.toolbar === toolbar)
-            #expect(toolbar.items.first === item)
-            let updated = try #require(item.view)
-            #expect(picker(in: updated) === control)
-        }
+            try await Task.sleep(for: .milliseconds(50))
+            let toolbar = try #require(window.toolbar)
+            let item = try #require(toolbar.items.first)
+            let view = try #require(item.view)
+            view.layoutSubtreeIfNeeded()
+            let control = try #require(picker(in: view))
+            for (index, pane) in [(1, Pane.lyrics), (0, .queue)] {
+                control.selectedSegment = index
+                control.sendAction(control.action, to: control.target)
+                try await Task.sleep(for: .milliseconds(50))
+                root.layoutSubtreeIfNeeded()
+                #expect(shell.pane == pane)
+                #expect(window.toolbar === toolbar)
+                #expect(toolbar.items.first === item)
+                let updated = try #require(item.view)
+                #expect(picker(in: updated) === control)
+            }
 
-        let lyricsChanged = Mutex(false)
-        withObservationTracking {
-            _ = shell.showsInspectorLyrics
-        } onChange: {
-            lyricsChanged.withLock { $0 = true }
+            let lyricsChanged = Mutex(false)
+            withObservationTracking {
+                _ = shell.showsInspectorLyrics
+            } onChange: {
+                lyricsChanged.withLock { $0 = true }
+            }
+            for visible in [false, true] {
+                shell.inspector = visible
+                try await Task.sleep(for: .milliseconds(50))
+                root.layoutSubtreeIfNeeded()
+                #expect(toolbar.items.first === item)
+                let updated = try #require(item.view)
+                #expect(picker(in: updated) === control)
+            }
+            #expect(!lyricsChanged.withLock { $0 })
+            shell.pane = .lyrics
+            #expect(lyricsChanged.withLock { $0 })
+            #expect(shell.showsInspectorLyrics)
         }
-        for visible in [false, true] {
-            shell.inspector = visible
-            try await Task.sleep(for: .milliseconds(50))
-            root.layoutSubtreeIfNeeded()
-            #expect(toolbar.items.first === item)
-            let updated = try #require(item.view)
-            #expect(picker(in: updated) === control)
-        }
-        #expect(!lyricsChanged.withLock { $0 })
-        shell.pane = .lyrics
-        #expect(lyricsChanged.withLock { $0 })
-        #expect(shell.showsInspectorLyrics)
     }
 
     @Test @MainActor func sidebarDisclosurePersists() {

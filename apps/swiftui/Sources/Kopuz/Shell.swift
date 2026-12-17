@@ -332,7 +332,10 @@ final class Shell {
     private var browsePath: [Route] = []
     private var searchPath: [Route] = []
     var focusFilter = false
-    @ObservationIgnored var sidebarFocused = false
+    /// The sidebar lists holding keyboard focus. Focus moving straight from one list to the
+    /// other can report the new list before the old one lets go.
+    @ObservationIgnored var focusedSidebars = Set<UUID>()
+    var sidebarFocused: Bool { !focusedSidebars.isEmpty }
 
     /// The album, artist or folder pin last opened from the sidebar. Those pins open a page
     /// rather than becoming the list's selection, so the selection cannot say which one it was.
@@ -418,8 +421,11 @@ final class Shell {
     var prompt: Prompt?
     /// The full-window Now Playing view, over everything else.
     var fullPlayer = false
+    /// Heights of the selection bars on screen. A bar leaving in the same transaction as the next
+    /// one arrives removes only its own entry.
+    var selectionBars: [UUID: CGFloat] = [:]
     /// Height of the selection bar on the current page, 0 when none is shown.
-    var selectionBar: CGFloat = 0
+    var selectionBar: CGFloat { selectionBars.values.max() ?? 0 }
     var focusDownloadURL = false
     var showingShortcuts = false
     /// False while no window of the app can be seen (hidden, minimized or covered), so drifting

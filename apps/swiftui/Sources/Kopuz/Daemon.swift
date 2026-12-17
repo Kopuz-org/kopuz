@@ -518,6 +518,9 @@ final class Daemon {
         guard let api, let answer = try? await api.getSources(.init()) else { return }
         if activeSource?.id != answer.sources.first(where: \.active)?.id {
             playbackError = nil
+            // The old source's list says nothing about the new one's playlists and folders.
+            playlistsLoaded = false
+            playlistsFailure = nil
             CatalogCache.shared.clear()
             CatalogChanges.shared.clear()
             Downloads.shared.clear()

@@ -381,7 +381,7 @@ struct RipSheet: View {
                 Spacer()
                 Button(fluent(session.busy ? "cd_rip_hide" : "close")) { session.shown = false }.keyboardShortcut(.cancelAction)
                 if session.busy {
-                    Button(fluent("cancel")) { Task { await session.stop() } }
+                    Button(session.stopping ? fluent("mac_stopping") + "…" : fluent("cancel")) { Task { await session.stop() } }
                         .disabled(session.stopping || session.starting)
                 } else {
                     Button(fluent("cd_rip_flac")) { Task { await session.start() } }

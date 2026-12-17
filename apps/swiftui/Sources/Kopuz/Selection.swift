@@ -172,6 +172,7 @@ struct SelectionBar<More: View>: View {
     let resolve: () async throws -> [Track]
     @ViewBuilder var more: More
     @State private var busy = false
+    @State private var id = UUID()
 
     var body: some View {
         HStack(spacing: 12) {
@@ -201,8 +202,8 @@ struct SelectionBar<More: View>: View {
         .padding(.vertical, 10)
         .glassCapsule()
         .padding(8)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { Shell.shared.selectionBar = $0 }
-        .onDisappear { Shell.shared.selectionBar = 0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { Shell.shared.selectionBars[id] = $0 }
+        .onDisappear { Shell.shared.selectionBars[id] = nil }
     }
 
     private var actions: some View {

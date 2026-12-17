@@ -240,7 +240,7 @@ struct PrivateLibraryTests {
                                           charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
         }
         let shell = Shell()
-        shell.sidebarFocused = true
+        shell.focusedSidebars = [UUID()]
         shell.pinCursor = "folder|c"
         #expect(shell.sidebarShortcut(try option(126), pins: pins))
         await pins.saved?.value
