@@ -259,7 +259,7 @@ struct SongsTable: View {
                     }))
                 }
                 Button(fluent("mac_reset_columns")) { columns.value = .init() }
-                if !narrow { moveEntries }
+                if !narrow, SongColumns.reorders { moveEntries }
             }
             .fixedSize().labelStyle(.iconOnly)
             if let window, window.total > 0 {
@@ -385,7 +385,6 @@ struct SongsTable: View {
                     for track in tracks { daemon.setFavorite(track.key, !liked) }
                 }
             case .delete:
-                guard daemon.capabilities.deleteFromDisk else { return .ignored }
                 perform(selected, window: window, kept: kept) { daemon.confirmDelete($0) }
             }
             return .handled
@@ -607,7 +606,11 @@ private struct SongValue: View {
                     if track.albumID.isEmpty { Text(track.album) }
                     else { Button(track.album) { Shell.shared.openAlbum(of: track) }.buttonStyle(.plain).help(Strings.label("go_to_album", "Go to Album")) }
                 case .genre: Text(song.genre.isEmpty ? "-" : song.genre)
-                case .plays: Text(song.plays.formatted()).monospacedDigit()
+                case .plays:
+                    // One Text with the glyph inline: a Label per row costs every visible row a
+                    // second view when the column relayouts.
+                    Text(song.plays > 0 ? "\(Image(systemName: "flame")) \(song.plays.formatted())" : "0")
+                        .monospacedDigit()
                 case .rating:
                     if song.rating > 0 { Label(String(song.rating), systemImage: "star.fill").monospacedDigit() }
                 case .duration: Text(track.durationText).monospacedDigit()

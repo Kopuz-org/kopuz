@@ -115,6 +115,7 @@ struct ShellLibraryTests {
     @Test func columnMovesReachTheTablesCustomization() throws {
         let key = "test.columns.\(UUID().uuidString)"
         defer { UserDefaults.standard.removeObject(forKey: key) }
+        #expect(SongColumns.reorders)
         let columns = SongColumns(key)
         let ids = SongField.columnIDs
         let shown = ["title", "Artist", "Album", "Time"]

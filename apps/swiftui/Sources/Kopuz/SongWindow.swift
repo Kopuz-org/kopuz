@@ -122,10 +122,32 @@ final class SongColumns {
         access(keyPath: \.value)
         guard let data = try? JSONEncoder().encode(current),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let saved = object["columnOrder"] as? [[String: Any]] else { return standard }
-        let ids = saved.compactMap { (($0["base"] as? [String: Any])?["explicit"] as? [String: Any])?["_0"] as? String }
+              let ids = Self.columnOrder(object) else { return standard }
         return ids.filter(standard.contains) + standard.filter { !ids.contains($0) }
     }
+
+    private static func columnOrder(_ object: [String: Any]) -> [String]? {
+        guard let saved = object["columnOrder"] as? [[String: Any]] else { return nil }
+        return saved.compactMap { (($0["base"] as? [String: Any])?["explicit"] as? [String: Any])?["_0"] as? String }
+    }
+
+    private static func withColumnOrder(_ ids: [String], _ value: Value) -> Value? {
+        guard let data = try? JSONEncoder().encode(value),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        object["columnOrder"] = ids.map { ["base": ["explicit": ["_0": $0]]] }
+        guard let encoded = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+        return try? JSONDecoder().decode(Value.self, from: encoded)
+    }
+
+    /// Whether this system's TableColumnCustomization still reads and writes its column order in
+    /// the form `order` and `move` rely on. Move Column Left and Right hide when it does not.
+    static let reorders: Bool = {
+        let probe = ["title", "artist"]
+        guard let value = withColumnOrder(probe, Value()),
+              let data = try? JSONEncoder().encode(value),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return columnOrder(object) == probe
+    }()
 
     /// Put `id` on the other side of its neighbour among the `shown` columns, as GPUI's
     /// Move Column Left and Right do.
@@ -138,11 +160,7 @@ final class SongColumns {
         all.removeAll { $0 == id }
         guard let neighbour = all.firstIndex(of: visible[side]) else { return }
         all.insert(id, at: left ? neighbour : neighbour + 1)
-        guard let data = try? JSONEncoder().encode(current),
-              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        object["columnOrder"] = all.map { ["base": ["explicit": ["_0": $0]]] }
-        guard let encoded = try? JSONSerialization.data(withJSONObject: object),
-              let next = try? JSONDecoder().decode(Value.self, from: encoded) else { return }
+        guard let next = Self.withColumnOrder(all, current) else { return }
         value = next
     }
 }
