@@ -187,6 +187,31 @@ fn roots(browser: Browser, dirs: &directories::BaseDirs) -> Vec<PathBuf> {
     roots
 }
 
+/// When the browser last wrote the profile's cookie store. SQLite commits to
+/// a `-wal` (or `-journal`) beside the store before it touches the store
+/// itself, so those count too.
+pub fn store_modified(profile: &BrowserProfile) -> Option<std::time::SystemTime> {
+    let store = match profile.browser.engine() {
+        BrowserEngine::Chromium => chromium_store(&profile.dir)?,
+        BrowserEngine::Gecko => profile.dir.join("cookies.sqlite"),
+    };
+    written_at(&store)
+}
+
+fn written_at(store: &Path) -> Option<std::time::SystemTime> {
+    let modified = |path: &Path| std::fs::metadata(path).ok()?.modified().ok();
+    let main = modified(store)?;
+    ["-wal", "-journal"]
+        .iter()
+        .filter_map(|suffix| {
+            let mut sidecar = store.as_os_str().to_owned();
+            sidecar.push(suffix);
+            modified(Path::new(&sidecar))
+        })
+        .chain([main])
+        .max()
+}
+
 fn chromium_store(dir: &Path) -> Option<PathBuf> {
     [dir.join("Network").join("Cookies"), dir.join("Cookies")]
         .into_iter()
@@ -514,6 +539,31 @@ pub async fn read_cookies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_to_the_wal_alone_counts_as_a_write() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = dir.path().join("cookies.sqlite");
+        std::fs::write(&store, "").expect("store");
+        let at = |offset: u64| {
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(offset)
+        };
+        let touch = |path: &Path, when| {
+            std::fs::File::options()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)
+                .and_then(|file| file.set_modified(when))
+                .expect("set mtime");
+        };
+        touch(&store, at(1_000));
+        assert_eq!(written_at(&store), Some(at(1_000)), "no sidecar yet");
+
+        touch(&dir.path().join("cookies.sqlite-wal"), at(2_000));
+        assert_eq!(written_at(&store), Some(at(2_000)));
+        assert_eq!(written_at(&dir.path().join("Cookies")), None, "no store");
+    }
 
     fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

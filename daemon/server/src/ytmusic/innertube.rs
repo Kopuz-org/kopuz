@@ -127,7 +127,7 @@ pub(super) fn signed(
     req
 }
 
-fn cookie_value(header: &str, name: &str) -> Option<String> {
+pub(super) fn cookie_value(header: &str, name: &str) -> Option<String> {
     let prefix = format!("{name}=");
     for part in header.split(';') {
         let p = part.trim();
