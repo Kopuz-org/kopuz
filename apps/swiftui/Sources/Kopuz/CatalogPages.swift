@@ -136,19 +136,11 @@ private struct ShelfContent: View {
                 .padding(.horizontal, 28)
             }
         default:
-            VStack(alignment: .leading, spacing: 10) {
-                heading
-                    .padding(.horizontal, 28)
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 18) {
-                        ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
-                            tile(item, index: index, tracks: tracks)
-                                .frame(width: 150)
-                        }
-                    }
-                    .padding(.bottom, 6)
+            Shelf(title: shelf.title, tileWidth: 150, strapline: shelf.hasStrapline ? shelf.strapline : "", seeAll: more) {
+                ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
+                    tile(item, index: index, tracks: tracks)
+                        .frame(width: 150)
                 }
-                .shelfOverflow()
             }
         }
     }

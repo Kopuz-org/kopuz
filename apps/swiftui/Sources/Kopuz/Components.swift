@@ -643,6 +643,8 @@ final class ShelfPaging {
 struct Shelf<Content: View>: View {
     let title: String
     var tileWidth: CGFloat = 170
+    /// A short line above the title, as a source's own shelves carry.
+    var strapline = ""
     /// Opens the shelf's full page from the header's "See All" link.
     var seeAll: (() -> Void)?
     var refresh: (() -> Void)?
@@ -659,10 +661,19 @@ struct Shelf<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: title, seeAll: seeAll) {
-                if let refresh { Button(fluent("refresh"), action: refresh).buttonStyle(.link) }
-                accessory
-                if paging.overflow { pager }
+            Group {
+                if strapline.isEmpty {
+                    header
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(strapline)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                            .lineLimit(1)
+                        header
+                    }
+                }
             }
             .padding(.horizontal, Self.margin)
             ScrollView(.horizontal) {
@@ -691,6 +702,14 @@ struct Shelf<Content: View>: View {
                 paging.update(new)
             }
             .shelfOverflow()
+        }
+    }
+
+    private var header: some View {
+        SectionHeader(title: title, seeAll: seeAll) {
+            if let refresh { Button(fluent("refresh"), action: refresh).buttonStyle(.link) }
+            accessory
+            if paging.overflow { pager }
         }
     }
 
