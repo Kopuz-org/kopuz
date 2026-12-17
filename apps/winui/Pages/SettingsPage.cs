@@ -84,6 +84,7 @@ public sealed partial class SettingsPage : KopuzPage
 
     private void Header(string text)
     {
+        text = WireText.T(text);
         var header = new TextBlock
         {
             Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 28, 0, 8),
@@ -100,8 +101,8 @@ public sealed partial class SettingsPage : KopuzPage
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
-        text.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
-        var note = description;
+        text.Children.Add(new TextBlock { Text = WireText.T(title), TextWrapping = TextWrapping.Wrap });
+        var note = description is null ? null : WireText.T(description);
         if (key is { } setting && _view?.Locks.FirstOrDefault(entry => entry.Key == setting) is { } locked)
         {
             if (control is not null) Lock(control);

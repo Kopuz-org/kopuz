@@ -49,7 +49,7 @@ public class KopuzPage : Page
         if (!_styled)
         {
             _styled = true;
-            Loaded += (_, _) => StyleTitles(this);
+            Loaded += (_, _) => { StyleTitles(this); UiText.Apply(this); };
         }
         var revisit = args.NavigationMode == NavigationMode.Back && Parameter is not null && Equals(Parameter, args.Parameter);
         Parameter = args.Parameter;

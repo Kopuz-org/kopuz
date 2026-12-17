@@ -162,7 +162,7 @@ public class GridPage : KopuzPage
     {
         var button = new Button
         {
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = glyph, FontSize = 14 }, new TextBlock { Text = label } } },
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = glyph, FontSize = 14 }, new TextBlock { Text = WireText.T(label) } } },
         };
         if (accent) button.Style = Res("AccentButtonStyle");
         button.Click += (_, _) => action();

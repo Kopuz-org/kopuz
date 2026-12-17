@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
         Daemon = new Daemon(DispatcherQueue);
         Session.Start(this, Daemon);
         InitializeComponent();
+        Root.Loaded += (_, _) => UiText.Apply(Root);
 
         _noticeTimer = DispatcherQueue.CreateTimer();
         _noticeTimer.IsRepeating = false;
@@ -294,6 +295,7 @@ public sealed partial class MainWindow : Window
             global::Kopuz.Theme.SaveLook(value);
             ApplyTheme();
             _ = RefreshDynamicThemeAsync();
+            UiText.Apply(Root);
         }
     }
 
@@ -309,7 +311,11 @@ public sealed partial class MainWindow : Window
         Player.BorderOnTop = !top;
         SourceButton.Visibility = config.ShowSourceToggle && NowPlayingHost.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         ContentFrame.ContentTransitions = config.ReduceAnimations ? null : new Microsoft.UI.Xaml.Media.Animation.TransitionCollection { new Microsoft.UI.Xaml.Media.Animation.NavigationThemeTransition() };
+        var language = WireText.ActiveLocale;
         WireText.ApplyLanguage(config.Language);
+        // Text already on screen stays as it was drawn, so a new language needs a fresh start; the first read just sets it.
+        if (_languageRead && language != WireText.ActiveLocale) OfferRestartForLanguage();
+        _languageRead = true;
         Root.FlowDirection = WireText.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         UpdateDragRegions();
     }
@@ -636,11 +642,22 @@ public sealed partial class MainWindow : Window
 
     // ---- Notices ----
 
+    private bool _languageRead;
+
+    private void OfferRestartForLanguage()
+    {
+        var restart = new Button { Content = "Restart now" };
+        restart.Click += (_, _) => Microsoft.Windows.AppLifecycle.AppInstance.Restart("");
+        ShowNotice("Restart Kopuz to show it in the new language.");
+        Notice.ActionButton = restart;
+    }
+
     internal void ShowNotice(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
     {
+        Notice.ActionButton = null;
         Notice.Severity = severity;
         Notice.Title = "";
-        Notice.Message = message;
+        Notice.Message = WireText.T(message);
         Notice.IsOpen = true;
         _noticeTimer.Stop();
         _noticeTimer.Interval = TimeSpan.FromSeconds(severity == InfoBarSeverity.Error ? 9 : 5);

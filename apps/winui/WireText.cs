@@ -3,7 +3,7 @@ using Kopuz.V1;
 
 namespace Kopuz;
 
-internal static class WireText
+internal static partial class WireText
 {
     private static readonly Lazy<Dictionary<string, string>> English = new(() => ReadLocale("en"));
     private static readonly Dictionary<string, Dictionary<string, string>> Cache = new(StringComparer.OrdinalIgnoreCase);

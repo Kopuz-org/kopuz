@@ -21,7 +21,7 @@ internal static partial class Actions
 {
     public static void Add(MenuFlyout menu, string label, string glyph, Action action)
     {
-        var item = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = glyph } };
+        var item = new MenuFlyoutItem { Text = WireText.T(label), Icon = new FontIcon { Glyph = glyph } };
         item.Click += (_, _) => action();
         menu.Items.Add(item);
     }
@@ -34,6 +34,7 @@ internal static partial class Actions
     public static void Show(MenuFlyout menu, FrameworkElement anchor, Windows.Foundation.Point? at = null)
     {
         if (menu.Items.Count == 0) return;
+        UiText.Apply(menu);
         if (at is { } point) menu.ShowAt(anchor, point);
         else menu.ShowAt(anchor);
     }

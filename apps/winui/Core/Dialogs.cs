@@ -11,16 +11,27 @@ namespace Kopuz;
 
 internal static class Dialogs
 {
-    public static ContentDialog Create(string title, object body, string primary, string close = "Cancel") => new()
+    public static ContentDialog Create(string title, object body, string primary, string close = "Cancel")
     {
-        XamlRoot = Session.XamlRoot,
-        Title = title,
-        Content = body,
-        PrimaryButtonText = primary,
-        CloseButtonText = close,
-        DefaultButton = primary.Length > 0 ? ContentDialogButton.Primary : ContentDialogButton.Close,
-        Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
-    };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Session.XamlRoot,
+            Title = WireText.T(title),
+            Content = body,
+            PrimaryButtonText = WireText.T(primary),
+            CloseButtonText = WireText.T(close),
+            DefaultButton = primary.Length > 0 ? ContentDialogButton.Primary : ContentDialogButton.Close,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+        };
+        if (UiText.Active)
+            dialog.Opened += (_, _) =>
+            {
+                dialog.SecondaryButtonText = WireText.T(dialog.SecondaryButtonText);
+                dialog.CloseButtonText = WireText.T(dialog.CloseButtonText);
+                UiText.Apply(body as DependencyObject);
+            };
+        return dialog;
+    }
 
     public static async Task<bool> ConfirmAsync(string title, string message, string action)
     {
