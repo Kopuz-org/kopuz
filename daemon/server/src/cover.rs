@@ -40,27 +40,15 @@ pub(crate) fn subsonic_cover_art_url(
     cover_art_id: &str,
     max_size: Option<u32>,
 ) -> Result<String, String> {
-    use rand::{RngExt, distr::Alphanumeric};
-
     let base_url = base_url.trim_end_matches('/');
     let mut url = reqwest::Url::parse(&format!("{base_url}/rest/getCoverArt.view"))
         .map_err(|e| format!("Invalid Subsonic base URL '{base_url}': {e}"))?;
-    let salt: String = rand::rng()
-        .sample_iter(&Alphanumeric)
-        .take(16)
-        .map(char::from)
-        .collect();
-    let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
     {
         let mut pairs = url.query_pairs_mut();
-        pairs
-            .append_pair("u", username)
-            .append_pair("t", &token)
-            .append_pair("s", &salt)
-            .append_pair("v", "1.16.1")
-            .append_pair("c", "kopuz")
-            .append_pair("f", "json")
-            .append_pair("id", cover_art_id);
+        for (key, value) in crate::subsonic::auth_params(username, password) {
+            pairs.append_pair(&key, &value);
+        }
+        pairs.append_pair("id", cover_art_id);
         if let Some(size) = max_size {
             pairs.append_pair("size", &size.to_string());
         }

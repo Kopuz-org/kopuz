@@ -59,7 +59,10 @@ fn configured(
 
 /// The client a progressive stream of a track is fetched with.
 pub fn stream_client(user_agent: Option<String>) -> reqwest::Client {
-    configured(utils::http::builder(), user_agent).unwrap_or_else(|_| utils::http::client())
+    configured(utils::http::builder(), user_agent).unwrap_or_else(|error| {
+        tracing::warn!(%error, "stream client fell back to the shared client");
+        utils::http::client()
+    })
 }
 
 /// [`stream_client`], held to a plugin's hosts where it names the stream. A

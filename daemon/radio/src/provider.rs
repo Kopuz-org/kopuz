@@ -83,7 +83,10 @@ async fn start_rest_metadata(
         .user_agent(format!("Kopuz/{}", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
         .build()
-        .unwrap_or_else(|_| utils::http::client());
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "REST metadata client fell back to the shared client");
+            utils::http::client()
+        });
     let url = def
         .stream_url_map
         .get(&stream_id)
@@ -104,39 +107,48 @@ async fn start_rest_metadata(
             req = req.header(k, v);
         }
 
-        match req.send().await {
-            Ok(resp) => {
-                if let Ok(json) = resp.json::<Value>().await {
-                    let data: &Value = def
-                        .entry_selector
-                        .as_ref()
-                        .and_then(|sel| select_entry(&json, sel, &stream_id, &def.stream_name_map))
-                        .unwrap_or(&json);
-
-                    let title = extract_title(data, &def.mapping);
-
-                    if title != last_title && !title.is_empty() && title != "Unknown" {
-                        last_title = title.clone();
-
-                        let artist = extract_artist(data, &def.mapping);
-                        let cover_url = extract_artwork(data, &def.mapping);
-
-                        if tx
-                            .send(RadioMetadata {
-                                station: station_name.clone(),
-                                title,
-                                artist,
-                                cover_url,
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }
+        let resp = match req.send().await {
+            Ok(resp) => resp,
+            Err(error) => {
+                tracing::warn!(%error, "REST provider fetch error");
+                continue;
             }
-            Err(e) => {
-                tracing::warn!("REST provider fetch error: {}", e);
+        };
+        if let Err(error) = resp.error_for_status_ref() {
+            tracing::warn!(%error, status = %resp.status(), "REST provider answered with an error");
+            continue;
+        }
+        let json: Value = match resp.json().await {
+            Ok(json) => json,
+            Err(error) => {
+                tracing::warn!(%error, "REST provider response was not JSON");
+                continue;
+            }
+        };
+        let data: &Value = def
+            .entry_selector
+            .as_ref()
+            .and_then(|sel| select_entry(&json, sel, &stream_id, &def.stream_name_map))
+            .unwrap_or(&json);
+
+        let title = extract_title(data, &def.mapping);
+
+        if title != last_title && !title.is_empty() && title != "Unknown" {
+            last_title = title.clone();
+
+            let artist = extract_artist(data, &def.mapping);
+            let cover_url = extract_artwork(data, &def.mapping);
+
+            if tx
+                .send(RadioMetadata {
+                    station: station_name.clone(),
+                    title,
+                    artist,
+                    cover_url,
+                })
+                .is_err()
+            {
+                break;
             }
         }
     }
@@ -223,8 +235,13 @@ async fn start_ws_metadata(
             return;
         }
         tracing::debug!("Connecting to WebSocket: {}", url);
-        match tokio_tungstenite::connect_async(&url).await {
-            Ok((mut ws_stream, _)) => {
+        match tokio::time::timeout(
+            Duration::from_secs(15),
+            tokio_tungstenite::connect_async(&url),
+        )
+        .await
+        {
+            Ok(Ok((mut ws_stream, _))) => {
                 tracing::debug!("Connected to {}", url);
 
                 let mut heartbeat_interval_ms = def
@@ -281,8 +298,11 @@ async fn start_ws_metadata(
                     }
                 }
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 tracing::warn!("WebSocket connection failed: {}", e);
+            }
+            Err(_) => {
+                tracing::warn!("WebSocket connection timed out");
             }
         }
         if tx.is_closed() {

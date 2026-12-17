@@ -215,11 +215,30 @@ impl From<QueueCreditRow> for ArtistCredit {
     }
 }
 
-/// The inverse of `service_str`. Every variant needs an arm: a missing one
-/// reads that service's tracks back as Jellyfin, and their covers then resolve
-/// against the wrong server.
+/// The column text for a service. Every variant needs an arm.
+pub(crate) fn service_str(s: config::MusicService) -> &'static str {
+    match s {
+        config::MusicService::Jellyfin => "Jellyfin",
+        config::MusicService::Subsonic => "Subsonic",
+        config::MusicService::Custom => "Custom",
+        config::MusicService::YtMusic => "YtMusic",
+        config::MusicService::SoundCloud => "SoundCloud",
+        config::MusicService::AppleMusic => "AppleMusic",
+        config::MusicService::Spotify => "Spotify",
+        config::MusicService::Nextcloud => "Nextcloud",
+        config::MusicService::Clippsly => "Clippsly",
+        config::MusicService::Smb => "Smb",
+        config::MusicService::AudioCd => "AudioCd",
+        config::MusicService::Plugin => "Plugin",
+    }
+}
+
+/// The inverse of [`service_str`]. Every variant needs an arm; an unknown tag
+/// (an older row, or one written by a newer build) reads as Jellyfin, matching
+/// the fallback this has always used, and says so.
 pub fn parse_service(s: &str) -> config::MusicService {
     match s {
+        "Jellyfin" => config::MusicService::Jellyfin,
         "Subsonic" => config::MusicService::Subsonic,
         "Custom" => config::MusicService::Custom,
         "YtMusic" => config::MusicService::YtMusic,
@@ -231,7 +250,10 @@ pub fn parse_service(s: &str) -> config::MusicService {
         "Smb" => config::MusicService::Smb,
         "AudioCd" => config::MusicService::AudioCd,
         "Plugin" => config::MusicService::Plugin,
-        _ => config::MusicService::Jellyfin,
+        other => {
+            tracing::warn!(service = other, "unknown service tag; reading as Jellyfin");
+            config::MusicService::Jellyfin
+        }
     }
 }
 
@@ -247,7 +269,7 @@ mod tests {
             Jellyfin, Subsonic, Custom, YtMusic, AppleMusic, SoundCloud, Spotify, Nextcloud,
             Clippsly, Smb, AudioCd,
         ] {
-            let stored = crate::backend::writes::service_str(service);
+            let stored = service_str(service);
             assert_eq!(parse_service(stored), service, "{stored} did not survive");
         }
     }

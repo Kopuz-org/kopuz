@@ -96,8 +96,12 @@ async fn search_release_mbid(
         .send()
         .await?;
 
-    if !resp.status().is_success() {
-        tracing::warn!("MusicBrainz search returned HTTP {}", resp.status());
+    let status = resp.status();
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        return Err(format!("MusicBrainz search returned HTTP {status}").into());
+    }
+    if !status.is_success() {
+        tracing::warn!("MusicBrainz search returned HTTP {status}");
         return Ok(None);
     }
 
@@ -148,8 +152,12 @@ async fn resolve_via_itunes(
         .send()
         .await?;
 
-    if !resp.status().is_success() {
-        tracing::warn!("iTunes returned HTTP {}", resp.status());
+    let status = resp.status();
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        return Err(format!("iTunes returned HTTP {status}").into());
+    }
+    if !status.is_success() {
+        tracing::warn!("iTunes returned HTTP {status}");
         return Ok(None);
     }
 
@@ -176,7 +184,16 @@ async fn verify_cover_exists(
     let client = build_client()?;
     let resp = client.head(&url).send().await?;
     let status = resp.status();
-    Ok(status.is_success() || status.is_redirection())
+    if status.is_success() || status.is_redirection() {
+        return Ok(true);
+    }
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        return Err(format!("Cover Art Archive returned HTTP {status}").into());
+    }
+    Ok(false)
 }
 
 const COVER_META_KIND: &str = "cover_art";

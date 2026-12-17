@@ -592,7 +592,10 @@ impl SubsonicClient {
         let http = utils::http::builder()
             .timeout(DEFAULT_TIMEOUT)
             .build()
-            .unwrap_or_else(|_| utils::http::client());
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "HTTP client fell back to the shared client");
+                utils::http::client()
+            });
         Self {
             http,
             base_url: base_url.to_string(),
@@ -1353,16 +1356,7 @@ impl SubsonicClient {
     }
 
     fn auth_params(&self) -> Vec<(String, String)> {
-        let salt = random_salt();
-        let token = format!("{:x}", md5::compute(format!("{}{}", self.password, salt)));
-        vec![
-            ("u".to_string(), self.username.clone()),
-            ("t".to_string(), token),
-            ("s".to_string(), salt),
-            ("v".to_string(), SUBSONIC_API_VERSION.to_string()),
-            ("c".to_string(), CLIENT_NAME.to_string()),
-            ("f".to_string(), "json".to_string()),
-        ]
+        auth_params(&self.username, &self.password)
     }
 
     async fn call<T: DeserializeOwned + Default>(
@@ -1470,6 +1464,20 @@ pub fn random_salt() -> String {
         .take(16)
         .map(char::from)
         .collect()
+}
+
+/// The signed query parameters every Subsonic REST call carries.
+pub fn auth_params(username: &str, password: &str) -> Vec<(String, String)> {
+    let salt = random_salt();
+    let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
+    vec![
+        ("u".to_string(), username.to_string()),
+        ("t".to_string(), token),
+        ("s".to_string(), salt),
+        ("v".to_string(), SUBSONIC_API_VERSION.to_string()),
+        ("c".to_string(), CLIENT_NAME.to_string()),
+        ("f".to_string(), "json".to_string()),
+    ]
 }
 
 /// Convert a Subsonic / OpenSubsonic song into a Kopuz `Track`.

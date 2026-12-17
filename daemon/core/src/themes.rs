@@ -8,6 +8,8 @@ use api::{ApiError, CommunityTheme, ThemeCatalog, ThemeSubmission};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
+use crate::marketplace::{INDEX_TTL, MAX_INDEX_BYTES};
+
 /// `KOPUZ_THEME_INDEX` overrides it; a `file://` index works for local testing.
 pub const DEFAULT_INDEX_URL: &str =
     "https://raw.githubusercontent.com/Kopuz-org/themes/main/index.json";
@@ -15,9 +17,6 @@ pub const DEFAULT_INDEX_URL: &str =
 /// `KOPUZ_THEME_SUBMIT_URL` overrides it; a `file://` path appends to a local index for testing.
 pub const DEFAULT_SUBMIT_URL: &str = "https://themes.kopuz.moe/api/themes";
 
-const INDEX_TTL: Duration = Duration::from_secs(10 * 60);
-const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
-const MAX_REDIRECTS: usize = 5;
 const MAX_NAME_LEN: usize = 64;
 const MAX_AUTHOR_LEN: usize = 64;
 const MAX_DESCRIPTION_LEN: usize = 240;
@@ -86,66 +85,13 @@ impl Default for ThemeService {
 
 impl ThemeService {
     pub fn new(index_url: String, submit_url: String) -> Self {
-        let http = utils::http::builder()
-            .timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.url().scheme() != "https" {
-                    attempt.error("a marketplace redirect left https")
-                } else if attempt.previous().len() >= MAX_REDIRECTS {
-                    attempt.error("too many redirects")
-                } else {
-                    attempt.follow()
-                }
-            }))
-            .build()
-            .inspect_err(|error| tracing::warn!(%error, "the theme marketplace is unreachable"))
-            .ok();
+        let http = crate::marketplace::client(Duration::from_secs(30), "theme");
         Self {
             index_url,
             submit_url,
             http,
             index: Mutex::new(None),
         }
-    }
-
-    async fn fetch(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
-        if let Some(path) = url.strip_prefix("file://") {
-            let bytes = tokio::fs::read(path)
-                .await
-                .map_err(|error| format!("{path}: {error}"))?;
-            return match bytes.len() <= limit {
-                true => Ok(bytes),
-                false => Err(format!("{url} is too large")),
-            };
-        }
-        let parsed = reqwest::Url::parse(url).map_err(|error| format!("{url}: {error}"))?;
-        if parsed.scheme() != "https" {
-            return Err(format!("{url} is not an https address"));
-        }
-        let http = self
-            .http
-            .as_ref()
-            .ok_or("no client to reach the marketplace with")?;
-        let mut response = http
-            .get(parsed)
-            .send()
-            .await
-            .map_err(|error| error.without_url().to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("{url} answered {}", response.status()));
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| error.without_url().to_string())?
-        {
-            if body.len() + chunk.len() > limit {
-                return Err(format!("{url} is too large"));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
     }
 
     pub async fn catalog(&self) -> ThemeCatalog {
@@ -159,7 +105,8 @@ impl ThemeService {
             };
         }
 
-        match self.fetch(&self.index_url, MAX_INDEX_BYTES).await {
+        match crate::marketplace::fetch(self.http.as_ref(), &self.index_url, MAX_INDEX_BYTES).await
+        {
             Ok(bytes) => match serde_json::from_slice::<ThemeIndex>(&bytes) {
                 Ok(parsed) if parsed.schema == 1 => {
                     let themes: Vec<CommunityTheme> = parsed
@@ -250,18 +197,13 @@ impl ThemeService {
             };
             return Err(ApiError::internal(message));
         }
-        if let Ok(listing) = serde_json::from_slice::<ThemeListing>(&body)
-            && !listing.id.trim().is_empty()
-        {
-            return Ok(listing.into());
-        }
-        Ok(CommunityTheme {
-            id: slug_for(&submission.name),
-            name: submission.name.clone(),
-            author: submission.author.clone(),
-            description: submission.description.clone(),
-            vars: submission.vars.clone(),
-        })
+        serde_json::from_slice::<ThemeListing>(&body)
+            .ok()
+            .filter(|listing| !listing.id.trim().is_empty())
+            .map(CommunityTheme::from)
+            .ok_or_else(|| {
+                ApiError::internal("theme marketplace accepted the theme but returned no listing")
+            })
     }
 }
 

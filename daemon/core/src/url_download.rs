@@ -664,12 +664,13 @@ impl UrlDownloadService {
         let wanted = folder.join(format!("{stem}.{}", target.extension()));
         let output = destination(wanted, request.options.overwrite_existing);
         let partial = folder.join(format!(".{}.part", uuid::Uuid::new_v4()));
+        let existed = output.exists();
 
         let result = self
             .produce(request, track, &stream, target, &partial, &output, step)
             .await;
         let _ = tokio::fs::remove_file(&partial).await;
-        if result.is_err() {
+        if result.is_err() && !existed {
             let _ = tokio::fs::remove_file(&output).await;
         }
         result.map(|()| output)

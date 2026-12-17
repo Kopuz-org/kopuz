@@ -12,7 +12,6 @@
 //! Jellyfin or Subsonic image URL, and it proxies remote ones so those URLs
 //! never reach a client.
 
-use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -23,6 +22,7 @@ use reader::CoverRef;
 use server::cover::Located;
 use sha2::{Digest, Sha256};
 
+use crate::error::db_error;
 use crate::session::SessionHandle;
 
 use utils::artwork_image::{
@@ -191,12 +191,7 @@ fn sniff_content_type(bytes: &[u8]) -> &'static str {
 }
 
 fn hash_name(input: &str) -> String {
-    let digest = Sha256::digest(input.as_bytes());
-    let mut name = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        let _ = write!(name, "{byte:02x}");
-    }
-    name
+    hex::encode(Sha256::digest(input.as_bytes()))
 }
 
 /// What a proxied cover is cached under: its URL, unless signing salts that afresh on every request.
@@ -298,7 +293,6 @@ impl ArtworkService {
         target: &ArtworkTarget,
         sources: &server::sources::Sources,
     ) -> Result<CoverRef, ApiError> {
-        let db_error = |error: db::DbError| ApiError::internal(format!("database error: {error}"));
         let active = &sources.active;
         match target {
             ArtworkTarget::Track(key) => Ok(CoverRef::for_track(&self.track(key, active).await?)),

@@ -214,7 +214,6 @@ pub(super) async fn fetch_continuation(
 async fn post_next(body: &Value, cookies: &str) -> Result<Value, String> {
     let client = WEB_REMIX;
     let mut req = super::innertube::http_client()
-        .clone()
         .post(format!("{ORIGIN}/youtubei/v1/next?prettyPrint=false"))
         .header("User-Agent", client.user_agent)
         .header("Content-Type", "application/json")
@@ -415,8 +414,7 @@ pub(super) async fn counterpart(
         },
     });
     let auth = sapisid_hash(cookies, ORIGIN).ok_or_else(|| "SAPISID missing".to_string())?;
-    let resp: Value = super::innertube::http_client()
-        .clone()
+    let req = super::innertube::http_client()
         .post(format!("{ORIGIN}/youtubei/v1/next?prettyPrint=false"))
         .header("User-Agent", client.user_agent)
         .header("Content-Type", "application/json")
@@ -425,9 +423,9 @@ pub(super) async fn counterpart(
         .header("X-YouTube-Client-Version", client.version())
         .header("X-Origin", ORIGIN)
         .header("Origin", ORIGIN)
-        .header("Referer", format!("{ORIGIN}/"))
-        .header("Cookie", cookies)
-        .header("Authorization", auth)
+        .header("Referer", format!("{ORIGIN}/"));
+    let mut body = body;
+    let resp: Value = signed(req, &mut body, cookies, auth)
         .json(&body)
         .send()
         .await

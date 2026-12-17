@@ -40,7 +40,7 @@ pub(crate) async fn read_cookies(
 
 /// `--profile <dir>` puts the store straight in the directory, but a Gecko
 /// that decided to make a profile of its own nests it one level down.
-fn pick_cookies_path(profile_root: &Path) -> Option<PathBuf> {
+pub(crate) fn pick_cookies_path(profile_root: &Path) -> Option<PathBuf> {
     let direct = profile_root.join("cookies.sqlite");
     if direct.exists() {
         return Some(direct);

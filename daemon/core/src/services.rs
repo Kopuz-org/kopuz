@@ -757,7 +757,7 @@ pub fn check(service: MusicService, draft: &SourceDraft) -> (SignInKind, Vec<For
             }
         }
         _ => {
-            if !value(URL).starts_with("http") {
+            if !valid_server_url(value(URL)) {
                 problems.push(FormProblem::on(URL, ErrorReason::InvalidServerUrl));
             }
         }
@@ -941,13 +941,17 @@ pub fn probe_target(draft: &SourceDraft) -> Result<ProbeTarget, api::ApiError> {
     }
 }
 
+fn valid_server_url(url: &str) -> bool {
+    reqwest::Url::parse(url.trim())
+        .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host())
+}
+
 fn probe_address(draft: &SourceDraft) -> Result<ProbeTarget, api::ApiError> {
     let url = value_of(&draft.values, URL).unwrap_or_default().trim();
-    match reqwest::Url::parse(url) {
-        Ok(parsed) if matches!(parsed.scheme(), "http" | "https") && parsed.has_host() => {
-            Ok(ProbeTarget::Server(url.to_string()))
-        }
-        _ => Err(FormProblem::on(URL, ErrorReason::InvalidServerUrl).error()),
+    if valid_server_url(url) {
+        Ok(ProbeTarget::Server(url.to_string()))
+    } else {
+        Err(FormProblem::on(URL, ErrorReason::InvalidServerUrl).error())
     }
 }
 

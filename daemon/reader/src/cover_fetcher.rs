@@ -30,7 +30,10 @@ impl CoverFetcher {
             ))
             .timeout(Duration::from_secs(15))
             .build()
-            .unwrap_or_default();
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "cover fetcher client fell back to the shared client");
+                ::utils::http::client()
+            });
         Self {
             client,
             cache_dir,

@@ -59,13 +59,13 @@ pub async fn reconcile_favorites(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let last_pull: u64 = db
-        .meta_get("fav_pull", server_id)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
+    let last_pull: u64 = match db.meta_get("fav_pull", server_id).await {
+        Ok(value) => value.and_then(|s| s.parse().ok()).unwrap_or(0),
+        Err(error) => {
+            tracing::warn!(%error, %server_id, "could not read the favorites pull time");
+            0
+        }
+    };
 
     let should_pull =
         matches!(reason, SyncReason::Manual) || last_pull > now || now - last_pull >= PULL_MIN_SECS;
@@ -89,7 +89,9 @@ pub async fn reconcile_favorites(
     for r in likes {
         match source.push_favorite(&r, true).await {
             Ok(()) => {
-                let _ = db.clear_favorite_dirty(server_id, &r).await;
+                if let Err(error) = db.clear_favorite_dirty(server_id, &r).await {
+                    tracing::warn!(%error, %server_id, item = %r, "favorite stayed dirty after push");
+                }
                 report.pushed_likes += 1;
                 pushed_like_refs.push(r);
             }
@@ -102,7 +104,9 @@ pub async fn reconcile_favorites(
     for r in unlikes {
         match source.push_favorite(&r, false).await {
             Ok(()) => {
-                let _ = db.clear_favorite_dirty(server_id, &r).await;
+                if let Err(error) = db.clear_favorite_dirty(server_id, &r).await {
+                    tracing::warn!(%error, %server_id, item = %r, "unlike stayed dirty after push");
+                }
                 report.pushed_unlikes += 1;
                 pushed_unlike_refs.insert(r);
             }
@@ -129,7 +133,9 @@ pub async fn reconcile_favorites(
         db.replace_favorites_clean(server_id, &remote)
             .await
             .map_err(|e| SyncError::Unreachable(e.to_string()))?;
-        let _ = db.meta_put("fav_pull", server_id, &now.to_string()).await;
+        if let Err(error) = db.meta_put("fav_pull", server_id, &now.to_string()).await {
+            tracing::warn!(%error, %server_id, "could not record the favorites pull time");
+        }
         report.did_pull = true;
     }
 

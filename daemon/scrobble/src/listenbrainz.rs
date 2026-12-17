@@ -14,7 +14,10 @@ fn client() -> Client {
     utils::http::builder()
         .timeout(TIMEOUT)
         .build()
-        .unwrap_or_else(|_| utils::http::client())
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "ListenBrainz account client fell back to the shared client");
+            utils::http::client()
+        })
 }
 
 /// The user the token belongs to, or `None` for a token ListenBrainz does not

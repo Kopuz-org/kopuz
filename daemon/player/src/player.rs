@@ -251,6 +251,8 @@ impl Player {
 
     pub fn stop(&mut self) {
         self.engine.send(Command::Stop { pause_device: true });
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        systemint::update_now_playing("", "", "", 0.0, 0.0, false, 1.0, None);
         self.now_playing = None;
         self.metadata_token = None;
         self.incoming = None;

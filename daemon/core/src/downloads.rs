@@ -1,7 +1,6 @@
 //! Offline downloads with hashed cache paths, partial-file publication, and
 //! guarded deletes. Batch progress is reported through the job runner.
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -89,9 +88,10 @@ impl DownloadsService {
     /// fetched, and what failed. A finished item leaves this and shows up in
     /// [`Self::list`] instead.
     pub fn statuses(&self) -> Vec<api::DownloadItemStatus> {
-        let Ok(batch) = self.batch.lock() else {
-            return Vec::new();
-        };
+        let batch = self
+            .batch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         batch
             .active
             .iter()
@@ -120,13 +120,10 @@ impl DownloadsService {
     /// Derive a cache-local filename without trusting the remote item id.
     fn cache_file_path(&self, item_id: &str, extension: &str) -> Result<PathBuf, ApiError> {
         let extension = safe_extension(extension)?;
-        let digest = Sha256::digest(item_id.as_bytes());
-        let mut filename = String::with_capacity(digest.len() * 2 + extension.len() + 1);
-        for byte in digest {
-            let _ = write!(filename, "{byte:02x}");
-        }
-        filename.push('.');
-        filename.push_str(extension);
+        let filename = format!(
+            "{}.{extension}",
+            hex::encode(Sha256::digest(item_id.as_bytes()))
+        );
         Ok(self.cache_dir.join(filename))
     }
 
@@ -173,17 +170,23 @@ impl DownloadsService {
         let source: server::source::ActiveSource =
             Arc::from(server::source::active(self.db.clone(), &sources));
         let total = keys.len() as u64;
-        if let Ok(mut batch) = self.batch.lock() {
+        {
+            let mut batch = self
+                .batch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             *batch = Batch {
                 queued: keys.clone(),
                 ..Default::default()
             };
         }
         let clear_batch = || {
-            if let Ok(mut batch) = self.batch.lock() {
-                batch.active = None;
-                batch.queued.clear();
-            }
+            let mut batch = self
+                .batch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            batch.active = None;
+            batch.queued.clear();
         };
         let mut failed: Vec<String> = Vec::new();
         for (index, key) in keys.iter().enumerate() {
@@ -197,7 +200,11 @@ impl DownloadsService {
                 Some(total),
                 Some(key.clone()),
             );
-            if let Ok(mut batch) = self.batch.lock() {
+            {
+                let mut batch = self
+                    .batch
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 batch.queued.retain(|queued| queued != key);
                 batch.active = Some(key.clone());
             }
@@ -208,9 +215,11 @@ impl DownloadsService {
                 }
                 tracing::warn!(%error, %key, "download failed");
                 failed.push(key.clone());
-                if let Ok(mut batch) = self.batch.lock() {
-                    batch.failed.push(key.clone());
-                }
+                self.batch
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .failed
+                    .push(key.clone());
             }
         }
         clear_batch();

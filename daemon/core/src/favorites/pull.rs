@@ -32,26 +32,32 @@ impl super::FavoritesService {
                 .await
                 .is_some();
 
-                let held = self.db.favorites(server_id).await.unwrap_or_default().len();
-                let dirty = self
-                    .db
-                    .dirty_favorites(server_id)
-                    .await
-                    .unwrap_or_default()
-                    .len();
+                let held = match self.db.favorites(server_id).await {
+                    Ok(rows) => rows.len(),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not read stored favorites");
+                        0
+                    }
+                };
+                let dirty = match self.db.dirty_favorites(server_id).await {
+                    Ok(rows) => rows.len(),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not read dirty favorites");
+                        0
+                    }
+                };
                 !(stamped || held > dirty)
             }
             FavoritesSync::Instant => {
-                let last: u64 = self
-                    .db
-                    .meta_get("fav_pull", server_id)
+                match crate::auto_sync::pulled_within(&self.db, "fav_pull", server_id, 15 * 60)
                     .await
-                    .ok()
-                    .flatten()
-                    .and_then(|raw| raw.parse().ok())
-                    .unwrap_or(0);
-                let now = utils::unix_now() as u64;
-                !(last <= now && now - last < 15 * 60)
+                {
+                    Ok(recent) => !recent,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not read the favorites pull time");
+                        true
+                    }
+                }
             }
         }
     }

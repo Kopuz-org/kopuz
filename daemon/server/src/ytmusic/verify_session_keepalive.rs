@@ -21,7 +21,6 @@ pub async fn tick(cookies: &str) -> Result<Option<String>, String> {
         .ok_or_else(|| "SAPISID missing — cannot build SAPISIDHASH".to_string())?;
 
     let resp = super::innertube::http_client()
-        .clone()
         .get(format!("{ORIGIN_YOUTUBE_MUSIC}/verify_session"))
         .header("User-Agent", super::clients::WEB_REMIX.user_agent)
         .header("Accept", "*/*")

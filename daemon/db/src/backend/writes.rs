@@ -5,22 +5,7 @@ use sqlx::SqlitePool;
 
 use crate::{DbError, QueueSnapshot, Source};
 
-pub(crate) fn service_str(s: config::MusicService) -> &'static str {
-    match s {
-        config::MusicService::Jellyfin => "Jellyfin",
-        config::MusicService::Subsonic => "Subsonic",
-        config::MusicService::Custom => "Custom",
-        config::MusicService::YtMusic => "YtMusic",
-        config::MusicService::SoundCloud => "SoundCloud",
-        config::MusicService::AppleMusic => "AppleMusic",
-        config::MusicService::Spotify => "Spotify",
-        config::MusicService::Nextcloud => "Nextcloud",
-        config::MusicService::Clippsly => "Clippsly",
-        config::MusicService::Smb => "Smb",
-        config::MusicService::AudioCd => "AudioCd",
-        config::MusicService::Plugin => "Plugin",
-    }
-}
+use super::rows::service_str;
 
 /// Insert or refresh tracks.
 #[tracing::instrument(skip_all, fields(count = tracks.len(), source = %source.as_str()))]

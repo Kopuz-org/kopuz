@@ -41,6 +41,20 @@ pub fn plugin_error(error: plugin_host::wit::SourceError) -> SourceError {
     plugin::source_error(error)
 }
 
+/// The content type of an image file by its extension; JPEG when unknown.
+pub(crate) fn image_content_type(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        _ => "image/jpeg",
+    }
+}
+
 /// The manifests of the plugins that run in-process.
 pub(crate) fn native_plugins() -> impl Iterator<Item = &'static str> {
     native::PLUGINS.iter().map(|native| native.manifest)

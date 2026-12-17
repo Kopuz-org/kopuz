@@ -165,11 +165,6 @@ async fn submit_one(
             let Some(token) = &creds.listenbrainz_token else {
                 return Outcome::NoCredentials;
             };
-            let auth = if token.contains(' ') {
-                token.clone()
-            } else {
-                format!("Token {token}")
-            };
             let parsed: Option<serde_json::Map<String, serde_json::Value>> = item
                 .listen_info
                 .as_deref()
@@ -179,7 +174,7 @@ async fn submit_one(
                 .map(|m| m.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
             let listen =
                 musicbrainz::make_listen(&item.artist, &item.title, album, info, item.listened_at);
-            musicbrainz::submit_listens(&auth, vec![listen], "import")
+            musicbrainz::submit_listens(token, vec![listen], "import")
                 .await
                 .map(|_| ())
         }

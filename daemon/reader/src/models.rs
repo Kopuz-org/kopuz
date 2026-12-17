@@ -549,6 +549,19 @@ where
     }
 }
 
+impl Album {
+    /// Keep a chosen cover and the other fields of `existing` that a scan cannot relearn.
+    pub fn merge_state(mut self, existing: &Album) -> Album {
+        if self.cover_path.is_none() || existing.manual_cover {
+            self.cover_path = existing.cover_path.clone();
+        }
+        if existing.manual_cover {
+            self.manual_cover = true;
+        }
+        self
+    }
+}
+
 impl Library {
     pub fn new(root_paths: Vec<PathBuf>) -> Self {
         Self {
@@ -567,15 +580,8 @@ impl Library {
 
     pub fn add_album(&mut self, album: Album) {
         if let Some(index) = self.albums.iter().position(|a| a.id == album.id) {
-            let mut new_album = album;
-            let existing = &self.albums[index];
-            if new_album.cover_path.is_none() || existing.manual_cover {
-                new_album.cover_path = existing.cover_path.clone();
-            }
-            if existing.manual_cover {
-                new_album.manual_cover = true;
-            }
-            self.albums[index] = new_album;
+            let merged = album.merge_state(&self.albums[index]);
+            self.albums[index] = merged;
         } else {
             self.albums.push(album);
         }

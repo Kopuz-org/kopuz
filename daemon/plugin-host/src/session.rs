@@ -21,11 +21,7 @@ const MAX_RUNNING: usize = 8;
 
 static RUNNING: Semaphore = Semaphore::const_new(MAX_RUNNING);
 
-const MAX_BIT_DEPTHS: usize = 1_000_000;
-const MAX_BPMS: usize = 1_000_000;
-
-/// CDN URLs are signed per resolve, so old entries are never asked for again.
-const MAX_DECRYPTIONS: usize = 256;
+use crate::host::{MAX_BIT_DEPTHS, MAX_BPMS, MAX_DECRYPTIONS};
 
 /// Requests time out on their own; this stops a plugin that never returns.
 /// A first sync of a large library is one call.

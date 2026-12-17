@@ -46,13 +46,14 @@ pub fn ensure_started() {
     START.call_once(|| {
         crate::ytmusic::ensure_v8_platform();
         let (tx, rx) = mpsc::unbounded_channel::<MintRequest>();
-        let _ = set_minter(tx);
         if let Err(e) = std::thread::Builder::new()
             .name("botguard".into())
             .spawn(move || runtime::run(rx))
         {
             tracing::error!(error = %e, "failed to spawn BotGuard runtime thread");
+            return;
         }
+        let _ = set_minter(tx);
     });
 }
 

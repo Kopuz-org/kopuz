@@ -16,7 +16,7 @@ use super::{
     FavoritesPage, FavoritesSync, LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed,
     Opened, PlaylistMeta, PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RadioStation,
     RemotePlayQueue, SourceError, StorageQuota, StreamInfo, UploadAlbum, UploadFile, UploadTargets,
-    mirror_added, mirror_created,
+    image_content_type, mirror_added, mirror_created,
 };
 
 pub(super) struct PluginSource {
@@ -377,19 +377,6 @@ pub(crate) fn capabilities(declared: &manifest::Capabilities) -> Capabilities {
             remove_from_history: action(manifest::LibraryAction::RemoveFromHistory),
             playlist_details: action(manifest::LibraryAction::PlaylistDetails),
         },
-    }
-}
-
-fn image_content_type(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("png") => "image/png",
-        Some("webp") => "image/webp",
-        _ => "image/jpeg",
     }
 }
 
@@ -886,17 +873,22 @@ impl MediaSource for PluginSource {
         image_path: &Path,
         image_tag: Option<&str>,
     ) -> Result<(), SourceError> {
-        if let Ok(bytes) = tokio::fs::read(image_path).await {
-            let content_type = image_content_type(image_path);
-            match answer(
-                self.session
-                    .set_playlist_image(playlist_id, &bytes, content_type)
-                    .await,
-            ) {
-                Ok(()) | Err(SourceError::Unsupported(_)) => {}
-                Err(error) => {
-                    tracing::debug!(%error, %playlist_id, "playlist image upload failed");
+        match tokio::fs::read(image_path).await {
+            Ok(bytes) => {
+                let content_type = image_content_type(image_path);
+                match answer(
+                    self.session
+                        .set_playlist_image(playlist_id, &bytes, content_type)
+                        .await,
+                ) {
+                    Ok(()) | Err(SourceError::Unsupported(_)) => {}
+                    Err(error) => {
+                        tracing::debug!(%error, %playlist_id, "playlist image upload failed");
+                    }
                 }
+            }
+            Err(error) => {
+                tracing::debug!(%error, %playlist_id, "could not read playlist cover");
             }
         }
         let cover = image_path.to_string_lossy();

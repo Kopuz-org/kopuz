@@ -200,7 +200,7 @@ impl Scrobbler {
         let threshold = listen_threshold(duration_secs);
         let started_at = utils::unix_now();
 
-        if duration_secs < 30 {
+        if duration_secs > 0 && duration_secs < 30 {
             return;
         }
         if track.artist.trim().is_empty() || track.title.trim().is_empty() {
@@ -346,7 +346,7 @@ impl Scrobbler {
         credentials: &Credentials,
         include_ids: bool,
     ) {
-        if track.duration < 30 {
+        if track.duration > 0 && track.duration < 30 {
             return;
         }
         let mb_token = credentials.musicbrainz_token.clone();

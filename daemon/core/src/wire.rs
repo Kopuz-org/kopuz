@@ -200,6 +200,7 @@ mod tests {
 
         let sent = credits(&row);
         assert_eq!(sent[0].key.as_deref(), Some("UC-ada"));
+        assert_eq!(row.credits[0].source.as_ref(), Some(&yt));
     }
 
     /// The persisted queue carries the stamp, so a restart or a source switch never re-keys a row.
@@ -212,6 +213,7 @@ mod tests {
         let stored = serde_json::to_string(&row).unwrap();
         let restored: Track = serde_json::from_str(&stored).unwrap();
 
+        assert_eq!(restored.credits[0].source.as_ref(), Some(&yt));
         assert_eq!(credits(&restored), credits(&row));
     }
 

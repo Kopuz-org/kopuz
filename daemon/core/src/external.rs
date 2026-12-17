@@ -8,9 +8,9 @@
 //! it always does -- the session routes them here instead of to the engine.
 //!
 //! An integration is a sink, not a player: it holds one track. The queue, the
-//! shuffle order and what plays next stay the session's, which is why there is
-//! no `next` here -- an end-of-track report advances kopuz's queue, and the
-//! next track is loaded into whichever of the two can play it.
+//! shuffle order and what plays next stay the session's: an end-of-track
+//! report advances kopuz's queue and the next track is loaded into whichever
+//! of the two can play it, though a remote queue can forward next/previous.
 
 use std::sync::Arc;
 
