@@ -831,6 +831,12 @@ public sealed partial class SettingsPage : KopuzPage
                 connect.Click += async (_, _) =>
                 {
                     connect.IsEnabled = false;
+                    if (!await Imports.CanOpenBrowserAsync())
+                    {
+                        Session.Notify("Kopuz can't open a browser here to connect this.", InfoBarSeverity.Warning);
+                        connect.IsEnabled = true;
+                        return;
+                    }
                     Session.Notify($"Finish connecting {name} in your browser…");
                     if (await Session.Try(cancel => Session.Daemon.Api.AuthenticateIntegrationAsync(new IntegrationId { Id = integration.Id }, cancellationToken: cancel).ResponseAsync))
                         Reload();

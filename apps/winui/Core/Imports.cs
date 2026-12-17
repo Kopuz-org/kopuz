@@ -168,4 +168,52 @@ internal static class Imports
                 return null;
         }
     }
+    // ---- Browser and source checks ----
+
+    private static bool? _canOpenBrowser;
+
+    /// <summary>Whether kopuzd can open a browser on its machine; a daemon elsewhere, or with no desktop, cannot.</summary>
+    public static async Task<bool> CanOpenBrowserAsync()
+    {
+        if (_canOpenBrowser is { } known) return known;
+        try
+        {
+            var access = await Session.Daemon.Api.CanOpenBrowserAsync(new CanOpenBrowserRequest(), cancellationToken: Session.Lifetime);
+            _canOpenBrowser = access.Available;
+        }
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unimplemented)
+        {
+            _canOpenBrowser = true;
+        }
+        catch (RpcException)
+        {
+            return true;
+        }
+        return _canOpenBrowser.Value;
+    }
+
+    /// <summary>Asks kopuzd to reach a new source once, so its state shows at once rather than on the next sync.</summary>
+    public static async Task ValidateAsync(SourceInfo source)
+    {
+        try
+        {
+            var state = await Session.Daemon.Api.ValidateSourceAsync(new SourceId { Id = source.Id }, cancellationToken: Session.Lifetime);
+            switch (state.State)
+            {
+                case SourceState.Offline:
+                    Session.Notify($"{source.Name} was added, but Kopuz can't reach it right now.", InfoBarSeverity.Warning);
+                    break;
+                case SourceState.AuthExpired:
+                    Session.Notify($"{source.Name} was added; sign in to it to see its music.", InfoBarSeverity.Warning);
+                    break;
+            }
+        }
+        catch (RpcException error) when (error.StatusCode != StatusCode.Unimplemented)
+        {
+            Session.Error(error);
+        }
+        catch (RpcException)
+        {
+        }
+    }
 }

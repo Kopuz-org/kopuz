@@ -367,6 +367,11 @@ public sealed partial class SourcesPage : KopuzPage
                 return;
             }
             if (outcome == Imports.BrowserSessionOutcome.Cancelled) return;
+            if (!await Imports.CanOpenBrowserAsync())
+            {
+                Session.Notify($"Kopuz can't open a browser here. Sign in to {source.Name} in a browser on this PC first, then try again.", InfoBarSeverity.Warning);
+                return;
+            }
             Session.Notify("Finish signing in in your browser…");
             if (await Session.Try(token => Session.Daemon.Api.AuthenticateSourceAsync(new SourceId { Id = source.Id }, cancellationToken: token).ResponseAsync))
             {
@@ -450,6 +455,7 @@ public sealed partial class SourcesPage : KopuzPage
             if (created is { Active: false } &&
                 await Dialogs.ConfirmAsync($"Use {created.Name} now?", "Kopuz will switch to it and show its music.", "Use it"))
                 await Session.Daemon.Api.SelectSourceAsync(new SourceId { Id = created.Id }, cancellationToken: Session.Lifetime);
+            if (created is not null) await Imports.ValidateAsync(created);
             await Session.RefreshAsync();
             ReloadShown();
         }
