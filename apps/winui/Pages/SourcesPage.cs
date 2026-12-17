@@ -13,6 +13,8 @@ public sealed partial class SourcesPage : KopuzPage
 
     public SourcesPage()
     {
+        Loaded += (_, _) => Shown = this;
+        Unloaded += (_, _) => { if (Shown == this) Shown = null; };
         var title = new TextBlock { Text = "Music sources", Style = (Style)Application.Current.Resources["PageTitle"] };
         var subtitle = new TextBlock
         {
@@ -273,7 +275,7 @@ public sealed partial class SourcesPage : KopuzPage
         }
     }
 
-    private async Task SignInAsync(SourceInfo source, SignInKind signIn)
+    internal static async Task SignInAsync(SourceInfo source, SignInKind signIn)
     {
         if (signIn == SignInKind.Browser)
         {
@@ -282,7 +284,7 @@ public sealed partial class SourcesPage : KopuzPage
             {
                 Session.Notify($"Signed in to {source.Name}", InfoBarSeverity.Success);
                 await Session.RefreshAsync();
-                Reload();
+                ReloadShown();
             }
             return;
         }
@@ -299,7 +301,7 @@ public sealed partial class SourcesPage : KopuzPage
             }, "Sign in"))
         {
             await Session.RefreshAsync();
-            Reload();
+            ReloadShown();
         }
         password.Password = "";
     }
@@ -315,7 +317,13 @@ public sealed partial class SourcesPage : KopuzPage
         }
     }
 
-    private async Task AddSourceAsync()
+    /// <summary>Picks a service, fills its form, signs in and offers to switch to it; first-run setup uses it too.</summary>
+    /// <summary>Refreshes the Sources page if it is the one showing.</summary>
+    private static void ReloadShown() => Shown?.Reload();
+
+    private static SourcesPage? Shown;
+
+    internal static async Task AddSourceAsync()
     {
         try
         {
@@ -354,7 +362,7 @@ public sealed partial class SourcesPage : KopuzPage
                 await Dialogs.ConfirmAsync($"Use {created.Name} now?", "Kopuz will switch to it and show its music.", "Use it"))
                 await Session.Daemon.Api.SelectSourceAsync(new SourceId { Id = created.Id }, cancellationToken: Session.Lifetime);
             await Session.RefreshAsync();
-            Reload();
+            ReloadShown();
         }
         catch (RpcException error)
         {

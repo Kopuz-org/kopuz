@@ -160,7 +160,7 @@ public sealed partial class SettingsPage : KopuzPage
     }
 
     /// <summary>True only when the daemon applied the edit; a refusal (a managed setting) is a successful RPC.</summary>
-    private static async Task<bool> ApplyAsync(ConfigEdit edit)
+    internal static async Task<bool> ApplyAsync(ConfigEdit edit)
     {
         try
         {
@@ -947,6 +947,14 @@ public sealed partial class SettingsPage : KopuzPage
         var songToasts = new ToggleSwitch { IsOn = SongToasts.Enabled, OnContent = "On", OffContent = "Off", MinWidth = 0 };
         songToasts.Toggled += (_, _) => SongToasts.Enabled = songToasts.IsOn;
         Card("\uE7E7", "Notify me when the song changes", "Shows a Windows notification with the cover while Kopuz is in the background.", songToasts);
+
+        var setupAgain = new Button { Content = "Run setup" };
+        setupAgain.Click += async (_, _) =>
+        {
+            await Controls.FirstRun.StoreAsync(false);
+            Session.Window.ShowFirstRun();
+        };
+        Card("\uE7BE", "Run setup again", "Walk through language, music, look, playback, services and privacy again.", setupAgain);
 
         Header("Troubleshooting");
         Card("", "Detailed logs", "Record more to the log files. Slower; turn it off when you're done.",

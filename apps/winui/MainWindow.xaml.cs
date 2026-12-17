@@ -560,6 +560,7 @@ public sealed partial class MainWindow : Window
         if (Daemon.Connected)
         {
             _ = Session.RefreshAsync();
+            _ = CheckFirstRunAsync();
             _ = RefreshJobsAsync();
         }
         else
