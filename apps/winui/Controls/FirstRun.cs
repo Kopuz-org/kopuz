@@ -17,12 +17,18 @@ public sealed class FirstRun : Grid
     private const string Frontend = "winui";
     private const string Key = "setup_complete";
 
-    private static readonly string[] Steps = ["Welcome", "Your music", "Look", "Playback", "Services", "Privacy", "Ready"];
+    private static readonly (string Title, string Glyph)[] Steps =
+    [
+        ("Welcome", ""), ("Your music", ""), ("Look", ""), ("Playback", ""),
+        ("Services", ""), ("Privacy", ""), ("Ready", ""),
+    ];
 
-    private readonly StackPanel _rail = new() { Spacing = 4, Padding = new Thickness(20, 28, 20, 28) };
-    private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
-    private readonly Button _back = new() { Content = "Back" };
-    private readonly Button _next = new() { Content = "Continue", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+    private readonly StackPanel _steps = new() { Spacing = 2 };
+    private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top };
+    private readonly ScrollViewer _scroller;
+    private readonly TextBlock _progress = new();
+    private readonly Button _back = new() { Content = "Back", MinWidth = 96 };
+    private readonly Button _next = new() { Content = "Continue", MinWidth = 120, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
     private readonly HyperlinkButton _skip = new() { Content = "Skip setup" };
     private readonly Action _closed;
     private int _step;
@@ -50,26 +56,65 @@ public sealed class FirstRun : Grid
     {
         _closed = closed;
         Background = global::Kopuz.Theme.Brush("SolidBackgroundFillColorBaseBrush");
-        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(288) });
         ColumnDefinitions.Add(new ColumnDefinition());
         AutomationProperties.SetName(this, "Set up Kopuz");
 
-        var railBack = new Border { Background = global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush"), Child = _rail };
-        Children.Add(railBack);
+        // The rail: who is asking, where you are, and the way out.
+        var rail = new Grid { Padding = new Thickness(24, 32, 24, 24), RowSpacing = 24 };
+        rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rail.RowDefinitions.Add(new RowDefinition());
+        rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        brand.Children.Add(new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Kopuz.png")), Width = 36, Height = 36 });
+        brand.Children.Add(new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = "Set up Kopuz", Style = Res("BodyStrongTextBlockStyle") },
+                _progress,
+            },
+        });
+        _progress.Style = Res("CaptionTextBlockStyle");
+        _progress.Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush");
+        rail.Children.Add(brand);
+        SetRow(_steps, 1);
+        rail.Children.Add(_steps);
+        SetRow(_skip, 2);
+        rail.Children.Add(_skip);
+        Children.Add(new Border
+        {
+            Background = global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush"),
+            BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = rail,
+        });
 
-        var page = new Grid { Padding = new Thickness(56, 48, 56, 28), RowSpacing = 20, MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left };
+        // The page: the step filling the width, and a footer that stays put.
+        var page = new Grid();
         page.RowDefinitions.Add(new RowDefinition());
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        page.Children.Add(new ScrollViewer { Content = _body, HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
-        var buttons = new Grid();
-        buttons.ColumnDefinitions.Add(new ColumnDefinition());
-        buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        buttons.Children.Add(_skip);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _back, _next } };
-        SetColumn(right, 1);
-        buttons.Children.Add(right);
-        SetRow(buttons, 1);
-        page.Children.Add(buttons);
+        _scroller = new ScrollViewer
+        {
+            Content = new Border { Padding = new Thickness(64, 48, 64, 40), Child = _body },
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        page.Children.Add(_scroller);
+        var footer = new Grid
+        {
+            Padding = new Thickness(64, 16, 64, 16), ColumnSpacing = 8,
+            Background = global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush"),
+            BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(0, 1, 0, 0),
+        };
+        footer.ColumnDefinitions.Add(new ColumnDefinition());
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        SetColumn(_back, 1);
+        SetColumn(_next, 2);
+        footer.Children.Add(_back);
+        footer.Children.Add(_next);
+        SetRow(footer, 1);
+        page.Children.Add(footer);
         SetColumn(page, 1);
         Children.Add(page);
 
@@ -82,26 +127,37 @@ public sealed class FirstRun : Grid
     private void Go(int step)
     {
         _step = Math.Clamp(step, 0, Steps.Length - 1);
-        _rail.Children.Clear();
-        _rail.Children.Add(new TextBlock { Text = "Set up Kopuz", Style = Res("SubtitleTextBlockStyle"), Margin = new Thickness(0, 0, 0, 16) });
+        _progress.Text = $"Step {_step + 1} of {Steps.Length}";
+        _steps.Children.Clear();
         for (var i = 0; i < Steps.Length; i++)
         {
             var current = i == _step;
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new Thickness(10, 7, 10, 7) };
-            row.Children.Add(new FontIcon
+            var done = i < _step;
+            var marker = new Border
             {
-                Glyph = i < _step ? "" : current ? "" : "", FontSize = 12,
-                Foreground = global::Kopuz.Theme.Brush(i <= _step ? "AccentTextFillColorPrimaryBrush" : "TextFillColorTertiaryBrush"),
-            });
+                Width = 28, Height = 28, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(done || current ? 0 : 1),
+                BorderBrush = global::Kopuz.Theme.Brush("ControlStrongStrokeColorDefaultBrush"),
+                Background = done || current ? global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush") : null,
+                Child = done
+                    ? new FontIcon { Glyph = "", FontSize = 12, Foreground = global::Kopuz.Theme.Brush("TextOnAccentFillColorPrimaryBrush") }
+                    : new TextBlock
+                    {
+                        Text = (i + 1).ToString(), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                        Foreground = global::Kopuz.Theme.Brush(current ? "TextOnAccentFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
+                    },
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Padding = new Thickness(10, 8, 10, 8) };
+            row.Children.Add(marker);
             row.Children.Add(new TextBlock
             {
-                Text = Steps[i], FontWeight = current ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = global::Kopuz.Theme.Brush(current ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
+                Text = Steps[i].Title, VerticalAlignment = VerticalAlignment.Center,
+                FontWeight = current ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                Foreground = global::Kopuz.Theme.Brush(current || done ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
             });
-            var item = new Border { Child = row, CornerRadius = new CornerRadius(4) };
+            var item = new Border { Child = row, CornerRadius = new CornerRadius(6) };
             if (current) item.Background = global::Kopuz.Theme.Brush("SubtleFillColorSecondaryBrush");
-            AutomationProperties.SetName(item, $"Step {i + 1} of {Steps.Length}: {Steps[i]}{(current ? ", current" : i < _step ? ", done" : "")}");
-            _rail.Children.Add(item);
+            AutomationProperties.SetName(item, $"Step {i + 1} of {Steps.Length}: {Steps[i].Title}{(current ? ", current" : done ? ", done" : "")}");
+            _steps.Children.Add(item);
         }
         _back.Visibility = _step == 0 ? Visibility.Collapsed : Visibility.Visible;
         _next.Content = _step == 0 ? "Get started" : _step == Steps.Length - 1 ? "Start listening" : "Continue";
@@ -116,6 +172,8 @@ public sealed class FirstRun : Grid
             5 => Privacy(),
             _ => Ready(),
         };
+        UiText.Apply(this);
+        _scroller.ChangeView(null, 0, null, disableAnimation: true);
         if (_body.Content is UIElement content && FrameworkElementAutomationPeer.FromElement(content) is { } peer)
             peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         _next.Focus(FocusState.Programmatic);
@@ -132,7 +190,7 @@ public sealed class FirstRun : Grid
     private static UIElement Welcome()
     {
         var config = Session.Config;
-        var language = new ComboBox { Header = "Language", MinWidth = 280 };
+        var language = new ComboBox { Header = "Language", MinWidth = 320 };
         foreach (var (code, label) in WireText.AvailableLocales)
             language.Items.Add(new ComboBoxItem { Content = label, Tag = code });
         var current = string.IsNullOrEmpty(config?.Language) ? "auto" : config!.Language;
@@ -141,94 +199,255 @@ public sealed class FirstRun : Grid
         {
             if (language.SelectedItem is ComboBoxItem { Tag: string code }) _ = Pages.SettingsPage.ApplyAsync(new ConfigEdit { Language = code });
         };
-        return Page("Welcome to Kopuz", "A few choices and you're listening. Everything here can be changed later in Settings.",
-            new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Kopuz.png")), Width = 72, Height = 72, HorizontalAlignment = HorizontalAlignment.Left },
-            language);
+        var hero = new Grid { ColumnSpacing = 32 };
+        hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        hero.ColumnDefinitions.Add(new ColumnDefinition());
+        hero.Children.Add(new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Kopuz.png")), Width = 112, Height = 112, VerticalAlignment = VerticalAlignment.Top });
+        var words = Heading("Welcome to Kopuz", "Your music from this PC and your services, in one player. A few choices and you're listening; everything here can be changed later in Settings.");
+        words.Children.Add(language);
+        SetColumn(words, 1);
+        hero.Children.Add(words);
+        return Stack(
+            hero,
+            Section("What you get"),
+            Columns(3,
+                Feature("", "One library", "Folders on this PC, YouTube Music, Jellyfin, Navidrome, Plex and more, side by side."),
+                Feature("", "Lyrics and radio", "Word-by-word lyrics, mixes made from what you like, and radio from any song."),
+                Feature("", "Made for Windows", "Mica, your accent color, taskbar controls and notifications.")));
     }
 
     private UIElement Music()
     {
-        var sources = new StackPanel { Spacing = 4 };
+        var sources = new Grid();
         void Show()
         {
+            var cards = Session.Sources.Select(source => (UIElement)Card(Row("", source.Name,
+                Format.Join(source.Authenticated || source.Anonymous ? "Connected" : "Not signed in", source.Active ? "in use" : null)))).ToArray();
             sources.Children.Clear();
-            foreach (var source in Session.Sources)
-                sources.Children.Add(Row("", source.Name, Format.Join(source.Authenticated || source.Anonymous ? "Connected" : "Not signed in", source.Active ? "in use" : null)));
-            if (sources.Children.Count == 0)
-                sources.Children.Add(new TextBlock { Text = "No music yet.", Style = Res("Secondary") });
+            sources.Children.Add(cards.Length == 0
+                ? new TextBlock { Text = "Nothing added yet.", Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") }
+                : Columns(3, cards));
         }
         Show();
-        var folder = Action("", "Add a music folder", "Songs on this PC or a drive.", async () => { await Actions.AddMusicFolderAsync(); await Session.RefreshAsync(); Show(); });
-        var service = Action("", "Connect a service", "YouTube Music, Jellyfin, Navidrome, Plex and more.", async () => { await Pages.SourcesPage.AddSourceAsync(); Show(); });
-        return Page("Your music", "Add a folder, connect a service, or both. Kopuz reads your library in the background while you continue.",
-            folder, service, new TextBlock { Text = "Added so far", Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 12, 0, 0) }, sources);
+        var folder = Choice("", "Add a music folder", "Songs on this PC, an external drive or a network share. Kopuz watches it for new music.", "Choose folder",
+            async () => { await Actions.AddMusicFolderAsync(); await Session.RefreshAsync(); Show(); });
+        var service = Choice("", "Connect a service", "YouTube Music, Jellyfin, Navidrome, Plex, Subsonic and more. Sign in once and its library shows up here.", "Connect",
+            async () => { await Pages.SourcesPage.AddSourceAsync(); Show(); });
+        return Stack(
+            Heading("Your music", "Add a folder, connect a service, or both. Kopuz reads your library in the background while you continue."),
+            Columns(2, folder, service),
+            Section("Added so far"),
+            sources);
     }
 
     private static UIElement Look()
     {
         var window = Session.Window;
-        var looks = new RadioButtons { Header = "Style" };
-        looks.Items.Add("Windows: native Windows 11 navigation, Mica and your accent color");
-        looks.Items.Add("Kopuz: the Kopuz app's own layout and themes");
-        looks.SelectedIndex = window.Look == global::Kopuz.Look.Kopuz ? 1 : 0;
-        looks.SelectionChanged += (_, _) => window.Look = looks.SelectedIndex == 1 ? global::Kopuz.Look.Kopuz : global::Kopuz.Look.Windows;
-        var animations = Switch("Reduce animations", Session.Config?.ReduceAnimations == true, on => new ConfigEdit { ReduceAnimations = on });
-        return Page("Look", "Pick how Kopuz looks. Colour themes are in Settings › Appearance.", looks, animations);
+        var windows = LookCard(global::Kopuz.Look.Windows, "Windows", "Native Windows 11 navigation, Mica and your accent color.");
+        var kopuz = LookCard(global::Kopuz.Look.Kopuz, "Kopuz", "The Kopuz app's own layout, top tabs and color themes.");
+        void Mark()
+        {
+            foreach (var (card, look) in new[] { (windows, global::Kopuz.Look.Windows), (kopuz, global::Kopuz.Look.Kopuz) })
+            {
+                var chosen = window.Look == look;
+                card.BorderBrush = global::Kopuz.Theme.Brush(chosen ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush");
+                card.BorderThickness = new Thickness(chosen ? 2 : 1);
+                AutomationProperties.SetItemStatus(card, chosen ? "Selected" : "");
+            }
+        }
+        foreach (var (card, look) in new[] { (windows, global::Kopuz.Look.Windows), (kopuz, global::Kopuz.Look.Kopuz) })
+            card.Click += (_, _) => { window.Look = look; Mark(); };
+        Mark();
+        return Stack(
+            Heading("Look", "Pick how Kopuz looks. Color themes are in Settings › Appearance."),
+            Columns(2, windows, kopuz),
+            Section("Motion"),
+            Setting("", "Reduce animations", "Turn off page transitions.", Session.Config?.ReduceAnimations == true, on => new ConfigEdit { ReduceAnimations = on }));
     }
 
     private static UIElement Playback()
     {
         var config = Session.Config;
-        return Page("Playback", "How songs play from one to the next.",
-            Switch("Keep playing similar songs when the queue ends", config?.AutoplayRadio == true, on => new ConfigEdit { AutoplayRadio = on }),
-            Switch("Smart crossfade between songs", config?.SmartCrossfade == true, on => new ConfigEdit { SmartCrossfade = on }),
-            Switch("Prefer word-by-word lyrics", config?.PreferWordSyncedLyrics == true, on => new ConfigEdit { PreferWordSyncedLyrics = on }),
-            Switch("Skip explicit tracks", config?.SkipExplicit == true, on => new ConfigEdit { SkipExplicit = on }));
+        return Stack(
+            Heading("Playback", "How songs play from one to the next."),
+            Setting("", "Keep the music going", "Play similar songs when the queue ends.", config?.AutoplayRadio == true, on => new ConfigEdit { AutoplayRadio = on }),
+            Setting("", "Smart crossfade", "Blend songs into each other where it sounds right.", config?.SmartCrossfade == true, on => new ConfigEdit { SmartCrossfade = on }),
+            Setting("", "Prefer word-by-word lyrics", "Show lyrics that follow each word when a source has them.", config?.PreferWordSyncedLyrics == true, on => new ConfigEdit { PreferWordSyncedLyrics = on }),
+            Setting("", "Skip explicit tracks", "Leave out songs marked explicit.", config?.SkipExplicit == true, on => new ConfigEdit { SkipExplicit = on }));
     }
 
     private static UIElement Services()
     {
         var config = Session.Config;
-        var notify = new ToggleSwitch { Header = "Notify me when the song changes while Kopuz is in the background", IsOn = SongToasts.Enabled };
+        var notify = new ToggleSwitch { IsOn = SongToasts.Enabled, OnContent = "On", OffContent = "Off", MinWidth = 0 };
         notify.Toggled += (_, _) => SongToasts.Enabled = notify.IsOn;
-        return Page("Services", "What Kopuz shares with other apps. Last.fm, ListenBrainz and other accounts connect in Settings › Integrations.",
-            Switch("Show what you're playing on Discord", config?.DiscordPresence == true,
+        return Stack(
+            Heading("Services", "What Kopuz shares with other apps. Last.fm, ListenBrainz and other accounts connect in Settings › Integrations."),
+            Setting("", "Show what you're playing on Discord", "Your status shows the song and artist.", config?.DiscordPresence == true,
                 on => new ConfigEdit { DiscordPresence = new OptionalBool { Value = on } }),
-            Switch("Keep running in the notification area when the window closes", config?.MinimizeToTray == true, on => new ConfigEdit { MinimizeToTray = on }),
-            notify);
+            Setting("", "Keep running in the notification area", "Closing the window keeps Kopuz running in the tray.", config?.MinimizeToTray == true,
+                on => new ConfigEdit { MinimizeToTray = on }),
+            SettingRow("", "Notify me when the song changes", "A Windows notification with the cover while Kopuz is in the background.", notify));
     }
 
     private static UIElement Privacy()
     {
         var config = Session.Config;
-        return Page("Privacy", "Kopuz keeps your library and history on this PC.",
-            Switch("Pause listening history", config?.PauseWatchHistory == true, on => new ConfigEdit { PauseWatchHistory = on }),
-            Switch("Check for updates automatically", config?.AutoCheckUpdates != false, on => new ConfigEdit { AutoCheckUpdates = on }));
+        return Stack(
+            Heading("Privacy", "Kopuz keeps your library and history on this PC."),
+            Setting("", "Pause listening history", "Songs you play aren't added to your history or used for recommendations.", config?.PauseWatchHistory == true,
+                on => new ConfigEdit { PauseWatchHistory = on }),
+            Setting("", "Check for updates automatically", "Kopuz asks GitHub for a newer version now and then.", config?.AutoCheckUpdates != false,
+                on => new ConfigEdit { AutoCheckUpdates = on }));
     }
 
-    private static UIElement Ready() =>
-        Page("You're all set", "Your music shows up on Home and in Library as Kopuz reads it. Press Ctrl+K any time to search or run a command.",
-            Row("", "Home", "Picks, recent plays and your sources' feeds."),
-            Row("", "Library", "Songs, albums, artists and playlists."),
-            Row("", "Settings", "Run this setup again from Settings › General."));
+    private static UIElement Ready()
+    {
+        var done = new Border
+        {
+            Width = 72, Height = 72, CornerRadius = new CornerRadius(36), HorizontalAlignment = HorizontalAlignment.Left,
+            Background = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush"),
+            Child = new FontIcon { Glyph = "", FontSize = 32, Foreground = global::Kopuz.Theme.Brush("TextOnAccentFillColorPrimaryBrush") },
+        };
+        return Stack(
+            done,
+            Heading("You're all set", "Your music shows up on Home and in Library as Kopuz reads it."),
+            Columns(3,
+                Feature("", "Home", "Picks, recent plays and your sources' feeds."),
+                Feature("", "Ctrl+K", "Search or run any command from anywhere."),
+                Feature("", "Settings", "Run this setup again from Settings › General.")));
+    }
 
     // ---- Pieces ----
 
-    private static UIElement Page(string title, string description, params UIElement[] content)
+    private static StackPanel Heading(string title, string description)
     {
-        var panel = new StackPanel { Spacing = 14 };
-        var heading = new TextBlock { Text = title, Style = Res("TitleTextBlockStyle") };
+        var panel = new StackPanel { Spacing = 10 };
+        var heading = new TextBlock { Text = title, Style = Res("TitleLargeTextBlockStyle"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level1);
         panel.Children.Add(heading);
-        panel.Children.Add(new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), Margin = new Thickness(0, 0, 0, 12) });
-        foreach (var element in content) panel.Children.Add(element);
+        panel.Children.Add(new TextBlock
+        {
+            Text = description, TextWrapping = TextWrapping.Wrap, Style = Res("BodyTextBlockStyle"), FontSize = 18, MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left,
+            Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
+        });
+        return panel;
+    }
+
+    private static TextBlock Section(string text)
+    {
+        var heading = new TextBlock { Text = text, Style = Res("SubtitleTextBlockStyle"), Margin = new Thickness(0, 16, 0, 0) };
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+        return heading;
+    }
+
+    private static StackPanel Stack(params UIElement[] children)
+    {
+        var panel = new StackPanel { Spacing = 20 };
+        foreach (var child in children) panel.Children.Add(child);
         AutomationProperties.SetLiveSetting(panel, AutomationLiveSetting.Polite);
         return panel;
     }
 
-    private static UIElement Switch(string label, bool on, Func<bool, ConfigEdit> edit)
+    /// <summary>Equal columns across the width, wrapping to new rows.</summary>
+    private static Grid Columns(int count, params UIElement[] items)
     {
-        var toggle = new ToggleSwitch { Header = label, IsOn = on, OnContent = "On", OffContent = "Off" };
+        var grid = new Grid { ColumnSpacing = 16, RowSpacing = 16 };
+        for (var i = 0; i < count; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < (items.Length + count - 1) / count; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var i = 0; i < items.Length; i++)
+        {
+            SetColumn((FrameworkElement)items[i], i % count);
+            SetRow((FrameworkElement)items[i], i / count);
+            grid.Children.Add(items[i]);
+        }
+        return grid;
+    }
+
+    private static Border Card(UIElement child) => new()
+    {
+        Padding = new Thickness(20, 16, 20, 16), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
+        Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorDefaultBrush"),
+        BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"), Child = child,
+    };
+
+    private static Border Feature(string glyph, string title, string text)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(new FontIcon { Glyph = glyph, FontSize = 24, HorizontalAlignment = HorizontalAlignment.Left, Foreground = global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush") });
+        panel.Children.Add(new TextBlock { Text = title, Style = Res("BodyStrongTextBlockStyle") });
+        panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") });
+        var card = Card(panel);
+        card.Padding = new Thickness(20);
+        card.VerticalAlignment = VerticalAlignment.Stretch;
+        return card;
+    }
+
+    /// <summary>A large choice: icon, title, a line about it, and the button that does it.</summary>
+    private static Border Choice(string glyph, string title, string text, string action, Func<Task> run)
+    {
+        var button = new Button { Content = action, HorizontalAlignment = HorizontalAlignment.Left, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        AutomationProperties.SetName(button, title);
+        button.Click += async (_, _) =>
+        {
+            button.IsEnabled = false;
+            try { await run(); }
+            finally { button.IsEnabled = true; }
+        };
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new FontIcon { Glyph = glyph, FontSize = 32, HorizontalAlignment = HorizontalAlignment.Left, Foreground = global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush") });
+        panel.Children.Add(new TextBlock { Text = title, Style = Res("SubtitleTextBlockStyle") });
+        panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), Margin = new Thickness(0, 0, 0, 8) });
+        panel.Children.Add(button);
+        var card = Card(panel);
+        card.Padding = new Thickness(24);
+        card.VerticalAlignment = VerticalAlignment.Stretch;
+        return card;
+    }
+
+    /// <summary>A selectable look with a small drawing of its layout.</summary>
+    private static Button LookCard(global::Kopuz.Look look, string title, string text)
+    {
+        var preview = new Grid { Height = 150, CornerRadius = new CornerRadius(6), Background = global::Kopuz.Theme.Brush("SolidBackgroundFillColorTertiaryBrush") };
+        Brush Fill(string key) => global::Kopuz.Theme.Brush(key);
+        if (look == global::Kopuz.Look.Windows)
+        {
+            // Left navigation, content, player bar along the bottom.
+            preview.Children.Add(new Border { Width = 56, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 28), Background = Fill("LayerFillColorDefaultBrush") });
+            for (var i = 0; i < 4; i++)
+                preview.Children.Add(new Border { Width = 36, Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10, 14 + i * 16, 0, 0), Background = Fill(i == 0 ? "AccentFillColorDefaultBrush" : "ControlStrongFillColorDefaultBrush") });
+            for (var i = 0; i < 3; i++)
+                preview.Children.Add(new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(72 + i * 62, 30, 0, 0), Background = Fill("ControlFillColorDefaultBrush") });
+        }
+        else
+        {
+            // Top tabs, a playlists panel and content, player bar along the bottom.
+            for (var i = 0; i < 4; i++)
+                preview.Children.Add(new Border { Width = 34, Height = 12, CornerRadius = new CornerRadius(6), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10 + i * 40, 10, 0, 0), Background = Fill(i == 0 ? "AccentFillColorDefaultBrush" : "ControlStrongFillColorDefaultBrush") });
+            preview.Children.Add(new Border { Width = 64, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 32, 0, 28), Background = Fill("LayerFillColorDefaultBrush") });
+            for (var i = 0; i < 3; i++)
+                preview.Children.Add(new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(80 + i * 62, 42, 0, 0), Background = Fill("ControlFillColorDefaultBrush") });
+        }
+        preview.Children.Add(new Border { Height = 28, VerticalAlignment = VerticalAlignment.Bottom, Background = Fill("LayerFillColorAltBrush") });
+        preview.Children.Add(new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 7), Background = Fill("AccentFillColorDefaultBrush") });
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(preview);
+        panel.Children.Add(new TextBlock { Text = title, Style = Res("SubtitleTextBlockStyle") });
+        panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") });
+        var card = new Button
+        {
+            Content = panel, Padding = new Thickness(16), CornerRadius = new CornerRadius(8),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+            Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorDefaultBrush"),
+        };
+        AutomationProperties.SetName(card, $"{title} look: {text}");
+        return card;
+    }
+
+    /// <summary>A Windows Settings style row: icon, title and line, and a switch saved to kopuzd.</summary>
+    private static Border Setting(string glyph, string title, string text, bool on, Func<bool, ConfigEdit> edit)
+    {
+        var toggle = new ToggleSwitch { IsOn = on, OnContent = "On", OffContent = "Off", MinWidth = 0 };
         var reverting = false;
         toggle.Toggled += async (_, _) =>
         {
@@ -247,33 +466,41 @@ public sealed class FirstRun : Grid
             toggle.IsOn = !wanted;
             reverting = false;
         };
-        return toggle;
+        return SettingRow(glyph, title, text, toggle);
     }
 
-    private static Button Action(string glyph, string title, string detail, Func<Task> run)
+    private static Border SettingRow(string glyph, string title, string text, Control control)
     {
-        var button = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 12, 16, 12) };
-        button.Content = Row(glyph, title, detail);
-        AutomationProperties.SetName(button, title);
-        button.Click += async (_, _) =>
-        {
-            button.IsEnabled = false;
-            try { await run(); }
-            finally { button.IsEnabled = true; }
-        };
-        return button;
+        var grid = new Grid { ColumnSpacing = 16, MinHeight = 44 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
+        var words = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        words.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
+        words.Children.Add(new TextBlock { Text = text, Style = Res("CaptionTextBlockStyle"), TextWrapping = TextWrapping.Wrap, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") });
+        SetColumn(words, 1);
+        grid.Children.Add(words);
+        control.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetName(control, title);
+        SetColumn(control, 2);
+        grid.Children.Add(control);
+        var card = Card(grid);
+        card.Padding = new Thickness(16, 12, 16, 12);
+        card.CornerRadius = new CornerRadius(4);
+        return card;
     }
 
     private static UIElement Row(string glyph, string title, string? detail)
     {
-        var grid = new Grid { ColumnSpacing = 16, Padding = new Thickness(0, 4, 0, 4) };
+        var grid = new Grid { ColumnSpacing = 14 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = title });
+        text.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis });
         if (!string.IsNullOrEmpty(detail))
-            text.Children.Add(new TextBlock { Text = detail, Style = Res("CaptionTextBlockStyle"), TextWrapping = TextWrapping.Wrap, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") });
+            text.Children.Add(new TextBlock { Text = detail, Style = Res("CaptionTextBlockStyle"), Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") });
         SetColumn(text, 1);
         grid.Children.Add(text);
         return grid;
