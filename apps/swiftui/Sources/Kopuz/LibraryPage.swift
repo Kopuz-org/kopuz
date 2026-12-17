@@ -1,3 +1,4 @@
+import AppKit
 import KopuzProto
 import SwiftUI
 
@@ -35,50 +36,82 @@ struct PlayButtons: View {
     var play: () -> Void
     var shuffle: () -> Void
     private var playback: Playback { .shared }
+    @Environment(\.pageContentWidth) private var content
+    @Environment(\.actionRoom) private var room
 
     var body: some View {
         // Icons alone when the labels do not fit, so the pair never holds a narrow column (the
-        // inspector open on a small window) wider than the window.
-        ViewThatFits(in: .horizontal) {
-            buttons(labelled: true)
-            buttons(labelled: false)
-        }
+        // inspector open on a small window) wider than the window. The room comes down from the
+        // page: measuring the pair in place laid out both versions again on every width change.
+        Pair(
+            state: playback.state(of: target),
+            shuffling: playback.state(of: target, shuffle: true) == .loading,
+            labelled: (room ?? content - 56) >= Self.labelledWidth + Self.siblings,
+            play: { playback.press(target, start: play) },
+            shuffle: shuffle
+        )
     }
 
-    private func buttons(labelled: Bool) -> some View {
-        let state = playback.state(of: target)
-        let shuffling = playback.state(of: target, shuffle: true) == .loading
-        return HStack(spacing: 10) {
-            Button {
-                playback.press(target, start: play)
-            } label: {
-                Group {
-                    if labelled { PlayLabel(state: state) } else { PlayGlyph(state: state) }
-                }
-                .fontWeight(.semibold)
-                .foregroundStyle(.primary)
-            }
-            .pageAction(prominent: true, circle: !labelled)
-            .help(state.help)
-            .accessibilityLabel(state.help)
-            Button(action: shuffle) {
-                if labelled {
-                    Label {
-                        Text(fluent("shuffle"))
-                    } icon: {
-                        if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
+    /// Room left in a row for the circle buttons that sit beside the pair (Select All, More).
+    static let siblings: CGFloat = 100
+
+    @MainActor private static var widths: [String: CGFloat] = [:]
+
+    /// The labelled pair's width in the current language, Pause being the longer title in some.
+    static var labelledWidth: CGFloat {
+        let key = [fluent("play"), fluent("pause"), fluent("shuffle")].joined(separator: "\u{1F}")
+        if let width = widths[key] { return width }
+        let width = [Playback.State.idle, .playing].map { state in
+            NSHostingView(rootView: Pair(state: state, shuffling: false, labelled: true, play: {}, shuffle: {}))
+                .fittingSize.width
+        }.max() ?? 0
+        widths[key] = width
+        return width
+    }
+
+    private struct Pair: View {
+        let state: Playback.State
+        let shuffling: Bool
+        let labelled: Bool
+        let play: () -> Void
+        let shuffle: () -> Void
+
+        var body: some View {
+            HStack(spacing: 10) {
+                Button(action: play) {
+                    Group {
+                        if labelled { PlayLabel(state: state) } else { PlayGlyph(state: state) }
                     }
-                } else if shuffling {
-                    PlayGlyph(state: .loading)
-                } else {
-                    Image(systemName: "shuffle")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
                 }
+                .pageAction(prominent: true, circle: !labelled)
+                .help(state.help)
+                .accessibilityLabel(state.help)
+                Button(action: shuffle) {
+                    if labelled {
+                        Label {
+                            Text(fluent("shuffle"))
+                        } icon: {
+                            if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
+                        }
+                    } else if shuffling {
+                        PlayGlyph(state: .loading)
+                    } else {
+                        Image(systemName: "shuffle")
+                    }
+                }
+                .pageAction(circle: !labelled)
+                .help(fluent("shuffle"))
+                .accessibilityLabel(fluent("shuffle"))
             }
-            .pageAction(circle: !labelled)
-            .help(fluent("shuffle"))
-            .accessibilityLabel(fluent("shuffle"))
         }
     }
+}
+
+extension EnvironmentValues {
+    /// The width an action row has, where a header knows it better than the page's width does.
+    @Entry var actionRoom: CGFloat?
 }
 
 struct SongsTable: View {

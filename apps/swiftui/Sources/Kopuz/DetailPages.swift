@@ -92,16 +92,19 @@ struct DetailHeader<Byline: View, Actions: View>: View {
     var onCover: (() -> Void)?
     @ViewBuilder var byline: Byline
     @ViewBuilder var actions: Actions
-    @State private var large = false
+    @Environment(\.pageContentWidth) private var width
 
     var body: some View {
+        let cover = headerCoverSize(width)
+        let large = cover >= 230
         let titleSize: CGFloat = large ? 30 : 25
-        HStack(alignment: .bottom, spacing: large ? 30 : 22) {
+        let spacing: CGFloat = large ? 30 : 22
+        HStack(alignment: .bottom, spacing: spacing) {
             HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, hq: true)
                 .cover(radius: 10)
                 .modifier(HeaderCoverAction(action: onCover))
                 .modifier(HeaderCoverMenu(menu: coverMenu, artwork: artwork, name: pictureName))
-                .containerRelativeFrame(.horizontal) { width, _ in headerCoverSize(width) }
+                .frame(width: cover)
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
@@ -129,6 +132,7 @@ struct DetailHeader<Byline: View, Actions: View>: View {
                         .padding(.top, 10)
                 }
                 actions
+                    .environment(\.actionRoom, width - 56 - cover - spacing)
                     .padding(.top, 16)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,7 +140,6 @@ struct DetailHeader<Byline: View, Actions: View>: View {
         .padding(.horizontal, 28)
         .padding(.top, 24)
         .frame(minWidth: 0, maxWidth: .infinity)
-        .onGeometryChange(for: Bool.self) { headerCoverSize($0.size.width) >= 230 } action: { large = $0 }
         .background(alignment: .top) {
             HeaderWash(artwork: artwork, mosaic: mosaic, symbol: symbol)
         }
@@ -183,13 +186,16 @@ struct ArtistHeader<Actions: View>: View {
     /// Uploads a new photo from a click on the current one, where the source edits tags.
     var changePhoto: (() -> Void)?
     @ViewBuilder var actions: Actions
-    @State private var large = false
+    @Environment(\.pageContentWidth) private var width
 
     var body: some View {
-        HStack(alignment: .center, spacing: large ? 34 : 24) {
+        let side = headerCoverSize(width) * 0.85
+        let large = side >= 200
+        let spacing: CGFloat = large ? 34 : 24
+        HStack(alignment: .center, spacing: spacing) {
             photo
                 .modifier(HeaderCoverMenu(menu: photoMenu, artwork: artwork, name: name))
-                .containerRelativeFrame(.horizontal) { width, _ in headerCoverSize(width) * 0.85 }
+                .frame(width: side)
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
             VStack(alignment: .leading, spacing: 0) {
                 Text(name)
@@ -215,6 +221,7 @@ struct ArtistHeader<Actions: View>: View {
                         .padding(.top, 10)
                 }
                 actions
+                    .environment(\.actionRoom, width - 56 - side - spacing)
                     .padding(.top, 16)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,7 +229,6 @@ struct ArtistHeader<Actions: View>: View {
         .padding(.horizontal, 28)
         .padding(.top, 24)
         .frame(minWidth: 0, maxWidth: .infinity)
-        .onGeometryChange(for: Bool.self) { headerCoverSize($0.size.width) * 0.85 >= 200 } action: { large = $0 }
         .background(alignment: .top) {
             HeaderWash(artwork: artwork, symbol: "music.microphone")
         }

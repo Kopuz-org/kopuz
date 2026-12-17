@@ -446,12 +446,21 @@ private struct Extras: View {
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             if showVolume {
-                if slider {
+                // Both stay built and the bar's width picks which one shows: swapping them in and
+                // out made every resize that crossed the threshold, a sidebar closing among them,
+                // build a slider in the frame that has to land the new layout.
+                ZStack(alignment: .trailing) {
                     VolumeRow(showsMaximum: false)
                         .controlSize(.small)
-                        .frame(width: PlayerBar.sliderWidth)
-                } else {
+                        .frame(width: slider ? PlayerBar.sliderWidth : 0)
+                        .opacity(slider ? 1 : 0)
+                        .disabled(!slider)
+                        .accessibilityHidden(!slider)
                     VolumeButton(showsOutput: compact)
+                        .frame(width: slider ? 0 : nil)
+                        .opacity(slider ? 0 : 1)
+                        .disabled(slider)
+                        .accessibilityHidden(slider)
                 }
             }
         }
@@ -524,6 +533,7 @@ struct SplitPage: ViewModifier {
                 // the scroll edge effect still reach the column's edges.
                 .contentMargins(.horizontal, Self.margin(width: width), for: .scrollContent)
                 .environment(\.pageMargin, Self.margin(width: width))
+                .environment(\.pageColumn, width)
                 .frame(width: width, height: proxy.size.height)
                 // Only the moving inspector can cover the document's trailing edge.
                 // Keep this path fixed when the sidebar changes the leading safe area.
@@ -560,6 +570,12 @@ extension View {
 
 extension EnvironmentValues {
     @Entry var pageMargin: CGFloat = 0
+    /// The detail column's width, handed down in the pass that lays the page out so a view can
+    /// pick its arrangement from it without measuring itself and laying out a second time.
+    @Entry var pageColumn: CGFloat = .infinity
+
+    /// The width a page's content gets inside the Page Width cap.
+    var pageContentWidth: CGFloat { max(0, pageColumn - 2 * pageMargin) }
 }
 
 extension SplitPage {

@@ -165,7 +165,7 @@ struct LibraryGridPage: View {
     @State private var error: String?
     @State private var retry = 0
     @State private var selection = RowSelection()
-    @State private var gridColumns = 4
+    @State private var gridWidth = GridWidth()
     @State private var compactControls = true
     @State private var typeAhead = GridCursor()
     @FocusState private var focused: Bool
@@ -183,7 +183,9 @@ struct LibraryGridPage: View {
     private var folder: Kopuz_V1_PlaylistFolderInfo? { daemon.folders.first { $0.id == folderID } }
     private var folderMissing: Bool { folderID != nil && folder == nil }
     private var title: String { folderID == nil ? fluent(facet.rawValue) : (folder?.name ?? fluent("pinned_folder")) }
-    private var columns: Int { list ? 1 : gridColumns }
+    /// What the arrow keys step by. Only the key handler reads it: the grid lays its own
+    /// columns out, so a width change does not evaluate this page again.
+    private var columns: Int { list ? 1 : max(1, Int((gridWidth.value + 18) / CGFloat(size + 18))) }
 
     private struct Request: Equatable {
         let filter: LibraryFilter
@@ -319,7 +321,8 @@ struct LibraryGridPage: View {
     }
 
     private func grid(_ cards: [LibraryCard], proxy: ScrollViewProxy) -> some View {
-        let items = Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: columns)
+        let items = [list ? GridItem(.flexible(), alignment: .top)
+                          : GridItem(.adaptive(minimum: CGFloat(size)), spacing: 18, alignment: .top)]
         let selected = selection.picked.compactMap { cards.indices.contains($0) ? cards[$0] : nil }
         return ScrollView {
             LazyVGrid(columns: items, spacing: list ? 4 : 24) {
@@ -342,12 +345,10 @@ struct LibraryGridPage: View {
                         .id(card.id)
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [gridWidth] in gridWidth.value = $0 }
             .padding(.horizontal, 28).padding(.vertical, 6)
         }
         .belowPinnedControls()
-        .onGeometryChange(for: Int.self) { [size] proxy in
-            max(1, Int((proxy.size.width - 56 + 18) / CGFloat(size + 18)))
-        } action: { gridColumns = $0 }
         .focusable().focusEffectDisabled().focused($focused)
         .onCommand(#selector(NSText.selectAll(_:))) { selection.selectAll(cards.count) }
         .onKeyPress(phases: [.down, .repeat]) { key in handle(key, cards: cards, proxy: proxy) }
@@ -559,4 +560,10 @@ struct GridOptions: View {
             }
         }
     }
+}
+
+/// The grid's width for keyboard steps, kept out of observation so a resize does not redraw the page.
+@MainActor
+private final class GridWidth {
+    var value: CGFloat = 0
 }
