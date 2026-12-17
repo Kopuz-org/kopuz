@@ -58,11 +58,17 @@ public sealed partial class PlayerBar : UserControl
         LeftColumn.MinWidth = width < 700 ? 120 : 200;
     }
 
+    internal void RefreshLanguage()
+    {
+        Update();
+        UpdateDevices();
+    }
+
     private void Update()
     {
         var track = Session.Daemon.Connected ? Session.Daemon.Track : null;
-        TitleText.Text = track?.Title ?? "Nothing playing";
-        ArtistText.Text = track?.Artist ?? (Session.Daemon.Connected ? "" : "Not connected");
+        TitleText.Text = track?.Title ?? WireText.T("Nothing playing");
+        ArtistText.Text = track?.Artist ?? (Session.Daemon.Connected ? "" : WireText.T("Not connected"));
         ArtistLink.IsEnabled = track?.Credits.Any(credit => credit.HasKey) == true;
         TitleLink.IsEnabled = MoreButton.IsEnabled = track is not null;
         Art.SetKey(Cover, Art.For(track));
@@ -77,7 +83,7 @@ public sealed partial class PlayerBar : UserControl
         FavoriteButton.IsEnabled = track is not null && Session.FavoritesKnown;
         FavoriteButton.IsChecked = favorite;
         FavoriteGlyph.Glyph = favorite ? "" : "";
-        var label = favorite ? "Remove from favorites" : "Add to favorites";
+        var label = WireText.T(favorite ? "Remove from favorites" : "Add to favorites");
         AutomationProperties.SetName(FavoriteButton, label);
         ToolTipService.SetToolTip(FavoriteButton, label);
         ApplyWidth(ActualWidth);
@@ -106,10 +112,10 @@ public sealed partial class PlayerBar : UserControl
             ? global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush")
             : global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
         var label = remote
-            ? $"Playing on {state!.External.Device}"
+            ? WireText.F("Playing on { $device }", state!.External.Device)
             : route is not null && route.Name.Length > 0
-                ? $"Output: {route.Name}"
-                : "Audio output and devices";
+                ? $"{WireText.T("Output:")} {route.Name}"
+                : WireText.T("Audio output and devices");
         AutomationProperties.SetName(DevicesButton, label);
         ToolTipService.SetToolTip(DevicesButton, label);
     }

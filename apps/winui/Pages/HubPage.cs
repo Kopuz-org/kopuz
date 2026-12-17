@@ -98,7 +98,7 @@ public sealed partial class HubPage : KopuzPage
             var authButtons = new List<Button> { signIn, register };
             foreach (var (provider, label) in new[] { (HubOauthProvider.Google, "Google"), (HubOauthProvider.Apple, "Apple"), (HubOauthProvider.Facebook, "Facebook") })
             {
-                var oauth = new Button { Content = $"Continue with {label}", HorizontalAlignment = HorizontalAlignment.Stretch };
+                var oauth = new Button { Content = WireText.F("Continue with { $provider }", label), HorizontalAlignment = HorizontalAlignment.Stretch };
                 oauth.Click += async (_, _) =>
                 {
                     if (authButtons.Any(button => !button.IsEnabled)) return;

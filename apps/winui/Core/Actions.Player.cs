@@ -13,7 +13,7 @@ internal static partial class Actions
         var now = Session.Daemon.Speed;
         var sub = new MenuFlyoutSubItem
         {
-            Text = Math.Abs(now - 1) < .01 ? "Playback speed" : $"Playback speed · {now:0.##}×",
+            Text = Math.Abs(now - 1) < .01 ? "Playback speed" : $"{WireText.T("Playback speed")} · {now:0.##}×",
             Icon = new FontIcon { Glyph = "" },
         };
         foreach (var speed in Speeds)
@@ -33,7 +33,7 @@ internal static partial class Actions
         sub.Items.Add(off);
         foreach (var minutes in SleepTimer.Minutes)
         {
-            var item = new RadioMenuFlyoutItem { Text = $"{minutes} minutes", GroupName = "sleep" };
+            var item = new RadioMenuFlyoutItem { Text = WireText.F("{ $count } minutes", minutes.ToString()), GroupName = "sleep" };
             item.Click += (_, _) => SleepTimer.After(minutes);
             sub.Items.Add(item);
         }
@@ -56,7 +56,8 @@ internal static partial class Actions
                 Text = value == 0 ? "No rating" : new string('★', (int)value) + new string('☆', 5 - (int)value),
                 GroupName = "stars",
             };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, value == 0 ? "No rating" : $"{value} of 5 stars");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, value == 0
+                ? WireText.T("No rating") : WireText.F("{ $count } of 5 stars", value.ToString()));
             item.Click += (_, _) => _ = Session.RateAsync(key, value);
             sub.Items.Add(item);
             items.Add((value, item));
@@ -64,7 +65,7 @@ internal static partial class Actions
         void Update()
         {
             var now = Session.Rating(key);
-            sub.Text = !Session.RatingsKnown ? "Rate · loading…" : now > 0 ? $"Rating · {new string('★', (int)now)}" : "Rate";
+            sub.Text = !Session.RatingsKnown ? "Rate · loading…" : now > 0 ? $"{WireText.T("Rating")} · {new string('★', (int)now)}" : "Rate";
             foreach (var (value, item) in items) item.IsChecked = Session.RatingsKnown && now == value;
         }
         Update();

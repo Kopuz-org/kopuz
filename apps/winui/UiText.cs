@@ -8,13 +8,63 @@ namespace Kopuz;
 
 internal static partial class WireText
 {
-    /// <summary>GPUI's English wording back to its key, so text worded the same here takes GPUI's translation.</summary>
-    private static readonly Lazy<Dictionary<string, string>> ReverseEnglish = new(() =>
+    /// <summary>GPUI's English wording back to every key that uses it, so text worded the same here takes GPUI's translation.</summary>
+    private static readonly Lazy<Dictionary<string, List<string>>> ReverseEnglish = new(BuildReverseEnglish);
+
+    private static Dictionary<string, List<string>> BuildReverseEnglish()
     {
-        var reverse = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, value) in English.Value) reverse.TryAdd(Normal(value), key);
+        var reverse = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in English.Value)
+        {
+            if (!reverse.TryGetValue(Normal(value), out var keys)) reverse[Normal(value)] = keys = [];
+            keys.Add(key);
+        }
         return reverse;
-    });
+    }
+
+    /// <summary>
+    /// The best of GPUI's translations for this English text. One English word can sit under several keys, such as
+    /// "Songs" the heading and "songs" the count; prefer one worded with the same capitals, and only ones translated.
+    /// </summary>
+    private static string? Shared(string english)
+    {
+        if (!ReverseEnglish.Value.TryGetValue(Normal(english), out var keys)) return null;
+        string? fallback = null;
+        string? otherCase = null;
+        foreach (var key in keys)
+        {
+            if (!Current().TryGetValue(key, out var local) || local.Length == 0) continue;
+            var source = English.Value.GetValueOrDefault(key) ?? "";
+            if (local.Equals(source, StringComparison.Ordinal)) continue;
+            if (Normal(source).Equals(Normal(english), StringComparison.Ordinal) && SameCase(local, english)) return local;
+            if (SameCase(local, english)) fallback ??= local;
+            otherCase ??= local;
+        }
+        return fallback ?? otherCase;
+    }
+
+    // These single-line Fluent messages have one named variable. Substitute it once so names stay literal.
+    public static string F(string template, string value)
+    {
+        var start = template.IndexOf("{ $", StringComparison.Ordinal);
+        if (start < 0) return T(template);
+        var end = template.IndexOf('}', start);
+        if (end < 0) return T(template);
+        var variable = template[start..(end + 1)];
+        var local = T(template);
+        return (local.Contains(variable, StringComparison.Ordinal) ? local : template).Replace(variable, value);
+    }
+
+    /// <summary>Whether a translation starts with a capital where the English does, in scripts that have capitals.</summary>
+    private static bool SameCase(string local, string english)
+    {
+        var first = local.FirstOrDefault(char.IsLetter);
+        var source = english.FirstOrDefault(char.IsLetter);
+        if (first == default || source == default || char.ToUpperInvariant(first) == char.ToLowerInvariant(first)) return true;
+        var letters = local.Where(char.IsLetter).ToArray();
+        if (letters.Length > 1 && letters.All(char.IsUpper) && english.Any(char.IsLower)) return false;
+        return char.IsUpper(first) == char.IsUpper(source);
+    }
 
     private static string Normal(string text) => text.Trim().TrimEnd('…', ':').Trim();
 
@@ -46,7 +96,6 @@ internal static partial class WireText
             if (line.Length == 0 || !char.IsLetter(line[0])) continue;
             var separator = line.IndexOf(" = ", StringComparison.Ordinal);
             if (separator < 1) continue;
-            // The one placeable these files use is a literal brace, written {"{"} as Fluent requires.
             values.TryAdd(line[..separator], line[(separator + 3)..].Trim().Replace("{\"{\"}", "{"));
         }
         return values;
@@ -59,16 +108,17 @@ internal static partial class WireText
     public static string T(string english)
     {
         if (english.Length == 0 || ActiveLocale.Equals("en", StringComparison.OrdinalIgnoreCase)) return english;
-        // "Search…   Ctrl+K": the words translate, the key hint stays as typed.
-        var gap = english.IndexOf("   ", StringComparison.Ordinal);
-        if (gap > 0) return T(english[..gap]) + english[gap..];
-        string? local = null;
-        if (ReverseEnglish.Value.TryGetValue(Normal(english), out var key) && Current().TryGetValue(key, out var shared) && shared.Length > 0
-            && !shared.Equals(English.Value.GetValueOrDefault(key), StringComparison.Ordinal))
-            local = shared;
-        // Text only this app has: its own list, line by line against Strings/en.txt.
-        local ??= Own().GetValueOrDefault(Normal(english));
-        if (local is null) return english;
+        var local = Own().GetValueOrDefault(Normal(english)) ?? Shared(english);
+        if (local is null)
+        {
+            // Prefer a complete translation before splitting off a keyboard hint.
+            var gap = english.IndexOf("   ", StringComparison.Ordinal);
+            if (gap > 0) return T(english[..gap]) + english[gap..];
+            var shortcut = english.LastIndexOf(" (", StringComparison.Ordinal);
+            if (shortcut > 0 && english.EndsWith(')') && english.AsSpan(shortcut).Contains('+'))
+                return T(english[..shortcut]) + english[shortcut..];
+            return english;
+        }
         var trimmed = english.TrimEnd();
         var suffix = trimmed.EndsWith('…') ? "…" : trimmed.EndsWith(':') ? ":" : "";
         return suffix.Length > 0 && !local.EndsWith(suffix, StringComparison.Ordinal) ? local + suffix : local;
@@ -79,28 +129,69 @@ internal static partial class WireText
 /// Puts a tree's interface text into the active language. Lists and grids are left alone, along with the names a
 /// page shows for a song, album, artist or playlist, so data never changes even when it happens to match a label.
 /// </summary>
-internal static class UiText
+internal sealed partial class UiText : DependencyObject
 {
     private static readonly HashSet<string> DataNames = new(StringComparer.Ordinal)
     {
         "TitleText", "ArtistText", "SubtitleText", "AlbumText", "MetaText", "Facts", "DescriptionText", "AppTitle", "HeaderText", "StraplineText",
-        "MetaValue",
+        "MetaValue", "MiniTitle", "MiniArtist", "SourceText",
     };
 
     public static bool Active => !WireText.ActiveLocale.Equals("en", StringComparison.OrdinalIgnoreCase);
 
+    // Controls can survive several language changes. Keep the source per property, since
+    // translating the last rendered string back to English is ambiguous.
+    private sealed class Originals
+    {
+        public Dictionary<string, (string Source, string Rendered)> Values { get; } = new();
+    }
+
+    // Keep the originals on the native XAML object, even when WinRT replaces its managed wrapper.
+    private static readonly DependencyProperty OriginalsProperty = DependencyProperty.RegisterAttached(
+        "Originals", typeof(object), typeof(UiText), new PropertyMetadata(null));
+
+    internal static string Localize(DependencyObject owner, string property, string value)
+    {
+        var entries = (owner.GetValue(OriginalsProperty) as Originals)?.Values;
+        var source = entries is not null && entries.TryGetValue(property, out var previous) && previous.Rendered == value
+            ? previous.Source : value;
+        var rendered = WireText.T(source);
+        if (rendered != source)
+        {
+            if (entries is null)
+            {
+                var originals = new Originals();
+                owner.SetValue(OriginalsProperty, originals);
+                entries = originals.Values;
+            }
+            entries[property] = (source, rendered);
+        }
+        else
+            entries?.Remove(property);
+        return rendered;
+    }
+
     public static void Apply(DependencyObject? root)
     {
-        if (root is null || !Active) return;
+        if (root is null) return;
         Walk(root);
     }
 
     private static void Walk(DependencyObject element)
     {
-        if (element is SelectorItem or ItemsRepeater) return;
+        if (element is SelectorItem) return;
         if (element is FrameworkElement { Name: { Length: > 0 } name } && DataNames.Contains(name)) return;
         if (element is NavigationViewItem { Tag: string tag } && tag.StartsWith("playlist:", StringComparison.Ordinal)) return;
         Translate(element);
+        // Writing to a control's template children breaks their bindings on the next change.
+        if (element is AutoSuggestBox search)
+        {
+            if (search.FindName("TextBox") is TextBox input && AutomationProperties.GetName(search) is { Length: > 0 } nameForInput)
+                AutomationProperties.SetName(input, nameForInput);
+            return;
+        }
+        if (element is NavigationViewItem or NavigationViewItemHeader or TextBox or ComboBox
+            or SelectorBarItem or ToggleSwitch or ContentControl { Content: string }) return;
         var count = VisualTreeHelper.GetChildrenCount(element);
         for (var i = 0; i < count; i++) Walk(VisualTreeHelper.GetChild(element, i));
     }
@@ -110,41 +201,55 @@ internal static class UiText
         switch (element)
         {
             case TextBlock text when text.Inlines.Count <= 1 && text.Text.Length > 0:
-                text.Text = WireText.T(text.Text);
+                text.Text = Localize(element, "Text", text.Text);
                 break;
             case ToggleSwitch toggle:
-                if (toggle.Header is string header) toggle.Header = WireText.T(header);
-                if (toggle.OnContent is string on) toggle.OnContent = WireText.T(on);
-                if (toggle.OffContent is string off) toggle.OffContent = WireText.T(off);
+                if (toggle.Header is string header) toggle.Header = Localize(element, "Header", header);
+                if (toggle.OnContent is string on) toggle.OnContent = Localize(element, "OnContent", on);
+                if (toggle.OffContent is string off) toggle.OffContent = Localize(element, "OffContent", off);
                 break;
             case TextBox box:
-                if (box.Header is string boxHeader) box.Header = WireText.T(boxHeader);
-                box.PlaceholderText = WireText.T(box.PlaceholderText);
+                if (box.Header is string boxHeader) box.Header = Localize(element, "Header", boxHeader);
+                box.PlaceholderText = Localize(element, "PlaceholderText", box.PlaceholderText);
                 break;
             case AutoSuggestBox suggest:
-                suggest.PlaceholderText = WireText.T(suggest.PlaceholderText);
+                suggest.PlaceholderText = Localize(element, "PlaceholderText", suggest.PlaceholderText);
                 break;
             case ComboBox combo when combo.Header is string comboHeader:
-                combo.Header = WireText.T(comboHeader);
+                combo.Header = Localize(element, "Header", comboHeader);
                 break;
             case SelectorBarItem tab:
-                tab.Text = WireText.T(tab.Text);
+                tab.Text = Localize(element, "Text", tab.Text);
                 break;
             case NavigationViewItemHeader navHeader when navHeader.Content is string navText:
-                navHeader.Content = WireText.T(navText);
+                navHeader.Content = Localize(element, "Content", navText);
                 break;
             case ContentControl content when content.Content is string label:
-                content.Content = WireText.T(label);
+                content.Content = Localize(element, "Content", label);
                 break;
         }
-        if (ToolTipService.GetToolTip(element) is string tip) ToolTipService.SetToolTip(element, WireText.T(tip));
-        if (AutomationProperties.GetName(element) is { Length: > 0 } spoken) AutomationProperties.SetName(element, WireText.T(spoken));
+        if (ToolTipService.GetToolTip(element) is string tip) ToolTipService.SetToolTip(element, Localize(element, "ToolTip", tip));
+        if (AutomationProperties.GetName(element) is { Length: > 0 } spoken) AutomationProperties.SetName(element, Localize(element, "Name", spoken));
+    }
+
+    /// <summary>The sidebar's own entries, from its item lists, since entries off screen are not in the visual tree yet.</summary>
+    public static void Apply(NavigationView nav)
+    {
+        foreach (var item in nav.MenuItems.Concat(nav.FooterMenuItems))
+            if (item is NavigationViewItemHeader || item is NavigationViewItem { Tag: string tag } && !tag.StartsWith("playlist:", StringComparison.Ordinal))
+                Translate((DependencyObject)item);
+        if (nav.SettingsItem is NavigationViewItem settings)
+        {
+            var label = WireText.T("Settings");
+            settings.Content = label;
+            AutomationProperties.SetName(settings, label);
+            ToolTipService.SetToolTip(settings, label);
+        }
     }
 
     /// <summary>A menu's items, submenus included; called as it opens, since menus are built on demand.</summary>
     public static void Apply(MenuFlyout menu)
     {
-        if (!Active) return;
         foreach (var item in menu.Items) Item(item);
         static void Item(MenuFlyoutItemBase item)
         {
@@ -152,11 +257,11 @@ internal static class UiText
             switch (item)
             {
                 case MenuFlyoutSubItem sub:
-                    sub.Text = WireText.T(sub.Text);
+                    sub.Text = Localize(sub, "Text", sub.Text);
                     foreach (var child in sub.Items) Item(child);
                     break;
                 case MenuFlyoutItem entry:
-                    entry.Text = WireText.T(entry.Text);
+                    entry.Text = Localize(entry, "Text", entry.Text);
                     break;
             }
         }

@@ -20,7 +20,7 @@ public sealed partial class ActivityPage : KopuzPage
     public ActivityPage()
     {
         foreach (var (label, tag) in new[] { ("Tasks", "Tasks"), ("Downloads", "Downloads"), ("Listening history", "Listening"), ("Recap", "Recap") })
-            _tabs.Items.Add(new SelectorBarItem { Text = label, Tag = tag });
+            _tabs.Items.Add(new SelectorBarItem { Text = WireText.T(label), Tag = tag });
         _tabs.SelectionChanged += (sender, _) =>
         {
             if (_choosing || sender.SelectedItem?.Tag is not string tag) return;
@@ -34,7 +34,7 @@ public sealed partial class ActivityPage : KopuzPage
         Loaded += (_, _) => Session.Daemon.JobsChanged += OnJobsChanged;
         Unloaded += (_, _) => Session.Daemon.JobsChanged -= OnJobsChanged;
 
-        var title = new TextBlock { Text = "Activity", Style = (Style)Application.Current.Resources["PageTitle"], Margin = new Thickness(36, 28, 36, 0) };
+        var title = new TextBlock { Text = WireText.T("Activity"), Style = (Style)Application.Current.Resources["PageTitle"], Margin = new Thickness(36, 28, 36, 0) };
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

@@ -71,10 +71,10 @@ public sealed partial class DiscoverPage : KopuzPage
     public DiscoverPage()
     {
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
-        var heading = new TextBlock { Text = "Discover", Style = (Style)Application.Current.Resources["PageTitle"] };
+        var heading = new TextBlock { Text = WireText.T("Discover"), Style = (Style)Application.Current.Resources["PageTitle"] };
         var refresh = new Button { Content = new FontIcon { Glyph = "\uE72C", FontSize = 14 }, VerticalAlignment = VerticalAlignment.Center };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(refresh, "Refresh Discover");
-        ToolTipService.SetToolTip(refresh, "Refresh");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(refresh, WireText.T("Refresh Discover"));
+        ToolTipService.SetToolTip(refresh, WireText.T("Refresh"));
         refresh.Click += async (_, _) => { refresh.IsEnabled = false; await Extras.RefreshDiscoverAsync(); refresh.IsEnabled = true; Reload(); };
         var title = new Grid { Margin = new Thickness(36, 0, 36, 0) };
         title.ColumnDefinitions.Add(new ColumnDefinition());

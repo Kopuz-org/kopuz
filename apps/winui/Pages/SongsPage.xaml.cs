@@ -51,8 +51,8 @@ public sealed partial class SongsPage : KopuzPage
 
     protected override Task LoadAsync(CancellationToken token)
     {
-        TitleText.Text = Favorites ? "Favorites" : "Songs";
-        FilterBox.PlaceholderText = Favorites ? "Filter favorites" : "Filter songs";
+        TitleText.Text = WireText.T(Favorites ? "Favorites" : "Songs");
+        FilterBox.PlaceholderText = WireText.T(Favorites ? "Filter favorites" : "Filter songs");
         var capabilities = Session.Capabilities;
         RefreshButton.Visibility = !Favorites && (capabilities.ScanFolders || capabilities.Sync) ? Visibility.Visible : Visibility.Collapsed;
         PlaylistSelectionButton.Visibility = Session.CanEditPlaylists ? Visibility.Visible : Visibility.Collapsed;
@@ -90,7 +90,7 @@ public sealed partial class SongsPage : KopuzPage
     private UIElement Empty()
     {
         if (FilterBox.Text.Trim().Length > 0)
-            return Message("", "No matches", $"Nothing here matches “{FilterBox.Text.Trim()}”.", ("Clear filter", () => FilterBox.Text = "", false));
+            return Message("", "No matches", WireText.F("No results found for \"{ $query }\"", FilterBox.Text.Trim()), ("Clear filter", () => FilterBox.Text = "", false));
         if (Favorites)
             return Message("", "No favorites yet", "Select the heart on any song to keep it here.");
         return Message("", "Your library is empty", "Add a music folder or connect a service to see your songs here.",
@@ -119,7 +119,7 @@ public sealed partial class SongsPage : KopuzPage
     {
         foreach (var (label, sort, reverse) in Orders)
         {
-            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "sort", Tag = sort };
+            var item = new RadioMenuFlyoutItem { Text = WireText.T(label), GroupName = "sort", Tag = sort };
             item.Click += (_, _) => SetSort(sort, reverse);
             SortMenu.Items.Add(item);
         }
@@ -147,7 +147,7 @@ public sealed partial class SongsPage : KopuzPage
     private void UpdateSortLabel()
     {
         var order = Orders.FirstOrDefault(entry => entry.Sort == _sort);
-        SortLabel.Text = $"Sort: {order.Label ?? "Default"}";
+        SortLabel.Text = $"{WireText.T("Sort:")} {WireText.T(order.Label ?? "Default")}";
         foreach (var item in SortMenu.Items.OfType<RadioMenuFlyoutItem>()) item.IsChecked = item.Tag is TrackSort sort && sort == _sort;
         Header.ShowSort(_sort switch
         {
@@ -171,7 +171,7 @@ public sealed partial class SongsPage : KopuzPage
         var count = List.SelectedItems.Count;
         SelectionCommands.Visibility = count > 1 ? Visibility.Visible : Visibility.Collapsed;
         PlayCommands.Visibility = count > 1 ? Visibility.Collapsed : Visibility.Visible;
-        SelectionText.Text = $"{count} selected";
+        SelectionText.Text = WireText.F("{ $count } selected", count.ToString());
     }
 
     private void OnPlaySelection(object sender, RoutedEventArgs args)

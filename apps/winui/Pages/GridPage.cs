@@ -84,8 +84,8 @@ public class GridPage : KopuzPage
         Cards.ItemClick += (_, args) => (args.ClickedItem as Tile)?.Open?.Invoke();
         _sort.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, _sortLabel } };
         _sort.Flyout = _sortMenu;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_filter, "Filter");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_sort, "Sort");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_filter, UiText.Localize(_filter, "Name", "Filter"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_sort, UiText.Localize(_sort, "Name", "Sort"));
 
         var top = new Grid { Padding = new Thickness(36, 28, 36, 0), ColumnSpacing = 16 };
         top.ColumnDefinitions.Add(new ColumnDefinition());
@@ -119,14 +119,14 @@ public class GridPage : KopuzPage
 
     private static Style Res(string key) => (Style)Application.Current.Resources[key];
 
-    protected string Title { set { _title.Text = value; _title.Name = ""; } }
+    protected string Title { set { _title.Text = UiText.Localize(_title, "Text", value); _title.Name = ""; } }
 
     protected void SetDataTitle(string title)
     {
         _title.Text = title;
         _title.Name = "MetaValue";
     }
-    protected string FilterPlaceholder { set => _filter.PlaceholderText = value; }
+    protected string FilterPlaceholder { set => _filter.PlaceholderText = UiText.Localize(_filter, "PlaceholderText", value); }
     protected string Query => _filter.Text.Trim();
     protected int Order => _order;
 
@@ -152,7 +152,7 @@ public class GridPage : KopuzPage
         for (var index = 0; index < orders.Length; index++)
         {
             var at = index;
-            var item = new RadioMenuFlyoutItem { Text = orders[index], GroupName = "order", IsChecked = index == _order };
+            var item = new RadioMenuFlyoutItem { Text = WireText.T(orders[index]), GroupName = "order", IsChecked = index == _order };
             item.Click += (_, _) =>
             {
                 if (_order == at) return;
@@ -161,7 +161,7 @@ public class GridPage : KopuzPage
             };
             _sortMenu.Items.Add(item);
         }
-        if (orders.Length > 0) _sortLabel.Text = $"Sort: {orders[Math.Clamp(_order, 0, orders.Length - 1)]}";
+        if (orders.Length > 0) _sortLabel.Text = $"{WireText.T("Sort:")} {WireText.T(orders[Math.Clamp(_order, 0, orders.Length - 1)])}";
     }
 
     protected void AddCommand(string label, string glyph, Action action, bool accent = false)
@@ -198,7 +198,7 @@ public class GridPage : KopuzPage
     }
 
     protected UIElement NoMatches() =>
-        Message("", "No matches", $"Nothing here matches “{Query}”.", ("Clear filter", () => _filter.Text = "", false));
+        Message("", "No matches", WireText.F("No results found for \"{ $query }\"", Query), ("Clear filter", () => _filter.Text = "", false));
 
     protected override void ShowDisconnected()
     {

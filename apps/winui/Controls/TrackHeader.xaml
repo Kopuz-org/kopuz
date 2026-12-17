@@ -48,7 +48,7 @@
                 </StackPanel>
             </Button>
             <FontIcon Grid.Column="6" Glyph="&#xE823;" FontSize="12" HorizontalAlignment="Right"
-                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.Name="Length" />
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.Name="Duration" />
         </Grid>
     </Grid>
 </UserControl>

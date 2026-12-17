@@ -110,7 +110,9 @@ internal static partial class WireText
             var separator = line.IndexOf(" = ", StringComparison.Ordinal);
             if (separator < 1) continue;
             var value = line[(separator + 3)..].Trim();
-            if (value.Length > 0 && !value.Contains('{')) values.TryAdd(line[..separator], value);
+            var key = line[..separator];
+            if (value.Length > 0 && (!value.Contains('{') || key is "sleep_timer_minutes" or "sleep_timer_left" or "switch_to_source" or "hub_continue_with" or "no_results_found"))
+                values.TryAdd(key, value);
         }
         return values;
     }

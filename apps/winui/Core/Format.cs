@@ -18,8 +18,25 @@ internal static class Format
         return minutes % 60 == 0 ? $"{minutes / 60} hr" : $"{minutes / 60} hr {minutes % 60} min";
     }
 
-    public static string Count(long count, string one, string? many = null) =>
-        count == 1 ? $"1 {one}" : $"{count:N0} {many ?? one + "s"}";
+    public static string Count(long count, string one, string? many = null)
+    {
+        // A category and a number avoid applying English plural rules to translated nouns.
+        var category = one switch
+        {
+            "song" or "track" => "Songs",
+            "album" => "Albums",
+            "artist" => "Artists",
+            "genre" => "Genres",
+            "playlist" => "Playlists",
+            _ => null,
+        };
+        if (UiText.Active && category is not null)
+        {
+            var label = WireText.T(category);
+            if (label != category) return $"{label}: {count:N0}";
+        }
+        return count == 1 ? $"1 {one}" : $"{count:N0} {many ?? one + "s"}";
+    }
 
     public static string Join(params string?[] parts) =>
         string.Join(" · ", parts.Where(part => !string.IsNullOrWhiteSpace(part)));

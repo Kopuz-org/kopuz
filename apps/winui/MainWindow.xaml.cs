@@ -46,7 +46,10 @@ public sealed partial class MainWindow : Window
         Daemon = new Daemon(DispatcherQueue);
         Session.Start(this, Daemon);
         InitializeComponent();
-        Root.Loaded += (_, _) => UiText.Apply(Root);
+        // Keep the initial English layout out of the first frame while the daemon supplies the locale.
+        Root.Opacity = 0;
+        Root.IsHitTestVisible = false;
+        Root.Loaded += (_, _) => { UiText.Apply(Nav); UiText.Apply(Root); };
 
         _noticeTimer = DispatcherQueue.CreateTimer();
         _noticeTimer.IsRepeating = false;
@@ -122,6 +125,7 @@ public sealed partial class MainWindow : Window
         UpdatePlaylists();
         Navigate(typeof(HomePage));
         Daemon.Start();
+        _ = RevealIfOfflineAsync();
     }
 
     public Daemon Daemon { get; }
@@ -206,13 +210,23 @@ public sealed partial class MainWindow : Window
         SearchBox.SizeChanged += (_, _) => UpdateDragRegions();
     }
 
+    private void OnTitleBarMirrored(object? sender, object args)
+    {
+        AppTitleBar.LayoutUpdated -= OnTitleBarMirrored;
+        UpdateDragRegions();
+    }
+
     private void UpdateDragRegions()
     {
         if (_closed) return;
         if (AppTitleBar.XamlRoot is null) return;
         var scale = AppTitleBar.XamlRoot.RasterizationScale;
-        RightInset.Width = new GridLength(AppWindow.TitleBar.RightInset / scale);
-        LeftInset.Width = new GridLength(Math.Max(4, AppWindow.TitleBar.LeftInset / scale));
+        // Windows reports physical insets. XAML reverses the grid columns in RTL.
+        var left = Math.Max(4, AppWindow.TitleBar.LeftInset / scale);
+        var right = AppWindow.TitleBar.RightInset / scale;
+        var rtl = AppTitleBar.FlowDirection == FlowDirection.RightToLeft;
+        LeadingInset.Width = new GridLength(rtl ? right : left);
+        TrailingInset.Width = new GridLength(rtl ? left : right);
         var rects = new List<RectInt32>();
         if (MiniPlayer.Visibility != Visibility.Visible)
         foreach (FrameworkElement element in new FrameworkElement[] { BackButton, SearchBox, SourceButton })
@@ -322,11 +336,32 @@ public sealed partial class MainWindow : Window
         ContentFrame.ContentTransitions = config.ReduceAnimations ? null : new Microsoft.UI.Xaml.Media.Animation.TransitionCollection { new Microsoft.UI.Xaml.Media.Animation.NavigationThemeTransition() };
         var language = WireText.ActiveLocale;
         WireText.ApplyLanguage(config.Language);
-        // Text already on screen stays as it was drawn, so a new language needs a fresh start; the first read just sets it.
-        if (_languageRead && language != WireText.ActiveLocale) OfferRestartForLanguage();
-        if (!_languageRead && language != WireText.ActiveLocale) UiText.Apply(Root);
+        var direction = WireText.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        if (Root.FlowDirection != direction)
+        {
+            Root.FlowDirection = direction;
+            // Mirroring moves the interactive regions without necessarily resizing the controls.
+            AppTitleBar.LayoutUpdated -= OnTitleBarMirrored;
+            AppTitleBar.LayoutUpdated += OnTitleBarMirrored;
+        }
+        if (language != WireText.ActiveLocale)
+        {
+            if (_palette is not null)
+            {
+                _palette.Close(restoreFocus: false);
+                Root.Children.Remove(_palette);
+                _palette = null;
+            }
+            UiText.Apply(Nav);
+            UiText.Apply(Root);
+            UpdateSource();
+            UpdateMiniPlayer();
+            Player.RefreshLanguage();
+            if (ContentFrame.Content is KopuzPage page) page.RefreshLanguage();
+            _firstRun?.RefreshLanguage();
+        }
+        if (!_languageRead) RevealRoot();
         _languageRead = true;
-        Root.FlowDirection = WireText.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         UpdateDragRegions();
     }
 
@@ -550,7 +585,7 @@ public sealed partial class MainWindow : Window
         if (Session.CanEditPlaylists)
             PlaylistsItem.MenuItems.Add(new NavigationViewItem
             {
-                Content = "New playlist", Tag = "NewPlaylist", SelectsOnInvoked = false,
+                Content = WireText.T("New playlist"), Tag = "NewPlaylist", SelectsOnInvoked = false,
                 Icon = new FontIcon { Glyph = "" },
             });
         PlaylistSeparator.Visibility = Visibility.Collapsed;
@@ -594,7 +629,7 @@ public sealed partial class MainWindow : Window
     {
         var source = Session.Source;
         var offline = Session.Network is { } network && network.OfflineMode != OfflineMode.Off;
-        SourceText.Text = !Daemon.Connected ? "Connecting…" : source?.Name ?? "No source";
+        SourceText.Text = !Daemon.Connected ? WireText.T("Connecting…") : source?.Name ?? WireText.T("No source");
         StatusDot.Fill = global::Kopuz.Theme.Brush(
             !Daemon.Connected ? "SystemFillColorCautionBrush" : offline ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush");
         OfflineBadge.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
@@ -656,12 +691,17 @@ public sealed partial class MainWindow : Window
 
     private bool _languageRead;
 
-    private void OfferRestartForLanguage()
+    private void RevealRoot()
     {
-        var restart = new Button { Content = "Restart now" };
-        restart.Click += (_, _) => Microsoft.Windows.AppLifecycle.AppInstance.Restart("");
-        ShowNotice("Restart Kopuz to show it in the new language.");
-        Notice.ActionButton = restart;
+        Root.Opacity = 1;
+        Root.IsHitTestVisible = true;
+    }
+
+    private async Task RevealIfOfflineAsync()
+    {
+        // The connection error and retry controls must remain available without a daemon.
+        await Task.Delay(1000);
+        if (!_closed && !_languageRead) RevealRoot();
     }
 
     internal void ShowNotice(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
@@ -772,7 +812,7 @@ public sealed partial class MainWindow : Window
     private void UpdateMiniPlayer()
     {
         var track = Daemon.Connected ? Daemon.Track : null;
-        MiniTitle.Text = track?.Title ?? "Nothing playing";
+        MiniTitle.Text = track?.Title ?? WireText.T("Nothing playing");
         MiniArtist.Text = track?.Artist ?? "";
         Art.SetKey(MiniBackdrop, MiniPlayer.Visibility == Visibility.Visible ? Art.For(track) : null);
     }

@@ -43,7 +43,7 @@ public sealed class DebugOverlay : Grid
             Session.Notify("Copied diagnostics");
         };
         var close = new Button { Style = (Style)Application.Current.Resources["SubtleButton"], Padding = new Thickness(6), Content = new FontIcon { Glyph = "\uE711", FontSize = 12 } };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, "Close debug overlay");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, WireText.T("Close debug overlay"));
         close.Click += (_, _) => Hide();
 
         var header = new Grid { ColumnSpacing = 8 };

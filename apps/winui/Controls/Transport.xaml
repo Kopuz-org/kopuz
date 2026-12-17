@@ -11,7 +11,7 @@
                 <FontIcon Glyph="&#xE8B1;" FontSize="16" />
             </ToggleButton>
             <Button x:Name="PreviousButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnPrevious"
-                    AutomationProperties.AutomationId="TransportPreviousButton" AutomationProperties.Name="Previous" ToolTipService.ToolTip="Previous (Ctrl+B)">
+                    AutomationProperties.AutomationId="TransportPreviousButton" AutomationProperties.Name="Previous song" ToolTipService.ToolTip="Previous song (Ctrl+B)">
                 <FontIcon Glyph="&#xE892;" FontSize="16" />
             </Button>
             <Button x:Name="ToggleButton" Style="{StaticResource PlayButton}" Click="OnToggle"
@@ -19,7 +19,7 @@
                 <FontIcon x:Name="ToggleGlyph" Glyph="&#xE768;" FontSize="16" />
             </Button>
             <Button x:Name="NextButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnNext"
-                    AutomationProperties.AutomationId="TransportNextButton" AutomationProperties.Name="Next" ToolTipService.ToolTip="Next (Ctrl+F)">
+                    AutomationProperties.AutomationId="TransportNextButton" AutomationProperties.Name="Next song" ToolTipService.ToolTip="Next song (Ctrl+F)">
                 <FontIcon Glyph="&#xE893;" FontSize="16" />
             </Button>
             <ToggleButton x:Name="RepeatButton" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnRepeat"

@@ -79,7 +79,7 @@ internal static class ShortcutSheet
     private static void Capture(Shortcut shortcut, Button button, Action rebuild)
     {
         button.Content = "Press keys…";
-        AutomationProperties.SetName(button, "Press the new keys. Escape cancels, Backspace removes the shortcut.");
+        AutomationProperties.SetName(button, WireText.T("Press the new keys. Escape cancels, Backspace removes the shortcut."));
         void Done()
         {
             button.PreviewKeyDown -= OnKey;

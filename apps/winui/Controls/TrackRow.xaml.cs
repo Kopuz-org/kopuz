@@ -82,7 +82,9 @@ public sealed partial class TrackRow : UserControl
         var showActions = _hover || _focused;
         FavoriteButton.Opacity = favorite || showActions ? 1 : 0;
         MoreButton.Opacity = showActions ? 1 : 0;
-        AutomationProperties.SetName(FavoriteButton, favorite ? "Remove from favorites" : "Add to favorites");
+        var favoriteLabel = WireText.T(favorite ? "Remove from favorites" : "Add to favorites");
+        AutomationProperties.SetName(FavoriteButton, favoriteLabel);
+        ToolTipService.SetToolTip(FavoriteButton, favoriteLabel);
     }
 
     private void OnPointerEntered(object sender, PointerRoutedEventArgs args)

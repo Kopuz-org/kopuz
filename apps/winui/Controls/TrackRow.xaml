@@ -71,7 +71,7 @@
 
         <ToggleButton x:Name="FavoriteButton" Grid.Column="5" Style="{StaticResource SubtleToggle}" Padding="6"
                       Click="OnFavorite" Opacity="0" GotFocus="OnActionFocus" LostFocus="OnActionBlur"
-                      AutomationProperties.Name="Favorite" ToolTipService.ToolTip="Favorite">
+                      AutomationProperties.Name="Add to favorites" ToolTipService.ToolTip="Add to favorites">
             <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="14" />
         </ToggleButton>
 

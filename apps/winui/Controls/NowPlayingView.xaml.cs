@@ -104,7 +104,8 @@ public sealed partial class NowPlayingView : UserControl
     private void Update()
     {
         var track = Session.Daemon.Track;
-        TitleText.Text = track?.Title ?? "Nothing playing";
+        TitleText.Text = track?.Title ?? WireText.T("Nothing playing");
+        UpdateFullscreenIcon();
         ArtistText.Text = track?.Artist ?? "";
         AlbumText.Text = track?.Album ?? "";
         ArtistLink.IsEnabled = track?.Credits.Any(credit => credit.HasKey) == true;
@@ -166,6 +167,9 @@ public sealed partial class NowPlayingView : UserControl
         var favorite = track is not null && Session.IsFavorite(track.Key);
         FavoriteButton.Visibility = Session.FavoritesKnown ? Visibility.Visible : Visibility.Collapsed;
         FavoriteButton.IsChecked = favorite;
+        var label = WireText.T(favorite ? "Remove from favorites" : "Add to favorites");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FavoriteButton, label);
+        ToolTipService.SetToolTip(FavoriteButton, label);
         FavoriteGlyph.Glyph = favorite ? "" : "";
     }
 
@@ -232,7 +236,9 @@ public sealed partial class NowPlayingView : UserControl
     {
         var full = Session.Window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
         FullscreenGlyph.Glyph = full ? "\uE73F" : "\uE740";
-        ToolTipService.SetToolTip(FullscreenButton, full ? "Exit fullscreen (F11)" : "Fullscreen (F11)");
+        var fullscreenLabel = WireText.T(full ? "Exit fullscreen (F11)" : "Fullscreen (F11)");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FullscreenButton, fullscreenLabel);
+        ToolTipService.SetToolTip(FullscreenButton, fullscreenLabel);
     }
 
     private void OnSideChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)

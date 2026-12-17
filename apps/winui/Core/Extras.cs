@@ -52,7 +52,7 @@ internal static class Extras
         {
             _source = source;
             Path = start;
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_up, "Up one folder");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_up, WireText.T("Up one folder"));
             _list.ItemClick += (_, args) => { if (args.ClickedItem is Choice<SourceFolderEntry> chosen) _ = Open(chosen.Value.Path); };
             _up.Click += (_, _) =>
             {
@@ -138,7 +138,7 @@ internal static class Extras
             text.Children.Add(new TextBlock { Text = theme.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             text.Children.Add(new TextBlock
             {
-                Text = Format.Join(theme.Author.Length > 0 ? $"by {theme.Author}" : null, theme.Description), TextWrapping = TextWrapping.Wrap,
+                Text = Format.Join(theme.Author.Length > 0 ? WireText.F("by { $author }", theme.Author) : null, theme.Description), TextWrapping = TextWrapping.Wrap,
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
             });
             Grid.SetColumn(text, 1);

@@ -15,7 +15,7 @@ public sealed partial class SourcesPage : KopuzPage
     {
         Loaded += (_, _) => Shown = this;
         Unloaded += (_, _) => { if (Shown == this) Shown = null; };
-        var title = new TextBlock { Text = "Music sources", Style = (Style)Application.Current.Resources["PageTitle"] };
+        var title = new TextBlock { Text = WireText.T("Music sources"), Style = (Style)Application.Current.Resources["PageTitle"] };
         var subtitle = new TextBlock
         {
             Text = "Kopuz plays from one source at a time: a folder on this PC, your own server, or a streaming service.",

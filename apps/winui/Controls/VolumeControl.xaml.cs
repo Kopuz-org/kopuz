@@ -23,12 +23,14 @@ public sealed partial class VolumeControl : UserControl
         Loaded += (_, _) =>
         {
             Session.Daemon.StateChanged += Update;
+            Session.ConfigChanged += Update;
             Session.Daemon.PropertyChanged += OnDaemonChanged;
             Update();
         };
         Unloaded += (_, _) =>
         {
             Session.Daemon.StateChanged -= Update;
+            Session.ConfigChanged -= Update;
             Session.Daemon.PropertyChanged -= OnDaemonChanged;
         };
     }
@@ -52,7 +54,7 @@ public sealed partial class VolumeControl : UserControl
         var muted = state?.Muted == true;
         var volume = state?.Volume ?? 1;
         VolumeGlyph.Glyph = muted || volume <= 0 ? "" : volume < .34 ? "" : volume < .67 ? "" : "";
-        var label = muted ? "Unmute" : "Mute";
+        var label = WireText.T(muted ? "Unmute" : "Mute");
         AutomationProperties.SetName(MuteButton, label);
         ToolTipService.SetToolTip(MuteButton, label);
         if (_send.IsRunning || state is null) return;

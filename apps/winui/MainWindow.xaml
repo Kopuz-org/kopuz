@@ -17,12 +17,12 @@
         <!-- Title bar: back, app identity, search; the caption buttons sit to the right of it. -->
         <Grid x:Name="AppTitleBar" Height="48" ColumnSpacing="8" Canvas.ZIndex="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftInset" Width="4" />
+                <ColumnDefinition x:Name="LeadingInset" Width="4" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" MinWidth="48" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition x:Name="RightInset" Width="138" />
+                <ColumnDefinition x:Name="TrailingInset" Width="138" />
             </Grid.ColumnDefinitions>
             <Button x:Name="BackButton" Grid.Column="1" Style="{StaticResource SubtleButton}" Width="40" Height="36" Padding="0"
                     Click="OnBack" IsEnabled="False" AutomationProperties.AutomationId="TitleBarBackButton" AutomationProperties.Name="Back" ToolTipService.ToolTip="Back (Alt+Left)">
@@ -63,7 +63,7 @@
                 </AutoSuggestBox.ItemTemplate>
             </AutoSuggestBox>
             <Button x:Name="SourceButton" Grid.Column="4" Style="{StaticResource SubtleButton}" Height="36" Padding="10,0"
-                    AutomationProperties.AutomationId="TitleBarSourceButton" AutomationProperties.Name="Music source" ToolTipService.ToolTip="Switch music source">
+                    AutomationProperties.AutomationId="TitleBarSourceButton" AutomationProperties.Name="Source" ToolTipService.ToolTip="Switch music source">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock x:Name="SourceText" Text="Connecting…" Style="{StaticResource CaptionTextBlockStyle}" MaxWidth="160"
@@ -112,7 +112,7 @@
                 <NavigationViewItemSeparator x:Name="PlaylistSeparator" />
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
-                <NavigationViewItem x:Name="DownloaderItem" Content="Downloader" Tag="Downloader">
+                <NavigationViewItem x:Name="DownloaderItem" Content="Downloads" Tag="Downloader">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE896;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="ActivityItem" Content="Activity" Tag="Activity">
@@ -154,7 +154,7 @@
                         <Button x:Name="KopuzBack" Style="{StaticResource SubtleButton}" Click="OnBack" AutomationProperties.Name="Back" ToolTipService.ToolTip="Back">
                             <FontIcon Glyph="&#xE76B;" FontSize="12" />
                         </Button>
-                        <Button x:Name="KopuzForward" Style="{StaticResource SubtleButton}" Click="OnForward" AutomationProperties.Name="Forward" ToolTipService.ToolTip="Forward">
+                        <Button x:Name="KopuzForward" Style="{StaticResource SubtleButton}" Click="OnForward" AutomationProperties.Name="Go forward" ToolTipService.ToolTip="Go forward">
                             <FontIcon Glyph="&#xE76C;" FontSize="12" />
                         </Button>
                     </StackPanel>
@@ -171,7 +171,7 @@
                                 <InfoBadge x:Name="KopuzActivityBadge" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-6,-8,0" />
                             </Grid>
                         </Button>
-                        <Button Style="{StaticResource SubtleButton}" Click="OnKopuzDownloader" AutomationProperties.Name="Downloader" ToolTipService.ToolTip="Downloader">
+                        <Button Style="{StaticResource SubtleButton}" Click="OnKopuzDownloader" AutomationProperties.Name="Downloads" ToolTipService.ToolTip="Downloads">
                             <FontIcon Glyph="&#xE896;" FontSize="15" />
                         </Button>
                         <Grid x:Name="KopuzSourceSlot" />
@@ -274,11 +274,13 @@
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
-            <Border x:Name="MiniDrag" Height="40" VerticalAlignment="Top" Margin="48,0,0,0" Background="Transparent" />
-            <Button HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" Style="{StaticResource SubtleButton}"
-                    Click="OnLeaveMiniPlayer" AutomationProperties.Name="Back to full view" ToolTipService.ToolTip="Back to full view">
-                <FontIcon Glyph="&#xE944;" FontSize="14" />
-            </Button>
+            <Grid FlowDirection="LeftToRight" VerticalAlignment="Top">
+                <Border x:Name="MiniDrag" Height="40" VerticalAlignment="Top" Margin="48,0,0,0" Background="Transparent" />
+                <Button HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" Style="{StaticResource SubtleButton}"
+                        Click="OnLeaveMiniPlayer" AutomationProperties.Name="Back to full view" ToolTipService.ToolTip="Back to full view">
+                    <FontIcon Glyph="&#xE944;" FontSize="14" />
+                </Button>
+            </Grid>
             <StackPanel VerticalAlignment="Bottom" Padding="16,0,16,12" Spacing="6">
                 <TextBlock x:Name="MiniTitle" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                 <TextBlock x:Name="MiniArtist" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.75" TextTrimming="CharacterEllipsis" />

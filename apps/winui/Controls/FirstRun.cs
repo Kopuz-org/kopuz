@@ -58,7 +58,7 @@ public sealed class FirstRun : Grid
         Background = global::Kopuz.Theme.Brush("SolidBackgroundFillColorBaseBrush");
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(288) });
         ColumnDefinitions.Add(new ColumnDefinition());
-        AutomationProperties.SetName(this, "Set up Kopuz");
+        AutomationProperties.SetName(this, UiText.Localize(this, "Name", "Set up Kopuz"));
 
         // The rail: who is asking, where you are, and the way out.
         var rail = new Grid { Padding = new Thickness(24, 32, 24, 24), RowSpacing = 24 };
@@ -123,6 +123,8 @@ public sealed class FirstRun : Grid
         _skip.Click += (_, _) => _ = FinishAsync();
         Loaded += (_, _) => Go(0);
     }
+
+    internal void RefreshLanguage() => Go(_step);
 
     private void Go(int step)
     {
@@ -192,7 +194,7 @@ public sealed class FirstRun : Grid
         var config = Session.Config;
         var language = new ComboBox { Header = "Language", MinWidth = 320 };
         foreach (var (code, label) in WireText.AvailableLocales)
-            language.Items.Add(new ComboBoxItem { Content = label, Tag = code });
+            language.Items.Add(new ComboBoxItem { Content = code == "auto" ? WireText.T(label) : label, Tag = code });
         var current = string.IsNullOrEmpty(config?.Language) ? "auto" : config!.Language;
         language.SelectedItem = language.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == current);
         language.SelectionChanged += (_, _) =>

@@ -32,7 +32,7 @@ public sealed class TileRowView : Grid
         SetColumn(_play, 2);
         _play.Style = (Style)Application.Current.Resources["SubtleButton"];
         _play.VerticalAlignment = VerticalAlignment.Center;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_play, "Play");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_play, WireText.T("Play"));
         _play.Click += (_, _) => (DataContext as Tile)?.Play?.Invoke();
         Children.Add(_frame);
         Children.Add(text);

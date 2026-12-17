@@ -51,11 +51,11 @@ internal sealed class CommandPalette : Grid
 
         _input = new TextBox
         {
-            PlaceholderText = "Search, or type > for commands, @ artists, # albums, : playlists",
+            PlaceholderText = WireText.T("Search, or type > for commands, @ artists, # albums, : playlists"),
             BorderThickness = new Thickness(0), FontSize = 16, Padding = new Thickness(12, 10, 12, 10),
             IsSpellCheckEnabled = false,
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_input, "Command palette");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_input, WireText.T("Command palette"));
         _input.TextChanged += (_, _) => Refresh();
         _input.PreviewKeyDown += OnInputKey;
 
@@ -65,7 +65,8 @@ internal sealed class CommandPalette : Grid
 
         var footer = new TextBlock
         {
-            Text = "↑↓ move   Enter open   Esc close   >  commands   @ artists   # albums   : playlists",
+            Text = $"↑↓ {WireText.T("Move")}   Enter {WireText.T("Open")}   Esc {WireText.T("Close")}   " +
+                $">  {WireText.T("Commands")}   @ {WireText.T("Artists")}   # {WireText.T("Albums")}   : {WireText.T("Playlists")}",
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Margin = new Thickness(14, 8, 14, 8),
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
@@ -201,7 +202,7 @@ internal sealed class CommandPalette : Grid
             if (section.Items.Count == 0) continue;
             _list.Children.Add(new TextBlock
             {
-                Text = section.Title, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Text = WireText.T(section.Title), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                 Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), Margin = new Thickness(10, 10, 0, 4),
             });
             foreach (var item in section.Items) _list.Children.Add(Row(item));
@@ -209,7 +210,7 @@ internal sealed class CommandPalette : Grid
         if (_rows.Count == 0)
             _list.Children.Add(new TextBlock
             {
-                Text = _input.Text.Trim().Length == 0 ? "Nothing to show yet." : "No matches.",
+                Text = WireText.T(_input.Text.Trim().Length == 0 ? "Nothing to show yet." : "No matches."),
                 Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), Margin = new Thickness(10, 14, 10, 14),
             });
         var again = was is null ? -1 : _rows.FindIndex(row => row.Item.Title == was.Title && row.Item.Subtitle == was.Subtitle && row.Item.Glyph == was.Glyph);

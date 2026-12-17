@@ -69,7 +69,7 @@ public sealed partial class MainWindow
         var (mode, query) = ParsePalette(typed);
         var sections = new List<PaletteSection>();
         var searching = query.Length > 0;
-        var commands = PaletteCommands().ToList();
+        var commands = PaletteCommands().Select(item => item with { Title = WireText.T(item.Title) }).ToList();
         var places = PalettePlaces().ToList();
 
         if (mode is PaletteMode.Everything or PaletteMode.Commands && CurrentTrackItem() is { } current && (!searching || Score(current.Title, query) >= 0))
@@ -111,7 +111,7 @@ public sealed partial class MainWindow
                 }
                 sections.Add(new("Playlists", Ranked(PalettePlaylists(), query, 4)));
                 sections.Add(new("Go to", Ranked(places, query, 4)));
-                sections.Add(new("Search", [new PaletteItem($"Search for “{query}”", "", () => Navigate(typeof(SearchPage), query))
+                sections.Add(new("Search", [new PaletteItem(WireText.F("Search for “{ $query }”", query), "", () => Navigate(typeof(SearchPage), query))
                 {
                     Subtitle = "All results", Hint = Shortcuts.Text("search"),
                 }]));
@@ -199,8 +199,8 @@ public sealed partial class MainWindow
         if (daemon.CanTransport)
         {
             yield return new(daemon.Playing ? "Pause" : "Play", daemon.ToggleGlyph, daemon.Toggle) { Id = "toggle", Hint = Shortcuts.Text("toggle") };
-            yield return new("Next track", "", daemon.Next) { Id = "next", Hint = Shortcuts.Text("next") };
-            yield return new("Previous track", "", daemon.Previous) { Id = "previous", Hint = Shortcuts.Text("previous") };
+            yield return new("Next song", "", daemon.Next) { Id = "next", Hint = Shortcuts.Text("next") };
+            yield return new("Previous song", "", daemon.Previous) { Id = "previous", Hint = Shortcuts.Text("previous") };
         }
         if (daemon.Connected)
         {
@@ -246,9 +246,9 @@ public sealed partial class MainWindow
                 () => _ = SetOfflineAsync(!offline)) { Id = "offline" };
         }
         foreach (var source in Session.Sources.Where(source => !source.Active))
-            yield return new($"Switch to {source.Name}", "", () => _ = SelectSourceAsync(source.Id))
+            yield return new(WireText.F("Switch to { $source }", source.Name), "", () => _ = SelectSourceAsync(source.Id))
             {
-                Id = $"source:{source.Id}", Subtitle = "Music source",
+                Id = $"source:{source.Id}", Subtitle = WireText.T("Source"),
             };
         yield return _look == Look.Kopuz
             ? new("Use the Windows layout", "", () => Look = Look.Windows) { Id = "look" }
@@ -275,13 +275,13 @@ public sealed partial class MainWindow
             ("Genres", "Genres", "", Session.HasGenres),
             ("Favorites", "Favorites", "", true),
             ("Playlists", "Playlists", "", true),
-            ("Downloader", "Downloader", "", true),
+            ("Downloader", "Downloads", "", true),
             ("Activity", "Activity", "", true),
             ("Sources", "Music sources", "", true),
             ("Settings", "Settings", "", true),
         ];
         return places.Where(place => place.Shown)
-            .Select(place => new PaletteItem(place.Label, place.Glyph, () => NavigateTo(place.Tag)) { Id = $"go:{place.Tag}" });
+            .Select(place => new PaletteItem(WireText.T(place.Label), place.Glyph, () => NavigateTo(place.Tag)) { Id = $"go:{place.Tag}" });
     }
 
     private IEnumerable<PaletteItem> PalettePlaylists() => Session.Playlists.Playlists.Select(playlist =>

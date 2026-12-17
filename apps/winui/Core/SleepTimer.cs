@@ -27,8 +27,9 @@ internal static class SleepTimer
     public static TimeSpan? Left => _deadline is { } deadline ? deadline - DateTime.Now : null;
 
     /// <summary>What the menu says: "Sleep timer", "Sleep timer · 12 min left" or "Sleep timer · end of song".</summary>
-    public static string Label => _endOfTrack ? "Sleep timer · end of song"
-        : Left is { } left ? $"Sleep timer · {Math.Max(1, (int)Math.Ceiling(left.TotalMinutes))} min left" : "Sleep timer";
+    public static string Label => _endOfTrack ? WireText.T("Sleep timer · end of song")
+        : Left is { } left ? WireText.F("Sleeping in { $minutes } min", Math.Max(1, (int)Math.Ceiling(left.TotalMinutes)).ToString())
+        : WireText.T("Sleep timer");
 
     public static void After(int minutes)
     {

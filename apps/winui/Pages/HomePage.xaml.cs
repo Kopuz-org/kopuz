@@ -21,7 +21,7 @@ public sealed partial class HomePage : KopuzPage
 
     protected override void ShowDisconnected()
     {
-        Greeting.Text = Format.Greeting();
+        Greeting.Text = WireText.T(Format.Greeting());
         Subtitle.Text = "";
         Shelves.Children.Clear();
         State.Content = Disconnected();
@@ -30,8 +30,8 @@ public sealed partial class HomePage : KopuzPage
     protected override async Task LoadAsync(CancellationToken token)
     {
         var kopuz = Session.Window.Look == Look.Kopuz;
-        Greeting.Text = kopuz ? "Home" : Format.Greeting();
-        Subtitle.Text = kopuz ? "" : Session.Source is { } source ? $"Listening from {source.Name}" : "";
+        Greeting.Text = WireText.T(kopuz ? "Home" : Format.Greeting());
+        Subtitle.Text = kopuz ? "" : Session.Source is { } source ? WireText.F("Listening from { $source }", source.Name) : "";
         Subtitle.Visibility = kopuz ? Visibility.Collapsed : Visibility.Visible;
         CustomizeButton.Visibility = Visibility.Visible;
         if (Shelves.Children.Count == 0) State.Content = LoadingView("Loading home…");
@@ -186,7 +186,7 @@ public sealed partial class HomePage : KopuzPage
             Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush"),
         };
         var start = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(20, 8, 20, 8),
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "Start listening" } } } };
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = WireText.T("Start listening") } } } };
         start.Click += (_, _) => Session.Daemon.Play(new QueueContext { Album = new QueueContext.Types.Id { Id_ = track.AlbumId } });
         var open = new Button { Content = "Open album" };
         open.Click += (_, _) => Session.Navigate(typeof(DetailPage), new Detail.Album(track.AlbumId));
@@ -202,9 +202,9 @@ public sealed partial class HomePage : KopuzPage
             Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "Featured album", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = HeroSecondary },
+                new TextBlock { Text = WireText.T("Featured album"), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = HeroSecondary },
                 heading,
-                new TextBlock { Text = $"by {track.Artist}", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = HeroSecondary },
+                new TextBlock { Text = WireText.F("by { $author }", track.Artist), Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = HeroSecondary },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), Children = { start, open } },
             },
         };
@@ -282,7 +282,7 @@ public sealed partial class HomePage : KopuzPage
             Spacing = 4, VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "Continue", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                new TextBlock { Text = WireText.T("Continue"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     Foreground = global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush") },
                 new TextBlock { Text = track.Title, Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                     TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap },

@@ -259,6 +259,14 @@ internal static class Theme
         themed["ToggleButtonForegroundCheckedPressed"] = Brush(Alpha(lit, .8));
         foreach (var key in new[] { "ToggleButtonBorderBrushChecked", "ToggleButtonBorderBrushCheckedPointerOver", "ToggleButtonBorderBrushCheckedPressed" })
             themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
+        // No accent bar beside a selected sidebar item, list row or tab: a soft highlight behind it marks it, as the
+        // user chose. Kept here, after any palette, so no theme brings the bars back.
+        foreach (var key in new[] { "NavigationViewSelectionIndicatorForeground", "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush",
+                     "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush", "SelectorBarItemPillFill" })
+            themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
+        themed["SelectorBarItemBackgroundSelected"] = Brush(Alpha(ink, .06));
+        themed["SelectorBarItemBackgroundPointerOver"] = Brush(Alpha(ink, .04));
+        themed["SelectorBarItemBackgroundPressed"] = Brush(Alpha(ink, .03));
     }
 
     private static void Kopuz(ResourceDictionary themed, Palette palette)
@@ -300,10 +308,7 @@ internal static class Theme
             "ToggleSwitchFillOnPointerOver", "ToggleSwitchFillOnPressed",
             "ProgressBarForeground", "ProgressRingForegroundThemeBrush",
             "AccentControlElevationBorderBrush", "SystemControlHighlightAccentBrush", "TextControlBorderBrushFocused",
-            "RadioButtonOuterEllipseCheckedFill", "CheckBoxCheckBackgroundFillChecked", "InfoBadgeBackground",
-            "NavigationViewSelectionIndicatorForeground", "SelectorBarItemPillFill",
-            "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush",
-            "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush");
+            "RadioButtonOuterEllipseCheckedFill", "CheckBoxCheckBackgroundFillChecked", "InfoBadgeBackground");
         Set(Alpha(accent, .9), "AccentFillColorSecondaryBrush", "RadioButtonOuterEllipseCheckedFillPointerOver",
             "CheckBoxCheckBackgroundFillCheckedPointerOver");
         Set(Alpha(accent, .8), "AccentFillColorTertiaryBrush", "RadioButtonOuterEllipseCheckedFillPressed", "CheckBoxCheckBackgroundFillCheckedPressed");

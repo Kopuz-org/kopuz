@@ -17,10 +17,10 @@ public sealed partial class Shelf : UserControl
 
     public Shelf(string title, IReadOnlyList<Tile> tiles, Action? seeAll = null, string? strapline = null) : this()
     {
-        HeaderText.Text = title;
+        HeaderText.Text = WireText.T(title);
         if (strapline is { Length: > 0 })
         {
-            StraplineText.Text = strapline;
+            StraplineText.Text = WireText.T(strapline);
             StraplineText.Visibility = Visibility.Visible;
         }
         Items.ItemsSource = tiles;
