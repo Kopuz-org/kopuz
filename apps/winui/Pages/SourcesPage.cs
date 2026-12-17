@@ -263,14 +263,93 @@ public sealed partial class SourcesPage : KopuzPage
     private async Task ConfigureAsync(SourceInfo source)
     {
         var form = new SchemaForm(source.Settings.Where(field => field.Kind?.Tag != FieldKindTag.Secret));
-        if (source.Capabilities?.BrowseFolders == true) form.PickFolder = () => Extras.BrowseSourceFolderAsync(source);
-        if (await Dialogs.EditAsync($"{source.Name} settings", form.Body, async token =>
+        var error = new InfoBar { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false };
+        form.Body.Children.Add(error);
+        var formView = new ScrollViewer
+        {
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = form.Body, MaxHeight = 480, Padding = new Thickness(0, 0, 16, 0),
+        };
+        var browserHost = new ContentPresenter { Visibility = Visibility.Collapsed };
+        var root = new Grid();
+        root.Children.Add(formView);
+        root.Children.Add(browserHost);
+        var dialog = Dialogs.Create($"{source.Name} settings", root, "Save");
+        Extras.SourceFolderBrowser? browser = null;
+        TaskCompletionSource<string?>? pending = null;
+        var title = dialog.Title;
+        void ShowForm()
+        {
+            formView.Visibility = Visibility.Visible;
+            browserHost.Visibility = Visibility.Collapsed;
+            dialog.Title = title;
+            dialog.PrimaryButtonText = WireText.T("Save");
+            dialog.CloseButtonText = WireText.T("Cancel");
+        }
+        if (source.Capabilities?.BrowseFolders == true)
+        {
+            form.PickFolder = () =>
+            {
+                browser ??= new Extras.SourceFolderBrowser(source);
+                browserHost.Content = browser.View;
+                formView.Visibility = Visibility.Collapsed;
+                browserHost.Visibility = Visibility.Visible;
+                dialog.Title = WireText.T($"Choose a folder on {source.Name}");
+                dialog.PrimaryButtonText = WireText.T("Use this folder");
+                dialog.CloseButtonText = WireText.T("Back");
+                pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                return pending.Task;
+            };
+        }
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            if (pending is not null)
+            {
+                args.Cancel = true;
+                var waiting = pending;
+                pending = null;
+                var chosen = browser?.Path ?? "";
+                ShowForm();
+                waiting.TrySetResult(chosen.Length > 0 ? chosen : null);
+                return;
+            }
+            var deferral = args.GetDeferral();
+            dialog.IsPrimaryButtonEnabled = false;
+            error.IsOpen = false;
+            try
             {
                 var values = new SetSourceSettingsRequest { Id = source.Id };
                 values.Values.AddRange(form.Answers(secret: false, changesOnly: true));
-                if (values.Values.Count > 0) await Session.Daemon.Api.SetSourceSettingsAsync(values, cancellationToken: token);
-                return null;
-            }))
+                if (values.Values.Count > 0) await Session.Daemon.Api.SetSourceSettingsAsync(values, cancellationToken: Session.Lifetime);
+            }
+            catch (RpcException failure)
+            {
+                args.Cancel = true;
+                error.Message = failure.Status.Detail;
+                error.IsOpen = true;
+            }
+            finally
+            {
+                dialog.IsPrimaryButtonEnabled = true;
+                deferral.Complete();
+            }
+        };
+        dialog.CloseButtonClick += (_, args) =>
+        {
+            if (pending is null) return;
+            args.Cancel = true;
+            var waiting = pending;
+            pending = null;
+            ShowForm();
+            waiting.TrySetResult(null);
+        };
+        dialog.Closed += (_, _) =>
+        {
+            var waiting = pending;
+            pending = null;
+            waiting?.TrySetResult(null);
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
             await Session.RefreshAsync();
             Reload();
@@ -281,11 +360,13 @@ public sealed partial class SourcesPage : KopuzPage
     {
         if (signIn == SignInKind.Browser)
         {
-            if (await Imports.BrowserSessionAsync(source))
+            var outcome = await Imports.BrowserSessionAsync(source);
+            if (outcome == Imports.BrowserSessionOutcome.Imported)
             {
                 ReloadShown();
                 return;
             }
+            if (outcome == Imports.BrowserSessionOutcome.Cancelled) return;
             Session.Notify("Finish signing in in your browser…");
             if (await Session.Try(token => Session.Daemon.Api.AuthenticateSourceAsync(new SourceId { Id = source.Id }, cancellationToken: token).ResponseAsync))
             {

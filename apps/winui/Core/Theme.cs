@@ -214,6 +214,7 @@ internal static class Theme
         if (Accessibility.HighContrast)
         {
             Overrides = null;
+            Changed?.Invoke();
             return;
         }
         var themed = new ResourceDictionary();
@@ -225,6 +226,22 @@ internal static class Theme
     }
 
     private static SolidColorBrush Brush(Color color) => new(color);
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Linear(byte channel)
+        {
+            var value = channel / 255.0;
+            return value <= 0.03928 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+    }
+
+    private static double Contrast(Color a, Color b)
+    {
+        var (light, dark) = (Math.Max(RelativeLuminance(a), RelativeLuminance(b)), Math.Min(RelativeLuminance(a), RelativeLuminance(b)));
+        return (light + 0.05) / (dark + 0.05);
+    }
 
     private static Color Alpha(Color color, double alpha) => Color.FromArgb((byte)Math.Round(255 * alpha), color.R, color.G, color.B);
 
@@ -252,7 +269,8 @@ internal static class Theme
         var muted = Palette.Parse(palette.TextMuted);
         var accent = Palette.Parse(palette.Accent);
         var soft = Palette.Parse(palette.AccentSoft);
-        var onAccent = Palette.Luminance(accent) > 0.55 ? Color.FromArgb(255, 0, 0, 0) : Color.FromArgb(255, 255, 255, 255);
+        var onAccent = Contrast(accent, Color.FromArgb(255, 0, 0, 0)) >= Contrast(accent, Color.FromArgb(255, 255, 255, 255))
+            ? Color.FromArgb(255, 0, 0, 0) : Color.FromArgb(255, 255, 255, 255);
         void Set(Color color, params string[] keys)
         {
             foreach (var key in keys) themed[key] = Brush(color);

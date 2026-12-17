@@ -14,6 +14,8 @@ internal static class PluginPanels
     /// <summary>What <see cref="PopulateAsync"/> returns when a newer load took the host over.</summary>
     public const int Superseded = -1;
 
+    public static event Action<Panel>? Changed;
+
     /// <summary>Secondary text on the Now Playing host, which is always dark whatever the app theme.</summary>
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush DarkSecondary = new(Windows.UI.Color.FromArgb(200, 255, 255, 255));
 
@@ -153,9 +155,16 @@ internal static class PluginPanels
 
     /// <summary>Fills <paramref name="host"/> with the live integration panels and keeps them current for the visit
     /// <paramref name="token"/> spans: after each action, and on a timer while nothing in them has focus.</summary>
-    public static async Task PopulateIntegrationsAsync(Panel host, CancellationToken token)
+    public static async Task PopulateIntegrationsAsync(Panel host, CancellationToken token, Action? changed = null)
     {
+        if (changed is not null)
+        {
+            void OnChanged(Panel panel) { if (ReferenceEquals(panel, host)) changed(); }
+            Changed += OnChanged;
+            token.Register(() => Changed -= OnChanged);
+        }
         await RenderIntegrationsAsync(host, token);
+        changed?.Invoke();
         _ = KeepFreshAsync(host, token);
     }
 
@@ -168,7 +177,7 @@ internal static class PluginPanels
                 await Task.Delay(TimeSpan.FromSeconds(10), token);
                 // Re-rendering under the pointer or keyboard would drop a drag or an open list.
                 if (host.XamlRoot is not { } root || HasFocusWithin(host, root)) continue;
-                await RenderIntegrationsAsync(host, token);
+                await RenderIntegrationsAsync(host, token, respectFocus: true);
             }
         }
         catch (OperationCanceledException)
@@ -184,7 +193,7 @@ internal static class PluginPanels
         return false;
     }
 
-    private static async Task RenderIntegrationsAsync(Panel host, CancellationToken token)
+    private static async Task RenderIntegrationsAsync(Panel host, CancellationToken token, bool respectFocus = false)
     {
         if (!Session.Daemon.Connected) return;
         var owner = new object();
@@ -193,6 +202,7 @@ internal static class PluginPanels
         {
             var list = await Session.Daemon.Api.GetIntegrationPanelsAsync(new GetIntegrationPanelsRequest(), cancellationToken: token);
             if (token.IsCancellationRequested || !Owners.TryGetValue(host, out var now) || !ReferenceEquals(now, owner)) return;
+            if (respectFocus && host.XamlRoot is { } root && HasFocusWithin(host, root)) return;
             // ActOnIntegration returns no panel, so an action re-reads them all.
             void Refresh() => _ = RenderIntegrationsAsync(host, token);
             var cards = new List<UIElement>();
@@ -228,6 +238,7 @@ internal static class PluginPanels
             }
             host.Children.Clear();
             foreach (var card in cards) host.Children.Add(card);
+            Changed?.Invoke(host);
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException)
         {
@@ -252,8 +263,8 @@ internal static class PluginPanels
             PanelControlTag.Meter => new ProgressBar
             {
                 Width = 160,
-                Minimum = ctrl.Kind.Min,
-                Maximum = ctrl.Kind.Max > ctrl.Kind.Min ? ctrl.Kind.Max : 100,
+                Minimum = 0,
+                Maximum = 1,
                 Value = ctrl.Value,
                 VerticalAlignment = VerticalAlignment.Center,
             },

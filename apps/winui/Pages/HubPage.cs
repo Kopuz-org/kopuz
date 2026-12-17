@@ -10,9 +10,13 @@ namespace Kopuz.Pages;
 public sealed partial class HubPage : KopuzPage
 {
     private readonly StackPanel _body = new() { Spacing = 12, Padding = new Thickness(36, 16, 36, 40) };
+    private readonly List<(ToggleSwitch Toggle, Func<Config, bool> Read)> _switches = [];
+    private bool _syncingSwitches;
 
     public HubPage()
     {
+        Loaded += (_, _) => Session.ConfigChanged += SyncSwitches;
+        Unloaded += (_, _) => Session.ConfigChanged -= SyncSwitches;
         var title = new TextBlock { Text = "Kopuz Hub", Style = (Style)Application.Current.Resources["PageTitle"], Margin = new Thickness(36, 28, 36, 0) };
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -35,6 +39,7 @@ public sealed partial class HubPage : KopuzPage
     protected override async Task LoadAsync(CancellationToken token)
     {
         _body.Children.Clear();
+        _switches.Clear();
         _body.Children.Add(LoadingView("Loading Kopuz Hub…"));
 
         var status = await Session.Daemon.Api.GetHubStatusAsync(new GetHubStatusRequest(), cancellationToken: token);
@@ -51,6 +56,7 @@ public sealed partial class HubPage : KopuzPage
         token.ThrowIfCancellationRequested();
 
         _body.Children.Clear();
+        Extras.SetJamActive(jam.Active is not null);
         AddAccountSection(status);
         AddJamSection(jam, status.SignedIn);
         if (status.SignedIn)
@@ -88,18 +94,29 @@ public sealed partial class HubPage : KopuzPage
             signIn.Click += (_, _) => _ = SignInDialogAsync(register: false);
             var register = new Button { Content = "Create account" };
             register.Click += (_, _) => _ = SignInDialogAsync(register: true);
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { signIn, register } };
+            var buttons = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left, Children = { signIn, register } };
+            var authButtons = new List<Button> { signIn, register };
             foreach (var (provider, label) in new[] { (HubOauthProvider.Google, "Google"), (HubOauthProvider.Apple, "Apple"), (HubOauthProvider.Facebook, "Facebook") })
             {
-                var oauth = new Button { Content = $"Continue with {label}" };
+                var oauth = new Button { Content = $"Continue with {label}", HorizontalAlignment = HorizontalAlignment.Stretch };
                 oauth.Click += async (_, _) =>
                 {
-                    oauth.IsEnabled = false;
-                    if (await Extras.HubOAuthAsync(provider, label)) Reload();
-                    oauth.IsEnabled = true;
+                    if (authButtons.Any(button => !button.IsEnabled)) return;
+                    foreach (var button in authButtons) button.IsEnabled = false;
+                    try
+                    {
+                        if (await Extras.HubOAuthAsync(provider, label)) Reload();
+                    }
+                    finally
+                    {
+                        foreach (var button in authButtons) button.IsEnabled = true;
+                    }
                 };
                 buttons.Children.Add(oauth);
+                authButtons.Add(oauth);
             }
+            signIn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            register.HorizontalAlignment = HorizontalAlignment.Stretch;
             var stack = new StackPanel
             {
                 Spacing = 8,
@@ -119,7 +136,7 @@ public sealed partial class HubPage : KopuzPage
         signOut.Click += async (_, _) =>
         {
             if (!await Dialogs.ConfirmAsync("Sign out of Kopuz Hub?", "Sync and Jam will stop on this device until you sign in again.", "Sign out")) return;
-            if (await Session.Try(t => Session.Daemon.Api.HubLogoutAsync(new HubLogoutRequest(), cancellationToken: t).ResponseAsync))
+            if (await Session.Try(t => Session.Daemon.Api.HubLogoutAsync(new HubLogoutRequest { UserId = status.User?.UserId ?? "" }, cancellationToken: t).ResponseAsync))
                 Reload();
         };
         var row = new Grid { ColumnSpacing = 12 };
@@ -192,7 +209,10 @@ public sealed partial class HubPage : KopuzPage
             leave.Click += async (_, _) =>
             {
                 if (await Session.Try(t => Session.Daemon.Api.JamLeaveAsync(new JamLeaveRequest(), cancellationToken: t).ResponseAsync))
+                {
+                    await Extras.RefreshJamAsync();
                     Reload();
+                }
             };
             stack.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { copyCode, leave } });
             if (room.Members.Count > 0)
@@ -241,7 +261,11 @@ public sealed partial class HubPage : KopuzPage
             }, cancellationToken: cancel);
             return null;
         }, "Start");
-        if (ok) Reload();
+        if (ok)
+        {
+            await Extras.RefreshJamAsync();
+            Reload();
+        }
     }
 
     private async Task JoinJamAsync()
@@ -254,7 +278,11 @@ public sealed partial class HubPage : KopuzPage
             await Session.Daemon.Api.JamJoinAsync(new JamJoinRequest { InviteCode = code.Text.Trim() }, cancellationToken: cancel);
             return null;
         }, "Join");
-        if (ok) Reload();
+        if (ok)
+        {
+            await Extras.RefreshJamAsync();
+            Reload();
+        }
     }
 
     private void AddSyncAndKeySection(HubSyncStatus? sync, HubAccountKeyStatus? key)
@@ -328,16 +356,21 @@ public sealed partial class HubPage : KopuzPage
             };
             keyBtns.Children.Add(export);
         }
-        var import = new Button { Content = "Import recovery code" };
+        var import = new Button { Content = key?.Present == true ? "Replace recovery code" : "Import recovery code" };
         import.Click += async (_, _) =>
         {
+            var replace = key is null || key.Present;
+            if (replace && !await Dialogs.ConfirmAsync(
+                    key?.Present == true ? "Replace this device's encryption key?" : "Set this device's encryption key?",
+                    "If this code belongs to a different key, this device can no longer read what was encrypted with the old one. Keep the old recovery code before replacing.",
+                    "Continue")) return;
             var input = new TextBox { Header = "Recovery code", PlaceholderText = "Paste recovery code" };
-            var ok = await Dialogs.EditAsync("Import account key", new StackPanel { Spacing = 12, MinWidth = 360, Children = { input } }, async cancel =>
+            var ok = await Dialogs.EditAsync(replace ? "Replace account key" : "Import account key", new StackPanel { Spacing = 12, MinWidth = 360, Children = { input } }, async cancel =>
             {
                 if (string.IsNullOrWhiteSpace(input.Text)) return "Enter your recovery code.";
-                await Session.Daemon.Api.ImportHubAccountKeyAsync(new ImportHubAccountKeyRequest { RecoveryCode = input.Text.Trim() }, cancellationToken: cancel);
+                await Session.Daemon.Api.ImportHubAccountKeyAsync(new ImportHubAccountKeyRequest { RecoveryCode = input.Text.Trim(), Replace = replace }, cancellationToken: cancel);
                 return null;
-            }, "Import");
+            }, replace ? "Replace" : "Import");
             if (ok) Reload();
         };
         keyBtns.Children.Add(import);
@@ -351,30 +384,51 @@ public sealed partial class HubPage : KopuzPage
         if (config is null) return;
         SectionHeader("Remote control & sync options");
         var stack = new StackPanel { Spacing = 12 };
-        stack.Children.Add(ConfigToggle("Sync playlists and settings", config.HasHubSyncEnabled && config.HubSyncEnabled, v => new ConfigEdit { HubSyncEnabled = v }));
-        stack.Children.Add(ConfigToggle("Allow remote control", config.HasHubRemoteControlEnabled && config.HubRemoteControlEnabled, v => new ConfigEdit { HubRemoteControlEnabled = v }));
-        stack.Children.Add(ConfigToggle("Allow public remote control", config.HasHubPublicRemoteControlEnabled && config.HubPublicRemoteControlEnabled, v => new ConfigEdit { HubPublicRemoteControlEnabled = v }));
+        stack.Children.Add(ConfigToggle("Sync playlists and settings", c => c.HasHubSyncEnabled && c.HubSyncEnabled, v => new ConfigEdit { HubSyncEnabled = v }));
+        stack.Children.Add(ConfigToggle("Allow remote control", c => c.HasHubRemoteControlEnabled && c.HubRemoteControlEnabled, v => new ConfigEdit { HubRemoteControlEnabled = v }));
+        stack.Children.Add(ConfigToggle("Allow public remote control", c => c.HasHubPublicRemoteControlEnabled && c.HubPublicRemoteControlEnabled, v => new ConfigEdit { HubPublicRemoteControlEnabled = v }));
         _body.Children.Add(Card(stack));
     }
 
-    private static Grid ConfigToggle(string label, bool initial, Func<bool, ConfigEdit> edit)
+    private void SyncSwitches()
+    {
+        if (_syncingSwitches || Session.Config is not { } config) return;
+        _syncingSwitches = true;
+        try
+        {
+            foreach (var (toggle, read) in _switches) toggle.IsOn = read(config);
+        }
+        finally
+        {
+            _syncingSwitches = false;
+        }
+    }
+
+    private Grid ConfigToggle(string label, Func<Config, bool> read, Func<bool, ConfigEdit> edit)
     {
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-        var toggle = new ToggleSwitch { IsOn = initial, OnContent = "On", OffContent = "Off" };
+        var toggle = new ToggleSwitch { IsOn = Session.Config is { } config && read(config), OnContent = "On", OffContent = "Off" };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, label);
-        var reverting = false;
+        _switches.Add((toggle, read));
         toggle.Toggled += async (_, _) =>
         {
-            if (reverting) return;
+            if (_syncingSwitches) return;
             var wanted = toggle.IsOn;
-            if (await Session.Edit(edit(wanted))) return;
-            // Refused or failed: the daemon kept the old value, so show it again.
-            reverting = true;
-            toggle.IsOn = !wanted;
-            reverting = false;
+            toggle.IsEnabled = false;
+            try
+            {
+                if (await Session.Edit(edit(wanted))) await Session.RefreshConfigAsync();
+            }
+            finally
+            {
+                _syncingSwitches = true;
+                toggle.IsOn = Session.Config is { } current ? read(current) : !wanted;
+                _syncingSwitches = false;
+                toggle.IsEnabled = true;
+            }
         };
         Grid.SetColumn(toggle, 1);
         row.Children.Add(toggle);

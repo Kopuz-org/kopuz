@@ -347,8 +347,11 @@ pub trait LibraryApi: Send + Sync {
     /// this is how it can refuse a bad URL without fetching one itself.
     async fn validate_radio_registry(&self, url: String) -> Result<u32, ApiError>;
 
-    /// Look for photos for these artists, skipping found and recently missed ones; results arrive as a `Tracks` invalidation.
-    async fn refresh_artist_artwork(&self, artists: Vec<String>) -> Result<(), ApiError>;
+    async fn refresh_artist_artwork(
+        &self,
+        artists: Vec<String>,
+        force: bool,
+    ) -> Result<(), ApiError>;
 
     async fn lyrics(&self, key: String) -> Result<LyricsView, ApiError>;
 
@@ -885,7 +888,7 @@ pub trait HubApi: Send + Sync {
 
     async fn hub_delete_passkey(&self, passkey_id: String) -> Result<(), ApiError>;
 
-    async fn hub_logout(&self) -> Result<(), ApiError>;
+    async fn hub_logout(&self, expected_user_id: Option<String>) -> Result<(), ApiError>;
 
     async fn hub_list_devices(&self) -> Result<Vec<HubDeviceInfo>, ApiError>;
 
@@ -924,8 +927,11 @@ pub trait HubApi: Send + Sync {
     /// Make a fresh key on the account's first device; refused when one exists.
     async fn hub_create_account_key(&self) -> Result<HubAccountKeyStatus, ApiError>;
 
-    /// Take the key from a recovery code another device exported.
-    async fn hub_import_account_key(&self, code: String) -> Result<HubAccountKeyStatus, ApiError>;
+    async fn hub_import_account_key(
+        &self,
+        code: String,
+        replace: bool,
+    ) -> Result<HubAccountKeyStatus, ApiError>;
 
     /// The recovery code for this device's key.
     async fn hub_export_account_key(&self) -> Result<String, ApiError>;

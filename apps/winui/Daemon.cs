@@ -162,12 +162,14 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         _client.SeekAsync(new Seek { PositionMs = milliseconds }, cancellationToken: token).ResponseAsync);
 
     /// <summary>A seek whose caller needs to know it landed; false when the daemon refused or could not be reached.</summary>
-    internal async Task<bool> TrySeekAsync(ulong milliseconds)
+    internal async Task<bool> TrySeekAsync(ulong milliseconds, ulong? playbackToken = null)
     {
         var token = _stop.Token;
         try
         {
-            await _client.SeekAsync(new Seek { PositionMs = milliseconds }, cancellationToken: token).ResponseAsync;
+            var request = new Seek { PositionMs = milliseconds };
+            if (playbackToken is { } expected) request.ExpectedToken = expected;
+            await _client.SeekAsync(request, cancellationToken: token).ResponseAsync;
             return true;
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException)

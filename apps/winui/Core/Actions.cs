@@ -159,7 +159,7 @@ internal static partial class Actions
         if (Session.Playlists.Playlists.Count > 0) submenu.Items.Add(new MenuFlyoutSeparator());
         foreach (var playlist in Session.Playlists.Playlists.Take(30))
         {
-            var entry = new MenuFlyoutItem { Text = playlist.Name };
+            var entry = new MenuFlyoutItem { Text = playlist.Name, Tag = "data" };
             entry.Click += (_, _) => _ = AddToPlaylistAsync(playlist, tracks);
             submenu.Items.Add(entry);
         }
@@ -493,7 +493,7 @@ internal static partial class Actions
             var row = facts.RowDefinitions.Count;
             facts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var name = new TextBlock { Text = label, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") };
-            var text = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            var text = new TextBlock { Name = "MetaValue", Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
             Grid.SetRow(name, row);
             Grid.SetRow(text, row);
             Grid.SetColumn(text, 1);

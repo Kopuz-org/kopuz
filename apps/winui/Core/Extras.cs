@@ -29,61 +29,75 @@ internal static class Extras
     /// <summary>Fetches the artist's picture again from the artwork providers.</summary>
     public static async Task RefreshArtistArtworkAsync(string key)
     {
-        if (!await Session.Try(token => Session.Daemon.Api.RefreshArtistArtworkAsync(new RefreshArtistArtworkRequest { Keys = { key } }, cancellationToken: token).ResponseAsync)) return;
+        if (!await Session.Try(token => Session.Daemon.Api.RefreshArtistArtworkAsync(new RefreshArtistArtworkRequest { Keys = { key }, Force = true }, cancellationToken: token).ResponseAsync)) return;
         Art.Clear();
         Session.Notify("Looking for new artwork…");
     }
 
     // ---- Folders on a server ----
 
-    /// <summary>Walks a source's own folders, as it sees them, and returns the one picked.</summary>
-    public static async Task<string?> BrowseSourceFolderAsync(SourceInfo source, string start = "")
+    internal sealed class SourceFolderBrowser
     {
-        var path = start;
-        var where = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] };
-        var list = new ListView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, MaxHeight = 340, MinWidth = 420 };
-        var up = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(up, "Up one folder");
-        var status = new TextBlock { Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") };
-        var generation = 0;
-        async Task Open(string target)
+        private readonly SourceInfo _source;
+        private readonly TextBlock _where = new() { TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] };
+        private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, MaxHeight = 340, MinWidth = 420 };
+        private readonly Button _up = new() { Content = new FontIcon { Glyph = "", FontSize = 14 } };
+        private readonly TextBlock _status = new() { Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") };
+        private int _generation;
+
+        public string Path { get; private set; } = "";
+        public FrameworkElement View { get; }
+
+        public SourceFolderBrowser(SourceInfo source, string start = "")
         {
-            var mine = ++generation;
-            status.Text = "Loading…";
-            list.ItemsSource = null;
+            _source = source;
+            Path = start;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_up, "Up one folder");
+            _list.ItemClick += (_, args) => { if (args.ClickedItem is Choice<SourceFolderEntry> chosen) _ = Open(chosen.Value.Path); };
+            _up.Click += (_, _) =>
+            {
+                var trimmed = Path.TrimEnd('/', '\\');
+                var cut = trimmed.LastIndexOfAny(['/', '\\']);
+                _ = Open(cut <= 0 ? "" : trimmed[..cut]);
+            };
+            var top = new Grid { ColumnSpacing = 8 };
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            top.ColumnDefinitions.Add(new ColumnDefinition());
+            top.Children.Add(_up);
+            Grid.SetColumn(_where, 1);
+            _where.VerticalAlignment = VerticalAlignment.Center;
+            top.Children.Add(_where);
+            View = new StackPanel { Spacing = 10, Children = { top, _list, _status } };
+            _ = Open(start);
+        }
+
+        private async Task Open(string target)
+        {
+            var mine = ++_generation;
+            _status.Text = "Loading…";
+            _list.ItemsSource = null;
             try
             {
-                var folders = await Session.Daemon.Api.BrowseSourceAsync(new BrowseSourceRequest { Id = source.Id, Path = target }, cancellationToken: Session.Lifetime);
-                if (mine != generation) return;
-                path = target;
-                where.Text = path.Length == 0 ? source.Name : path;
-                list.ItemsSource = folders.Entries.Select(entry => new Choice<SourceFolderEntry>(entry.Name, entry)).ToList();
-                status.Text = folders.Entries.Count == 0 ? "No folders inside." : "";
-                up.IsEnabled = path.Length > 0;
+                var folders = await Session.Daemon.Api.BrowseSourceAsync(new BrowseSourceRequest { Id = _source.Id, Path = target }, cancellationToken: Session.Lifetime);
+                if (mine != _generation) return;
+                Path = target;
+                _where.Text = Path.Length == 0 ? _source.Name : Path;
+                _list.ItemsSource = folders.Entries.Select(entry => new Choice<SourceFolderEntry>(entry.Name, entry)).ToList();
+                _status.Text = folders.Entries.Count == 0 ? "No folders inside." : "";
+                _up.IsEnabled = Path.Length > 0;
             }
             catch (RpcException error)
             {
-                if (mine == generation) status.Text = error.Status.Detail;
+                if (mine == _generation) _status.Text = error.Status.Detail;
             }
         }
-        list.ItemClick += (_, args) => { if (args.ClickedItem is Choice<SourceFolderEntry> chosen) _ = Open(chosen.Value.Path); };
-        up.Click += (_, _) =>
-        {
-            var trimmed = path.TrimEnd('/', '\\');
-            var cut = trimmed.LastIndexOfAny(['/', '\\']);
-            _ = Open(cut <= 0 ? "" : trimmed[..cut]);
-        };
-        var top = new Grid { ColumnSpacing = 8 };
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        top.ColumnDefinitions.Add(new ColumnDefinition());
-        top.Children.Add(up);
-        Grid.SetColumn(where, 1);
-        where.VerticalAlignment = VerticalAlignment.Center;
-        top.Children.Add(where);
-        var body = new StackPanel { Spacing = 10, Children = { top, list, status } };
-        var dialog = Dialogs.Create($"Choose a folder on {source.Name}", body, "Use this folder");
-        _ = Open(path);
-        return await dialog.ShowAsync() == ContentDialogResult.Primary && path.Length > 0 ? path : null;
+    }
+
+    public static async Task<string?> BrowseSourceFolderAsync(SourceInfo source, string start = "")
+    {
+        var browser = new SourceFolderBrowser(source, start);
+        var dialog = Dialogs.Create($"Choose a folder on {source.Name}", browser.View, "Use this folder");
+        return await dialog.ShowAsync() == ContentDialogResult.Primary && browser.Path.Length > 0 ? browser.Path : null;
     }
 
     // ---- Community themes ----
@@ -197,27 +211,22 @@ internal static class Extras
         Session.Notify($"Uploading {title.Text.Trim()}…");
         try
         {
+            var sizes = new List<ulong>(files.Count);
+            foreach (var file in files) sizes.Add((await file.GetBasicPropertiesAsync()).Size);
+            var combined = (ulong)sizes.Sum(size => (decimal)size);
             using var call = Session.Daemon.Api.UploadAlbum(cancellationToken: Session.Lifetime);
+            var header = new AlbumUploadChunk { SourceId = source.Id, Title = title.Text.Trim(), TotalBytes = combined };
+            if (artist.Text.Trim().Length > 0) header.Artist = artist.Text.Trim();
+            await call.RequestStream.WriteAsync(header);
             var buffer = new byte[256 * 1024];
-            foreach (var file in files)
+            for (var index = 0; index < files.Count; index++)
             {
+                var file = files[index];
                 using var stream = await file.OpenStreamForReadAsync();
-                var first = true;
+                await call.RequestStream.WriteAsync(new AlbumUploadChunk { Filename = file.Name, TotalBytes = sizes[index] });
                 int read;
                 while ((read = await stream.ReadAsync(buffer)) > 0)
-                {
-                    var chunk = new AlbumUploadChunk { Content = ByteString.CopyFrom(buffer, 0, read) };
-                    if (first)
-                    {
-                        chunk.SourceId = source.Id;
-                        chunk.Title = title.Text.Trim();
-                        if (artist.Text.Trim().Length > 0) chunk.Artist = artist.Text.Trim();
-                        chunk.Filename = file.Name;
-                        chunk.TotalBytes = (ulong)stream.Length;
-                        first = false;
-                    }
-                    await call.RequestStream.WriteAsync(chunk);
-                }
+                    await call.RequestStream.WriteAsync(new AlbumUploadChunk { Content = ByteString.CopyFrom(buffer, 0, read) });
             }
             await call.RequestStream.CompleteAsync();
             await call.ResponseAsync;
@@ -234,6 +243,8 @@ internal static class Extras
     /// <summary>Whether a Jam is going, as last asked; menus offer adding to it while it is.</summary>
     public static bool InJam { get; private set; }
 
+    public static void SetJamActive(bool active) => InJam = active;
+
     public static async Task RefreshJamAsync()
     {
         try
@@ -249,7 +260,6 @@ internal static class Extras
 
     public static void AddJamItems(MenuFlyout menu, IReadOnlyList<string> keys)
     {
-        _ = RefreshJamAsync();
         if (!InJam || keys.Count == 0) return;
         Actions.Add(menu, "Add to Jam", "", () => _ = AddToJamAsync(keys, next: false));
         Actions.Add(menu, "Play next in Jam", "", () => _ = AddToJamAsync(keys, next: true));
@@ -272,8 +282,34 @@ internal static class Extras
 
     // ---- Listen links ----
 
-    /// <summary>A link Kopuz was started with, opened once kopuzd answers.</summary>
-    public static string? PendingLink { get; set; }
+    private static readonly object LinksLock = new();
+    private static readonly Queue<string> PendingLinks = new();
+
+    public static void QueueListenLink(string? link)
+    {
+        if (string.IsNullOrWhiteSpace(link)) return;
+        lock (LinksLock) PendingLinks.Enqueue(link.Trim());
+    }
+
+    public static async Task DrainListenLinksAsync()
+    {
+        while (true)
+        {
+            string link;
+            lock (LinksLock)
+            {
+                if (PendingLinks.Count == 0) return;
+                link = PendingLinks.Peek();
+            }
+            if (!Session.Daemon.Connected) return;
+            var opened = await Session.Try(token => Session.Daemon.Api.OpenListenLinkAsync(new OpenListenLinkRequest { Link = link }, cancellationToken: token).ResponseAsync);
+            lock (LinksLock)
+            {
+                if (PendingLinks.Count > 0 && PendingLinks.Peek() == link) PendingLinks.Dequeue();
+            }
+            if (!opened && Session.Daemon.Connected) return;
+        }
+    }
 
     public static bool IsListenLink(string? text) =>
         text is not null && (text.StartsWith("kopuz://", StringComparison.OrdinalIgnoreCase)
@@ -281,8 +317,8 @@ internal static class Extras
 
     public static async Task OpenListenLinkAsync(string link)
     {
-        if (await Session.Try(token => Session.Daemon.Api.OpenListenLinkAsync(new OpenListenLinkRequest { Link = link.Trim() }, cancellationToken: token).ResponseAsync))
-            Session.Notify("Opening the shared song…");
+        QueueListenLink(link);
+        await DrainListenLinksAsync();
     }
 
     /// <summary>Asks for a link someone shared, with the clipboard's text filled in when it looks like one.</summary>

@@ -117,17 +117,23 @@ impl HubSyncService {
 
     pub async fn status(&self) -> Result<HubSyncStatus, ApiError> {
         let enabled = self.hub.is_sync_enabled();
-        let pending_ops = self.db.hub_sync_pending_count().await.unwrap_or(0);
-        let (last_server_seq, last_synced_at_unix) =
+        let (pending_ops, last_server_seq, last_synced_at_unix) =
             if let Some(user_id) = self.hub.current_user_id() {
                 let url = self.hub.hub_url().await;
-                self.db
+                let pending = self
+                    .db
+                    .hub_sync_pending_count(&user_id, &url)
+                    .await
+                    .unwrap_or(0);
+                let (seq, synced) = self
+                    .db
                     .hub_sync_cursor(&user_id, &url)
                     .await
                     .map(|c| (c.last_server_seq, c.last_synced_at))
-                    .unwrap_or((0, 0))
+                    .unwrap_or((0, 0));
+                (pending, seq, synced)
             } else {
-                (0, 0)
+                (0, 0, 0)
             };
         let (connected, syncing, last_error) =
             self.with_state(|s| (s.connected, s.syncing, s.last_error.clone()));
@@ -198,6 +204,7 @@ impl HubSyncService {
 
         let now_ms = unix_now_ms();
         let now_secs = unix_now_secs();
+        let key_fingerprint = self.hub.account_key_fingerprint().unwrap_or_default();
         let mut enqueued = 0usize;
 
         for track_key in fav_added {
@@ -214,7 +221,15 @@ impl HubSyncService {
             })
             .map_err(|e| ApiError::internal(format!("encoding favorite op: {e}")))?;
             self.db
-                .hub_sync_enqueue_op(&user_id, &hub_url, NS_FAVORITES, now_ms, &payload, now_secs)
+                .hub_sync_enqueue_op(
+                    &user_id,
+                    &hub_url,
+                    NS_FAVORITES,
+                    now_ms,
+                    &payload,
+                    now_secs,
+                    &key_fingerprint,
+                )
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing favorite op: {e}")))?;
             self.with_state(|state| {
@@ -241,7 +256,15 @@ impl HubSyncService {
             })
             .map_err(|e| ApiError::internal(format!("encoding unfavorite op: {e}")))?;
             self.db
-                .hub_sync_enqueue_op(&user_id, &hub_url, NS_FAVORITES, now_ms, &payload, now_secs)
+                .hub_sync_enqueue_op(
+                    &user_id,
+                    &hub_url,
+                    NS_FAVORITES,
+                    now_ms,
+                    &payload,
+                    now_secs,
+                    &key_fingerprint,
+                )
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing unfavorite op: {e}")))?;
             self.with_state(|state| {
@@ -274,6 +297,7 @@ impl HubSyncService {
                     now_ms,
                     &payload,
                     now_secs,
+                    &key_fingerprint,
                 )
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing play op: {e}")))?;
@@ -330,16 +354,28 @@ impl HubSyncService {
 
     async fn push_pending(&self) -> Result<(), ApiError> {
         let (user_id, key) = self.hub.e2ee_key(SYNC_DOMAIN)?;
+        let hub_url = self.hub.hub_url().await;
+        let fingerprint = self.hub.account_key_fingerprint().unwrap_or_default();
         let (device_id, _, _, _) = self.hub.ensure_device_identity().await?;
 
         loop {
             let pending = self
                 .db
-                .hub_sync_pending_ops(PUSH_BATCH_LIMIT)
+                .hub_sync_pending_ops(&user_id, &hub_url, PUSH_BATCH_LIMIT)
                 .await
                 .map_err(|e| ApiError::internal(format!("reading sync outbox: {e}")))?;
             if pending.is_empty() {
                 return Ok(());
+            }
+            if !fingerprint.is_empty()
+                && pending.iter().any(|op| {
+                    !op.key_fingerprint.is_empty() && op.key_fingerprint != fingerprint
+                })
+            {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "pending sync changes were queued with a different encryption key; restore the original recovery code before syncing",
+                ));
             }
 
             let max_client_seq = pending.last().map(|op| op.client_seq).unwrap_or_default();
@@ -371,7 +407,7 @@ impl HubSyncService {
                 .await?;
 
             self.db
-                .hub_sync_ack_outbox(max_client_seq)
+                .hub_sync_ack_outbox(&user_id, &hub_url, max_client_seq)
                 .await
                 .map_err(|e| ApiError::internal(format!("acking sync outbox: {e}")))?;
         }
@@ -468,8 +504,11 @@ impl HubSyncService {
             match crypto::decrypt_json(key, &aad, &op.ciphertext, &op.nonce) {
                 Ok(payload) => payload,
                 Err(error) => {
-                    tracing::debug!(%error, seq = op.server_seq, "skipping undecryptable sync op");
-                    return Ok(());
+                    tracing::debug!(%error, seq = op.server_seq, "sync op did not decrypt with this key");
+                    return Err(ApiError::new(
+                        ErrorCode::Conflict,
+                        "a synced change could not be decrypted with this device's encryption key",
+                    ));
                 }
             };
         match payload {

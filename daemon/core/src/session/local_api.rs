@@ -943,8 +943,8 @@ impl api::LibraryApi for LocalApi {
         self.library()?.album_web_url(&id).await
     }
 
-    async fn refresh_artist_artwork(&self, artists: Vec<String>) -> Result<(), ApiError> {
-        self.library()?.refresh_artist_artwork(artists).await
+    async fn refresh_artist_artwork(&self, artists: Vec<String>, force: bool) -> Result<(), ApiError> {
+        self.library()?.refresh_artist_artwork(artists, force).await
     }
 
     async fn favorites(&self) -> Result<api::FavoritesView, ApiError> {
@@ -1705,8 +1705,8 @@ impl api::HubApi for LocalApi {
         self.hub()?.delete_passkey(passkey_id).await
     }
 
-    async fn hub_logout(&self) -> Result<(), ApiError> {
-        self.hub()?.logout().await
+    async fn hub_logout(&self, expected_user_id: Option<String>) -> Result<(), ApiError> {
+        self.hub()?.logout(expected_user_id).await
     }
 
     async fn hub_list_devices(&self) -> Result<Vec<api::HubDeviceInfo>, ApiError> {
@@ -1778,8 +1778,9 @@ impl api::HubApi for LocalApi {
     async fn hub_import_account_key(
         &self,
         code: String,
+        replace: bool,
     ) -> Result<api::HubAccountKeyStatus, ApiError> {
-        self.hub()?.import_account_key(code).await
+        self.hub()?.import_account_key(code, replace).await
     }
 
     async fn hub_export_account_key(&self) -> Result<String, ApiError> {

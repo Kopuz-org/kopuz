@@ -119,7 +119,13 @@ public class GridPage : KopuzPage
 
     private static Style Res(string key) => (Style)Application.Current.Resources[key];
 
-    protected string Title { set => _title.Text = value; }
+    protected string Title { set { _title.Text = value; _title.Name = ""; } }
+
+    protected void SetDataTitle(string title)
+    {
+        _title.Text = title;
+        _title.Name = "MetaValue";
+    }
     protected string FilterPlaceholder { set => _filter.PlaceholderText = value; }
     protected string Query => _filter.Text.Trim();
     protected int Order => _order;

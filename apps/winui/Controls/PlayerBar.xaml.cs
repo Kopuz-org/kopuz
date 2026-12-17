@@ -207,6 +207,7 @@ public sealed partial class PlayerBar : UserControl
             var edit = new ConfigEdit { OutputDevice = new OptionalString() };
             if (!string.IsNullOrEmpty(deviceId)) edit.OutputDevice.Value = deviceId;
             if (!await Session.Edit(edit)) return;
+            if (elsewhere && source is not null) await SelectDeviceAsync(source, null);
         }
         else if (elsewhere && source is not null)
         {

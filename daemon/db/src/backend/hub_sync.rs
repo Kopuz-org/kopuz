@@ -65,6 +65,7 @@ pub async fn enqueue_op(
     hlc_ms: i64,
     payload_json: &str,
     created_at: i64,
+    key_fingerprint: &str,
 ) -> Result<u64, DbError> {
     let mut tx = super::begin_immediate(pool).await?;
     sqlx::query(
@@ -96,14 +97,18 @@ pub async fn enqueue_op(
     .await?;
 
     sqlx::query(
-        "INSERT INTO hub_sync_outbox (client_seq, hlc_ms, namespace, payload_json, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO hub_sync_outbox \
+         (client_seq, hlc_ms, namespace, payload_json, created_at, user_id, hub_url, key_fingerprint) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
     .bind(next)
     .bind(hlc_ms)
     .bind(namespace)
     .bind(payload_json)
     .bind(created_at)
+    .bind(user_id)
+    .bind(hub_url)
+    .bind(key_fingerprint)
     .execute(&mut *tx)
     .await?;
 
@@ -111,39 +116,60 @@ pub async fn enqueue_op(
     Ok(next as u64)
 }
 
-pub async fn pending_ops(pool: &SqlitePool, limit: u32) -> Result<Vec<HubOutboxOp>, DbError> {
-    let rows: Vec<(i64, i64, String, String)> = sqlx::query_as(
-        "SELECT client_seq, hlc_ms, namespace, payload_json \
-         FROM hub_sync_outbox ORDER BY client_seq ASC LIMIT ?1",
+pub async fn pending_ops(
+    pool: &SqlitePool,
+    user_id: &str,
+    hub_url: &str,
+    limit: u32,
+) -> Result<Vec<HubOutboxOp>, DbError> {
+    let rows: Vec<(i64, i64, String, String, String)> = sqlx::query_as(
+        "SELECT client_seq, hlc_ms, namespace, payload_json, key_fingerprint \
+         FROM hub_sync_outbox WHERE user_id = ?1 AND hub_url = ?2 \
+         ORDER BY client_seq ASC LIMIT ?3",
     )
+    .bind(user_id)
+    .bind(hub_url)
     .bind(i64::from(limit.max(1)))
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
         .map(
-            |(client_seq, hlc_ms, namespace, payload_json)| HubOutboxOp {
+            |(client_seq, hlc_ms, namespace, payload_json, key_fingerprint)| HubOutboxOp {
                 client_seq: client_seq.max(0) as u64,
                 hlc_ms,
                 namespace,
                 payload_json,
+                key_fingerprint,
             },
         )
         .collect())
 }
 
-pub async fn pending_count(pool: &SqlitePool) -> Result<u64, DbError> {
-    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM hub_sync_outbox")
-        .fetch_one(pool)
-        .await?;
+pub async fn pending_count(pool: &SqlitePool, user_id: &str, hub_url: &str) -> Result<u64, DbError> {
+    let (count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM hub_sync_outbox WHERE user_id = ?1 AND hub_url = ?2")
+            .bind(user_id)
+            .bind(hub_url)
+            .fetch_one(pool)
+            .await?;
     Ok(count.max(0) as u64)
 }
 
-pub async fn ack_outbox(pool: &SqlitePool, max_client_seq: u64) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM hub_sync_outbox WHERE client_seq <= ?1")
-        .bind(max_client_seq as i64)
-        .execute(pool)
-        .await?;
+pub async fn ack_outbox(
+    pool: &SqlitePool,
+    user_id: &str,
+    hub_url: &str,
+    max_client_seq: u64,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "DELETE FROM hub_sync_outbox WHERE user_id = ?1 AND hub_url = ?2 AND client_seq <= ?3",
+    )
+    .bind(user_id)
+    .bind(hub_url)
+    .bind(max_client_seq as i64)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -235,21 +261,22 @@ mod tests {
         assert_eq!(initial.last_server_seq, 0);
         assert_eq!(initial.next_client_seq, 1);
 
-        let s1 = enqueue_op(&pool, "u1", "https://kopuz.moe", "favorites", 100, "{}", 10)
+        let s1 = enqueue_op(&pool, "u1", "https://kopuz.moe", "favorites", 100, "{}", 10, "fp-1")
             .await
             .unwrap();
-        let s2 = enqueue_op(&pool, "u1", "https://kopuz.moe", "favorites", 105, "{}", 11)
+        let s2 = enqueue_op(&pool, "u1", "https://kopuz.moe", "favorites", 105, "{}", 11, "fp-1")
             .await
             .unwrap();
         assert_eq!((s1, s2), (1, 2));
-        assert_eq!(pending_count(&pool).await.unwrap(), 2);
+        assert_eq!(pending_count(&pool, "u1", "https://kopuz.moe").await.unwrap(), 2);
 
-        let ops = pending_ops(&pool, 10).await.unwrap();
+        let ops = pending_ops(&pool, "u1", "https://kopuz.moe", 10).await.unwrap();
         assert_eq!(ops.len(), 2);
         assert_eq!(ops[0].client_seq, 1);
+        assert_eq!(ops[0].key_fingerprint, "fp-1");
 
-        ack_outbox(&pool, 1).await.unwrap();
-        assert_eq!(pending_count(&pool).await.unwrap(), 1);
+        ack_outbox(&pool, "u1", "https://kopuz.moe", 1).await.unwrap();
+        assert_eq!(pending_count(&pool, "u1", "https://kopuz.moe").await.unwrap(), 1);
 
         advance_cursor(&pool, "u1", "https://kopuz.moe", 42, 999)
             .await

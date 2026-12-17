@@ -203,8 +203,17 @@ public sealed partial class SettingsPage : KopuzPage
                 var updated = _gain.Clone();
                 change(updated);
                 // Heard at once while the setting saves, as GPUI previews it.
-                _ = Session.Daemon.Api.PreviewReplayGainAsync(updated, cancellationToken: Session.Lifetime).ResponseAsync.ContinueWith(_ => { }, TaskScheduler.Default);
-                if (await ApplyAsync(new ConfigEdit { ReplayGain = updated })) _gain = updated;
+                try { await Session.Daemon.Api.PreviewReplayGainAsync(updated, cancellationToken: Session.Lifetime); }
+                catch (RpcException) { }
+                if (await ApplyAsync(new ConfigEdit { ReplayGain = updated }))
+                {
+                    _gain = updated;
+                }
+                else
+                {
+                    try { await Session.Daemon.Api.PreviewReplayGainAsync(_gain, cancellationToken: Session.Lifetime); }
+                    catch (RpcException) { }
+                }
             }
             finally
             {
@@ -872,12 +881,17 @@ public sealed partial class SettingsPage : KopuzPage
             _body.Children.Add(new TextBlock { Text = "Nothing new in the marketplace.", Style = Res("Secondary") });
         foreach (var plugin in available) PluginCard(plugin);
         var integrations = new StackPanel { Spacing = 8 };
-        await Controls.PluginPanels.PopulateIntegrationsAsync(integrations, token);
-        if (integrations.Children.Count > 0)
+        var integrationsHeading = new TextBlock
         {
-            Header("Live plugin panels");
-            _body.Children.Add(integrations);
-        }
+            Text = "Live plugin panels",
+            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+            Margin = new Thickness(0, 12, 0, 4),
+            Visibility = Visibility.Collapsed,
+        };
+        _body.Children.Add(integrationsHeading);
+        _body.Children.Add(integrations);
+        await Controls.PluginPanels.PopulateIntegrationsAsync(integrations, token, () =>
+            integrationsHeading.Visibility = integrations.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed);
     }
 
     /// <summary>What installing <paramref name="plugin"/>, or its waiting update, agrees to: its hosts plus a marker per

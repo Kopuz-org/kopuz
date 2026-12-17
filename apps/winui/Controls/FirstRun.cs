@@ -233,9 +233,18 @@ public sealed class FirstRun : Grid
         toggle.Toggled += async (_, _) =>
         {
             if (reverting) return;
-            if (await Pages.SettingsPage.ApplyAsync(edit(toggle.IsOn))) return;
+            var wanted = toggle.IsOn;
+            toggle.IsEnabled = false;
+            try
+            {
+                if (await Pages.SettingsPage.ApplyAsync(edit(wanted))) return;
+            }
+            finally
+            {
+                toggle.IsEnabled = true;
+            }
             reverting = true;
-            toggle.IsOn = !toggle.IsOn;
+            toggle.IsOn = !wanted;
             reverting = false;
         };
         return toggle;

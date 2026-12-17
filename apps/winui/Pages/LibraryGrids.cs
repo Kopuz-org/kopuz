@@ -139,7 +139,8 @@ public sealed partial class PlaylistsPage : GridPage
         await Task.CompletedTask;
         var catalog = Session.Playlists;
         var folder = Folder is { } id ? catalog.Folders.FirstOrDefault(entry => entry.Id == id) : null;
-        Title = folder?.Name ?? "Playlists";
+        if (folder is not null) SetDataTitle(folder.Name);
+        else Title = "Playlists";
         ClearCommands();
         if (Session.CanEditPlaylists)
         {

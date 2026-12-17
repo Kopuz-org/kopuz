@@ -64,6 +64,11 @@ fn hub_tls_config() -> ClientTlsConfig {
     ClientTlsConfig::new().with_webpki_roots()
 }
 
+struct AuthOrder {
+    next: u64,
+    last_success: u64,
+}
+
 pub struct HubService {
     config: Arc<ConfigService>,
     credentials: CredentialStore,
@@ -71,6 +76,8 @@ pub struct HubService {
     channel: Mutex<Option<(String, Channel)>>,
     stream_channel: Mutex<Option<(String, Channel)>>,
     refresh_lock: Mutex<()>,
+    auth_order: Mutex<AuthOrder>,
+    passkey_attempts: Mutex<std::collections::HashMap<String, u64>>,
 }
 
 impl HubService {
@@ -86,7 +93,18 @@ impl HubService {
             channel: Mutex::new(None),
             stream_channel: Mutex::new(None),
             refresh_lock: Mutex::new(()),
+            auth_order: Mutex::new(AuthOrder {
+                next: 0,
+                last_success: 0,
+            }),
+            passkey_attempts: Mutex::new(std::collections::HashMap::new()),
         })
+    }
+
+    async fn begin_auth_attempt(&self) -> u64 {
+        let mut order = self.auth_order.lock().await;
+        order.next += 1;
+        order.next
     }
 
     pub(crate) fn is_signed_in(&self) -> bool {
@@ -158,6 +176,11 @@ impl HubService {
         Ok((user_id, crypto::derive_domain_key(&account_key, domain)))
     }
 
+    pub(crate) fn account_key_fingerprint(&self) -> Option<String> {
+        self.account_key()
+            .map(|key| crypto::account_key_fingerprint(&key))
+    }
+
     pub async fn account_key_status(&self) -> Result<HubAccountKeyStatus, ApiError> {
         Ok(HubAccountKeyStatus {
             present: self.account_key().is_some(),
@@ -182,8 +205,21 @@ impl HubService {
         self.account_key_status().await
     }
 
-    pub async fn import_account_key(&self, code: String) -> Result<HubAccountKeyStatus, ApiError> {
+    pub async fn import_account_key(
+        &self,
+        code: String,
+        replace: bool,
+    ) -> Result<HubAccountKeyStatus, ApiError> {
         let key = crypto::decode_recovery_code(&code)?;
+        if let Some(existing) = self.account_key()
+            && existing != key
+            && !replace
+        {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "this device already has an encryption key for this account; confirm replacing it",
+            ));
+        }
         self.save_account_key(&key).await?;
         self.account_key_status().await
     }
@@ -245,6 +281,11 @@ impl HubService {
             return Ok((url, channel.clone()));
         }
 
+        if !config::hub_transport_allowed(&url) {
+            return Err(ApiError::invalid_input(
+                "Hub URL must use https:// unless it is on localhost",
+            ));
+        }
         let mut endpoint = Endpoint::from_shared(url.clone())
             .map_err(|error| ApiError::invalid_input(format!("invalid hub URL: {error}")))?
             .connect_timeout(CONNECT_TIMEOUT)
@@ -277,6 +318,11 @@ impl HubService {
             return Ok((url, channel.clone()));
         }
 
+        if !config::hub_transport_allowed(&url) {
+            return Err(ApiError::invalid_input(
+                "Hub URL must use https:// unless it is on localhost",
+            ));
+        }
         let mut endpoint = Endpoint::from_shared(url.clone())
             .map_err(|error| ApiError::invalid_input(format!("invalid hub URL: {error}")))?
             .connect_timeout(CONNECT_TIMEOUT)
@@ -362,7 +408,18 @@ impl HubService {
         &self,
         hub_url: &str,
         response: &AuthResponse,
+        attempt: Option<u64>,
     ) -> Result<HubAuthResult, ApiError> {
+        if let Some(attempt) = attempt {
+            let mut order = self.auth_order.lock().await;
+            if attempt < order.last_success {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "a newer sign-in already finished",
+                ));
+            }
+            order.last_success = attempt;
+        }
         let user = response
             .user
             .as_ref()
@@ -412,15 +469,13 @@ impl HubService {
         })
     }
 
-    async fn clear_session(&self) {
-        if let Err(error) = self
-            .credentials
+    async fn clear_session(&self) -> Result<(), ApiError> {
+        self.credentials
             .update(|creds| creds.hub.clear_session())
             .await
-        {
-            tracing::warn!(%error, "failed to clear hub session credentials");
-        }
+            .map_err(|error| ApiError::internal(format!("clearing hub session credentials: {error}")))?;
         self.session.invalidate(Table::Hub);
+        Ok(())
     }
 
     /// Returns a valid bearer token for the active `hub_url`, proactively refreshing
@@ -466,7 +521,7 @@ impl HubService {
             return Ok(snap.access_token);
         }
         if snap.refresh_token.is_empty() {
-            self.clear_session().await;
+            let _ = self.clear_session().await;
             return Err(ApiError::new(
                 ErrorCode::SourceAuthExpired,
                 "hub session expired; sign in again",
@@ -488,13 +543,13 @@ impl HubService {
             Ok(resp) => resp.into_inner(),
             Err(status) => {
                 if status.code() == Code::Unauthenticated {
-                    self.clear_session().await;
+                    let _ = self.clear_session().await;
                 }
                 return Err(map_hub_status(status));
             }
         };
         let next_token = response.access_token.clone();
-        self.persist_auth(&url, &response).await?;
+        self.persist_auth(&url, &response, None).await?;
         Ok(next_token)
     }
 
@@ -591,6 +646,7 @@ impl HubService {
         if email.is_empty() || password.is_empty() {
             return Err(ApiError::invalid_input("email and password are required"));
         }
+        let attempt = self.begin_auth_attempt().await;
         let (_, device_name, device_platform, device_public_key) =
             self.ensure_device_identity().await?;
         let (url, mut client) = self.auth_client().await?;
@@ -606,7 +662,7 @@ impl HubService {
             .await
             .map_err(map_hub_status)?
             .into_inner();
-        self.persist_auth(&url, &response).await
+        self.persist_auth(&url, &response, Some(attempt)).await
     }
 
     pub async fn login(&self, email: String, password: String) -> Result<HubAuthResult, ApiError> {
@@ -614,6 +670,7 @@ impl HubService {
         if email.is_empty() || password.is_empty() {
             return Err(ApiError::invalid_input("email and password are required"));
         }
+        let attempt = self.begin_auth_attempt().await;
         let (device_id, device_name, device_platform, device_public_key) =
             self.ensure_device_identity().await?;
         let (url, mut client) = self.auth_client().await?;
@@ -629,7 +686,7 @@ impl HubService {
             .await
             .map_err(map_hub_status)?
             .into_inner();
-        self.persist_auth(&url, &response).await
+        self.persist_auth(&url, &response, Some(attempt)).await
     }
 
     pub async fn begin_oauth(
@@ -659,6 +716,15 @@ impl HubService {
         &self,
         request: HubOauthCompleteRequest,
     ) -> Result<HubAuthResult, ApiError> {
+        let attempt = self.begin_auth_attempt().await;
+        self.complete_oauth_with_attempt(request, attempt).await
+    }
+
+    async fn complete_oauth_with_attempt(
+        &self,
+        request: HubOauthCompleteRequest,
+        attempt: u64,
+    ) -> Result<HubAuthResult, ApiError> {
         self.require_self_hosted().await?;
         let (device_id, device_name, device_platform, device_public_key) =
             self.ensure_device_identity().await?;
@@ -681,13 +747,14 @@ impl HubService {
             .await
             .map_err(map_hub_status)?
             .into_inner();
-        self.persist_auth(&url, &response).await
+        self.persist_auth(&url, &response, Some(attempt)).await
     }
 
     /// Runs the full desktop browser OAuth PKCE flow with a temporary loopback
     /// HTTP listener on `127.0.0.1:<ephemeral>`.
     pub async fn oauth_login(&self, provider: HubOauthProvider) -> Result<HubAuthResult, ApiError> {
         self.require_self_hosted().await?;
+        let attempt = self.begin_auth_attempt().await;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| {
             ApiError::internal(format!("bind OAuth loopback listener: {error}"))
         })?;
@@ -718,16 +785,19 @@ impl HubService {
             return Err(ApiError::invalid_input("OAuth state mismatch"));
         }
 
-        self.complete_oauth(HubOauthCompleteRequest {
-            provider,
-            code,
-            redirect_uri,
-            state: returned_state,
-            code_verifier,
-            id_token: String::new(),
-            access_token: String::new(),
-            display_name_hint: String::new(),
-        })
+        self.complete_oauth_with_attempt(
+            HubOauthCompleteRequest {
+                provider,
+                code,
+                redirect_uri,
+                state: returned_state,
+                code_verifier,
+                id_token: String::new(),
+                access_token: String::new(),
+                display_name_hint: String::new(),
+            },
+            attempt,
+        )
         .await
     }
 
@@ -792,6 +862,7 @@ impl HubService {
         email: Option<String>,
     ) -> Result<HubPasskeyChallenge, ApiError> {
         self.require_self_hosted().await?;
+        let attempt = self.begin_auth_attempt().await;
         let (_, mut client) = self.auth_client().await?;
         let resp = client
             .begin_passkey_login(BeginPasskeyLoginRequest {
@@ -800,6 +871,10 @@ impl HubService {
             .await
             .map_err(map_hub_status)?
             .into_inner();
+        self.passkey_attempts
+            .lock()
+            .await
+            .insert(resp.challenge_id.clone(), attempt);
         Ok(HubPasskeyChallenge {
             challenge_id: resp.challenge_id,
             options_json: resp.options_json,
@@ -812,6 +887,17 @@ impl HubService {
         credential_json: String,
     ) -> Result<HubAuthResult, ApiError> {
         self.require_self_hosted().await?;
+        let attempt = self
+            .passkey_attempts
+            .lock()
+            .await
+            .remove(&challenge_id)
+            .unwrap_or_else(|| 0);
+        let attempt = if attempt == 0 {
+            self.begin_auth_attempt().await
+        } else {
+            attempt
+        };
         let (device_id, device_name, device_platform, device_public_key) =
             self.ensure_device_identity().await?;
         let (url, mut client) = self.auth_client().await?;
@@ -827,7 +913,7 @@ impl HubService {
             .await
             .map_err(map_hub_status)?
             .into_inner();
-        self.persist_auth(&url, &resp).await
+        self.persist_auth(&url, &resp, Some(attempt)).await
     }
 
     pub async fn list_passkeys(&self) -> Result<Vec<HubPasskeyInfo>, ApiError> {
@@ -855,19 +941,45 @@ impl HubService {
         Ok(())
     }
 
-    pub async fn logout(&self) -> Result<(), ApiError> {
+    pub async fn logout(&self, expected_user_id: Option<String>) -> Result<(), ApiError> {
         let snap = self.credentials.snapshot().hub;
+        if let Some(expected) = expected_user_id.as_deref().filter(|id| !id.is_empty())
+            && snap.user_id != expected
+        {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "the signed-in account changed before sign-out",
+            ));
+        }
+        let mut remote_error = None;
         if !snap.refresh_token.is_empty()
+            && snap.url == self.hub_url().await
             && let Ok((url, mut client)) = self.auth_client().await
             && snap.url == url
-        {
-            let _ = client
+            && let Err(status) = client
                 .logout(LogoutRequest {
-                    refresh_token: snap.refresh_token,
+                    refresh_token: snap.refresh_token.clone(),
                 })
-                .await;
+                .await
+            && status.code() != Code::Unauthenticated
+        {
+            remote_error = Some(map_hub_status(status));
         }
-        self.clear_session().await;
+        let cleared = self
+            .credentials
+            .clear_hub_session_if(&snap.user_id, &snap.refresh_token)
+            .await
+            .map_err(|error| ApiError::internal(format!("clearing hub session: {error}")))?;
+        if !cleared {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "the signed-in account changed while signing out",
+            ));
+        }
+        self.session.invalidate(Table::Hub);
+        if let Some(error) = remote_error {
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -897,7 +1009,7 @@ impl HubService {
         })
         .await?;
         if device_id == current_device_id {
-            self.clear_session().await;
+            self.clear_session().await?;
         } else {
             self.session.invalidate(Table::Hub);
         }
@@ -1404,7 +1516,7 @@ mod tests {
         assert_eq!(passkeys.len(), 1);
         assert_eq!(passkeys[0].name, "YubiKey");
 
-        hub.logout().await.unwrap();
+        hub.logout(None).await.unwrap();
         assert!(!hub.status().await.unwrap().signed_in);
         assert!(credentials.snapshot().hub.access_token.is_empty());
 
@@ -1486,8 +1598,8 @@ mod tests {
             .update(|c| c.hub.account_key.clear())
             .await
             .unwrap();
-        assert!(hub.import_account_key("not a code".into()).await.is_err());
-        let imported = hub.import_account_key(code).await.unwrap();
+        assert!(hub.import_account_key("not a code".into(), false).await.is_err());
+        let imported = hub.import_account_key(code, false).await.unwrap();
         assert_eq!(imported.fingerprint, created.fingerprint);
         assert_eq!(hub.e2ee_key("sync").unwrap().1, sync_key);
 

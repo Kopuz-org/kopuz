@@ -1219,6 +1219,17 @@ impl Session {
         command: PlayerCommand,
         state_tx: &watch::Sender<PlayerState>,
     ) -> Result<CommandAck, ApiError> {
+        if let PlayerCommand::Seek {
+            expected_token: Some(expected),
+            ..
+        } = command
+            && self.visible_token() != expected
+        {
+            return Err(ApiError::new(
+                api::ErrorCode::Conflict,
+                "playback changed before the seek",
+            ));
+        }
         // Media keys, MPRIS and every frontend send the same commands whoever
         // is playing; while an integration owns playback they go to it, since
         // the engine has nothing to act on. Toggle resolves here because only
@@ -1288,7 +1299,7 @@ impl Session {
             PlayerCommand::Next => self.play_next(false, state_tx)?,
             PlayerCommand::Previous => self.play_previous(state_tx)?,
             PlayerCommand::Stop => self.stop(state_tx),
-            PlayerCommand::Seek { position_ms } => self.seek(position_ms, state_tx)?,
+            PlayerCommand::Seek { position_ms, .. } => self.seek(position_ms, state_tx)?,
             PlayerCommand::SetVolume { volume } => {
                 self.set_volume(volume);
                 self.player.set_volume(self.output_volume());
@@ -1965,7 +1976,10 @@ impl Session {
             && self.displayed_position().as_secs() > 3
         {
             if self.external.is_some() {
-                self.dispatch_external(PlayerCommand::Seek { position_ms: 0 });
+                self.dispatch_external(PlayerCommand::Seek {
+                    position_ms: 0,
+                    expected_token: None,
+                });
             } else {
                 let _ = self.seek(0, state_tx);
             }
@@ -2320,7 +2334,7 @@ impl Session {
                 PlayerCommand::Stop => player.stop().await,
                 PlayerCommand::Next => player.next().await,
                 PlayerCommand::Previous => player.previous().await,
-                PlayerCommand::Seek { position_ms } => player.seek(position_ms).await,
+                PlayerCommand::Seek { position_ms, .. } => player.seek(position_ms).await,
                 PlayerCommand::SetVolume { volume } => player.set_volume(volume).await,
                 PlayerCommand::Toggle
                 | PlayerCommand::SetMuted { .. }

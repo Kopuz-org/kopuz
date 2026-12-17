@@ -189,15 +189,17 @@ public sealed partial class ActivityPage : KopuzPage
 
     private async Task<UIElement> RecapAsync(CancellationToken token)
     {
+        var shownDays = _recapDays;
         var req = new ListeningStatsRequest();
-        if (_recapDays is { } days) req.Days = days;
+        if (shownDays is { } days) req.Days = days;
         var stats = await Session.Daemon.Api.GetListeningStatsAsync(req, cancellationToken: token);
+        token.ThrowIfCancellationRequested();
 
         var root = new StackPanel { Spacing = 20, Padding = new Thickness(36, 16, 36, 40) };
         var rangeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var (label, span) in new (string, uint?)[] { ("7 days", 7), ("30 days", 30), ("90 days", 90), ("All time", null) })
         {
-            var active = _recapDays == span;
+            var active = shownDays == span;
             var btn = new Button
             {
                 Content = label,
@@ -230,24 +232,27 @@ public sealed partial class ActivityPage : KopuzPage
 
         if (stats.Days.Count > 0)
         {
-            var maxPlays = Math.Max(1u, stats.Days.Max(d => d.Plays));
+            var byDay = stats.Days.GroupBy(d => d.Day).ToDictionary(group => group.Key, group => group.Sum(d => d.Plays));
+            var today = (uint)Math.Floor((DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalDays);
+            var window = Enumerable.Range(0, 30).Select(offset => today - 29 + (uint)offset).ToList();
+            var maxPlays = Math.Max(1u, window.Max(day => byDay.TryGetValue(day, out var plays) ? plays : 0));
             var chart = new Grid { Height = 96, ColumnSpacing = 4 };
-            var recentDays = stats.Days.TakeLast(30).ToList();
-            for (var i = 0; i < recentDays.Count; i++)
+            for (var i = 0; i < window.Count; i++)
             {
                 chart.ColumnDefinitions.Add(new ColumnDefinition());
-                var day = recentDays[i];
+                var dayNumber = window[i];
+                var plays = byDay.TryGetValue(dayNumber, out var count) ? count : 0u;
                 var bar = new Microsoft.UI.Xaml.Shapes.Rectangle
                 {
-                    Height = Math.Max(4, 84.0 * day.Plays / maxPlays),
+                    Height = Math.Max(4, 84.0 * plays / maxPlays),
                     RadiusX = 2,
                     RadiusY = 2,
                     VerticalAlignment = VerticalAlignment.Bottom,
                     Fill = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush"),
                 };
                 // The daemon buckets plays by UTC day number, not Unix seconds.
-                var date = DateTimeOffset.UnixEpoch.AddDays(day.Day).ToString("MMM d");
-                ToolTipService.SetToolTip(bar, $"{date}: {Format.Count(day.Plays, "play")}");
+                var date = DateTimeOffset.UnixEpoch.AddDays(dayNumber).ToString("MMM d");
+                ToolTipService.SetToolTip(bar, $"{date}: {Format.Count(plays, "play")}");
                 Grid.SetColumn(bar, i);
                 chart.Children.Add(bar);
             }
@@ -269,23 +274,48 @@ public sealed partial class ActivityPage : KopuzPage
 
         if (stats.Tracks.Count > 0)
         {
+            var topTracks = stats.Tracks.Take(10).ToList();
+            var resolved = new Dictionary<string, TrackInfo>(StringComparer.Ordinal);
+            var lookup = new TracksByKeysRequest();
+            lookup.Keys.AddRange(topTracks.Select(track => track.Key));
+            try
+            {
+                var tracks = await Session.Daemon.Api.GetTracksByKeysAsync(lookup, cancellationToken: token);
+                token.ThrowIfCancellationRequested();
+                foreach (var track in tracks.Items) resolved[track.Key] = track;
+            }
+            catch (RpcException)
+            {
+            }
             var panel = new StackPanel { Spacing = 8 };
             panel.Children.Add(new TextBlock { Text = "Top songs", Style = (Style)Application.Current.Resources["SectionTitle"] });
-            foreach (var item in stats.Tracks.Take(10))
+            foreach (var item in topTracks)
             {
+                resolved.TryGetValue(item.Key, out var track);
+                var title = item.Title.Length > 0 ? item.Title : track?.Title ?? "";
+                var artist = item.Artist.Length > 0 ? item.Artist : track?.Artist ?? "";
+                var playable = track is not null || item.Title.Length > 0;
+                if (title.Length == 0)
+                {
+                    title = "Unavailable track";
+                    artist = artist.Length > 0 ? artist : "This song is no longer in your library.";
+                }
                 var row = new Grid { ColumnSpacing = 12 };
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var info = new StackPanel { Spacing = 2 };
-                info.Children.Add(new TextBlock { Text = item.Title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
-                info.Children.Add(new TextBlock { Text = item.Artist, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
+                info.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+                info.Children.Add(new TextBlock { Text = artist, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
                 var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
                 right.Children.Add(new TextBlock { Text = Format.Count(item.Plays, "play"), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center });
-                var play = new Button { Style = (Style)Application.Current.Resources["SubtleButton"], Padding = new Thickness(8), Content = new FontIcon { Glyph = "\uF5B0", FontSize = 12 } };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(play, $"Play {item.Title}");
-                var trackKey = item.Key;
-                play.Click += (_, _) => Session.Daemon.Play(new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { trackKey } } });
-                right.Children.Add(play);
+                if (playable)
+                {
+                    var play = new Button { Style = (Style)Application.Current.Resources["SubtleButton"], Padding = new Thickness(8), Content = new FontIcon { Glyph = "\uF5B0", FontSize = 12 } };
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(play, $"Play {title}");
+                    var trackKey = item.Key;
+                    play.Click += (_, _) => Session.Daemon.Play(new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { trackKey } } });
+                    right.Children.Add(play);
+                }
                 Grid.SetColumn(right, 1);
                 row.Children.Add(info);
                 row.Children.Add(right);

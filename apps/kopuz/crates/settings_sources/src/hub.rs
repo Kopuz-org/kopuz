@@ -217,7 +217,7 @@ impl HubAccount {
         self.error = None;
         cx.notify();
         let call =
-            Link::global(cx).call(move |api| async move { api.hub_import_account_key(code).await });
+            Link::global(cx).call(move |api| async move { api.hub_import_account_key(code, false).await });
         cx.spawn_in(window, async move |this, cx| {
             let result = call.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -464,7 +464,7 @@ impl HubAccount {
         self.error = None;
         cx.notify();
 
-        let call = Link::global(cx).call(|api| async move { api.hub_logout().await });
+        let call = Link::global(cx).call(|api| async move { api.hub_logout(None).await });
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| {

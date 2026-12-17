@@ -85,6 +85,29 @@ fn ffmpeg_program() -> OsString {
     }
 }
 
+fn resolve_ffmpeg() -> Option<PathBuf> {
+    let program = PathBuf::from(ffmpeg_program());
+    let has_separator = program
+        .to_string_lossy()
+        .contains(std::path::MAIN_SEPARATOR);
+    if has_separator || program.is_absolute() {
+        return program.is_file().then_some(program);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(&program))
+        .find(|candidate| candidate.is_file())
+        .or_else(|| {
+            let name = format!("{}{}", program.to_string_lossy(), std::env::consts::EXE_SUFFIX);
+            std::env::split_paths(&path)
+                .map(|dir| dir.join(&name))
+                .find(|candidate| candidate.is_file())
+        })
+}
+
+const MAX_TRANSCODE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_TRANSCODE_TIME: Duration = Duration::from_secs(10 * 60);
+
 /// Bytes of FFmpeg's stderr kept for the failure message; the rest is drained and dropped.
 const STDERR_LIMIT: usize = 16 * 1024;
 const POLL: Duration = Duration::from_millis(50);
@@ -117,13 +140,13 @@ fn reserve_temp_wav() -> io::Result<TempFileGuard> {
     reserve_temp("wav").map(|(_, guard)| guard)
 }
 
-/// Copy `source` into `dest`, checking `cancelled` between chunks.
 fn spool(
     source: &mut dyn MediaSource,
     dest: &mut File,
     cancelled: &dyn Fn() -> bool,
-) -> Result<(), FallbackError> {
+) -> Result<u64, FallbackError> {
     let mut buf = vec![0u8; 64 * 1024];
+    let mut written = 0u64;
     loop {
         if cancelled() {
             return Err(FallbackError::Cancelled);
@@ -138,11 +161,18 @@ fn spool(
                 )));
             }
         };
+        written += n as u64;
+        if written > MAX_TRANSCODE_BYTES {
+            return Err(FallbackError::Failed(format!(
+                "file is larger than the {MAX_TRANSCODE_BYTES}-byte ffmpeg fallback limit"
+            )));
+        }
         dest.write_all(&buf[..n])
             .map_err(|e| FallbackError::Failed(format!("failed spooling input for ffmpeg: {e}")))?;
     }
     dest.flush()
-        .map_err(|e| FallbackError::Failed(format!("failed spooling input for ffmpeg: {e}")))
+        .map_err(|e| FallbackError::Failed(format!("failed spooling input for ffmpeg: {e}")))?;
+    Ok(written)
 }
 
 /// Read all of `stderr` so FFmpeg never blocks on a full pipe, keeping the head.
@@ -178,6 +208,17 @@ pub(crate) fn transcode_to_wav(
             "source is not seekable for ffmpeg fallback".to_string(),
         ));
     }
+    if cancelled() {
+        return Err(FallbackError::Cancelled);
+    }
+    let program = resolve_ffmpeg().ok_or(FallbackError::NotAvailable)?;
+    if let Some(len) = source.byte_len()
+        && len > MAX_TRANSCODE_BYTES
+    {
+        return Err(FallbackError::Failed(format!(
+            "file is larger than the {MAX_TRANSCODE_BYTES}-byte ffmpeg fallback limit"
+        )));
+    }
     source
         .seek(SeekFrom::Start(0))
         .map_err(|e| FallbackError::Failed(format!("rewind before ffmpeg failed: {e}")))?;
@@ -191,10 +232,18 @@ pub(crate) fn transcode_to_wav(
     let guard = reserve_temp_wav()
         .map_err(|e| FallbackError::Failed(format!("failed to create temp wav: {e}")))?;
 
-    let mut cmd = Command::new(ffmpeg_program());
+    let mut cmd = Command::new(program);
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
         .arg(&input.0)
-        .args(["-vn", "-f", "wav", "-acodec", "pcm_f32le"])
+        .args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-f",
+            "wav",
+            "-acodec",
+            "pcm_f32le",
+        ])
         .arg(&guard.0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -219,12 +268,22 @@ pub(crate) fn transcode_to_wav(
         handle.and_then(|h| h.join().ok()).unwrap_or_default()
     };
 
+    let started = std::time::Instant::now();
     let status = loop {
         if cancelled() {
             let _ = child.kill();
             let _ = child.wait();
             join_stderr(stderr);
             return Err(FallbackError::Cancelled);
+        }
+        if started.elapsed() > MAX_TRANSCODE_TIME {
+            let _ = child.kill();
+            let _ = child.wait();
+            join_stderr(stderr);
+            return Err(FallbackError::Failed(format!(
+                "ffmpeg conversion timed out after {} seconds",
+                MAX_TRANSCODE_TIME.as_secs()
+            )));
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,

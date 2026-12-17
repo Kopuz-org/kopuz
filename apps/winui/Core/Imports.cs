@@ -72,11 +72,11 @@ internal static class Imports
 
     // ---- Signing in from a browser ----
 
+    public enum BrowserSessionOutcome { Unavailable, Imported, ChoseAnotherWay, Cancelled }
+
     /// <summary>
-    /// Offers the browsers already signed in to the source's service. True when one was used; false when there was none,
-    /// or the user chose a fresh sign-in, so the caller goes on with that.
     /// </summary>
-    public static async Task<bool> BrowserSessionAsync(SourceInfo source)
+    public static async Task<BrowserSessionOutcome> BrowserSessionAsync(SourceInfo source)
     {
         BrowserSessionList sessions;
         try
@@ -85,9 +85,9 @@ internal static class Imports
         }
         catch (RpcException)
         {
-            return false;
+            return BrowserSessionOutcome.Unavailable;
         }
-        if (sessions.Sessions.Count == 0) return false;
+        if (sessions.Sessions.Count == 0) return BrowserSessionOutcome.Unavailable;
         var choices = sessions.Sessions.Select(found => new Choice<BrowserSession>(
             Format.Join(found.HasAccount ? found.Account : null, $"{found.Browser} · {found.Profile}"), found)).ToList();
         var list = new ListView { ItemsSource = choices, SelectionMode = ListViewSelectionMode.Single, SelectedIndex = 0, MaxHeight = 320, MinWidth = 380 };
@@ -102,13 +102,15 @@ internal static class Imports
         };
         var dialog = Dialogs.Create($"Sign in to {source.Name}", body, "Use this sign-in");
         dialog.SecondaryButtonText = "Sign in another way";
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || list.SelectedItem is not Choice<BrowserSession> chosen) return false;
+        var result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.None) return BrowserSessionOutcome.Cancelled;
+        if (result != ContentDialogResult.Primary || list.SelectedItem is not Choice<BrowserSession> chosen) return BrowserSessionOutcome.ChoseAnotherWay;
         if (!await Session.Try(token => Session.Daemon.Api.ImportBrowserSessionAsync(
                 new ImportBrowserSessionRequest { Id = source.Id, Session = chosen.Value.Id }, cancellationToken: token).ResponseAsync))
-            return false;
+            return BrowserSessionOutcome.Cancelled;
         Session.Notify($"Signed in to {source.Name}", InfoBarSeverity.Success);
         await Session.RefreshAsync();
-        return true;
+        return BrowserSessionOutcome.Imported;
     }
 
     /// <summary>Connects an integration that reads its sign-in from a browser profile.</summary>
@@ -155,11 +157,11 @@ internal static class Imports
             case DraftProbe.OutcomeOneofCase.Server when probe.Server.OutcomeCase == ServerProbe.OutcomeOneofCase.Unreachable:
                 return "Kopuz couldn't reach the server. Check the address and that it's running.";
             case DraftProbe.OutcomeOneofCase.Server when probe.Server.OutcomeCase == ServerProbe.OutcomeOneofCase.Status:
-                return $"The server answered with an error ({probe.Server.Status}). Check the address.";
+                return probe.Server.Status >= 500 ? $"The server answered with an error ({probe.Server.Status}). Check the address." : null;
             case DraftProbe.OutcomeOneofCase.Folders:
                 var missing = probe.Folders.Folders.FirstOrDefault(folder => !folder.Exists || !folder.Readable);
                 if (missing is not null) return missing.Exists ? $"Kopuz can't read {missing.Path}." : $"{missing.Path} doesn't exist.";
-                if (probe.Folders.Folders.Count > 0 && probe.Folders.Folders.All(folder => folder.AudioFiles == 0))
+                if (probe.Folders.Folders.Count > 0 && probe.Folders.Folders.All(folder => folder.AudioFiles == 0 && !folder.AtLeast))
                     return "No music files were found in that folder.";
                 return null;
             default:

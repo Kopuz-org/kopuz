@@ -45,6 +45,7 @@ internal static class UiText
     private static readonly HashSet<string> DataNames = new(StringComparer.Ordinal)
     {
         "TitleText", "ArtistText", "SubtitleText", "AlbumText", "MetaText", "Facts", "DescriptionText", "AppTitle", "HeaderText", "StraplineText",
+        "MetaValue",
     };
 
     public static bool Active => !WireText.ActiveLocale.Equals("en", StringComparison.OrdinalIgnoreCase);
@@ -108,6 +109,7 @@ internal static class UiText
         foreach (var item in menu.Items) Item(item);
         static void Item(MenuFlyoutItemBase item)
         {
+            if (item is FrameworkElement { Tag: "data" }) return;
             switch (item)
             {
                 case MenuFlyoutSubItem sub:

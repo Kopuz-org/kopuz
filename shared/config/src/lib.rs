@@ -1246,7 +1246,7 @@ fn default_hub_url() -> String {
 #[serde(default)]
 pub struct Hub {
     #[serde(default = "default_hub_url")]
-    #[garde(custom(http_url))]
+    #[garde(custom(hub_endpoint_url))]
     pub hub_url: String,
     /// Synchronize encrypted library state (favorites, playlists, listens, queue) via the hub.
     #[serde(default = "default_true")]
@@ -1358,6 +1358,53 @@ fn http_url(value: &str, _: &()) -> garde::Result {
         Some(host) if !host.is_empty() && !host.starts_with('/') => Ok(()),
         _ => Err(garde::Error::new("not an http(s) address")),
     }
+}
+
+fn hub_endpoint_url(value: &str, _: &()) -> garde::Result {
+    let host = match value.strip_prefix("https://") {
+        Some(host) if !host.is_empty() && !host.starts_with('/') => return Ok(()),
+        _ => match value.strip_prefix("http://") {
+            Some(host) if !host.is_empty() && !host.starts_with('/') => host,
+            _ => return Err(garde::Error::new("not an http(s) address")),
+        },
+    };
+    if hub_http_is_loopback(host) {
+        Ok(())
+    } else {
+        Err(garde::Error::new(
+            "Hub URL must use https:// unless it is on localhost",
+        ))
+    }
+}
+
+pub fn hub_http_is_loopback(authority: &str) -> bool {
+    let authority = authority
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(authority)
+        .to_ascii_lowercase();
+    let host = if authority.starts_with('[') {
+        authority
+            .strip_prefix('[')
+            .and_then(|rest| rest.split(']').next())
+            .unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    host == "localhost"
+        || host == "::1"
+        || host == "0:0:0:0:0:0:0:1"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+pub fn hub_transport_allowed(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    url.strip_prefix("http://")
+        .is_some_and(hub_http_is_loopback)
 }
 
 pub const DEFAULT_SYNC_INTERVAL_MINUTES: u32 = 24 * 60;

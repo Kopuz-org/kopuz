@@ -27,7 +27,7 @@ public partial class App : Application
                 return;
             }
             main.Activated += OnRedirected;
-            Extras.PendingLink = LinkIn(Environment.GetCommandLineArgs().Skip(1));
+            Extras.QueueListenLink(LinkIn(Environment.GetCommandLineArgs().Skip(1)));
             _window = new MainWindow();
             _window.Activate();
         }
@@ -46,11 +46,18 @@ public partial class App : Application
             ILaunchActivatedEventArgs launch => LinkIn(launch.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries)),
             _ => null,
         };
-        _window?.DispatcherQueue.TryEnqueue(() =>
+        if (link is not null) Extras.QueueListenLink(link);
+        try
         {
-            if (_window is MainWindow window) window.BringToFront();
-            if (link is not null) _ = Extras.OpenListenLinkAsync(link);
-        });
+            _window?.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_window is MainWindow window) window.BringToFront();
+                _ = Extras.DrainListenLinksAsync();
+            });
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+        }
     }
 
     private static string? LinkIn(IEnumerable<string> arguments) =>

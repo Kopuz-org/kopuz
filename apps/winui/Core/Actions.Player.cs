@@ -46,12 +46,8 @@ internal static partial class Actions
     /// <summary>Your own 1 to 5 stars for a song, kept by kopuzd whatever the source.</summary>
     public static void AddRating(MenuFlyout menu, string key)
     {
-        var now = Session.Rating(key);
-        var sub = new MenuFlyoutSubItem
-        {
-            Text = now > 0 ? $"Rating · {new string('★', (int)now)}" : "Rate",
-            Icon = new FontIcon { Glyph = "" },
-        };
+        var sub = new MenuFlyoutSubItem { Icon = new FontIcon { Glyph = "" } };
+        var items = new List<(uint Value, RadioMenuFlyoutItem Item)>();
         for (uint stars = 0; stars <= 5; stars++)
         {
             var value = stars;
@@ -59,12 +55,28 @@ internal static partial class Actions
             {
                 Text = value == 0 ? "No rating" : new string('★', (int)value) + new string('☆', 5 - (int)value),
                 GroupName = "stars",
-                IsChecked = now == value,
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, value == 0 ? "No rating" : $"{value} of 5 stars");
             item.Click += (_, _) => _ = Session.RateAsync(key, value);
             sub.Items.Add(item);
+            items.Add((value, item));
         }
+        void Update()
+        {
+            var now = Session.Rating(key);
+            sub.Text = !Session.RatingsKnown ? "Rate · loading…" : now > 0 ? $"Rating · {new string('★', (int)now)}" : "Rate";
+            foreach (var (value, item) in items) item.IsChecked = Session.RatingsKnown && now == value;
+        }
+        Update();
+        void OnRating(string changed) { if (changed == key) Update(); }
+        void OnLoaded() => Update();
+        Session.RatingChanged += OnRating;
+        Session.RatingsLoaded += OnLoaded;
+        menu.Closed += (_, _) =>
+        {
+            Session.RatingChanged -= OnRating;
+            Session.RatingsLoaded -= OnLoaded;
+        };
         menu.Items.Add(sub);
     }
 }

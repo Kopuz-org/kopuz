@@ -70,6 +70,7 @@ internal static partial class Session
             Source = null;
             Sources = [];
             FavoritesKnown = false;
+            InvalidateRatings();
             SourceChanged?.Invoke();
         };
     }
@@ -86,7 +87,9 @@ internal static partial class Session
             var sources = await Daemon.Api.GetSourcesAsync(new GetSourcesRequest(), cancellationToken: token);
             if (token.IsCancellationRequested) return;
             Sources = sources.Sources;
-            Source = sources.Sources.FirstOrDefault(source => source.Active);
+            var active = sources.Sources.FirstOrDefault(source => source.Active);
+            if (active?.Id != Source?.Id) InvalidateRatings();
+            Source = active;
             SourceChanged?.Invoke();
             // Pages read playlists and favorites as they load, so announce the library once those are in.
             await Task.WhenAll(RefreshFavoritesAsync(token), RefreshPlaylistsAsync(token), RefreshNetworkAsync(token), RefreshGenresAsync(token), RefreshConfigAsync());

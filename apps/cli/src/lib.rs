@@ -291,6 +291,7 @@ pub async fn execute(
             position_ms: seconds
                 .checked_mul(1000)
                 .ok_or_else(|| ApiError::invalid_input("seek position is too large"))?,
+            expected_token: None,
         }),
         Command::Volume { percent } => Some(PlayerCommand::SetVolume {
             volume: f32::from(percent) / 100.0,

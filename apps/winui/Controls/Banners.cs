@@ -193,7 +193,8 @@ public sealed class Banners : StackPanel
                 {
                     if (_updateStatus?.Available is not { } available) return;
                     if (available.Installable)
-                        await Session.Try(token => Session.Daemon.Api.InstallUpdateAsync(new InstallUpdateRequest(), cancellationToken: token).ResponseAsync);
+                        await Session.Try(token => Session.Daemon.Api.InstallUpdateAsync(
+                            new InstallUpdateRequest { AppPid = (uint)Environment.ProcessId }, cancellationToken: token).ResponseAsync);
                     else if (Uri.TryCreate(available.ReleaseUrl, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
                         await Windows.System.Launcher.LaunchUriAsync(url);
                 };
@@ -210,8 +211,9 @@ public sealed class Banners : StackPanel
             case UpdateStatus.StateOneofCase.Ready:
                 _update.Severity = InfoBarSeverity.Success;
                 _update.Title = "Update ready";
-                _update.Message = "Restart Kopuz to finish updating.";
+                _update.Message = "Kopuz is restarting to finish updating.";
                 _update.IsOpen = true;
+                Session.Window.QuitForUpdate();
                 break;
             case UpdateStatus.StateOneofCase.Failed:
                 _update.Severity = InfoBarSeverity.Warning;

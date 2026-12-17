@@ -1,3 +1,4 @@
+using Kopuz.V1;
 using Microsoft.UI.Dispatching;
 
 namespace Kopuz;
@@ -14,6 +15,7 @@ internal static class SleepTimer
     private static DateTime? _deadline;
     private static bool _endOfTrack;
     private static string? _track;
+    private static ulong? _token;
     private static bool _following;
 
     public static event Action? Changed;
@@ -42,10 +44,12 @@ internal static class SleepTimer
     {
         Cancel(notify: false);
         _endOfTrack = true;
-        _track = Session.Daemon.Track?.Key;
+        var state = Session.Daemon.State;
+        _track = state?.Row?.Key ?? Session.Daemon.Track?.Key;
+        _token = state?.Intent?.Committed?.Token ?? state?.Intent?.Loading?.Token;
         if (!_following)
         {
-            Session.Daemon.TrackChanged += OnTrackChanged;
+            Session.Daemon.StateChanged += OnStateChanged;
             _following = true;
         }
         Changed?.Invoke();
@@ -59,6 +63,7 @@ internal static class SleepTimer
         _deadline = null;
         _endOfTrack = false;
         _track = null;
+        _token = null;
         if (notify) Changed?.Invoke();
     }
 
@@ -70,17 +75,22 @@ internal static class SleepTimer
         return timer;
     }
 
-    private static void OnTrackChanged()
+    private static void OnStateChanged()
     {
-        if (!_endOfTrack) return;
-        var now = Session.Daemon.Track?.Key;
+        if (!_endOfTrack || !Session.Daemon.Connected) return;
+        var state = Session.Daemon.State;
+        var now = state?.Row?.Key;
+        if (now is null) return;
+        var token = state?.Intent?.Committed?.Token ?? state?.Intent?.Loading?.Token;
         // Armed with nothing loaded: the first song to start is the one to finish.
         if (_track is null)
         {
             _track = now;
+            _token = token;
             return;
         }
-        if (now != _track) Fire();
+        var newPlayback = token is not null && _token is not null && token != _token;
+        if (now != _track || newPlayback || state?.Phase == Phase.Ended) Fire();
     }
 
     private static void Fire()

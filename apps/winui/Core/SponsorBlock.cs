@@ -15,6 +15,7 @@ internal static class SponsorBlock
     /// <summary>Segments whose seek is in flight, so a tick does not send it twice before the first lands.</summary>
     private static readonly HashSet<ulong> Pending = [];
     private static CancellationTokenSource? _fetch;
+    private static long _generation;
     private static bool? _enabled;
 
     private static bool ReadFlag()
@@ -56,6 +57,7 @@ internal static class SponsorBlock
 
     public static async Task LoadAsync(TrackInfo? track)
     {
+        Interlocked.Increment(ref _generation);
         _fetch?.Cancel();
         _fetch?.Dispose();
         _fetch = null;
@@ -71,7 +73,10 @@ internal static class SponsorBlock
         {
             var result = await Session.Daemon.Api.GetSponsorSegmentsAsync(new TrackRef { Key = track.Key }, cancellationToken: cts.Token);
             if (!cts.IsCancellationRequested && Enabled && _trackKey == track.Key)
+            {
+                Interlocked.Increment(ref _generation);
                 _segments = result.Items.OrderBy(s => s.StartMs).ToList();
+            }
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException)
         {
@@ -93,17 +98,19 @@ internal static class SponsorBlock
             if (seg.EndMs <= seg.StartMs + 250) continue;
             if (pos >= seg.StartMs && pos + 250 < seg.EndMs && !Skipped.Contains(seg.StartMs) && Pending.Add(seg.StartMs))
             {
-                _ = SkipAsync(daemon, seg, _trackKey);
+                _ = SkipAsync(daemon, seg, _trackKey, Volatile.Read(ref _generation), daemon.State?.Intent?.Committed?.Token);
                 return;
             }
         }
     }
 
     /// <summary>Records and announces a skip only once the seek lands; a failed one is retried on a later tick.</summary>
-    private static async Task SkipAsync(Daemon daemon, SponsorSegments.Types.Segment seg, string? trackKey)
+    private static async Task SkipAsync(Daemon daemon, SponsorSegments.Types.Segment seg, string? trackKey, long generation, ulong? playbackToken)
     {
-        var landed = await daemon.TrySeekAsync(seg.EndMs);
-        if (trackKey != _trackKey || !Pending.Remove(seg.StartMs)) return;
+        var landed = playbackToken is { } token
+            ? await daemon.TrySeekAsync(seg.EndMs, token)
+            : await daemon.TrySeekAsync(seg.EndMs);
+        if (generation != Volatile.Read(ref _generation) || trackKey != _trackKey || !Pending.Remove(seg.StartMs)) return;
         if (!landed) return;
         Skipped.Add(seg.StartMs);
         Session.Notify("Skipped non-music segment");

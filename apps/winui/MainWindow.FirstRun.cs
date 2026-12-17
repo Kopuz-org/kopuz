@@ -14,11 +14,8 @@ public sealed partial class MainWindow
     {
         if (_firstRunChecked) return;
         _firstRunChecked = true;
-        if (Extras.PendingLink is { } link)
-        {
-            Extras.PendingLink = null;
-            _ = Extras.OpenListenLinkAsync(link);
-        }
+        _ = Extras.DrainListenLinksAsync();
+        await Session.RefreshAsync();
         if (await FirstRun.NeededAsync()) ShowFirstRun();
     }
 
@@ -36,13 +33,18 @@ public sealed partial class MainWindow
     {
         if (_closed || _firstRun is not null) return;
         // Below the title bar, which keeps the app's name and the caption buttons; search and the source picker wait.
-        var hidden = new (UIElement Element, Visibility Was)[] { (SearchBox, SearchBox.Visibility), (SourceButton, SourceButton.Visibility), (BackButton, BackButton.Visibility) };
+        var hidden = new (UIElement Element, Visibility Was)[] { (SearchBox, SearchBox.Visibility) };
         foreach (var (element, _) in hidden) element.Visibility = Visibility.Collapsed;
+        SourceButton.Visibility = Visibility.Collapsed;
+        BackButton.Visibility = Visibility.Collapsed;
         _firstRun = new FirstRun(() =>
         {
             Root.Children.Remove(_firstRun);
             _firstRun = null;
             foreach (var (element, was) in hidden) element.Visibility = was;
+            ApplyShell();
+            BackButton.Visibility = _look == Look.Kopuz ? Visibility.Collapsed : Visibility.Visible;
+            ApplyLayout();
             _ = Session.RefreshAsync();
             Navigate(typeof(Pages.HomePage));
         });

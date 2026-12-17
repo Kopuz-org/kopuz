@@ -165,6 +165,15 @@ public sealed partial class MainWindow : Window
         Close();
     }
 
+    internal void QuitForUpdate()
+    {
+        if (_closed) return;
+        _quitting = true;
+        _tray?.Dispose();
+        _tray = null;
+        Close();
+    }
+
     private void OnClosed(object sender, WindowEventArgs args)
     {
         _closed = true;
@@ -315,6 +324,7 @@ public sealed partial class MainWindow : Window
         WireText.ApplyLanguage(config.Language);
         // Text already on screen stays as it was drawn, so a new language needs a fresh start; the first read just sets it.
         if (_languageRead && language != WireText.ActiveLocale) OfferRestartForLanguage();
+        if (!_languageRead && language != WireText.ActiveLocale) UiText.Apply(Root);
         _languageRead = true;
         Root.FlowDirection = WireText.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         UpdateDragRegions();
@@ -569,6 +579,8 @@ public sealed partial class MainWindow : Window
             _ = Session.RefreshAsync();
             _ = CheckFirstRunAsync();
             _ = RefreshJobsAsync();
+            _ = Extras.RefreshJamAsync();
+            _ = Extras.DrainListenLinksAsync();
         }
         else
         {
