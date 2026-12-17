@@ -490,8 +490,13 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     val key by produceState<K.HubAccountKeyStatus?>(null, revision, status?.signedIn) {
         value = if (status?.signedIn == true) viewModel.fetch { hubAccountKeyStatus() } else null
     }
-    var recoveryCode by remember { mutableStateOf<String?>(null) }
-    var codeInput by remember { mutableStateOf("") }
+    // Keyed on the account and its key, so a revealed code is dropped on sign-out or a key change,
+    // and an export that finishes for a previous account writes into state nobody shows any more.
+    val keyOwner = status?.takeIf { it.signedIn }?.user?.userId
+    var recoveryCode by remember(keyOwner, key?.fingerprint) { mutableStateOf<String?>(null) }
+    var exporting by remember(keyOwner, key?.fingerprint) { mutableStateOf(false) }
+    var keyBusy by remember(keyOwner) { mutableStateOf(false) }
+    var codeInput by remember(keyOwner) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -569,12 +574,17 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                         entry(
                             t("hub_key_fingerprint", "fingerprint" to keyStatus.fingerprint),
                             trailing = {
-                                TextButton(onClick = {
+                                // One export at a time, so a late result cannot reveal the code again after Hide.
+                                TextButton(enabled = !exporting, onClick = {
                                     if (recoveryCode != null) recoveryCode = null
-                                    else scope.launch {
-                                        viewModel.attempt { hubExportAccountKey() }
-                                            .onSuccess { recoveryCode = it }
-                                            .onFailure(viewModel::failed)
+                                    else {
+                                        exporting = true
+                                        scope.launch {
+                                            viewModel.attempt { hubExportAccountKey() }
+                                                .onSuccess { recoveryCode = it }
+                                                .onFailure(viewModel::failed)
+                                            exporting = false
+                                        }
                                     }
                                 }) { Text(t(if (recoveryCode == null) "hub_key_show" else "hub_key_hide")) }
                             },
@@ -609,14 +619,24 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                             },
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(shapes = ButtonDefaults.shapes(), enabled = codeInput.isNotBlank(), onClick = {
+                            fun keyAction(block: suspend moe.kopuz.kopuz.compose.Daemon.() -> Unit) {
+                                keyBusy = true
+                                scope.launch {
+                                    viewModel.attempt(block).onFailure(viewModel::failed)
+                                    keyBusy = false
+                                    revision++
+                                }
+                            }
+                            Button(shapes = ButtonDefaults.shapes(), enabled = !keyBusy && codeInput.isNotBlank(), onClick = {
                                 val code = codeInput
-                                run {
+                                keyAction {
                                     hubImportAccountKey(code)
                                     codeInput = ""
                                 }
                             }) { Text(t("hub_key_import")) }
-                            OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { run { hubCreateAccountKey() } }) { Text(t("hub_key_create")) }
+                            OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = !keyBusy, onClick = { keyAction { hubCreateAccountKey() } }) {
+                                Text(t("hub_key_create"))
+                            }
                         }
                     }
                 }
