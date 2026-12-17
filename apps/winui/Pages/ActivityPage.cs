@@ -103,7 +103,7 @@ public sealed partial class ActivityPage : KopuzPage
             JobKind.PlaylistSync => "Syncing playlists",
             JobKind.Download or JobKind.UrlDownload => "Downloading",
             JobKind.AudioRip => "Ripping an audio CD",
-            _ => "Background task",
+            _ => "Background job",
         };
         var running = job.State == JobState.Running;
         var detail = job.HasMessage ? job.Message : running && job.Phase.Length > 0 ? job.Phase : job.State switch

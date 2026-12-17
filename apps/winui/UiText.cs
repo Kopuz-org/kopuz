@@ -25,6 +25,9 @@ internal static partial class WireText
     public static string T(string english)
     {
         if (english.Length == 0 || ActiveLocale.Equals("en", StringComparison.OrdinalIgnoreCase)) return english;
+        // "Search…   Ctrl+K": the words translate, the key hint stays as typed.
+        var gap = english.IndexOf("   ", StringComparison.Ordinal);
+        if (gap > 0) return T(english[..gap]) + english[gap..];
         if (!ReverseEnglish.Value.TryGetValue(Normal(english), out var key)) return english;
         if (!Current().TryGetValue(key, out var local) || local.Length == 0) return english;
         var trimmed = english.TrimEnd();

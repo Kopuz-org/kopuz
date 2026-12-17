@@ -84,7 +84,7 @@
                 <FontIcon Glyph="&#xE944;" FontSize="16" />
             </Button>
             <Button x:Name="ExpandButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnOpenNowPlaying"
-                    AutomationProperties.AutomationId="PlayerExpandButton" AutomationProperties.Name="Full screen player" ToolTipService.ToolTip="Now playing">
+                    AutomationProperties.AutomationId="PlayerExpandButton" AutomationProperties.Name="Fullscreen player" ToolTipService.ToolTip="Now playing">
                 <FontIcon Glyph="&#xE740;" FontSize="16" />
             </Button>
         </StackPanel>

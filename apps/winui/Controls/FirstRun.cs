@@ -19,7 +19,7 @@ public sealed class FirstRun : Grid
 
     private static readonly string[] Steps = ["Welcome", "Your music", "Look", "Playback", "Services", "Privacy", "Ready"];
 
-    private readonly StackPanel _rail = new() { Spacing = 4, Padding = new Thickness(28, 40, 20, 28) };
+    private readonly StackPanel _rail = new() { Spacing = 4, Padding = new Thickness(20, 28, 20, 28) };
     private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly Button _back = new() { Content = "Back" };
     private readonly Button _next = new() { Content = "Continue", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
@@ -183,7 +183,7 @@ public sealed class FirstRun : Grid
             Switch("Keep playing similar songs when the queue ends", config?.AutoplayRadio == true, on => new ConfigEdit { AutoplayRadio = on }),
             Switch("Smart crossfade between songs", config?.SmartCrossfade == true, on => new ConfigEdit { SmartCrossfade = on }),
             Switch("Prefer word-by-word lyrics", config?.PreferWordSyncedLyrics == true, on => new ConfigEdit { PreferWordSyncedLyrics = on }),
-            Switch("Skip explicit songs", config?.SkipExplicit == true, on => new ConfigEdit { SkipExplicit = on }));
+            Switch("Skip explicit tracks", config?.SkipExplicit == true, on => new ConfigEdit { SkipExplicit = on }));
     }
 
     private static UIElement Services()

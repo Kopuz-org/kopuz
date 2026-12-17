@@ -1,5 +1,6 @@
 using Kopuz.Controls;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml;
 
 namespace Kopuz;
 
@@ -34,14 +35,19 @@ public sealed partial class MainWindow
     internal void ShowFirstRun()
     {
         if (_closed || _firstRun is not null) return;
+        // Below the title bar, which keeps the app's name and the caption buttons; search and the source picker wait.
+        var hidden = new (UIElement Element, Visibility Was)[] { (SearchBox, SearchBox.Visibility), (SourceButton, SourceButton.Visibility), (BackButton, BackButton.Visibility) };
+        foreach (var (element, _) in hidden) element.Visibility = Visibility.Collapsed;
         _firstRun = new FirstRun(() =>
         {
             Root.Children.Remove(_firstRun);
             _firstRun = null;
+            foreach (var (element, was) in hidden) element.Visibility = was;
             _ = Session.RefreshAsync();
             Navigate(typeof(Pages.HomePage));
         });
-        Grid.SetRowSpan(_firstRun, Math.Max(1, Root.RowDefinitions.Count));
+        Grid.SetRow(_firstRun, 1);
+        Grid.SetRowSpan(_firstRun, Math.Max(1, Root.RowDefinitions.Count - 1));
         Grid.SetColumnSpan(_firstRun, Math.Max(1, Root.ColumnDefinitions.Count));
         Root.Children.Add(_firstRun);
     }

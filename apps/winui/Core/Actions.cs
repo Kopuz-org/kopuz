@@ -100,7 +100,7 @@ internal static partial class Actions
         if (Session.Capabilities.TrackRadio)
             Add(menu, "Start track radio", "\uE93E", () => Session.Daemon.Play(new QueueContext { TrackRadio = new QueueContext.Types.Key { Key_ = track.Key } }));
         if (Session.Capabilities.DontRecommend && !Session.IsFavorite(track.Key))
-            Add(menu, "Don't recommend this", "\uE8E0", () => _ = DontRecommendAsync(track));
+            Add(menu, "Don't recommend", "\uE8E0", () => _ = DontRecommendAsync(track));
         Separate(menu);
         if (track.AlbumId.Length > 0)
             Add(menu, "Go to album", "\uE93C", () =>

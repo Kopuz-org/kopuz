@@ -82,11 +82,11 @@ public sealed partial class Transport : UserControl
         {
             LoopMode.Track => "Repeat one",
             LoopMode.Queue => "Repeat all",
-            _ => "Repeat off",
+            _ => "Repeat: off",
         };
         AutomationProperties.SetName(RepeatButton, repeatLabel);
         ToolTipService.SetToolTip(RepeatButton, repeatLabel);
-        ToolTipService.SetToolTip(ShuffleButton, ShuffleButton.IsChecked == true ? "Shuffle on" : "Shuffle off");
+        ToolTipService.SetToolTip(ShuffleButton, ShuffleButton.IsChecked == true ? "Shuffle: on" : "Shuffle: off");
 
         var duration = row is { HasDurationMs: true } ? row.DurationMs : 0;
         _updating = true;

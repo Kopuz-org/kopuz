@@ -204,7 +204,7 @@ public sealed partial class HubPage : KopuzPage
             return;
         }
 
-        var create = new Button { Content = "Start a Jam", Style = (Style)Application.Current.Resources["AccentButtonStyle"], IsEnabled = signedIn };
+        var create = new Button { Content = "Start Jam", Style = (Style)Application.Current.Resources["AccentButtonStyle"], IsEnabled = signedIn };
         create.Click += (_, _) => _ = CreateJamAsync();
         var join = new Button { Content = "Join with code", IsEnabled = signedIn };
         join.Click += (_, _) => _ = JoinJamAsync();
@@ -230,7 +230,7 @@ public sealed partial class HubPage : KopuzPage
         policy.SelectedIndex = 0;
         var seed = new CheckBox { Content = "Seed with current queue", IsChecked = true };
         var body = new StackPanel { Spacing = 12, MinWidth = 360, Children = { name, policy, seed } };
-        var ok = await Dialogs.EditAsync("Start a Jam", body, async cancel =>
+        var ok = await Dialogs.EditAsync("Start Jam", body, async cancel =>
         {
             var chosen = (policy.SelectedItem as ComboBoxItem)?.Tag is JamControlPolicy p ? p : JamControlPolicy.HostTransportSharedQueue;
             await Session.Daemon.Api.JamCreateAsync(new JamCreateRequest
@@ -248,7 +248,7 @@ public sealed partial class HubPage : KopuzPage
     {
         var code = new TextBox { Header = "Invite code", PlaceholderText = "Paste invite code" };
         var body = new StackPanel { Spacing = 12, MinWidth = 340, Children = { code } };
-        var ok = await Dialogs.EditAsync("Join a Jam", body, async cancel =>
+        var ok = await Dialogs.EditAsync("Join Jam", body, async cancel =>
         {
             if (string.IsNullOrWhiteSpace(code.Text)) return "Enter an invite code.";
             await Session.Daemon.Api.JamJoinAsync(new JamJoinRequest { InviteCode = code.Text.Trim() }, cancellationToken: cancel);

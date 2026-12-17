@@ -45,7 +45,7 @@
                         <FontIcon Glyph="&#xE708;" FontSize="16" />
                     </ToggleButton>
                     <Button x:Name="FullscreenButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnToggleFullscreen"
-                            AutomationProperties.AutomationId="NowPlayingFullscreenButton" AutomationProperties.Name="Toggle fullscreen" ToolTipService.ToolTip="Fullscreen (F11)">
+                            AutomationProperties.AutomationId="NowPlayingFullscreenButton" AutomationProperties.Name="Toggle full screen" ToolTipService.ToolTip="Fullscreen (F11)">
                         <FontIcon x:Name="FullscreenGlyph" Glyph="&#xE740;" FontSize="16" />
                     </Button>
                     <SelectorBar x:Name="SideTabs" SelectionChanged="OnSideChanged">

@@ -617,7 +617,7 @@ public sealed partial class MainWindow : Window
         var offlineItem = new ToggleMenuFlyoutItem { Text = "Offline mode", IsChecked = offline, Icon = new FontIcon { Glyph = "" } };
         offlineItem.Click += (_, _) => _ = SetOfflineAsync(offlineItem.IsChecked);
         SourceMenu.Items.Add(offlineItem);
-        Actions.Add(SourceMenu, "Manage music sources…", "", () => Navigate(typeof(SourcesPage)));
+        Actions.Add(SourceMenu, "Manage sources…", "", () => Navigate(typeof(SourcesPage)));
     }
 
     private async Task RefreshJobsAsync()

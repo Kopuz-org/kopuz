@@ -338,7 +338,7 @@ public sealed partial class SettingsPage : KopuzPage
         }), SettingKey.OutputDevice);
         Card("", "Exclusive mode", "Take sole control of the device for bit-perfect output.",
             Toggle(config.ExclusiveOutput, value => new ConfigEdit { ExclusiveOutput = value }), SettingKey.ExclusiveOutput);
-        Card("", "When the output device changes", null, Picker(config.DeviceChangeBehavior,
+        Card("", "On output device change", null, Picker(config.DeviceChangeBehavior,
             [new("Keep playing", DeviceChangeBehavior.Resume), new("Pause", DeviceChangeBehavior.Pause)],
             value => new ConfigEdit { DeviceChangeBehavior = value }), SettingKey.DeviceChangeBehavior);
         Card("", "Sample rate", null, Picker(config.SampleRateMode,
@@ -372,7 +372,7 @@ public sealed partial class SettingsPage : KopuzPage
             Toggle(!config.HasSmartCrossfade || config.SmartCrossfade, value => new ConfigEdit { SmartCrossfade = value }), SettingKey.SmartCrossfade);
         Card("", "Keep the music going", "Play similar songs when the queue runs out.",
             Toggle(config.AutoplayRadio, value => new ConfigEdit { AutoplayRadio = value }), SettingKey.AutoplayRadio);
-        Card("", "Skip explicit songs", null,
+        Card("", "Skip explicit tracks", null,
             Toggle(config.SkipExplicit, value => new ConfigEdit { SkipExplicit = value }), SettingKey.SkipExplicit);
         var sponsorBlock = new ToggleSwitch { IsOn = SponsorBlock.Enabled, OnContent = "On", OffContent = "Off", MinWidth = 0 };
         sponsorBlock.Toggled += (_, _) => SponsorBlock.Enabled = sponsorBlock.IsOn;
@@ -472,7 +472,7 @@ public sealed partial class SettingsPage : KopuzPage
         {
             if (await ApplyAsync(new ConfigEdit { CustomBackgroundPath = "" })) Reload();
         };
-        Card("", "Custom background image", "Shown behind the full-screen player instead of the cover.",
+        Card("", "Custom background", "Shown behind the full-screen player instead of the cover.",
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { path, choose, remove } }, SettingKey.CustomBackgroundPath);
     }
 
@@ -483,7 +483,7 @@ public sealed partial class SettingsPage : KopuzPage
             value => new ConfigEdit { BackBehavior = value }), SettingKey.BackBehavior);
         var fraction = config.VolumeScrollStep is > 0 and <= 1;
         var step = fraction ? config.VolumeScrollStep * 100 : config.VolumeScrollStep > 1 ? config.VolumeScrollStep : 5;
-        Card("", "Volume wheel step", "How far one turn of the mouse wheel moves the volume.",
+        Card("", "Volume scroll step", "How far one turn of the mouse wheel moves the volume.",
             Slide(1, 50, 1, step, value => $"{value:0}%", value => new ConfigEdit { VolumeScrollStep = (float)(fraction ? value / 100 : value) }), SettingKey.VolumeScrollStep);
         var capabilities = Session.Capabilities;
         if (capabilities.StreamQuality)
@@ -968,7 +968,7 @@ public sealed partial class SettingsPage : KopuzPage
         Card("", "Check for updates automatically", null,
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { check, Toggle(config.AutoCheckUpdates, value => new ConfigEdit { AutoCheckUpdates = value }) } },
             SettingKey.AutoCheckUpdates);
-        Card("", "Keep running in the notification area", "Closing the window keeps Kopuz playing from the tray.",
+        Card("", "Keep running in the notification area", "Closing the window keeps Kopuz running in the tray.",
             Toggle(config.MinimizeToTray, value => new ConfigEdit { MinimizeToTray = value }), SettingKey.MinimizeToTray);
         var songToasts = new ToggleSwitch { IsOn = SongToasts.Enabled, OnContent = "On", OffContent = "Off", MinWidth = 0 };
         songToasts.Toggled += (_, _) => SongToasts.Enabled = songToasts.IsOn;
