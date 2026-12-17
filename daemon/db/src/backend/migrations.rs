@@ -2414,7 +2414,7 @@ mod album_identity_tests {
 
     #[tokio::test]
     async fn legacy_hub_ops_are_preserved_without_guessing_an_owner() {
-        let pool = migrated_before(20261217000000).await;
+        let pool = migrated_before(20261218000000).await;
         sqlx::raw_sql(
             "INSERT INTO hub_sync_state (user_id, hub_url) VALUES ('a','one'), ('b','two');
             INSERT INTO hub_sync_outbox VALUES (1, 2, 'favorites', '{}', 3);",
