@@ -190,32 +190,30 @@ private struct DetailColumn: View {
     @WindowSetting("queue.left") private var queueLeft = false
     @WindowSetting("queue.leftWidth") private var leftWidth = 290.0
 
+    // One structure whatever sits beside the page: a branch that dropped the split would give
+    // the navigation stack a new identity and rebuild every page on it.
     var body: some View {
         let left = queueLeft && shell.inspector
-        if left || room.separate {
-            GeometryReader { proxy in
-                // On macOS 26 the split spans the glass under the sidebar and inspector.
-                // Keep those safe areas out of the stored widths.
-                let leading = proxy.safeAreaInsets.leading
-                HSplitView {
-                    if left {
-                        let widest = max(260, min(420, room.width * 0.4))
-                        InspectorPane()
-                            .themedColumn()
-                            .frame(minWidth: 260, idealWidth: min(leftWidth, widest), maxWidth: widest)
-                            .background(PanelWidth(width: leading + min(leftWidth, widest)) { proposed in
-                                leftWidth = min(max(proposed - leading, 260), widest)
-                                return leading + leftWidth
-                            })
-                    }
-                    navigation
-                        .frame(minWidth: 320, maxWidth: .infinity)
-                        .layoutPriority(1)
-                    if room.separate { PlaylistColumn(room: room, trailing: proxy.safeAreaInsets.trailing) }
+        GeometryReader { proxy in
+            // On macOS 26 the split spans the glass under the sidebar and inspector.
+            // Keep those safe areas out of the stored widths.
+            let leading = proxy.safeAreaInsets.leading
+            HSplitView {
+                if left {
+                    let widest = max(260, min(420, room.width * 0.4))
+                    InspectorPane()
+                        .themedColumn()
+                        .frame(minWidth: 260, idealWidth: min(leftWidth, widest), maxWidth: widest)
+                        .background(PanelWidth(width: leading + min(leftWidth, widest)) { proposed in
+                            leftWidth = min(max(proposed - leading, 260), widest)
+                            return leading + leftWidth
+                        })
                 }
+                navigation
+                    .frame(minWidth: 320, maxWidth: .infinity)
+                    .layoutPriority(1)
+                if room.separate { PlaylistColumn(room: room, trailing: proxy.safeAreaInsets.trailing) }
             }
-        } else {
-            navigation
         }
     }
 

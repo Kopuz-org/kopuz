@@ -216,6 +216,50 @@ struct ViewTests {
         }
     }
 
+    /// The page's own scroll view: the largest one outside the sidebar lists.
+    private func pageScroll(in view: NSView) -> NSScrollView? {
+        func all(_ view: NSView) -> [NSScrollView] {
+            ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all)
+        }
+        return all(view)
+            .filter { !($0.documentView is NSOutlineView) && $0.window != nil }
+            .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+    }
+
+    @Test func paneTogglesKeepThePagesOpen() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let layout = SidebarLayout.shared
+            @WindowSetting("queue.left") var queueLeft = false
+            let previous = (shell.inspector, shell.fullPlayer, layout.panel, layout.right, queueLeft)
+            defer { (shell.inspector, shell.fullPlayer, layout.panel, layout.right, queueLeft) = previous }
+            (shell.inspector, shell.fullPlayer, layout.panel, layout.right, queueLeft) = (false, false, true, false, true)
+            // Queue on the left: the inspector toggle adds and removes a column beside the page.
+            let (window, _) = window(ContentView())
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await settle(window)
+            let root = try #require(window.contentView?.superview)
+            let page = try #require(pageScroll(in: root))
+            for shown in [true, false, true, false] {
+                shell.inspector = shown
+                try await settle(window)
+                #expect(pageScroll(in: root) === page, "queue on the left, inspector \(shown)")
+            }
+            // The separate playlists column between 900 and 1259 pt goes when the inspector opens.
+            queueLeft = false
+            layout.right = true
+            window.setContentSize(NSSize(width: 1000, height: 800))
+            try await settle(window)
+            let separate = try #require(pageScroll(in: root))
+            for shown in [true, false, true, false] {
+                shell.inspector = shown
+                try await settle(window, 800)
+                #expect(pageScroll(in: root) === separate, "separate column, inspector \(shown)")
+            }
+        }
+    }
+
     @Test func closingNowPlayingBringsBackThePanesItHid() async throws {
         try await SharedShell.run {
             let shell = Shell.shared
