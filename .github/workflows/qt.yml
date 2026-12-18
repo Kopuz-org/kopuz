@@ -131,6 +131,7 @@ jobs:
       - uses: jurplel/install-qt-action@v4
         with:
           version: ${{ matrix.qt }}
+          modules: qtmultimedia
           cache: true
       - name: Install the toolchain
         run: |
