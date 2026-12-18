@@ -76,6 +76,8 @@ final class Daemon {
     private(set) var favorites: Set<String> = []
     /// A mix reads the source's favorites. Wait for the source to confirm an optimistic heart.
     private(set) var hasFavorites = false
+    /// The favorites the source has confirmed, without hearts still on their way to it.
+    @ObservationIgnored private var confirmedFavorites: Set<String> = []
     private(set) var sources: [Source] = []
     private(set) var playlists: [Playlist] = []
     private(set) var folders: [Kopuz_V1_PlaylistFolderInfo] = []
@@ -480,6 +482,7 @@ final class Daemon {
 
     func receiveFavorites(_ keys: Set<String>) {
         favorites = keys
+        confirmedFavorites = keys
         hasFavorites = !keys.isEmpty
     }
 
@@ -700,7 +703,8 @@ final class Daemon {
                 if favorite { favorites.remove(key) } else { favorites.insert(key) }
                 await loadFavorites()
             } else if source == activeSource?.id {
-                hasFavorites = !favorites.isEmpty
+                if favorite { confirmedFavorites.insert(key) } else { confirmedFavorites.remove(key) }
+                hasFavorites = !confirmedFavorites.isEmpty
                 CatalogChanges.shared.changedFavorite(key, on: favorite)
                 guard !favorite else { return }
                 raise(.init(level: .info, text: fluent("unfavorited_count", ["count": "1"])) { [weak self] in
