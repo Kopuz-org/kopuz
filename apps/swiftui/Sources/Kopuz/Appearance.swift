@@ -299,6 +299,9 @@ struct WindowTheme: Equatable {
 
 extension EnvironmentValues {
     @Entry var windowTheme = WindowTheme()
+    /// The theme the window's background is painted with. Under Increase Contrast
+    /// `windowTheme` falls back to the system's colors while this keeps the theme.
+    @Entry var backgroundTheme = WindowTheme()
     var themeColors: [String: Color] { windowTheme.colors }
     var artworkAccent: Color? { windowTheme.artwork }
     var glassTint: Color? { windowTheme.glass }
@@ -340,6 +343,7 @@ struct AppAppearance: ViewModifier {
             .preferredColorScheme(theme.scheme)
             .background(theme.colors["bg"] ?? Color(nsColor: .windowBackgroundColor))
             .environment(\.windowTheme, foreground)
+            .environment(\.backgroundTheme, theme)
             .modifier(ArtworkTint(accent: foreground.colors["accent"]))
             .task(id: art) {
                 guard let art else {

@@ -578,7 +578,7 @@ extension View {
 
 private struct ShelfMargins: ViewModifier {
     let margin: CGFloat
-    @Environment(\.windowTheme) private var theme
+    @Environment(\.backgroundTheme) private var theme
 
     func body(content: Content) -> some View {
         let row = content
