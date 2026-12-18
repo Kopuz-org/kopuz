@@ -311,7 +311,9 @@ struct ViewTests {
             defer { (shell.inspector, shell.fullPlayer, shell.section, shell.path) = previous }
             (shell.inspector, shell.fullPlayer, shell.path) = (false, false, [])
             shell.select(.albums)
-            let (window, _) = window(ContentView(), width: 1000, height: 300)
+            // The sidebar on its own: on macOS 27.3 releasing a window that holds an inspector inside
+            // a NavigationSplitView throws in AppKit ("Cannot unregister separator item").
+            let (window, _) = window(Sidebar(), width: 260, height: 300)
             window.orderFrontRegardless()
             defer { window.orderOut(nil) }
             try await settle(window, 600)
