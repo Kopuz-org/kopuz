@@ -321,6 +321,8 @@ final class Stage {
     init<Root: View>(_ root: Root, width: CGFloat, height: CGFloat) {
         _ = NSApplication.shared
         Pointer.install()
+        // A test that failed mid-drag never reached close().
+        (Pointer.location, Pointer.pressed) = (nil, false)
         host = FirstMouseHost(rootView: AnyView(root.frame(width: width, height: height, alignment: .topLeading)))
         window = KeyWindow(contentRect: NSRect(x: -4000, y: -4000, width: width, height: height),
                            styleMask: [.titled], backing: .buffered, defer: false)
@@ -470,7 +472,16 @@ final class Stage {
 /// real pointer is nowhere near an offscreen window.
 struct HoldsSharedShell: SuiteTrait, TestScoping {
     func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
-        try await SharedShell.run { try await function() }
+        try await SharedShell.run {
+            // The stage's pointer, key window and activity end with the suite that staged them.
+            do {
+                try await function()
+            } catch {
+                await Pointer.uninstall()
+                throw error
+            }
+            await Pointer.uninstall()
+        }
     }
 }
 
@@ -484,7 +495,21 @@ enum Pointer {
     static func install() {
         guard !installed else { return }
         installed = true
+        // Stays for the process: a drag a test started leaves its tracking loop pending on the
+        // run loop, and restoring the loop would block the next test that spins it.
         DragCapture.emptyDragLoop()
+        exchange()
+    }
+
+    static func uninstall() {
+        guard installed else { return }
+        installed = false
+        exchange()
+        (location, pressed, window) = (nil, false, nil)
+    }
+
+    /// Swaps AppKit's answers for the stage's, or back.
+    private static func exchange() {
         let original = class_getClassMethod(NSEvent.self, #selector(getter: NSEvent.mouseLocation))!
         let stand = class_getClassMethod(NSEvent.self, #selector(getter: NSEvent.stageMouseLocation))!
         method_exchangeImplementations(original, stand)
