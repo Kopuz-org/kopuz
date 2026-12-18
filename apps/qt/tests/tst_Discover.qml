@@ -84,6 +84,41 @@ TestCase {
         verify(!page.empty)
     }
 
+    Component {
+        id: sample
+        Rectangle {
+            width: 204
+            height: 124
+            color: "#ff00ff"
+            GenreCard {
+                anchors.fill: parent
+                anchors.margins: 2
+                genre: "Soul"
+                landscape: true
+            }
+        }
+    }
+
+    function test_genreCorners() {
+        Theme.forced = "material"
+        const view = createTemporaryObject(sample, test)
+        const art = findChild(view, "genreCover")
+        art.source = Qt.resolvedUrl("../assets/logo.png")
+        tryCompare(art, "ready", true)
+        // The logo is red over a green genre tile. Check both the art and its transparent corners.
+        tryVerify(() => {
+            const frame = grabImage(view)
+            const x = Math.floor(frame.width / 3)
+            const y = Math.floor(frame.height / 4)
+            return frame.red(x, y) > frame.green(x, y) + 30
+        })
+        const image = grabImage(view)
+        const scale = image.width / view.width
+        for (const x of [3, view.width - 4])
+            for (const y of [3, view.height - 4])
+                compare(image.pixel(Math.floor(x * scale), Math.floor(y * scale)), view.color)
+    }
+
     function test_genreCover_data() { return test_rows_data() }
     function test_genreCover(data) {
         Theme.forced = data.tag

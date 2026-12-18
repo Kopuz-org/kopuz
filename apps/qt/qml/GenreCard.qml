@@ -24,11 +24,8 @@ Rectangle {
         anchors.fill: parent
         visible: ready
         artwork: card.artwork
+        clipSoftware: true
         radius: card.radius
-    }
-    PaneCorners {
-        radius: art.ready && art.software ? card.radius : 0
-        fill: Theme.surface
     }
     Rectangle {
         anchors.fill: parent

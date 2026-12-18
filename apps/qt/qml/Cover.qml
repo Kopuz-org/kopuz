@@ -5,6 +5,7 @@ Item {
     id: cover
     property var artwork: null
     property bool hq: false
+    property bool clipSoftware: false
     property real radius: Theme.rounding.normal
     property string icon: "note"
 
@@ -35,14 +36,15 @@ Item {
         id: image
         anchors.fill: parent
         source: cover.source
-        sourceSize.width: cover.bucket
-        sourceSize.height: cover.bucket
+        // The clipped software path shares Canvas's unscaled image cache entry.
+        sourceSize.width: cover.software && cover.clipSoftware ? -1 : cover.bucket
+        sourceSize.height: cover.software && cover.clipSoftware ? -1 : cover.bucket
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
         smooth: true
         mipmap: true
-        visible: cover.software
+        visible: cover.software && !cover.clipSoftware
         clip: cover.software
         opacity: status === Image.Ready ? 1 : 0
 
@@ -51,6 +53,34 @@ Item {
                 duration: Theme.anim.normal
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.curve.standard
+            }
+        }
+    }
+
+    // Software has no shader mask. Clip before painting so artwork can sit on a wash or photo.
+    Loader {
+        anchors.fill: parent
+        active: cover.software && cover.clipSoftware && cover.ready
+        sourceComponent: Canvas {
+            id: canvas
+            antialiasing: true
+            opacity: image.opacity
+            readonly property real radius: Math.min(width / 2, height / 2, cover.radius)
+            onRadiusChanged: requestPaint()
+            Component.onCompleted: loadImage(image.source)
+            Connections {
+                target: image
+                function onSourceChanged() { canvas.loadImage(image.source) }
+            }
+            onImageLoaded: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                ctx.beginPath()
+                ctx.roundedRect(0, 0, width, height, radius, radius)
+                ctx.clip()
+                ctx.drawImage(image.source.toString(), (width - image.paintedWidth) / 2, (height - image.paintedHeight) / 2,
+                    image.paintedWidth, image.paintedHeight)
             }
         }
     }
@@ -75,7 +105,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "transparent"
-        radius: cover.software ? 0 : cover.radius
+        radius: cover.software && !cover.clipSoftware ? 0 : cover.radius
         border.width: 1
         border.color: Theme.alpha(Theme.scrim, 0.1)
         visible: cover.ready
