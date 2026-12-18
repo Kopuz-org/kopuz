@@ -340,6 +340,13 @@ struct Tile: View {
 
     private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
 
+    /// Artist and playlist names take the accent under the pointer.
+    private var accentsTitle: Bool {
+        if round { return true }
+        if case .playlist = target { return true }
+        return false
+    }
+
     var body: some View {
         Group {
             if let open {
@@ -368,7 +375,7 @@ struct Tile: View {
                 .padding(.bottom, 6)
             Text(title)
                 .font(.system(size: 13))
-                .foregroundStyle(hovering && (round || symbol == "music.note.list") ? Color.accentColor : colors["text"] ?? .primary)
+                .foregroundStyle(hovering && accentsTitle ? Color.accentColor : colors["text"] ?? .primary)
                 .lineLimit(1)
             if !subtitle.isEmpty {
                 Text(subtitle)
