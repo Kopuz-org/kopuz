@@ -120,7 +120,7 @@ TestCase {
             }, 2000, action)
         }
         compare(Desktop.windowRadius, 5)
-        view.desktopHints = { session: "KDE", kdeButtons: "XI:_AM" }
+        view.desktopHints = { session: "KDE", kdeButtons: "XI:_AM", waylandFrame: true }
         const left = findChild(root, "window.close")
         const right = findChild(root, "window.menu")
         tryVerify(() => left.visible && right.visible)
@@ -128,6 +128,10 @@ TestCase {
         compare(right.parent.buttons, ["spacer", "maximize", "menu"])
         tryVerify(() => left.mapToItem(root, 0, 0).x < root.width / 2
             && right.mapToItem(root, 0, 0).x > root.width / 2)
+        view.keyboardNavigation = true
+        right.forceActiveFocus(Qt.TabFocusReason)
+        right.click()
+        compare(Nav.menuPoint, right.mapToItem(null, 0, right.height))
         view.desktopHints = { session: "KDE", kdeButtons: "X:" }
         tryVerify(() => !findChild(root, "window.maximize"))
         compare(findChild(root, "window.close").parent.buttons, ["close"])

@@ -344,7 +344,8 @@ ApplicationWindow {
     }
 
     function windowMenu(anchor, x, y) {
-        if (Desktop.hints.waylandFrame) {
+        // Qt's Wayland menu follows the pointer, even for a keyboard activation.
+        if (Desktop.hints.waylandFrame && !keyboardNavigation) {
             window.windowMenuRequested()
             return
         }

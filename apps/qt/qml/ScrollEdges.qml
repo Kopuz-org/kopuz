@@ -7,7 +7,8 @@ Item {
     id: edges
     required property Flickable viewport
     required property bool horizontal
-    property real fadeDepth: policy === "breeze" || policy === "adwaita" ? Theme.spacing.larger : Theme.spacing.extraLarge
+    property bool divider: policy === "breeze" || policy === "adwaita"
+    property real fadeDepth: divider ? Theme.spacing.small : Theme.spacing.extraLarge
     property color surface: Theme.surface
     property real barInset: 0
     property real leadingInset: 0
@@ -52,6 +53,12 @@ Item {
             GradientStop { position: 0; color: edges.surface }
             GradientStop { position: 0.25; color: edges.surface }
             GradientStop { position: 1; color: Theme.alpha(edges.surface, 0) }
+        }
+        Rectangle {
+            visible: edges.divider
+            width: edges.horizontal ? 1 : parent.width
+            height: edges.horizontal ? parent.height : 1
+            color: edges.policy === "adwaita" ? Theme.alpha(Theme.m3onSurface, 0.14) : Theme.outlineVariant
         }
     }
 

@@ -133,9 +133,12 @@ public:
         auto *debounce = new QTimer(this);
         debounce->setSingleShot(true);
         debounce->setInterval(100);
-        auto refresh = [this, root, watcher, file, kwin] {
+        auto needsWatch = [watcher](const QString &path) {
+            return !watcher->files().contains(path) && QFileInfo::exists(path);
+        };
+        auto refresh = [this, root, watcher, file, kwin, needsWatch] {
             for (const auto &path : {file, kwin})
-                if (!watcher->files().contains(path) && QFileInfo::exists(path))
+                if (needsWatch(path))
                     watcher->addPath(path);
             QSettings decoration(kwin, QSettings::IniFormat);
             decoration.beginGroup("org.kde.kdecoration2");
@@ -159,8 +162,8 @@ public:
         };
         connect(debounce, &QTimer::timeout, root, refresh);
         connect(watcher, &QFileSystemWatcher::fileChanged, debounce, [debounce] { debounce->start(); });
-        connect(watcher, &QFileSystemWatcher::directoryChanged, debounce, [debounce, watcher] {
-            if (watcher->files().size() < 2)
+        connect(watcher, &QFileSystemWatcher::directoryChanged, debounce, [debounce, file, kwin, needsWatch] {
+            if (needsWatch(file) || needsWatch(kwin))
                 debounce->start();
         });
         watcher->addPath(dir);

@@ -36,9 +36,8 @@ Item {
         id: image
         anchors.fill: parent
         source: cover.source
-        // The clipped software path shares Canvas's unscaled image cache entry.
-        sourceSize.width: cover.software && cover.clipSoftware ? -1 : cover.bucket
-        sourceSize.height: cover.software && cover.clipSoftware ? -1 : cover.bucket
+        sourceSize.width: cover.bucket
+        sourceSize.height: cover.bucket
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
@@ -67,10 +66,15 @@ Item {
             opacity: image.opacity
             readonly property real radius: Math.min(width / 2, height / 2, cover.radius)
             onRadiusChanged: requestPaint()
-            Component.onCompleted: loadImage(image.source)
+            Component.onCompleted: loadImage(image.source, image.sourceSize)
             Connections {
                 target: image
-                function onSourceChanged() { canvas.loadImage(image.source) }
+                function onSourceChanged() { canvas.loadImage(image.source, image.sourceSize) }
+                function onSourceSizeChanged() {
+                    canvas.unloadImage(image.source)
+                    canvas.loadImage(image.source, image.sourceSize)
+                    canvas.requestPaint()
+                }
             }
             onImageLoaded: requestPaint()
             onPaint: {

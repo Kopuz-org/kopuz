@@ -64,6 +64,8 @@ TestCase {
         const page = createTemporaryObject(sample, test)
         const edges = page.scrollEdges
         compare(edges.policy, data.policy)
+        const divider = data.policy === "breeze" || data.policy === "adwaita"
+        compare(edges.divider, divider)
         tryVerify(() => !edges.before && !edges.after)
         page.rows = 1240
         tryVerify(() => !edges.before && edges.after)
@@ -74,7 +76,11 @@ TestCase {
         waitForRendering(page, 100)
         const image = grabImage(page)
         const x = Math.floor(image.width / 2)
-        verify(Theme.contrast(image.pixel(x, image.height - 1), edges.surface) < 1.05)
+        const inset = divider ? Math.round(image.height / page.height) : 0
+        const edge = image.pixel(x, image.height - 1 - inset)
+        verify(Theme.contrast(edge, edges.surface) < 1.05)
+        if (divider)
+            verify(image.pixel(x, image.height - 1) !== edge)
         verify(Theme.contrast(image.pixel(x, Math.floor(image.height / 2)), edges.surface) > 3)
         compare(edges.headerTone, Theme.surface)
         page.contentY = 250
