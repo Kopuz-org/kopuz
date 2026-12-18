@@ -336,12 +336,7 @@ impl qobject::Daemon {
         let Some(link) = link() else { return };
         let (title, artist) = (title.to_string(), artist.to_string());
         #[cfg(target_os = "linux")]
-        link.runtime.spawn(async move {
-            let app = config::flavor::Flavor::current().display_name();
-            if let Err(error) = crate::notification::show(app, &title, &artist).await {
-                tracing::warn!(%error, "could not show track notification");
-            }
-        });
+        crate::notification::enqueue(&link.runtime, title, artist);
         #[cfg(not(target_os = "linux"))]
         link.runtime.spawn_blocking(move || {
             let result = notify_rust::Notification::new()
