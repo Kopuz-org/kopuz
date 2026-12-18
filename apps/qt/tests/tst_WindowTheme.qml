@@ -128,10 +128,16 @@ TestCase {
         compare(right.parent.buttons, ["spacer", "maximize", "menu"])
         tryVerify(() => left.mapToItem(root, 0, 0).x < root.width / 2
             && right.mapToItem(root, 0, 0).x > root.width / 2)
+        view.requestActivate()
+        tryVerify(() => view.active)
         view.keyboardNavigation = true
         right.forceActiveFocus(Qt.TabFocusReason)
-        right.click()
+        tryVerify(() => right.activeFocus)
+        keyClick(Qt.Key_Space)
         compare(Nav.menuPoint, right.mapToItem(null, 0, right.height))
+        tryCompare(view, "popupOpen", true)
+        keyClick(Qt.Key_Escape)
+        tryCompare(view, "popupOpen", false)
         view.desktopHints = { session: "KDE", kdeButtons: "X:" }
         tryVerify(() => !findChild(root, "window.maximize"))
         compare(findChild(root, "window.close").parent.buttons, ["close"])

@@ -1191,6 +1191,7 @@ ApplicationWindow {
     Menu {
         id: menu
         parent: Overlay.overlay
+        margins: window.shadowMargin + 8
     }
 
     TextEdit {

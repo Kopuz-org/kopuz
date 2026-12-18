@@ -24,6 +24,8 @@ RowLayout {
             readonly property bool menuButton: modelData === "menu"
             readonly property bool spacer: modelData === "spacer"
             enabled: !spacer
+            // A focused titlebar button owns Space before the global playback shortcut.
+            Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Space && !event.modifiers
             Accessible.ignored: spacer
             implicitWidth: spacer ? 12 : 32
             implicitHeight: 32
