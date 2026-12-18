@@ -9,7 +9,7 @@ use std::sync::{Condvar, Mutex};
 use api::prelude::*;
 use api::{ErrorCode, LoopMode, TrackKind};
 use futures_util::StreamExt;
-use player::engine::{AudioSink, DataCallback, DataCallbackFactory, SinkConfig};
+use player::engine::{AudioSink, DataCallback, DataCallbackFactory, NowPlaying, SinkConfig};
 
 use super::*;
 use crate::wire::track_info;
@@ -27,6 +27,7 @@ struct FakeSinkState {
     config: Option<SinkConfig>,
     playing: bool,
     pause_calls: usize,
+    now_playing: Vec<NowPlaying>,
 }
 
 #[derive(Clone, Default)]
@@ -46,6 +47,25 @@ impl FakeSinkHandle {
 
     fn pause_calls(&self) -> usize {
         self.0.lock().expect("sink lock").pause_calls
+    }
+
+    /// Each track the sink was told of, and whether it came with its cover.
+    fn told(&self) -> Vec<(String, bool)> {
+        let state = self.0.lock().expect("sink lock");
+        state
+            .now_playing
+            .iter()
+            .map(|info| (info.title.clone(), info.artwork.is_some()))
+            .collect()
+    }
+
+    fn shown(&self) -> Vec<String> {
+        let state = self.0.lock().expect("sink lock");
+        state
+            .now_playing
+            .iter()
+            .map(|info| info.title.clone())
+            .collect()
     }
 }
 
@@ -92,6 +112,15 @@ impl AudioSink for FakeSink {
         state.callback = None;
         state.config = None;
         state.playing = false;
+    }
+
+    fn now_playing(&mut self, info: &NowPlaying) {
+        self.0
+            .0
+            .lock()
+            .expect("sink lock")
+            .now_playing
+            .push(info.clone());
     }
 }
 
@@ -756,6 +785,183 @@ async fn next_and_previous_load_the_selected_track() {
         state.track.as_ref().map(|track| track.title.as_str()),
         Some("track-0")
     );
+}
+
+#[tokio::test]
+async fn the_output_is_told_each_track_it_plays_once() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .set_queue(replace(&["track-0", "track-1"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    drive_shown(&harness, &["track-0"]).await;
+
+    harness
+        .api
+        .player_command(PlayerCommand::Next)
+        .await
+        .expect("next");
+    drive_shown(&harness, &["track-0", "track-1"]).await;
+    harness
+        .api
+        .player_command(PlayerCommand::Pause)
+        .await
+        .expect("pause");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(harness.sink.shown(), ["track-0", "track-1"]);
+}
+
+#[tokio::test]
+async fn stopping_forgets_what_the_output_was_told() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .set_queue(replace(&["track-0"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    drive_shown(&harness, &["track-0"]).await;
+    let link = harness.api.session.target_link().await.expect("link");
+    assert!(link.now_playing().is_some());
+
+    harness
+        .api
+        .player_command(PlayerCommand::Stop)
+        .await
+        .expect("stop");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while link.now_playing().is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "a target connecting now would show the stopped track"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Serves a PNG cover, each answer held until `release` is notified; counts the requests.
+async fn held_cover(release: Arc<tokio::sync::Notify>, asked: Arc<AtomicUsize>) -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            asked.fetch_add(1, Ordering::Relaxed);
+            let release = release.clone();
+            tokio::spawn(async move {
+                let mut request = vec![0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                release.notified().await;
+                let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    png.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(png).await;
+            });
+        }
+    });
+    format!("http://{address}/cover.png")
+}
+
+#[tokio::test]
+async fn a_cover_is_read_once_for_a_target_and_never_shown_after_a_stop() {
+    struct CoverLibrary(String);
+    #[async_trait::async_trait]
+    impl QueueMaterializer for CoverLibrary {
+        async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+            let mut tracks = StubLibrary.materialize(context).await?;
+            for track in &mut tracks {
+                track.cover = Some(self.0.clone());
+            }
+            Ok(tracks)
+        }
+    }
+    let release = Arc::new(tokio::sync::Notify::new());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let cover = held_cover(release.clone(), asked.clone()).await;
+    let sink = FakeSinkHandle::default();
+    let player = Player::try_with_sink(Box::new(FakeSink(sink.clone()))).expect("player");
+    let engine_events = player.subscribe();
+    let mut services = PlaybackServices::default();
+    services.settings.playback.crossfade_seconds = 0;
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(CoverLibrary(cover)),
+        player,
+        services,
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+    let mut harness = Harness {
+        api: LocalApi::new(session),
+        sink,
+        engine_events,
+    };
+    let gate = Arc::new(Gate::default());
+    harness.api.targets = crate::targets::Targets::new(vec![Arc::new(Speakers(gate.clone()))]);
+    harness
+        .api
+        .set_queue(replace(&["track-0"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    drive_shown(&harness, &["track-0"]).await;
+    // macOS fetches the cover to a file for its own display; nothing else does here.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let system = usize::from(cfg!(target_os = "macos"));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        system,
+        "playing here reads no cover for the output"
+    );
+
+    harness
+        .api
+        .select_external_device("local".into(), Some("cast:fast".into()))
+        .await
+        .expect("target");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while asked.load(Ordering::Relaxed) == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the target's cover was never read"
+        );
+        gate.sink.pull(4096);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(asked.load(Ordering::Relaxed), 1, "one read of the cover");
+
+    harness
+        .api
+        .player_command(PlayerCommand::Stop)
+        .await
+        .expect("stop");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    release.notify_waiters();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        gate.sink.told().iter().all(|(_, cover)| !cover),
+        "the cover arrived after the stop and was shown: {:?}",
+        gate.sink.told()
+    );
+}
+
+async fn drive_shown(harness: &Harness, titles: &[&str]) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while harness.sink.shown() != titles {
+        assert!(
+            Instant::now() < deadline,
+            "the output was told {:?}",
+            harness.sink.shown()
+        );
+        harness.sink.pull(4096);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[tokio::test]
@@ -6633,6 +6839,10 @@ impl AudioSink for RouteSink {
 
     fn close(&mut self) {
         self.0.close();
+    }
+
+    fn now_playing(&mut self, info: &NowPlaying) {
+        self.0.now_playing(info);
     }
 
     fn route(&self) -> Option<player::OutputRoute> {

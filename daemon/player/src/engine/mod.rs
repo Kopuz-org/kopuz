@@ -17,12 +17,12 @@ mod tests;
 mod worker;
 
 pub(crate) use actor::ActorMsg;
-pub use actor::EngineHandle;
+pub use actor::{EngineHandle, RING};
 pub(crate) use mix::MixDrift;
 pub use mix::{DeckMix, IncomingMix, MixCurves, MixError, MixFilters};
 pub use sink::{
-    AudioSink, CallbackOutput, CpalSink, DataCallback, DataCallbackFactory, FreezeResult, NullSink,
-    SinkConfig, SinkEvent,
+    Artwork, AudioSink, CallbackOutput, CpalSink, DataCallback, DataCallbackFactory, FreezeResult,
+    NowPlaying, NullSink, SinkConfig, SinkEvent,
 };
 
 use std::sync::Arc;
@@ -225,6 +225,10 @@ pub enum Command {
     },
     /// Bring the output back to this machine's device.
     PlayHere,
+    /// The track now audible; handed to the sink, and to every target sink that takes over.
+    NowPlaying(NowPlaying),
+    /// Playback stopped: nothing is audible, so a target that connects next shows nothing.
+    ClearNowPlaying,
     SetDuration(Duration),
     Subscribe(tokio::sync::mpsc::UnboundedSender<Event>),
     Shutdown,
@@ -310,6 +314,7 @@ pub struct TargetLink {
     tx: std::sync::mpsc::Sender<ActorMsg>,
     /// A loss can come before the engine takes the sink, when the engine would ignore it.
     lost: Arc<AtomicBool>,
+    now_playing: Arc<arc_swap::ArcSwapOption<NowPlaying>>,
 }
 
 impl TargetLink {
@@ -318,11 +323,17 @@ impl TargetLink {
             id,
             tx,
             lost: Arc::default(),
+            now_playing: Arc::default(),
         }
     }
 
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// The track audible as the target connects, so it can show it from the start.
+    pub fn now_playing(&self) -> Option<Arc<NowPlaying>> {
+        self.now_playing.load_full()
     }
 
     /// A link to no engine, for a target sink's own tests; what it reports goes nowhere but [`Self::is_lost`].
@@ -356,8 +367,9 @@ impl TargetLink {
         let _ = self.tx.send(ActorMsg::Rerouted);
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn gapless_boundary_reached(&self) {
+    /// The target's playback clock reached the first audio of a gapless successor; see
+    /// [`AudioSink::audible_gapless_token`].
+    pub fn gapless_boundary_reached(&self) {
         let _ = self.tx.send(ActorMsg::GaplessProgress);
     }
 }
@@ -396,6 +408,7 @@ pub struct EngineStatus {
     pub(crate) speed_permille: u32,
     pub(crate) output_latency_micros: Arc<AtomicU64>,
     pub(crate) output: Option<Arc<crate::output::OutputRoute>>,
+    pub(crate) on_target: bool,
 }
 
 pub(crate) const SPEED_NORMAL: u32 = 1_000;
@@ -447,7 +460,13 @@ impl EngineStatus {
             speed_permille: SPEED_NORMAL,
             output_latency_micros: Arc::new(AtomicU64::new(0)),
             output: None,
+            on_target: false,
         }
+    }
+
+    /// Whether a target sink, rather than this machine's device, holds the output.
+    pub fn on_target(&self) -> bool {
+        self.on_target
     }
 
     /// Where the sink plays now; `None` until it first resolves a device.

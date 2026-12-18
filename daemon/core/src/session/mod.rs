@@ -339,6 +339,12 @@ enum SessionCmd {
         source: config::Source,
         covers: std::collections::HashMap<String, String>,
     },
+    /// The track the output is to show, its cover read off the session task; `generation`
+    /// names the [`Session::shown`] it was read for.
+    NowPlayingResolved {
+        generation: u64,
+        info: Box<player::engine::NowPlaying>,
+    },
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ArtworkFetched {
         token: u64,
@@ -480,6 +486,10 @@ impl SessionHandle {
             counterparts: std::collections::HashMap::new(),
             mixes: mix_plan::MixPlans::default(),
             rounds_seen: 0,
+            shown: None,
+            shown_generation: 0,
+            shown_task: None,
+            cover_fetch: None,
         };
         // A fresh start is not a clear, and must not wipe what another device saved before the boot adopt reads it.
         session.remote_loaded = Some(session.remote_mark());
@@ -968,6 +978,36 @@ struct Session {
     /// The model's shuffle round last published; a peek that deals a new round
     /// reorders the queue without any command to publish it.
     rounds_seen: u64,
+    /// The track last handed to the output's now playing.
+    shown: Option<Shown>,
+    /// Bumped with every change of `shown`, so only the newest cover read is handed on.
+    shown_generation: u64,
+    shown_task: Option<tokio::task::JoinHandle<()>>,
+    /// The track whose remote cover macOS is fetching to a temp file, and its URL.
+    cover_fetch: Option<(u64, String)>,
+}
+
+/// What the output is told plays, as the OS display names it.
+#[derive(Clone, Debug, PartialEq)]
+struct Shown {
+    title: String,
+    artist: String,
+    album: String,
+    artwork: Option<String>,
+    /// A target holds the output: only one shows the cover itself, so only then is it read.
+    artwork_wanted: bool,
+}
+
+impl Shown {
+    fn of(meta: &NowPlayingMeta, artwork_wanted: bool) -> Self {
+        Self {
+            title: meta.title.clone(),
+            artist: meta.artist.clone(),
+            album: meta.album.clone(),
+            artwork: meta.artwork.clone(),
+            artwork_wanted,
+        }
+    }
 }
 
 impl Session {
@@ -1028,7 +1068,71 @@ impl Session {
                 self.rounds_seen = self.model.rounds();
                 self.publish(&state_tx, true);
             }
+            self.follow_now_playing();
         }
+    }
+
+    /// Hands the output the track the OS display shows, once per change. The
+    /// cover is read first, so a target that reloads to show it does so once.
+    fn follow_now_playing(&mut self) {
+        let Some(meta) = self.player.now_playing() else {
+            return;
+        };
+        let artwork_wanted = self.player.on_target();
+        // macOS is already fetching this cover to a file; the output reads that file instead.
+        if artwork_wanted
+            && meta.artwork.is_some()
+            && self
+                .cover_fetch
+                .as_ref()
+                .is_some_and(|(_, url)| meta.artwork.as_ref() == Some(url))
+        {
+            return;
+        }
+        let shown = Shown::of(meta, artwork_wanted);
+        if self.shown.as_ref() == Some(&shown) {
+            return;
+        }
+        self.shown = Some(shown.clone());
+        self.shown_generation += 1;
+        let generation = self.shown_generation;
+        if let Some(task) = self.shown_task.take() {
+            task.abort();
+        }
+        let reach = self
+            .sources
+            .server
+            .as_ref()
+            .and_then(server::plugins::Reach::of_installed);
+        let tx = self.cmd_tx.clone();
+        self.shown_task = Some(tokio::spawn(async move {
+            let artwork = match shown.artwork.as_deref() {
+                Some(artwork) if shown.artwork_wanted => {
+                    load::artwork_bytes(artwork, reach.as_ref()).await
+                }
+                _ => None,
+            };
+            let info = player::engine::NowPlaying {
+                title: shown.title.clone(),
+                artist: shown.artist.clone(),
+                album: shown.album.clone(),
+                artwork,
+            };
+            let _ = tx.send(SessionCmd::NowPlayingResolved {
+                generation,
+                info: Box::new(info),
+            });
+        }));
+    }
+
+    /// Nothing plays: a cover still being read is not shown, and the next track is told afresh.
+    fn forget_now_playing(&mut self) {
+        self.shown = None;
+        self.shown_generation += 1;
+        if let Some(task) = self.shown_task.take() {
+            task.abort();
+        }
+        self.cover_fetch = None;
     }
 
     async fn handle_command(&mut self, command: SessionCmd, state_tx: &watch::Sender<PlayerState>) {
@@ -1229,7 +1333,19 @@ impl Session {
             SessionCmd::AlbumCovers { source, covers } => {
                 self.apply_album_covers(source, covers, state_tx)
             }
+            SessionCmd::NowPlayingResolved { generation, info } => {
+                if generation == self.shown_generation {
+                    self.player.set_now_playing(*info);
+                }
+            }
             SessionCmd::ArtworkFetched { token, meta } => {
+                if self
+                    .cover_fetch
+                    .as_ref()
+                    .is_some_and(|(fetching, _)| *fetching == token)
+                {
+                    self.cover_fetch = None;
+                }
                 if self.intent.token() == token || self.is_outgoing(token) {
                     self.player.update_metadata(token, *meta);
                 }
@@ -2155,6 +2271,7 @@ impl Session {
         self.pending_resume = None;
         self.set_intent(PlaybackIntent::Stopped);
         self.player.stop();
+        self.forget_now_playing();
         // The stop is async on the engine thread; mark it released so an immediate Play loads instead of adopting the old token.
         self.engine_released = true;
         self.phase = ApiPhase::Idle;

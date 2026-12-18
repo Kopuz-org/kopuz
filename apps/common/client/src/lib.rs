@@ -287,6 +287,21 @@ impl api::PlayerApi for GrpcApi {
         Ok(())
     }
 
+    async fn pair_external_device(
+        &self,
+        device_id: String,
+        code: Option<String>,
+    ) -> Result<(), ApiError> {
+        self.client()
+            .pair_external_device(Request::new(proto::PairExternalDeviceRequest {
+                device_id,
+                code,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
     async fn output_devices(&self) -> Result<Vec<api::OutputDevice>, ApiError> {
         let list = self
             .client()

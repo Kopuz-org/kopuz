@@ -6,6 +6,7 @@ Item {
     property string icon
     property string title
     property string subtitle
+    property string accessibleDescription
     property bool highlighted: false
     property Item trailing: null
     signal clicked
@@ -19,6 +20,7 @@ Item {
         StateLayer {
             radius: parent.radius
             label: item.title
+            Accessible.description: item.accessibleDescription
             onActivated: item.clicked()
         }
     }

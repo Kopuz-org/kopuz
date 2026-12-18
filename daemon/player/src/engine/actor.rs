@@ -41,6 +41,8 @@ enum EndGuard {
 const RING_BUF_SECONDS: usize = 1;
 #[cfg(not(target_os = "android"))]
 const RING_BUF_SECONDS: usize = 2;
+/// How much decoded audio the engine holds ahead of its output, for a sink that pulls ahead of real time.
+pub const RING: Duration = Duration::from_secs(RING_BUF_SECONDS as u64);
 
 pub(crate) enum ActorMsg {
     Cmd(Command),
@@ -78,6 +80,7 @@ pub struct EngineHandle {
     next_target: AtomicU64,
     status: Arc<ArcSwap<EngineStatus>>,
     meter: Arc<crate::meter::AudioMeter>,
+    now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>>,
     join: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -99,6 +102,8 @@ impl EngineHandle {
         let actor_status = status.clone();
         let meter = crate::meter::AudioMeter::new();
         let actor_meter = Arc::clone(&meter);
+        let now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>> = Arc::default();
+        let actor_now_playing = now_playing.clone();
         let join = std::thread::Builder::new()
             .name("kopuz-player-engine".to_string())
             .spawn(move || {
@@ -112,7 +117,15 @@ impl EngineHandle {
                         return;
                     }
                 };
-                Actor::new(rx, actor_tx, sink, actor_status, actor_meter).run();
+                Actor::new(
+                    rx,
+                    actor_tx,
+                    sink,
+                    actor_status,
+                    actor_meter,
+                    actor_now_playing,
+                )
+                .run();
             })
             .map_err(PlayerInitError::EngineThread)?;
 
@@ -122,6 +135,7 @@ impl EngineHandle {
                 next_target: AtomicU64::new(1),
                 status,
                 meter,
+                now_playing,
                 join: Some(join),
             }),
             Ok(Err(e)) => Err(e),
@@ -146,7 +160,9 @@ impl EngineHandle {
     /// A fresh link for the next target sink; a loss reported through an older one is ignored.
     pub fn target_link(&self) -> super::TargetLink {
         let id = self.next_target.fetch_add(1, Ordering::Relaxed);
-        super::TargetLink::new(id, self.tx.clone())
+        let mut link = super::TargetLink::new(id, self.tx.clone());
+        link.now_playing = self.now_playing.clone();
+        link
     }
 
     pub fn status(&self) -> Arc<EngineStatus> {
@@ -320,6 +336,8 @@ struct Actor {
     sink: Box<dyn AudioSink>,
     /// This machine's sink, closed and set aside while `target` holds the output.
     parked: Option<Box<dyn AudioSink>>,
+    /// Shared with every target link, so a target connecting mid-track can show it.
+    now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>>,
     target: Option<u64>,
     status: Arc<ArcSwap<EngineStatus>>,
     /// Event subscribers. Multiple consumers may subscribe (the UI pump plus,
@@ -383,6 +401,7 @@ impl Actor {
         sink: Box<dyn AudioSink>,
         status: Arc<ArcSwap<EngineStatus>>,
         meter: Arc<crate::meter::AudioMeter>,
+        now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>>,
     ) -> Self {
         Self {
             meter,
@@ -390,6 +409,7 @@ impl Actor {
             self_tx,
             sink,
             parked: None,
+            now_playing,
             target: None,
             status,
             events: Vec::new(),
@@ -646,6 +666,13 @@ impl Actor {
                 }
             },
             Command::PlayOn { target, sink } => self.play_on(target, sink),
+            Command::NowPlaying(info) => {
+                if self.now_playing.load().as_deref() != Some(&info) {
+                    self.sink.now_playing(&info);
+                    self.now_playing.store(Some(Arc::new(info)));
+                }
+            }
+            Command::ClearNowPlaying => self.now_playing.store(None),
             Command::PlayHere => self.play_here(),
             Command::SetDuration(duration) => {
                 if let Some(current) = &mut self.current {
@@ -1537,6 +1564,9 @@ impl Actor {
             if previous_target.is_none() {
                 self.parked = Some(previous);
             }
+            if let Some(info) = self.now_playing.load_full() {
+                self.sink.now_playing(&info);
+            }
             return;
         }
         let mut refused = std::mem::replace(&mut self.sink, previous);
@@ -2028,6 +2058,7 @@ impl Actor {
                 speed_permille: self.speed.load(Ordering::Relaxed),
                 output_latency_micros,
                 output,
+                on_target: self.target.is_some(),
             },
             None => EngineStatus {
                 token: self.last_token,
@@ -2044,6 +2075,7 @@ impl Actor {
                 speed_permille: self.speed.load(Ordering::Relaxed),
                 output_latency_micros,
                 output,
+                on_target: self.target.is_some(),
             },
         };
         self.status.store(Arc::new(status));

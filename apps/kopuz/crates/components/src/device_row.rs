@@ -94,6 +94,11 @@ impl RenderOnce for DeviceRow {
         let ringed = focus::visible(handle.is_focused(window), cx);
 
         focus::tab_stop(h_flex().id(self.id.clone()), &handle)
+            .role(gpui_kit::Role::Button)
+            .aria_label(self.name.clone())
+            .when_some(self.subtitle.clone(), |row, detail| {
+                row.aria_description(detail)
+            })
             .relative()
             .w_full()
             .gap_3()

@@ -169,8 +169,8 @@ to a route like `albums` or `settings/sources` to open that page at launch.
 - Settings → Advanced validates new radio registries. Settings → Sources can test a draft
   and browse remote music folders on supported signed-in sources.
 - The output button in the player bar and Now Playing shows where the daemon plays and switches
-  its output. Under Play On it lists AirPlay and the Cast receivers on the network. AirPlay opens
-  the system speaker list for Kopuz alone, so the rest of the Mac's sound stays where it is. While
+  its output. Under Play On it lists individual AirPlay and Cast receivers on the network.
+  If a receiver needs pairing, enter the code it shows to play there. While
   music plays on a speaker or receiver the button lights and shows its name.
 - The View menu opens a floating Mini Player and a separate Now Playing window.
   Back and Forward navigate the current stack with Command-[ and Command-].

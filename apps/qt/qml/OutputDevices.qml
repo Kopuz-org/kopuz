@@ -34,6 +34,12 @@ QtObject {
         })
     }
 
+    function pair(id, code, done, fail) {
+        const request = { deviceId: id }
+        if (code !== undefined) request.code = code
+        Api.call("PairExternalDevice", request, done, fail)
+    }
+
     function icon(kind) {
         switch (kind) {
         case "OUTPUT_KIND_BLUETOOTH": return "bluetooth"

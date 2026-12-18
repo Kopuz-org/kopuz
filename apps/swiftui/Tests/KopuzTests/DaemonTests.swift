@@ -103,14 +103,8 @@ func localLibraryRoundTrip() async throws {
     let outputs = try await api.getOutputDevices(.init()).devices
     #expect(outputs.contains { $0.id == output.id && $0.kind == output.kind })
     let targets = try await api.getExternalDevices(.with { $0.sourceID = "" }).devices.filter(\.hasOutput)
-    // The daemon offers AirPlay only where macOS has the private output context it plays into,
-    // and still offers none when that context turns out unusable at runtime.
-    let airPlay = targets.filter { $0.output == .airPlay }
-    if !AirPlayPicker.contextAvailable {
-        #expect(airPlay.isEmpty)
-    }
-    #expect(airPlay.count <= 1)
-    #expect(airPlay.allSatisfy { $0.hasPicker && $0.id == "airplay:\($0.picker)" })
+    #expect(Set(targets.map(\.id)).count == targets.count)
+    #expect(targets.allSatisfy { !$0.id.isEmpty })
     let queue = try await api.getQueueSnapshot(.init())
     #expect(queue.matches(.playlist(result.id), tracks: [track]))
     #expect(Int(player.queueLength) == queue.items.count)

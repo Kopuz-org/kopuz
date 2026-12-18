@@ -388,17 +388,16 @@ impl Session {
         let token = prepared.token;
         #[cfg(target_os = "macos")]
         if let Some((url, key, mut meta)) = artwork_fetch {
+            self.cover_fetch = Some((token, url.clone()));
             let artwork_tx = self.cmd_tx.clone();
             let reach = self
                 .sources
                 .server
                 .as_ref()
                 .and_then(server::plugins::Reach::of_installed);
+            // Sent without a cover when the fetch fails too: an output waits for this answer.
             tokio::spawn(async move {
-                let Some(path) = fetch_cover_to_temp(&url, &key, reach.as_ref()).await else {
-                    return;
-                };
-                meta.artwork = Some(path);
+                meta.artwork = fetch_cover_to_temp(&url, &key, reach.as_ref()).await;
                 let _ = artwork_tx.send(SessionCmd::ArtworkFetched {
                     token,
                     meta: Box::new(meta),
@@ -613,6 +612,42 @@ pub(super) fn now_playing_artwork(
         server::cover::Located::File(path) => Some(path.to_string_lossy().into_owned()),
         server::cover::Located::Url(url) => Some(url),
     }
+}
+
+/// How long a remote cover may take before the output is told the track without it.
+const ARTWORK_WAIT: Duration = Duration::from_secs(5);
+
+/// The bytes of a now-playing cover, a file path or a URL, for an output that serves them itself.
+pub(super) async fn artwork_bytes(
+    artwork: &str,
+    reach: Option<&server::plugins::Reach>,
+) -> Option<player::engine::Artwork> {
+    let bytes = if artwork.starts_with("http://") || artwork.starts_with("https://") {
+        let fetch = async {
+            crate::artwork::get(&utils::http::client(), artwork, reach)
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?
+                .bytes()
+                .await
+                .ok()
+        };
+        tokio::time::timeout(ARTWORK_WAIT, fetch)
+            .await
+            .ok()??
+            .to_vec()
+    } else {
+        tokio::fs::read(artwork.strip_prefix("file://").unwrap_or(artwork))
+            .await
+            .ok()?
+    };
+    // A Subsonic error answer arrives as 200, and is no picture.
+    let mime = image::guess_format(&bytes).ok()?.to_mime_type();
+    Some(player::engine::Artwork {
+        bytes: bytes.into(),
+        mime,
+    })
 }
 
 /// What a temp cover file is named by: a Subsonic cover's id, whose URL is signed afresh on every play, else its URL.
@@ -990,7 +1025,7 @@ pub(super) struct LoadFinished {
 
 #[cfg(test)]
 mod tests {
-    use super::{fetch_cover_to_temp, temp_cover_path};
+    use super::{artwork_bytes, fetch_cover_to_temp, temp_cover_path};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// Answers every request with 200 and `body`, as Subsonic does for a bad cover id.
@@ -1019,6 +1054,23 @@ mod tests {
         let key = format!("error-answer-{url}");
 
         assert_eq!(fetch_cover_to_temp(&url, &key, None).await, None);
+    }
+
+    #[tokio::test]
+    async fn now_playing_artwork_is_read_from_a_file_or_fetched_and_must_be_a_picture() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        let path =
+            std::env::temp_dir().join(format!("kopuz-artwork-bytes-{}.png", std::process::id()));
+        std::fs::write(&path, &png).unwrap();
+        let read = artwork_bytes(&path.to_string_lossy(), None).await;
+        let _ = std::fs::remove_file(&path);
+        let read = read.expect("a cover file is read");
+        assert_eq!(read.mime, "image/png");
+        assert_eq!(&*read.bytes, &png[..]);
+
+        let url = serve(r#"{"subsonic-response":{"status":"failed"}}"#).await;
+        assert_eq!(artwork_bytes(&url, None).await, None);
+        assert_eq!(artwork_bytes("/no/such/cover.jpg", None).await, None);
     }
 
     #[tokio::test]

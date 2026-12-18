@@ -4,6 +4,9 @@ import QtQuick.Controls.Basic
 Rectangle {
     id: field
     property alias text: input.text
+    property alias validator: input.validator
+    property alias inputMethodHints: input.inputMethodHints
+    property string accessibleName: placeholder
     property string placeholder
     property bool secret: false
     signal accepted(string value)
@@ -26,6 +29,7 @@ Rectangle {
         anchors.rightMargin: 12
         background: null
         color: Theme.m3onSurface
+        Accessible.name: field.accessibleName
         placeholderText: field.placeholder
         placeholderTextColor: Theme.m3onSurfaceVariant
         selectionColor: Theme.alpha(Theme.primary, 0.4)

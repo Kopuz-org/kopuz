@@ -686,6 +686,14 @@ impl api::PlayerApi for LocalApi {
         }
     }
 
+    async fn pair_external_device(
+        &self,
+        device_id: String,
+        code: Option<String>,
+    ) -> Result<(), ApiError> {
+        self.targets.pair(&device_id, code).await
+    }
+
     async fn output_devices(&self) -> Result<Vec<api::OutputDevice>, ApiError> {
         // Enumeration probes sound cards, so it stays off the async workers.
         let devices = tokio::task::spawn_blocking(player::output_devices)

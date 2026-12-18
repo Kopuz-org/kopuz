@@ -18,7 +18,7 @@ Controls.Popup {
     readonly property OutputDevices outputs: OutputDevices {}
     readonly property var route: Store.output
     readonly property bool wireless: ["OUTPUT_KIND_AIR_PLAY", "OUTPUT_KIND_NETWORK", "OUTPUT_KIND_BLUETOOTH", "OUTPUT_KIND_CAST"].includes(route?.kind)
-    readonly property bool canPlayOn: Store.connected && ((!!Store.activeSource?.authenticated && !!Store.capabilities.externalDevices)
+    readonly property bool canPlayOn: Store.connected && (!!route || (!!Store.activeSource?.authenticated && !!Store.capabilities.externalDevices)
         || (Hub.signedIn && !!Store.config[Hub.remoteSetting]))
     readonly property string contextKey: JSON.stringify([Store.sourceId, Store.activeSource?.authenticated,
         Store.capabilities.externalDevices, Hub.status?.hubUrl, Hub.status?.user?.id, Hub.signedIn, Store.config[Hub.remoteSetting]])
@@ -28,6 +28,43 @@ Controls.Popup {
     property var selecting: null
     property int serial: 0
     readonly property string selected: selecting ?? targets.find(device => device.active)?.id ?? ""
+
+    property var pairing: null
+    property bool pending: false
+    property string pairError
+
+    function pair(device, code) {
+        if (!device || pending) return
+        const mine = ++serial
+        const context = contextKey
+        pairing = device
+        list.contentY = 0
+        pending = true
+        pairError = ""
+        pin.text = ""
+        outputs.pair(device.id, code, () => {
+            if (!popup || serial !== mine || contextKey !== context) return
+            pending = false
+            if (code === undefined) {
+                pin.focusInput()
+            } else {
+                pairing = null
+                selectTarget(device.id)
+            }
+        }, error => {
+            if (!popup || serial !== mine || contextKey !== context) return
+            pending = false
+            pairError = error.message || Api.t("settings_read_failed")
+        })
+    }
+    function cancelPairing() {
+        if (!pairing) return
+        ++serial
+        pairing = null
+        pending = false
+        pairError = ""
+        pin.text = ""
+    }
 
     function refresh() {
         const mine = ++serial
@@ -67,6 +104,7 @@ Controls.Popup {
         close()
     }
     function show(anchor, playOn) {
+        cancelPairing()
         Nav.pane = ""
         parent = anchor
         remote = playOn
@@ -76,6 +114,7 @@ Controls.Popup {
         open()
     }
     function invalidate() {
+        cancelPairing()
         ++serial
         targets = []
         selecting = null
@@ -83,15 +122,19 @@ Controls.Popup {
         if (remote ? !canPlayOn : !route) close()
         else if (remote) refresh()
     }
-    onContextKeyChanged: Qt.callLater(invalidate)
+    onContextKeyChanged: if (visible) Qt.callLater(invalidate)
     onCanPlayOnChanged: if (!canPlayOn && remote) close()
     onRouteChanged: if (!route && !remote) close()
     onAboutToShow: Nav.openPopups++
+    onAboutToHide: cancelPairing()
     onClosed: Nav.openPopups = Math.max(0, Nav.openPopups - 1)
     Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
 
     component Device: ListItem {
         id: row
+        accessibleDescription: subtitle
+        visible: !popup.pairing
+        enabled: !popup.remote || !popup.reading
         Layout.fillWidth: true
         trailing: Icon {
             name: "check"
@@ -105,7 +148,60 @@ Controls.Popup {
         gap: Theme.unit
         topPadding: 0
         scrollEdges.surface: Theme.surfaceContainerHigh
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.margins: Theme.spacing.normal
+            visible: !!popup.pairing
+            spacing: Theme.spacing.normal
+            AppText {
+                id: prompt
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: Api.t("output_pair_prompt", { device: popup.pairing?.name || "" })
+            }
+            TextInputField {
+                id: pin
+                objectName: "pairCode"
+                Layout.fillWidth: true
+                visible: !popup.pending && !popup.pairError
+                accessibleName: prompt.text
+                validator: RegularExpressionValidator { regularExpression: /[0-9]+/ }
+                inputMethodHints: Qt.ImhDigitsOnly
+                onAccepted: if (!submit.disabled) submit.clicked()
+            }
+            Loading {
+                Layout.alignment: Qt.AlignHCenter
+                visible: popup.pending
+            }
+            AppText {
+                Layout.fillWidth: true
+                visible: !!text
+                text: popup.pairError
+                wrapMode: Text.Wrap
+                color: Theme.error
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: cancel.implicitWidth + submit.implicitWidth + columnSpacing <= width ? 2 : 1
+                TextButton {
+                    id: cancel
+                    objectName: "cancelPair"
+                    kind: "text"
+                    text: Api.t("cancel")
+                    onClicked: popup.cancelPairing()
+                }
+                TextButton {
+                    id: submit
+                    objectName: "submitPair"
+                    Layout.fillWidth: true
+                    text: Api.t(popup.pairError ? "output_pair_new_code" : "output_pair")
+                    disabled: popup.pending || (!popup.pairError && !/^[0-9]+$/.test(pin.text))
+                    onClicked: if (!disabled) popup.pair(popup.pairing, popup.pairError ? undefined : pin.text)
+                }
+            }
+        }
         AppText {
+            visible: !popup.pairing
             Layout.fillWidth: true
             Layout.margins: Theme.spacing.normal
             text: Api.t(popup.remote ? "external_play_on" : "output_device")
@@ -126,16 +222,20 @@ Controls.Popup {
                 required property var modelData
                 objectName: "route." + modelData.id
                 title: modelData.name
-                subtitle: popup.remote ? modelData.kind || "" : ""
+                subtitle: !popup.remote ? "" : modelData.pairing ? Api.t("output_pair_required") : modelData.kind || ""
                 icon: !popup.remote ? popup.outputs.icon(modelData.kind)
                     : modelData.output ? popup.outputs.icon(modelData.output) : Api.glyph(modelData.icon, "speaker")
                 highlighted: modelData.id === (popup.remote ? popup.selected : popup.outputs.chosen)
-                onClicked: popup.remote ? popup.selectTarget(modelData.id) : popup.chooseOutput(modelData.id)
+                onClicked: {
+                    if (!popup.remote) popup.chooseOutput(modelData.id)
+                    else if (modelData.pairing) popup.pair(modelData)
+                    else popup.selectTarget(modelData.id)
+                }
             }
         }
         Loading {
             Layout.alignment: Qt.AlignHCenter
-            visible: popup.remote ? popup.reading : popup.outputs.loading
+            visible: !popup.pairing && (popup.remote ? popup.reading : popup.outputs.loading)
         }
         AppText {
             Layout.fillWidth: true

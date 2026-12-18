@@ -104,6 +104,7 @@ service Kopuz {
   rpc GetExternalDevices(ExternalDevicesRequest) returns (ExternalDeviceList);
   rpc GetOutputDevices(GetOutputDevicesRequest) returns (OutputDeviceList);
   rpc SelectExternalDevice(SelectExternalDeviceRequest) returns (Unit);
+  rpc PairExternalDevice(PairExternalDeviceRequest) returns (Unit);
   rpc OpenListenLink(OpenListenLinkRequest) returns (Unit);
   rpc SetFavorite(FavoriteRequest) returns (SetFavoriteResponse);
   rpc SetStarRating(StarRatingRequest) returns (Unit);
@@ -570,8 +571,9 @@ message ExternalDevice {
   bool active = 4;
   // Set on a target the daemon's own player sends its output to, rather than a device a service plays on.
   optional OutputKind output = 6;
-  // The AirPlay output context id a frontend binds the system AirPlay picker to.
-  optional string picker = 7;
+  reserved 7; // was the macOS output context id
+  // It plays only once paired with a code its own screen shows: see PairExternalDevice.
+  bool pairing = 8;
 }
 
 message ExternalDeviceList {
@@ -630,6 +632,12 @@ message OpenListenLinkRequest {
 message SelectExternalDeviceRequest {
   string source_id = 1;
   optional string device_id = 2;
+}
+
+// Absent code has the device show one; a code finishes the pairing it started.
+message PairExternalDeviceRequest {
+  string device_id = 1;
+  optional string code = 2;
 }
 
 message QueueSummary {

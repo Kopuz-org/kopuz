@@ -39,6 +39,8 @@ struct FakeShared {
     audible_gapless_token: Option<u64>,
     audible_gapless_on_freeze: Option<u64>,
     gapless_tail_latency: Arc<std::sync::atomic::AtomicU64>,
+    /// Every `now_playing` the sink was told, in order.
+    now_playing: Vec<NowPlaying>,
 }
 
 impl Default for FakeShared {
@@ -66,6 +68,7 @@ impl Default for FakeShared {
             audible_gapless_token: None,
             audible_gapless_on_freeze: None,
             gapless_tail_latency: Arc::default(),
+            now_playing: Vec::new(),
         }
     }
 }
@@ -172,6 +175,10 @@ impl AudioSink for FakeSink {
 
     fn flush(&mut self) {
         self.0.0.lock().unwrap().flush_calls += 1;
+    }
+
+    fn now_playing(&mut self, info: &NowPlaying) {
+        self.0.0.lock().unwrap().now_playing.push(info.clone());
     }
 
     fn output_latency_micros(&self) -> Arc<std::sync::atomic::AtomicU64> {
@@ -3879,6 +3886,58 @@ fn a_target_holds_the_output_until_its_link_reports_it_lost() {
     });
     assert!(target.0.lock().unwrap().opened.is_none());
     assert_eq!(engine.status().phase, Phase::Playing);
+    engine.shutdown();
+}
+
+#[test]
+fn the_audible_track_reaches_the_sink_and_every_target_that_takes_over() {
+    let (local, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let track = |title: &str| NowPlaying {
+        title: title.into(),
+        artist: "Artist".into(),
+        album: "Album".into(),
+        artwork: Some(Artwork {
+            bytes: Arc::from(&b"\xff\xd8cover"[..]),
+            mime: "image/jpeg",
+        }),
+    };
+
+    engine.send(Command::NowPlaying(track("One")));
+    engine.send(Command::NowPlaying(track("One")));
+    wait_until("the sink hears of the track", || {
+        !local.0.lock().unwrap().now_playing.is_empty()
+    });
+    let link = engine.target_link();
+    assert_eq!(link.now_playing().as_deref(), Some(&track("One")));
+
+    let target = FakeSinkHandle::default();
+    target.0.lock().unwrap().device = Some("cast:tv".into());
+    engine.send(Command::PlayOn {
+        target: link.clone(),
+        sink: Box::new(FakeSink(target.clone())),
+    });
+    wait_until("the target is told what plays as it takes over", || {
+        target.pull(4096);
+        !target.0.lock().unwrap().now_playing.is_empty()
+    });
+    engine.send(Command::NowPlaying(track("Two")));
+    wait_until("the target hears of the next track", || {
+        target.pull(4096);
+        target.0.lock().unwrap().now_playing.len() == 2
+    });
+
+    assert_eq!(
+        local.0.lock().unwrap().now_playing,
+        [track("One")],
+        "the same track is told once"
+    );
+    assert_eq!(
+        target.0.lock().unwrap().now_playing,
+        [track("One"), track("Two")]
+    );
     engine.shutdown();
 }
 

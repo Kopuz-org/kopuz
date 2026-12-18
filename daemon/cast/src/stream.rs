@@ -1,10 +1,12 @@
-//! The LAN HTTP server the receiver fetches the output from: one endless WAV stream of 16-bit PCM.
+//! The LAN HTTP server the receiver fetches the output from: an endless WAV stream of 16-bit
+//! PCM, under a path that changes each time the receiver loads it, and the cover it shows.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use player::engine::Artwork;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
@@ -22,25 +24,36 @@ const HEAD_DEADLINE: Duration = Duration::from_secs(5);
 
 pub(crate) type Chunk = Arc<[u8]>;
 
+/// PCM for the stream loaded as `generation`. A connection to an older load closes on the
+/// first packet of a newer one: the receiver has moved on to it.
+#[derive(Clone, Debug)]
+pub(crate) struct Packet {
+    pub generation: u64,
+    pub pcm: Chunk,
+}
+
 /// The connections reading the stream body. A receiver opens a new one when it
 /// rebuffers, and the old can linger, so the newest still open counts what is
 /// streamed: the one the receiver plays, or the old one again when a probe closes.
 #[derive(Default)]
 pub(crate) struct Readers {
     next: AtomicU64,
-    /// Oldest first.
-    open: Mutex<Vec<u64>>,
+    /// Ids and the generation each reads, oldest first.
+    open: Mutex<Vec<(u64, u64)>>,
 }
 
 impl Readers {
-    pub(crate) fn any(&self) -> bool {
-        self.open.lock().is_ok_and(|open| !open.is_empty())
+    /// Whether the receiver reads the stream loaded as `generation`.
+    pub(crate) fn any(&self, generation: u64) -> bool {
+        self.open
+            .lock()
+            .is_ok_and(|open| open.iter().any(|(_, reads)| *reads == generation))
     }
 
-    fn join(&self) -> Reader<'_> {
+    fn join(&self, generation: u64) -> Reader<'_> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut open) = self.open.lock() {
-            open.push(id);
+            open.push((id, generation));
         }
         Reader { readers: self, id }
     }
@@ -56,16 +69,106 @@ impl Reader<'_> {
         self.readers
             .open
             .lock()
-            .is_ok_and(|open| open.last() == Some(&self.id))
+            .is_ok_and(|open| open.last().is_some_and(|(id, _)| *id == self.id))
     }
 }
 
 impl Drop for Reader<'_> {
     fn drop(&mut self) {
         if let Ok(mut open) = self.readers.open.lock() {
-            open.retain(|id| *id != self.id);
+            open.retain(|(id, _)| *id != self.id);
         }
     }
+}
+
+struct Served {
+    stream: String,
+    /// The cover's path and image.
+    artwork: Option<(String, Artwork)>,
+}
+
+/// What the server answers, under paths nobody can guess.
+pub(crate) struct Paths {
+    /// `http://host:port`, which every URL starts with.
+    base: String,
+    /// Bumped with each new stream path, so a reader knows when its load is over.
+    generation: AtomicU64,
+    served: Mutex<Served>,
+}
+
+impl Paths {
+    fn new(base: String) -> Self {
+        Self {
+            base,
+            generation: AtomicU64::new(0),
+            served: Mutex::new(Served {
+                stream: stream_path(),
+                artwork: None,
+            }),
+        }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn stream_url(&self) -> String {
+        let path = self
+            .served
+            .lock()
+            .map(|served| served.stream.clone())
+            .unwrap_or_default();
+        format!("{}{path}", self.base)
+    }
+
+    /// A stream path for a new load, and its generation. The receiver keys a load to its URL,
+    /// so a status about the previous one can never pass for the answer to this one.
+    pub(crate) fn next_stream(&self) -> (u64, String) {
+        let path = stream_path();
+        let generation = match self.served.lock() {
+            Ok(mut served) => {
+                served.stream = path.clone();
+                self.generation.fetch_add(1, Ordering::Relaxed) + 1
+            }
+            Err(_) => self.generation(),
+        };
+        (generation, format!("{}{path}", self.base))
+    }
+
+    /// Serve `artwork` from now on, in place of any cover before it, and give its URL.
+    pub(crate) fn artwork_url(&self, artwork: &Artwork) -> Option<String> {
+        let mut served = self.served.lock().ok()?;
+        let path = match &served.artwork {
+            Some((path, current)) if current == artwork => path.clone(),
+            _ => {
+                let path = format!("/kopuz-{}.img", uuid::Uuid::new_v4().simple());
+                served.artwork = Some((path.clone(), artwork.clone()));
+                path
+            }
+        };
+        Some(format!("{}{path}", self.base))
+    }
+
+    fn route(&self, target: &str) -> Route {
+        let Ok(served) = self.served.lock() else {
+            return Route::NotFound;
+        };
+        match &served.artwork {
+            _ if target == served.stream => Route::Stream(self.generation()),
+            Some((path, artwork)) if target == path => Route::Image(artwork.clone()),
+            _ => Route::NotFound,
+        }
+    }
+}
+
+fn stream_path() -> String {
+    format!("/kopuz-{}.wav", uuid::Uuid::new_v4().simple())
+}
+
+enum Route {
+    Stream(u64),
+    Image(Artwork),
+    NotFound,
 }
 
 /// A canonical WAV header whose sizes say "as long as it takes", the usual mark of a live stream.
@@ -105,35 +208,35 @@ pub(crate) fn pcm16(samples: &[f32]) -> Chunk {
 }
 
 pub(crate) struct Stream {
-    pub url: String,
-    chunks: broadcast::Sender<Chunk>,
+    paths: Arc<Paths>,
+    chunks: broadcast::Sender<Packet>,
     streamed: Arc<AtomicU64>,
     readers: Arc<Readers>,
     server: tokio::task::JoinHandle<()>,
 }
 
 impl Stream {
-    /// Serve `receiver` alone on `local`, the address it reaches this machine at, under a path nobody can guess.
+    /// Serve `receiver` alone on `local`, the address it reaches this machine at.
     pub(crate) async fn open(local: SocketAddr, receiver: IpAddr) -> std::io::Result<Self> {
         let listener = TcpListener::bind(local).await?;
         // The receiver has a zone of its own for a link-local address, so the URL names none.
         let address = SocketAddr::new(listener.local_addr()?.ip(), listener.local_addr()?.port());
-        let path = format!("/kopuz-{}.wav", uuid::Uuid::new_v4().simple());
+        let paths = Arc::new(Paths::new(format!("http://{address}")));
         let (chunks, _) = broadcast::channel(BACKLOG);
         let streamed = Arc::new(AtomicU64::new(0));
         let readers = Arc::new(Readers::default());
         let server = tokio::spawn(serve(
             listener,
             receiver,
-            path.clone(),
             chunks.clone(),
             Counts {
                 streamed: streamed.clone(),
                 readers: readers.clone(),
+                paths: paths.clone(),
             },
         ));
         Ok(Self {
-            url: format!("http://{address}{path}"),
+            paths,
             chunks,
             streamed,
             readers,
@@ -141,11 +244,15 @@ impl Stream {
         })
     }
 
-    pub(crate) fn sender(&self) -> broadcast::Sender<Chunk> {
+    pub(crate) fn paths(&self) -> Arc<Paths> {
+        self.paths.clone()
+    }
+
+    pub(crate) fn sender(&self) -> broadcast::Sender<Packet> {
         self.chunks.clone()
     }
 
-    /// Frames sent to the receiver since it last opened the stream.
+    /// Frames sent to the receiver since it last opened the stream, zero while a new load is pending.
     pub(crate) fn streamed(&self) -> Arc<AtomicU64> {
         self.streamed.clone()
     }
@@ -169,13 +276,13 @@ pub(crate) fn streamed_secs(frames: &AtomicU64) -> f64 {
 struct Counts {
     streamed: Arc<AtomicU64>,
     readers: Arc<Readers>,
+    paths: Arc<Paths>,
 }
 
 async fn serve(
     listener: TcpListener,
     receiver: IpAddr,
-    path: String,
-    chunks: broadcast::Sender<Chunk>,
+    chunks: broadcast::Sender<Packet>,
     counts: Counts,
 ) {
     // Dropped with this task when the stream closes, which aborts every connection still open.
@@ -197,9 +304,9 @@ async fn serve(
         if connections.len() >= MAX_CONNECTIONS {
             continue;
         }
-        let (path, chunks, counts) = (path.clone(), chunks.subscribe(), counts.clone());
+        let (chunks, counts) = (chunks.subscribe(), counts.clone());
         connections.spawn(async move {
-            if let Err(error) = answer(connection, &path, chunks, &counts).await {
+            if let Err(error) = answer(connection, chunks, &counts).await {
                 tracing::debug!(%peer, %error, "cast stream connection ended");
             }
         });
@@ -215,8 +322,7 @@ fn request_line(head: &[u8]) -> Option<(&str, &str)> {
 
 async fn answer(
     mut connection: TcpStream,
-    path: &str,
-    mut chunks: broadcast::Receiver<Chunk>,
+    mut chunks: broadcast::Receiver<Packet>,
     counts: &Counts,
 ) -> std::io::Result<()> {
     let mut head = Vec::new();
@@ -232,12 +338,33 @@ async fn answer(
         head.extend_from_slice(&buffer[..read]);
     }
     let (method, target) = request_line(&head).unwrap_or_default();
-    if target != path || !matches!(method, "GET" | "HEAD") {
-        connection
-            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .await?;
-        return Ok(());
-    }
+    let route = match method {
+        "GET" | "HEAD" => counts.paths.route(target),
+        _ => Route::NotFound,
+    };
+    let generation = match route {
+        Route::Stream(generation) => generation,
+        Route::Image(artwork) => {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                artwork.mime,
+                artwork.bytes.len()
+            );
+            connection.write_all(head.as_bytes()).await?;
+            if method == "GET" {
+                connection.write_all(&artwork.bytes).await?;
+            }
+            return connection.flush().await;
+        }
+        Route::NotFound => {
+            connection
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await?;
+            return Ok(());
+        }
+    };
     // No length and no ranges: the receiver reads until the connection closes.
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {CONTENT_TYPE}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
@@ -246,16 +373,19 @@ async fn answer(
     if method == "HEAD" {
         return Ok(());
     }
-    let reader = counts.readers.join();
+    let reader = counts.readers.join(generation);
     counts.streamed.store(0, Ordering::Relaxed);
     connection.write_all(&wav_header()).await?;
     let mut sent = 0;
     loop {
         match chunks.recv().await {
-            Ok(chunk) => {
-                connection.write_all(&chunk).await?;
-                sent += chunk.len() as u64 / BYTES_PER_FRAME;
-                if reader.newest() {
+            Ok(packet) if packet.generation < generation => {}
+            Ok(packet) if packet.generation > generation => return Ok(()),
+            Ok(packet) => {
+                connection.write_all(&packet.pcm).await?;
+                sent += packet.pcm.len() as u64 / BYTES_PER_FRAME;
+                // A load that is over no longer counts, even while its backlog drains.
+                if reader.newest() && counts.paths.generation() == generation {
                     counts.streamed.store(sent, Ordering::Relaxed);
                 }
             }
@@ -270,6 +400,10 @@ async fn answer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn packet(pcm: Chunk) -> Packet {
+        Packet { generation: 0, pcm }
+    }
 
     #[test]
     fn the_header_describes_endless_stereo_16_bit_pcm() {
@@ -326,8 +460,9 @@ mod tests {
         let stream = Stream::open(SocketAddr::new(loopback, 0), loopback)
             .await
             .unwrap();
-        let path = format!("/{}", stream.url.rsplit('/').next().unwrap());
-        let mut connection = get(&stream.url, &path).await;
+        let url = stream.paths().stream_url();
+        let path = format!("/{}", url.rsplit('/').next().unwrap());
+        let mut connection = get(&url, &path).await;
 
         let mut response = Vec::new();
         let mut buffer = [0u8; 4096];
@@ -341,7 +476,7 @@ mod tests {
         assert!(text.contains("Content-Type: audio/wav\r\n"));
         assert!(!text.contains("Content-Length"));
 
-        stream.sender().send(pcm16(&[0.5, -0.5])).unwrap();
+        stream.sender().send(packet(pcm16(&[0.5, -0.5]))).unwrap();
         while response.len() < text.find("RIFF").unwrap() + 44 + 4 {
             let read = connection.read(&mut buffer).await.unwrap();
             assert_ne!(read, 0);
@@ -379,20 +514,21 @@ mod tests {
         let stream = Stream::open(SocketAddr::new(loopback, 0), loopback)
             .await
             .unwrap();
-        let path = format!("/{}", stream.url.rsplit('/').next().unwrap());
-        assert!(!stream.readers().any());
+        let url = stream.paths().stream_url();
+        let path = format!("/{}", url.rsplit('/').next().unwrap());
+        assert!(!stream.readers().any(0));
         let mut frame = [0u8; 4];
-        let mut old = get(&stream.url, &path).await;
+        let mut old = get(&url, &path).await;
         read_header(&mut old).await;
-        stream.sender().send(pcm16(&[0.5, -0.5])).unwrap();
+        stream.sender().send(packet(pcm16(&[0.5, -0.5]))).unwrap();
         old.read_exact(&mut frame).await.unwrap();
         counts(&stream, 1).await;
 
-        let mut new = get(&stream.url, &path).await;
+        let mut new = get(&url, &path).await;
         read_header(&mut new).await;
-        assert!(stream.readers().any());
+        assert!(stream.readers().any(0));
         for streamed in 1..=2 {
-            stream.sender().send(pcm16(&[0.5, -0.5])).unwrap();
+            stream.sender().send(packet(pcm16(&[0.5, -0.5]))).unwrap();
             old.read_exact(&mut frame).await.unwrap();
             new.read_exact(&mut frame).await.unwrap();
             counts(&stream, streamed).await;
@@ -407,7 +543,7 @@ mod tests {
                 tokio::time::Instant::now() < deadline,
                 "the first connection never counted again"
             );
-            stream.sender().send(pcm16(&[0.5, -0.5])).unwrap();
+            stream.sender().send(packet(pcm16(&[0.5, -0.5]))).unwrap();
             old.read_exact(&mut frame).await.unwrap();
             heard += 1;
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -415,12 +551,12 @@ mod tests {
 
         drop(old);
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while stream.readers().any() {
+        while stream.readers().any(0) {
             assert!(
                 tokio::time::Instant::now() < deadline,
                 "the readers never left"
             );
-            let _ = stream.sender().send(pcm16(&[0.0; 512]));
+            let _ = stream.sender().send(packet(pcm16(&[0.0; 512])));
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
@@ -433,8 +569,9 @@ mod tests {
         )
         .await
         .unwrap();
-        let path = format!("/{}", stream.url.rsplit('/').next().unwrap());
-        let mut connection = get(&stream.url, &path).await;
+        let url = stream.paths().stream_url();
+        let path = format!("/{}", url.rsplit('/').next().unwrap());
+        let mut connection = get(&url, &path).await;
         let mut response = Vec::new();
         let read = connection.read_to_end(&mut response).await;
         assert!(read.is_err() || response.is_empty());
@@ -446,9 +583,93 @@ mod tests {
         let stream = Stream::open(SocketAddr::new(loopback, 0), loopback)
             .await
             .unwrap();
-        let mut connection = get(&stream.url, "/guess.wav").await;
+        let url = stream.paths().stream_url();
+        let mut connection = get(&url, "/guess.wav").await;
         let mut response = String::new();
         connection.read_to_string(&mut response).await.unwrap();
         assert!(response.starts_with("HTTP/1.1 404"));
+    }
+
+    fn path_of(url: &str) -> String {
+        format!("/{}", url.rsplit('/').next().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_new_load_closes_the_old_stream_and_only_its_path_is_served() {
+        let loopback = IpAddr::from([127, 0, 0, 1]);
+        let stream = Stream::open(SocketAddr::new(loopback, 0), loopback)
+            .await
+            .unwrap();
+        let first = stream.paths().stream_url();
+        let mut old = get(&first, &path_of(&first)).await;
+        read_header(&mut old).await;
+        assert!(stream.readers().any(0));
+
+        let (generation, second) = stream.paths().next_stream();
+        assert_eq!(generation, 1);
+        assert_ne!(first, second);
+        let mut stale = String::new();
+        get(&first, &path_of(&first))
+            .await
+            .read_to_string(&mut stale)
+            .await
+            .unwrap();
+        assert!(stale.starts_with("HTTP/1.1 404"), "{stale}");
+
+        let mut new = get(&second, &path_of(&second)).await;
+        read_header(&mut new).await;
+        stream
+            .sender()
+            .send(Packet {
+                generation,
+                pcm: pcm16(&[0.5, -0.5]),
+            })
+            .unwrap();
+        let mut frame = [0u8; 4];
+        new.read_exact(&mut frame).await.unwrap();
+        assert_eq!(&frame, &*pcm16(&[0.5, -0.5]));
+        let mut rest = Vec::new();
+        old.read_to_end(&mut rest).await.unwrap();
+        assert!(rest.is_empty(), "the old load hears nothing of the new one");
+        counts(&stream, 1).await;
+        assert!(stream.readers().any(1) && !stream.readers().any(0));
+    }
+
+    #[tokio::test]
+    async fn the_cover_is_served_whole_under_its_own_path() {
+        let loopback = IpAddr::from([127, 0, 0, 1]);
+        let stream = Stream::open(SocketAddr::new(loopback, 0), loopback)
+            .await
+            .unwrap();
+        let cover = Artwork {
+            bytes: Arc::from(&b"\x89PNG cover"[..]),
+            mime: "image/png",
+        };
+        let url = stream.paths().artwork_url(&cover).unwrap();
+        assert_eq!(stream.paths().artwork_url(&cover), Some(url.clone()));
+        let mut response = Vec::new();
+        get(&url, &path_of(&url))
+            .await
+            .read_to_end(&mut response)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&response).into_owned();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text}");
+        assert!(text.contains("Content-Type: image/png\r\n"));
+        assert!(text.contains("Content-Length: 10\r\n"));
+        assert!(response.ends_with(b"\x89PNG cover"));
+
+        let other = Artwork {
+            bytes: Arc::from(&b"\xff\xd8 other"[..]),
+            mime: "image/jpeg",
+        };
+        assert_ne!(stream.paths().artwork_url(&other), Some(url.clone()));
+        let mut gone = String::new();
+        get(&url, &path_of(&url))
+            .await
+            .read_to_string(&mut gone)
+            .await
+            .unwrap();
+        assert!(gone.starts_with("HTTP/1.1 404"));
     }
 }

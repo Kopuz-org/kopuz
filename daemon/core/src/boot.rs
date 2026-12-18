@@ -374,7 +374,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
         hub_remote.clone(),
     );
     let integrations =
-        crate::IntegrationService::new(config_service_for_api, credentials, presence_pause);
+        crate::IntegrationService::new(config_service_for_api, credentials.clone(), presence_pause);
     let plugin_integrations = Arc::clone(integrations.plugins());
     library.attach_plugins(&plugin_integrations);
     let api = Arc::new(
@@ -402,7 +402,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_hub_remote(hub_remote)
             .with_hub_jam(hub_jam)
             .with_hub_sync(hub_sync)
-            .with_targets(crate::targets::local()),
+            .with_targets(crate::targets::local(credentials)),
     );
     api.watch_plugins();
     plugin_integrations.attach_bridge(Arc::new(crate::plugin_bridge::ApiBridge::new(

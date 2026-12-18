@@ -1288,6 +1288,19 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::Unit {}))
     }
 
+    async fn pair_external_device(
+        &self,
+        request: Request<proto::PairExternalDeviceRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let request = request.into_inner();
+        self.0
+            .api
+            .pair_external_device(request.device_id, request.code)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
     async fn set_favorite(
         &self,
         request: Request<proto::FavoriteRequest>,

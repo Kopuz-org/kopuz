@@ -5199,7 +5199,6 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation 0.3.2",
  "profile",
- "raw-window-handle",
  "settings_interface",
  "store",
  "theme",

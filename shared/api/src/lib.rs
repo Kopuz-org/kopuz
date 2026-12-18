@@ -223,6 +223,16 @@ pub trait PlayerApi: Send + Sync {
         device_id: Option<String>,
     ) -> Result<(), ApiError>;
 
+    /// Pair with a target that shows [`ExternalDevice::pairing`]: with no
+    /// `code` it shows one on its screen, and that code finishes pairing.
+    /// Only the latest start can be finished. A wrong code is `InvalidInput`,
+    /// and pairing starts over.
+    async fn pair_external_device(
+        &self,
+        device_id: String,
+        code: Option<String>,
+    ) -> Result<(), ApiError>;
+
     /// The audio outputs the daemon's player can be pointed at with `Playback::output_device`.
     async fn output_devices(&self) -> Result<Vec<OutputDevice>, ApiError>;
 

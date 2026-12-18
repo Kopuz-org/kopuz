@@ -164,6 +164,10 @@ struct Pair {
 }
 
 async fn spawn_pair() -> Pair {
+    spawn_pair_with(daemon::targets::Targets::default()).await
+}
+
+async fn spawn_pair_with(targets: daemon::targets::Targets) -> Pair {
     let dir = tempfile::tempdir().expect("tempdir");
     let database = db::init(&dir.path().join("contract.db"))
         .await
@@ -257,6 +261,7 @@ async fn spawn_pair() -> Pair {
             .with_integrations(integrations.clone())
             .with_downloads(downloads.clone())
             .with_downloader(downloader.clone())
+            .with_targets(targets.clone())
     };
     let state = Arc::new(kopuzd::GrpcState {
         api: Arc::new(build_api(session.clone())),
@@ -1827,6 +1832,96 @@ async fn favorites_round_trip_across_transports() {
         .await
         .expect_err("unknown key");
     assert_eq!(err.code, ErrorCode::NotFound);
+}
+
+/// Answers a pairing start, the right code (1234) and a wrong one each its own way, and
+/// keeps every call it was handed.
+#[derive(Default)]
+struct Pairable(std::sync::Mutex<Vec<(String, Option<String>)>>);
+
+#[async_trait::async_trait]
+impl daemon::targets::TargetBackend for Pairable {
+    fn prefix(&self) -> &'static str {
+        "airplay:"
+    }
+
+    fn label(&self) -> &'static str {
+        "AirPlay"
+    }
+
+    fn targets(&self) -> Vec<daemon::targets::Target> {
+        Vec::new()
+    }
+
+    async fn connect(
+        &self,
+        _id: &str,
+        _link: player::engine::TargetLink,
+    ) -> Result<Box<dyn player::engine::AudioSink>, ApiError> {
+        Err(ApiError::not_found("nothing plays here"))
+    }
+
+    async fn pair(&self, id: &str, code: Option<String>) -> Result<(), ApiError> {
+        self.0
+            .lock()
+            .expect("calls lock")
+            .push((id.to_string(), code.clone()));
+        match code.as_deref() {
+            None | Some("1234") => Ok(()),
+            Some(_) => Err(ApiError::invalid_input("that code is wrong")),
+        }
+    }
+}
+
+/// The start, the right code and a wrong one each reach the backend as sent, over
+/// every transport.
+#[tokio::test]
+async fn pairing_reaches_the_backend_with_its_code_over_each_transport() {
+    let backend = Arc::new(Pairable::default());
+    let pair = spawn_pair_with(daemon::targets::Targets::new(vec![backend.clone()])).await;
+    let calls = [None, Some("1234".to_string()), Some("0000".to_string())];
+    for api in [&pair.local as &dyn KopuzApi, &pair.wire, &pair.tcp] {
+        backend.0.lock().expect("calls lock").clear();
+        for code in &calls {
+            let answer = api
+                .pair_external_device("airplay:HP".into(), code.clone())
+                .await;
+            match code.as_deref() {
+                Some("0000") => {
+                    let error = answer.expect_err("a wrong code");
+                    assert_eq!(error.code, ErrorCode::InvalidInput, "{error:?}");
+                    assert_eq!(error.message, "that code is wrong");
+                }
+                _ => answer.expect("a start or the right code"),
+            }
+        }
+        let expected: Vec<(String, Option<String>)> = calls
+            .iter()
+            .map(|code| ("airplay:HP".to_string(), code.clone()))
+            .collect();
+        assert_eq!(*backend.0.lock().expect("calls lock"), expected);
+    }
+}
+
+/// A device nothing plays on is refused the same way by each transport.
+#[tokio::test]
+async fn pairing_an_unknown_device_is_refused_the_same_over_each_transport() {
+    let pair = spawn_pair().await;
+    for code in [None, Some("1234".to_string())] {
+        let local = pair
+            .local
+            .pair_external_device("airplay:gone".into(), code.clone())
+            .await
+            .expect_err("no target to pair with");
+        let wire = pair
+            .wire
+            .pair_external_device("airplay:gone".into(), code)
+            .await
+            .expect_err("same over the wire");
+        assert_eq!(local.code, ErrorCode::NotFound);
+        assert_eq!(wire.code, local.code);
+        assert_eq!(wire.message, local.message);
+    }
 }
 
 /// A local library has no recommender to signal, so the capability is off and
