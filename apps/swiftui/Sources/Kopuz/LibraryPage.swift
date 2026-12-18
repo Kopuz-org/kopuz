@@ -480,11 +480,11 @@ struct SongsTable: View {
     }
 
     private func resolve(_ indexes: Set<Int>, window: SongWindow, kept: Set<String> = []) async throws -> [Track] {
-        guard let api = daemon.api, daemon.activeSource?.id == window.request.source else {
-            throw URLError(.notConnectedToInternet)
-        }
+        // A selection made under another source names rows this one does not have: nothing to act on.
+        guard daemon.activeSource?.id == window.request.source else { return [] }
+        guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
         let tracks = try await window.resolve(indexes, kept: kept, api: api)
-        guard daemon.activeSource?.id == window.request.source else { throw CancellationError() }
+        guard daemon.activeSource?.id == window.request.source else { return [] }
         return tracks
     }
 
