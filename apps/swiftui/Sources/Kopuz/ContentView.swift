@@ -479,7 +479,7 @@ struct Sidebar: View {
         }
         .background(Reselection())
         .contentMargins(.trailing, 5, for: .scrollIndicators)
-        .bottomBar { SidebarStatus() }
+        .bottomBar { SidebarStatus().background(.bar) }
     }
 
     private func rows(_ destinations: [Destination]) -> some View {

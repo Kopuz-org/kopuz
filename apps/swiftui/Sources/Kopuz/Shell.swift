@@ -321,7 +321,10 @@ final class Shell {
         return true
     }
 
+    @ObservationIgnored var shelfOffsets: [HomeShelf: CGFloat] = [:]
+
     func sourceChanged() {
+        shelfOffsets.removeAll()
         if section != .downloads { select(.home) }
         previous.removeAll()
         next.removeAll()

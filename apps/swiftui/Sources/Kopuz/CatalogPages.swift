@@ -362,10 +362,12 @@ struct CatalogChips: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 8) {
                 ForEach(filters.chips, id: \.id) { item in
-                    Button(item.label) { filters.toggle(item) }
-                        .glassButton(prominent: filters.selected(item))
-                        .buttonBorderShape(.capsule)
-                        .accessibilityAddTraits(filters.selected(item) ? .isSelected : [])
+                    Toggle(item.label, isOn: Binding(
+                        get: { filters.selected(item) },
+                        set: { if $0 != filters.selected(item) { filters.toggle(item) } }
+                    ))
+                    .toggleStyle(.button)
+                    .buttonBorderShape(.capsule)
                 }
             }
         }

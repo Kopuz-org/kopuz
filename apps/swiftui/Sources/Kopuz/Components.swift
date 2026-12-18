@@ -627,12 +627,21 @@ final class ShelfPaging {
     private(set) var forward = false
     private(set) var width: CGFloat = 0
 
-    func update(_ next: Metrics) {
+    /// Restore once when a shelf returns. Offset zero is the first tile, independent of insets.
+    @discardableResult
+    func update(_ next: Metrics, shelf: HomeShelf? = nil, shell: Shell = .shared) -> CGFloat? {
+        let initial = metrics.visible == 0 || metrics.content == 0
         metrics = next
         width = next.visible
         overflow = next.end > 1
         back = next.offset > 1
         forward = next.offset < next.end - 1
+        guard let shelf, next.visible > 0, next.content > 0 else { return nil }
+        if initial, let saved = shell.shelfOffsets[shelf], saved > 0 {
+            return min(saved, next.end) - next.leading
+        }
+        shell.shelfOffsets[shelf] = min(next.end, max(0, next.offset))
+        return nil
     }
 
     /// The tile the arrow keys move focus to; the row ends stop it.
@@ -651,8 +660,8 @@ final class ShelfPaging {
     }
 }
 
-/// A titled, horizontally scrolling row of content, the way Music lays out its shelves. The
-/// header carries the paging arrows while the row overflows, and a "See All" link.
+/// A titled, horizontally scrolling row of content, the way Music lays out its shelves.
+/// Home keeps the paging arrows visible even when the row fits.
 struct Shelf<Content: View>: View {
     let title: String
     var tileWidth: CGFloat = 170
@@ -724,7 +733,7 @@ struct Shelf<Content: View>: View {
                             trailing: geometry.contentInsets.trailing
                         )
                     } action: { _, new in
-                        paging.update(new)
+                        if let x = paging.update(new, shelf: homeShelf) { position.scrollTo(x: x) }
                     }
                     .shelfOverflow()
                     .onDisappear { paging.update(.init()) }
@@ -737,7 +746,7 @@ struct Shelf<Content: View>: View {
         SectionHeader(title: title, seeAll: seeAll) {
             if let refresh { Button(fluent("refresh"), action: refresh).buttonStyle(.link) }
             accessory
-            if paging.overflow { pager }
+            if homeShelf != nil || paging.overflow { pager }
         }
     }
 
@@ -758,9 +767,8 @@ struct Shelf<Content: View>: View {
                 .frame(width: 22, height: 22)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.4)
         .help(label)
         .accessibilityLabel(label)
     }

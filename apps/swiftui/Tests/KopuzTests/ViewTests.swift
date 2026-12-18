@@ -8,6 +8,22 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct ViewTests {
+    @Test func homeShelfRestoresItsPositionOnlyForTheSameSourceAndRow() {
+        let shell = Shell()
+        let shelf = ShelfPaging()
+        let start = ShelfPaging.Metrics(visible: 600, content: 2400, leading: 28, trailing: 28)
+        var scrolled = start
+        scrolled.offset = 344
+        shelf.update(scrolled, shelf: .additions, shell: shell)
+        shelf.update(.init())
+        let rebuilt = ShelfPaging()
+        #expect(rebuilt.update(start, shelf: .additions, shell: shell) == 316)
+        #expect(rebuilt.update(scrolled, shelf: .additions, shell: shell) == nil)
+        #expect(ShelfPaging().update(start, shelf: .artists, shell: shell) == nil)
+        shell.sourceChanged()
+        #expect(ShelfPaging().update(start, shelf: .additions, shell: shell) == nil)
+    }
+
     private func window<Root: View>(_ root: Root, width: CGFloat = 1280, height: CGFloat = 800) -> (NSWindow, NSHostingController<Root>) {
         _ = NSApplication.shared
         let controller = NSHostingController(rootView: root)

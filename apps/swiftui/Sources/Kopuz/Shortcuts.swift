@@ -318,6 +318,7 @@ extension Command {
     }
 
     @MainActor var tooltip: String {
+        let title = self == .shuffle ? fluent(Daemon.shared.shuffle ? "shuffle_on" : "shuffle_off") : self.title
         guard let label = Shortcuts.shared.label(self) else { return title }
         return "\(title) (\(label))"
     }
