@@ -222,8 +222,11 @@ struct LibraryRefresh: View {
             }
             let syncing = daemon.jobs.values.contains { $0.kind == kind }
             if (favorites || playlists) && !syncing && total > 0 {
-                Label("\(kind.title) · \(total.formatted())", systemImage: "checkmark")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 4) {
+                    Label(kind.title, systemImage: "checkmark")
+                    Text(total, format: .number)
+                }
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             if favorites || playlists || !syncing {
                 Button(fluent("refresh"), systemImage: "arrow.clockwise") { daemon.startJob(kind) }
