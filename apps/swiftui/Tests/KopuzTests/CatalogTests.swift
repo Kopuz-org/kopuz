@@ -3,6 +3,36 @@ import KopuzProto
 import Testing
 @testable import Kopuz
 
+@Test func homePlacesTheCatalogFiltersAboveTheFirstVisibleFeedRow() {
+    var layout = HomeLayout(catalog: true)
+    #expect(layout.chipRow(hasMix: true) == .forYou)
+    #expect(layout.chipRow(hasMix: false) == .catalog)
+    layout.hidden.insert(.forYou)
+    #expect(layout.chipRow(hasMix: true) == .catalog)
+    layout.hidden.remove(.forYou)
+    layout.move(.catalog, by: -1)
+    #expect(layout.chipRow(hasMix: true) == .catalog)
+    layout.hidden.insert(.catalog)
+    #expect(layout.chipRow(hasMix: true) == nil)
+}
+
+@Test func pressingTheSelectedCatalogFilterReturnsToTheSourcePage() {
+    let first = Kopuz_V1_CatalogChip.with { $0.id = "first"; $0.selected = true }
+    let second = Kopuz_V1_CatalogChip.with { $0.id = "second" }
+    var filters = CatalogFilters()
+    filters.update([first, second])
+    #expect(filters.selected(first))
+    filters.toggle(first)
+    #expect(!filters.selected(first))
+    filters.toggle(second)
+    filters.update([])
+    #expect(filters.chips.count == 2)
+    #expect(filters.page == second.id)
+    filters.toggle(second)
+    #expect(filters.page == nil)
+    #expect(!filters.selected(first))
+}
+
 @Test func splitGenresUseTheFirstAvailableCoverAndDropEmptyNames() {
     let genres = GenreInfo.index([
         .with { $0.genre = "Bop / Jazz; Ambient, " },

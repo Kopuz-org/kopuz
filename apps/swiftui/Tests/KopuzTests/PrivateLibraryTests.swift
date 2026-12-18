@@ -13,6 +13,7 @@ private let executable = ProcessInfo.processInfo.environment["KOPUZ_TEST_DAEMON"
 private final class PrivateLibrary {
     let player = Daemon()
     private var service: Process?
+    private var server: Process?
     private var client: Task<Void, Never>?
     private let root: URL
     var music: URL { root.appending(path: "Music") }
@@ -27,7 +28,7 @@ private final class PrivateLibrary {
         root = URL(fileURLWithPath: base).appending(path: String(UUID().uuidString.prefix(12)))
     }
 
-    func start() async throws -> KopuzClient {
+    func start(remote: Bool = false) async throws -> KopuzClient {
         try FileManager.default.createDirectory(at: music, withIntermediateDirectories: true)
         if service == nil {
             try """
@@ -57,6 +58,11 @@ private final class PrivateLibrary {
             "HOME": root.path, "KOPUZ_RUNTIME_DIR": root.path, "KOPUZ_CONFIG_PATH": settings.path,
             "KOPUZ_PLUGIN_DIR": root.appending(path: "plugins").path, "KOPUZ_PLUGIN_INDEX": marketplace.absoluteString
         ]
+        if remote {
+            // Loopback sources work offline. An isolated HTTP proxy gives the daemon
+            // a network-only source while every request stays on this machine.
+            process.environment?["HTTP_PROXY"] = try await startServer()
+        }
         try process.run()
         service = process
         try await eventually { FileManager.default.fileExists(atPath: self.socket) }
@@ -79,7 +85,49 @@ private final class PrivateLibrary {
     func close() {
         client?.cancel()
         stop()
+        if let server, server.isRunning {
+            server.terminate()
+            server.waitUntilExit()
+        }
         try? FileManager.default.removeItem(at: root)
+    }
+
+    private func startServer() async throws -> String {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "Fixtures/subsonic.py")
+        try silentWave(seconds: 1).write(to: root.appending(path: "silence.wav"))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-I", "-B", script.path, root.path]
+        try process.run()
+        server = process
+        let address = root.appending(path: "url")
+        try await eventually { FileManager.default.fileExists(atPath: address.path) }
+        return try String(contentsOf: address, encoding: .utf8)
+    }
+
+    func addServer() async throws {
+        let api = try #require(player.api)
+        player.setOffline(false)
+        try await eventually { self.player.network.offlineMode == .off }
+        let source = try await api.upsertSource(.with {
+            $0.service = "subsonic"
+            $0.name = "Fixture"
+            $0.values = [.with { $0.key = "url"; $0.value = "http://music.invalid" }]
+        })
+        _ = try await api.loginSource(.with {
+            $0.serverID = source.id
+            $0.username = "kopuz"
+            $0.password = "fixture"
+        })
+        _ = try await api.selectSource(.with { $0.id = source.id })
+        await player.loadSources()
+        try #require(player.activeSource?.authenticated == true)
+    }
+
+    func requests(_ method: String) throws -> Int {
+        try String(contentsOf: root.appending(path: "requests"), encoding: .utf8)
+            .split(separator: "\n").count { $0 == method }
     }
 
     func addMusic() async throws -> String {
@@ -101,6 +149,91 @@ private final class PrivateLibrary {
 @Suite(.serialized, .enabled(if: executable != nil))
 @MainActor
 struct PrivateLibraryTests {
+    @Test func remoteLibrarySyncRefreshAndOfflineAvailability() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let player = library.player
+        let api = try await library.start(remote: true)
+        try await library.addServer()
+        try #require(player.capabilities.sync && player.capabilities.downloads)
+        try #require(player.activeSource?.worksOffline == false)
+        let kinds: [Kopuz_V1_JobKind] = [.librarySync, .playlistSync]
+        for kind in kinds {
+            try await eventually { player.finishedJobs.contains { $0.kind == kind && $0.automatic } }
+            player.syncOnce(kind)
+            try await eventually { player.finishedJobs.contains { $0.kind == kind && !$0.automatic } }
+            let job = try #require(player.finishedJobs.first { $0.kind == kind && !$0.automatic })
+            try #require(job.success, "\(job.message)")
+        }
+        let synced = Set(player.finishedJobs.map(\.id))
+        for kind in kinds { player.syncOnce(kind) }
+        #expect(try await api.getTracks(.init()).total == 12)
+        await player.loadPlaylists()
+        let morning = try #require(player.playlists.first { $0.name == "Morning" })
+        let reads = try library.requests("getPlaylist")
+        _ = try await api.refreshPlaylist(.with { $0.id = morning.id })
+        #expect(try library.requests("getPlaylist") > reads)
+        await player.loadPlaylists()
+        let updated = try #require(player.playlists.first { $0.id == morning.id })
+        #expect(updated.trackKeys.count == 6)
+        let key = try #require(updated.trackKeys.first)
+        let job = try await api.startDownloads(.with { $0.keys = [key] })
+        try await eventually { player.finishedJobs.contains { $0.id == job.jobID } }
+        let downloads = Set(try await api.getDownloads(.init()).keys)
+        try #require(downloads == [key])
+        let cards = LibraryCard.playlists(player.playlists, folders: [], inside: nil, filter: .init(),
+                                          sort: .title, descending: false, server: true, downloads: downloads)
+        #expect(cards.map(\.downloaded) == [0, 1])
+        let album = try #require(try await api.getAlbums(.init()).albums.first)
+        let artist = try #require(try await api.getArtists(.init()).artists.first)
+        player.setOffline(true)
+        try await eventually { player.offlineReads }
+        let shelves = HomePage.Feed.shelved(player.playlists, restricted: player.offlineReads, downloads: downloads)
+        #expect(shelves.map(\.id) == [morning.id])
+        let albumSongs = try await api.getAlbumTracks(.with { $0.id = album.id }).items
+        let artistSongs = try await api.getArtistTracks(.with { $0.key = artist.key }).items
+        #expect(player.playable(albumSongs).map(\.key) == [key])
+        #expect(player.playable(artistSongs).map(\.key) == [key])
+        #expect(!player.finishedJobs.contains { kinds.contains($0.kind) && !synced.contains($0.id) })
+        player.removeDownloads([key])
+        try await eventually { try await api.getDownloads(.init()).keys.isEmpty }
+        let offline = try await api.getAlbumTracks(.with { $0.id = album.id }).items
+        #expect(player.playable(offline).isEmpty)
+        #expect(HomePage.Feed.shelved(player.playlists, restricted: player.offlineReads, downloads: []).isEmpty)
+    }
+
+    @Test func homeLoadsTheRemoteFeedAndOpensItsGenrePage() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let api = try await library.start(remote: true)
+        try await library.addServer()
+        let capabilities = library.player.capabilities
+        try #require(capabilities.discover && capabilities.pages.isEmpty)
+        let feed = try await CatalogFeed.fetch(from: api, id: nil, after: nil)
+        let items = feed.shelves.flatMap(\.items)
+        #expect(items.contains { $0.title == "Coast" })
+        let genre = try #require(items.first { $0.title == "Jazz" })
+        let detail = try await CatalogFeed.fetch(from: api, id: genre.id, after: nil)
+        #expect(detail.shelves.flatMap(\.items).count == 12)
+    }
+
+    @Test func homeMixUsesFavoritesAndRefreshesTheRadio() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let api = try await library.start(remote: true)
+        try await library.addServer()
+        try #require(library.player.capabilities.trackRadio)
+        let first = try await api.getForYou(.init())
+        try #require(!first.mix.items.isEmpty)
+        #expect(!first.mix.items.contains { $0.title == "Wave 1" })
+        let reads = try library.requests("getSimilarSongs")
+        #expect(try await api.getForYou(.init()).mix == first.mix)
+        #expect(try library.requests("getSimilarSongs") == reads)
+        let fresh = try await api.refreshForYou(.init())
+        #expect(!fresh.mix.items.isEmpty)
+        #expect(try library.requests("getSimilarSongs") > reads)
+    }
+
     @Test func settingsEditReloadAndLiveChange() async throws {
         let library = PrivateLibrary()
         defer { library.close() }

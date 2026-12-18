@@ -336,6 +336,43 @@ extension Kopuz_V1_CatalogItemKind {
     }
 }
 
+struct CatalogFilters {
+    var chips: [Kopuz_V1_CatalogChip] = []
+    private(set) var page: String?
+    private var picked = false
+
+    func selected(_ chip: Kopuz_V1_CatalogChip) -> Bool {
+        picked ? page == chip.id : chip.selected
+    }
+
+    mutating func toggle(_ chip: Kopuz_V1_CatalogChip) {
+        page = selected(chip) ? nil : chip.id
+        picked = true
+    }
+
+    mutating func update(_ items: [Kopuz_V1_CatalogChip]) {
+        if page == nil || !items.isEmpty { chips = items }
+    }
+}
+
+struct CatalogChips: View {
+    @Binding var filters: CatalogFilters
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 8) {
+                ForEach(filters.chips, id: \.id) { item in
+                    Button(item.label) { filters.toggle(item) }
+                        .glassButton(prominent: filters.selected(item))
+                        .buttonBorderShape(.capsule)
+                        .accessibilityAddTraits(filters.selected(item) ? .isSelected : [])
+                }
+            }
+        }
+        .shelfOverflow()
+    }
+}
+
 /// A source's album, playlist, artist or page, with its songs and the shelves under them.
 struct CatalogDetailPage: View {
     private var daemon: Daemon { .shared }
@@ -345,16 +382,14 @@ struct CatalogDetailPage: View {
     let title: String
     @State private var detail: Kopuz_V1_CatalogDetail?
     @State private var failure: CatalogFailure?
-    @State private var chip: String?
-    @State private var picked = false
-    @State private var originalChips: [Kopuz_V1_CatalogChip] = []
+    @State private var filters = CatalogFilters()
     @State private var loading = false
     @State private var retry = 0
     @State private var pinned = false
     @State private var loadingShelf: Int?
     @State private var sourceID: String?
 
-    private var key: CatalogCache.Key { .init(kind: kind, id: chip ?? id) }
+    private var key: CatalogCache.Key { .init(kind: kind, id: filters.page ?? id) }
     @State private var loadingMore = false
     @State private var editing = false
 
@@ -362,7 +397,7 @@ struct CatalogDetailPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
                 header
-                if !originalChips.isEmpty { chips(originalChips) }
+                if !filters.chips.isEmpty { CatalogChips(filters: $filters) }
                 if let failure { CatalogRecovery(failure: failure) { retry += 1 } }
                 if let detail, failure?.signedOut != true {
                     if Self.isEmpty(detail), !loading {
@@ -664,20 +699,6 @@ struct CatalogDetailPage: View {
         }
     }
 
-    private func chips(_ chips: [Kopuz_V1_CatalogChip]) -> some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 8) {
-                ForEach(chips, id: \.id) { item in
-                    let selected = picked ? chip == item.id : item.selected
-                    Button(item.label) { picked = true; chip = selected ? nil : item.id }
-                        .glassButton(prominent: selected)
-                        .buttonBorderShape(.capsule)
-                }
-            }
-        }
-        .shelfOverflow()
-    }
-
     private func facts(_ detail: Kopuz_V1_CatalogDetail) -> String {
         var facts: [String] = []
         if detail.hasYear { facts.append(detail.year) }
@@ -693,16 +714,14 @@ struct CatalogDetailPage: View {
         if sourceID != daemon.activeSource?.id {
             sourceID = daemon.activeSource?.id
             detail = nil
-            originalChips = []
-            picked = false
-            chip = nil
+            filters = CatalogFilters()
         }
         let requested = key
         let cached = CatalogCache.shared.page(requested)
         failure = nil
         if let page = cached?.detail {
             detail = page
-            if chip == nil { originalChips = page.chips }
+            filters.update(page.chips)
         }
         loading = cached == nil
         defer { if !Task.isCancelled { loading = false } }
@@ -710,7 +729,7 @@ struct CatalogDetailPage: View {
             let page = try await CatalogCache.shared.fetch(requested, api: api, refresh: refresh)
             guard !Task.isCancelled, key == requested else { return }
             detail = page
-            if chip == nil || !page.chips.isEmpty { originalChips = page.chips }
+            filters.update(page.chips)
         } catch {
             if !Task.isCancelled, key == requested { failure = CatalogFailure(error) }
         }
@@ -745,7 +764,7 @@ struct CatalogDetailPage: View {
         defer { loadingMore = false }
         let request = Kopuz_V1_CatalogDetailRequest.with {
             $0.kind = kind
-            $0.id = chip ?? id
+            $0.id = key.id
             $0.continuation = current.continuation
         }
         guard let next = await daemon.perform({ try await $0.getCatalogDetail(request) }),
@@ -819,10 +838,14 @@ struct PlaylistDetailsSheet: View {
 /// The source's home feed, one shelf after another, read further as it scrolls.
 struct CatalogFeed: View {
     private var daemon: Daemon { .shared }
+    @Binding var filters: CatalogFilters
     @State private var shelves: [CatalogShelf] = []
     @State private var continuation: String?
     @State private var phase = Phase.loading
     @State private var attempt = 0
+    @State private var source: String?
+
+    private var pageID: String? { filters.page ?? daemon.capabilities.pages.first?.id }
 
     private enum Phase { case loading, loaded, failed }
 
@@ -830,25 +853,33 @@ struct CatalogFeed: View {
         LazyVStack(alignment: .leading, spacing: 34) {
             ForEach(Array(shelves.enumerated()), id: \.offset) { _, shelf in
                 CatalogShelfView(shelf: shelf)
+                    .opacity(phase == .loading ? 0.55 : 1)
+                    .disabled(phase == .loading)
+                    .allowsHitTesting(phase != .loading)
             }
-            if let continuation {
+            if phase == .failed {
+                ContentUnavailableView {
+                    Label(fluent("mac_couldn_t_load"), systemImage: "exclamationmark.triangle")
+                } actions: {
+                    Button(Strings.label("update_retry", "Try Again")) {
+                        if continuation != nil { phase = .loaded } else { attempt += 1 }
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 160)
+            } else if let continuation {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .whileVisible(continuation) { await load(after: continuation) }
             } else if shelves.isEmpty, phase == .loading {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 120)
-            } else if shelves.isEmpty, phase == .failed {
-                ContentUnavailableView {
-                    Label(fluent("mac_couldn_t_load"), systemImage: "exclamationmark.triangle")
-                } actions: {
-                    Button(Strings.label("update_retry", "Try Again")) { attempt += 1 }
-                }
-                .frame(maxWidth: .infinity, minHeight: 160)
             }
         }
-        .task(id: "\(daemon.activeSource?.id ?? "")|\(attempt)") {
-            shelves = []
+        .task(id: "\(daemon.activeSource?.id ?? "")|\(pageID ?? "")|\(attempt)") {
+            if source != daemon.activeSource?.id {
+                source = daemon.activeSource?.id
+                shelves = []
+            }
             continuation = nil
             phase = .loading
             await load(after: nil)
@@ -857,16 +888,33 @@ struct CatalogFeed: View {
 
     /// The first page, or the one after `token` while it is still the next one to read.
     private func load(after token: String?) async {
-        let request = Kopuz_V1_CatalogRequest.with { if let token { $0.continuation = token } }
-        let page = await daemon.perform { try await $0.getCatalog(request) }
-        guard !Task.isCancelled, token == continuation else { return }
+        let id = pageID
+        let page = await daemon.perform { try await Self.fetch(from: $0, id: id, after: token) }
+        guard !Task.isCancelled, token == continuation, id == pageID, source == daemon.activeSource?.id else { return }
         guard let page else {
-            if token == nil { phase = .failed }
+            if token == nil { shelves = [] }
+            phase = .failed
             return
         }
+        if token == nil { filters.update(page.chips) }
         shelves = token == nil ? page.shelves : shelves + page.shelves
-        continuation = page.hasContinuation ? page.continuation : nil
+        continuation = page.hasContinuation && page.continuation != token ? page.continuation : nil
         phase = .loaded
+    }
+
+    nonisolated static func fetch(from api: KopuzClient, id: String?, after token: String?) async throws -> CatalogDetail {
+        if let id {
+            return try await api.getCatalogDetail(.with {
+                $0.kind = .page
+                $0.id = id
+                if let token { $0.continuation = token }
+            })
+        }
+        let feed = try await api.getCatalog(.with { if let token { $0.continuation = token } })
+        return .with {
+            $0.shelves = feed.shelves
+            if feed.hasContinuation { $0.continuation = feed.continuation }
+        }
     }
 }
 

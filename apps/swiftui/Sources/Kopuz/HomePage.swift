@@ -6,6 +6,7 @@ struct HomePage: View {
     private var shell: Shell { .shared }
     @Environment(\.windowIsFullScreen) private var fullScreen
     @State private var feed: Feed?
+    @State private var catalog = CatalogFilters()
     @State private var error: String?
     struct Feed {
         var recents: [Track] = []
@@ -151,6 +152,7 @@ struct HomePage: View {
             }
             Loadable(value: feed, error: error) { feed in
                 let visible = layout
+                let chipRow = visible.chipRow(hasMix: daemon.capabilities.trackRadio)
                 let playlists = Feed.shelved(daemon.playlists, restricted: restricted, downloads: feed.downloads)
                 let nothing = feed.recents.isEmpty && feed.added.isEmpty && playlists.isEmpty
                 VStack(alignment: .leading, spacing: 26) {
@@ -171,6 +173,9 @@ struct HomePage: View {
                                     .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
                                     .padding(.horizontal, 28)
                             }
+                            if row == chipRow, !offline, !catalog.chips.isEmpty {
+                                CatalogChips(filters: $catalog)
+                            }
                             shelf(row, feed: feed, playlists: playlists, arrangement: visible)
                                 .opacity(hidden ? 0.4 : 1)
                                 .allowsHitTesting(!hidden || row == .featured)
@@ -183,7 +188,7 @@ struct HomePage: View {
                         } description: { Text(fluent("library_empty_offline_detail")) } actions: {
                             Button(fluent("offline_mode_turn_off")) { daemon.setOffline(false) }
                         }
-                    } else if nothing && !editing && track == nil && daemon.capabilities.pages.isEmpty {
+                    } else if nothing && !editing && track == nil && !visible.order.contains(.catalog) {
                         ContentUnavailableView {
                             Label(fluent("mac_no_albums"), systemImage: "opticaldisc")
                         } description: { Text(fluent("add_music_to_get_started")) } actions: {
@@ -196,6 +201,7 @@ struct HomePage: View {
             }
         }
         .navigationTitle(fluent("home"))
+        .onChange(of: daemon.activeSource?.id) { catalog = CatalogFilters() }
         .focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(.escape) {
             guard editing else { return .ignored }
@@ -217,7 +223,7 @@ struct HomePage: View {
                 FeaturedAlbum(album: nil, editing: true, layout: $layout)
             }
         case .catalog:
-            if !offline { CatalogFeed() }
+            if !offline { CatalogFeed(filters: $catalog) }
         case .jump:
             let cards = feed.jump
             if !cards.isEmpty {

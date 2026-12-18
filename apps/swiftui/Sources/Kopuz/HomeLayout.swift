@@ -47,13 +47,21 @@ struct HomeLayout: Codable, Equatable {
     }
 
     mutating func resize(_ value: Int) { height = min(800, max(220, value)) }
+
+    func chipRow(hasMix: Bool) -> HomeShelf? {
+        guard !hidden.contains(.catalog) else { return nil }
+        return order.first { $0 == .catalog || ($0 == .forYou && hasMix && !hidden.contains(.forYou)) }
+    }
 }
 
 @propertyWrapper @MainActor
 struct HomeArrangement: DynamicProperty {
     @WindowSetting("home.local") private var local = Data()
     @WindowSetting("home.catalog") private var catalog = Data()
-    private var usesCatalog: Bool { !Daemon.shared.capabilities.pages.isEmpty }
+    private var usesCatalog: Bool {
+        let daemon = Daemon.shared
+        return !daemon.offlineReads && (daemon.capabilities.discover || !daemon.capabilities.pages.isEmpty)
+    }
 
     var wrappedValue: HomeLayout {
         get { HomeLayout(data: usesCatalog ? catalog : local, catalog: usesCatalog) }
