@@ -1,6 +1,7 @@
 #if KOPUZ_PERF
 import AppKit
 import KopuzProto
+import ScreenCaptureKit
 import SwiftUI
 
 /// The scripted Kopuz scenarios perf/run.sh measures. Started when `KOPUZ_PERF_OUT` names the
@@ -224,7 +225,9 @@ enum PerfScenarios {
             h.scrollToTop(view)
             await h.frames(18)
         }
-        for screen in ["home", "songs", "albums", "album", "search"] {
+        let screens = ProcessInfo.processInfo.environment["KOPUZ_PERF_SCREENS"]?.split(separator: ",").map(String.init)
+            ?? ["home", "songs", "albums", "album", "search"]
+        for screen in screens {
             if screen == "album", album == nil { continue }
             await h.measure(screen + "-open") {
                 switch screen {
@@ -244,13 +247,27 @@ enum PerfScenarios {
                 NSLog("perf: missing split controller on %@", screen)
                 continue
             }
+            let sequence = ProcessInfo.processInfo.environment["KOPUZ_PERF_SEQUENCE"]
             for _ in 0..<rounds {
                 for side in ["sidebar", "inspector"] {
                     for action in ["close", "open"] {
-                        await h.measure("\(screen)-\(side)-\(action)") {
-                            if side == "sidebar" { controller.toggleSidebar(nil) } else { shell.inspector.toggle() }
-                            await h.frames(32)
+                        let name = "\(screen)-\(side)-\(action)"
+                        let pane = item(side == "sidebar" ? .sidebar : .inspector, in: root)
+                        if let sequence {
+                            await stepThrough(h, name: name, to: sequence, side: side, controller: controller)
+                            continue
                         }
+                        var samples: [String] = []
+                        await h.measure(name) {
+                            if side == "sidebar" { clickSidebarToggle(h.window, fallback: controller) } else { shell.inspector.toggle() }
+                            for _ in 0..<32 {
+                                await h.frame()
+                                samples.append(paneSample(pane, in: h.window))
+                            }
+                        }
+                        // One sample per recorded frame: the pane's visible edge in window points, its
+                        // opacity, whether the split item is collapsed and whether a slide is attached.
+                        NSLog("PHASE %@ %@", name, samples.joined(separator: " "))
                         await h.frames(9)
                         if let shots, action == "close" {
                             await h.frames(30)
@@ -306,6 +323,83 @@ enum PerfScenarios {
             await h.frames(32)
         }
         settings.orderOut(nil)
+    }
+
+    /// Clicks SwiftUI's sidebar button in the toolbar, the path a person takes. Events go to this
+    /// app's window only.
+    private static func clickSidebarToggle(_ window: NSWindow, fallback: NSSplitViewController) {
+        guard let view = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") })?.view else {
+            fallback.toggleSidebar(nil)
+            return
+        }
+        let rect = view.convert(view.bounds, to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: rect.midX, y: rect.midY), modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+            else { continue }
+            NSApp.sendEvent(event)
+        }
+    }
+
+    private static func paneSample(_ item: NSSplitViewItem?, in window: NSWindow) -> String {
+        guard let item, let split = item.viewController.parent.flatMap({ ($0 as? NSSplitViewController)?.splitView }),
+              let pane = split.arrangedSubviews.first(where: { item.viewController.view.isDescendant(of: $0) }) else { return "-" }
+        let frame = pane.convert(pane.bounds, to: nil)
+        // A presentation layer shows the last commit, so a placement made earlier in this turn
+        // reads from the model until an animation covers it.
+        let sliding = pane.layer?.animation(forKey: "paneMotion") != nil
+        let layer = sliding ? pane.layer?.presentation() ?? pane.layer : pane.layer
+        let shift = layer?.affineTransform().tx ?? 0
+        let edge = item.behavior == .sidebar ? frame.maxX + shift : frame.minX + shift
+        let shown = !pane.isHidden && pane.frame.width > 0
+        return String(format: "%.0f/%.2f/%d/%d", shown ? edge : item.behavior == .sidebar ? 0 : window.frame.width,
+                      layer?.opacity ?? 1, item.isCollapsed ? 1 : 0, sliding ? 1 : 0)
+    }
+
+    /// Captures one toggle at fixed points of its motion: the window's layer clock is paused and
+    /// stepped, so each image shows a known time whatever the capture costs.
+    private static func stepThrough(_ h: PerfHarness, name: String, to folder: String, side: String, controller: NSSplitViewController) async {
+        guard let root = h.window.contentView?.superview?.layer else { return }
+        await captureOwnWindow(h.window, to: "\(folder)/\(name)-a-rest.jpg")
+        if side == "sidebar" { clickSidebarToggle(h.window, fallback: controller) } else { Shell.shared.inspector.toggle() }
+        func sliding(_ layer: CALayer) -> Bool {
+            layer.animation(forKey: "paneMotion") != nil || (layer.sublayers ?? []).contains(where: sliding)
+        }
+        await h.wait(upTo: 60) { sliding(root) }
+        let start = root.convertTime(CACurrentMediaTime(), from: nil)
+        root.speed = 0
+        root.timeOffset = start
+        for step in 0...6 {
+            root.timeOffset = start + Double(step) * 0.035
+            CATransaction.flush()
+            await h.frames(2)
+            await captureOwnWindow(h.window, to: "\(folder)/\(name)-b-\(step * 35)ms.jpg")
+        }
+        let paused = root.timeOffset
+        root.speed = 1
+        root.timeOffset = 0
+        root.beginTime = 0
+        root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - paused
+        await h.frames(40)
+        await captureOwnWindow(h.window, to: "\(folder)/\(name)-c-settled.jpg")
+    }
+
+    /// The app may capture its own windows without a screen recording grant.
+    private static func captureOwnWindow(_ window: NSWindow, to path: String) async {
+        do {
+            let content = try await SCShareableContent.currentProcess
+            guard let own = content.windows.first(where: { $0.windowID == window.windowNumber }) else { return }
+            let config = SCStreamConfiguration()
+            config.width = Int(own.frame.width * 2)
+            config.height = Int(own.frame.height * 2)
+            config.ignoreShadowsSingleWindow = true
+            let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: own), configuration: config)
+            try NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.8])?
+                .write(to: URL(fileURLWithPath: path))
+        } catch {
+            NSLog("perf: capture failed %@", String(describing: error))
+        }
     }
 
     /// A private bundle has no screen recording grant, so a watcher outside the app takes the

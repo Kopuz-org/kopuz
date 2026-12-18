@@ -70,6 +70,7 @@ struct ContentView: View {
         }
         .overlay(alignment: .bottom) { NoticeStack() }
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        .onChange(of: reduceMotion, initial: true) { room.motion.reduceMotion = reduceMotion }
         // Outside the reduce motion transaction, which would drop it: there Now Playing fades.
         .appAnimation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
         .sheet(isPresented: Bindable(RipSession.shared).shown) { RipSheet() }
@@ -93,6 +94,8 @@ struct ContentView: View {
             await Hub.shared.load()
         }
         .modifier(QuickControlsWatch())
+        .environment(\.paneMotion, room.motion)
+        .focusedSceneValue(\.columnRoom, room)
     }
 
     private var reduceMotion: Bool {
@@ -116,53 +119,46 @@ private struct QuickControlsWatch: ViewModifier {
 
 private struct PaneSplit: View {
     let room: ColumnRoom
-    @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
-        let shell = Shell.shared
         NavigationSplitView(columnVisibility: Binding(
-            get: { shell.fullPlayer || (room.compact && shell.inspector) ? .detailOnly : columns },
-            set: { next in
-                guard !shell.fullPlayer else { return }
-                if room.compact, shell.inspector {
-                    guard next != .detailOnly else { return }
-                    shell.inspector = false
-                }
-                columns = next
-            }
+            get: { room.sidebarShown ? .all : .detailOnly },
+            set: { room.requestSidebar(shown: $0 != .detailOnly) }
         )) {
             SidebarColumn(room: room)
         } detail: {
             DetailColumn(room: room)
-                .background(SidebarSizing())
+                .background(PaneAttachment(motion: room.motion))
         }
     }
 }
 
-/// AppKit's default sidebar animation can grow a minimum-size window by the sidebar's width.
-private struct SidebarSizing: NSViewRepresentable {
-    func makeNSView(context: Context) -> Marker { Marker() }
-    func updateNSView(_ view: Marker, context: Context) { view.apply() }
+/// Hands the split view controllers SwiftUI made for the window to the pane motion.
+private struct PaneAttachment: NSViewRepresentable {
+    let motion: PaneMotion
+
+    func makeNSView(context: Context) -> Marker { Marker(motion: motion) }
+    func updateNSView(_ marker: Marker, context: Context) { marker.attach() }
 
     final class Marker: NSView {
+        let motion: PaneMotion
+
+        init(motion: PaneMotion) {
+            self.motion = motion
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            apply()
+            attach()
         }
 
-        func apply() {
-            guard window != nil else { return }
-            var ancestor = superview
-            while let view = ancestor {
-                if let split = view as? NSSplitView, let controller = split.delegate as? NSSplitViewController,
-                   let sidebar = controller.splitViewItems.first, sidebar.behavior == .sidebar {
-                    sidebar.collapseBehavior = .useConstraints
-                    return
-                }
-                ancestor = view.superview
-            }
+        func attach() {
+            if window != nil { motion.attach(from: self) }
         }
     }
 }
@@ -173,11 +169,17 @@ private struct PaneInspector: ViewModifier {
 
     func body(content: Content) -> some View {
         let shell = Shell.shared
-        content.inspector(isPresented: Binding(get: { !shell.fullPlayer && !queueLeft && shell.inspector }, set: { shown in
-            if !shell.fullPlayer && !queueLeft { shell.inspector = shown }
+        let motion = room.motion
+        content.inspector(isPresented: Binding(get: { room.inspectorShown }, set: { shown in
+            // The menu command reads the laid out state, which lags a slide: a press during one turns it back.
+            guard !shell.fullPlayer, !room.queueLeft, shown != motion.inspector else { return }
+            shell.inspector = motion.moving(.inspector) ? !shell.inspector : shown
         })) {
             InspectorColumn(room: room)
         }
+        // In the left slot the queue is a column of the detail's own split, which needs no motion.
+        .onChange(of: shell.inspector) { motion.inspectorRequested(shown: shell.inspector, animated: !queueLeft) }
+        .onChange(of: queueLeft, initial: true) { room.queueLeft = queueLeft }
     }
 }
 
@@ -269,12 +271,44 @@ private struct DetailColumn: View {
 }
 
 /// Only column sizing reads the changing width. Above 1450 all columns have hit their caps.
+/// Sizing follows the panes as laid out, which change between slides, not when one is asked for.
 @MainActor @Observable
 final class ColumnRoom {
     var width: CGFloat = 1280
+    /// The queue sits in the detail's own split instead of the inspector.
+    var queueLeft = false
+    let motion = PaneMotion()
+
+    init() {
+        motion.overridden = { [weak self] side in self?.overrides(side) ?? false }
+    }
+
     var extra: CGFloat { max(0, width - 900) }
     var compact: Bool { width < 900 }
-    var separate: Bool { SidebarLayout.shared.separate && !compact && (!Shell.shared.inspector || width >= 1260) }
+    var separate: Bool { SidebarLayout.shared.separate && !compact && (!motion.inspector || width >= 1260) }
+    /// A narrow window gives the inspector the sidebar's room.
+    var sidebarShown: Bool { !overrides(.sidebar) && motion.sidebar }
+    var inspectorShown: Bool { !overrides(.inspector) && motion.inspector }
+
+    /// Whether the window's state hides a pane whatever its own visibility is.
+    private func overrides(_ side: PaneMotion.Side) -> Bool {
+        switch side {
+        case .sidebar: Shell.shared.fullPlayer || (compact && motion.inspector)
+        case .inspector: Shell.shared.fullPlayer || queueLeft
+        }
+    }
+
+    /// From the toolbar button and the View menu alike. Showing the sidebar in a narrow window
+    /// closes the inspector.
+    func requestSidebar(shown: Bool) {
+        let shell = Shell.shared
+        guard !shell.fullPlayer else { return }
+        if compact, shell.inspector {
+            guard shown else { return }
+            shell.inspector = false
+        }
+        motion.sidebarRequested(shown: shown)
+    }
 }
 
 private struct SidebarColumn: View {
@@ -289,7 +323,7 @@ private struct SidebarColumn: View {
             .toolbar(removing: shell.fullPlayer ? .sidebarToggle : nil)
             .themedColumn()
             .navigationSplitViewColumnWidth(min: 190, ideal: layout.right ? 220 : CGFloat(layout.panelWidth),
-                                            max: room.compact ? 280 : shell.inspector ? min(420, 225 + room.extra * 0.4) : 420)
+                                            max: room.compact ? 280 : room.motion.inspector ? min(420, 225 + room.extra * 0.4) : 420)
     }
 }
 
@@ -708,8 +742,10 @@ struct SearchButton: View {
 /// The inspector contributes its toolbar even while closed. Removing a toolbar item
 /// makes AppKit retile the whole window toolbar when the split animation starts.
 private struct InspectorMode: View {
+    @Environment(\.paneMotion) private var motion
+
     var body: some View {
-        let presented = Shell.shared.inspector
+        let presented = motion?.inspector ?? Shell.shared.inspector
         InspectorSwitcher()
             .fixedSize()
             .frame(width: presented ? nil : 0)

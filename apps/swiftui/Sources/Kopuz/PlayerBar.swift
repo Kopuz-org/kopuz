@@ -519,12 +519,14 @@ final class PageInsets {
 
 struct SplitPage: ViewModifier {
     @State private var insets = PageInsets()
+    @Environment(\.paneMotion) private var motion
 
     func body(content: Content) -> some View {
         GeometryReader { proxy in
             let edges = EdgeInsets(top: 0, leading: proxy.safeAreaInsets.leading,
                                    bottom: 0, trailing: proxy.safeAreaInsets.trailing)
-            let stable = insets.value ?? edges
+            // A pane motion's single layout takes the new edges in this pass instead of a second one.
+            let stable = motion?.layingOut == true ? edges : insets.value ?? edges
             let leading = stable.leading - edges.leading
             let trailing = stable.trailing - edges.trailing
             let width = max(0, proxy.size.width - leading - trailing)
@@ -542,6 +544,7 @@ struct SplitPage: ViewModifier {
                 .ignoresSafeArea(.container, edges: .horizontal)
                 .onChange(of: edges, initial: true) {
                     let resizing = PlayerWindow.library?.inLiveResize == true || NSEvent.pressedMouseButtons != 0
+                        || motion?.layingOut == true
                     insets.update(edges, resizing: resizing)
                 }
         }
@@ -569,6 +572,7 @@ extension View {
 }
 
 extension EnvironmentValues {
+    @Entry var paneMotion: PaneMotion?
     @Entry var pageMargin: CGFloat = 0
     /// The detail column's width, handed down in the pass that lays the page out so a view can
     /// pick its arrangement from it without measuring itself and laying out a second time.

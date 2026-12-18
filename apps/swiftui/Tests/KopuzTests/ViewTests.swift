@@ -88,6 +88,101 @@ struct ViewTests {
         }
     }
 
+    /// The arranged pane holding an item, and whether it rests: no slide attached, no offset, fully opaque.
+    private func resting(_ item: NSSplitViewItem) -> Bool {
+        guard let split = (item.viewController.parent as? NSSplitViewController)?.splitView,
+              let pane = split.arrangedSubviews.first(where: { item.viewController.view.isDescendant(of: $0) }),
+              let layer = pane.layer else { return false }
+        return layer.animation(forKey: "paneMotion") == nil && layer.affineTransform() == .identity && layer.opacity == 1
+    }
+
+    /// Clicks SwiftUI's sidebar button in the window's toolbar.
+    private func toggleSidebar(in window: NSWindow) throws {
+        let item = try #require(window.toolbar?.items.first { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") })
+        let view = try #require(item.view)
+        let rect = view.convert(view.bounds, to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.sendEvent(try #require(NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: rect.midX, y: rect.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+        }
+    }
+
+    @Test func paneSlidesKeepTheWindowAtItsMinimumSize() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let previous = (shell.inspector, shell.fullPlayer)
+            defer { (shell.inspector, shell.fullPlayer) = previous }
+            (shell.inspector, shell.fullPlayer) = (false, false)
+            let (window, _) = window(ContentView().frame(minWidth: 720), width: 720, height: 480)
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await settle(window)
+            let root = try #require(window.contentView?.superview)
+            let size = window.frame.size
+            #expect(window.contentLayoutRect.width == 720)
+            let steps: [(String, () throws -> Void)] = [
+                ("sidebar", { try self.toggleSidebar(in: window) }),
+                ("sidebar", { try self.toggleSidebar(in: window) }),
+                ("inspector", { shell.inspector = true }),
+                ("inspector", { shell.inspector = false }),
+            ]
+            for (side, step) in steps {
+                let item = try #require(split(side == "sidebar" ? .sidebar : .inspector, in: root))
+                let was = item.isCollapsed
+                try step()
+                var slid = false
+                for _ in 0..<40 {
+                    try await Task.sleep(for: .milliseconds(16))
+                    slid = slid || !resting(item)
+                    #expect(window.frame.size == size, "\(side) moved the window to \(window.frame.size)")
+                }
+                #expect(slid, "\(side) changed without a slide")
+                #expect(item.isCollapsed != was)
+                #expect(resting(item))
+            }
+            #expect(window.frame.size == size)
+        }
+    }
+
+    @Test func rapidPaneTogglesEndInTheLastRequestedState() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let previous = (shell.inspector, shell.fullPlayer)
+            defer { (shell.inspector, shell.fullPlayer) = previous }
+            (shell.inspector, shell.fullPlayer) = (false, false)
+            let (window, _) = window(ContentView())
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await settle(window)
+            let root = try #require(window.contentView?.superview)
+            let sidebar = try #require(split(.sidebar, in: root))
+            try #require(!sidebar.isCollapsed)
+            for presses in [5, 4, 3] {
+                let before = sidebar.isCollapsed
+                for _ in 0..<presses {
+                    try toggleSidebar(in: window)
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                try await settle(window, 800)
+                #expect(sidebar.isCollapsed == (presses.isMultiple(of: 2) ? before : !before))
+                #expect(resting(sidebar))
+            }
+            for presses in [5, 4] {
+                let before = shell.inspector
+                for _ in 0..<presses {
+                    shell.inspector.toggle()
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                try await settle(window, 800)
+                let inspector = try #require(split(.inspector, in: root))
+                #expect(shell.inspector == (presses.isMultiple(of: 2) ? before : !before))
+                #expect(inspector.isCollapsed == !shell.inspector)
+                #expect(resting(inspector))
+            }
+        }
+    }
+
     @Test func systemPlaylistDividerRestoresWidthAndSnapsToTheRail() async throws {
         try await SharedShell.run {
             let layout = SidebarLayout.shared

@@ -115,7 +115,7 @@ struct KopuzApp: App {
         }
         .windowToolbarStyle(.unified)
         .commands {
-            SidebarCommands()
+            CommandGroup(before: .sidebar) { SidebarCommand() }
             InspectorCommands()
             CommandMenu(Strings.label("mac_controls", "Controls")) {
                 Button(fluent(daemon.playing ? "pause" : "play")) { daemon.toggle() }
