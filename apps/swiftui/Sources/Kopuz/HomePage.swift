@@ -405,7 +405,7 @@ struct HomePage: View {
     }
 }
 
-private struct RankedArtist: View {
+struct RankedArtist: View {
     let rank: Int
     let artist: HomePage.Feed.Rank
     @State private var hovering = false
@@ -525,7 +525,7 @@ struct HomeMix: View {
     }
 }
 
-private struct FeaturedAlbum: View {
+struct FeaturedAlbum: View {
     let album: Album?
     let editing: Bool
     @Binding var layout: HomeLayout

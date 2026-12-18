@@ -426,7 +426,7 @@ private struct MiniPlayer: View {
 }
 
 /// Place a newly opened presentation on a second screen when available.
-private struct OtherDisplay: NSViewRepresentable {
+struct OtherDisplay: NSViewRepresentable {
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ view: Marker, context: Context) {}
 

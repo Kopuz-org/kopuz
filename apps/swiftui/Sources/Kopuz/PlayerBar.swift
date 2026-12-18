@@ -226,7 +226,7 @@ extension Track {
     }
 }
 
-private struct MovingTitle: View {
+struct MovingTitle: View {
     let title: String
     @State private var hovering = false
     @State private var offset: CGFloat = 0

@@ -972,7 +972,7 @@ struct SungFill: TextRenderer {
     }
 }
 
-private struct LyricLineView: View {
+struct LyricLineView: View {
     struct Style: Equatable {
         var current: Bool
         var browsing: Bool

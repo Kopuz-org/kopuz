@@ -530,7 +530,7 @@ struct SongsTable: View {
     }
 }
 
-private struct SongTitle<Actions: View>: View {
+struct SongTitle<Actions: View>: View {
     let song: LibrarySong
     let covers: Bool
     let narrow: Bool

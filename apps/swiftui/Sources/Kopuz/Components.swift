@@ -105,7 +105,7 @@ struct TrackRow: View {
     var move: ((Int, Int) -> Void)?
     private var selected: Bool { picking?.selection.picked.contains(position) == true }
 
-    private var drag: SongDragPayload {
+    var drag: SongDragPayload {
         SongDragPayload(keys: selected ? picking?.selected.map(\.key) ?? [] : [track.key],
                         playlistID: playlistID, row: position)
     }
@@ -133,6 +133,11 @@ struct TrackRow: View {
     private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
     /// The number column and the cover share one width so both kinds of list line up.
     static let leadingWidth: CGFloat = 36
+
+    /// What a drag of `count` songs shows under the pointer.
+    static func chip(_ title: String, count: Int) -> some View {
+        Text(count > 1 ? "\(title) +\(count - 1)" : title).lineLimit(1).padding(8).glassCapsule()
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -220,11 +225,7 @@ struct TrackRow: View {
         }
         .onTapGesture(count: oneClick ? 1 : 2, perform: play)
         .simultaneousGesture(TapGesture().onEnded { picking?.click(position) })
-        .draggable(drag) {
-            let count = selected ? picking?.selected.count ?? 1 : 1
-            Text(count > 1 ? "\(track.title) +\(count - 1)" : track.title)
-                .lineLimit(1).padding(8).glassCapsule()
-        }
+        .draggable(drag) { Self.chip(track.title, count: drag.keys.count) }
         .modifier(PlaylistDrop(id: playlistID, index: position, move: move))
         .contextMenu { actions }
         .accessibilityAddTraits(selected ? .isSelected : [])

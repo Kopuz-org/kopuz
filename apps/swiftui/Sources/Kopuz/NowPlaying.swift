@@ -175,7 +175,7 @@ struct NowPlayingView: View {
 
 /// Sizes the cover from the window, so it fills its half on a large window and the controls
 /// under it still fit on the smallest one.
-private struct Metrics {
+struct Metrics {
     static let controlInset: CGFloat = 10
     static let top: CGFloat = 12
     static let bottom: CGFloat = 54
@@ -205,7 +205,7 @@ private struct Metrics {
 
 /// The cover with the song, seek bar, transport and volume under it, all aligned to the cover's
 /// edges.
-private struct PlayerColumn: View {
+struct PlayerColumn: View {
     @WindowSetting("bar.quality") private var quality = false
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
