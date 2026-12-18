@@ -1,9 +1,13 @@
+using System.Numerics;
 using Grpc.Core;
 using Kopuz.Controls;
 using Kopuz.V1;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using Color = Windows.UI.Color;
 using Page = Kopuz.V1.Page;
 
 namespace Kopuz.Pages;
@@ -20,13 +24,71 @@ public sealed partial class DetailPage : KopuzPage
     private Func<Task>? _loadMore;
     private PlaylistInfo? _playlist;
     private static readonly HashSet<string> Refreshed = new(StringComparer.Ordinal);
+    private CompositionVisualSurface? _washSurface;
+    private CompositionSurfaceBrush? _washSourceBrush;
+    private CompositionLinearGradientBrush? _washMask;
+    private CompositionMaskBrush? _washMaskBrush;
+    private SpriteVisual? _washSprite;
 
     public DetailPage()
     {
         InitializeComponent();
+        HeroContent.SizeChanged += (_, args) => Wash.Height = Math.Max(Hero.MinHeight, args.NewSize.Height);
         TrackDrag.Enable(List);
         SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
-        HeroContent.SizeChanged += (_, args) => Wash.Height = args.NewSize.Height;
+        Wash.Loaded += (_, _) => UpdateWashMask(Wash.ActualWidth, Wash.ActualHeight);
+        Wash.SizeChanged += (_, args) => UpdateWashMask(args.NewSize.Width, args.NewSize.Height);
+        Unloaded += (_, _) => DisposeWashMask();
+    }
+
+    private void UpdateWashMask(double width, double height)
+    {
+        if (width <= 0 || height <= 0) return;
+        var size = new Vector2((float)width, (float)height);
+        if (_washSprite is null)
+        {
+            var sourceVisual = ElementCompositionPreview.GetElementVisual(WashSource);
+            var compositor = sourceVisual.Compositor;
+            _washSurface = compositor.CreateVisualSurface();
+            _washSurface.SourceVisual = sourceVisual;
+            _washSourceBrush = compositor.CreateSurfaceBrush(_washSurface);
+            _washSourceBrush.Stretch = CompositionStretch.Fill;
+
+            // Fade the cover wash to full transparency at the bottom so it blends into Mica and custom palettes without a seam.
+            _washMask = compositor.CreateLinearGradientBrush();
+            _washMask.MappingMode = CompositionMappingMode.Relative;
+            _washMask.StartPoint = new Vector2(0, 0);
+            _washMask.EndPoint = new Vector2(0, 1);
+            _washMask.ColorStops.Add(compositor.CreateColorGradientStop(0.0f, Color.FromArgb(125, 255, 255, 255)));
+            _washMask.ColorStops.Add(compositor.CreateColorGradientStop(0.40f, Color.FromArgb(75, 255, 255, 255)));
+            _washMask.ColorStops.Add(compositor.CreateColorGradientStop(0.72f, Color.FromArgb(22, 255, 255, 255)));
+            _washMask.ColorStops.Add(compositor.CreateColorGradientStop(1.0f, Color.FromArgb(0, 255, 255, 255)));
+
+            _washMaskBrush = compositor.CreateMaskBrush();
+            _washMaskBrush.Source = _washSourceBrush;
+            _washMaskBrush.Mask = _washMask;
+
+            _washSprite = compositor.CreateSpriteVisual();
+            _washSprite.Brush = _washMaskBrush;
+            ElementCompositionPreview.SetElementChildVisual(WashHost, _washSprite);
+        }
+        _washSurface!.SourceSize = size;
+        _washSprite.Size = size;
+    }
+
+    private void DisposeWashMask()
+    {
+        ElementCompositionPreview.SetElementChildVisual(WashHost, null);
+        _washSprite?.Dispose();
+        _washMaskBrush?.Dispose();
+        _washMask?.Dispose();
+        _washSourceBrush?.Dispose();
+        _washSurface?.Dispose();
+        _washSprite = null;
+        _washMaskBrush = null;
+        _washMask = null;
+        _washSourceBrush = null;
+        _washSurface = null;
     }
 
     private Detail? Target => Parameter as Detail;
@@ -80,6 +142,7 @@ public sealed partial class DetailPage : KopuzPage
     {
         State.Content = null;
         Shelves.Children.Clear();
+        PluginBlocks.Children.Clear();
         MoreRowsButton.Visibility = Visibility.Collapsed;
         DescriptionText.Visibility = ArtistLink.Visibility = Visibility.Collapsed;
         _artistKey = null;
@@ -181,6 +244,7 @@ public sealed partial class DetailPage : KopuzPage
             }
         };
         if (multiDisc) MetaText.Text += $" · {tracks.Items.Select(track => track.DiscNumber).Distinct().Count()} discs";
+        _ = PluginPanels.PopulateAsync(PluginBlocks, PanelPlace.Album, new RenderPluginPanelRequest { AlbumId = target.Id }, token);
 
         if (artistKey is { Length: > 0 })
         {
@@ -419,7 +483,7 @@ public sealed partial class DetailPage : KopuzPage
                 Actions.Add(menu, "Shuffle play", "\uE8B1", () => _ = Actions.PlayCatalogAsync(CatalogItemKind.CatalogItemPlaylist, detail.ShuffleRadio));
             if (detail.HasMixRadio && detail.MixRadio.Length > 0)
                 Actions.Add(menu, "Start radio", "\uE93E", () => _ = Actions.PlayCatalogAsync(CatalogItemKind.CatalogItemPlaylist, detail.MixRadio));
-            if (detail.HasWebUrl && Uri.TryCreate(detail.WebUrl, UriKind.Absolute, out var web))
+            if (detail.HasWebUrl && Uri.TryCreate(detail.WebUrl, UriKind.Absolute, out var web) && web.Scheme is "http" or "https")
                 Actions.Add(menu, "Open in browser", "\uE774", () => _ = Windows.System.Launcher.LaunchUriAsync(web));
             Actions.CatalogActionsMenu(menu, detail.Actions);
         };

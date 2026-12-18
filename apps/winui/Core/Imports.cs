@@ -1,0 +1,227 @@
+using Grpc.Core;
+using Kopuz.V1;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Kopuz;
+
+/// <summary>
+/// Bringing things in from elsewhere, as GPUI does: playlists from M3U and CSV files or Spotify links, sign-ins from a
+/// browser already signed in to a service, and the reachability check before a new source is saved.
+/// </summary>
+internal static class Imports
+{
+    // ---- Playlists ----
+
+    /// <summary>An M3U or CSV file; returns the new playlist's id.</summary>
+    public static async Task<string?> PlaylistFileAsync()
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.MusicLibrary };
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(Session.Window));
+        foreach (var type in new[] { ".m3u", ".m3u8", ".csv" }) picker.FileTypeFilter.Add(type);
+        if (await picker.PickSingleFileAsync() is not { } file) return null;
+        string text;
+        try { text = await Windows.Storage.FileIO.ReadTextAsync(file); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException)
+        {
+            Session.Notify($"Couldn't read {file.Name}: {error.Message}", InfoBarSeverity.Error);
+            return null;
+        }
+        var name = Path.GetFileNameWithoutExtension(file.Name);
+        return file.FileType.Equals(".csv", StringComparison.OrdinalIgnoreCase)
+            ? await RunAsync(token => Session.Daemon.Api.ImportExternalPlaylistAsync(
+                new ImportExternalPlaylistRequest { Csv = new CsvPlaylist { Name = name, Text = text } }, cancellationToken: token).ResponseAsync)
+            : await RunAsync(token => Session.Daemon.Api.ImportPlaylistAsync(
+                new ImportPlaylistRequest { Name = name, M3U = text, BaseDir = Path.GetDirectoryName(file.Path) ?? "" }, cancellationToken: token).ResponseAsync);
+    }
+
+    /// <summary>A public Spotify playlist or album link, matched against the active source.</summary>
+    public static async Task<string?> PlaylistLinkAsync()
+    {
+        var link = new TextBox { Header = "Spotify playlist or album link", PlaceholderText = "https://open.spotify.com/playlist/…", MinWidth = 420 };
+        string? id = null;
+        if (!await Dialogs.EditAsync("Import a playlist", new StackPanel { Children = { link } }, async token =>
+            {
+                if (!Uri.TryCreate(link.Text.Trim(), UriKind.Absolute, out _)) return "Paste a full link, starting with https://";
+                var import = await Session.Daemon.Api.ImportExternalPlaylistAsync(new ImportExternalPlaylistRequest { Link = link.Text.Trim() }, cancellationToken: token);
+                id = Report(import);
+                return null;
+            }, "Import")) return null;
+        return id;
+    }
+
+    private static async Task<string?> RunAsync(Func<CancellationToken, Task<PlaylistImport>> call)
+    {
+        try { return Report(await call(Session.Lifetime)); }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+            return null;
+        }
+    }
+
+    private static string Report(PlaylistImport import)
+    {
+        var message = import.Missing.Count == 0
+            ? $"Imported {Format.Count((int)import.Matched, "song")}."
+            : $"Imported {Format.Count((int)import.Matched, "song")}; {import.Missing.Count} couldn't be found: {string.Join(", ", import.Missing.Take(3))}{(import.Missing.Count > 3 ? "…" : "")}";
+        Session.Notify(message, import.Missing.Count == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+        _ = Session.RefreshPlaylistsAsync();
+        return import.Id;
+    }
+
+    // ---- Signing in from a browser ----
+
+    public enum BrowserSessionOutcome { Unavailable, Imported, ChoseAnotherWay, Cancelled }
+
+    /// <summary>
+    /// </summary>
+    public static async Task<BrowserSessionOutcome> BrowserSessionAsync(SourceInfo source)
+    {
+        BrowserSessionList sessions;
+        try
+        {
+            sessions = await Session.Daemon.Api.GetBrowserSessionsAsync(new GetBrowserSessionsRequest { Service = source.Service?.Id ?? "" }, cancellationToken: Session.Lifetime);
+        }
+        catch (RpcException)
+        {
+            return BrowserSessionOutcome.Unavailable;
+        }
+        if (sessions.Sessions.Count == 0) return BrowserSessionOutcome.Unavailable;
+        var choices = sessions.Sessions.Select(found => new Choice<BrowserSession>(
+            Format.Join(found.HasAccount ? found.Account : null, $"{found.Browser} · {found.Profile}"), found)).ToList();
+        var list = new ListView { ItemsSource = choices, SelectionMode = ListViewSelectionMode.Single, SelectedIndex = 0, MaxHeight = 320, MinWidth = 380 };
+        var body = new StackPanel
+        {
+            Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = $"You're already signed in to {source.Name} in these browsers. Kopuz can use that sign-in.", TextWrapping = TextWrapping.Wrap },
+                list,
+            },
+        };
+        var dialog = Dialogs.Create($"Sign in to {source.Name}", body, "Use this sign-in");
+        dialog.SecondaryButtonText = "Sign in another way";
+        var result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.None) return BrowserSessionOutcome.Cancelled;
+        if (result != ContentDialogResult.Primary || list.SelectedItem is not Choice<BrowserSession> chosen) return BrowserSessionOutcome.ChoseAnotherWay;
+        if (!await Session.Try(token => Session.Daemon.Api.ImportBrowserSessionAsync(
+                new ImportBrowserSessionRequest { Id = source.Id, Session = chosen.Value.Id }, cancellationToken: token).ResponseAsync))
+            return BrowserSessionOutcome.Cancelled;
+        Session.Notify($"Signed in to {source.Name}", InfoBarSeverity.Success);
+        await Session.RefreshAsync();
+        return BrowserSessionOutcome.Imported;
+    }
+
+    /// <summary>Connects an integration that reads its sign-in from a browser profile.</summary>
+    public static async Task<bool> IntegrationFromBrowserAsync(string id, string name)
+    {
+        BrowserProfileList profiles;
+        try { profiles = await Session.Daemon.Api.GetBrowserProfilesAsync(new GetBrowserProfilesRequest(), cancellationToken: Session.Lifetime); }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+            return false;
+        }
+        if (profiles.Profiles.Count == 0)
+        {
+            Session.Notify("No browser profiles were found on this PC.", InfoBarSeverity.Warning);
+            return false;
+        }
+        var choices = profiles.Profiles.Select(profile => new Choice<BrowserProfile>($"{profile.Browser} · {profile.Name}", profile)).ToList();
+        var list = new ListView { ItemsSource = choices, SelectionMode = ListViewSelectionMode.Single, SelectedIndex = 0, MaxHeight = 320, MinWidth = 380 };
+        var body = new StackPanel
+        {
+            Spacing = 12,
+            Children = { new TextBlock { Text = $"Pick the browser profile that's signed in to {name}.", TextWrapping = TextWrapping.Wrap }, list },
+        };
+        try
+        {
+            if (await Dialogs.Create($"Connect {name}", body, "Connect").ShowAsync() != ContentDialogResult.Primary) return false;
+        }
+        catch (System.Runtime.InteropServices.COMException error)
+        {
+            Session.Notify(error.Message, InfoBarSeverity.Warning);
+            return false;
+        }
+        if (list.SelectedItem is not Choice<BrowserProfile> chosen) return false;
+        return await Session.Try(token => Session.Daemon.Api.ConnectIntegrationFromBrowserAsync(
+            new ConnectIntegrationFromBrowserRequest { Id = id, Profile = chosen.Value.Id }, cancellationToken: token).ResponseAsync);
+    }
+
+    // ---- Checking a new source ----
+
+    /// <summary>What stops a draft from working, as kopuzd finds by reaching it; null when it looks fine.</summary>
+    public static async Task<string?> ProbeAsync(SourceDraft draft, CancellationToken token)
+    {
+        DraftProbe probe;
+        try { probe = await Session.Daemon.Api.ProbeSourceDraftAsync(draft, cancellationToken: token); }
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unimplemented)
+        {
+            return null;
+        }
+        switch (probe.OutcomeCase)
+        {
+            case DraftProbe.OutcomeOneofCase.Server when probe.Server.OutcomeCase == ServerProbe.OutcomeOneofCase.Unreachable:
+                return "Kopuz couldn't reach the server. Check the address and that it's running.";
+            case DraftProbe.OutcomeOneofCase.Server when probe.Server.OutcomeCase == ServerProbe.OutcomeOneofCase.Status:
+                return probe.Server.Status >= 500 ? $"The server answered with an error ({probe.Server.Status}). Check the address." : null;
+            case DraftProbe.OutcomeOneofCase.Folders:
+                var missing = probe.Folders.Folders.FirstOrDefault(folder => !folder.Exists || !folder.Readable);
+                if (missing is not null) return missing.Exists ? $"Kopuz can't read {missing.Path}." : $"{missing.Path} doesn't exist.";
+                if (probe.Folders.Folders.Count > 0 && probe.Folders.Folders.All(folder => folder.AudioFiles == 0 && !folder.AtLeast))
+                    return "No music files were found in that folder.";
+                return null;
+            default:
+                return null;
+        }
+    }
+    // ---- Browser and source checks ----
+
+    private static bool? _canOpenBrowser;
+
+    /// <summary>Whether kopuzd can open a browser on its machine; a daemon elsewhere, or with no desktop, cannot.</summary>
+    public static async Task<bool> CanOpenBrowserAsync()
+    {
+        if (_canOpenBrowser is { } known) return known;
+        try
+        {
+            var access = await Session.Daemon.Api.CanOpenBrowserAsync(new CanOpenBrowserRequest(), cancellationToken: Session.Lifetime);
+            _canOpenBrowser = access.Available;
+        }
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unimplemented)
+        {
+            _canOpenBrowser = true;
+        }
+        catch (RpcException)
+        {
+            return true;
+        }
+        return _canOpenBrowser.Value;
+    }
+
+    /// <summary>Asks kopuzd to reach a new source once, so its state shows at once rather than on the next sync.</summary>
+    public static async Task ValidateAsync(SourceInfo source)
+    {
+        try
+        {
+            var state = await Session.Daemon.Api.ValidateSourceAsync(new SourceId { Id = source.Id }, cancellationToken: Session.Lifetime);
+            switch (state.State)
+            {
+                case SourceState.Offline:
+                    Session.Notify($"{source.Name} was added, but Kopuz can't reach it right now.", InfoBarSeverity.Warning);
+                    break;
+                case SourceState.AuthExpired:
+                    Session.Notify($"{source.Name} was added; sign in to it to see its music.", InfoBarSeverity.Warning);
+                    break;
+            }
+        }
+        catch (RpcException error) when (error.StatusCode != StatusCode.Unimplemented)
+        {
+            Session.Error(error);
+        }
+        catch (RpcException)
+        {
+        }
+    }
+}

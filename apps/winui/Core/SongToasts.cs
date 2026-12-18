@@ -8,8 +8,7 @@ namespace Kopuz;
 /// <summary>A Windows notification with the cover when the song changes while Kopuz is in the background, if the user wants one.</summary>
 internal static class SongToasts
 {
-    private static readonly string FlagPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "song-notifications");
+    private static readonly string FlagPath = Path.Combine(App.SettingsPath, "song-notifications");
 
     /// <summary>Overlapping requests each write their own file, so one cannot lock another out of its cover.</summary>
     private static string CoverPath(int generation) => Path.Combine(Path.GetTempPath(), $"kopuz-now-playing-{generation % 4}.png");
@@ -76,7 +75,9 @@ internal static class SongToasts
         if (generation != _generation) return;
         try
         {
-            AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask().Wait(500);
+            await Task.WhenAny(AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask(), Task.Delay(500));
+            // A newer track's call may have shown while this one waited; it must not be replaced by an older one.
+            if (generation != _generation) return;
             AppNotificationManager.Default.Show(builder.BuildNotification());
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException or AggregateException)

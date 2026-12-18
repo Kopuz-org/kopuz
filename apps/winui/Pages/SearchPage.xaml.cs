@@ -31,13 +31,13 @@ public sealed partial class SearchPage : KopuzPage
 
     protected override async Task LoadAsync(CancellationToken token)
     {
-        TitleText.Text = $"Results for “{Query}”";
+        TitleText.Text = WireText.F("Results for “{ $query }”", Query);
         BuildFilters();
         Shelves.Children.Clear();
         SongsTitle.Visibility = MoreButton.Visibility = CorrectionLink.Visibility = Visibility.Collapsed;
         List.ItemsSource = null;
         _continuation = "";
-        State.Content = new ProgressRing { IsActive = true, Margin = new Thickness(0, 32, 0, 0) };
+        State.Content = LoadingView("Searching…");
         _loadToken = token;
 
         var radio = Session.Capabilities.SearchRadio;
@@ -108,7 +108,7 @@ public sealed partial class SearchPage : KopuzPage
             _choosing = false;
             return;
         }
-        var all = new SelectorBarItem { Text = "All", Tag = "" };
+        var all = new SelectorBarItem { Text = WireText.T("All"), Tag = "" };
         Filters.Items.Add(all);
         foreach (var filter in filters)
             Filters.Items.Add(new SelectorBarItem { Text = WireText.Render(filter.Label, filter.Id), Tag = filter.Id });

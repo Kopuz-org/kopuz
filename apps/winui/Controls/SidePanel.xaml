@@ -53,9 +53,9 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <Grid x:Name="Summary" Padding="16,2,8,4" Visibility="Collapsed">
-                <TextBlock x:Name="SummaryText" Style="{StaticResource Secondary}" FontSize="12" VerticalAlignment="Center" />
-                <HyperlinkButton x:Name="JumpButton" Content="Jump to current" HorizontalAlignment="Right" Padding="4,2" FontSize="12" Click="OnJumpToCurrent" />
+            <Grid x:Name="Summary" Padding="16,4,8,4" Visibility="Collapsed">
+                <TextBlock x:Name="SummaryText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                <HyperlinkButton x:Name="JumpButton" Content="Jump to current song" HorizontalAlignment="Right" Padding="4,2" Click="OnJumpToCurrent" />
             </Grid>
             <ListView x:Name="QueueList" Grid.Row="1" DragOver="OnQueueDragOver" Drop="OnQueueDrop" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnQueueClick"
                       CanDragItems="True" CanReorderItems="True" AllowDrop="True" DragItemsCompleted="OnDragCompleted"

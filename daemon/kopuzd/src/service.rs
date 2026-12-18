@@ -236,6 +236,7 @@ impl Kopuz for KopuzGrpc {
     ) -> Result<Response<proto::MutationResult>, Status> {
         self.player_mutation(api::PlayerCommand::Seek {
             position_ms: request.get_ref().position_ms,
+            expected_token: request.get_ref().expected_token,
         })
         .await
     }
@@ -844,9 +845,13 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::RefreshArtistArtworkRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
+        let force = request.get_ref().force;
         self.0
             .api
-            .refresh_artist_artwork(convert::refresh_artists_from_proto(request.get_ref()))
+            .refresh_artist_artwork(
+                convert::refresh_artists_from_proto(request.get_ref()),
+                force,
+            )
             .await
             .map_err(failed)?;
         Ok(Response::new(proto::Unit {}))
@@ -2609,9 +2614,11 @@ impl Kopuz for KopuzGrpc {
 
     async fn hub_logout(
         &self,
-        _: Request<proto::HubLogoutRequest>,
+        request: Request<proto::HubLogoutRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
-        self.0.api.hub_logout().await.map_err(failed)?;
+        let expected = request.into_inner().user_id;
+        let expected = (!expected.is_empty()).then_some(expected);
+        self.0.api.hub_logout(expected).await.map_err(failed)?;
         Ok(Response::new(proto::Unit {}))
     }
 
@@ -2762,11 +2769,11 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::ImportHubAccountKeyRequest>,
     ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
-        let code = request.into_inner().recovery_code;
+        let request = request.into_inner();
         let status = self
             .0
             .api
-            .hub_import_account_key(code)
+            .hub_import_account_key(request.recovery_code, request.replace)
             .await
             .map_err(failed)?;
         Ok(Response::new(convert::hub_account_key_status_to_proto(

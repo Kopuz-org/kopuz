@@ -17,11 +17,11 @@ public abstract record Detail
 }
 
 /// <summary>The commands a track, album, artist or playlist offers, each built once for every menu that shows it.</summary>
-internal static class Actions
+internal static partial class Actions
 {
     public static void Add(MenuFlyout menu, string label, string glyph, Action action)
     {
-        var item = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = glyph } };
+        var item = new MenuFlyoutItem { Text = WireText.T(label), Icon = new FontIcon { Glyph = glyph } };
         item.Click += (_, _) => action();
         menu.Items.Add(item);
     }
@@ -34,6 +34,7 @@ internal static class Actions
     public static void Show(MenuFlyout menu, FrameworkElement anchor, Windows.Foundation.Point? at = null)
     {
         if (menu.Items.Count == 0) return;
+        UiText.Apply(menu);
         if (at is { } point) menu.ShowAt(anchor, point);
         else menu.ShowAt(anchor);
     }
@@ -47,6 +48,7 @@ internal static class Actions
         Add(menu, "Play", "", () => item.Owner.Play(item));
         Add(menu, "Play next", "", () => Session.Daemon.ChangeQueue(single, QueueMode.PlayNext));
         Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(single, QueueMode.Append));
+        Extras.AddJamItems(menu, [track.Key]);
         Separate(menu);
         if (Session.FavoritesKnown)
         {
@@ -73,6 +75,7 @@ internal static class Actions
             Add(menu, "Edit info…", "", () => _ = EditMetadataAsync(track));
         Add(menu, "Song info", "", () => _ = ShowInfoAsync(track));
         Add(menu, "Share", "", () => _ = ShareAsync(track));
+        AddRating(menu, track.Key);
         if (Session.Capabilities.Rate)
         {
             Add(menu, "Like", "", () => _ = RateAsync(track.Key, Rating.Like));
@@ -97,7 +100,7 @@ internal static class Actions
         if (Session.Capabilities.TrackRadio)
             Add(menu, "Start track radio", "\uE93E", () => Session.Daemon.Play(new QueueContext { TrackRadio = new QueueContext.Types.Key { Key_ = track.Key } }));
         if (Session.Capabilities.DontRecommend && !Session.IsFavorite(track.Key))
-            Add(menu, "Don't recommend this", "\uE8E0", () => _ = DontRecommendAsync(track));
+            Add(menu, "Don't recommend", "\uE8E0", () => _ = DontRecommendAsync(track));
         Separate(menu);
         if (track.AlbumId.Length > 0)
             Add(menu, "Go to album", "\uE93C", () =>
@@ -114,6 +117,10 @@ internal static class Actions
         Separate(menu);
         Add(menu, "Share", "\uE72D", () => _ = ShareAsync(track));
         Add(menu, "Song info", "\uE946", () => _ = ShowInfoAsync(track));
+        AddRating(menu, track.Key);
+        Separate(menu);
+        AddSpeed(menu);
+        AddSleepTimer(menu);
     }
 
     public static MenuFlyout SelectionMenu(IReadOnlyList<TrackItem> items)
@@ -124,6 +131,7 @@ internal static class Actions
         Add(menu, "Play", "", () => Session.Daemon.Play(new QueueContext { Tracks = keys }));
         Add(menu, "Play next", "", () => Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.PlayNext));
         Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.Append));
+        Extras.AddJamItems(menu, keys.Keys.ToList());
         if (Session.CanEditPlaylists) AddPlaylistSubmenu(menu, items.Select(item => item.Track).ToArray());
         if (Session.FavoritesKnown)
         {
@@ -151,7 +159,7 @@ internal static class Actions
         if (Session.Playlists.Playlists.Count > 0) submenu.Items.Add(new MenuFlyoutSeparator());
         foreach (var playlist in Session.Playlists.Playlists.Take(30))
         {
-            var entry = new MenuFlyoutItem { Text = playlist.Name };
+            var entry = new MenuFlyoutItem { Text = playlist.Name, Tag = "data" };
             entry.Click += (_, _) => _ = AddToPlaylistAsync(playlist, tracks);
             submenu.Items.Add(entry);
         }
@@ -485,7 +493,7 @@ internal static class Actions
             var row = facts.RowDefinitions.Count;
             facts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var name = new TextBlock { Text = label, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") };
-            var text = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            var text = new TextBlock { Name = "MetaValue", Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
             Grid.SetRow(name, row);
             Grid.SetRow(text, row);
             Grid.SetColumn(text, 1);
@@ -736,6 +744,7 @@ internal static class Tiles
             if (artist.Key.Length == 0) return;
             Actions.Add(menu, "Play", "", () => Session.Daemon.Play(new QueueContext { ArtistKey = artist.Key }));
             Actions.Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(new QueueContext { ArtistKey = artist.Key }, QueueMode.Append));
+            Actions.Add(menu, "Refresh artwork", "\uE72C", () => _ = Extras.RefreshArtistArtworkAsync(artist.Key));
             if (Session.Capabilities.ArtistRadio)
                 Actions.Add(menu, "Start artist radio", "", () => Session.Daemon.Play(new QueueContext
                 {

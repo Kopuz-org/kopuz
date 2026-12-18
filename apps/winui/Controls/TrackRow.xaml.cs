@@ -13,6 +13,7 @@ namespace Kopuz.Controls;
 public sealed partial class TrackRow : UserControl
 {
     private bool _hover;
+    private bool _focused;
 
     public TrackRow()
     {
@@ -78,9 +79,12 @@ public sealed partial class TrackRow : UserControl
         FavoriteButton.IsChecked = favorite;
         FavoriteGlyph.Glyph = favorite ? "" : "";
         FavoriteButton.Visibility = Session.FavoritesKnown ? Visibility.Visible : Visibility.Collapsed;
-        FavoriteButton.Opacity = favorite || _hover ? 1 : 0;
-        MoreButton.Opacity = _hover ? 1 : 0;
-        AutomationProperties.SetName(FavoriteButton, favorite ? "Remove from favorites" : "Add to favorites");
+        var showActions = _hover || _focused;
+        FavoriteButton.Opacity = favorite || showActions ? 1 : 0;
+        MoreButton.Opacity = showActions ? 1 : 0;
+        var favoriteLabel = WireText.T(favorite ? "Remove from favorites" : "Add to favorites");
+        AutomationProperties.SetName(FavoriteButton, favoriteLabel);
+        ToolTipService.SetToolTip(FavoriteButton, favoriteLabel);
     }
 
     private void OnPointerEntered(object sender, PointerRoutedEventArgs args)
@@ -92,6 +96,18 @@ public sealed partial class TrackRow : UserControl
     private void OnPointerExited(object sender, PointerRoutedEventArgs args)
     {
         _hover = false;
+        UpdateState();
+    }
+
+    private void OnActionFocus(object sender, RoutedEventArgs args)
+    {
+        _focused = true;
+        UpdateState();
+    }
+
+    private void OnActionBlur(object sender, RoutedEventArgs args)
+    {
+        _focused = false;
         UpdateState();
     }
 

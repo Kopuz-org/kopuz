@@ -139,11 +139,14 @@ public sealed partial class PlaylistsPage : GridPage
         await Task.CompletedTask;
         var catalog = Session.Playlists;
         var folder = Folder is { } id ? catalog.Folders.FirstOrDefault(entry => entry.Id == id) : null;
-        Title = folder?.Name ?? "Playlists";
+        if (folder is not null) SetDataTitle(folder.Name);
+        else Title = "Playlists";
         ClearCommands();
         if (Session.CanEditPlaylists)
         {
             AddCommand("New playlist", "", () => _ = CreateHere(), accent: true);
+            AddCommand("Import file…", "\uE8E5", async () => { if (await Imports.PlaylistFileAsync() is { } made) Session.Navigate(typeof(DetailPage), new Detail.Playlist(made)); });
+            AddCommand("Import from link…", "\uE71B", async () => { if (await Imports.PlaylistLinkAsync() is { } made) Session.Navigate(typeof(DetailPage), new Detail.Playlist(made)); });
             if (Session.Capabilities.Folders && folder is null)
                 AddCommand("New folder", "", async () =>
                 {

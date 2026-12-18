@@ -21,7 +21,7 @@ public sealed partial class HomePage : KopuzPage
 
     protected override void ShowDisconnected()
     {
-        Greeting.Text = Format.Greeting();
+        Greeting.Text = WireText.T(Format.Greeting());
         Subtitle.Text = "";
         Shelves.Children.Clear();
         State.Content = Disconnected();
@@ -30,11 +30,11 @@ public sealed partial class HomePage : KopuzPage
     protected override async Task LoadAsync(CancellationToken token)
     {
         var kopuz = Session.Window.Look == Look.Kopuz;
-        Greeting.Text = kopuz ? "Home" : Format.Greeting();
-        Subtitle.Text = kopuz ? "" : Session.Source is { } source ? $"Listening from {source.Name}" : "";
+        Greeting.Text = WireText.T(kopuz ? "Home" : Format.Greeting());
+        Subtitle.Text = kopuz ? "" : Session.Source is { } source ? WireText.F("Listening from { $source }", source.Name) : "";
         Subtitle.Visibility = kopuz ? Visibility.Collapsed : Visibility.Visible;
-        CustomizeButton.Visibility = kopuz ? Visibility.Visible : Visibility.Collapsed;
-        if (Shelves.Children.Count == 0) State.Content = new ProgressRing { IsActive = true, Margin = new Thickness(0, 48, 0, 0) };
+        CustomizeButton.Visibility = Visibility.Visible;
+        if (Shelves.Children.Count == 0) State.Content = LoadingView("Loading home…");
         var sections = HomeSections.Load().Where(section => section.Shown).Select(section => section.Key).ToList();
 
         var recentTracks = Safe(Session.Daemon.Api.GetRecentTracksAsync(new Page { Limit = 40 }, cancellationToken: token).ResponseAsync);
@@ -89,6 +89,7 @@ public sealed partial class HomePage : KopuzPage
                         Play = () => Session.Daemon.Play(new QueueContext { Tracks = mixKeys }, (uint)index),
                         Menu = menu => TrackTileMenu(menu, track),
                     }).ToList(), strapline: "A mix from radios of the songs you like") { Tag = "for_you" });
+                    if (built[^1] is Shelf forYouShelf) forYouShelf.AddHeaderButton("\uE72C", "Make a new mix", async () => { await Extras.RefreshForYouAsync(); Reload(); });
                     break;
                 case "recently_added" when (await recentAlbums)?.Albums is { Count: > 0 } albums:
                     built.Add(new Shelf("Recently added", albums.DistinctBy(album => album.Id).Select(Tiles.Album).ToList(),
@@ -167,6 +168,9 @@ public sealed partial class HomePage : KopuzPage
     }
 
     /// <summary>The newest album played, large, with its cover washed behind it.</summary>
+    /// <summary>Secondary text on the hero's fixed dark backdrop, whatever the app theme.</summary>
+    private static readonly SolidColorBrush HeroSecondary = new(Windows.UI.Color.FromArgb(200, 255, 255, 255));
+
     private static UIElement Hero(TrackInfo track)
     {
         var height = HomeSections.HeroHeight;
@@ -182,19 +186,25 @@ public sealed partial class HomePage : KopuzPage
             Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush"),
         };
         var start = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(20, 8, 20, 8),
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "Start listening" } } } };
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = WireText.T("Start listening") } } } };
         start.Click += (_, _) => Session.Daemon.Play(new QueueContext { Album = new QueueContext.Types.Id { Id_ = track.AlbumId } });
         var open = new Button { Content = "Open album" };
         open.Click += (_, _) => Session.Navigate(typeof(DetailPage), new Detail.Album(track.AlbumId));
+        var heading = new TextBlock
+        {
+            Text = track.Album.Length > 0 ? track.Album : track.Title,
+            Style = (Style)Application.Current.Resources["TitleLargeTextBlockStyle"],
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHeadingLevel(heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
         var text = new StackPanel
         {
             Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "Featured album", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = .8 },
-                new TextBlock { Text = track.Album.Length > 0 ? track.Album : track.Title, Style = (Style)Application.Current.Resources["TitleLargeTextBlockStyle"],
-                    FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = $"by {track.Artist}", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Opacity = .85 },
+                new TextBlock { Text = WireText.T("Featured album"), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = HeroSecondary },
+                heading,
+                new TextBlock { Text = WireText.F("by { $author }", track.Artist), Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = HeroSecondary },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), Children = { start, open } },
             },
         };
@@ -204,6 +214,14 @@ public sealed partial class HomePage : KopuzPage
         Grid.SetColumn(text, 1);
         content.Children.Add(coverFrame);
         content.Children.Add(text);
+        var blur = new Microsoft.UI.Xaml.Shapes.Rectangle
+        {
+            Fill = new AcrylicBrush
+            {
+                TintColor = Windows.UI.Color.FromArgb(255, 16, 16, 16), TintOpacity = 0.45,
+                FallbackColor = Windows.UI.Color.FromArgb(224, 16, 16, 16),
+            },
+        };
         var wash = new Microsoft.UI.Xaml.Shapes.Rectangle
         {
             Fill = new LinearGradientBrush
@@ -212,8 +230,16 @@ public sealed partial class HomePage : KopuzPage
                 GradientStops = { new GradientStop { Color = Windows.UI.Color.FromArgb(200, 0, 0, 0), Offset = 0 }, new GradientStop { Color = Windows.UI.Color.FromArgb(60, 0, 0, 0), Offset = 1 } },
             },
         };
-        var hero = new Grid { Height = height, Children = { backdrop, wash, content }, RequestedTheme = ElementTheme.Dark };
-        return new Border { CornerRadius = new CornerRadius(8), Margin = new Thickness(36, 0, 36, 0), Child = hero };
+        var hero = new Grid
+        {
+            Height = height, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 24, 24, 24)),
+            Children = { backdrop, blur, wash, content }, RequestedTheme = ElementTheme.Dark,
+        };
+        return new Border
+        {
+            CornerRadius = new CornerRadius(8), Margin = new Thickness(36, 0, 36, 0),
+            BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1), Child = hero,
+        };
     }
 
     /// <summary>The source's moods and genres as chips over the first row, each opening its own page, as GPUI's home does.</summary>
@@ -256,7 +282,7 @@ public sealed partial class HomePage : KopuzPage
             Spacing = 4, VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "Continue", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                new TextBlock { Text = WireText.T("Continue"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     Foreground = global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush") },
                 new TextBlock { Text = track.Title, Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                     TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap },
@@ -353,8 +379,7 @@ internal static class HomeSections
         ("source_feed", "From your source"),
     ];
 
-    private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "home.json");
+    private static readonly string FilePath = Path.Combine(App.SettingsPath, "home.json");
 
     public static double HeroHeight { get; private set; } = 300;
 

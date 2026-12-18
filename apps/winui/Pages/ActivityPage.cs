@@ -13,13 +13,14 @@ public sealed partial class ActivityPage : KopuzPage
     private readonly ContentPresenter _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly DispatcherQueueTimer _refresh;
     private string _tab = "Tasks";
+    private uint? _recapDays = 30;
     private bool _choosing;
     private object? _applied;
 
     public ActivityPage()
     {
-        foreach (var (label, tag) in new[] { ("Tasks", "Tasks"), ("Downloads", "Downloads"), ("Listening history", "Listening") })
-            _tabs.Items.Add(new SelectorBarItem { Text = label, Tag = tag });
+        foreach (var (label, tag) in new[] { ("Tasks", "Tasks"), ("Downloads", "Downloads"), ("Listening history", "Listening"), ("Recap", "Recap") })
+            _tabs.Items.Add(new SelectorBarItem { Text = WireText.T(label), Tag = tag });
         _tabs.SelectionChanged += (sender, _) =>
         {
             if (_choosing || sender.SelectedItem?.Tag is not string tag) return;
@@ -33,7 +34,7 @@ public sealed partial class ActivityPage : KopuzPage
         Loaded += (_, _) => Session.Daemon.JobsChanged += OnJobsChanged;
         Unloaded += (_, _) => Session.Daemon.JobsChanged -= OnJobsChanged;
 
-        var title = new TextBlock { Text = "Activity", Style = (Style)Application.Current.Resources["PageTitle"], Margin = new Thickness(36, 28, 36, 0) };
+        var title = new TextBlock { Text = WireText.T("Activity"), Style = (Style)Application.Current.Resources["PageTitle"], Margin = new Thickness(36, 28, 36, 0) };
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -60,7 +61,7 @@ public sealed partial class ActivityPage : KopuzPage
         if (!ReferenceEquals(_applied, Parameter))
         {
             _applied = Parameter;
-            if (Parameter is string requested && requested is "Tasks" or "Downloads" or "Listening") _tab = requested;
+            if (Parameter is string requested && requested is "Tasks" or "Downloads" or "Listening" or "Recap") _tab = requested;
         }
         _choosing = true;
         _tabs.SelectedItem = _tabs.Items.First(item => (string)item.Tag == _tab);
@@ -69,6 +70,7 @@ public sealed partial class ActivityPage : KopuzPage
         {
             "Downloads" => await DownloadsAsync(token),
             "Listening" => await ListeningAsync(token),
+            "Recap" => await RecapAsync(token),
             _ => await TasksAsync(token),
         };
     }
@@ -101,7 +103,7 @@ public sealed partial class ActivityPage : KopuzPage
             JobKind.PlaylistSync => "Syncing playlists",
             JobKind.Download or JobKind.UrlDownload => "Downloading",
             JobKind.AudioRip => "Ripping an audio CD",
-            _ => "Background task",
+            _ => "Background job",
         };
         var running = job.State == JobState.Running;
         var detail = job.HasMessage ? job.Message : running && job.Phase.Length > 0 ? job.Phase : job.State switch
@@ -183,6 +185,205 @@ public sealed partial class ActivityPage : KopuzPage
         var hours = stats.Seconds / 3600.0;
         return TrackList(set, Format.Join("Last 30 days", Format.Count(stats.Plays, "play"),
             hours >= 1 ? $"{hours:0.#} hours listened" : $"{stats.Seconds / 60} minutes listened"));
+    }
+
+    private async Task<UIElement> RecapAsync(CancellationToken token)
+    {
+        var shownDays = _recapDays;
+        var req = new ListeningStatsRequest();
+        if (shownDays is { } days) req.Days = days;
+        var stats = await Session.Daemon.Api.GetListeningStatsAsync(req, cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+
+        var root = new StackPanel { Spacing = 20, Padding = new Thickness(36, 16, 36, 40) };
+        var rangeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        foreach (var (label, span) in new (string, uint?)[] { ("7 days", 7), ("30 days", 30), ("90 days", 90), ("All time", null) })
+        {
+            var active = shownDays == span;
+            var btn = new Button
+            {
+                Content = label,
+                Style = active ? (Style)Application.Current.Resources["AccentButtonStyle"] : (Style)Application.Current.Resources["DefaultButtonStyle"],
+            };
+            btn.Click += (_, _) =>
+            {
+                _recapDays = span;
+                Reload();
+            };
+            rangeRow.Children.Add(btn);
+        }
+        root.Children.Add(rangeRow);
+
+        if (stats.Plays == 0)
+        {
+            root.Children.Add(Message("", "No listening recap yet", "Play some music in this timeframe and your recap will appear here."));
+            return new ScrollViewer { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = root };
+        }
+
+        var hours = stats.Seconds / 3600.0;
+        var timeText = hours >= 1 ? $"{hours:0.#} hrs" : $"{stats.Seconds / 60} min";
+        var summary = new Grid { ColumnSpacing = 12 };
+        for (var i = 0; i < 4; i++) summary.ColumnDefinitions.Add(new ColumnDefinition());
+        summary.Children.Add(StatCard("Plays", stats.Plays.ToString("N0"), 0));
+        summary.Children.Add(StatCard("Listening time", timeText, 1));
+        summary.Children.Add(StatCard("Top artist", stats.Artists.FirstOrDefault()?.Name ?? "None", 2));
+        summary.Children.Add(StatCard("Top album", stats.Albums.FirstOrDefault()?.Name ?? "None", 3));
+        root.Children.Add(summary);
+
+        if (stats.Days.Count > 0)
+        {
+            var byDay = stats.Days.GroupBy(d => d.Day).ToDictionary(group => group.Key, group => group.Sum(d => d.Plays));
+            var today = (uint)Math.Floor((DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalDays);
+            var window = Enumerable.Range(0, 30).Select(offset => today - 29 + (uint)offset).ToList();
+            var maxPlays = Math.Max(1u, window.Max(day => byDay.TryGetValue(day, out var plays) ? plays : 0));
+            var chart = new Grid { Height = 96, ColumnSpacing = 4 };
+            for (var i = 0; i < window.Count; i++)
+            {
+                chart.ColumnDefinitions.Add(new ColumnDefinition());
+                var dayNumber = window[i];
+                var plays = byDay.TryGetValue(dayNumber, out var count) ? count : 0u;
+                var bar = new Microsoft.UI.Xaml.Shapes.Rectangle
+                {
+                    Height = Math.Max(4, 84.0 * plays / maxPlays),
+                    RadiusX = 2,
+                    RadiusY = 2,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Fill = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush"),
+                };
+                // The daemon buckets plays by UTC day number, not Unix seconds.
+                var date = DateTimeOffset.UnixEpoch.AddDays(dayNumber).ToString("MMM d");
+                ToolTipService.SetToolTip(bar, $"{date}: {Format.Count(plays, "play")}");
+                Grid.SetColumn(bar, i);
+                chart.Children.Add(bar);
+            }
+            var chartCard = new Border
+            {
+                Style = (Style)Application.Current.Resources["Card"],
+                Child = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        new TextBlock { Text = "Daily activity", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
+                        chart,
+                    },
+                },
+            };
+            root.Children.Add(chartCard);
+        }
+
+        if (stats.Tracks.Count > 0)
+        {
+            var topTracks = stats.Tracks.Take(10).ToList();
+            var resolved = new Dictionary<string, TrackInfo>(StringComparer.Ordinal);
+            var lookup = new TracksByKeysRequest();
+            lookup.Keys.AddRange(topTracks.Select(track => track.Key));
+            try
+            {
+                var tracks = await Session.Daemon.Api.GetTracksByKeysAsync(lookup, cancellationToken: token);
+                token.ThrowIfCancellationRequested();
+                foreach (var track in tracks.Items) resolved[track.Key] = track;
+            }
+            catch (RpcException)
+            {
+                token.ThrowIfCancellationRequested();
+            }
+            var panel = new StackPanel { Spacing = 8 };
+            panel.Children.Add(new TextBlock { Text = "Top songs", Style = (Style)Application.Current.Resources["SectionTitle"] });
+            foreach (var item in topTracks)
+            {
+                resolved.TryGetValue(item.Key, out var track);
+                var title = item.Title.Length > 0 ? item.Title : track?.Title ?? "";
+                var artist = item.Artist.Length > 0 ? item.Artist : track?.Artist ?? "";
+                var playable = track is not null || item.Title.Length > 0;
+                if (title.Length == 0)
+                {
+                    title = "Unavailable track";
+                    artist = artist.Length > 0 ? artist : "This song is no longer in your library.";
+                }
+                var row = new Grid { ColumnSpacing = 12 };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var info = new StackPanel { Spacing = 2 };
+                info.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+                info.Children.Add(new TextBlock { Text = artist, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
+                var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+                right.Children.Add(new TextBlock { Text = Format.Count(item.Plays, "play"), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center });
+                if (playable)
+                {
+                    var play = new Button { Style = (Style)Application.Current.Resources["SubtleButton"], Padding = new Thickness(8), Content = new FontIcon { Glyph = "\uF5B0", FontSize = 12 } };
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(play, $"Play {title}");
+                    var trackKey = item.Key;
+                    play.Click += (_, _) => Session.Daemon.Play(new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { trackKey } } });
+                    right.Children.Add(play);
+                }
+                Grid.SetColumn(right, 1);
+                row.Children.Add(info);
+                row.Children.Add(right);
+                panel.Children.Add(new Border { Style = (Style)Application.Current.Resources["Card"], Padding = new Thickness(12, 8, 12, 8), Child = row });
+            }
+            root.Children.Add(panel);
+        }
+
+        var cols = new Grid { ColumnSpacing = 16 };
+        cols.ColumnDefinitions.Add(new ColumnDefinition());
+        cols.ColumnDefinitions.Add(new ColumnDefinition());
+        if (stats.Artists.Count > 0)
+        {
+            var artists = RankedSection("Top artists", stats.Artists.Take(10));
+            Grid.SetColumn(artists, 0);
+            cols.Children.Add(artists);
+        }
+        if (stats.Albums.Count > 0)
+        {
+            var albums = RankedSection("Top albums", stats.Albums.Take(10));
+            Grid.SetColumn(albums, 1);
+            cols.Children.Add(albums);
+        }
+        if (cols.Children.Count > 0) root.Children.Add(cols);
+
+        return new ScrollViewer { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = root };
+    }
+
+    private static Border StatCard(string label, string value, int col)
+    {
+        var card = new Border
+        {
+            Style = (Style)Application.Current.Resources["Card"],
+            Child = new StackPanel
+            {
+                Spacing = 4,
+                Children =
+                {
+                    new TextBlock { Text = label, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") },
+                    new TextBlock { Text = value, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis },
+                },
+            },
+        };
+        Grid.SetColumn(card, col);
+        return card;
+    }
+
+    private static StackPanel RankedSection(string heading, IEnumerable<Ranked> items)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(new TextBlock { Text = heading, Style = (Style)Application.Current.Resources["SectionTitle"] });
+        foreach (var item in items)
+        {
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var text = new StackPanel { Spacing = 2 };
+            text.Children.Add(new TextBlock { Text = item.Name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+            if (item.Detail.Length > 0)
+                text.Children.Add(new TextBlock { Text = item.Detail, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
+            var count = new TextBlock { Text = Format.Count(item.Plays, "play"), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(count, 1);
+            row.Children.Add(text);
+            row.Children.Add(count);
+            panel.Children.Add(new Border { Style = (Style)Application.Current.Resources["Card"], Padding = new Thickness(12, 8, 12, 8), Child = row });
+        }
+        return panel;
     }
 
     private static UIElement TrackList(TrackSet set, string summary)

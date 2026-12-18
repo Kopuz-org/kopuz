@@ -21,7 +21,7 @@
         </Grid.ColumnDefinitions>
 
         <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
-            <TextBlock x:Name="IndexText" Text="{x:Bind Item.Number, Mode=OneWay}" Style="{StaticResource Secondary}"
+            <TextBlock x:Name="IndexText" Text="{x:Bind Item.Number, Mode=OneWay, FallbackValue=''}" Style="{StaticResource Secondary}"
                        HorizontalAlignment="Center" />
             <FontIcon x:Name="PlayingGlyph" Glyph="&#xE995;" FontSize="14" Visibility="Collapsed"
                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
@@ -35,7 +35,7 @@
                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
             <Grid>
                 <FontIcon Glyph="&#xE8D6;" FontSize="16" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="80" />
+                <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="80" AutomationProperties.AccessibilityView="Raw" />
             </Grid>
         </Border>
 
@@ -47,38 +47,40 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="TitleText" Text="{x:Bind Item.Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                <TextBlock x:Name="TitleText" Text="{x:Bind Item.Title, Mode=OneWay, FallbackValue=''}" Style="{StaticResource BodyStrongTextBlockStyle}"
                            FontWeight="Normal" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1" />
                 <Border x:Name="ExplicitBadge" Grid.Column="1" Visibility="Collapsed" CornerRadius="2" Padding="4,0" VerticalAlignment="Center"
                         Background="{ThemeResource ControlStrongFillColorDefaultBrush}" AutomationProperties.Name="Explicit">
-                    <TextBlock Text="E" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                    <TextBlock Text="E" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                 </Border>
                 <FontIcon x:Name="OfflineGlyph" Grid.Column="2" Glyph="&#xE73E;" FontSize="12" Visibility="Collapsed"
-                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" ToolTipService.ToolTip="Downloaded" />
+                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.Name="Downloaded" ToolTipService.ToolTip="Downloaded" />
             </Grid>
-            <TextBlock x:Name="SubtitleText" Text="{x:Bind Item.Artist, Mode=OneWay}" Style="{StaticResource Secondary}"
-                       FontSize="12" Visibility="Collapsed" />
+            <TextBlock x:Name="SubtitleText" Text="{x:Bind Item.Artist, Mode=OneWay, FallbackValue=''}" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
         </StackPanel>
 
         <HyperlinkButton x:Name="ArtistLink" Grid.Column="3" Padding="0" VerticalAlignment="Center" Click="OnArtist"
                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTabStop="False">
-            <TextBlock Text="{x:Bind Item.Artist, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{x:Bind Item.Artist, Mode=OneWay, FallbackValue=''}" TextTrimming="CharacterEllipsis" />
         </HyperlinkButton>
         <HyperlinkButton x:Name="AlbumLink" Grid.Column="4" Padding="0" VerticalAlignment="Center" Click="OnAlbum"
                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTabStop="False">
-            <TextBlock Text="{x:Bind Item.Album, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{x:Bind Item.Album, Mode=OneWay, FallbackValue=''}" TextTrimming="CharacterEllipsis" />
         </HyperlinkButton>
 
         <ToggleButton x:Name="FavoriteButton" Grid.Column="5" Style="{StaticResource SubtleToggle}" Padding="6"
-                      Click="OnFavorite" Opacity="0" AutomationProperties.Name="Favorite" ToolTipService.ToolTip="Favorite">
+                      Click="OnFavorite" Opacity="0" GotFocus="OnActionFocus" LostFocus="OnActionBlur"
+                      AutomationProperties.Name="Add to favorites" ToolTipService.ToolTip="Add to favorites">
             <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="14" />
         </ToggleButton>
 
-        <TextBlock Grid.Column="6" Text="{x:Bind Item.Duration, Mode=OneWay}" Style="{StaticResource Secondary}"
+        <TextBlock Grid.Column="6" Text="{x:Bind Item.Duration, Mode=OneWay, FallbackValue=''}" Style="{StaticResource Secondary}"
                    VerticalAlignment="Center" HorizontalAlignment="Right" />
 
         <Button x:Name="MoreButton" Grid.Column="7" Style="{StaticResource SubtleButton}" Padding="6" Opacity="0"
-                Click="OnMore" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                Click="OnMore" GotFocus="OnActionFocus" LostFocus="OnActionBlur"
+                AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
             <FontIcon Glyph="&#xE712;" FontSize="14" />
         </Button>
     </Grid>

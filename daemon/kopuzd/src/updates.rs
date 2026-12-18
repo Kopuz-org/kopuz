@@ -32,6 +32,23 @@ const fn asset_prefix(flavor: Flavor) -> &'static str {
     }
 }
 
+const fn winui_asset_prefix(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::Stable => "Kopuz-WinUI_",
+        Flavor::Nightly => "Kopuz-Nightly-WinUI_",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(target_os = "windows", test)),
+    expect(dead_code, reason = "only Windows constructs NSIS frontends")
+)]
+enum Frontend {
+    Gpui,
+    WinUi,
+}
+
 pub struct Updater {
     session: SessionHandle,
     install: Option<InstallKind>,
@@ -62,6 +79,7 @@ enum InstallKind {
     /// The per-user NSIS installer, which leaves `uninstall.exe` beside the binaries.
     Nsis {
         dir: PathBuf,
+        frontend: Frontend,
     },
     Msi {
         dir: PathBuf,
@@ -384,7 +402,13 @@ fn select_asset(
         InstallKind::AppImage { .. } => format!("_{arch}.AppImage"),
         InstallKind::MacApp { .. } => format!("_{arch}.dmg"),
     };
-    let prefix = asset_prefix(flavor);
+    let prefix = match &kind {
+        InstallKind::Nsis {
+            frontend: Frontend::WinUi,
+            ..
+        } => winui_asset_prefix(flavor),
+        _ => asset_prefix(flavor),
+    };
     let asset = assets
         .iter()
         .find(|asset| asset.name.starts_with(prefix) && asset.name.ends_with(&suffix))?;
@@ -427,7 +451,13 @@ fn detect_platform_install(exe: &Path) -> Option<InstallKind> {
         .filter_map(std::env::var_os)
         .map(PathBuf::from)
         .collect();
-    classify_windows_install(dir, dir.join("uninstall.exe").is_file(), &program_files)
+    let winui = dir.join("Kopuz.runtimeconfig.json").is_file();
+    classify_windows_install(
+        dir,
+        dir.join("uninstall.exe").is_file(),
+        &program_files,
+        winui,
+    )
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -435,6 +465,7 @@ fn classify_windows_install(
     dir: &Path,
     has_uninstaller: bool,
     program_files: &[PathBuf],
+    winui: bool,
 ) -> Option<InstallKind> {
     // Windows paths compare case-insensitively.
     let dir_lower = dir.to_string_lossy().to_lowercase();
@@ -447,7 +478,14 @@ fn classify_windows_install(
     let dir = dir.to_path_buf();
     match (has_uninstaller, under_program_files) {
         // The NSIS installer runs unelevated, so it cannot update a copy someone placed under Program Files.
-        (true, false) => Some(InstallKind::Nsis { dir }),
+        (true, false) => Some(InstallKind::Nsis {
+            dir,
+            frontend: if winui {
+                Frontend::WinUi
+            } else {
+                Frontend::Gpui
+            },
+        }),
         (false, true) => Some(InstallKind::Msi { dir }),
         _ => None,
     }
@@ -565,13 +603,18 @@ fn windows_apply_script(
     pids: &[u32],
 ) -> Option<String> {
     let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
-    let (InstallKind::Nsis { dir } | InstallKind::Msi { dir }) = kind else {
-        return None;
+    let dir = match kind {
+        InstallKind::Nsis { dir, .. } | InstallKind::Msi { dir } => dir,
+        _ => return None,
     };
-    let app = dir
-        .join(format!("{}.exe", flavor.binary("kopuz")))
-        .display()
-        .to_string();
+    let launch = match kind {
+        InstallKind::Nsis {
+            frontend: Frontend::WinUi,
+            ..
+        } => "Kopuz.exe".to_string(),
+        _ => format!("{}.exe", flavor.binary("kopuz")),
+    };
+    let app = dir.join(launch).display().to_string();
     let dir = dir.display().to_string();
     let installer = installer.display().to_string();
     let pids = pids
@@ -583,13 +626,13 @@ fn windows_apply_script(
     let run = match kind {
         // NSIS takes `/D=` unquoted and only as the last argument.
         InstallKind::Nsis { .. } => format!(
-            "(Start-Process -FilePath {} -ArgumentList {} -PassThru).WaitForExit()",
+            "$installer = Start-Process -FilePath {} -ArgumentList {} -PassThru; $installer.WaitForExit(); $ok = $installer.ExitCode -eq 0",
             quote(&installer),
             quote(&format!("/S /D={dir}")),
         ),
         // Basic UI, so a per-machine install can still raise the UAC prompt.
         _ => format!(
-            "(Start-Process -FilePath 'msiexec.exe' -ArgumentList {} -PassThru).WaitForExit()",
+            "$installer = Start-Process -FilePath 'msiexec.exe' -ArgumentList {} -PassThru; $installer.WaitForExit(); $ok = $installer.ExitCode -eq 0",
             quote(&format!(
                 "/i \"{installer}\" /passive /norestart INSTALLDIR=\"{dir}\""
             )),
@@ -599,7 +642,7 @@ fn windows_apply_script(
         "Wait-Process -Id {pids} -Timeout 60 -ErrorAction SilentlyContinue\n\
          {run}\n\
          Remove-Item -LiteralPath {} -ErrorAction SilentlyContinue\n\
-         Start-Process -FilePath {}\n",
+         if ($ok) {{ Start-Process -FilePath {} }}\n",
         quote(&installer),
         quote(&app),
     ))
@@ -757,6 +800,7 @@ mod tests {
     fn nsis() -> InstallKind {
         InstallKind::Nsis {
             dir: PathBuf::from(r"C:\Users\kyan\AppData\Local\Kopuz"),
+            frontend: Frontend::Gpui,
         }
     }
 
@@ -919,21 +963,32 @@ mod tests {
         let machine = Path::new(r"C:\PROGRAM FILES\Kopuz");
         let lookalike = Path::new(r"C:\Program Files Extra\Kopuz");
         let portable = Path::new(r"D:\Apps\Kopuz");
-        let classify =
-            |dir: &Path, uninstaller| classify_windows_install(dir, uninstaller, &program_files);
+        let classify = |dir: &Path, uninstaller, winui| {
+            classify_windows_install(dir, uninstaller, &program_files, winui)
+        };
 
         assert!(matches!(
-            classify(user, true),
-            Some(InstallKind::Nsis { .. })
+            classify(user, true, false),
+            Some(InstallKind::Nsis {
+                frontend: Frontend::Gpui,
+                ..
+            })
         ));
         assert!(matches!(
-            classify(machine, false),
+            classify(user, true, true),
+            Some(InstallKind::Nsis {
+                frontend: Frontend::WinUi,
+                ..
+            })
+        ));
+        assert!(matches!(
+            classify(machine, false, false),
             Some(InstallKind::Msi { .. })
         ));
-        assert_eq!(classify(machine, true), None);
-        assert_eq!(classify(lookalike, false), None);
-        assert_eq!(classify(portable, false), None);
-        assert_eq!(classify(user, false), None);
+        assert_eq!(classify(machine, true, false), None);
+        assert_eq!(classify(lookalike, false, false), None);
+        assert_eq!(classify(portable, false, false), None);
+        assert_eq!(classify(user, false, false), None);
     }
 
     #[test]
@@ -959,11 +1014,10 @@ mod tests {
         assert!(nsis_script.contains("Wait-Process -Id 42,7"));
         assert!(nsis_script.contains(r"'/S /D=C:\Users\kyan\AppData\Local\Kopuz'"));
         // The host's separator joins `kopuz.exe` on, so only Windows itself writes a backslash there.
-        let relaunch = nsis_script.lines().last().expect("a relaunch line");
         assert!(
-            relaunch.starts_with(r"Start-Process -FilePath 'C:\Users\kyan\AppData\Local\Kopuz")
+            nsis_script.contains(r"Start-Process -FilePath 'C:\Users\kyan\AppData\Local\Kopuz")
         );
-        assert!(relaunch.ends_with("kopuz.exe'"));
+        assert!(nsis_script.contains("kopuz.exe'"));
 
         let msi_script =
             windows_apply_script(Flavor::Stable, &msi(), Path::new(r"C:\Temp\it's.msi"), &[1])
@@ -985,7 +1039,36 @@ mod tests {
         let installer = Path::new(r"C:\Temp\kopuz-update\Kopuz-Nightly_1.0.0_x64-setup.exe");
         let script =
             windows_apply_script(Flavor::Nightly, &nsis(), installer, &[1]).expect("nsis script");
-        let relaunch = script.lines().last().expect("a relaunch line");
-        assert!(relaunch.ends_with("kopuz-nightly.exe'"), "{relaunch}");
+        assert!(script.contains("kopuz-nightly.exe'"), "{script}");
+    }
+
+    #[test]
+    fn winui_installs_pick_the_winui_asset_and_restart_kopuz_exe() {
+        let assets: Vec<_> = [
+            "Kopuz_1.0.0_x64-setup.exe",
+            "Kopuz_1.0.0_x64-setup.exe.sha256",
+            "Kopuz-WinUI_1.0.0_x64-setup.exe",
+            "Kopuz-WinUI_1.0.0_x64-setup.exe.sha256",
+            "Kopuz-Nightly-WinUI_1.0.0-nightly.20261217_x64-setup.exe",
+            "Kopuz-Nightly-WinUI_1.0.0-nightly.20261217_x64-setup.exe.sha256",
+        ]
+        .into_iter()
+        .map(asset)
+        .collect();
+        let winui = InstallKind::Nsis {
+            dir: PathBuf::from(r"C:\Users\kyan\AppData\Local\Programs\Kopuz WinUI"),
+            frontend: Frontend::WinUi,
+        };
+        let plan = select_asset(Flavor::Stable, winui.clone(), "x86_64", &assets).expect("winui");
+        assert_eq!(plan.asset_name, "Kopuz-WinUI_1.0.0_x64-setup.exe");
+        let script = windows_apply_script(
+            Flavor::Stable,
+            &winui,
+            Path::new(r"C:\Temp\Kopuz-WinUI_1.0.0_x64-setup.exe"),
+            &[1],
+        )
+        .expect("script");
+        assert!(script.contains("Kopuz.exe'"), "{script}");
+        assert!(!script.contains("kopuz-nightly.exe"), "{script}");
     }
 }

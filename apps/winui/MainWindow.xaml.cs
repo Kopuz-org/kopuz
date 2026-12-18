@@ -24,8 +24,10 @@ namespace Kopuz;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
-    private static readonly string SettingsDirectory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI");
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    private static readonly string SettingsDirectory = App.SettingsPath;
 
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherQueueTimer _noticeTimer;
@@ -33,14 +35,21 @@ public sealed partial class MainWindow : Window
     private readonly UISettings _colors = new();
     private CancellationTokenSource? _suggestions;
     private NowPlayingView? _nowPlaying;
+    private DebugOverlay? _debugOverlay;
+    private CancellationTokenSource? _dynamicTheme;
     private SidePane _pane = SidePane.None;
     private ElementTheme _theme;
 
     public MainWindow()
     {
+        Lifetime = _lifetime.Token;
         Daemon = new Daemon(DispatcherQueue);
         Session.Start(this, Daemon);
         InitializeComponent();
+        // Keep the initial English layout out of the first frame while the daemon supplies the locale.
+        Root.Opacity = 0;
+        Root.IsHitTestVisible = false;
+        Root.Loaded += (_, _) => { UiText.Apply(Nav); UiText.Apply(Root); };
 
         _noticeTimer = DispatcherQueue.CreateTimer();
         _noticeTimer.IsRepeating = false;
@@ -51,19 +60,28 @@ public sealed partial class MainWindow : Window
         _jobsTimer.Tick += (_, _) => _ = RefreshJobsAsync();
 
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Kopuz.ico"));
-        AppWindow.Resize(new SizeInt32(1320, 860));
+        var hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        var dpi = GetDpiForWindow(hwnd);
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var width = Math.Min((int)Math.Round(1320 * scale), work.Width);
+        var height = Math.Min((int)Math.Round(860 * scale), work.Height);
+        AppWindow.Resize(new SizeInt32(width, height));
         SetUpTitleBar();
         _theme = ReadTheme();
         ApplyTheme();
-        _colors.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() => ApplyTheme());
+        _colors.ColorValuesChanged += OnColorsChanged;
         Session.ConfigChanged += () =>
         {
             ApplyTheme();
             ApplyLayout();
+            _ = RefreshDynamicThemeAsync();
         };
 
         Daemon.PropertyChanged += OnDaemonChanged;
         Daemon.TrackChanged += UpdateMiniPlayer;
+        Daemon.TrackChanged += () => _ = SponsorBlock.LoadAsync(Daemon.Track);
+        Daemon.TrackChanged += () => _ = RefreshDynamicThemeAsync();
         Daemon.Noticed += OnDaemonNotice;
         Daemon.JobsChanged += () =>
         {
@@ -88,24 +106,40 @@ public sealed partial class MainWindow : Window
             () => { if (Daemon.CanTransport) Daemon.Toggle(); },
             () => { if (Daemon.CanTransport) Daemon.Next(); });
         _taskbarClock = DispatcherQueue.CreateTimer();
-        _taskbarClock.Interval = TimeSpan.FromSeconds(1);
-        _taskbarClock.Tick += (_, _) => UpdateTaskbar();
+        _taskbarClock.Interval = TimeSpan.FromMilliseconds(500);
+        var lastHeartbeat = Environment.TickCount64;
+        _taskbarClock.Tick += (_, _) =>
+        {
+            if (Environment.TickCount64 - lastHeartbeat >= 30_000)
+            {
+                lastHeartbeat = Environment.TickCount64;
+                WindowLog.Write($"heartbeat active={_active} connected={Daemon.Connected} playing={Daemon.Playing}");
+            }
+            UpdateTaskbar();
+            SponsorBlock.Tick(Daemon);
+        };
         _taskbarClock.Start();
         Daemon.StateChanged += UpdateTaskbar;
         if (SongToasts.Enabled) SongToasts.Register();
-        Activated += (_, args) => _active = args.WindowActivationState != WindowActivationState.Deactivated;
+        Activated += (_, args) =>
+        {
+            _active = args.WindowActivationState != WindowActivationState.Deactivated;
+            WindowLog.Write($"activation {args.WindowActivationState}");
+        };
         Daemon.TrackChanged += () => { if (Daemon.Track is { } track) _ = SongToasts.ShowAsync(track, _active); };
         Root.KeyDown += OnRootKeyDown;
+        InstallShortcuts();
         Closed += OnClosed;
 
         UpdateConnection();
         UpdatePlaylists();
         Navigate(typeof(HomePage));
         Daemon.Start();
+        _ = RevealIfOfflineAsync();
     }
 
     public Daemon Daemon { get; }
-    internal CancellationToken Lifetime => _lifetime.Token;
+    internal CancellationToken Lifetime { get; }
 
     private bool _closed;
     private Taskbar? _taskbar;
@@ -125,6 +159,7 @@ public sealed partial class MainWindow : Window
     /// <summary>With the tray setting on, closing hides the window and the music keeps playing.</summary>
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        WindowLog.Write($"closing quit={_quitting} tray={Session.Config?.MinimizeToTray}");
         if (_quitting || Session.Config?.MinimizeToTray != true) return;
         args.Cancel = true;
         _tray ??= new Tray(ShowFromTray, () => { if (Daemon.CanTransport) Daemon.Toggle(); }, () => { if (Daemon.CanTransport) Daemon.Next(); }, QuitFromTray);
@@ -145,9 +180,22 @@ public sealed partial class MainWindow : Window
         Close();
     }
 
+    internal void QuitForUpdate()
+    {
+        if (_closed) return;
+        _quitting = true;
+        _tray?.Dispose();
+        _tray = null;
+        Close();
+    }
+
+    private void OnColorsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() => ApplyTheme());
+
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        WindowLog.Write("closed: disposing");
         _closed = true;
+        _colors.ColorValuesChanged -= OnColorsChanged;
         _taskbarClock?.Stop();
         _taskbar?.Dispose();
         SongToasts.Unregister();
@@ -156,8 +204,12 @@ public sealed partial class MainWindow : Window
         _noticeTimer.Stop();
         _jobsTimer.Stop();
         AppWindow.Changed -= OnAppWindowChanged;
+        _dynamicTheme?.Cancel();
+        _dynamicTheme?.Dispose();
         _lifetime.Cancel();
+        _lifetime.Dispose();
         Daemon.Dispose();
+        WindowLog.Write("closed: disposed");
     }
 
     // ---- Title bar ----
@@ -174,13 +226,25 @@ public sealed partial class MainWindow : Window
         SearchBox.SizeChanged += (_, _) => UpdateDragRegions();
     }
 
+    private void OnTitleBarMirrored(object? sender, object args)
+    {
+        AppTitleBar.LayoutUpdated -= OnTitleBarMirrored;
+        UpdateDragRegions();
+    }
+
+    private (int Count, double Scale)? _lastRegions;
+
     private void UpdateDragRegions()
     {
         if (_closed) return;
         if (AppTitleBar.XamlRoot is null) return;
         var scale = AppTitleBar.XamlRoot.RasterizationScale;
-        RightInset.Width = new GridLength(AppWindow.TitleBar.RightInset / scale);
-        LeftInset.Width = new GridLength(Math.Max(4, AppWindow.TitleBar.LeftInset / scale));
+        // Windows reports physical insets. XAML reverses the grid columns in RTL.
+        var left = Math.Max(4, AppWindow.TitleBar.LeftInset / scale);
+        var right = AppWindow.TitleBar.RightInset / scale;
+        var rtl = AppTitleBar.FlowDirection == FlowDirection.RightToLeft;
+        LeadingInset.Width = new GridLength(rtl ? right : left);
+        TrailingInset.Width = new GridLength(rtl ? left : right);
         var rects = new List<RectInt32>();
         if (MiniPlayer.Visibility != Visibility.Visible)
         foreach (FrameworkElement element in new FrameworkElement[] { BackButton, SearchBox, SourceButton })
@@ -190,7 +254,11 @@ public sealed partial class MainWindow : Window
             rects.Add(new RectInt32((int)Math.Round(bounds.X * scale), (int)Math.Round(bounds.Y * scale),
                 (int)Math.Round(bounds.Width * scale), (int)Math.Round(bounds.Height * scale)));
         }
+        var changed = _lastRegions != (rects.Count, scale);
+        if (changed) WindowLog.Write($"setting drag regions count={rects.Count} scale={scale}");
         InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(NonClientRegionKind.Passthrough, rects.ToArray());
+        _lastRegions = (rects.Count, scale);
+        if (changed) WindowLog.Write("drag regions set");
     }
 
     private void UpdateCaptionColors()
@@ -198,9 +266,17 @@ public sealed partial class MainWindow : Window
         if (_closed) return;
         var bar = AppWindow.TitleBar;
         var immersive = NowPlayingHost.Visibility == Visibility.Visible || MiniPlayer.Visibility == Visibility.Visible;
+        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        // The default glyphs follow the OS theme, so keep them only while the app does too.
+        if (!immersive && _look == Look.Windows && _theme == ElementTheme.Default)
+        {
+            bar.ButtonForegroundColor = bar.ButtonInactiveForegroundColor = null;
+            bar.ButtonHoverBackgroundColor = bar.ButtonHoverForegroundColor = null;
+            bar.ButtonPressedBackgroundColor = bar.ButtonPressedForegroundColor = null;
+            return;
+        }
         var dark = immersive || Root.ActualTheme == ElementTheme.Dark;
         var foreground = dark ? Colors.White : Colors.Black;
-        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
         bar.ButtonForegroundColor = foreground;
         bar.ButtonInactiveForegroundColor = dark ? Color.FromArgb(255, 150, 150, 150) : Color.FromArgb(255, 110, 110, 110);
         bar.ButtonHoverBackgroundColor = dark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0);
@@ -263,6 +339,8 @@ public sealed partial class MainWindow : Window
             global::Kopuz.Theme.Current = value;
             global::Kopuz.Theme.SaveLook(value);
             ApplyTheme();
+            _ = RefreshDynamicThemeAsync();
+            UiText.Apply(Root);
         }
     }
 
@@ -278,7 +356,71 @@ public sealed partial class MainWindow : Window
         Player.BorderOnTop = !top;
         SourceButton.Visibility = config.ShowSourceToggle && NowPlayingHost.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         ContentFrame.ContentTransitions = config.ReduceAnimations ? null : new Microsoft.UI.Xaml.Media.Animation.TransitionCollection { new Microsoft.UI.Xaml.Media.Animation.NavigationThemeTransition() };
+        var language = WireText.ActiveLocale;
+        WireText.ApplyLanguage(config.Language);
+        var direction = WireText.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        if (Root.FlowDirection != direction)
+        {
+            Root.FlowDirection = direction;
+            // Mirroring moves the interactive regions without necessarily resizing the controls.
+            AppTitleBar.LayoutUpdated -= OnTitleBarMirrored;
+            AppTitleBar.LayoutUpdated += OnTitleBarMirrored;
+        }
+        if (language != WireText.ActiveLocale)
+        {
+            if (_palette is not null)
+            {
+                _palette.Close(restoreFocus: false);
+                Root.Children.Remove(_palette);
+                _palette = null;
+            }
+            UiText.Apply(Nav);
+            UiText.Apply(Root);
+            UpdateSource();
+            UpdateMiniPlayer();
+            Player.RefreshLanguage();
+            if (ContentFrame.Content is KopuzPage page) page.RefreshLanguage();
+            _firstRun?.RefreshLanguage();
+        }
+        if (!_languageRead) RevealRoot();
+        _languageRead = true;
         UpdateDragRegions();
+    }
+
+    private async Task RefreshDynamicThemeAsync()
+    {
+        if (_closed) return;
+        var mode = Session.Config?.Theme;
+        if (_look != Look.Kopuz || mode is not ("album-art" or "live")) return;
+        _dynamicTheme?.Cancel();
+        _dynamicTheme?.Dispose();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+        _dynamicTheme = cts;
+        try
+        {
+            var palette = await global::Kopuz.Theme.ExtractTrackPaletteAsync(Daemon.Track, mode, cts.Token);
+            if (!cts.IsCancellationRequested)
+            {
+                Palette.Live = palette;
+                ApplyTheme(force: true);
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_dynamicTheme, cts)) _dynamicTheme = null;
+            cts.Dispose();
+        }
+    }
+
+    internal void ToggleDebugOverlay()
+    {
+        if (_debugOverlay is null)
+        {
+            _debugOverlay = new DebugOverlay();
+            Grid.SetRowSpan(_debugOverlay, 3);
+            Root.Children.Add(_debugOverlay);
+        }
+        _debugOverlay.Toggle();
     }
 
     internal Palette CurrentPalette => Palette.Resolve(Session.Config?.Theme, Session.Config);
@@ -297,15 +439,27 @@ public sealed partial class MainWindow : Window
                 ElementTheme.Light => false,
                 _ => Palette.Luminance(_colors.GetColorValue(UIColorType.Background)) < 0.5,
             };
-            var key = $"{palette?.Name}|{palette?.GetHashCode()}|{dark}|{requested}";
+            var highContrast = global::Kopuz.Theme.HighContrast;
+            var key = $"{palette?.Name}|{palette?.GetHashCode()}|{dark}|{requested}|{highContrast}";
             if (!force && key == _appliedKey) return;
             _appliedKey = key;
             global::Kopuz.Theme.Fill(Root.Resources, palette, dark);
-            SystemBackdrop = palette is null ? new Microsoft.UI.Xaml.Media.MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base } : null;
-            Root.Background = palette is null ? null : new Microsoft.UI.Xaml.Media.SolidColorBrush(Palette.Parse(palette.Bg));
+            if (palette is null && !highContrast)
+            {
+                if (SystemBackdrop is not Microsoft.UI.Xaml.Media.MicaBackdrop)
+                    SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base };
+            }
+            else
+            {
+                SystemBackdrop = null;
+            }
+            // High Contrast drops the palette's foregrounds, so its background must go too or system text lands on it.
+            Root.Background = highContrast
+                ? global::Kopuz.Theme.Brush("ApplicationPageBackgroundThemeBrush")
+                : palette is null ? null : new Microsoft.UI.Xaml.Media.SolidColorBrush(Palette.Parse(palette.Bg));
             // Theme resources re-resolve only on a theme change, so flip through the other theme.
             Root.RequestedTheme = dark ? ElementTheme.Light : ElementTheme.Dark;
-            Root.RequestedTheme = requested == ElementTheme.Default ? (dark ? ElementTheme.Dark : ElementTheme.Light) : requested;
+            Root.RequestedTheme = requested;
             UpdateCaptionColors();
             ApplyShell();
         }
@@ -370,6 +524,7 @@ public sealed partial class MainWindow : Window
             case "Activity": Navigate(typeof(ActivityPage)); break;
             case "Downloader": Navigate(typeof(DownloaderPage)); break;
             case "Sources": Navigate(typeof(SourcesPage)); break;
+            case "Hub": Navigate(typeof(HubPage)); break;
         }
     }
 
@@ -452,7 +607,7 @@ public sealed partial class MainWindow : Window
         if (Session.CanEditPlaylists)
             PlaylistsItem.MenuItems.Add(new NavigationViewItem
             {
-                Content = "New playlist", Tag = "NewPlaylist", SelectsOnInvoked = false,
+                Content = WireText.T("New playlist"), Tag = "NewPlaylist", SelectsOnInvoked = false,
                 Icon = new FontIcon { Glyph = "" },
             });
         PlaylistSeparator.Visibility = Visibility.Collapsed;
@@ -463,7 +618,14 @@ public sealed partial class MainWindow : Window
 
     private void OnDaemonChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is nameof(Daemon.Connected)) UpdateConnection();
+        if (args.PropertyName is nameof(Daemon.Playing) or nameof(Daemon.Connected))
+            WindowLog.Write($"daemon connected={Daemon.Connected} playing={Daemon.Playing}");
+        if (args.PropertyName is nameof(Daemon.Connected))
+        {
+            UpdateConnection();
+            // The track can arrive before the connection is up, when its load was refused; retry it now.
+            if (Daemon.Connected) _ = SponsorBlock.LoadAsync(Daemon.Track);
+        }
         if (args.PropertyName is nameof(Daemon.CommandError) && Daemon.CommandError.Length > 0)
             ShowNotice(Daemon.CommandError, InfoBarSeverity.Error);
     }
@@ -474,7 +636,10 @@ public sealed partial class MainWindow : Window
         if (Daemon.Connected)
         {
             _ = Session.RefreshAsync();
+            _ = CheckFirstRunAsync();
             _ = RefreshJobsAsync();
+            _ = Extras.RefreshJamAsync();
+            _ = Extras.DrainListenLinksAsync();
         }
         else
         {
@@ -488,7 +653,7 @@ public sealed partial class MainWindow : Window
     {
         var source = Session.Source;
         var offline = Session.Network is { } network && network.OfflineMode != OfflineMode.Off;
-        SourceText.Text = !Daemon.Connected ? "Connecting…" : source?.Name ?? "No source";
+        SourceText.Text = !Daemon.Connected ? WireText.T("Connecting…") : source?.Name ?? WireText.T("No source");
         StatusDot.Fill = global::Kopuz.Theme.Brush(
             !Daemon.Connected ? "SystemFillColorCautionBrush" : offline ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush");
         OfflineBadge.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
@@ -523,7 +688,7 @@ public sealed partial class MainWindow : Window
         var offlineItem = new ToggleMenuFlyoutItem { Text = "Offline mode", IsChecked = offline, Icon = new FontIcon { Glyph = "" } };
         offlineItem.Click += (_, _) => _ = SetOfflineAsync(offlineItem.IsChecked);
         SourceMenu.Items.Add(offlineItem);
-        Actions.Add(SourceMenu, "Manage music sources…", "", () => Navigate(typeof(SourcesPage)));
+        Actions.Add(SourceMenu, "Manage sources…", "", () => Navigate(typeof(SourcesPage)));
     }
 
     private async Task RefreshJobsAsync()
@@ -548,11 +713,27 @@ public sealed partial class MainWindow : Window
 
     // ---- Notices ----
 
+    private bool _languageRead;
+
+    private void RevealRoot()
+    {
+        Root.Opacity = 1;
+        Root.IsHitTestVisible = true;
+    }
+
+    private async Task RevealIfOfflineAsync()
+    {
+        // The connection error and retry controls must remain available without a daemon.
+        await Task.Delay(1000);
+        if (!_closed && !_languageRead) RevealRoot();
+    }
+
     internal void ShowNotice(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
     {
+        Notice.ActionButton = null;
         Notice.Severity = severity;
         Notice.Title = "";
-        Notice.Message = message;
+        Notice.Message = WireText.T(message);
         Notice.IsOpen = true;
         _noticeTimer.Stop();
         _noticeTimer.Interval = TimeSpan.FromSeconds(severity == InfoBarSeverity.Error ? 9 : 5);
@@ -601,13 +782,13 @@ public sealed partial class MainWindow : Window
             Grid.SetRowSpan(NowPlayingHost, 3);
             NowPlayingHost.Visibility = Visibility.Visible;
             Canvas.SetZIndex(AppTitleBar, 3);
-            SearchBox.Visibility = SourceButton.Visibility = Identity.Visibility = Visibility.Collapsed;
-            BackButton.IsEnabled = true;
+            BackButton.Visibility = SearchBox.Visibility = SourceButton.Visibility = Identity.Visibility = Visibility.Collapsed;
             _nowPlaying.Activate();
         }
         else
         {
             NowPlayingHost.Visibility = Visibility.Collapsed;
+            BackButton.Visibility = _look == Look.Kopuz ? Visibility.Collapsed : Visibility.Visible;
             SearchBox.Visibility = SourceButton.Visibility = Identity.Visibility = Visibility.Visible;
             BackButton.IsEnabled = ContentFrame.CanGoBack;
             _nowPlaying?.Deactivate();
@@ -638,8 +819,10 @@ public sealed partial class MainWindow : Window
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_closed) return;
+        if (args.DidVisibilityChange) WindowLog.Write($"visibility {sender.IsVisible}");
         if (args.DidSizeChange) UpdateDragRegions();
         if (!args.DidPresenterChange) return;
+        WindowLog.Write($"presenter {sender.Presenter.Kind}");
         var mini = sender.Presenter.Kind == AppWindowPresenterKind.CompactOverlay;
         // The palette sits above everything and would cover the mini player's controls.
         if (mini) _palette?.Close();
@@ -655,7 +838,7 @@ public sealed partial class MainWindow : Window
     private void UpdateMiniPlayer()
     {
         var track = Daemon.Connected ? Daemon.Track : null;
-        MiniTitle.Text = track?.Title ?? "Nothing playing";
+        MiniTitle.Text = track?.Title ?? WireText.T("Nothing playing");
         MiniArtist.Text = track?.Artist ?? "";
         Art.SetKey(MiniBackdrop, MiniPlayer.Visibility == Visibility.Visible ? Art.For(track) : null);
     }
@@ -771,6 +954,12 @@ public sealed partial class MainWindow : Window
     {
         if (MiniPlayer.Visibility == Visibility.Visible) AppWindow.SetPresenter(AppWindowPresenterKind.Default);
         else EnterMiniPlayer();
+        args.Handled = true;
+    }
+
+    private void OnDebugOverlayKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        ToggleDebugOverlay();
         args.Handled = true;
     }
 

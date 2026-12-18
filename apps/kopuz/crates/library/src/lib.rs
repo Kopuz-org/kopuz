@@ -971,7 +971,7 @@ impl Library {
             // Photos found arrive as a tracks invalidation, which reads this window again.
             if !missing.is_empty() {
                 Link::global(cx).fire(cx, "refresh artist artwork", move |api| async move {
-                    api.refresh_artist_artwork(missing).await
+                    api.refresh_artist_artwork(missing, false).await
                 });
             }
         }

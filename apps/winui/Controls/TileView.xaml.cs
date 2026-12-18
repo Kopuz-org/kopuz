@@ -23,7 +23,6 @@ public sealed partial class TileView : UserControl
         set => SetValue(SizeProperty, value);
     }
 
-
     private Tile? Tile => DataContext as Tile;
 
     private void Apply()

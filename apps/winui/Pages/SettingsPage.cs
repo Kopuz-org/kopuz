@@ -25,7 +25,7 @@ public sealed partial class SettingsPage : KopuzPage
     protected override void ShowDisconnected()
     {
         _body.Children.Clear();
-        _body.Children.Add(new TextBlock { Text = "Settings", Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 16) });
+        _body.Children.Add(new TextBlock { Text = WireText.T("Settings"), Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 16) });
         AddAppearance();
         _body.Children.Add(Disconnected());
     }
@@ -38,9 +38,9 @@ public sealed partial class SettingsPage : KopuzPage
         _view = await Session.Daemon.Api.GetConfigAsync(new GetConfigRequest(), cancellationToken: token);
         token.ThrowIfCancellationRequested();
         _body.Children.Clear();
-        _body.Children.Add(new TextBlock { Text = "Settings", Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 8) });
+        _body.Children.Add(new TextBlock { Text = WireText.T("Settings"), Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 8) });
         var tabs = new SelectorBar { Margin = new Thickness(-12, 0, 0, 0) };
-        foreach (var category in Categories) tabs.Items.Add(new SelectorBarItem { Text = category, Tag = category });
+        foreach (var category in Categories) tabs.Items.Add(new SelectorBarItem { Text = WireText.T(category), Tag = category });
         tabs.SelectedItem = tabs.Items.First(item => (string)item.Tag == _category);
         tabs.SelectionChanged += (sender, _) =>
         {
@@ -82,10 +82,16 @@ public sealed partial class SettingsPage : KopuzPage
 
     private static Style Res(string key) => (Style)Application.Current.Resources[key];
 
-    private void Header(string text) => _body.Children.Add(new TextBlock
+    private void Header(string text)
     {
-        Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(1, 30, 0, 6),
-    });
+        text = WireText.T(text);
+        var header = new TextBlock
+        {
+            Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 28, 0, 8),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHeadingLevel(header, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
+        _body.Children.Add(header);
+    }
 
     private Border Card(string glyph, string title, string? description, FrameworkElement? control, SettingKey? key = null)
     {
@@ -95,8 +101,8 @@ public sealed partial class SettingsPage : KopuzPage
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
-        text.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
-        var note = description;
+        text.Children.Add(new TextBlock { Text = WireText.T(title), TextWrapping = TextWrapping.Wrap });
+        var note = description is null ? null : WireText.T(description);
         if (key is { } setting && _view?.Locks.FirstOrDefault(entry => entry.Key == setting) is { } locked)
         {
             if (control is not null) Lock(control);
@@ -119,7 +125,10 @@ public sealed partial class SettingsPage : KopuzPage
             control.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(control, 2);
             grid.Children.Add(control);
-            if (control is not ToggleSwitch) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, title);
+            if (control is StackPanel panel && panel.Children.OfType<Slider>().FirstOrDefault() is { } innerSlider)
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(innerSlider, title);
+            else
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, title);
         }
         var card = new Border { Style = Res("Card"), Padding = new Thickness(16, 12, 16, 12), Child = grid, CornerRadius = new CornerRadius(4) };
         _body.Children.Add(card);
@@ -152,13 +161,25 @@ public sealed partial class SettingsPage : KopuzPage
     }
 
     /// <summary>True only when the daemon applied the edit; a refusal (a managed setting) is a successful RPC.</summary>
-    private static async Task<bool> ApplyAsync(ConfigEdit edit)
+    private static Button Share(CustomTheme theme)
+    {
+        var share = new Button { Content = WireText.T("Share…") };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(share, $"Share {theme.Name} with the community");
+        share.Click += (_, _) => _ = Extras.SubmitThemeAsync(theme);
+        return share;
+    }
+
+    internal static async Task<bool> ApplyAsync(ConfigEdit edit)
     {
         try
         {
             var report = await Session.Daemon.Api.EditConfigAsync(new EditConfigRequest { Edits = { edit } }, cancellationToken: Session.Lifetime);
             var refused = report.Outcomes.FirstOrDefault(outcome => outcome.OutcomeCase != EditOutcome.OutcomeOneofCase.Applied);
-            if (refused is null) return true;
+            if (refused is null)
+            {
+                if (edit.HasLanguage) await Session.RefreshConfigAsync();
+                return true;
+            }
             Session.Notify(refused.Invalid?.Reason ?? "That setting is managed elsewhere and can't change here.", InfoBarSeverity.Warning);
             return false;
         }
@@ -185,7 +206,18 @@ public sealed partial class SettingsPage : KopuzPage
             {
                 var updated = _gain.Clone();
                 change(updated);
-                if (await ApplyAsync(new ConfigEdit { ReplayGain = updated })) _gain = updated;
+                // Heard at once while the setting saves, as GPUI previews it.
+                try { await Session.Daemon.Api.PreviewReplayGainAsync(updated, cancellationToken: Session.Lifetime); }
+                catch (RpcException) { }
+                if (await ApplyAsync(new ConfigEdit { ReplayGain = updated }))
+                {
+                    _gain = updated;
+                }
+                else
+                {
+                    try { await Session.Daemon.Api.PreviewReplayGainAsync(_gain, cancellationToken: Session.Lifetime); }
+                    catch (RpcException) { }
+                }
             }
             finally
             {
@@ -196,14 +228,14 @@ public sealed partial class SettingsPage : KopuzPage
 
     private ToggleSwitch Toggle(bool value, Func<bool, ConfigEdit?> edit)
     {
-        var toggle = new ToggleSwitch { IsOn = value, OnContent = "On", OffContent = "Off", MinWidth = 0 };
+        var toggle = new ToggleSwitch { IsOn = value, OnContent = WireText.T("On"), OffContent = WireText.T("Off"), MinWidth = 0 };
         toggle.Toggled += (_, _) => Apply(edit(toggle.IsOn));
         return toggle;
     }
 
     private ComboBox Picker<T>(T value, IEnumerable<Choice<T>> options, Func<T, ConfigEdit?> edit)
     {
-        var choices = options.ToArray();
+        var choices = options.Select(option => typeof(T).IsEnum ? option with { Label = WireText.T(option.Label) } : option).ToArray();
         var box = new ComboBox { ItemsSource = choices, MinWidth = 220 };
         box.SelectedItem = choices.FirstOrDefault(choice => EqualityComparer<T>.Default.Equals(choice.Value, value)) ?? choices.FirstOrDefault();
         box.SelectionChanged += (_, _) =>
@@ -227,9 +259,15 @@ public sealed partial class SettingsPage : KopuzPage
             Reload();
         };
         Card("", "Look", "Windows uses Mica and your accent colour. Kopuz uses the Kopuz app's themes.", look);
+        if (Session.Config is { } cfg)
+        {
+            var langs = WireText.AvailableLocales.Select(entry => new Choice<string>(entry.Code == "auto" ? WireText.T(entry.Label) : entry.Label, entry.Code));
+            Card("", "Language", "Choose the display language or follow Windows.",
+                Picker(string.IsNullOrEmpty(cfg.Language) ? "auto" : cfg.Language, langs, value => new ConfigEdit { Language = value }), SettingKey.Language);
+        }
         if (Session.Window.Look == Look.Windows)
         {
-            var themes = new[] { new Choice<ElementTheme>("Use system setting", ElementTheme.Default), new("Light", ElementTheme.Light), new("Dark", ElementTheme.Dark) };
+            var themes = new[] { new Choice<ElementTheme>(WireText.T("Use system setting"), ElementTheme.Default), new(WireText.T("Light"), ElementTheme.Light), new(WireText.T("Dark"), ElementTheme.Dark) };
             var theme = new ComboBox { ItemsSource = themes, MinWidth = 220, SelectedItem = themes.First(choice => choice.Value == Session.Window.Theme) };
             theme.SelectionChanged += (_, _) =>
             {
@@ -252,28 +290,31 @@ public sealed partial class SettingsPage : KopuzPage
     private void AddCustomThemes()
     {
         Header("Custom themes");
-        var create = new Button { Content = "New theme…" };
+        var create = new Button { Content = WireText.T("New theme…") };
         create.Click += async (_, _) =>
         {
             if (await ThemeEditor.EditAsync(null, null, Session.Window.CurrentPalette) is not null) Reload();
         };
         Card("\uE710", "Make your own", "Start from the current theme and change any of its 13 colours.", create, SettingKey.CustomThemes);
+        var community = new Button { Content = WireText.T("Browse") };
+        community.Click += (_, _) => _ = Extras.BrowseCommunityThemesAsync(Reload);
+        Card("\uE774", "Community themes", "Themes other Kopuz users made and shared.", community);
         if (Session.Config?.CustomThemes is not { Count: > 0 } custom) return;
         foreach (var (id, theme) in custom.OrderBy(entry => entry.Value.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            var edit = new Button { Content = "Edit…" };
+            var edit = new Button { Content = WireText.T("Edit…") };
             edit.Click += async (_, _) =>
             {
                 if (await ThemeEditor.EditAsync(id, theme, null) is not null) Reload();
             };
-            var delete = new Button { Content = "Delete" };
+            var delete = new Button { Content = WireText.T("Delete") };
             delete.Click += async (_, _) =>
             {
                 await ThemeEditor.DeleteAsync(id, theme);
                 Reload();
             };
             Card("\uE790", theme.Name.Length > 0 ? theme.Name : id, Session.Config?.Theme == id ? "In use" : null,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { edit, delete } }, SettingKey.CustomThemes);
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { edit, Share(theme), delete } }, SettingKey.CustomThemes);
         }
     }
 
@@ -310,7 +351,7 @@ public sealed partial class SettingsPage : KopuzPage
         }), SettingKey.OutputDevice);
         Card("", "Exclusive mode", "Take sole control of the device for bit-perfect output.",
             Toggle(config.ExclusiveOutput, value => new ConfigEdit { ExclusiveOutput = value }), SettingKey.ExclusiveOutput);
-        Card("", "When the output device changes", null, Picker(config.DeviceChangeBehavior,
+        Card("", "On output device change", null, Picker(config.DeviceChangeBehavior,
             [new("Keep playing", DeviceChangeBehavior.Resume), new("Pause", DeviceChangeBehavior.Pause)],
             value => new ConfigEdit { DeviceChangeBehavior = value }), SettingKey.DeviceChangeBehavior);
         Card("", "Sample rate", null, Picker(config.SampleRateMode,
@@ -344,25 +385,28 @@ public sealed partial class SettingsPage : KopuzPage
             Toggle(!config.HasSmartCrossfade || config.SmartCrossfade, value => new ConfigEdit { SmartCrossfade = value }), SettingKey.SmartCrossfade);
         Card("", "Keep the music going", "Play similar songs when the queue runs out.",
             Toggle(config.AutoplayRadio, value => new ConfigEdit { AutoplayRadio = value }), SettingKey.AutoplayRadio);
-        Card("", "Skip explicit songs", null,
+        Card("", "Skip explicit tracks", null,
             Toggle(config.SkipExplicit, value => new ConfigEdit { SkipExplicit = value }), SettingKey.SkipExplicit);
+        var sponsorBlock = new ToggleSwitch { IsOn = SponsorBlock.Enabled, OnContent = WireText.T("On"), OffContent = WireText.T("Off"), MinWidth = 0 };
+        sponsorBlock.Toggled += (_, _) => SponsorBlock.Enabled = sponsorBlock.IsOn;
+        Card("", "Skip non-music segments (SponsorBlock)", "Skip intros, outros, and sponsor segments on supported sources.", sponsorBlock);
         AddPlaybackMore(config);
     }
 
     private void AddLibrary()
     {
         Header("Library");
-        var sources = new Button { Content = "Manage" };
+        var sources = new Button { Content = WireText.T("Manage") };
         sources.Click += (_, _) => Session.Navigate(typeof(SourcesPage));
-        Card("", "Music sources", Session.Source is { } source ? $"Playing from {source.Name}" : "No source selected", sources);
+        Card("", "Music sources", Session.Source is { } source ? WireText.F("Listening from { $source }", source.Name) : "No source selected", sources);
         var capabilities = Session.Capabilities;
         if (capabilities.ScanFolders || capabilities.Sync)
         {
-            var refresh = new Button { Content = capabilities.ScanFolders ? "Scan now" : "Sync now" };
+            var refresh = new Button { Content = WireText.T(capabilities.ScanFolders ? "Scan now" : "Sync now") };
             refresh.Click += (_, _) => _ = Actions.RefreshLibraryAsync();
             Card("", capabilities.ScanFolders ? "Scan music folders" : "Sync library", "Pick up songs added or changed since the last time.", refresh);
         }
-        var offline = new ToggleSwitch { IsOn = Session.Network is { } network && network.OfflineMode != OfflineMode.Off, OnContent = "On", OffContent = "Off" };
+        var offline = new ToggleSwitch { IsOn = Session.Network is { } network && network.OfflineMode != OfflineMode.Off, OnContent = WireText.T("On"), OffContent = WireText.T("Off") };
         offline.Toggled += async (_, _) =>
         {
             try
@@ -376,7 +420,7 @@ public sealed partial class SettingsPage : KopuzPage
             }
         };
         Card("", "Offline mode", "Only play what's downloaded or cached, and stay off the network.", offline);
-        var activity = new Button { Content = "Open" };
+        var activity = new Button { Content = WireText.T("Open") };
         activity.Click += (_, _) => Session.Navigate(typeof(ActivityPage), "Listening");
         Card("", "Listening history", "Your last 30 days of plays.", activity);
     }
@@ -387,6 +431,9 @@ public sealed partial class SettingsPage : KopuzPage
         var version = typeof(SettingsPage).Assembly.GetName().Version?.ToString(3) ?? "";
         Card("", "Kopuz for Windows", Format.Join(version.Length > 0 && version != "0.0.0" ? $"Version {version}" : "Development build",
             Session.Daemon.Connected ? "Connected to the Kopuz service" : null), null);
+        var debugBtn = new Button { Content = WireText.T("Toggle overlay") };
+        debugBtn.Click += (_, _) => Session.Window.ToggleDebugOverlay();
+        Card("", "Debug overlay", "Show live daemon, output route, and playback diagnostics (Ctrl+Shift+D).", debugBtn);
         Card("", "Keyboard shortcuts",
             "Ctrl+P play or pause · Ctrl+F next · Ctrl+B previous · Ctrl+E search · Alt+Left back · Media keys work anywhere", null);
     }
@@ -426,19 +473,19 @@ public sealed partial class SettingsPage : KopuzPage
             Slide(0, 95, 1, config.CoverArtDarkening, value => $"{value:0}%", value => new ConfigEdit { CoverArtDarkening = (uint)Math.Round(value) }), SettingKey.CoverArtDarkening);
         var path = new TextBlock { Text = config.CustomBackgroundPath.Length > 0 ? Path.GetFileName(config.CustomBackgroundPath) : "None",
             VerticalAlignment = VerticalAlignment.Center, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis };
-        var choose = new Button { Content = "Choose…" };
+        var choose = new Button { Content = WireText.T("Choose…") };
         choose.Click += async (_, _) =>
         {
             // Reload once the daemon has the new path; a cancelled pick leaves the page alone.
             if (await Dialogs.PickImageAsync() is not { } file) return;
             if (await ApplyAsync(new ConfigEdit { CustomBackgroundPath = file.Path })) Reload();
         };
-        var remove = new Button { Content = "Remove", IsEnabled = config.CustomBackgroundPath.Length > 0 };
+        var remove = new Button { Content = WireText.T("Remove"), IsEnabled = config.CustomBackgroundPath.Length > 0 };
         remove.Click += async (_, _) =>
         {
             if (await ApplyAsync(new ConfigEdit { CustomBackgroundPath = "" })) Reload();
         };
-        Card("", "Custom background image", "Shown behind the full-screen player instead of the cover.",
+        Card("", "Custom background", "Shown behind the full-screen player instead of the cover.",
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { path, choose, remove } }, SettingKey.CustomBackgroundPath);
     }
 
@@ -449,7 +496,7 @@ public sealed partial class SettingsPage : KopuzPage
             value => new ConfigEdit { BackBehavior = value }), SettingKey.BackBehavior);
         var fraction = config.VolumeScrollStep is > 0 and <= 1;
         var step = fraction ? config.VolumeScrollStep * 100 : config.VolumeScrollStep > 1 ? config.VolumeScrollStep : 5;
-        Card("", "Volume wheel step", "How far one turn of the mouse wheel moves the volume.",
+        Card("", "Volume scroll step", "How far one turn of the mouse wheel moves the volume.",
             Slide(1, 50, 1, step, value => $"{value:0}%", value => new ConfigEdit { VolumeScrollStep = (float)(fraction ? value / 100 : value) }), SettingKey.VolumeScrollStep);
         var capabilities = Session.Capabilities;
         if (capabilities.StreamQuality)
@@ -506,7 +553,7 @@ public sealed partial class SettingsPage : KopuzPage
             commit.Start();
         }
 
-        var enabled = new ToggleSwitch { IsOn = eq.Enabled, OnContent = "On", OffContent = "Off" };
+        var enabled = new ToggleSwitch { IsOn = eq.Enabled, OnContent = WireText.T("On"), OffContent = WireText.T("Off") };
         Card("", "Equalizer", "Shape the sound with ten bands.", enabled, SettingKey.Equalizer);
         var sliders = new List<Slider>();
         var preamp = new Slider { Minimum = -12, Maximum = 12, StepFrequency = 0.5, Value = eq.PreampDb, Width = 200 };
@@ -574,7 +621,13 @@ public sealed partial class SettingsPage : KopuzPage
         }
         _body.Children.Add(new Border { Style = Res("Card"), CornerRadius = new CornerRadius(4), Child = bands });
         if (eqLocked) Lock(bands);
-        void Gate() => bands.Opacity = preset.Opacity = preamp.Opacity = enabled.IsOn ? 1 : .5;
+        void Gate()
+        {
+            var open = !eqLocked && enabled.IsOn;
+            preset.IsEnabled = open;
+            preamp.IsEnabled = open;
+            foreach (var bandSlider in sliders) bandSlider.IsEnabled = open;
+        }
         enabled.Toggled += (_, _) =>
         {
             eq.Enabled = enabled.IsOn;
@@ -593,15 +646,16 @@ public sealed partial class SettingsPage : KopuzPage
             Toggle(config.RomanizeLyrics, value => new ConfigEdit { RomanizeLyrics = value }), SettingKey.RomanizeLyrics);
         Card("", "Prefer word-by-word lyrics", null,
             Toggle(config.PreferWordSyncedLyrics, value => new ConfigEdit { PreferWordSyncedLyrics = value }), SettingKey.PreferWordSyncedLyrics);
-        var latency = Session.Daemon.State is { HasOutputLatencyMs: true } state ? $" (now {state.OutputLatencyMs} ms)" : "";
+        var latency = Session.Daemon.State is { HasOutputLatencyMs: true } state ? $" ({state.OutputLatencyMs} ms)" : "";
         var offset = Slide(-2000, 2000, 50, config.LyricsOffsetMs, value => $"{value:+0;-0;0} ms", value => new ConfigEdit { LyricsOffsetMs = (int)Math.Round(value) });
+        var offsetSlider = offset.Children.OfType<Slider>().FirstOrDefault();
+        var offsetLocked = Locked(SettingKey.LyricsOffsetMs);
         void Follow(bool auto)
         {
-            offset.IsHitTestVisible = !auto;
-            offset.Opacity = auto ? .5 : 1;
+            if (offsetSlider is not null) offsetSlider.IsEnabled = !auto && !offsetLocked;
         }
         Follow(config.LyricsOffsetAuto);
-        var auto = new ToggleSwitch { IsOn = config.LyricsOffsetAuto, OnContent = "On", OffContent = "Off", MinWidth = 0 };
+        var auto = new ToggleSwitch { IsOn = config.LyricsOffsetAuto, OnContent = WireText.T("On"), OffContent = WireText.T("Off"), MinWidth = 0 };
         var reverting = false;
         auto.Toggled += async (_, _) =>
         {
@@ -617,7 +671,7 @@ public sealed partial class SettingsPage : KopuzPage
             auto.IsOn = !wanted;
             reverting = false;
         };
-        Card("", "Match the audio device's delay", $"Shift lyrics by the output latency Kopuz measures{latency}.", auto, SettingKey.LyricsOffsetAuto);
+        Card("", "Match the audio device's delay", WireText.T("Shift lyrics by the output delay measured by Kopuz.") + latency, auto, SettingKey.LyricsOffsetAuto);
         Card("", "Lyrics offset", "Positive shows lines later.", offset, SettingKey.LyricsOffsetMs);
     }
 
@@ -648,7 +702,7 @@ public sealed partial class SettingsPage : KopuzPage
             const double gb = 1024d * 1024 * 1024;
             Card("", "Cache size", null, Slide(1, 100, 1, Math.Max(1, cache.MaxBytes / gb), value => $"{value:0} GB",
                 value => new ConfigEdit { OfflineCacheMaxBytes = (ulong)(value * gb) }), SettingKey.OfflineCacheMaxBytes);
-            var clear = new Button { Content = "Clear cache", IsEnabled = cache.Tracks > 0 };
+            var clear = new Button { Content = WireText.T("Clear cache"), IsEnabled = cache.Tracks > 0 };
             clear.Click += async (_, _) =>
             {
                 if (!await Dialogs.ConfirmAsync("Clear the offline cache?", "Songs you streamed will need the network again. Downloads are kept.", "Clear")) return;
@@ -663,7 +717,7 @@ public sealed partial class SettingsPage : KopuzPage
         Header("Radio directories");
         foreach (var registry in config.RadioRegistries)
         {
-            var toggle = new ToggleSwitch { IsOn = registry.Enabled, OnContent = "On", OffContent = "Off" };
+            var toggle = new ToggleSwitch { IsOn = registry.Enabled, OnContent = WireText.T("On"), OffContent = WireText.T("Off") };
             toggle.Toggled += async (_, _) =>
             {
                 if (toggle.IsOn)
@@ -685,16 +739,17 @@ public sealed partial class SettingsPage : KopuzPage
             if (!registry.IsDefault)
             {
                 var delete = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(delete, "Remove directory");
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(delete, WireText.T("Remove directory"));
                 delete.Click += async (_, _) =>
                 {
+                    if (!await Dialogs.ConfirmAsync("Remove radio directory?", $"Remove \"{registry.Url}\" from your custom radio directories?", "Remove")) return;
                     if (await ApplyAsync(new ConfigEdit { RadioRegistries = new RadioRegistryOp { Remove = new RemoveRadioRegistry { Url = registry.Url } } })) Reload();
                 };
                 controls.Children.Add(delete);
             }
             Card("", registry.IsDefault ? "Kopuz radio directory" : registry.Url, registry.IsDefault ? registry.Url : null, controls, SettingKey.RadioRegistries);
         }
-        var add = new Button { Content = "Add directory…" };
+        var add = new Button { Content = WireText.T("Add directory…") };
         add.Click += async (_, _) =>
         {
             var url = new TextBox { Header = "Directory address", PlaceholderText = "https://" };
@@ -721,7 +776,7 @@ public sealed partial class SettingsPage : KopuzPage
             var artwork = await Session.Daemon.Api.GetArtworkSettingsAsync(new GetArtworkSettingsRequest(), cancellationToken: token);
             if (artwork.Fields.Count > 0)
             {
-                var edit = new Button { Content = "Settings…" };
+                var edit = new Button { Content = WireText.T("Settings…") };
                 edit.Click += async (_, _) =>
                 {
                     var form = new SchemaForm(artwork.Fields);
@@ -758,7 +813,7 @@ public sealed partial class SettingsPage : KopuzPage
             var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             if (integration.Fields.Count > 0)
             {
-                var configure = new Button { Content = "Settings…" };
+                var configure = new Button { Content = WireText.T("Settings…") };
                 configure.Click += async (_, _) =>
                 {
                     var form = new SchemaForm(integration.Fields);
@@ -780,6 +835,12 @@ public sealed partial class SettingsPage : KopuzPage
                 connect.Click += async (_, _) =>
                 {
                     connect.IsEnabled = false;
+                    if (!await Imports.CanOpenBrowserAsync())
+                    {
+                        Session.Notify("Kopuz can't open a browser here to connect this.", InfoBarSeverity.Warning);
+                        connect.IsEnabled = true;
+                        return;
+                    }
                     Session.Notify($"Finish connecting {name} in your browser…");
                     if (await Session.Try(cancel => Session.Daemon.Api.AuthenticateIntegrationAsync(new IntegrationId { Id = integration.Id }, cancellationToken: cancel).ResponseAsync))
                         Reload();
@@ -787,9 +848,31 @@ public sealed partial class SettingsPage : KopuzPage
                 };
                 controls.Children.Add(connect);
             }
+            if (integration.Connect == ConnectKind.BrowserProfile)
+            {
+                var fromBrowser = new Button { Content = integration.Configured ? "Connect again" : "Connect from browser" };
+                if (!integration.Configured) fromBrowser.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+                fromBrowser.Click += async (_, _) =>
+                {
+                    fromBrowser.IsEnabled = false;
+                    try
+                    {
+                        if (await Imports.IntegrationFromBrowserAsync(integration.Id, name)) Reload();
+                    }
+                    catch (Exception error) when (error is System.Runtime.InteropServices.COMException or RpcException)
+                    {
+                        Session.Notify(error is RpcException rpc ? rpc.Status.Detail : error.Message, InfoBarSeverity.Warning);
+                    }
+                    finally
+                    {
+                        fromBrowser.IsEnabled = true;
+                    }
+                };
+                controls.Children.Add(fromBrowser);
+            }
             if (integration.Configured)
             {
-                var clear = new Button { Content = "Disconnect" };
+                var clear = new Button { Content = WireText.T("Disconnect") };
                 clear.Click += async (_, _) =>
                 {
                     if (!await Dialogs.ConfirmAsync($"Disconnect {name}?", "Kopuz forgets its settings and sign-in.", "Disconnect")) return;
@@ -817,6 +900,18 @@ public sealed partial class SettingsPage : KopuzPage
         else if (available.Count == 0)
             _body.Children.Add(new TextBlock { Text = "Nothing new in the marketplace.", Style = Res("Secondary") });
         foreach (var plugin in available) PluginCard(plugin);
+        var integrations = new StackPanel { Spacing = 8 };
+        var integrationsHeading = new TextBlock
+        {
+            Text = "Live plugin panels",
+            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+            Margin = new Thickness(0, 12, 0, 4),
+            Visibility = Visibility.Collapsed,
+        };
+        _body.Children.Add(integrationsHeading);
+        _body.Children.Add(integrations);
+        await Controls.PluginPanels.PopulateIntegrationsAsync(integrations, token, () =>
+            integrationsHeading.Visibility = integrations.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed);
     }
 
     /// <summary>What installing <paramref name="plugin"/>, or its waiting update, agrees to: its hosts plus a marker per
@@ -848,7 +943,7 @@ public sealed partial class SettingsPage : KopuzPage
 
     private void PluginCard(PluginInfo plugin)
     {
-        var details = Format.Join(plugin.Author.Length > 0 ? $"by {plugin.Author}" : null,
+        var details = Format.Join(plugin.Author.Length > 0 ? WireText.F("by { $author }", plugin.Author) : null,
             plugin.HasInstalledVersion ? $"v{plugin.InstalledVersion}" : plugin.HasAvailableVersion ? $"v{plugin.AvailableVersion}" : null,
             plugin.System ? "Built in" : null,
             plugin.Network.Count > 0 ? $"Reaches {Hosts(plugin.Network)}" : null);
@@ -874,7 +969,7 @@ public sealed partial class SettingsPage : KopuzPage
             }
             if (plugin.HasInstalledVersion)
             {
-                var remove = new Button { Content = "Remove" };
+                var remove = new Button { Content = WireText.T("Remove") };
                 remove.Click += async (_, _) =>
                 {
                     if (!await Dialogs.ConfirmAsync($"Remove {plugin.Name}?", "Its settings go with it.", "Remove")) return;
@@ -889,7 +984,7 @@ public sealed partial class SettingsPage : KopuzPage
     private void AddGeneral(Config config)
     {
         Header("General");
-        var check = new Button { Content = "Check now" };
+        var check = new Button { Content = WireText.T("Check now") };
         check.Click += async (_, _) =>
         {
             check.IsEnabled = false;
@@ -907,19 +1002,31 @@ public sealed partial class SettingsPage : KopuzPage
         Card("", "Check for updates automatically", null,
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { check, Toggle(config.AutoCheckUpdates, value => new ConfigEdit { AutoCheckUpdates = value }) } },
             SettingKey.AutoCheckUpdates);
-        Card("", "Keep running in the notification area", "Closing the window keeps Kopuz playing from the tray.",
+        Card("", "Keep running in the notification area", "Closing the window keeps Kopuz running in the tray.",
             Toggle(config.MinimizeToTray, value => new ConfigEdit { MinimizeToTray = value }), SettingKey.MinimizeToTray);
-        var songToasts = new ToggleSwitch { IsOn = SongToasts.Enabled, OnContent = "On", OffContent = "Off", MinWidth = 0 };
+        var songToasts = new ToggleSwitch { IsOn = SongToasts.Enabled, OnContent = WireText.T("On"), OffContent = WireText.T("Off"), MinWidth = 0 };
         songToasts.Toggled += (_, _) => SongToasts.Enabled = songToasts.IsOn;
         Card("\uE7E7", "Notify me when the song changes", "Shows a Windows notification with the cover while Kopuz is in the background.", songToasts);
+
+        var shortcuts = new Button { Content = WireText.T("Edit") };
+        shortcuts.Click += (_, _) => _ = Controls.ShortcutSheet.ShowAsync();
+        Card("\uE765", "Keyboard shortcuts", "See every shortcut and change the keys. Ctrl+/ opens this anywhere.", shortcuts);
+
+        var setupAgain = new Button { Content = WireText.T("Run setup") };
+        setupAgain.Click += async (_, _) =>
+        {
+            await Controls.FirstRun.StoreAsync(false);
+            Session.Window.ShowFirstRun();
+        };
+        Card("\uE7BE", "Run setup again", "Walk through language, music, look, playback, services and privacy again.", setupAgain);
 
         Header("Troubleshooting");
         Card("", "Detailed logs", "Record more to the log files. Slower; turn it off when you're done.",
             Toggle(config.TracingEnabled, value => new ConfigEdit { TracingEnabled = value }), SettingKey.TracingEnabled);
-        var logs = new Button { Content = "Open folder" };
+        var logs = new Button { Content = WireText.T("Open folder") };
         logs.Click += async (_, _) =>
         {
-            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "kopuz");
+            var root = App.DataPath;
             var folder = Directory.Exists(Path.Combine(root, "logs")) ? Path.Combine(root, "logs") : root;
             Directory.CreateDirectory(folder);
             await Windows.System.Launcher.LaunchFolderPathAsync(folder);

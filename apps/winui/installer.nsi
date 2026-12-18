@@ -5,8 +5,14 @@ Unicode true
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
 
+!ifndef ARCH
+  !define ARCH "x64"
+!endif
 !ifndef VERSION
   !define VERSION "0.0.0"
+!endif
+!ifndef VI_VERSION
+  !define VI_VERSION "${VERSION}.0"
 !endif
 !ifndef PUBLISH
   !error "PUBLISH must name the published app folder"
@@ -15,18 +21,33 @@ RequestExecutionLevel user
   !error "DAEMON must name the folder holding kopuzd.exe and kopuzctl.exe"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "Kopuz-WinUI-${VERSION}-x64-setup.exe"
+  !define OUTFILE "Kopuz-WinUI-${VERSION}-${ARCH}-setup.exe"
 !endif
 
-!define NAME "Kopuz WinUI"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
+; Nightly installs beside stable, under its own name, folder, shortcuts and uninstall entry.
+!ifdef NIGHTLY
+  !define NAME "Kopuz WinUI Nightly"
+  !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUINightly"
+!else
+  !define NAME "Kopuz WinUI"
+  !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
+!endif
 
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "StrFunc.nsh"
+${Using:StrFunc} StrStr
+${Using:StrFunc} UnStrStr
+
+!ifdef NIGHTLY
+  !define OTHER_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
+!else
+  !define OTHER_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUINightly"
+!endif
 
 Name "${NAME}"
 OutFile "${OUTFILE}"
-InstallDir "$LOCALAPPDATA\Programs\Kopuz WinUI"
+InstallDir "$LOCALAPPDATA\Programs\${NAME}"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 BrandingText "${NAME} ${VERSION}"
 
@@ -44,7 +65,7 @@ BrandingText "${NAME} ${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VI_VERSION}"
 VIAddVersionKey "ProductName" "${NAME}"
 VIAddVersionKey "FileDescription" "${NAME} setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
@@ -72,8 +93,13 @@ VIAddVersionKey "LegalCopyright" "temidaradev"
 !system 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${__FILEDIR__}\installer-files.ps1" -Publish "${PUBLISH}" -Out "${UNINSTALL_LIST}"' = 0
 
 Function .onInit
+!if "${ARCH}" == "arm64"
+  ${IfNot} ${IsNativeARM64}
+    MessageBox MB_ICONSTOP "${NAME} needs Windows on ARM64. Use the x64 installer on Intel or AMD PCs." /SD IDOK
+!else
   ${IfNot} ${RunningX64}
-    MessageBox MB_ICONSTOP "${NAME} needs 64-bit Windows 10 (1809) or later."
+    MessageBox MB_ICONSTOP "${NAME} needs 64-bit Windows 10 (1809) or later." /SD IDOK
+!endif
     Abort
   ${EndIf}
 FunctionEnd
@@ -93,10 +119,31 @@ Section "Install"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "temidaradev"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Kopuz.ico"
+  ReadRegStr $1 HKCU "${UNINSTALL_KEY}" "InstallLocation"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+
+  ; kopuz:// listen links open here only when nothing else, such as the main Kopuz app, already handles them.
+  ReadRegStr $0 HKCR "kopuz\shell\open\command" ""
+  ${If} $0 == ""
+    Goto register_protocol
+  ${EndIf}
+  ${If} $1 != ""
+    ${StrStr} $2 $0 '$1\Kopuz.exe'
+    ${If} $2 != ""
+      Goto register_protocol
+    ${EndIf}
+  ${EndIf}
+  Goto protocol_done
+  register_protocol:
+  WriteRegStr HKCU "Software\Classes\kopuz" "" "URL:Kopuz link"
+  WriteRegStr HKCU "Software\Classes\kopuz" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\kopuz\DefaultIcon" "" "$INSTDIR\Kopuz.exe,0"
+  WriteRegStr HKCU "Software\Classes\kopuz\shell\open\command" "" '"$INSTDIR\Kopuz.exe" "%1"'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "OwnsProtocol" 1
+  protocol_done:
 SectionEnd
 
 Section "Uninstall"
@@ -104,5 +151,23 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
   !include "${UNINSTALL_LIST}"
+  ReadRegDWORD $0 HKCU "${UNINSTALL_KEY}" "OwnsProtocol"
+  ${If} $0 == 1
+    ReadRegStr $1 HKCR "kopuz\shell\open\command" ""
+    ${UnStrStr} $2 $1 '$INSTDIR\Kopuz.exe'
+    ${If} $2 != ""
+      ReadRegStr $3 HKCU "${OTHER_UNINSTALL_KEY}" "InstallLocation"
+      ${If} $3 != ""
+        IfFileExists "$3\Kopuz.exe" 0 delete_protocol
+        WriteRegStr HKCU "Software\Classes\kopuz\DefaultIcon" "" "$3\Kopuz.exe,0"
+        WriteRegStr HKCU "Software\Classes\kopuz\shell\open\command" "" '"$3\Kopuz.exe" "%1"'
+        WriteRegDWORD HKCU "${OTHER_UNINSTALL_KEY}" "OwnsProtocol" 1
+        Goto uninstall_protocol_done
+      ${EndIf}
+      delete_protocol:
+      DeleteRegKey HKCU "Software\Classes\kopuz"
+      uninstall_protocol_done:
+    ${EndIf}
+  ${EndIf}
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

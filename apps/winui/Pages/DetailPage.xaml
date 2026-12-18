@@ -13,22 +13,14 @@
             <ListView.Header>
                 <StackPanel>
                     <Grid x:Name="Hero" MinHeight="300">
-                        <Grid x:Name="Wash" Opacity="0.55" VerticalAlignment="Top" Height="300">
-                            <Image x:Name="Backdrop" Stretch="UniformToFill" kopuz:Art.Size="64" VerticalAlignment="Center" />
-                            <Rectangle>
-                                <Rectangle.Fill>
-                                    <AcrylicBrush TintColor="{ThemeResource SolidBackgroundFillColorBase}" TintOpacity="0.4"
-                                                  FallbackColor="{ThemeResource SolidBackgroundFillColorBase}" />
-                                </Rectangle.Fill>
-                            </Rectangle>
-                            <Rectangle>
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="Transparent" Offset="0.3" />
-                                        <GradientStop Color="{ThemeResource SolidBackgroundFillColorBase}" Offset="1" />
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                            </Rectangle>
+                        <!-- Sized to the content in code: a filling square cover in an unbounded header would grow as tall as the page is wide. -->
+                        <Grid x:Name="Wash" Height="300" VerticalAlignment="Top" IsHitTestVisible="False">
+                            <Grid Opacity="0">
+                                <Grid x:Name="WashSource">
+                                    <Image x:Name="Backdrop" Stretch="UniformToFill" kopuz:Art.Size="32" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                                </Grid>
+                            </Grid>
+                            <Border x:Name="WashHost" />
                         </Grid>
                         <Grid x:Name="HeroContent" Padding="36,36,36,24" ColumnSpacing="28">
                             <Grid.ColumnDefinitions>
@@ -40,7 +32,7 @@
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                 <Grid>
                                     <FontIcon x:Name="CoverGlyph" Glyph="&#xE93C;" FontSize="64" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                    <Image x:Name="Cover" Stretch="UniformToFill" kopuz:Art.Size="464" />
+                                    <Image x:Name="Cover" Stretch="UniformToFill" kopuz:Art.Size="464" AutomationProperties.AccessibilityView="Raw" />
                                 </Grid>
                             </Border>
                             <StackPanel x:Name="Facts" Grid.Column="1" VerticalAlignment="Bottom" Spacing="6">
@@ -67,10 +59,10 @@
                                             <TextBlock Text="Shuffle" />
                                         </StackPanel>
                                     </Button>
-                                    <Button x:Name="QueueButton" Click="OnQueue" AutomationProperties.Name="Add to queue" ToolTipService.ToolTip="Add to queue">
+                                    <Button x:Name="QueueButton" Click="OnQueue" VerticalAlignment="Stretch" AutomationProperties.Name="Add to queue" ToolTipService.ToolTip="Add to queue">
                                         <FontIcon Glyph="&#xE710;" FontSize="14" />
                                     </Button>
-                                    <Button x:Name="MoreButton" Click="OnMore" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                                    <Button x:Name="MoreButton" Click="OnMore" VerticalAlignment="Stretch" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
                                         <FontIcon Glyph="&#xE712;" FontSize="14" />
                                     </Button>
                                 </StackPanel>
@@ -84,6 +76,7 @@
             <ListView.Footer>
                 <StackPanel x:Name="Footer" Spacing="28" Padding="0,24,0,40">
                     <Button x:Name="MoreRowsButton" Content="Load more" HorizontalAlignment="Center" Visibility="Collapsed" Click="OnLoadMore" />
+                    <StackPanel x:Name="PluginBlocks" Spacing="12" Margin="36,0,36,0" />
                     <StackPanel x:Name="Shelves" Spacing="28" />
                 </StackPanel>
             </ListView.Footer>

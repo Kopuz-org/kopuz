@@ -11,16 +11,27 @@ namespace Kopuz;
 
 internal static class Dialogs
 {
-    public static ContentDialog Create(string title, object body, string primary, string close = "Cancel") => new()
+    public static ContentDialog Create(string title, object body, string primary, string close = "Cancel")
     {
-        XamlRoot = Session.XamlRoot,
-        Title = title,
-        Content = body,
-        PrimaryButtonText = primary,
-        CloseButtonText = close,
-        DefaultButton = primary.Length > 0 ? ContentDialogButton.Primary : ContentDialogButton.Close,
-        Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
-    };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Session.XamlRoot,
+            Title = WireText.T(title),
+            Content = body,
+            PrimaryButtonText = WireText.T(primary),
+            CloseButtonText = WireText.T(close),
+            DefaultButton = primary.Length > 0 ? ContentDialogButton.Primary : ContentDialogButton.Close,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+        };
+        if (UiText.Active)
+            dialog.Opened += (_, _) =>
+            {
+                dialog.SecondaryButtonText = WireText.T(dialog.SecondaryButtonText);
+                dialog.CloseButtonText = WireText.T(dialog.CloseButtonText);
+                UiText.Apply(body as DependencyObject);
+            };
+        return dialog;
+    }
 
     public static async Task<bool> ConfirmAsync(string title, string message, string action)
     {
@@ -114,6 +125,9 @@ internal sealed class SchemaForm
 
     public StackPanel Body { get; } = new() { Spacing = 16, MinWidth = 380 };
 
+    /// <summary>Where a folder field browses: this PC by default, or the source's own folders when it can list them.</summary>
+    public Func<Task<string?>>? PickFolder { get; set; }
+
     public SchemaForm(IEnumerable<FieldSpec> specs)
     {
         foreach (var spec in specs) AddField(spec);
@@ -191,10 +205,11 @@ internal sealed class SchemaForm
                     {
                         try
                         {
-                            if (await Dialogs.PickFolderAsync() is not { } folder) return;
-                            if (!directories) text.Text = folder.Path;
-                            else if (!Dialogs.FolderLines(text.Text).Contains(folder.Path, StringComparer.OrdinalIgnoreCase))
-                                text.Text = string.Join(Environment.NewLine, Dialogs.FolderLines(text.Text).Append(folder.Path));
+                            var picked = PickFolder is { } pick ? await pick() : (await Dialogs.PickFolderAsync())?.Path;
+                            if (picked is null) return;
+                            if (!directories) text.Text = picked;
+                            else if (!Dialogs.FolderLines(text.Text).Contains(picked, StringComparer.OrdinalIgnoreCase))
+                                text.Text = string.Join(Environment.NewLine, Dialogs.FolderLines(text.Text).Append(picked));
                         }
                         catch (System.Runtime.InteropServices.COMException error)
                         {
