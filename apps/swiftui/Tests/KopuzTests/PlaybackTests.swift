@@ -1155,3 +1155,14 @@ import SwiftUI
     receiver.step = { 0 }
     #expect(root.hitTest(control) !== receiver)
 }
+
+@Test func presentationNeedsADistinctScreenAndAvoidsTheLibrary() {
+    let main = CGRect(x: 0, y: 80, width: 1440, height: 820)
+    let secondary = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+    #expect(PlayerWindow.otherDisplayFrame(in: [], library: nil) == nil)
+    #expect(PlayerWindow.otherDisplayFrame(in: [main], library: main) == nil)
+    #expect(PlayerWindow.otherDisplayFrame(in: [main, main], library: main) == nil)
+    #expect(PlayerWindow.otherDisplayFrame(in: [main, secondary], library: main) == secondary)
+    #expect(PlayerWindow.otherDisplayFrame(in: [main, secondary], library: secondary) == main)
+    #expect(PlayerWindow.otherDisplayFrame(in: [main, secondary], library: nil) == secondary)
+}

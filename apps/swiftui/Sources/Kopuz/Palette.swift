@@ -776,7 +776,7 @@ struct PaletteView: View {
         add("mini", Strings.label("mini_player", "Mini Player"), "pip", shortcut: "⌃M") {
             PlayerWindow.toggleMini(openWindow)
         }
-        if NSScreen.screens.count > 1 {
+        if PlayerWindow.otherDisplayFrame != nil {
             add("presentation", fluent("mac_player_on_other_display"), "display.2") { openWindow(id: "presentation") }
         }
         add("nowplaying", shell.fullPlayer ? fluent("mac_close_now_playing") : fluent("mac_show_now_playing"), "play.rectangle", shortcut: Shortcuts.shared.label(.nowPlaying), keywords: ["full", "player"]) { shell.fullPlayer.toggle() }

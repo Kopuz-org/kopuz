@@ -41,7 +41,7 @@ struct PlaybackOptions: View {
         if daemon.hasQuickControls {
             Button(fluent("mac_integration_controls") + "…", systemImage: "switch.2") { Shell.shared.quickControls = true }
         }
-        if NSScreen.screens.count > 1 {
+        if PlayerWindow.otherDisplayFrame != nil {
             Button(fluent("mac_player_on_other_display"), systemImage: "display.2") { openWindow(id: "presentation") }
         }
         Menu(Strings.label("playback_speed", "Playback Speed"), systemImage: "speedometer") {

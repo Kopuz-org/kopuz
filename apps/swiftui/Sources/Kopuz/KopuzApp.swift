@@ -174,7 +174,7 @@ struct KopuzApp: App {
                 item(.nowPlaying)
                 Button(Strings.label("mini_player", "Mini Player")) { PlayerWindow.toggleMini(openWindow) }
                     .keyboardShortcut("m", modifiers: [.control])
-                if NSScreen.screens.count > 1 {
+                if PlayerWindow.otherDisplayFrame != nil {
                     Button(Strings.label("mac_player_on_other_display", "Player on Other Display")) { openWindow(id: "presentation") }
                 }
                 Divider()

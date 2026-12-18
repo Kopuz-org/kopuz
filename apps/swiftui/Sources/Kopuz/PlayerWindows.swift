@@ -52,6 +52,15 @@ private struct FullScreenReader: NSViewRepresentable {
 
 @MainActor
 enum PlayerWindow {
+    static var otherDisplayFrame: CGRect? {
+        otherDisplayFrame(in: NSScreen.screens.map(\.visibleFrame), library: library?.screen?.visibleFrame)
+    }
+
+    nonisolated static func otherDisplayFrame(in screens: [CGRect], library: CGRect?) -> CGRect? {
+        guard let current = library ?? screens.first else { return nil }
+        return screens.first { $0 != current }
+    }
+
     static weak var library: NSWindow?
     static weak var mini: NSWindow?
     static weak var presentation: NSWindow?
@@ -424,11 +433,9 @@ private struct OtherDisplay: NSViewRepresentable {
     final class Marker: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window,
-                  let screen = NSScreen.screens.first(where: { $0 != PlayerWindow.library?.screen }),
-                  NSScreen.screens.count > 1 else { return }
+            guard let window, let frame = PlayerWindow.otherDisplayFrame else { return }
             PlayerWindow.presentation = window
-            window.setFrame(screen.visibleFrame, display: true)
+            window.setFrame(frame, display: true)
             DispatchQueue.main.async { [weak window] in
                 guard let window, window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
                 window.toggleFullScreen(nil)
