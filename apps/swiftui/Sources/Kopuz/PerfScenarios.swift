@@ -59,6 +59,13 @@ enum PerfScenarios {
         }
         let albums = (try? await daemon.api?.getAlbums(.with { $0.page.limit = 6 }))?.albums ?? []
 
+        if only?.contains("input") == true {
+            await InputChecks.run(h)
+            h.finish()
+            NSApp.terminate(nil)
+            return
+        }
+
         if only?.contains("split") == true {
             await measureSplit(h, album: albums.first, rounds: rounds, speed: speed)
             h.finish()
@@ -386,7 +393,7 @@ enum PerfScenarios {
     }
 
     /// The app may capture its own windows without a screen recording grant.
-    private static func captureOwnWindow(_ window: NSWindow, to path: String) async {
+    static func captureOwnWindow(_ window: NSWindow, to path: String) async {
         do {
             let content = try await SCShareableContent.currentProcess
             guard let own = content.windows.first(where: { $0.windowID == window.windowNumber }) else { return }
