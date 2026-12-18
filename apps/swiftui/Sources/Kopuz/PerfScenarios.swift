@@ -264,16 +264,26 @@ enum PerfScenarios {
                             await stepThrough(h, name: name, to: sequence, side: side, controller: controller)
                             continue
                         }
+                        if let burst = ProcessInfo.processInfo.environment["KOPUZ_PERF_BURST"] {
+                            // Every committed frame the capture can reach, through the slide and the layout after it.
+                            if side == "sidebar" { clickSidebarToggle(h.window, fallback: controller) } else { shell.inspector.toggle() }
+                            for step in 0..<24 {
+                                await captureOwnWindow(h.window, to: String(format: "%@/%@-%02d.jpg", burst, name, step))
+                            }
+                            await h.frames(30)
+                            continue
+                        }
                         var samples: [String] = []
                         await h.measure(name) {
                             if side == "sidebar" { clickSidebarToggle(h.window, fallback: controller) } else { shell.inspector.toggle() }
                             for _ in 0..<32 {
                                 await h.frame()
-                                samples.append(paneSample(pane, in: h.window))
+                                samples.append(paneSample(pane, in: h.window) + "/" + pageEdge(in: root))
                             }
                         }
                         // One sample per recorded frame: the pane's visible edge in window points, its
-                        // opacity, whether the split item is collapsed and whether a slide is attached.
+                        // opacity, whether the split item is collapsed, whether a slide is attached and
+                        // where the page's scroll view shows on screen.
                         NSLog("PHASE %@ %@", name, samples.joined(separator: " "))
                         await h.frames(9)
                         if let shots, action == "close" {
@@ -347,6 +357,24 @@ enum PerfScenarios {
             else { continue }
             NSApp.sendEvent(event)
         }
+    }
+
+    /// The page's widest scroll view, in window points as drawn: its frame plus the column's slide.
+    private static func pageEdge(in root: NSView) -> String {
+        func sidebarItem(_ view: NSView) -> NSSplitViewItem? {
+            if let split = view as? NSSplitView, let found = (split.delegate as? NSSplitViewController)?.splitViewItems.first(where: { $0.behavior == .sidebar }) {
+                return found
+            }
+            return view.subviews.lazy.compactMap(sidebarItem).first
+        }
+        guard let sidebar = sidebarItem(root),
+              let split = (sidebar.viewController.parent as? NSSplitViewController)?.splitView,
+              let column = split.arrangedSubviews.first(where: { !sidebar.viewController.view.isDescendant(of: $0) }) else { return "-1" }
+        func all(_ view: NSView) -> [NSScrollView] { ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all) }
+        guard let page = all(column).filter({ !($0.documentView is NSOutlineView) && !$0.isHidden })
+            .max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else { return "-1" }
+        let layer = column.layer.map { $0.animation(forKey: "paneMotion") != nil ? $0.presentation() ?? $0 : $0 }
+        return String(format: "%.0f", page.convert(page.bounds, to: nil).minX + (layer?.affineTransform().tx ?? 0))
     }
 
     private static func paneSample(_ item: NSSplitViewItem?, in window: NSWindow) -> String {

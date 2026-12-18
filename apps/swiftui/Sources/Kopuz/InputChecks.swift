@@ -38,6 +38,126 @@ enum InputChecks {
         await h.frames(90)
         if wanted("sidebar") { await sidebar(h) }
         if wanted("display") { await display(h) }
+        if wanted("foot") { await foot(h) }
+        if wanted("inspector-menu") { await inspectorMenu(h) }
+        if wanted("rtl") { await rightToLeft(h) }
+    }
+
+    /// Launched in a right-to-left language: the sidebar leaves by its own edge.
+    private static func rightToLeft(_ h: PerfHarness) async {
+        guard let pane = sidebarPane(in: h.window.contentView?.superview), let split = pane.superview,
+              let button = h.window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") })?.view else {
+            check("RTL-sidebar", false, "no sidebar or toolbar button")
+            return
+        }
+        let onRight = pane.frame.midX > split.bounds.midX
+        func press() {
+            let rect = button.convert(button.bounds, to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: rect.midX, y: rect.midY), modifierFlags: [],
+                                                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: h.window.windowNumber,
+                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else { continue }
+                NSApp.sendEvent(event)
+            }
+        }
+        await capture(h.window, "rtl-open")
+        press()
+        var furthest: CGFloat = 0
+        for step in 0..<40 {
+            await h.frame()
+            let layer = pane.layer.map { $0.presentation() ?? $0 }
+            let shift = layer?.affineTransform().tx ?? 0
+            if abs(shift) > abs(furthest) { furthest = shift }
+            if step == 12 { await capture(h.window, "rtl-closing") }
+        }
+        await h.frames(30)
+        check("RTL-sidebar", fluent("is_rtl") == "true" && furthest != 0 && (furthest > 0) == onRight,
+              "rtl \(fluent("is_rtl")) sidebar on the \(onRight ? "right" : "left") moved \(furthest)")
+        press()
+        await h.frames(60)
+        await capture(h.window, "rtl-reopened")
+    }
+
+    /// The View menu's Show Inspector slides the pane like the toolbar does, and a second press
+    /// during the slide turns it back.
+    private static func inspectorMenu(_ h: PerfHarness) async {
+        // SwiftUI fills its command items in when a menu is about to open.
+        menuItems(NSApp.mainMenu).compactMap(\.submenu).forEach { $0.delegate?.menuNeedsUpdate?($0) }
+        let items = menuItems(NSApp.mainMenu).filter { $0.title.localizedCaseInsensitiveContains("inspector") }
+        check("INSPECTOR-MENU-item", items.count == 1,
+              items.map { "\($0.title) \(String(describing: $0.action)) \(String(describing: $0.target))" }.joined(separator: ", "))
+        guard let item = items.first, let menu = item.menu,
+              let pane = inspectorPane(in: h.window.contentView?.superview) else { return }
+        let shell = Shell.shared
+        shell.inspector = false
+        await h.frames(60)
+        menu.performActionForItem(at: menu.index(of: item))
+        var slid = false
+        for _ in 0..<30 where !slid {
+            await h.frame()
+            slid = pane.layer?.animation(forKey: "paneMotion") != nil
+        }
+        check("INSPECTOR-MENU-slide", slid && shell.inspector, "slide \(slid) inspector \(shell.inspector)")
+        menu.performActionForItem(at: menu.index(of: item))
+        await h.frames(90)
+        check("INSPECTOR-MENU-back", !shell.inspector && pane.layer?.animation(forKey: "paneMotion") == nil
+                && pane.layer?.affineTransform() == .identity, "inspector \(shell.inspector)")
+
+        // Show and Hide Sidebar, Control-Command-S: the same slide as the toolbar button.
+        guard let sidebar = menuItems(NSApp.mainMenu).first(where: { $0.keyEquivalent == "s" && $0.keyEquivalentModifierMask == [.control, .command] }),
+              let sidebarMenu = sidebar.menu, let sidebarPane = sidebarPane(in: h.window.contentView?.superview) else {
+            check("SIDEBAR-MENU-item", false, "no item or pane")
+            return
+        }
+        let shown = !sidebarPane.isHidden
+        sidebarMenu.performActionForItem(at: sidebarMenu.index(of: sidebar))
+        var moved = false
+        for _ in 0..<30 where !moved {
+            await h.frame()
+            moved = sidebarPane.layer?.animation(forKey: "paneMotion") != nil
+        }
+        await h.frames(60)
+        check("SIDEBAR-MENU-slide", moved && sidebarPane.isHidden == shown, "slide \(moved) hidden \(sidebarPane.isHidden) was shown \(shown)")
+        sidebarMenu.performActionForItem(at: sidebarMenu.index(of: sidebar))
+        await h.frames(60)
+    }
+
+    private static func sidebarPane(in view: NSView?) -> NSView? {
+        guard let view else { return nil }
+        if let split = view as? NSSplitView, let item = (split.delegate as? NSSplitViewController)?.splitViewItems.first(where: { $0.behavior == .sidebar }) {
+            return split.arrangedSubviews.first { item.viewController.view.isDescendant(of: $0) }
+        }
+        return view.subviews.lazy.compactMap { sidebarPane(in: $0) }.first
+    }
+
+    private static func inspectorPane(in view: NSView?) -> NSView? {
+        guard let view else { return nil }
+        if let split = view as? NSSplitView, let item = (split.delegate as? NSSplitViewController)?.splitViewItems.first(where: { $0.behavior == .inspector }) {
+            return split.arrangedSubviews.first { item.viewController.view.isDescendant(of: $0) }
+        }
+        return view.subviews.lazy.compactMap { inspectorPane(in: $0) }.first
+    }
+
+    /// Rows scrolled under the sidebar's foot: a still for the eye, nothing to assert.
+    private static func foot(_ h: PerfHarness) async {
+        let window = h.window
+        let frame = window.frame
+        window.setFrame(NSRect(x: frame.minX, y: frame.maxY - 520, width: frame.width, height: 520), display: true)
+        Shell.shared.playlistsExpanded = true
+        await h.frames(60)
+        guard let outline = outline(in: window), let clip = outline.enclosingScrollView?.contentView else {
+            check("FOOT", false, "no sidebar outline")
+            return
+        }
+        let room = outline.frame.height - clip.bounds.height
+        check("FOOT", room > 0, "outline \(outline.frame.height) clip \(clip.bounds.height)")
+        for (index, fraction) in [0.3, 0.6].enumerated() where room > 0 {
+            clip.scroll(to: NSPoint(x: 0, y: room * fraction + 9))
+            outline.enclosingScrollView?.reflectScrolledClipView(clip)
+            await h.frames(30)
+            await capture(window, "foot-\(index)")
+        }
+        window.setFrame(frame, display: true)
     }
 
     private static func menuItems(_ menu: NSMenu?) -> [NSMenuItem] {
