@@ -74,6 +74,41 @@ struct ShellLibraryTests {
         #expect(!AppDelegate.takesSpace(try key(49, " ", in: mini)))
     }
 
+    @Test func listeningFollowsWindowHeightUntilTheFirstChoice() {
+        let shell = Shell()
+        #expect(!shell.showsStatistics)
+        shell.roomForStatistics = true
+        #expect(shell.showsStatistics)
+        shell.showsStatistics.toggle()
+        shell.select(.home)
+        shell.select(.stats)
+        #expect(!shell.showsStatistics)
+        shell.showsStatistics.toggle()
+        shell.roomForStatistics = false
+        #expect(shell.showsStatistics)
+        #expect(!Shell().showsStatistics)
+    }
+
+    @Test func playlistRailSnapsWithHysteresisAndRemembersItsWidth() throws {
+        let suite = "test.rail.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let layout = SidebarLayout(defaults: defaults)
+        layout.right = true
+        for (proposed, expected) in [(150, 150), (149, 72), (180, 72), (181, 181), (500, 420), (239, 239)] {
+            layout.resizePanel(to: proposed)
+            #expect(layout.width == expected)
+            #expect(layout.panelWidths.contains(expected))
+            #expect(SidebarLayout(defaults: defaults).width == expected)
+        }
+        layout.resizePanel(to: 100)
+        layout.right = false
+        #expect(layout.panelWidth == 190)
+        #expect(!layout.panelWidths.contains(SidebarLayout.rail))
+        layout.right = true
+        #expect(layout.panelWidth == SidebarLayout.rail)
+    }
+
     @Test func resettingThePlaylistOrderOffersUndo() throws {
         let suite = "test.sidebar.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -92,6 +92,7 @@ enum KopuzLauncher {
 struct KopuzApp: App {
     @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    @State private var toolbarHeight: CGFloat = 0
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
 
@@ -103,7 +104,8 @@ struct KopuzApp: App {
                 .modifier(WindowLayout())
                 .modifier(AppAppearance())
                 .modifier(LinkHandler())
-                .frame(minWidth: 900, minHeight: 560)
+                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { toolbarHeight = $0 }
+                .frame(minWidth: 720, minHeight: max(0, 480 - toolbarHeight))
                 .frame(idealWidth: 1280, idealHeight: 800)
         }
         .defaultSize(width: 1280, height: 800)

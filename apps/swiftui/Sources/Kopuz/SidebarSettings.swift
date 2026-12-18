@@ -79,6 +79,25 @@ final class SidebarLayout {
     }
 
     var separate: Bool { panel && right }
+
+    static let rail = 72
+
+    func resizePanel(to proposed: Int) {
+        let collapsed = width == Self.rail ? proposed <= 180 : proposed < 150
+        let next = collapsed ? Self.rail : min(proposed, 420)
+        if width != next { width = next }
+    }
+
+    var panelWidth: Int {
+        get { right ? width : max(190, width) }
+        set { width = newValue }
+    }
+
+    var panelWidths: [Int] {
+        var choices = Set([200, 260, 320, 380, panelWidth])
+        if right { choices.insert(Self.rail) }
+        return choices.sorted()
+    }
 }
 
 struct SidebarSettings: View {
@@ -126,8 +145,8 @@ struct SidebarSettings: View {
                 Text(fluent("interface_sheet_side_left")).tag(false)
                 Text(fluent("interface_sheet_side_right")).tag(true)
             }
-            Picker(fluent("mac_width"), selection: $layout.width) {
-                ForEach([200, 260, 320, 380], id: \.self) { width in Text(fluent("mac_arg1_pt", ["v1": width.formatted()])).tag(width) }
+            Picker(fluent("mac_width"), selection: $layout.panelWidth) {
+                ForEach(layout.panelWidths, id: \.self) { width in Text(fluent("mac_arg1_pt", ["v1": width.formatted()])).tag(width) }
             }
             if pins.pins.isEmpty {
                 LabeledContent(fluent("pinned")) {

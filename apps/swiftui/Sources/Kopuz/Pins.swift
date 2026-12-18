@@ -187,6 +187,7 @@ struct PinItem: View {
 
 /// The sidebar's pinned items, above the playlists, as the GPUI app shows them.
 struct PinnedSection: View {
+    var rail = false
     private var pins: Pins { .shared }
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -195,20 +196,26 @@ struct PinnedSection: View {
         @Bindable var shell = shell
         Group {
             if pins.shown, !pins.pins.isEmpty {
-                Section(fluent("pinned"), isExpanded: $shell.pinnedExpanded) {
-                    ForEach(pins.pins) { pin in
-                        row(pin)
-                            .accessibilityAction(named: Strings.label("move_up", "Move Up")) { pins.move(pin, by: -1) }
-                            .accessibilityAction(named: Strings.label("move_down", "Move Down")) { pins.move(pin, by: 1) }
-                    }
-                    .onMove { from, to in
-                        guard let start = from.first else { return }
-                        pins.reorder(from: start, to: start < to ? to - 1 : to)
-                    }
+                if rail {
+                    rows
+                } else {
+                    Section(fluent("pinned"), isExpanded: $shell.pinnedExpanded) { rows }
                 }
             }
         }
         .task(id: "\(daemon.connected)-\(daemon.activeSource?.id ?? "")") { await pins.load() }
+    }
+
+    private var rows: some View {
+        ForEach(pins.pins) { pin in
+            row(pin)
+                .accessibilityAction(named: Strings.label("move_up", "Move Up")) { pins.move(pin, by: -1) }
+                .accessibilityAction(named: Strings.label("move_down", "Move Down")) { pins.move(pin, by: 1) }
+        }
+        .onMove { from, to in
+            guard let start = from.first else { return }
+            pins.reorder(from: start, to: start < to ? to - 1 : to)
+        }
     }
 
     @ViewBuilder

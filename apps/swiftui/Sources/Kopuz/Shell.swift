@@ -417,6 +417,12 @@ final class Shell {
         didSet { UserDefaults.standard.set(nowPlayingSide?.rawValue ?? "none", forKey: "shell.nowPlayingSide") }
     }
     var quickControls = false
+    var roomForStatistics = false
+    private var statisticsChoice: Bool?
+    var showsStatistics: Bool {
+        get { statisticsChoice ?? roomForStatistics }
+        set { statisticsChoice = newValue }
+    }
     var importingPlaylist = false
     var prompt: Prompt?
     /// The full-window Now Playing view, over everything else.

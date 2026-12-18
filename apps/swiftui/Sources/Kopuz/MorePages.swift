@@ -561,29 +561,22 @@ struct StatsPage: View {
     @State private var days: UInt32 = 30
     @State private var stats: Kopuz_V1_ListeningStats?
     @State private var error: String?
-    @State private var expanded: Bool?
     @State private var retry = 0
 
     var body: some View {
+        let show = Shell.shared.showsStatistics
         GeometryReader { geometry in
-            let show = expanded ?? (geometry.size.height >= 700)
             VStack(alignment: .leading, spacing: 8) {
                 PageHeader(title: fluent("mac_listening")) {
                     Button(show ? fluent("mac_hide_statistics") : fluent("mac_show_statistics"), systemImage: show ? "chevron.up" : "chevron.down") {
-                        expanded = !show
+                        Shell.shared.showsStatistics.toggle()
                     }.labelStyle(.iconOnly)
-                    Picker(fluent("mac_period"), selection: $days) {
-                        Text(fluent("listening_day")).tag(UInt32(1))
-                        Text(fluent("mac_week")).tag(UInt32(7))
-                        Text(fluent("mac_month")).tag(UInt32(30))
-                        Text(fluent("listening_year")).tag(UInt32(365))
-                        Text(Strings.label("listening_all_time", "All Time")).tag(UInt32(0))
+                    ViewThatFits(in: .horizontal) {
+                        period.pickerStyle(.segmented).fixedSize()
+                        period.pickerStyle(.menu).fixedSize()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
                 }
-                if let error {
+                if show, let error {
                     HStack {
                         Text(error).foregroundStyle(.secondary).lineLimit(2)
                         Button(fluent("retry")) { retry += 1 }
@@ -598,8 +591,8 @@ struct StatsPage: View {
         }
         .uncappedPage()
         .navigationTitle(fluent("mac_listening"))
-        .task(id: "\(days)-\(daemon.generation(.recents))-\(retry)") {
-            guard let api = daemon.api else { return }
+        .task(id: "\(show)-\(days)-\(daemon.generation(.recents))-\(retry)") {
+            guard show, let api = daemon.api else { return }
             error = nil
             do {
                 let result = try await api.getListeningStats(.with { if days > 0 { $0.days = days } })
@@ -609,6 +602,17 @@ struct StatsPage: View {
                 if !Task.isCancelled { self.error = Daemon.describe(error) }
             }
         }
+    }
+
+    private var period: some View {
+        Picker(fluent("mac_period"), selection: $days) {
+            Text(fluent("listening_day")).tag(UInt32(1))
+            Text(fluent("mac_week")).tag(UInt32(7))
+            Text(fluent("mac_month")).tag(UInt32(30))
+            Text(fluent("listening_year")).tag(UInt32(365))
+            Text(Strings.label("listening_all_time", "All Time")).tag(UInt32(0))
+        }
+        .labelsHidden()
     }
 
     private var statistics: some View {

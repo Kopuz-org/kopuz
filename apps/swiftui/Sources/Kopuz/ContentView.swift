@@ -33,6 +33,9 @@ struct ContentView: View {
         }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
         .onGeometryChange(for: CGFloat.self) { min(1450, $0.size.width) } action: { room.width = $0 }
+        .onGeometryChange(for: Bool.self) {
+            $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom >= 820
+        } action: { shell.roomForStatistics = $0 }
         .clearToolbar()
         .background {
             if #available(macOS 26.0, *), fullScreen {
@@ -118,8 +121,15 @@ private struct PaneSplit: View {
     var body: some View {
         let shell = Shell.shared
         NavigationSplitView(columnVisibility: Binding(
-            get: { shell.fullPlayer ? .detailOnly : columns },
-            set: { if !shell.fullPlayer { columns = $0 } }
+            get: { shell.fullPlayer || (room.compact && shell.inspector) ? .detailOnly : columns },
+            set: { next in
+                guard !shell.fullPlayer else { return }
+                if room.compact, shell.inspector {
+                    guard next != .detailOnly else { return }
+                    shell.inspector = false
+                }
+                columns = next
+            }
         )) {
             SidebarColumn(room: room)
         } detail: {
@@ -205,7 +215,6 @@ private struct LeftInspectorSlot: View {
     let room: ColumnRoom
     @WindowSetting("queue.left") private var queueLeft = false
     @WindowSetting("queue.leftWidth") private var width = 290.0
-    @State private var start: Double?
 
     var body: some View {
         if queueLeft && Shell.shared.inspector {
@@ -215,23 +224,35 @@ private struct LeftInspectorSlot: View {
             let shown = min(max(width, 260), widest)
             LeftInspectorColumn(room: room)
                 .frame(width: shown)
-            Divider()
-                .overlay {
-                    Color.clear.frame(width: 9).contentShape(.rect)
-                        .pointerStyle(.columnResize)
-                        .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
-                            let initial = start ?? width
-                            start = initial
-                            width = min(max(initial + drag.translation.width, 260), widest)
-                        }.onEnded { _ in start = nil })
-                        .accessibilityElement()
-                        .accessibilityLabel(fluent("interface_panel_width"))
-                        .accessibilityValue("\(Int(shown))")
-                        .accessibilityAdjustableAction { direction in
-                            width = min(max(shown + (direction == .increment ? 20 : -20), 260), widest)
-                        }
-                }
+            PanelDivider(edge: .trailing, width: shown) { width = min(max($0, 260), widest) }
         }
+    }
+}
+
+private struct PanelDivider: View {
+    let edge: HorizontalEdge
+    let width: CGFloat
+    var increment: CGFloat = 20
+    let resize: (CGFloat) -> Void
+    @Environment(\.layoutDirection) private var direction
+    @State private var start: CGFloat?
+
+    var body: some View {
+        Divider()
+            .overlay {
+                Color.clear.frame(width: 9).contentShape(.rect)
+                    .pointerStyle(.columnResize)
+                    .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
+                        let initial = start ?? width
+                        start = initial
+                        let growsRight = (edge == .trailing) == (direction == .leftToRight)
+                        resize(initial + drag.translation.width * (growsRight ? 1 : -1))
+                    }.onEnded { _ in start = nil })
+                    .accessibilityElement()
+                    .accessibilityLabel(fluent("interface_panel_width"))
+                    .accessibilityValue(fluent("mac_arg1_pt", ["v1": Int(width).formatted()]))
+                    .accessibilityAdjustableAction { resize(width + ($0 == .increment ? increment : -20)) }
+            }
     }
 }
 
@@ -240,7 +261,8 @@ private struct LeftInspectorSlot: View {
 final class ColumnRoom {
     var width: CGFloat = 1280
     var extra: CGFloat { max(0, width - 900) }
-    var separate: Bool { SidebarLayout.shared.separate && (!Shell.shared.inspector || width >= 1260) }
+    var compact: Bool { width < 900 }
+    var separate: Bool { SidebarLayout.shared.separate && !compact && (!Shell.shared.inspector || width >= 1260) }
 }
 
 private struct SidebarColumn: View {
@@ -254,8 +276,8 @@ private struct SidebarColumn: View {
             .contentShape(.interaction, Rectangle())
             .toolbar(removing: shell.fullPlayer ? .sidebarToggle : nil)
             .themedColumn()
-            .navigationSplitViewColumnWidth(min: 190, ideal: layout.right ? 220 : CGFloat(layout.width),
-                                            max: shell.inspector ? min(420, 225 + room.extra * 0.4) : 420)
+            .navigationSplitViewColumnWidth(min: 190, ideal: layout.right ? 220 : CGFloat(layout.panelWidth),
+                                            max: room.compact ? 280 : shell.inspector ? min(420, 225 + room.extra * 0.4) : 420)
     }
 }
 
@@ -265,11 +287,23 @@ private struct PlaylistColumn: View {
     var body: some View {
         @Bindable var shell = Shell.shared
         if room.separate {
-            Divider()
-            List(selection: $shell.section) { PlaylistSections() }
-                .listStyle(.sidebar)
-                .sidebarFocus()
-                .frame(width: min(CGFloat(SidebarLayout.shared.width), room.width * 0.29))
+            let layout = SidebarLayout.shared
+            let widest = min(420, room.width * 0.29)
+            let width = min(CGFloat(layout.width), widest)
+            let rail = layout.width == SidebarLayout.rail
+            PanelDivider(edge: .leading, width: width, increment: rail ? 128 : 20) {
+                layout.resizePanel(to: Int(min($0, widest).rounded()))
+            }
+            List(selection: $shell.section) {
+                if rail {
+                    PlaylistSections(rail: true).labelStyle(.iconOnly)
+                } else {
+                    PlaylistSections()
+                }
+            }
+            .listStyle(.sidebar)
+            .sidebarFocus()
+            .frame(width: width)
         }
     }
 }
@@ -406,6 +440,7 @@ private extension View {
 }
 
 private struct PlaylistSections: View {
+    var rail = false
     private enum Item: Identifiable {
         case folder(Kopuz_V1_PlaylistFolderInfo)
         case playlist(Playlist)
@@ -435,59 +470,71 @@ private struct PlaylistSections: View {
 
     var body: some View {
         @Bindable var shell = shell
-        PinnedSection()
+        PinnedSection(rail: rail)
         if layout.playlists {
-            Section(isExpanded: $shell.playlistsExpanded) {
-                let rows = items
-                if rows.isEmpty { Text(fluent("mac_no_playlists_yet")).foregroundStyle(.secondary) }
-                ForEach(rows) { item in
-                    Group {
-                        switch item {
-                        case .folder(let folder): folderRow(folder)
-                        case .playlist(let playlist): PlaylistRow(playlist: playlist, covers: layout.covers)
-                        }
-                    }
-                    .accessibilityAction(named: Strings.label("move_up", "Move Up")) { move(item.id, in: rows.map(\.id), by: -1) }
-                    .accessibilityAction(named: Strings.label("move_down", "Move Down")) { move(item.id, in: rows.map(\.id), by: 1) }
+            if rail {
+                playlistRows
+            } else {
+                Section(isExpanded: $shell.playlistsExpanded) {
+                    playlistRows
+                } header: {
+                    playlistHeader
                 }
-                .onMove { from, to in
-                    var ids = rows.map(\.id)
-                    ids.move(fromOffsets: from, toOffset: to)
-                    layout.panelOrder = ids
-                }
-            } header: {
-                HStack(spacing: 2) {
-                    Text(fluent("playlists")).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if !layout.panelOrder.isEmpty {
-                        Menu(fluent("mac_playlist_options"), systemImage: "ellipsis.circle") {
-                            Button(Strings.label("panel_reset_order", "Reset Sidebar Order"), systemImage: "clock.arrow.circlepath") {
-                                layout.resetPanelOrder()
-                            }
-                        }.menuIndicator(.hidden)
-                    }
-                    if daemon.capabilities.folders {
-                        Button { daemon.newFolder() } label: {
-                            Label(fluent("new_folder"), systemImage: "folder.badge.plus")
-                                .frame(minWidth: 24, minHeight: 24).contentShape(.rect)
-                        }
-                        .help(fluent("new_folder"))
-                    }
-                    if daemon.capabilities.playlists != .none {
-                        Button { shell.prompt = .newPlaylist([]) } label: {
-                            Label(fluent("mac_new_playlist"), systemImage: "plus")
-                                .frame(minWidth: 24, minHeight: 24).contentShape(.rect)
-                        }
-                        .help(fluent("mac_new_playlist"))
-                    }
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .controlSize(.regular)
-                .tint(.secondary)
-                .padding(.trailing, 12)
             }
         }
+    }
+
+    @ViewBuilder private var playlistRows: some View {
+        let rows = items
+        if !rail, rows.isEmpty { Text(fluent("mac_no_playlists_yet")).foregroundStyle(.secondary) }
+        ForEach(rows) { item in
+            Group {
+                switch item {
+                case .folder(let folder): folderRow(folder)
+                case .playlist(let playlist): PlaylistRow(playlist: playlist, covers: layout.covers)
+                }
+            }
+            .accessibilityAction(named: Strings.label("move_up", "Move Up")) { move(item.id, in: rows.map(\.id), by: -1) }
+            .accessibilityAction(named: Strings.label("move_down", "Move Down")) { move(item.id, in: rows.map(\.id), by: 1) }
+        }
+        .onMove { from, to in
+            var ids = rows.map(\.id)
+            ids.move(fromOffsets: from, toOffset: to)
+            layout.panelOrder = ids
+        }
+    }
+
+    private var playlistHeader: some View {
+        HStack(spacing: 2) {
+            Text(fluent("playlists")).lineLimit(1)
+            Spacer(minLength: 4)
+            if !layout.panelOrder.isEmpty {
+                Menu(fluent("mac_playlist_options"), systemImage: "ellipsis.circle") {
+                    Button(Strings.label("panel_reset_order", "Reset Sidebar Order"), systemImage: "clock.arrow.circlepath") {
+                        layout.resetPanelOrder()
+                    }
+                }.menuIndicator(.hidden)
+            }
+            if daemon.capabilities.folders {
+                Button { daemon.newFolder() } label: {
+                    Label(fluent("new_folder"), systemImage: "folder.badge.plus")
+                        .frame(minWidth: 24, minHeight: 24).contentShape(.rect)
+                }
+                .help(fluent("new_folder"))
+            }
+            if daemon.capabilities.playlists != .none {
+                Button { shell.prompt = .newPlaylist([]) } label: {
+                    Label(fluent("mac_new_playlist"), systemImage: "plus")
+                        .frame(minWidth: 24, minHeight: 24).contentShape(.rect)
+                }
+                .help(fluent("mac_new_playlist"))
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .controlSize(.regular)
+        .tint(.secondary)
+        .padding(.trailing, 12)
     }
 
     @ViewBuilder private func folderRow(_ folder: Kopuz_V1_PlaylistFolderInfo) -> some View {
@@ -499,7 +546,8 @@ private struct PlaylistSections: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
                 .onTapGesture { shell.open(.playlistFolder(folder.id)) }
-            if !folder.playlistIds.isEmpty {
+                .help(folder.name)
+            if !rail, !folder.playlistIds.isEmpty {
                 Button {
                     if expanded { expandedFolders.remove(folder.id) }
                     else { expandedFolders.insert(folder.id) }
@@ -514,7 +562,7 @@ private struct PlaylistSections: View {
             }
         }
         .contextMenu { FolderMenu(folder: folder) }
-        if expanded {
+        if !rail, expanded {
             let members = daemon.playlists.filter { folder.playlistIds.contains($0.id) }
             ForEach(members, id: \.id) { playlist in
                 PlaylistRow(playlist: playlist, covers: layout.covers).padding(.leading, 18)
@@ -984,7 +1032,7 @@ private struct ReconnectCard: ViewModifier {
                 .padding(.top, 64)
                 .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(.black.opacity(0.25))
+                .background(.background.opacity(0.45))
         } else {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
