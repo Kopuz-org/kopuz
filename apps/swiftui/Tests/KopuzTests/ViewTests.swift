@@ -60,6 +60,47 @@ struct ViewTests {
             try await settle(window)
             #expect(!sidebar.isCollapsed)
             #expect(window.frame.width == 720)
+
+            shell.fullPlayer = true
+            try await settle(window)
+            shell.fullPlayer = false
+            try await settle(window)
+            let current = try #require(split(.sidebar, in: root))
+            #expect(current.collapseBehavior == .useConstraints)
+            #expect(!current.isCollapsed)
+            #expect(window.frame.width == 720)
+        }
+    }
+
+    @Test func systemPlaylistDividerRestoresWidthAndSnapsToTheRail() async throws {
+        try await SharedShell.run {
+            let layout = SidebarLayout.shared
+            let shell = Shell.shared
+            let saved = (layout.panel, layout.right, layout.width, shell.inspector, shell.fullPlayer)
+            defer { (layout.panel, layout.right, layout.width, shell.inspector, shell.fullPlayer) = saved }
+            (layout.panel, layout.right, layout.width, shell.inspector, shell.fullPlayer) = (true, true, 260, false, false)
+            let (window, _) = window(ContentView())
+            defer { window.orderOut(nil) }
+            try await settle(window)
+            @MainActor func panelSplit(_ view: NSView) -> NSSplitView? {
+                if let split = view as? NSSplitView, let controller = split.delegate as? NSSplitViewController,
+                   controller.splitViewItems.count == 2,
+                   controller.splitViewItems.allSatisfy({ $0.behavior == .default }) { return split }
+                for child in view.subviews {
+                    if let split = panelSplit(child) { return split }
+                }
+                return nil
+            }
+            let root = try #require(window.contentView)
+            let split = try #require(panelSplit(root))
+            let panel = try #require(split.arrangedSubviews.last)
+            #expect(abs(panel.frame.width - 260) <= 1)
+            for (proposed, expected) in [(128, SidebarLayout.rail), (218, 218)] {
+                split.setPosition(split.bounds.width - split.dividerThickness - CGFloat(proposed), ofDividerAt: 0)
+                try await settle(window)
+                #expect(layout.width == expected)
+                #expect(abs(panel.frame.width - CGFloat(expected)) <= 1)
+            }
         }
     }
 

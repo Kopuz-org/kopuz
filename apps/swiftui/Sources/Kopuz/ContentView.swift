@@ -142,13 +142,17 @@ private struct PaneSplit: View {
 /// AppKit's default sidebar animation can grow a minimum-size window by the sidebar's width.
 private struct SidebarSizing: NSViewRepresentable {
     func makeNSView(context: Context) -> Marker { Marker() }
-    func updateNSView(_ view: Marker, context: Context) {}
+    func updateNSView(_ view: Marker, context: Context) { view.apply() }
 
     final class Marker: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            apply()
+        }
+
+        func apply() {
             guard window != nil else { return }
             var ancestor = superview
             while let view = ancestor {
@@ -181,35 +185,63 @@ private struct DetailColumn: View {
     let room: ColumnRoom
     private var shell: Shell { .shared }
 
+    @WindowSetting("queue.left") private var queueLeft = false
+    @WindowSetting("queue.leftWidth") private var leftWidth = 290.0
+
     var body: some View {
+        let left = queueLeft && shell.inspector
+        if left || room.separate {
+            GeometryReader { proxy in
+                // On macOS 26 the split spans the glass under the sidebar and inspector.
+                // Keep those safe areas out of the stored widths.
+                let leading = proxy.safeAreaInsets.leading
+                HSplitView {
+                    if left {
+                        let widest = max(260, min(420, room.width * 0.4))
+                        InspectorPane()
+                            .themedColumn()
+                            .frame(minWidth: 260, idealWidth: min(leftWidth, widest), maxWidth: widest)
+                            .background(PanelWidth(width: leading + min(leftWidth, widest)) { proposed in
+                                leftWidth = min(max(proposed - leading, 260), widest)
+                                return leading + leftWidth
+                            })
+                    }
+                    navigation
+                        .frame(minWidth: 320, maxWidth: .infinity)
+                        .layoutPriority(1)
+                    if room.separate { PlaylistColumn(room: room, trailing: proxy.safeAreaInsets.trailing) }
+                }
+            }
+        } else {
+            navigation
+        }
+    }
+
+    private var navigation: some View {
         @Bindable var shell = shell
-        HStack(spacing: 0) {
-            LeftInspectorSlot(room: room)
-            NavigationStack(path: $shell.path) {
-                page
+        return NavigationStack(path: $shell.path) {
+            page
+                .withPlayerBar()
+                .shellChrome()
+                .navigationDestination(for: Route.self) { route in
+                    Group {
+                        switch route {
+                        case .album(let id, let title): AlbumPage(id: id, title: title)
+                        case .artist(let key, let name): ArtistPage(key: key, name: name)
+                        case .playlist(let id): PlaylistPage(id: id)
+                        case .playlistFolder(let id): LibraryGridPage(.playlists, folderID: id)
+                        case .genre(let name): GenrePage(genre: name)
+                        case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
+                        }
+                    }
                     .withPlayerBar()
                     .shellChrome()
-                    .navigationDestination(for: Route.self) { route in
-                        Group {
-                            switch route {
-                            case .album(let id, let title): AlbumPage(id: id, title: title)
-                            case .artist(let key, let name): ArtistPage(key: key, name: name)
-                            case .playlist(let id): PlaylistPage(id: id)
-                            case .playlistFolder(let id): LibraryGridPage(.playlists, folderID: id)
-                            case .genre(let name): GenrePage(genre: name)
-                            case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
-                            }
-                        }
-                        .withPlayerBar()
-                        .shellChrome()
-                        .navigationBarBackButtonHidden()
-                    }
-            }
-            // Search swaps the whole stack, results for the pages that were open; sliding those
-            // off as a pop would show the page under them for a moment.
-            .transaction(value: shell.searching) { $0.disablesAnimations = true }
-            PlaylistColumn(room: room)
+                    .navigationBarBackButtonHidden()
+                }
         }
+        // Search swaps the whole stack, results for the pages that were open; sliding those
+        // off as a pop would show the page under them for a moment.
+        .transaction(value: shell.searching) { $0.disablesAnimations = true }
     }
 
     @ViewBuilder
@@ -233,51 +265,6 @@ private struct DetailColumn: View {
             case .playlist(let id): PlaylistPage(id: id)
             }
         }
-    }
-}
-
-private struct LeftInspectorSlot: View {
-    let room: ColumnRoom
-    @WindowSetting("queue.left") private var queueLeft = false
-    @WindowSetting("queue.leftWidth") private var width = 290.0
-
-    var body: some View {
-        if queueLeft && Shell.shared.inspector {
-            // The trailing inspector is the system's and resizes itself; on the left the panel
-            // sits in the detail column, so its edge takes the drag the inspector's divider would.
-            let widest = max(260, min(420, room.width * 0.4))
-            let shown = min(max(width, 260), widest)
-            LeftInspectorColumn(room: room)
-                .frame(width: shown)
-            PanelDivider(edge: .trailing, width: shown) { width = min(max($0, 260), widest) }
-        }
-    }
-}
-
-private struct PanelDivider: View {
-    let edge: HorizontalEdge
-    let width: CGFloat
-    var increment: CGFloat = 20
-    let resize: (CGFloat) -> Void
-    @Environment(\.layoutDirection) private var direction
-    @State private var start: CGFloat?
-
-    var body: some View {
-        Divider()
-            .overlay {
-                Color.clear.frame(width: 9).contentShape(.rect)
-                    .pointerStyle(.columnResize)
-                    .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
-                        let initial = start ?? width
-                        start = initial
-                        let growsRight = (edge == .trailing) == (direction == .leftToRight)
-                        resize(initial + drag.translation.width * (growsRight ? 1 : -1))
-                    }.onEnded { _ in start = nil })
-                    .accessibilityElement()
-                    .accessibilityLabel(fluent("interface_panel_width"))
-                    .accessibilityValue(fluent("mac_arg1_pt", ["v1": Int(width).formatted()]))
-                    .accessibilityAdjustableAction { resize(width + ($0 == .increment ? increment : -20)) }
-            }
     }
 }
 
@@ -308,39 +295,119 @@ private struct SidebarColumn: View {
 
 private struct PlaylistColumn: View {
     let room: ColumnRoom
+    let trailing: CGFloat
 
     var body: some View {
         @Bindable var shell = Shell.shared
-        if room.separate {
-            let layout = SidebarLayout.shared
-            let widest = min(420, room.width * 0.29)
-            let width = min(CGFloat(layout.width), widest)
-            let rail = layout.width == SidebarLayout.rail
-            PanelDivider(edge: .leading, width: width, increment: rail ? 128 : 20) {
-                layout.resizePanel(to: Int(min($0, widest).rounded()))
+        let layout = SidebarLayout.shared
+        let widest = min(420, room.width * 0.29)
+        let width = min(CGFloat(layout.width), widest)
+        let rail = layout.width == SidebarLayout.rail
+        List(selection: $shell.section) {
+            if rail {
+                PlaylistSections(rail: true).labelStyle(.iconOnly)
+            } else {
+                PlaylistSections()
             }
-            List(selection: $shell.section) {
-                if rail {
-                    PlaylistSections(rail: true).labelStyle(.iconOnly)
-                } else {
-                    PlaylistSections()
+        }
+        .listStyle(.sidebar)
+        .sidebarFocus()
+        .frame(minWidth: CGFloat(SidebarLayout.rail), idealWidth: width, maxWidth: widest)
+        .background(PanelWidth(width: width + trailing) { proposed in
+            layout.resizePanel(to: Int(min(proposed - trailing, widest)))
+            return CGFloat(layout.width) + trailing
+        })
+    }
+}
+
+/// HSplitView uses the available space for its initial division, even with an ideal width.
+/// Apply the saved width to the system divider and observe subsequent user adjustments.
+private struct PanelWidth: NSViewRepresentable {
+    let width: CGFloat
+    let resize: (CGFloat) -> CGFloat
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+
+    func updateNSView(_ marker: Marker, context: Context) {
+        marker.resize = resize
+        if marker.width != width {
+            marker.width = width
+            marker.schedule()
+        }
+    }
+
+    final class Marker: NSView {
+        var resize: ((CGFloat) -> CGFloat)?
+        var width: CGFloat = 0
+        private weak var split: NSSplitView?
+        private weak var panel: NSView?
+        private var pending = false
+        private var columnCount = 0
+        private var splitWidth: CGFloat = 0
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            split = nil
+            panel = nil
+            if window != nil { schedule() }
+        }
+
+        func schedule() {
+            guard !pending else { return }
+            pending = true
+            Task { @MainActor [weak self] in self?.apply() }
+        }
+
+        private func apply() {
+            defer { pending = false }
+            guard window != nil else { return }
+            var ancestor = superview
+            while let view = ancestor {
+                if let split = view as? NSSplitView,
+                   let panel = split.arrangedSubviews.first(where: { isDescendant(of: $0) }) {
+                    if self.split !== split {
+                        NotificationCenter.default.removeObserver(self)
+                        self.split = split
+                        self.panel = panel
+                        NotificationCenter.default.addObserver(self, selector: #selector(changed),
+                            name: NSSplitView.didResizeSubviewsNotification, object: split)
+                    }
+                    columnCount = split.arrangedSubviews.count
+                    splitWidth = split.bounds.width
+                    guard abs(panel.frame.width - width) > 0.5 else { return }
+                    if panel === split.arrangedSubviews.first {
+                        split.setPosition(width, ofDividerAt: 0)
+                    } else if panel === split.arrangedSubviews.last, split.arrangedSubviews.count > 1 {
+                        split.setPosition(split.bounds.width - width - split.dividerThickness,
+                                          ofDividerAt: split.arrangedSubviews.count - 2)
+                    }
+                    return
                 }
+                ancestor = view.superview
             }
-            .listStyle(.sidebar)
-            .sidebarFocus()
-            .frame(width: width)
+        }
+
+        @objc private func changed() {
+            guard !pending, let panel, let split else { return }
+            if split.arrangedSubviews.count != columnCount || split.bounds.width != splitWidth {
+                schedule()
+                return
+            }
+            guard abs(panel.frame.width - width) > 0.5 else { return }
+            Task { @MainActor [weak self] in
+                guard let self, !pending, let panel = self.panel, let resize, window != nil else { return }
+                let proposed = panel.frame.width.rounded()
+                guard proposed > 0, proposed != width else { return }
+                width = resize(proposed)
+                if width != proposed { schedule() }
+            }
         }
     }
 }
 
-private struct LeftInspectorColumn: View {
-    let room: ColumnRoom
-
-    var body: some View {
-        InspectorPane()
-            .themedColumn()
-    }
-}
 
 struct InspectorColumn: View {
     let room: ColumnRoom
