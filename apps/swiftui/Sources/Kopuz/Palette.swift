@@ -782,6 +782,8 @@ struct PaletteView: View {
         add("nowplaying", shell.fullPlayer ? fluent("mac_close_now_playing") : fluent("mac_show_now_playing"), "play.rectangle", shortcut: Shortcuts.shared.label(.nowPlaying), keywords: ["full", "player"]) { shell.fullPlayer.toggle() }
         add("queue", fluent("mac_show_up_next"), "list.bullet", shortcut: Shortcuts.shared.label(.queue), keywords: ["queue"]) { shell.show(.queue) }
         add("lyrics", fluent("mac_show_lyrics"), "quote.bubble", shortcut: Shortcuts.shared.label(.lyrics), keywords: ["words"]) { shell.show(.lyrics) }
+        add("playlists-panel", fluent(SidebarLayout.shared.panel ? "mac_hide_arg1" : "mac_show_arg1", ["v1": fluent("interface_panel")]), "sidebar.squares.left",
+            shortcut: Shortcuts.shared.label(.playlistsPanel), keywords: ["playlists", "panel", "sidebar"]) { Command.playlistsPanel.run() }
         if daemon.capabilities.playlists != .none {
             add("newplaylist", fluent("mac_new_playlist") + "…", "plus", shortcut: Shortcuts.shared.label(.newPlaylist), keywords: ["create"]) { shell.prompt = .newPlaylist([]) }
         }

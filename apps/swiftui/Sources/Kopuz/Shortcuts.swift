@@ -118,7 +118,7 @@ struct KeyCombo: Hashable {
 /// Every verb that has a key. The menus, the palette and Settings all read this list.
 enum Command: String, CaseIterable, Identifiable {
     case next, previous, seekForward, seekBack, shuffle, loop, mute, volumeUp, volumeDown
-    case currentSong, palette, nowPlaying, queue, lyrics, newPlaylist
+    case currentSong, palette, nowPlaying, queue, lyrics, playlistsPanel, newPlaylist
     case home, library, discover, radio, back, forward
 
     var id: Self { self }
@@ -139,6 +139,7 @@ enum Command: String, CaseIterable, Identifiable {
         case .nowPlaying: Strings.label("now_playing", "Now Playing")
         case .queue: fluent("mac_show_up_next")
         case .lyrics: fluent("mac_show_lyrics")
+        case .playlistsPanel: fluent("toggle_playlists_panel")
         case .newPlaylist: Strings.label("mac_new_playlist", "New Playlist")
         case .back: Strings.label("go_back", "Back")
         case .forward: Strings.label("go_forward", "Forward")
@@ -165,6 +166,7 @@ enum Command: String, CaseIterable, Identifiable {
         case .nowPlaying: KeyCombo("f", shift: true)
         case .queue: KeyCombo("u", option: true)
         case .lyrics: KeyCombo("l", option: true)
+        case .playlistsPanel: KeyCombo("p", control: true)
         case .newPlaylist: KeyCombo("n")
         case .back: KeyCombo("[")
         case .forward: KeyCombo("]")
@@ -193,6 +195,7 @@ enum Command: String, CaseIterable, Identifiable {
         case .nowPlaying: shell.fullPlayer.toggle()
         case .queue: shell.show(.queue)
         case .lyrics: shell.show(.lyrics)
+        case .playlistsPanel: SidebarLayout.shared.panel.toggle()
         case .newPlaylist: shell.prompt = .newPlaylist([])
         case .back: shell.goBack()
         case .forward: shell.goForward()
@@ -312,7 +315,7 @@ extension Command {
         case .shuffle, .loop, .queue: .queue
         case .newPlaylist, .currentSong: .library
         case .back, .forward, .home, .library, .discover, .radio: .navigation
-        case .nowPlaying, .lyrics: .view
+        case .nowPlaying, .lyrics, .playlistsPanel: .view
         case .palette: .app
         }
     }

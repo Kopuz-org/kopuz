@@ -78,6 +78,20 @@ import Testing
     #expect(AppDelegate.reservesSpace(NSTextField()))
 }
 
+/// KEYS-05, PL-53: the playlists panel has its own command, apart from the whole sidebar's.
+@Test @MainActor func playlistsPanelCommandTogglesOnlyThePanel() {
+    let layout = SidebarLayout.shared
+    let before = layout.panel
+    defer { layout.panel = before }
+    #expect(Command.playlistsPanel.standard == KeyCombo("p", control: true))
+    #expect(KeyCombo(stored: "control+command+s") != Command.playlistsPanel.standard)
+    #expect(Command.allCases.filter { $0.standard == Command.playlistsPanel.standard } == [.playlistsPanel])
+    Command.playlistsPanel.run()
+    #expect(layout.panel == !before)
+    Command.playlistsPanel.run()
+    #expect(layout.panel == before)
+}
+
 @Test func commandMatchesReserveFourPluginRows() {
     func row(_ id: String) -> PaletteItem { .init(id: id, section: .commands, title: id) {} }
     let builtIn = (0..<11).map { row("builtin-\($0)") }

@@ -180,6 +180,10 @@ struct KopuzApp: App {
                 Divider()
                 item(.queue)
                 item(.lyrics)
+                Button(fluent(SidebarLayout.shared.panel ? "mac_hide_arg1" : "mac_show_arg1", ["v1": fluent("interface_panel")])) {
+                    Command.playlistsPanel.run()
+                }
+                .keyboardShortcut(.playlistsPanel)
                 Divider()
                 item(.back).disabled(!shell.canGoBack || shell.fullPlayer)
                 item(.forward).disabled(!shell.canGoForward || shell.fullPlayer)
