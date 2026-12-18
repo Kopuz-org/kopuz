@@ -874,8 +874,9 @@ private struct PlaylistRow: View {
         .contextMenu { PlaylistActions(playlist: playlist) }
         .background(targeted ? Color.accentColor.opacity(0.2) : .clear, in: .rect(cornerRadius: 5))
         .dropDestination(for: SongDragPayload.self) { songs, _ in
-            guard daemon.capabilities.playlists != .none else { return false }
-            daemon.add(keys: songs.flatMap(\.keys), to: playlist)
+            let keys = songs.flatMap(\.keys)
+            guard daemon.capabilities.playlists != .none, !keys.isEmpty else { return false }
+            daemon.add(keys: keys, to: playlist)
             return true
         } isTargeted: { targeted = $0 && daemon.capabilities.playlists != .none }
     }
