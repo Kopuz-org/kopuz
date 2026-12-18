@@ -101,7 +101,9 @@ ScrollPage {
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
         AppText {
+            objectName: "discoverTitle"
             Layout.fillWidth: true
+            Layout.minimumWidth: Math.min(implicitWidth, page.width / 2)
             text: Api.t("discover")
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.display
@@ -224,7 +226,9 @@ ScrollPage {
                     required property var modelData
                     genre: modelData.name
                     artwork: modelData.artwork
+                    landscape: true
                     width: Math.floor((grid.width + grid.spacing) / grid.columns - grid.spacing)
+                    height: Math.max(implicitHeight, Math.round(width * 9 / 16))
                 }
             }
         }

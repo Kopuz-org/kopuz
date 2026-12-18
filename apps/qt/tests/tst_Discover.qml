@@ -72,7 +72,7 @@ TestCase {
         compare(page.genres.map(row => row.name), ["Blues", "Jazz", "Soul"])
         compare(page.genres[2].artwork.version, 1)
         const grid = findChild(page, "discoverGenres")
-        tryVerify(() => grid.columns >= 3 && grid.height > 0 && grid.height < Theme.font.normal * 8)
+        tryVerify(() => grid.columns >= 3 && grid.height > 0 && grid.height === findChild(grid, "genreCover").height)
         tryVerify(() => !!findChild(page, "forgottenSong"))
         findChild(page, "forgottenSong").open()
         compare(last("SetQueue").request.context.trackRadio.key, "t")
@@ -82,6 +82,40 @@ TestCase {
         last("GetDiscoverRows").done({})
         tryVerify(() => !!page.genres?.length)
         verify(!page.empty)
+    }
+
+    function test_genreCover_data() { return test_rows_data() }
+    function test_genreCover(data) {
+        Theme.forced = data.tag
+        Store.capabilities = { completePlayHistory: true }
+        const page = open()
+        tryVerify(() => !!last("GetAlbums"))
+        last("GetAlbums").done({ albums: [{ genre: "Electronic", artwork: { version: 1 } }], total: 1 })
+        const grid = findChild(page, "discoverGenres")
+        const cover = findChild(grid, "genreCover")
+        const label = findChild(grid, "genreName")
+        cover.source = Qt.resolvedUrl("../assets/logo.png")
+        tryCompare(cover, "ready", true)
+        tryVerify(() => cover.width > 0 && cover.height === grid.height)
+        compare(cover.height, Math.max(Theme.font.normal * 7, Math.round(cover.width * 9 / 16)))
+        compare(label.lineCount, 1)
+        verify(!label.truncated)
+        verify(label.y + label.height <= cover.height - Theme.spacing.larger)
+        verify(Theme.contrast(label.color, Theme.scrim) >= 4.5)
+    }
+
+    function test_narrowHeader_data() { return test_rows_data() }
+    function test_narrowHeader(data) {
+        Theme.forced = data.tag
+        const page = open()
+        page.anchors.fill = undefined
+        page.width = Theme.minimumPageWidth
+        const title = findChild(page, "discoverTitle")
+        waitForRendering(page)
+        verify(!title.truncated)
+        const refresh = findChild(page, "discoverRefresh")
+        const center = refresh.mapToItem(page, refresh.width / 2, refresh.height / 2)
+        compare(Math.round(center.x + refresh.width / 2), page.width - Theme.spacing.extraLarge)
     }
 
     function test_source() {

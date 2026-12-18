@@ -4,6 +4,7 @@ Rectangle {
     id: card
     required property string genre
     property var artwork: null
+    property bool landscape: false
     implicitWidth: UiPrefs.tileWidth
     implicitHeight: Theme.font.normal * 7
     radius: area.pressed ? Theme.rounding.normal : Theme.rounding.large
@@ -19,28 +20,43 @@ Rectangle {
 
     Cover {
         id: art
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.rightMargin: Theme.spacing.normal
-        visible: !!card.artwork
+        objectName: "genreCover"
+        anchors.fill: parent
+        visible: ready
         artwork: card.artwork
-        width: Math.min(card.width / 3, card.height - Theme.spacing.normal * 2)
-        height: width
-        radius: Theme.rounding.small
+        radius: card.radius
+    }
+    PaneCorners {
+        radius: art.ready && art.software ? card.radius : 0
+        fill: Theme.surface
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: art.ready
+        radius: card.radius
+        gradient: Gradient {
+            GradientStop { position: 0; color: Theme.alpha(Theme.scrim, 0) }
+            GradientStop { position: Math.max(0, name.y / Math.max(1, card.height)); color: Theme.alpha(Theme.scrim, 0.7) }
+            GradientStop { position: 1; color: Theme.alpha(Theme.scrim, 0.86) }
+        }
     }
     AppText {
         id: name
+        objectName: "genreName"
         anchors.left: parent.left
-        anchors.right: art.visible ? art.left : parent.right
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.right: parent.right
+        anchors.bottom: card.landscape ? parent.bottom : undefined
+        anchors.verticalCenter: card.landscape ? undefined : parent.verticalCenter
         anchors.margins: Theme.spacing.larger
         text: card.genre
-        color: Theme.readable(Theme.m3onSurface, card.color)
-        font.pixelSize: Theme.font.title
+        color: art.ready ? Theme.readable(Theme.m3onSurface, Theme.scrim, 18)
+                         : Theme.readable(Theme.m3onSurface, card.color)
+        font.pixelSize: card.landscape ? Theme.font.large : Theme.font.title
         font.weight: Font.Bold
         wrapMode: Text.Wrap
         maximumLineCount: 2
         elide: Text.ElideRight
+        Tooltip { text: name.text; shown: name.truncated && (area.containsMouse || area.activeFocus) }
     }
     StateLayer {
         id: area
