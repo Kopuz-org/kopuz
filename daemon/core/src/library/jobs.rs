@@ -488,6 +488,54 @@ impl LibraryService {
                     tracing::warn!(%error, "could not merge remote play history");
                 }
             }
+            // Ingest dated server-reported plays directly from the server snapshot
+            // (never from local `listen_counts` or hub-synced values).
+            let dated: Vec<(&str, i64)> = remote
+                .iter()
+                .filter_map(|r| {
+                    r.last_played_at
+                        .filter(|&ts| ts > 0)
+                        .map(|ts| (r.track_key.as_str(), ts))
+                })
+                .collect();
+            if !dated.is_empty() {
+                let keys: Vec<String> = dated.iter().map(|(k, _)| (*k).to_string()).collect();
+                if let Ok(tracks) = self.db.tracks_by_keys(src, &keys).await {
+                    let by_key: HashMap<String, reader::Track> = tracks
+                        .into_iter()
+                        .map(|t| (t.id.key().into_owned(), t))
+                        .collect();
+                    let listen_rows: Vec<db::ListenRow> = dated
+                        .into_iter()
+                        .filter_map(|(key, played_at)| {
+                            let track = by_key.get(key)?;
+                            Some(db::ListenRow {
+                                id: 0,
+                                source: src.as_str().to_string(),
+                                track_key: key.to_string(),
+                                played_at,
+                                utc_offset: utils::time::local_utc_offset_secs_at(played_at),
+                                duration_ms: track.duration.saturating_mul(1000),
+                                title: track.title.clone(),
+                                artist: track.artist.clone(),
+                                artist_key: None,
+                                album: track.album.clone(),
+                                album_artist: String::new(),
+                                album_id: track.album_id.clone(),
+                                origin: "remote".to_string(),
+                                source_label: String::new(),
+                                undated: false,
+                            })
+                        })
+                        .collect();
+                    if !listen_rows.is_empty()
+                        && let Ok(inserted) = self.db.import_listens(&listen_rows).await
+                        && inserted > 0
+                    {
+                        self.invalidate(Table::Recents);
+                    }
+                }
+            }
         }
 
         if local_before.is_empty() {

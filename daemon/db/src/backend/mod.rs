@@ -16,6 +16,7 @@ mod collation;
 mod dump;
 mod frontend_prefs;
 mod hub_sync;
+mod listens;
 mod migrations;
 mod offline_cache;
 mod plugin_store;
@@ -450,6 +451,23 @@ impl ReadStore for Native {
         cfg_store::play_history(&self.pool(), source).await
     }
 
+    async fn recent_listens(
+        &self,
+        source: Option<&crate::Source>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<crate::ListenRow>, DbError> {
+        listens::recent(&self.pool(), source, limit, offset).await
+    }
+
+    async fn listens_since_id(
+        &self,
+        after_id: i64,
+        limit: u32,
+    ) -> Result<Vec<crate::ListenRow>, DbError> {
+        listens::since_id(&self.pool(), after_id, limit).await
+    }
+
     async fn server_ratings(
         &self,
         source: &crate::Source,
@@ -719,6 +737,18 @@ impl Storage for Native {
         cfg_store::bump_listen_count(&self.pool(), source, track_key).await
     }
 
+    async fn record_listen(
+        &self,
+        source: &crate::Source,
+        listen: &crate::Listen,
+    ) -> Result<(), DbError> {
+        listens::record(&self.pool(), source, listen).await
+    }
+
+    async fn import_listens(&self, listens: &[crate::ListenRow]) -> Result<usize, DbError> {
+        listens::import_batch(&self.pool(), listens).await
+    }
+
     async fn local_play_counts(
         &self,
         source: &crate::Source,
@@ -847,6 +877,33 @@ impl Storage for Native {
             hlc_ms,
             payload_json,
             created_at,
+        )
+        .await
+    }
+
+    async fn hub_sync_enqueue_ops_with_meta(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        namespace: &str,
+        hlc_ms: i64,
+        payloads: &[String],
+        created_at: i64,
+        meta_name: &str,
+        meta_kind: &str,
+        meta_value: &str,
+    ) -> Result<usize, DbError> {
+        hub_sync::enqueue_ops_with_meta(
+            &self.pool(),
+            user_id,
+            hub_url,
+            namespace,
+            hlc_ms,
+            payloads,
+            created_at,
+            meta_name,
+            meta_kind,
+            meta_value,
         )
         .await
     }
