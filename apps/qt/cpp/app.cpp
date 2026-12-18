@@ -74,7 +74,7 @@ public:
                         platform->shellSurface()->showWindowMenu(seat);
                 }
             });
-            if (session.split(':').contains("GNOME", Qt::CaseInsensitive)) {
+            if (hasClientFrame()) {
                 // Apply the margin after Qt finishes the xdg configure, outside its resize handler.
                 auto *update = new QTimer(window);
                 update->setSingleShot(true);
@@ -128,13 +128,19 @@ public:
             return;
         const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
         const QString file = dir + "/kdeglobals";
+        const QString kwin = dir + "/kwinrc";
         auto *watcher = new QFileSystemWatcher(this);
         auto *debounce = new QTimer(this);
         debounce->setSingleShot(true);
         debounce->setInterval(100);
-        auto refresh = [this, root, watcher, file] {
-            if (!watcher->files().contains(file))
-                watcher->addPath(file);
+        auto refresh = [this, root, watcher, file, kwin] {
+            for (const auto &path : {file, kwin})
+                if (!watcher->files().contains(path) && QFileInfo::exists(path))
+                    watcher->addPath(path);
+            QSettings decoration(kwin, QSettings::IniFormat);
+            decoration.beginGroup("org.kde.kdecoration2");
+            const auto buttons = decoration.value("ButtonsOnLeft", "MS").toString() + ':'
+                + decoration.value("ButtonsOnRight", "HIAX").toString();
             QSettings settings(file, QSettings::IniFormat);
             // Plasma can tint the selection background. DecorationFocus holds the original RGB.
             const auto rgb = settings.value("Colors:Window/DecorationFocus").toStringList();
@@ -145,15 +151,16 @@ public:
                 if (r && g && b && color.isValid())
                     accent = color.name();
             }
-            if (accent != kdeAccent) {
+            if (accent != kdeAccent || buttons != kdeButtons) {
                 kdeAccent = accent;
+                kdeButtons = buttons;
                 root->setProperty("desktopHints", values());
             }
         };
         connect(debounce, &QTimer::timeout, root, refresh);
         connect(watcher, &QFileSystemWatcher::fileChanged, debounce, [debounce] { debounce->start(); });
         connect(watcher, &QFileSystemWatcher::directoryChanged, debounce, [debounce, watcher] {
-            if (watcher->files().isEmpty())
+            if (watcher->files().size() < 2)
                 debounce->start();
         });
         watcher->addPath(dir);
@@ -164,8 +171,7 @@ public:
     void prepareWindow() const
     {
 #ifdef Q_OS_LINUX
-        if (session.split(':').contains("GNOME", Qt::CaseInsensitive)
-            && QApplication::platformName().startsWith("wayland"))
+        if (hasClientFrame() && QApplication::platformName().startsWith("wayland"))
             QQuickWindow::setDefaultAlphaBuffer(true);
 #endif
     }
@@ -193,6 +199,7 @@ public:
             {"waylandFrame", QApplication::platformName().startsWith("wayland")},
 #endif
             {"kdeAccent", kdeAccent},
+            {"kdeButtons", kdeButtons},
             {"windowIcons", windowIcons()},
             {"dpi", QApplication::primaryScreen()->logicalDotsPerInch()},
 #endif
@@ -266,6 +273,12 @@ private:
         }
         return icons;
     }
+    bool hasClientFrame() const
+    {
+        const auto desktops = session.split(':');
+        return desktops.contains("GNOME", Qt::CaseInsensitive) || desktops.contains("KDE", Qt::CaseInsensitive);
+    }
+    QString kdeButtons;
     QString kdeAccent;
 #endif
 };

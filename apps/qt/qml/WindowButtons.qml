@@ -7,7 +7,7 @@ RowLayout {
     id: group
     required property int side
     required property var host
-    readonly property var buttons: Desktop.windowButtons(Desktop.plasma ? ":minimize,maximize,close" : Desktop.buttonLayout, side)
+    readonly property var buttons: Desktop.windowButtons(Desktop.buttonLayout, side)
     LayoutMirroring.enabled: Desktop.gnome && Api.rtl
     visible: host.customTitle && (Desktop.gnome || Desktop.plasma) && buttons.length > 0
     Layout.leftMargin: side === 0 ? 8 : 4
@@ -21,18 +21,24 @@ RowLayout {
             required property string modelData
             readonly property bool restore: modelData === "maximize" && group.host.visibility === Window.Maximized
             objectName: "window." + modelData
-            implicitWidth: 32
+            readonly property bool menuButton: modelData === "menu"
+            readonly property bool spacer: modelData === "spacer"
+            enabled: !spacer
+            Accessible.ignored: spacer
+            implicitWidth: spacer ? 12 : 32
             implicitHeight: 32
             display: AbstractButton.IconOnly
-            text: modelData === "close" ? Api.t("close") : modelData === "minimize" ? Api.t("minimize")
+            text: spacer ? "" : menuButton ? Api.t("menu_window")
+                : modelData === "close" ? Api.t("close") : modelData === "minimize" ? Api.t("minimize")
                 : restore ? Api.t("restore_window") : Api.t("maximize")
             readonly property string actionName: restore ? "restore" : modelData
             readonly property string symbol: "window-" + actionName + (Desktop.plasma ? "" : "-symbolic")
             readonly property bool closeHover: modelData === "close" && (hovered || down)
-            icon.source: Desktop.hints.windowIcons?.[symbol] || "../assets/" + (Desktop.plasma ? "breeze/" : "adwaita/") + symbol + ".png"
+            icon.source: spacer ? "" : menuButton ? "../assets/logo.png"
+                : Desktop.hints.windowIcons?.[symbol] || "../assets/" + (Desktop.plasma ? "breeze/" : "adwaita/") + symbol + ".png"
             icon.width: 16
             icon.height: 16
-            icon.color: closeHover ? Theme.m3onError : Theme.m3onSurface
+            icon.color: menuButton ? "transparent" : closeHover ? Theme.m3onError : Theme.m3onSurface
             padding: 0
             ToolTip.text: text
             ToolTip.visible: hovered
@@ -50,7 +56,9 @@ RowLayout {
                 }
             }
             onClicked: {
-                if (modelData === "close")
+                if (menuButton)
+                    group.host.windowMenu(control, 0, height)
+                else if (modelData === "close")
                     group.host.close()
                 else if (modelData === "minimize")
                     group.host.showMinimized()

@@ -104,6 +104,18 @@ TestCase {
                 return false
             }, 2000, action)
         }
+        compare(Desktop.windowRadius, 5)
+        view.desktopHints = { session: "KDE", kdeButtons: "XI:_AM" }
+        const left = findChild(root, "window.close")
+        const right = findChild(root, "window.menu")
+        tryVerify(() => left.visible && right.visible)
+        compare(left.parent.buttons, ["close", "minimize"])
+        compare(right.parent.buttons, ["spacer", "maximize", "menu"])
+        tryVerify(() => left.mapToItem(root, 0, 0).x < root.width / 2
+            && right.mapToItem(root, 0, 0).x > root.width / 2)
+        view.desktopHints = { session: "KDE", kdeButtons: "X:" }
+        tryVerify(() => !findChild(root, "window.maximize"))
+        compare(findChild(root, "window.close").parent.buttons, ["close"])
     }
 
     function test_header_is_painted() {

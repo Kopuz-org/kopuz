@@ -54,9 +54,14 @@ QtObject {
     function windowButtons(layout, side) {
         const parts = (layout || "").split(":")
         const group = parts.length === 2 ? parts[side] : side === 1 ? "close" : ""
+        if (plasma) {
+            const names = { M: "menu", I: "minimize", A: "maximize", X: "close", _: "spacer" }
+            return group.split("").map(code => names[code]).filter(Boolean)
+        }
         return group.split(",").filter(name => ["close", "minimize", "maximize"].includes(name))
     }
-    readonly property string buttonLayout: portal["button-layout"] || "appmenu:close"
+    readonly property string buttonLayout: plasma ? hints.kdeButtons || "MS:HIAX"
+        : portal["button-layout"] || "appmenu:close"
     readonly property string doubleClick: gnome ? portal["action-double-click-titlebar"] || "toggle-maximize" : "toggle-maximize"
 
     readonly property string rightClick: gnome ? portal["action-right-click-titlebar"] || "menu" : "menu"

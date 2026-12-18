@@ -18,7 +18,7 @@ ApplicationWindow {
     signal windowMenuRequested()
     readonly property string iconTheme: Desktop.portal["icon-theme"] || ""
     property bool tiled: false
-    readonly property bool transparentFrame: Desktop.gnome && wayland && Desktop.titlebar === "custom"
+    readonly property bool transparentFrame: (Desktop.gnome || Desktop.plasma) && wayland && Desktop.titlebar === "custom"
     readonly property int shadowMargin: Desktop.shadowMargin(transparentFrame, visibility, tiled, compactWindow.active)
     readonly property int inputInset: Math.max(0, shadowMargin - 6)
     width: 1350
@@ -341,6 +341,20 @@ ApplicationWindow {
     MouseHistory {
         z: 11
         enabled: Store.connected && !window.setupOpen && !window.popupOpen && !commandPalette.opened
+    }
+
+    function windowMenu(anchor, x, y) {
+        if (Desktop.hints.waylandFrame) {
+            window.windowMenuRequested()
+            return
+        }
+        Nav.menu([
+            { label: Api.t("minimize"), action: () => window.showMinimized() },
+            { label: window.visibility === Window.Maximized ? Api.t("restore_window") : Api.t("maximize"),
+                action: () => window.toggleMaximized() },
+            { divider: true },
+            { label: Api.t("close"), action: () => window.close() }
+        ], anchor, x, y)
     }
 
     function toggleMaximized() {
