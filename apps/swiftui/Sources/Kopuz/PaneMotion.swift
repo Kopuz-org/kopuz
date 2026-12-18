@@ -30,6 +30,9 @@ final class PaneMotion {
     @ObservationIgnored private var resizes: [NSObjectProtocol] = []
     /// Where an opening pane waits, off screen, until its slide starts.
     @ObservationIgnored private var held: [Side: (x: CGFloat, opacity: Float)] = [:]
+    /// A narrow window keeps the sidebar collapsed while the inspector is open; once the
+    /// inspector has given its room back, the sidebar slides in as an opening.
+    @ObservationIgnored private var sidebarAfterInspector = false
 
     static let duration: CFTimeInterval = 0.2
 
@@ -74,6 +77,12 @@ final class PaneMotion {
 
     // MARK: Requests
 
+    /// Asks for the sidebar in a narrow window while the inspector holds its room: it comes once
+    /// the inspector has closed.
+    func sidebarOnceInspectorCloses() {
+        if !sidebar { sidebarAfterInspector = true }
+    }
+
     /// What the sidebar's visibility binding received. SwiftUI's toolbar button asks through it
     /// before AppKit moves anything, and SwiftUI also reports through it what AppKit did.
     func sidebarRequested(shown: Bool) {
@@ -83,7 +92,8 @@ final class PaneMotion {
         }
         // AppKit already shows this: a report of a change, not a request for one.
         if item.isCollapsed == !shown {
-            if targets[.sidebar] == nil, sidebar != shown { sidebar = shown }
+            // A collapse the window's state caused (a narrow window, Now Playing) is not the person's.
+            if targets[.sidebar] == nil, !overridden(.sidebar), sidebar != shown { sidebar = shown }
             return
         }
         // The button reads the binding, which keeps the laid out state until a slide ends, so a
@@ -103,11 +113,25 @@ final class PaneMotion {
             generation[.inspector, default: 0] += 1
             targets[.inspector] = nil
             inspector = shown
+            if !shown, sidebarAfterInspector {
+                sidebarAfterInspector = false
+                sidebar = true
+            }
         }
     }
 
     func set(_ side: Side, _ shown: Bool) {
         guard shown != (targets[side] ?? laidOut(side)) else { return }
+        if side == .inspector, !Shell.shared.fullPlayer {
+            if !shown, sidebar, overridden(.sidebar) {
+                // Laid out hidden now, which changes nothing on screen, so it can slide in later.
+                sidebar = false
+                sidebarAfterInspector = true
+            } else if shown, sidebarAfterInspector {
+                sidebar = true
+                sidebarAfterInspector = false
+            }
+        }
         generation[side, default: 0] += 1
         let token = generation[side, default: 0]
         let opening = shown && !laidOut(side)
@@ -203,6 +227,10 @@ final class PaneMotion {
             try? await Task.sleep(for: .milliseconds(4))
             self.layouts -= 1
             done()
+            if side == .inspector, !shown, self.sidebarAfterInspector {
+                self.sidebarAfterInspector = false
+                self.set(.sidebar, true)
+            }
         }
     }
 
@@ -271,7 +299,7 @@ final class PaneMotion {
     /// behind, they would stand as a line and a shadow in open space while the pane moves.
     private func panel(_ side: Side) -> [CALayer] {
         guard let item = item(side), let pane = pane(of: item), let split = pane.superview as? NSSplitView else { return [] }
-        let edge = side == .sidebar ? pane.frame.maxX : pane.frame.minX
+        let edge = onLeft(side, pane) ? pane.frame.maxX : pane.frame.minX
         let beside = split.subviews.filter { view in
             !split.arrangedSubviews.contains(view) && !view.isHidden
                 && view.frame.height >= split.bounds.height - 1 && view.frame.width <= 16
@@ -283,7 +311,13 @@ final class PaneMotion {
     /// Far enough past the window's edge that the panel's shadow is gone too.
     private func offscreen(_ side: Side, _ pane: NSView?) -> CGFloat {
         let width = max(pane?.bounds.width ?? 0, 160) + 24
-        return side == .sidebar ? -width : width
+        return onLeft(side, pane) ? -width : width
+    }
+
+    /// Right-to-left puts the sidebar on the right and the inspector on the left.
+    private func onLeft(_ side: Side, _ pane: NSView?) -> Bool {
+        if let pane, let split = pane.superview, pane.frame.width > 0 { return pane.frame.midX < split.bounds.midX }
+        return (side == .sidebar) == (pane?.userInterfaceLayoutDirection != .rightToLeft)
     }
 }
 

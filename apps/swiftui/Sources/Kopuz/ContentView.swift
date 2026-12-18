@@ -303,7 +303,9 @@ final class ColumnRoom {
         guard !shell.fullPlayer else { return }
         if compact, shell.inspector {
             guard shown else { return }
+            motion.sidebarOnceInspectorCloses()
             shell.inspector = false
+            return
         }
         motion.sidebarRequested(shown: shown)
     }

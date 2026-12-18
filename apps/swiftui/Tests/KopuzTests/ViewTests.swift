@@ -97,6 +97,14 @@ struct ViewTests {
         return layer.animation(forKey: "paneMotion") == nil && layer.affineTransform() == .identity && layer.opacity == 1
     }
 
+    /// The page column the sidebar's slide carries is back in place, nothing attached.
+    private func pageResting(_ root: NSView) throws -> Bool {
+        let sidebar = try #require(split(.sidebar, in: root))
+        let split = try #require((sidebar.viewController.parent as? NSSplitViewController)?.splitView)
+        let page = try #require(split.arrangedSubviews.first { !sidebar.viewController.view.isDescendant(of: $0) })
+        return page.layer.map { $0.animation(forKey: "paneMotion") == nil && $0.affineTransform() == .identity } ?? true
+    }
+
     /// Clicks SwiftUI's sidebar button in the window's toolbar.
     private func toggleSidebar(in window: NSWindow) throws {
         let item = try #require(window.toolbar?.items.first { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") })
@@ -180,6 +188,118 @@ struct ViewTests {
                 #expect(shell.inspector == (presses.isMultiple(of: 2) ? before : !before))
                 #expect(inspector.isCollapsed == !shell.inspector)
                 #expect(resting(inspector))
+            }
+        }
+    }
+
+    @Test func narrowWindowSidebarSlidesInOnceTheInspectorCloses() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let previous = (shell.inspector, shell.fullPlayer)
+            defer { (shell.inspector, shell.fullPlayer) = previous }
+            (shell.inspector, shell.fullPlayer) = (true, false)
+            let (window, _) = window(ContentView(), width: 860, height: 600)
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await settle(window, 800)
+            let root = try #require(window.contentView?.superview)
+            let sidebar = try #require(split(.sidebar, in: root))
+            let inspector = try #require(split(.inspector, in: root))
+            try #require(sidebar.isCollapsed && !inspector.isCollapsed)
+            try toggleSidebar(in: window)
+            var slid = false
+            var crowded = false
+            for _ in 0..<50 {
+                try await Task.sleep(for: .milliseconds(16))
+                slid = slid || !resting(sidebar)
+                crowded = crowded || (!sidebar.isCollapsed && !inspector.isCollapsed)
+            }
+            try await settle(window)
+            #expect(!shell.inspector)
+            #expect(inspector.isCollapsed && !sidebar.isCollapsed)
+            #expect(slid, "the sidebar appeared without a slide")
+            #expect(!crowded, "the sidebar took room the inspector still held")
+            #expect(resting(sidebar) && resting(inspector))
+            #expect(try pageResting(root))
+        }
+    }
+
+    @Test func reduceMotionMovesPanesWithoutASlide() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            @WindowSetting("appearance.motion") var motion = MotionSetting.full
+            let previous = (shell.inspector, shell.fullPlayer, motion)
+            defer { (shell.inspector, shell.fullPlayer, motion) = previous }
+            (shell.inspector, shell.fullPlayer, motion) = (false, false, .off)
+            let (window, _) = window(ContentView())
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await settle(window)
+            let root = try #require(window.contentView?.superview)
+            let sidebar = try #require(split(.sidebar, in: root))
+            for _ in 0..<2 {
+                let was = sidebar.isCollapsed
+                try toggleSidebar(in: window)
+                var slid = false
+                for _ in 0..<20 {
+                    try await Task.sleep(for: .milliseconds(16))
+                    let page = try pageResting(root)
+                    slid = slid || !resting(sidebar) || !page
+                }
+                #expect(!slid)
+                #expect(sidebar.isCollapsed != was)
+            }
+        }
+    }
+
+    @Test func nowPlayingDuringASlideEndsInTheRequestedState() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let previous = (shell.inspector, shell.fullPlayer)
+            defer { (shell.inspector, shell.fullPlayer) = previous }
+            (shell.inspector, shell.fullPlayer) = (false, false)
+            let (window, _) = window(ContentView())
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await settle(window)
+            let root = try #require(window.contentView?.superview)
+            let sidebar = try #require(split(.sidebar, in: root))
+            try #require(!sidebar.isCollapsed)
+            try toggleSidebar(in: window)
+            try await Task.sleep(for: .milliseconds(60))
+            shell.fullPlayer = true
+            try await settle(window, 800)
+            shell.fullPlayer = false
+            try await settle(window, 800)
+            #expect(sidebar.isCollapsed)
+            #expect(resting(sidebar))
+            #expect(try pageResting(root))
+        }
+    }
+
+    @Test func resizingAcrossTheNarrowWidthDuringASlideSettles() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let previous = (shell.inspector, shell.fullPlayer)
+            defer { (shell.inspector, shell.fullPlayer) = previous }
+            (shell.inspector, shell.fullPlayer) = (true, false)
+            let (window, _) = window(ContentView(), width: 1000, height: 600)
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await settle(window, 800)
+            let root = try #require(window.contentView?.superview)
+            let sidebar = try #require(split(.sidebar, in: root))
+            try #require(!sidebar.isCollapsed)
+            for (shown, width) in [(false, 860.0), (true, 1000.0)] {
+                shell.inspector = shown
+                try await Task.sleep(for: .milliseconds(60))
+                window.setContentSize(NSSize(width: width, height: 600))
+                try await settle(window, 800)
+                let inspector = try #require(split(.inspector, in: root))
+                #expect(inspector.isCollapsed == !shown, "inspector \(shown) at \(width)")
+                #expect(!sidebar.isCollapsed, "sidebar at \(width) with the inspector \(shown)")
+                #expect(resting(sidebar) && resting(inspector))
+                #expect(try pageResting(root))
             }
         }
     }
