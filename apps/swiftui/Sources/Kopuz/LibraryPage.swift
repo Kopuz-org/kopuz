@@ -328,7 +328,10 @@ struct SongsTable: View {
                         .onAppear { fetch(song.id, for: window.request) }
                 } else {
                     SongTitle(song: song, covers: covers, narrow: narrow, current: playing == song.track.key,
-                              starting: starting == song.track.key, play: { play(window, row: song.id) })
+                              starting: starting == song.track.key, play: { play(window, row: song.id) }) {
+                        let picked = selected.contains(song.id)
+                        selectionMenu(picked ? selected : [song.id], window: window, kept: picked ? kept : [])
+                    }
                 }
             }
             .width(min: 140, ideal: 300, max: 600)
@@ -540,13 +543,14 @@ struct SongsTable: View {
     }
 }
 
-private struct SongTitle: View {
+private struct SongTitle<Actions: View>: View {
     let song: LibrarySong
     let covers: Bool
     let narrow: Bool
     let current: Bool
     let starting: Bool
     let play: () -> Void
+    @ViewBuilder var actions: () -> Actions
     @State private var hover = false
 
     var body: some View {
@@ -582,8 +586,18 @@ private struct SongTitle: View {
                     Text("\(track.artist) · \(track.album) · \(track.durationText)").font(.caption).foregroundStyle(.secondary)
                 }
             }.lineLimit(1)
+            if hover {
+                Spacer(minLength: 0)
+                Menu(fluent("mac_more"), systemImage: "ellipsis", content: actions)
+                    .labelStyle(.iconOnly)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(fluent("mac_more"))
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
         .background(current ? Color.accentColor.opacity(0.1) : .clear)
         .scrollQuietHover($hover)
     }
