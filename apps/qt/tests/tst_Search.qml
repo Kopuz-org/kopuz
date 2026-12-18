@@ -37,6 +37,7 @@ TestCase {
     function test_library_data() { return [{ tag: "kopuz" }, { tag: "material" }] }
     function test_library(data) {
         Theme.forced = data.tag
+        Store.capabilities = { deleteFromDisk: true }
         const page = createTemporaryObject(search, test)
         verify(page)
         last("GetGenres").done({ genres: ["Jazz", "Soul"] })
@@ -48,6 +49,9 @@ TestCase {
         page.search("One")
         last("Search").done({ tracks: Array(12).fill(song), albums: [album, { id: "c", title: "Two", artistKey: "b", artist: "Band" }] })
         compare(page.tracks.length, 12)
+        tryVerify(() => Nav.listFocus?.rows === page.tracks)
+        verify(!Nav.listFocus.canDelete)
+        verify(!Nav.listFocus.handles({ key: Qt.Key_Delete }))
         compare(page.artists.map(item => item.key), ["a", "b"])
         stale.done({})
         compare(page.artists.length, 2)

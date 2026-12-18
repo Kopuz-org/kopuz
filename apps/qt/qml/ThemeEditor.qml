@@ -212,7 +212,7 @@ Dialog {
                 color: Theme.warning
                 wrapMode: Text.Wrap
             }
-            Heading { text: Api.t("colors") }
+            Heading { objectName: "themeColors"; text: Api.t("colors") + (draft.dirty ? " •" : "") }
             GridLayout {
                 Layout.fillWidth: true
                 columns: fields.width >= Theme.font.normal * 39 ? 2 : 1

@@ -40,9 +40,12 @@ TestCase {
         compare(draft.keys.length,13)
         compare(draft.saved.length,2)
         verify(!draft.dirty)
+        const colors = findChild(view.contentItem, "themeColors")
+        compare(colors.text, Api.t("colors"))
         const old = Theme.surface.toString()
         draft.preview = true
         draft.change("bg","#abC")
+        compare(colors.text, Api.t("colors") + " •")
         compare(draft.vars.bg,"#aabbcc")
         compare(Theme.surface.toString(),"#aabbcc")
         draft.change("bg","bad value")
@@ -54,6 +57,7 @@ TestCase {
         draft.preview = false
         compare(Theme.surface.toString(),old)
         draft.reset()
+        compare(colors.text, Api.t("colors"))
         verify(!draft.dirty)
         draft.seed = "#010203"
         draft.dark = false

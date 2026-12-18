@@ -336,7 +336,6 @@ ScrollPage {
             TrackColumn {
                 tracks: page.tracks
                 primaryList: true
-                canDelete: !!Store.capabilities.deleteFromDisk
                 searchRadio: !!Store.capabilities.searchRadio
             }
         }
