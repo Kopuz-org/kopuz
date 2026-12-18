@@ -130,10 +130,21 @@ struct CatalogRecovery: View {
     }
 }
 
-struct CatalogPlaceholder: View {
+struct CatalogPulse: ViewModifier {
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
+    func body(content: Content) -> some View {
+        content
+            .opacity(pulse ? 0.55 : 1)
+            .onAppear {
+                guard !reduced, Preferences.shared.window.motion == .full else { return }
+                withAnimation(.easeInOut(duration: 1).repeatForever()) { pulse = true }
+            }
+    }
+}
+
+struct CatalogPlaceholder: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(fluent("mac_loading_music")).font(.title2.bold())
@@ -150,10 +161,6 @@ struct CatalogPlaceholder: View {
         .redacted(reason: .placeholder)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(fluent("mac_loading_music"))
-        .opacity(pulse ? 0.55 : 1)
-        .onAppear {
-            guard !reduced, Preferences.shared.window.motion == .full else { return }
-            withAnimation(.easeInOut(duration: 1).repeatForever()) { pulse = true }
-        }
+        .modifier(CatalogPulse())
     }
 }

@@ -125,6 +125,12 @@ private final class PrivateLibrary {
         try #require(player.activeSource?.authenticated == true)
     }
 
+    func failMix(_ fail: Bool) throws {
+        let marker = root.appending(path: "fail-mix")
+        if fail { try Data().write(to: marker) }
+        else { try FileManager.default.removeItem(at: marker) }
+    }
+
     func requests(_ method: String) throws -> Int {
         try String(contentsOf: root.appending(path: "requests"), encoding: .utf8)
             .split(separator: "\n").count { $0 == method }
@@ -223,15 +229,21 @@ struct PrivateLibraryTests {
         let api = try await library.start(remote: true)
         try await library.addServer()
         try #require(library.player.capabilities.trackRadio)
+        try await eventually { library.player.isFavorite("s1") }
         let first = try await api.getForYou(.init())
         try #require(!first.mix.items.isEmpty)
         #expect(!first.mix.items.contains { $0.title == "Wave 1" })
         let reads = try library.requests("getSimilarSongs")
         #expect(try await api.getForYou(.init()).mix == first.mix)
         #expect(try library.requests("getSimilarSongs") == reads)
+        try library.failMix(true)
+        await #expect(throws: RPCError.self) { try await api.refreshForYou(.init()) }
+        let failed = try library.requests("getSimilarSongs")
+        #expect(failed > reads)
+        try library.failMix(false)
         let fresh = try await api.refreshForYou(.init())
         #expect(!fresh.mix.items.isEmpty)
-        #expect(try library.requests("getSimilarSongs") > reads)
+        #expect(try library.requests("getSimilarSongs") > failed)
     }
 
     @Test func settingsEditReloadAndLiveChange() async throws {

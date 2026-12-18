@@ -59,6 +59,9 @@ class Handler(BaseHTTPRequestHandler):
         method = url.path.split("/")[-1].removesuffix(".view")
         with (root / "requests").open("a") as log:
             print(method, file=log)
+        if method == "getSimilarSongs" and (root / "fail-mix").exists():
+            self.send_error(503)
+            return
         if method in ("stream", "download"):
             body, content_type = audio, "audio/wav"
         else:

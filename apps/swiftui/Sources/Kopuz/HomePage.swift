@@ -215,7 +215,9 @@ struct HomePage: View {
     @ViewBuilder private func shelf(_ row: HomeShelf, feed: Feed, playlists: [Playlist], arrangement: HomeLayout) -> some View {
         switch row {
         case .forYou:
-            if daemon.capabilities.trackRadio && !offline { HomeMix() }
+            if daemon.capabilities.trackRadio && !offline {
+                HomeMix().id(daemon.favorites.isEmpty)
+            }
         case .featured:
             if let album = feed.jumpBackIn.first {
                 FeaturedAlbum(album: album, editing: editing, layout: $layout)
@@ -458,15 +460,25 @@ private struct HomeMix: View {
             } else if tracks == nil {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(title: Strings.label("for_you", "For You"))
-                    Color.clear.frame(height: 150).overlay(alignment: .leading) {
+                        .padding(.horizontal, 28)
+                    ScrollView(.horizontal) {
                         HStack(spacing: 18) {
                             ForEach(0..<8, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 8).fill(.quaternary).frame(width: 150, height: 150)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    RoundedRectangle(cornerRadius: 8).fill(.quaternary).frame(width: 150, height: 150)
+                                    Text(fluent("title")).font(.headline)
+                                    Text(fluent("artist")).font(.subheadline)
+                                }
                             }
                         }
-                    }.clipped()
+                        .redacted(reason: .placeholder)
+                        .accessibilityHidden(true)
+                        .modifier(CatalogPulse())
+                    }
+                    .scrollDisabled(true)
+                    .shelfOverflow()
                     .overlay { ProgressView(fluent("mac_loading_for_you") + "…") }
-                }.padding(.horizontal, 28)
+                }
             }
         }
         .whileVisible("\(Daemon.shared.activeSource?.id ?? "")-\(refresh)") { await load() }
