@@ -7,6 +7,7 @@ Item {
     id: edges
     required property Flickable viewport
     required property bool horizontal
+    property bool fadeEdges: policy === "kopuz"
     property color surface: Theme.surface
     property real barInset: 0
     property real leadingInset: 0
@@ -38,10 +39,10 @@ Item {
     component Undershoot: Rectangle {
         required property bool end
         objectName: end ? "edgeEnd" : "edgeStart"
-        readonly property bool soften: edges.policy === "kopuz"
+        readonly property bool soften: edges.fadeEdges
         readonly property real depth: soften ? Math.min(Theme.spacing.extraLarge,
             (edges.horizontal ? edges.width : edges.height) / 4) : 1
-        visible: edges.policy !== "material" && (end ? edges.after : edges.before)
+        visible: (soften || edges.policy !== "material") && (end ? edges.after : edges.before)
         width: edges.horizontal ? depth : parent.width
         height: edges.horizontal ? parent.height : depth
         x: end ? parent.width - width : 0

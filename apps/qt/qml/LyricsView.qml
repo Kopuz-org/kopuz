@@ -88,13 +88,9 @@ Item {
     ListView {
         id: list
         objectName: "lyricList"
-        function lineOpacity(top, extent) {
-            if (extent <= 0 || extent > height / 2) return 1
-            const inset = Math.min(top - contentY, contentY + height - top - extent)
-            return Math.max(0, Math.min(1, 1 + 2 * inset / extent))
-        }
         Controls.ScrollBar.vertical: ThemedScrollBar {
             id: timedBar
+            edges.fadeEdges: true
             onPressedChanged: if (pressed) view.browse()
             controlInset: sync.visible ? sync.height + Theme.spacing.large : 0
         }
@@ -124,8 +120,7 @@ Item {
             required property var modelData
             required property int index
             width: list.width
-            opacity: list.lineOpacity(y, height)
-            enabled: opacity > 0
+            enabled: y + height > list.contentY + Theme.unit && y < list.contentY + list.height - Theme.unit
             line: modelData
             size: view.scaledSize
             now: view.position
@@ -144,9 +139,9 @@ Item {
             id: stanza
             required property var modelData
             width: list.width
-            opacity: list.lineOpacity(y, height)
             spacing: Theme.unit
             AppText {
+                objectName: "lyricText"
                 width: parent.width
                 leftPadding: Theme.spacing.large
                 rightPadding: Theme.spacing.large

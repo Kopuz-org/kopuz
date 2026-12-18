@@ -40,6 +40,7 @@ Item {
             height: words.contentHeight
             Words {
                 id: words
+                objectName: "lyricText"
                 color: row.lit && !row.wipe ? row.accent : hover.hovered ? Theme.m3onSurface : Theme.m3onSurfaceVariant
             }
             Loader {

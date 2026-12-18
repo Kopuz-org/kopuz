@@ -19,6 +19,7 @@ TestCase {
         Api.waiting = []
     }
     function cleanup() {
+        Theme.forced = ""
         Store.track = null
         Daemon.connected = false
         wait(1)
@@ -74,23 +75,35 @@ TestCase {
     function test_edges(data) {
         const view = createTemporaryObject(panel, test)
         tryVerify(() => calls().length === 1)
-        const rows = Array.from({length: 50}, (_, i) => ({ startMs: 3000 * i, text: "Line " + i }))
+        Theme.forced = "material"
+        const rows = Array.from({length: 50}, (_, i) => ({ startMs: 3000 * i, text: "MMMMMMMM" }))
         calls()[0].done(data.tag === "synced" ? { synced: rows } : { plain: rows.map(row => row.text).join("\n") })
         const list = findChild(view, "lyricList")
         tryCompare(list, "count", rows.length)
+        waitForRendering(list)
         view.browse()
         list.positionViewAtIndex(20, ListView.Center)
         const row = list.itemAtIndex(20)
-        compare(row.opacity, 1)
-        list.contentY = row.y + row.height / 4
-        fuzzyCompare(row.opacity, 0.5, 0.01)
-        list.contentY = row.y + row.height / 2
-        compare(row.opacity, 0)
-        if (view.synced) verify(!row.enabled)
-        list.contentY = row.y + row.height / 2 - list.height
-        compare(row.opacity, 0)
+        const words = findChild(row, "lyricText")
+        tryVerify(() => words.height > 0)
+        const middle = words.mapToItem(list.contentItem, 0, words.height / 2).y
+        function contrast(y) {
+            waitForRendering(list, 100)
+            const frame = grabImage(view)
+            const scan = Math.floor(y * frame.height / view.height)
+            let peak = 1
+            for (let x = frame.width / 4; x < frame.width * 0.75; ++x)
+                peak = Math.max(peak, Theme.contrast(frame.pixel(Math.floor(x), scan), Theme.surface))
+            return peak
+        }
+        list.contentY = middle - 60
+        verify(contrast(60) > 2)
+        list.contentY = middle - 1
+        verify(contrast(1) < 1.05)
+        list.contentY = middle - list.height + 2
+        verify(contrast(list.height - 2) < 1.05)
         list.positionViewAtEnd()
-        tryVerify(() => list.itemAtIndex(49)?.opacity === 1)
+        tryVerify(() => list.itemAtIndex(49)?.visible)
     }
 
     function test_panel_data() { return [{tag:"kopuz"}, {tag:"material"}] }
