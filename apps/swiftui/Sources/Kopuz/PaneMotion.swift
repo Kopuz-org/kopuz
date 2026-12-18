@@ -15,7 +15,9 @@ final class PaneMotion {
     private(set) var sidebar = true
     private(set) var inspector: Bool
     /// Set while one of these unanimated updates lays out, so the page takes the new insets at once.
-    @ObservationIgnored private(set) var layingOut = false
+    var layingOut: Bool { layouts > 0 }
+    /// One per unanimated update in flight; both sides can lay out at once.
+    @ObservationIgnored private var layouts = 0
     @ObservationIgnored var reduceMotion = false
     /// Whether the window's state hides a side, so AppKit collapsing it is not the person's choice.
     @ObservationIgnored var overridden: (Side) -> Bool = { _ in false }
@@ -181,7 +183,7 @@ final class PaneMotion {
     /// Applies `shown` to the split without animation, then calls `done` once AppKit has laid
     /// the pane out, after that update has been committed.
     private func layOut(_ side: Side, _ shown: Bool, done: @escaping () -> Void) {
-        layingOut = true
+        layouts += 1
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -199,7 +201,7 @@ final class PaneMotion {
             guard let self else { return }
             // The pass that applied the new width has been committed by the time the next one runs.
             try? await Task.sleep(for: .milliseconds(4))
-            if self.targets.isEmpty || self.targets.keys.allSatisfy({ $0 == side }) { self.layingOut = false }
+            self.layouts -= 1
             done()
         }
     }
