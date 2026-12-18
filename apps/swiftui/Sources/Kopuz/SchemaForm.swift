@@ -137,7 +137,7 @@ struct SchemaFields: View {
         }
     }
 
-    private func binding(_ key: String) -> Binding<String> {
+    func binding(_ key: String) -> Binding<String> {
         return Binding(get: { answers[key] }, set: { value in
             guard answers[key] != value else { return }
             answers[key] = value
@@ -293,7 +293,7 @@ private struct SchemaField: View {
 
 /// Folders as a list with add and remove buttons under it, the answer kept as a JSON array the
 /// way `api::schema::encode_directories` writes it.
-private struct FolderListField: View {
+struct FolderListField: View {
     let label: String
     @Binding var value: String
     let remote: Source?
@@ -336,14 +336,9 @@ private struct FolderListField: View {
                     }
                 }
                 Button {
-                    guard let selection, paths.contains(selection) else { return }
-                    let before = paths
-                    let after = before.filter { $0 != selection }
-                    store(after)
+                    guard let selection, let notice = remove(selection) else { return }
                     self.selection = nil
-                    Daemon.shared.raise(.init(level: .info, text: fluent("mac_removed_arg1", ["v1": "\((selection as NSString).lastPathComponent)"])) {
-                        if paths == after { store(before) }
-                    })
+                    Daemon.shared.raise(notice)
                 } label: {
                     Image(systemName: "minus").frame(width: 22, height: 18)
                 }
@@ -351,6 +346,16 @@ private struct FolderListField: View {
                 .disabled(selection == nil)
             }
             .buttonStyle(.borderless)
+        }
+    }
+
+    func remove(_ path: String) -> Notice? {
+        let before = paths
+        guard before.contains(path) else { return nil }
+        let after = before.filter { $0 != path }
+        store(after)
+        return Notice(level: .info, text: fluent("mac_removed_arg1", ["v1": (path as NSString).lastPathComponent])) {
+            if paths == after { store(before) }
         }
     }
 

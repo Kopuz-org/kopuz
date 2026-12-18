@@ -1,4 +1,5 @@
 import AppKit
+import KopuzProto
 import SwiftUI
 import Testing
 @testable import Kopuz
@@ -108,6 +109,36 @@ struct ViewTests {
         // The measured width allows for Pause, which is longer than Play in English.
         #expect(wide <= labelled + 0.5)
         #expect(wide > narrow + 40)
+    }
+
+    @Test func undoingAFolderRemovalStillSavesAfterThePaneCloses() async throws {
+        let field = FieldSpec.with {
+            $0.key = "dirs"
+            $0.kind.tag = .directories
+            $0.value = #"["/music/a","/music/b"]"#
+        }
+        var saved: [[String]] = []
+        func removeFolder() throws -> Notice {
+            @Bindable var edits = SchemaEdits()
+            edits.refresh([field])
+            let form = SchemaFields(fields: [field], answers: $edits.answers) { change in
+                edits.submit(change) { value in
+                    saved.append(try JSONDecoder().decode([String].self, from: Data(value.value.utf8)))
+                    var updated = field
+                    updated.value = value.value
+                    return [updated]
+                }
+            }
+            let folders = FolderListField(label: "Folders", value: form.binding(field.key), remote: nil)
+            return try #require(folders.remove("/music/a"))
+        }
+
+        let notice = try removeFolder()
+        try await eventually { saved.count == 1 }
+        let undo = try #require(notice.undo)
+        undo()
+        try await eventually { saved.count == 2 }
+        #expect(saved == [["/music/b"], ["/music/a", "/music/b"]])
     }
 }
 
