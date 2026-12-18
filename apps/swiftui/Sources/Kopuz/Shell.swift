@@ -137,6 +137,13 @@ enum Destination: Hashable {
     }
 }
 
+/// A row of the sidebar lists: a page, or an album, artist or folder pin, which opens its page on
+/// top of the section.
+enum SidebarItem: Hashable {
+    case page(Destination)
+    case pin(String)
+}
+
 enum Route: Hashable {
     case album(id: String, title: String)
     case artist(key: String, name: String)
@@ -343,6 +350,36 @@ final class Shell {
     /// The album, artist or folder pin last opened from the sidebar. Those pins open a page
     /// rather than becoming the list's selection, so the selection cannot say which one it was.
     @ObservationIgnored var pinCursor: String?
+
+    /// The sidebar lists' selection: the album, artist or folder pin whose page is showing, which
+    /// GPUI's panel marks active the same way, otherwise the section.
+    var sidebarSelection: SidebarItem? {
+        get { sidebarSelection(pins: .shared) }
+        set { pick(newValue, pins: .shared) }
+    }
+
+    func sidebarSelection(pins: Pins) -> SidebarItem? {
+        if pins.shown, let route = path.last, let pin = pins.pins.first(where: { $0.opens(route) }) {
+            return .pin(pin.id)
+        }
+        return section.map(SidebarItem.page)
+    }
+
+    func pick(_ item: SidebarItem?, pins: Pins) {
+        switch item {
+        case .pin(let id):
+            guard let pin = pins.pins.first(where: { $0.id == id }), let route = pin.route else { return }
+            open(route)
+            pinCursor = pin.id
+        case .page(let page) where page == section:
+            // Only reachable from a selected pin: its section's own row goes back to the top.
+            select(page)
+        case .page(let page):
+            section = page
+        case nil:
+            section = nil
+        }
+    }
 
     /// Option-Up and Option-Down on the pin or playlist last picked in a focused sidebar list
     /// move it, the way GPUI's panel moves its cursor row.

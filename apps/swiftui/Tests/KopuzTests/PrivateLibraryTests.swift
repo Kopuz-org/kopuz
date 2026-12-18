@@ -427,6 +427,48 @@ struct PrivateLibraryTests {
         #expect(!shell.sidebarShortcut(try option(126), pins: pins))
     }
 
+    @Test func albumArtistAndFolderPinsAreSelectedWhileTheirPageShows() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        _ = try await library.start()
+        let pins = Pins(daemon: library.player)
+        await pins.load()
+        for pin in [Pins.Pin(kind: .album, id: "a", name: "A"), Pins.Pin(kind: .artist, id: "b", name: "B"),
+                    Pins.Pin(kind: .folder, id: "c", name: "C"), Pins.Pin(kind: .playlist, id: "d", name: "D")] {
+            pins.toggle(pin)
+        }
+        await pins.saved?.value
+        let shell = Shell()
+        shell.select(.albums)
+        #expect(shell.sidebarSelection(pins: pins) == .page(.albums))
+
+        shell.pick(.pin("album|a"), pins: pins)
+        #expect(shell.path == [.album(id: "a", title: "A")])
+        #expect(shell.sidebarSelection(pins: pins) == .pin("album|a"))
+        #expect(shell.pinCursor == "album|a")
+        // Opened from anywhere else, under another title, it is still that pin's page.
+        shell.open(.artist(key: "b", name: "Renamed"))
+        #expect(shell.sidebarSelection(pins: pins) == .pin("artist|b"))
+        shell.open(.playlistFolder("c"))
+        #expect(shell.sidebarSelection(pins: pins) == .pin("folder|c"))
+        shell.open(.album(id: "unpinned", title: "U"))
+        #expect(shell.sidebarSelection(pins: pins) == .page(.albums))
+
+        // The section's own row, picked over a selected pin, goes back to the top of it.
+        shell.goBack()
+        #expect(shell.sidebarSelection(pins: pins) == .pin("folder|c"))
+        shell.pick(.page(.albums), pins: pins)
+        #expect(shell.path.isEmpty)
+        #expect(shell.section == .albums)
+        shell.pick(.page(.playlist("d")), pins: pins)
+        #expect(shell.sidebarSelection(pins: pins) == .page(.playlist("d")))
+
+        shell.pick(.pin("artist|b"), pins: pins)
+        pins.setShown(false)
+        await pins.saved?.value
+        #expect(shell.sidebarSelection(pins: pins) == .page(.playlist("d")))
+    }
+
     @Test func radioPinSurvivesGoingOffline() async throws {
         let library = PrivateLibrary()
         defer { library.close() }

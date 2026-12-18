@@ -119,6 +119,32 @@ enum InputChecks {
         check("PL-61", pinMoved && pins.pins.map(\.id) == swapped, "dropped \(pinMoved) pins \(pins.pins.map(\.id)) expected \(swapped)")
         check("DND-08", pins.pins.map(\.id) == swapped, "reloaded from the daemon")
         await capture(h.window, "pl58-after")
+
+        // Showing the pin row scrolls Home out of view, and the list leaves a row out of view
+        // unselected; Albums stays in view.
+        Shell.shared.select(.albums)
+        let album = Pins.Pin(kind: .album, id: "pl61-album", name: "Pinned Album")
+        pins.toggle(album)
+        await pins.saved?.value
+        await h.frames(30)
+        guard let albumRun = childRuns(outline).last(where: { $0.count == pins.pins.count }) else {
+            check("PL-61-active", false, "pinned section not found after pinning")
+            return
+        }
+        let albumRow = albumRun.upperBound - 1
+        outline.selectRowIndexes([albumRow], byExtendingSelection: false)
+        await h.wait(upTo: 240) { Shell.shared.path.last == album.route }
+        await h.frames(30)
+        let opened = Shell.shared.path.last == album.route
+        check("PL-61-active", opened && outline.selectedRow == albumRow && Shell.shared.sidebarSelection == .pin(album.id),
+              "opened \(opened) selected row \(outline.selectedRow) of pin \(albumRow) selection \(String(describing: Shell.shared.sidebarSelection))")
+        await capture(h.window, "pl61-active")
+        Shell.shared.goBack()
+        await h.wait(upTo: 240) { (0..<albumRun.lowerBound).contains(outline.selectedRow) }
+        check("PL-61-left", (0..<albumRun.lowerBound).contains(outline.selectedRow) && Shell.shared.sidebarSelection == .page(.albums),
+              "selected row \(outline.selectedRow), pins from \(albumRun.lowerBound), selection \(String(describing: Shell.shared.sidebarSelection))")
+        pins.toggle(album)
+        await pins.saved?.value
     }
 
     private static func tables(in window: NSWindow) -> [NSTableView] {

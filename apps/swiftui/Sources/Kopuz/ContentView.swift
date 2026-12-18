@@ -337,7 +337,7 @@ private struct PlaylistColumn: View {
         let widest = min(420, room.width * 0.29)
         let width = min(CGFloat(layout.width), widest)
         let rail = layout.width == SidebarLayout.rail
-        List(selection: $shell.section) {
+        List(selection: $shell.sidebarSelection) {
             if rail {
                 PlaylistSections(rail: true).labelStyle(.iconOnly)
             } else {
@@ -479,7 +479,7 @@ struct Sidebar: View {
 
     var body: some View {
         @Bindable var shell = shell
-        List(selection: $shell.section) {
+        List(selection: $shell.sidebarSelection) {
             Section {
                 if Preferences.shared.window.showSourceToggle { SourceMenu() }
                 if layout.order.isEmpty {
@@ -520,7 +520,7 @@ struct Sidebar: View {
         ForEach(destinations.filter { !layout.hidden.contains($0.key) }, id: \.self) { destination in
             Label { Text(destination.title) } icon: { SidebarIcon(symbol: destination.symbol) }
                 .lineLimit(1)
-                .tag(destination)
+                .tag(SidebarItem.page(destination))
         }
     }
 
@@ -797,7 +797,7 @@ private struct Reselection: NSViewRepresentable {
         private func mouseDownSeen(_ event: NSEvent) {
             guard let window, event.window === window, !event.modifierFlags.contains(.control),
                   bounds.contains(convert(event.locationInWindow, from: nil)),
-                  let section = Shell.shared.section else { return }
+                  case .page(let section)? = Shell.shared.sidebarSelection else { return }
             var hit = window.contentView?.superview?.hitTest(event.locationInWindow)
             while let view = hit, !(view is NSTableView) { hit = view.superview }
             guard let table = hit as? NSTableView else { return }
@@ -869,7 +869,7 @@ private struct PlaylistRow: View {
                     }
             }
         }
-        .tag(Destination.playlist(playlist.id))
+        .tag(SidebarItem.page(.playlist(playlist.id)))
         .help(playlist.name)
         .contextMenu { PlaylistActions(playlist: playlist) }
         .background(targeted ? Color.accentColor.opacity(0.2) : .clear, in: .rect(cornerRadius: 5))

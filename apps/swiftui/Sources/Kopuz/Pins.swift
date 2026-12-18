@@ -37,6 +37,24 @@ final class Pins {
         }
 
         var id: String { "\(kind.rawValue)|\(rawID)" }
+
+        /// The page an album, artist or folder pin opens. A playlist pin is a sidebar page itself.
+        var route: Route? {
+            switch kind {
+            case .album: .album(id: rawID, title: name)
+            case .artist: .artist(key: rawID, name: name)
+            case .folder: .playlistFolder(rawID)
+            case .playlist: nil
+            }
+        }
+
+        /// Whether `route` is this pin's page, whatever title it was opened with.
+        func opens(_ route: Route) -> Bool {
+            switch (kind, route) {
+            case (.album, .album(let id, _)), (.artist, .artist(let id, _)), (.folder, .playlistFolder(let id)): id == rawID
+            default: false
+            }
+        }
         var symbol: String {
             switch kind {
             case .album: "square.stack"
@@ -233,7 +251,7 @@ struct PinnedSection: View {
         switch pin.kind {
         case .playlist:
             label
-                .tag(Destination.playlist(pin.rawID))
+                .tag(SidebarItem.page(.playlist(pin.rawID)))
                 .contextMenu {
                     if let playlist = daemon.playlists.first(where: { $0.id == pin.rawID }) {
                         PlaylistActions(playlist: playlist)
@@ -243,15 +261,15 @@ struct PinnedSection: View {
                 }
         case .album:
             label
-                .onTapGesture { open(pin) { shell.open(.album(id: pin.rawID, title: pin.name)) } }
+                .tag(SidebarItem.pin(pin.id))
                 .contextMenu { AlbumMenu(id: pin.rawID, title: pin.name) }
         case .artist:
             label
-                .onTapGesture { open(pin) { shell.open(.artist(key: pin.rawID, name: pin.name)) } }
+                .tag(SidebarItem.pin(pin.id))
                 .contextMenu { ArtistMenu(key: pin.rawID, name: pin.name) }
         case .folder:
             label
-                .onTapGesture { open(pin) { shell.open(.playlistFolder(pin.rawID)) } }
+                .tag(SidebarItem.pin(pin.id))
                 .contextMenu {
                     if let folder = daemon.folders.first(where: { $0.id == pin.rawID }) {
                         FolderMenu(folder: folder)
@@ -260,11 +278,6 @@ struct PinnedSection: View {
                     }
                 }
         }
-    }
-
-    private func open(_ pin: Pins.Pin, _ route: () -> Void) {
-        route()
-        shell.pinCursor = pin.id
     }
 
     private func artwork(_ pin: Pins.Pin) -> Kopuz_V1_ArtworkRef? {
