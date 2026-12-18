@@ -8,7 +8,7 @@ Item {
     required property Flickable viewport
     required property bool horizontal
     property bool divider: policy === "breeze" || policy === "adwaita"
-    property real fadeDepth: divider ? Theme.spacing.small : Theme.spacing.extraLarge
+    property real fadeDepth: divider ? Theme.spacing.normal : Theme.spacing.extraLarge
     property color surface: Theme.surface
     property real barInset: 0
     property real leadingInset: 0
@@ -51,7 +51,7 @@ Item {
         gradient: Gradient {
             orientation: edges.horizontal ? Gradient.Horizontal : Gradient.Vertical
             GradientStop { position: 0; color: edges.surface }
-            GradientStop { position: 0.25; color: edges.surface }
+            GradientStop { position: edges.divider || edges.policy === "material" ? 0.4 : 0.25; color: edges.surface }
             GradientStop { position: 1; color: Theme.alpha(edges.surface, 0) }
         }
         Rectangle {
