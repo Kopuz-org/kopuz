@@ -835,23 +835,61 @@ struct PlaylistDetailsSheet: View {
     }
 }
 
+/// A page can start with tracks of its own. A plain feed only continues as a whole,
+/// but a catalog page can also continue its final shelf in place.
+struct CatalogRows {
+    private(set) var shelves: [CatalogShelf] = []
+    private(set) var continuation: String?
+    private var trackIndex: Int?
+    private var pagingShelf = false
+
+    mutating func receive(_ page: CatalogDetail, plainFeed: Bool, after token: String?) {
+        guard token == continuation else { return }
+        if pagingShelf, let index = shelves.indices.last {
+            let more = page.shelves.first
+            shelves[index].items += more?.items ?? []
+            if let more, more.hasContinuation {
+                shelves[index].continuation = more.continuation
+            } else {
+                shelves[index].clearContinuation()
+            }
+        } else {
+            if !page.tracks.isEmpty {
+                if trackIndex == nil {
+                    trackIndex = shelves.count
+                    shelves.append(.with { $0.layout = .list; $0.title = fluent("tracks") })
+                }
+                if let trackIndex {
+                    shelves[trackIndex].items += page.tracks.map { track in
+                        .with { $0.kind = .track; $0.id = track.key; $0.title = track.title; $0.track = track }
+                    }
+                }
+            }
+            shelves += page.shelves
+        }
+        pagingShelf = !plainFeed && !page.hasContinuation && shelves.last?.hasContinuation == true
+        let next = pagingShelf ? shelves.last?.continuation : page.hasContinuation ? page.continuation : nil
+        continuation = next == token || next?.isEmpty == true ? nil : next
+    }
+}
+
 /// The source's home feed, one shelf after another, read further as it scrolls.
 struct CatalogFeed: View {
     private var daemon: Daemon { .shared }
     @Binding var filters: CatalogFilters
-    @State private var shelves: [CatalogShelf] = []
-    @State private var continuation: String?
+    @State private var rows = CatalogRows()
     @State private var phase = Phase.loading
     @State private var attempt = 0
     @State private var source: String?
 
+    private var continuation: String? { phase == .loading ? nil : rows.continuation }
     private var pageID: String? { filters.page ?? daemon.capabilities.pages.first?.id }
 
     private enum Phase { case loading, loaded, failed }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 34) {
-            ForEach(Array(shelves.enumerated()), id: \.offset) { _, shelf in
+            ForEach(Array(rows.shelves.enumerated()), id: \.offset) { _, shelf in
                 CatalogShelfView(shelf: shelf)
                     .opacity(phase == .loading ? 0.55 : 1)
                     .disabled(phase == .loading)
@@ -870,7 +908,7 @@ struct CatalogFeed: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .whileVisible(continuation) { await load(after: continuation) }
-            } else if shelves.isEmpty, phase == .loading {
+            } else if rows.shelves.isEmpty, phase == .loading {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 120)
             }
@@ -878,9 +916,8 @@ struct CatalogFeed: View {
         .task(id: "\(daemon.activeSource?.id ?? "")|\(pageID ?? "")|\(attempt)") {
             if source != daemon.activeSource?.id {
                 source = daemon.activeSource?.id
-                shelves = []
+                rows = CatalogRows()
             }
-            continuation = nil
             phase = .loading
             await load(after: nil)
         }
@@ -892,13 +929,15 @@ struct CatalogFeed: View {
         let page = await daemon.perform { try await Self.fetch(from: $0, id: id, after: token) }
         guard !Task.isCancelled, token == continuation, id == pageID, source == daemon.activeSource?.id else { return }
         guard let page else {
-            if token == nil { shelves = [] }
+            if token == nil { rows = CatalogRows() }
             phase = .failed
             return
         }
-        if token == nil { filters.update(page.chips) }
-        shelves = token == nil ? page.shelves : shelves + page.shelves
-        continuation = page.hasContinuation && page.continuation != token ? page.continuation : nil
+        if token == nil {
+            filters.update(page.chips)
+            rows = CatalogRows()
+        }
+        rows.receive(page, plainFeed: id == nil, after: token)
         phase = .loaded
     }
 

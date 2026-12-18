@@ -3,6 +3,29 @@ import KopuzProto
 import Testing
 @testable import Kopuz
 
+@Test func homePagesTheLastShelfOnlyAfterThePageEnds() {
+    var rows = CatalogRows()
+    let first = CatalogDetail.with {
+        $0.continuation = "next"
+        $0.tracks = [.with { $0.key = "a" }]
+        $0.shelves = [.with { $0.continuation = "more"; $0.items = [.with { $0.id = "one" }] }]
+    }
+    rows.receive(first, plainFeed: false, after: nil)
+    #expect(rows.continuation == "next")
+    rows.receive(.with { $0.tracks = [.with { $0.key = "b" }] }, plainFeed: false, after: "next")
+    #expect(rows.shelves.first?.items.map(\.id) == ["a", "b"])
+    #expect(rows.continuation == "more")
+    rows.receive(.with {
+        $0.shelves = [.with { $0.continuation = "more"; $0.items = [.with { $0.id = "two" }] }]
+    }, plainFeed: false, after: "more")
+    #expect(rows.shelves.last?.items.map(\.id) == ["one", "two"])
+    #expect(rows.continuation == nil)
+    var plain = CatalogRows()
+    plain.receive(first, plainFeed: true, after: nil)
+    plain.receive(.init(), plainFeed: true, after: "next")
+    #expect(plain.continuation == nil)
+}
+
 @Test func homePlacesTheCatalogFiltersAboveTheFirstVisibleFeedRow() {
     var layout = HomeLayout(catalog: true)
     #expect(layout.chipRow(hasMix: true) == .forYou)
