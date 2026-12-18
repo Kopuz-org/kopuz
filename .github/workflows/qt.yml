@@ -95,22 +95,45 @@ jobs:
           if-no-files-found: error
 
   test:
-    name: Qt Quick and live daemon
-    runs-on: macos-15
+    name: Qt Quick and live daemon (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            qt: "6.8.*"
+          - os: macos-15
+            qt: "6.10.3"
     env:
+      QT_QPA_PLATFORM: offscreen
       CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP: none
       CARGO_INCREMENTAL: "0"
       SQLX_OFFLINE: "true"
     steps:
       - uses: actions/checkout@v4
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake pkg-config protobuf-compiler libssl-dev \
+            libgl1-mesa-dev libxkbcommon-dev libfontconfig1-dev libwayland-dev \
+            libopus-dev libasound2-dev libasound2-plugins pulseaudio
+
+      - name: Install protobuf
+        if: runner.os == 'macOS'
+        run: brew install protobuf
+
+      - uses: extractions/setup-just@v2
       - uses: jurplel/install-qt-action@v4
         with:
-          version: "6.10.3"
+          version: ${{ matrix.qt }}
           cache: true
-      - name: Install build tools
+      - name: Install the toolchain
         run: |
-          brew install protobuf just
           rustup toolchain install
           rustup component add rust-std
       - uses: Swatinem/rust-cache@v2
@@ -118,8 +141,26 @@ jobs:
           workspaces: |
             .
             apps/qt
+      - name: Lint Qt
+        if: runner.os == 'Linux'
+        working-directory: apps/qt
+        run: |
+          export QMAKE="$(command -v qmake6 || command -v qmake)"
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets --release -- -D warnings
+
       - name: Build kopuzd
         run: cargo build --release --locked -p kopuz-kopuzd
+      # The bridge clears the daemon environment and checks playback against a real clock.
+      - name: Start a silent audio device
+        if: runner.os == 'Linux'
+        run: |
+          pulseaudio -n --daemonize=yes --exit-idle-time=-1 \
+            --load="module-native-protocol-unix socket=$RUNNER_TEMP/pulse auth-anonymous=1" \
+            --load="module-null-sink sink_name=kopuz"
+          echo "pcm.!default { type pulse server \"unix:$RUNNER_TEMP/pulse\" }" | sudo tee /etc/asound.conf
+
       - name: Test offscreen against kopuzd
         env:
           KOPUZ_TEST_DAEMON: ${{ github.workspace }}/target/release/kopuzd
