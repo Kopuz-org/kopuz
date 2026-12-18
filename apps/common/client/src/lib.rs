@@ -893,6 +893,24 @@ impl api::LibraryApi for GrpcApi {
         Ok(convert::stats_from_proto(stats.get_ref()))
     }
 
+    async fn listening_recap(
+        &self,
+        period: api::RecapPeriod,
+        all_sources: bool,
+        source: Option<String>,
+    ) -> Result<api::ListeningRecap, ApiError> {
+        let recap = self
+            .client()
+            .get_listening_recap(Request::new(proto::ListeningRecapRequest {
+                period: convert::recap_period_to_proto(period) as i32,
+                all_sources,
+                source,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::listening_recap_from_proto(recap.get_ref()))
+    }
+
     async fn listening_log(
         &self,
         all_sources: bool,
