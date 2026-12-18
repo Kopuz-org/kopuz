@@ -219,6 +219,10 @@ impl HubService {
         Ok(crypto::encode_recovery_code(&key))
     }
 
+    /// Stores `key` for the signed-in account. The account and, without
+    /// `replace`, an existing key are both checked inside the credentials
+    /// write: a create racing an import cannot overwrite the imported key, and
+    /// a key is never tagged with an account other than the one it was made for.
     async fn save_account_key(
         &self,
         key: &[u8; crypto::ACCOUNT_KEY_LEN],
@@ -1617,9 +1621,22 @@ mod tests {
                 .await
                 .is_err()
         );
-        let imported = hub.import_account_key(code, false).await.unwrap();
+        let imported = hub.import_account_key(code.clone(), false).await.unwrap();
         assert_eq!(imported.fingerprint, created.fingerprint);
         assert_eq!(hub.e2ee_key("sync").unwrap().1, sync_key);
+
+        // A create racing an import never replaces the imported key.
+        for _ in 0..20 {
+            credentials
+                .update(|c| c.hub.account_key.clear())
+                .await
+                .unwrap();
+            let _ = tokio::join!(
+                hub.import_account_key(code.clone(), true),
+                hub.create_account_key()
+            );
+            assert_eq!(hub.export_account_key().await.unwrap(), code);
+        }
 
         // Signing out keeps the key for the next sign-in to the same account.
         credentials.update(|c| c.hub.clear_session()).await.unwrap();

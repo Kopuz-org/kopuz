@@ -1118,18 +1118,7 @@ impl api::ConfigApi for LocalApi {
 #[async_trait::async_trait]
 impl api::PrefsApi for LocalApi {
     async fn frontend_prefs(&self, frontend: String) -> Result<Vec<api::FrontendPref>, ApiError> {
-        let prefs = self.prefs()?.get(&frontend).await?;
-        if frontend == crate::hub::profile::FRONTEND
-            && let (Some(sync), Some(sources), Some(store)) =
-                (&self.hub_sync, &self.sources, &self.prefs)
-        {
-            sync.attach_profile(crate::hub::profile::ProfileSync::new(
-                store.clone(),
-                sources.clone(),
-                self.plugins.clone(),
-            ));
-        }
-        Ok(prefs)
+        self.prefs()?.get(&frontend).await
     }
 
     async fn set_frontend_prefs(
@@ -1226,6 +1215,20 @@ impl LocalApi {
         self.session.invalidate(api::Table::Plugins);
     }
 
+    /// Starts syncing the portable profile (sources, themes, settings, layout
+    /// and Marketplace plugins) whatever frontend is attached, so a phone gets
+    /// the desktop's sources without first opening the desktop app on it.
+    pub fn start_profile_sync(&self) {
+        if let (Some(sync), Some(sources), Some(store)) =
+            (&self.hub_sync, &self.sources, &self.prefs)
+        {
+            sync.attach_profile(crate::hub::profile::ProfileSync::new(
+                store.clone(),
+                sources.clone(),
+                self.plugins.clone(),
+            ));
+        }
+    }
     /// Swap in plugins dropped into the plugin directory while the daemon runs.
     pub fn watch_plugins(self: &Arc<Self>) {
         crate::plugins::watch(Arc::downgrade(self), |api: Arc<Self>| async move {

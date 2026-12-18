@@ -337,8 +337,8 @@ pub(crate) fn parse_iso8601_unix(raw: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset_secs)
 }
 
-/// Format Unix seconds as Jellyfin's UTC `yyyyMMddHHmmss` `datePlayed` parameter.
-pub(crate) fn format_compact_utc(unix_secs: i64) -> String {
+/// Format Unix seconds as the ISO 8601 UTC `datePlayed` Jellyfin's model binder parses.
+pub(crate) fn format_rfc3339_utc(unix_secs: i64) -> String {
     let days = unix_secs.div_euclid(86_400);
     let secs_of_day = unix_secs.rem_euclid(86_400);
     let z = days + 719_468;
@@ -354,7 +354,7 @@ pub(crate) fn format_compact_utc(unix_secs: i64) -> String {
     let hour = secs_of_day / 3600;
     let minute = (secs_of_day % 3600) / 60;
     let second = secs_of_day % 60;
-    format!("{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}")
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -637,7 +637,7 @@ mod tests {
 
     #[test]
     fn formats_compact_utc_for_jellyfin_date_played() {
-        assert_eq!(format_compact_utc(0), "19700101000000");
-        assert_eq!(format_compact_utc(1_741_964_966), "20250314150926");
+        assert_eq!(format_rfc3339_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_rfc3339_utc(1_741_964_966), "2025-03-14T15:09:26Z");
     }
 }

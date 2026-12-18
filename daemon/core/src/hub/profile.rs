@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use api::{ApiError, PluginOrigin, PrefEntry, Table};
 use config::{
@@ -147,11 +147,23 @@ struct Baseline {
     local: Profile,
 }
 
+/// How long a Marketplace plugin that failed to restore waits before the next
+/// try, so one this device can never install costs no fetch every sync.
+const PLUGIN_RETRY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// A plugin the shared profile lists that this device could not install yet.
+/// It stays in uploads, so a failed install never removes it for every device.
+struct PendingPlugin {
+    grants: Vec<String>,
+    retry_at: std::time::Instant,
+}
+
 pub(crate) struct ProfileSync {
     prefs: Arc<PrefsService>,
     sources: Arc<SourceService>,
     plugins: Arc<PluginService>,
     previous: Mutex<Option<Baseline>>,
+    pending: std::sync::Mutex<BTreeMap<String, PendingPlugin>>,
 }
 
 impl ProfileSync {
@@ -165,7 +177,55 @@ impl ProfileSync {
             sources,
             plugins,
             previous: Mutex::new(None),
+            pending: std::sync::Mutex::new(BTreeMap::new()),
         }
+    }
+
+    fn with_pending<T>(&self, edit: impl FnOnce(&mut BTreeMap<String, PendingPlugin>) -> T) -> T {
+        edit(&mut self.pending.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Installs each listed plugin this device lacks. One that fails is kept
+    /// pending and tried again by later syncs; one that installs leaves it.
+    async fn install_plugins(&self, hub: &HubService, wanted: &BTreeMap<String, Vec<String>>) {
+        let installed = crate::plugins::installed();
+        for (id, grants) in wanted {
+            if installed.iter().any(|p| p.id == *id) {
+                self.with_pending(|pending| pending.remove(id));
+                continue;
+            }
+            match self.plugins.install(id, grants).await {
+                Ok(_) => {
+                    self.with_pending(|pending| pending.remove(id));
+                    self.sources.plugins_changed().await;
+                    hub.session.invalidate(Table::Plugins);
+                }
+                Err(error) => {
+                    tracing::warn!(plugin = %id, %error, "could not restore Marketplace plugin");
+                    self.with_pending(|pending| {
+                        pending.insert(
+                            id.clone(),
+                            PendingPlugin {
+                                grants: grants.clone(),
+                                retry_at: std::time::Instant::now() + PLUGIN_RETRY,
+                            },
+                        )
+                    });
+                }
+            }
+        }
+    }
+
+    /// Pending plugins whose wait is over.
+    fn due_plugins(&self) -> BTreeMap<String, Vec<String>> {
+        let now = std::time::Instant::now();
+        self.with_pending(|pending| {
+            pending
+                .iter()
+                .filter(|(_, p)| p.retry_at <= now)
+                .map(|(id, p)| (id.clone(), p.grants.clone()))
+                .collect()
+        })
     }
 
     async fn capture(&self, hub: &HubService) -> Result<Profile, ApiError> {
@@ -189,11 +249,21 @@ impl ProfileSync {
                 .iter()
                 .filter_map(provider)
                 .collect(),
-            plugins: crate::plugins::installed()
-                .into_iter()
-                .filter(|p| p.origin == PluginOrigin::Community && !p.system && p.sandboxed)
-                .map(|p| (p.id.clone(), p.consent()))
-                .collect(),
+            plugins: {
+                let mut plugins: BTreeMap<String, Vec<String>> = crate::plugins::installed()
+                    .into_iter()
+                    .filter(|p| p.origin == PluginOrigin::Community && !p.system && p.sandboxed)
+                    .map(|p| (p.id.clone(), p.consent()))
+                    .collect();
+                self.with_pending(|pending| {
+                    for (id, p) in pending.iter() {
+                        plugins
+                            .entry(id.clone())
+                            .or_insert_with(|| p.grants.clone());
+                    }
+                });
+                plugins
+            },
         })
     }
 
@@ -209,21 +279,9 @@ impl ProfileSync {
             })
             .collect();
         self.prefs.set(FRONTEND, entries).await?;
-        let installed = crate::plugins::installed();
-        for (id, grants) in &profile.plugins {
-            if installed.iter().any(|p| p.id == *id) {
-                continue;
-            }
-            match self.plugins.install(id, grants).await {
-                Ok(_) => {
-                    self.sources.plugins_changed().await;
-                    hub.session.invalidate(Table::Plugins);
-                }
-                Err(error) => {
-                    tracing::warn!(plugin = %id, %error, "could not restore Marketplace plugin")
-                }
-            }
-        }
+        // A plugin the shared profile no longer lists was removed elsewhere; stop holding it.
+        self.with_pending(|pending| pending.retain(|id, _| profile.plugins.contains_key(id)));
+        self.install_plugins(hub, &profile.plugins).await;
         self.sources
             .mutate(|sources| {
                 for saved in profile.providers.iter().filter_map(provider) {
@@ -253,6 +311,15 @@ impl ProfileSync {
             .await?;
         if !hub.is_sync_enabled() || hub.current_user_id().as_ref() != Some(&user) {
             return Ok(());
+        }
+        if previous.as_ref().is_some_and(|b| b.user != user) {
+            self.with_pending(BTreeMap::clear);
+        }
+        // Retried before the unchanged-snapshot shortcut below, which would
+        // otherwise skip them for as long as nobody edits the profile.
+        let due = self.due_plugins();
+        if !due.is_empty() {
+            self.install_plugins(hub, &due).await;
         }
         let last = previous.as_ref().filter(|b| b.user == user);
         let mut local = self.capture(hub).await?;
