@@ -1033,6 +1033,10 @@ private struct TableScrollProbe: NSViewRepresentable {
             guard let found = candidate, let table = found.documentView as? NSTableView else { return detach() }
             headerHeight = table.headerView?.bounds.height ?? 0
             measure(headerHeight)
+            // The favorite column is fixed. Let the last resizable text column take the delta.
+            if table.columnAutoresizingStyle != .lastColumnOnlyAutoresizingStyle {
+                table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+            }
             guard found !== scroll else { return }
             detach()
             scroll = found

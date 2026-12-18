@@ -229,7 +229,7 @@ struct HomePage: View {
         case .jump:
             let cards = feed.jump
             if !cards.isEmpty {
-                Shelf(title: row.title, tileWidth: 150) {
+                Shelf(title: row.title, tileWidth: 150, homeShelf: row) {
                     ForEach(cards.indices, id: \.self) { index in
                         let size: CGFloat = index == 0 ? 205 : 150
                         switch cards[index] {
@@ -243,15 +243,14 @@ struct HomePage: View {
             if !feed.listen.isEmpty, arrangement.list {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(title: row.title)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns)) {
+                    ListenGrid {
                         ForEach(feed.listen.prefix(8), id: \.id) { album in albumCard(album) }
                     }
-                    .onGeometryChange(for: Int.self) { min(3, max(1, Int($0.size.width / 260))) } action: { columns = $0 }
                 }.padding(.horizontal, 28)
-            } else { albums(feed.listen, title: row.title) }
-        case .additions: albums(feed.added, title: row.title)
-        case .releases: albums(feed.releases, title: row.title)
-        case .genre: albums(feed.genre, title: row.title)
+            } else { albums(feed.listen, row: row) }
+        case .additions: albums(feed.added, row: row)
+        case .releases: albums(feed.releases, row: row)
+        case .genre: albums(feed.genre, row: row)
         case .artists:
             if !feed.artists.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -266,13 +265,13 @@ struct HomePage: View {
         case .recents:
             let tracks = Array(feed.recents.lazy.filter { !$0.title.isEmpty }.prefix(18))
             if !tracks.isEmpty {
-                Shelf(title: row.title, tileWidth: 150) {
+                Shelf(title: row.title, tileWidth: 150, homeShelf: row) {
                     ForEach(tracks.indices, id: \.self) { index in songTile(tracks[index]).frame(width: 150) }
                 }
             }
         case .playlists:
             if !playlists.isEmpty {
-                Shelf(title: row.title, tileWidth: 150, seeAll: { shell.select(.playlists) }) {
+                Shelf(title: row.title, tileWidth: 150, homeShelf: row, seeAll: { shell.select(.playlists) }) {
                     ForEach(playlists, id: \.id) { playlist in
                         Tile(title: playlist.name, subtitle: counted(playlist.trackKeys.count, .song),
                              artwork: playlist.hasArtwork ? playlist.artwork : nil, symbol: "music.note.list",
@@ -285,11 +284,19 @@ struct HomePage: View {
         }
     }
 
-    @State private var columns = 1
+    private struct ListenGrid<Content: View>: View {
+        @Environment(\.pageContentWidth) private var width
+        @ViewBuilder let content: Content
 
-    @ViewBuilder private func albums(_ items: [Album], title: String) -> some View {
+        var body: some View {
+            let count = Int(min(3, max(1, (width - 56) / 260)))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count)) { content }
+        }
+    }
+
+    @ViewBuilder private func albums(_ items: [Album], row: HomeShelf) -> some View {
         if !items.isEmpty {
-            Shelf(title: title, tileWidth: 150, seeAll: { shell.select(.albums) }) {
+            Shelf(title: row.title, tileWidth: 150, homeShelf: row, seeAll: { shell.select(.albums) }) {
                 ForEach(items, id: \.id) { album in albumTile(album).frame(width: 150) }
             }
         }
@@ -437,7 +444,7 @@ private struct HomeMix: View {
     var body: some View {
         Group {
             if let tracks, !tracks.isEmpty {
-                Shelf(title: Strings.label("for_you", "For You"), tileWidth: 150, refresh: { refresh += 1 }) {
+                Shelf(title: Strings.label("for_you", "For You"), tileWidth: 150, homeShelf: .forYou, refresh: { refresh += 1 }) {
                     ForEach(tracks.indices, id: \.self) { index in
                         let song = tracks[index]
                         let play = { Playback.shared.playSong(song, radio: true) }
@@ -505,7 +512,8 @@ private struct FeaturedAlbum: View {
     @Binding var layout: HomeLayout
     @State private var start: Int?
     private enum Heading { case compact, regular, large }
-    @State private var heading = Heading.compact
+    @Environment(\.pageContentWidth) private var width
+    private var heading: Heading { width >= 656 ? .large : width > 556 ? .regular : .compact }
     @State private var songs: [Track] = []
 
     var body: some View {
@@ -546,9 +554,6 @@ private struct FeaturedAlbum: View {
         .frame(maxWidth: .infinity)
         .frame(height: CGFloat(layout.height))
         .clipShape(.rect(cornerRadius: 14))
-        .onGeometryChange(for: Heading.self) { geometry in
-            geometry.size.width >= 600 ? .large : geometry.size.width > 500 ? .regular : .compact
-        } action: { heading = $0 }
         .contextMenu { if let album { AlbumMenu(id: album.id, title: album.title, tracks: songs) } }
         .overlay(alignment: .bottom) {
             if editing {
@@ -621,6 +626,36 @@ private struct FeaturedAlbum: View {
     }
 }
 
+/// Bake the blur and fade at a fixed resolution so resizing only stretches the bitmap.
+private struct CardWash: View {
+    let ref: Kopuz_V1_ArtworkRef?
+    @Environment(\.layoutDirection) private var direction
+    @State private var wash: CGImage?
+
+    var body: some View {
+        Color.clear.overlay {
+            if let wash {
+                Image(decorative: wash, scale: 1).resizable()
+                    .scaleEffect(x: direction == .rightToLeft ? -1 : 1)
+            }
+        }
+        .task(id: ref) {
+            wash = nil
+            guard let ref, let cover = await ArtworkStore.shared.image(
+                for: ref, hq: false, pixels: 96, scale: 1, api: Daemon.shared.api
+            ), !Task.isCancelled else { return }
+            let image = Image(nsImage: cover).resizable().scaledToFill()
+                .frame(width: 96, height: 48)
+                .scaleEffect(1.4)
+                .blur(radius: 9, opaque: true)
+                .saturation(1.3)
+                .opacity(0.20)
+                .mask(LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing))
+            wash = ImageRenderer(content: image).cgImage
+        }
+    }
+}
+
 /// Keep the current queue accessible even when it is missing from recent plays.
 private struct NowPlayingCard: View {
     private var daemon: Daemon { .shared }
@@ -628,8 +663,10 @@ private struct NowPlayingCard: View {
     let track: Track
     let album: Album?
     private enum Layout { case compact, cover, queue }
-    // A wide first pass forces the split view to keep the larger minimum width.
-    @State private var layout = Layout.compact
+    @Environment(\.pageContentWidth) private var width
+    private var layout: Layout {
+        width - 56 >= Self.upNextWidth ? .queue : width - 56 >= Self.coverWidth ? .cover : .compact
+    }
     @State private var upNext: [Kopuz_V1_QueueItem] = []
 
     // 40 padding, the cover and its gap, and room for the buttons in their icon-only form.
@@ -660,15 +697,7 @@ private struct NowPlayingCard: View {
             // both appearances without forcing white.
             ZStack {
                 Rectangle().fill(.quaternary.opacity(0.5))
-                Artwork(ref: ref, symbol: "square.stack")
-                    .scaleEffect(1.4)
-                    .blur(radius: 50, opaque: true)
-                    .saturation(1.3)
-                    .drawingGroup()
-                    .opacity(0.20)
-                    .mask {
-                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                    }
+                CardWash(ref: ref)
             }
         }
         .clipShape(.rect(cornerRadius: 14, style: .continuous))
@@ -680,10 +709,6 @@ private struct NowPlayingCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open() }
-        .onGeometryChange(for: Layout.self) { geometry in
-            let width = geometry.size.width
-            return width >= Self.upNextWidth ? .queue : width >= Self.coverWidth ? .cover : .compact
-        } action: { layout = $0 }
         .padding(.horizontal, 28)
         .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(daemon.queueIndex.map(String.init) ?? "")") {
             await loadUpNext()

@@ -577,21 +577,34 @@ extension View {
 
 private struct ShelfMargins: ViewModifier {
     let margin: CGFloat
+    @Environment(\.windowTheme) private var theme
 
     func body(content: Content) -> some View {
-        // The column boundary has no bar to drive a system scroll edge.
-        content
+        let row = content
             .contentMargins(.horizontal, margin, for: .scrollContent)
             .scrollIndicators(.hidden, axes: .horizontal)
-            .mask {
+        let window = Preferences.shared.window
+        if window.backdrop.cover || !window.backdrop.path.isEmpty || (theme.light != nil && window.ambient != .off) {
+            // A photograph or ambient wash has no single edge color.
+            row.mask {
                 HStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: margin)
+                    edge(.black, from: .trailing, to: .leading)
                     Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: margin)
+                    edge(.black, from: .leading, to: .trailing)
                 }
             }
+        } else {
+            let fill = theme.colors["bg"] ?? Color(nsColor: .windowBackgroundColor)
+            row.overlay(alignment: .leading) { edge(fill, from: .leading, to: .trailing) }
+                .overlay(alignment: .trailing) { edge(fill, from: .trailing, to: .leading) }
+        }
+    }
+
+    private func edge(_ color: Color, from: UnitPoint, to: UnitPoint) -> some View {
+        LinearGradient(colors: [color, color.opacity(0)], startPoint: from, endPoint: to)
+            .frame(width: margin)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -643,6 +656,7 @@ final class ShelfPaging {
 struct Shelf<Content: View>: View {
     let title: String
     var tileWidth: CGFloat = 170
+    var homeShelf: HomeShelf?
     /// A short line above the title, as a source's own shelves carry.
     var strapline = ""
     /// Opens the shelf's full page from the header's "See All" link.
@@ -683,9 +697,16 @@ struct Shelf<Content: View>: View {
                         .padding(.bottom, 6)
                 } else {
                     ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: paging.width, tile: tileWidth) : 18) {
-                            ForEach(Array(zip(tiles.indices, tiles)), id: \.1.id) { index, tile in
-                                tile.focused($focusedTile, equals: index)
+                        let spacing = fullScreen ? shelfSpacing(width: paging.width, tile: tileWidth) : 18
+                        let items = ForEach(Array(zip(tiles.indices, tiles)), id: \.1.id) { index, tile in
+                            tile.focused($focusedTile, equals: index)
+                        }
+                        Group {
+                            // Build bounded rows before a moving pane uncovers more covers.
+                            if homeShelf != nil, tiles.count <= 18 {
+                                HStack(alignment: .top, spacing: spacing) { items }
+                            } else {
+                                LazyHStack(alignment: .top, spacing: spacing) { items }
                             }
                         }
                         .onMoveCommand { direction in
