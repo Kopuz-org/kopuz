@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
+        Lifetime = _lifetime.Token;
         Daemon = new Daemon(DispatcherQueue);
         Session.Start(this, Daemon);
         InitializeComponent();
@@ -69,7 +70,7 @@ public sealed partial class MainWindow : Window
         SetUpTitleBar();
         _theme = ReadTheme();
         ApplyTheme();
-        _colors.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() => ApplyTheme());
+        _colors.ColorValuesChanged += OnColorsChanged;
         Session.ConfigChanged += () =>
         {
             ApplyTheme();
@@ -106,15 +107,25 @@ public sealed partial class MainWindow : Window
             () => { if (Daemon.CanTransport) Daemon.Next(); });
         _taskbarClock = DispatcherQueue.CreateTimer();
         _taskbarClock.Interval = TimeSpan.FromMilliseconds(500);
+        var lastHeartbeat = Environment.TickCount64;
         _taskbarClock.Tick += (_, _) =>
         {
+            if (Environment.TickCount64 - lastHeartbeat >= 30_000)
+            {
+                lastHeartbeat = Environment.TickCount64;
+                WindowLog.Write($"heartbeat active={_active} connected={Daemon.Connected} playing={Daemon.Playing}");
+            }
             UpdateTaskbar();
             SponsorBlock.Tick(Daemon);
         };
         _taskbarClock.Start();
         Daemon.StateChanged += UpdateTaskbar;
         if (SongToasts.Enabled) SongToasts.Register();
-        Activated += (_, args) => _active = args.WindowActivationState != WindowActivationState.Deactivated;
+        Activated += (_, args) =>
+        {
+            _active = args.WindowActivationState != WindowActivationState.Deactivated;
+            WindowLog.Write($"activation {args.WindowActivationState}");
+        };
         Daemon.TrackChanged += () => { if (Daemon.Track is { } track) _ = SongToasts.ShowAsync(track, _active); };
         Root.KeyDown += OnRootKeyDown;
         InstallShortcuts();
@@ -128,7 +139,7 @@ public sealed partial class MainWindow : Window
     }
 
     public Daemon Daemon { get; }
-    internal CancellationToken Lifetime => _lifetime.Token;
+    internal CancellationToken Lifetime { get; }
 
     private bool _closed;
     private Taskbar? _taskbar;
@@ -148,6 +159,7 @@ public sealed partial class MainWindow : Window
     /// <summary>With the tray setting on, closing hides the window and the music keeps playing.</summary>
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        WindowLog.Write($"closing quit={_quitting} tray={Session.Config?.MinimizeToTray}");
         if (_quitting || Session.Config?.MinimizeToTray != true) return;
         args.Cancel = true;
         _tray ??= new Tray(ShowFromTray, () => { if (Daemon.CanTransport) Daemon.Toggle(); }, () => { if (Daemon.CanTransport) Daemon.Next(); }, QuitFromTray);
@@ -177,9 +189,13 @@ public sealed partial class MainWindow : Window
         Close();
     }
 
+    private void OnColorsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() => ApplyTheme());
+
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        WindowLog.Write("closed: disposing");
         _closed = true;
+        _colors.ColorValuesChanged -= OnColorsChanged;
         _taskbarClock?.Stop();
         _taskbar?.Dispose();
         SongToasts.Unregister();
@@ -193,6 +209,7 @@ public sealed partial class MainWindow : Window
         _lifetime.Cancel();
         _lifetime.Dispose();
         Daemon.Dispose();
+        WindowLog.Write("closed: disposed");
     }
 
     // ---- Title bar ----
@@ -215,6 +232,8 @@ public sealed partial class MainWindow : Window
         UpdateDragRegions();
     }
 
+    private (int Count, double Scale)? _lastRegions;
+
     private void UpdateDragRegions()
     {
         if (_closed) return;
@@ -235,7 +254,11 @@ public sealed partial class MainWindow : Window
             rects.Add(new RectInt32((int)Math.Round(bounds.X * scale), (int)Math.Round(bounds.Y * scale),
                 (int)Math.Round(bounds.Width * scale), (int)Math.Round(bounds.Height * scale)));
         }
+        var changed = _lastRegions != (rects.Count, scale);
+        if (changed) WindowLog.Write($"setting drag regions count={rects.Count} scale={scale}");
         InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(NonClientRegionKind.Passthrough, rects.ToArray());
+        _lastRegions = (rects.Count, scale);
+        if (changed) WindowLog.Write("drag regions set");
     }
 
     private void UpdateCaptionColors()
@@ -595,6 +618,8 @@ public sealed partial class MainWindow : Window
 
     private void OnDaemonChanged(object? sender, PropertyChangedEventArgs args)
     {
+        if (args.PropertyName is nameof(Daemon.Playing) or nameof(Daemon.Connected))
+            WindowLog.Write($"daemon connected={Daemon.Connected} playing={Daemon.Playing}");
         if (args.PropertyName is nameof(Daemon.Connected))
         {
             UpdateConnection();
@@ -794,8 +819,10 @@ public sealed partial class MainWindow : Window
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_closed) return;
+        if (args.DidVisibilityChange) WindowLog.Write($"visibility {sender.IsVisible}");
         if (args.DidSizeChange) UpdateDragRegions();
         if (!args.DidPresenterChange) return;
+        WindowLog.Write($"presenter {sender.Presenter.Kind}");
         var mini = sender.Presenter.Kind == AppWindowPresenterKind.CompactOverlay;
         // The palette sits above everything and would cover the mini player's controls.
         if (mini) _palette?.Close();

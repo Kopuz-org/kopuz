@@ -129,3 +129,15 @@ are still to port.
   `KopuzDaemonPath` for each architecture.
 - How this relates to the GPUI app on Windows: replace it or sit beside it.
 - Whether to share the Rust client through FFI later instead of a second gRPC client.
+
+## Window diagnostics
+
+Nightly writes window events and a 30-second UI heartbeat to
+`%LOCALAPPDATA%\kopuz-nightly\logs\winui.log`. Timestamps use UTC. The log records
+connection and playback state without song titles, account names or URLs. At 512 KiB
+it rotates to `winui.previous.log`, replacing the previous copy.
+
+Set `KOPUZ_WINDOW_LOG=0` before launch to disable this trace or `KOPUZ_WINDOW_LOG=1`
+to enable it on stable under `%LOCALAPPDATA%\kopuz\logs`. Managed exception details
+are kept separately in `WinUI\crash.log` under the channel directory. Native crashes
+can bypass that handler. Match the process ID and timestamp with Windows Event Viewer.

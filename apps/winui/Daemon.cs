@@ -20,6 +20,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     private readonly DispatcherQueue _ui;
     private readonly CancellationTokenSource _stop = new();
+    private readonly CancellationToken _lifetime;
     private readonly GrpcChannel _channel;
     private readonly V1.Kopuz.KopuzClient _client;
 
@@ -51,6 +52,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     public Daemon(DispatcherQueue ui)
     {
         _ui = ui;
+        _lifetime = _stop.Token;
         var handler = new SocketsHttpHandler
         {
             ConnectCallback = async (_, token) =>
@@ -139,7 +141,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     public string ToggleLabel => Playing ? "Pause" : "Play";
 
-    public void Start() => _ = FollowAsync(_stop.Token);
+    public void Start() => _ = FollowAsync(_lifetime);
 
     public void Toggle() => Send(token => _client.ToggleAsync(new ToggleRequest(), cancellationToken: token).ResponseAsync);
 
@@ -160,7 +162,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     /// <summary>A seek whose caller needs to know it landed; false when the daemon refused or could not be reached.</summary>
     internal async Task<bool> TrySeekAsync(ulong milliseconds, ulong? playbackToken = null)
     {
-        var token = _stop.Token;
+        var token = _lifetime;
         try
         {
             var request = new Seek { PositionMs = milliseconds };
@@ -200,7 +202,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     internal async Task<bool> TryChangeQueueAsync(QueueContext context, QueueMode mode)
     {
         if (mode == QueueMode.Replace) QueueGeneration++;
-        var token = _stop.Token;
+        var token = _lifetime;
         try
         {
             await _client.SetQueueAsync(new SetQueueRequest { Mode = mode, Context = context }, cancellationToken: token).ResponseAsync;
@@ -242,6 +244,17 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         _stop.Dispose();
     }
 
+    // Shutdown can race a queued player update or the subscription's final disconnect.
+    private void Dispatch(Action update)
+    {
+        if (_lifetime.IsCancellationRequested) return;
+        _ui.TryEnqueue(() =>
+        {
+            if (!_lifetime.IsCancellationRequested) update();
+            else WindowLog.Write("discarded queued daemon update during shutdown");
+        });
+    }
+
     private async Task FollowAsync(CancellationToken token)
     {
         var starts = 0;
@@ -260,7 +273,8 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 }
                 Report(false, "kopuzd closed the connection");
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            catch (Exception error) when (token.IsCancellationRequested &&
+                error is OperationCanceledException or RpcException or ObjectDisposedException)
             {
                 return;
             }
@@ -298,7 +312,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 break;
             case Event.KindOneofCase.Position:
                 var position = update.Position;
-                _ui.TryEnqueue(() =>
+                Dispatch(() =>
                 {
                     if (PositionToken == position.Token)
                     {
@@ -308,14 +322,14 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 break;
             case Event.KindOneofCase.LibraryInvalidated:
             case Event.KindOneofCase.SourceStatus:
-                _ui.TryEnqueue(() => CatalogChanged?.Invoke());
+                Dispatch(() => CatalogChanged?.Invoke());
                 break;
             case Event.KindOneofCase.QueueChanged:
-                _ui.TryEnqueue(() => QueueChanged?.Invoke());
+                Dispatch(() => QueueChanged?.Invoke());
                 break;
             case Event.KindOneofCase.JobProgress:
                 var progress = update.JobProgress;
-                _ui.TryEnqueue(() =>
+                Dispatch(() =>
                 {
                     JobProgressed?.Invoke(progress);
                     JobsChanged?.Invoke();
@@ -323,7 +337,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 break;
             case Event.KindOneofCase.JobFinished:
                 var finished = update.JobFinished;
-                _ui.TryEnqueue(() =>
+                Dispatch(() =>
                 {
                     JobEnded?.Invoke(finished);
                     JobsChanged?.Invoke();
@@ -331,18 +345,18 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 break;
             case Event.KindOneofCase.Update:
                 var status = update.Update;
-                _ui.TryEnqueue(() => UpdateChanged?.Invoke(status));
+                Dispatch(() => UpdateChanged?.Invoke(status));
                 break;
             case Event.KindOneofCase.Notice:
                 var notice = update.Notice;
-                _ui.TryEnqueue(() => Noticed?.Invoke(notice));
+                Dispatch(() => Noticed?.Invoke(notice));
                 break;
             case Event.KindOneofCase.ConfigChanged:
-                _ui.TryEnqueue(() => ConfigChanged?.Invoke());
+                Dispatch(() => ConfigChanged?.Invoke());
                 break;
             case Event.KindOneofCase.NetworkStatus:
                 var network = update.NetworkStatus;
-                _ui.TryEnqueue(() => NetworkChanged?.Invoke(network));
+                Dispatch(() => NetworkChanged?.Invoke(network));
                 break;
         }
     }
@@ -351,7 +365,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     {
         var playing = state.Phase == Phase.Playing || state.Intent?.Loading is not null;
         var row = state.Fading?.Row ?? state.Row;
-        _ui.TryEnqueue(() =>
+        Dispatch(() =>
         {
             State = state;
             PositionToken = state.Fading?.FromToken ?? state.Intent?.Committed?.Token ?? state.Intent?.Loading?.Token;
@@ -377,7 +391,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         _positionPlaying = playing;
     }
 
-    private void NotifyCatalogAndQueue() => _ui.TryEnqueue(() =>
+    private void NotifyCatalogAndQueue() => Dispatch(() =>
     {
         CatalogChanged?.Invoke();
         QueueChanged?.Invoke();
@@ -385,7 +399,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     private void Report(bool connected, string status)
     {
-        _ui.TryEnqueue(() =>
+        Dispatch(() =>
         {
             Status = connected ? "" : "Waiting for kopuzd…";
             if (!connected)
@@ -404,18 +418,19 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     private void Send<T>(Func<CancellationToken, Task<T>> command)
     {
-        var token = _stop.Token;
+        var token = _lifetime;
+        if (token.IsCancellationRequested) return;
         _ = SendAsync();
         async Task SendAsync()
         {
             try
             {
                 await command(token);
-                _ui.TryEnqueue(() => CommandError = "");
+                Dispatch(() => CommandError = "");
             }
             catch (RpcException error) when (!token.IsCancellationRequested)
             {
-                _ui.TryEnqueue(() => CommandError = error.Status.Detail);
+                Dispatch(() => CommandError = error.Status.Detail);
             }
             catch (Exception error) when (token.IsCancellationRequested &&
                 error is RpcException or OperationCanceledException or ObjectDisposedException)

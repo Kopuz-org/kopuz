@@ -19,8 +19,12 @@ public partial class App : Application
 
     public App()
     {
-        InitializeComponent();
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception error) Log(error);
+        };
         UnhandledException += (_, args) => Log(args.Exception);
+        InitializeComponent();
     }
 
     protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
@@ -35,10 +39,12 @@ public partial class App : Application
                 Exit();
                 return;
             }
+            WindowLog.Write($"launch {typeof(App).Assembly.GetName().Version}");
             main.Activated += OnRedirected;
             Extras.QueueListenLink(LinkIn(Environment.GetCommandLineArgs().Skip(1)));
             _window = new MainWindow();
             _window.Activate();
+            WindowLog.Write("window ready");
         }
         catch (Exception error)
         {
@@ -77,6 +83,7 @@ public partial class App : Application
     {
         try
         {
+            WindowLog.Write($"exception {error.GetType().Name} 0x{error.HResult:X8}");
             var directory = App.SettingsPath;
             Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, "crash.log"), $"{DateTime.Now:O}\n{error}\n");
