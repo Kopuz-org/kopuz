@@ -87,24 +87,24 @@ struct NowPlayingView: View {
         let artwork = track?.hasArtwork == true ? track?.artwork : nil
         GeometryReader { proxy in
             let stacked = side != nil && proxy.size.height > proxy.size.width * 1.2
-            let metrics = Metrics(size: proxy.size, split: side != nil, useBar: useBar, stacked: stacked, hero: hero)
+            let metrics = NowPlayingMetrics(size: proxy.size, split: side != nil, useBar: useBar, stacked: stacked, hero: hero)
             let layout = stacked ? AnyLayout(VStackLayout(spacing: metrics.gap)) : AnyLayout(HStackLayout(spacing: metrics.gap))
             layout {
                 if let side, left && !stacked { panel(side, track: track, metrics: metrics) }
                 PlayerColumn(track: track, artwork: artwork, metrics: metrics, reduceMotion: reduceMotion)
                     .frame(width: metrics.column, height: metrics.height)
-                    .padding(.bottom, stacked ? 0 : Metrics.bottom)
+                    .padding(.bottom, stacked ? 0 : NowPlayingMetrics.bottom)
                     .transaction { if reduceMotion { $0.animation = nil } }
                 if let side, !left || stacked { panel(side, track: track, metrics: metrics) }
             }
             .padding(.horizontal, metrics.margin)
-            .padding(.top, Metrics.top)
+            .padding(.top, NowPlayingMetrics.top)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .overlay(alignment: .bottomTrailing) {
             PaneControls(side: $shell.nowPlayingSide)
                 .padding(.horizontal, 16)
-                .padding(.vertical, Metrics.controlInset)
+                .padding(.vertical, NowPlayingMetrics.controlInset)
         }
         .toolbar {
             PlaybackToolbar(separateWindow: separateWindow, showVolume: !useBar)
@@ -138,17 +138,17 @@ struct NowPlayingView: View {
         .modifier(NowPlayingAccent())
     }
 
-    private func panel(_ side: Pane, track: Track?, metrics: Metrics) -> some View {
+    private func panel(_ side: Pane, track: Track?, metrics: NowPlayingMetrics) -> some View {
         ZStack {
             switch side {
-            case .lyrics: LyricsPane(large: true).playingPaneEdges(bottom: Metrics.bottom).transition(.opacity)
-            case .queue: QueuePane(bottom: Metrics.bottom).transition(.opacity)
-            case .plugin(let id): panels(track, selected: id).playingPaneEdges(bottom: Metrics.bottom).transition(.opacity)
+            case .lyrics: LyricsPane(large: true).playingPaneEdges(bottom: NowPlayingMetrics.bottom).transition(.opacity)
+            case .queue: QueuePane(bottom: NowPlayingMetrics.bottom).transition(.opacity)
+            case .plugin(let id): panels(track, selected: id).playingPaneEdges(bottom: NowPlayingMetrics.bottom).transition(.opacity)
             }
         }
         .environment(\.colorScheme, .dark)
         .appAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: side)
-        .frame(width: metrics.column, height: metrics.height + Metrics.bottom)
+        .frame(width: metrics.column, height: metrics.height + NowPlayingMetrics.bottom)
         .transition(reduceMotion ? .opacity : .move(edge: left ? .leading : .trailing).combined(with: .opacity))
     }
 
@@ -175,7 +175,7 @@ struct NowPlayingView: View {
 
 /// Sizes the cover from the window, so it fills its half on a large window and the controls
 /// under it still fit on the smallest one.
-struct Metrics {
+struct NowPlayingMetrics {
     static let controlInset: CGFloat = 10
     static let top: CGFloat = 12
     static let bottom: CGFloat = 54
@@ -211,7 +211,7 @@ struct PlayerColumn: View {
     private var shell: Shell { .shared }
     let track: Track?
     let artwork: Kopuz_V1_ArtworkRef?
-    let metrics: Metrics
+    let metrics: NowPlayingMetrics
     let reduceMotion: Bool
 
     private var crossfade: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.25) }

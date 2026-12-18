@@ -708,7 +708,7 @@ private struct SwapStage: View {
 
     var body: some View {
         PlayerColumn(track: song.track, artwork: nil,
-                     metrics: Metrics(size: CGSize(width: 600, height: 720), split: false, useBar: false, stacked: false, hero: 0),
+                     metrics: NowPlayingMetrics(size: CGSize(width: 600, height: 720), split: false, useBar: false, stacked: false, hero: 0),
                      reduceMotion: reduceMotion)
             .background(.black)
     }
