@@ -520,6 +520,7 @@ final class PageInsets {
 struct SplitPage: ViewModifier {
     @State private var insets = PageInsets()
     @Environment(\.paneMotion) private var motion
+    @Environment(\.layoutDirection) private var direction
 
     func body(content: Content) -> some View {
         GeometryReader { proxy in
@@ -542,7 +543,12 @@ struct SplitPage: ViewModifier {
                 .clipShape(TrailingEdge(inset: max(0, -trailing)))
                 .position(x: stable.leading + width / 2, y: proxy.size.height / 2)
                 .ignoresSafeArea(.container, edges: .horizontal)
-                .onChange(of: edges, initial: true) {
+                .onChange(of: direction, initial: true) { motion?.pageLeftToRight = direction == .leftToRight }
+                .onChange(of: edges, initial: true) { old, new in
+                    // In this update, before it is drawn, so the page's layer is placed with it.
+                    if motion?.layingOut == true, new.leading != old.leading {
+                        motion?.pageEdgeMoved(by: new.leading - old.leading)
+                    }
                     let resizing = PlayerWindow.library?.inLiveResize == true || NSEvent.pressedMouseButtons != 0
                         || motion?.layingOut == true
                     insets.update(edges, resizing: resizing)
