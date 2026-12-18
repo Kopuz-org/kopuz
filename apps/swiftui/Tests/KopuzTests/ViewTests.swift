@@ -304,6 +304,41 @@ struct ViewTests {
         }
     }
 
+    @Test func aSelectionMadeOffScreenScrollsItsRowIntoView() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let previous = (shell.inspector, shell.fullPlayer, shell.section, shell.path)
+            defer { (shell.inspector, shell.fullPlayer, shell.section, shell.path) = previous }
+            (shell.inspector, shell.fullPlayer, shell.path) = (false, false, [])
+            shell.select(.albums)
+            let (window, _) = window(ContentView(), width: 1000, height: 300)
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await settle(window, 600)
+            func outline(_ view: NSView) -> NSOutlineView? {
+                (view as? NSOutlineView) ?? view.subviews.lazy.compactMap(outline).first
+            }
+            let root = try #require(window.contentView?.superview)
+            let list = try #require(outline(root))
+            let clip = try #require(list.enclosingScrollView?.contentView)
+            try #require(list.frame.height > clip.bounds.height, "the sidebar does not scroll at this height")
+            for destination in [Destination.home, .downloads, .home] {
+                // Scrolled to the far end from the row about to be selected.
+                let top = destination == .home ? list.frame.height - clip.bounds.height : 0
+                clip.scroll(to: NSPoint(x: 0, y: top))
+                list.enclosingScrollView?.reflectScrolledClipView(clip)
+                try await settle(window, 200)
+                shell.select(destination)
+                try await settle(window, 600)
+                let row = list.selectedRow
+                #expect(row >= 0, "nothing selected for \(destination)")
+                if row >= 0 {
+                    #expect(clip.documentVisibleRect.intersects(list.rect(ofRow: row)), "\(destination) row \(row) is out of view")
+                }
+            }
+        }
+    }
+
     @Test func systemPlaylistDividerRestoresWidthAndSnapsToTheRail() async throws {
         try await SharedShell.run {
             let layout = SidebarLayout.shared

@@ -251,7 +251,7 @@ struct PinnedSection: View {
         switch pin.kind {
         case .playlist:
             label
-                .tag(SidebarItem.page(.playlist(pin.rawID)))
+                .sidebarRow(.page(.playlist(pin.rawID)))
                 .contextMenu {
                     if let playlist = daemon.playlists.first(where: { $0.id == pin.rawID }) {
                         PlaylistActions(playlist: playlist)
@@ -261,15 +261,15 @@ struct PinnedSection: View {
                 }
         case .album:
             label
-                .tag(SidebarItem.pin(pin.id))
+                .sidebarRow(.pin(pin.id))
                 .contextMenu { AlbumMenu(id: pin.rawID, title: pin.name) }
         case .artist:
             label
-                .tag(SidebarItem.pin(pin.id))
+                .sidebarRow(.pin(pin.id))
                 .contextMenu { ArtistMenu(key: pin.rawID, name: pin.name) }
         case .folder:
             label
-                .tag(SidebarItem.pin(pin.id))
+                .sidebarRow(.pin(pin.id))
                 .contextMenu {
                     if let folder = daemon.folders.first(where: { $0.id == pin.rawID }) {
                         FolderMenu(folder: folder)

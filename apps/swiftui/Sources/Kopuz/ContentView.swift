@@ -346,6 +346,7 @@ private struct PlaylistColumn: View {
         }
         .listStyle(.sidebar)
         .sidebarFocus()
+        .revealsSelection()
         .frame(minWidth: CGFloat(SidebarLayout.rail), idealWidth: width, maxWidth: widest)
         .background(PanelWidth(width: width + trailing) { proposed in
             layout.resizePanel(to: Int(min(proposed - trailing, widest)))
@@ -500,6 +501,7 @@ struct Sidebar: View {
         }
         .listStyle(.sidebar)
         .sidebarFocus()
+        .revealsSelection()
         .contextMenu {
             ForEach(layout.destinations, id: \.self) { page in
                 Toggle(page.title, isOn: layout.visible(page))
@@ -521,7 +523,7 @@ struct Sidebar: View {
         ForEach(destinations.filter { !layout.hidden.contains($0.key) }, id: \.self) { destination in
             Label { Text(destination.title) } icon: { SidebarIcon(symbol: destination.symbol) }
                 .lineLimit(1)
-                .tag(SidebarItem.page(destination))
+                .sidebarRow(.page(destination))
         }
     }
 
@@ -870,7 +872,7 @@ private struct PlaylistRow: View {
                     }
             }
         }
-        .tag(SidebarItem.page(.playlist(playlist.id)))
+        .sidebarRow(.page(.playlist(playlist.id)))
         .help(playlist.name)
         .contextMenu { PlaylistActions(playlist: playlist) }
         .background(targeted ? Color.accentColor.opacity(0.2) : .clear, in: .rect(cornerRadius: 5))
@@ -1193,7 +1195,26 @@ private struct Welcome: View {
     }
 }
 
+/// A sidebar list leaves a selected row it has not drawn unselected, so a selection made from
+/// elsewhere (a shortcut, the palette, Back) brings its row into view.
+private struct RevealSelection: ViewModifier {
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content.onChange(of: Shell.shared.sidebarSelection) { _, item in
+                if let item { proxy.scrollTo(item) }
+            }
+        }
+    }
+}
+
 extension View {
+    /// A sidebar row: selected by `item`, and found by it to scroll into view.
+    func sidebarRow(_ item: SidebarItem) -> some View {
+        tag(item).id(item)
+    }
+
+    func revealsSelection() -> some View { modifier(RevealSelection()) }
+
     /// Rows scrolling under the sidebar's foot fade out under the system's hard edge, which the
     /// soft one leaves legible as blurred text between the foot's items.
     @ViewBuilder
