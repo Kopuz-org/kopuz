@@ -273,11 +273,9 @@ struct InputTests {
         #expect(await frames(reduceMotion: true) == 0)
     }
 
-    @Test func theOtherDisplayRequestsFullScreenOnTheSecondScreen() async throws {
-        guard let frame = PlayerWindow.otherDisplayFrame else {
-            #expect(NSScreen.screens.count < 2)
-            return
-        }
+    @Test(.enabled("needs a second screen") { await MainActor.run { NSScreen.screens.count >= 2 } })
+    func theOtherDisplayRequestsFullScreenOnTheSecondScreen() async throws {
+        let frame = try #require(PlayerWindow.otherDisplayFrame)
         let window = FullScreenLog(contentRect: NSRect(x: -4000, y: -4000, width: 300, height: 200),
                                    styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
