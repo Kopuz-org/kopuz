@@ -103,7 +103,7 @@ struct DetailHeader<Byline: View, Actions: View>: View {
             HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, hq: true)
                 .cover(radius: 10)
                 .modifier(HeaderCoverAction(action: onCover))
-                .modifier(HeaderCoverMenu(menu: coverMenu, artwork: artwork, name: pictureName))
+                .modifier(HeaderCoverMenu(menu: coverMenu, artwork: artwork, name: pictureName, plain: onCover == nil))
                 .frame(width: cover)
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
             VStack(alignment: .leading, spacing: 0) {
@@ -165,9 +165,19 @@ private struct HeaderCoverMenu: ViewModifier {
     let menu: AnyView?
     let artwork: Kopuz_V1_ArtworkRef?
     let name: String
+    /// False when the picture is already a button, which carries its own label.
+    var plain = true
 
     func body(content: Content) -> some View {
-        if let menu {
+        if let menu, plain {
+            // A bare picture is no accessibility element, so VoiceOver and Show Menu would not
+            // reach the menu on it.
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(fluent("mac_artwork"))
+                .accessibilityAddTraits(.isImage)
+                .pictureMenu(artwork, name: name) { menu }
+        } else if let menu {
             content.pictureMenu(artwork, name: name) { menu }
         } else {
             content
@@ -194,7 +204,7 @@ struct ArtistHeader<Actions: View>: View {
         let spacing: CGFloat = large ? 34 : 24
         HStack(alignment: .center, spacing: spacing) {
             photo
-                .modifier(HeaderCoverMenu(menu: photoMenu, artwork: artwork, name: name))
+                .modifier(HeaderCoverMenu(menu: photoMenu, artwork: artwork, name: name, plain: changePhoto == nil))
                 .frame(width: side)
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
             VStack(alignment: .leading, spacing: 0) {
