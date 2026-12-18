@@ -310,6 +310,37 @@ struct RedrawTests {
         #expect(UserDefaults.standard.string(forKey: key) == "large")
     }
 
+    @Test @MainActor func onlyTheFirstFavoriteInvalidatesTheMixAndLeavesHomeAlone() async throws {
+        let daemon = Daemon()
+        let feed = Mutex(false)
+        let mix = Mutex(false)
+        withObservationTracking {
+            _ = daemon.generation(.albums)
+            _ = daemon.generation(.recents)
+        } onChange: {
+            feed.withLock { $0 = true }
+        }
+        withObservationTracking {
+            _ = HomeMix(daemon: daemon).body
+        } onChange: {
+            mix.withLock { $0 = true }
+        }
+        daemon.setFavorite("first", true)
+        #expect(mix.withLock { $0 })
+        mix.withLock { $0 = false }
+        withObservationTracking {
+            _ = HomeMix(daemon: daemon).body
+        } onChange: {
+            mix.withLock { $0 = true }
+        }
+        daemon.setFavorite("second", true)
+        #expect(!mix.withLock { $0 })
+        try await daemon.handle(.with { $0.libraryInvalidated.table = .favorites })
+        #expect(!feed.withLock { $0 })
+        try await daemon.handle(.with { $0.libraryInvalidated.table = .albums })
+        #expect(feed.withLock { $0 })
+    }
+
     @Test @MainActor func resizingAShelfOnlyInvalidatesControlsAtItsEdges() {
         let paging = ShelfPaging()
         paging.update(.init(offset: 10, visible: 600, content: 2400))

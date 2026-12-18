@@ -73,7 +73,13 @@ final class Daemon {
     private(set) var loop: Kopuz_V1_LoopMode = .none
     private(set) var queueIndex: UInt32?
     private(set) var queueLength: UInt32 = 0
-    private(set) var favorites: Set<String> = []
+    private(set) var favorites: Set<String> = [] {
+        didSet {
+            let any = !favorites.isEmpty
+            if hasFavorites != any { hasFavorites = any }
+        }
+    }
+    private(set) var hasFavorites = false
     private(set) var sources: [Source] = []
     private(set) var playlists: [Playlist] = []
     private(set) var folders: [Kopuz_V1_PlaylistFolderInfo] = []
@@ -82,7 +88,12 @@ final class Daemon {
     /// Why the playlist catalog could not be read, until a read succeeds.
     private(set) var playlistsFailure: String?
     /// Bumped per table when the daemon says its rows changed, so pages reload with `.task(id:)`.
-    private(set) var generations: [Kopuz_V1_Table: Int] = [:]
+    @Observable final class Generation {
+        var value = 0
+    }
+
+    // Reading albums and recents must not subscribe Home to every favorites edit.
+    private let generations = Dictionary(uniqueKeysWithValues: Kopuz_V1_Table.allCases.map { ($0, Generation()) })
     private(set) var queueRevision: UInt64 = 0
     /// Bumped when everything is reread, so the queue reloads even if its revision is unchanged.
     private(set) var queueEpoch = 0
@@ -128,7 +139,7 @@ final class Daemon {
         return Double(track.durationMs) / 1000
     }
 
-    func generation(_ table: Kopuz_V1_Table) -> Int { generations[table, default: 0] }
+    func generation(_ table: Kopuz_V1_Table) -> Int { generations[table]?.value ?? 0 }
 
     /// Where the playhead is now, interpolated from the last anchor on the daemon's clock.
     func position(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
@@ -290,7 +301,7 @@ final class Daemon {
                 queueLength = change.length
             }
         case .libraryInvalidated(let invalidated):
-            generations[invalidated.table, default: 0] += 1
+            generations[invalidated.table]?.value += 1
             switch invalidated.table {
             case .hub: await Hub.shared.load()
             case .servers: await loadSources()
@@ -441,7 +452,7 @@ final class Daemon {
         }
         configRevision += 1
         for table in Kopuz_V1_Table.allCases {
-            generations[table, default: 0] += 1
+            generations[table]?.value += 1
         }
         queueEpoch += 1
     }

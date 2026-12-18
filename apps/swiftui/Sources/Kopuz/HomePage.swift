@@ -216,7 +216,7 @@ struct HomePage: View {
         switch row {
         case .forYou:
             if daemon.capabilities.trackRadio && !offline {
-                HomeMix().id(daemon.favorites.isEmpty)
+                HomeMix(daemon: daemon)
             }
         case .featured:
             if let album = feed.jumpBackIn.first {
@@ -430,7 +430,16 @@ private struct RankedArtist: View {
     }
 }
 
-private struct HomeMix: View {
+struct HomeMix: View {
+    let daemon: Daemon
+
+    var body: some View {
+        MixShelf(daemon: daemon).id(daemon.hasFavorites)
+    }
+}
+
+private struct MixShelf: View {
+    let daemon: Daemon
     @State private var tracks: [Track]?
     @State private var error: String?
     @State private var refresh = 0
@@ -488,12 +497,12 @@ private struct HomeMix: View {
                 }
             }
         }
-        .whileVisible("\(Daemon.shared.activeSource?.id ?? "")-\(refresh)") { await load() }
+        .whileVisible("\(daemon.activeSource?.id ?? "")-\(refresh)") { await load() }
     }
 
     private func load() async {
-        let token = "\(Daemon.shared.activeSource?.id ?? "")-\(refresh)"
-        guard loaded != token, let api = Daemon.shared.api else { return }
+        let token = "\(daemon.activeSource?.id ?? "")-\(refresh)"
+        guard loaded != token, let api = daemon.api else { return }
         withAppAnimation(motion) { tracks = nil; error = nil }
         do {
             let response = try await refresh > 0 ? api.refreshForYou(.init()) : api.getForYou(.init())
