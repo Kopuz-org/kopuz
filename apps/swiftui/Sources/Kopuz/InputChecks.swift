@@ -41,6 +41,56 @@ enum InputChecks {
         if wanted("foot") { await foot(h) }
         if wanted("inspector-menu") { await inspectorMenu(h) }
         if wanted("rtl") { await rightToLeft(h) }
+        if wanted("veil") { await veil(h) }
+    }
+
+    /// Review-4 nit 1: a sidebar at its full frame but out of sight, slid off before its layout or
+    /// laid out before its slide in, takes no click.
+    private static func veil(_ h: PerfHarness) async {
+        let shell = Shell.shared
+        guard let pane = sidebarPane(in: h.window.contentView?.superview), let list = outline(in: h.window),
+              let button = h.window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") })?.view else {
+            check("VEIL", false, "no sidebar, list or toolbar button")
+            return
+        }
+        func click(_ rect: NSRect) {
+            func event(_ type: NSEvent.EventType) -> NSEvent? {
+                NSEvent.mouseEvent(with: type, location: NSPoint(x: rect.midX, y: rect.midY), modifierFlags: [],
+                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: h.window.windowNumber,
+                                   context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+            }
+            guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
+            // Queued first: the table's tracking loop takes the release from the queue.
+            NSApp.postEvent(up, atStart: false)
+            NSApp.sendEvent(down)
+        }
+        func row(_ index: Int) -> NSRect { list.convert(list.rect(ofRow: index), to: nil) }
+        let (kept, stray) = (list.numberOfRows / 2, list.numberOfRows / 2 + 1)
+        click(row(stray))
+        await h.frames(30)
+        let strayItem = shell.sidebarSelection
+        click(row(kept))
+        await h.frames(30)
+        let keptItem = shell.sidebarSelection
+        guard keptItem != nil, strayItem != nil, keptItem != strayItem else {
+            check("VEIL", false, "rows \(kept) and \(stray) do not select: \(String(describing: keptItem)) \(String(describing: strayItem))")
+            return
+        }
+        for phase in ["close", "open"] {
+            var unseen = false
+            var hidden = false
+            PaneMotion.unseen = { side in
+                guard side == .sidebar, !unseen else { return }
+                unseen = true
+                hidden = list.isHiddenOrHasHiddenAncestor
+                click(row(stray))
+            }
+            click(button.convert(button.bounds, to: nil))
+            await h.frames(90)
+            PaneMotion.unseen = nil
+            check("VEIL-\(phase)", unseen && shell.sidebarSelection == keptItem && hidden && !list.isHidden,
+                  "caught unseen \(unseen), selection \(String(describing: shell.sidebarSelection)) kept \(String(describing: keptItem)), list hidden while unseen \(hidden), after \(list.isHidden)")
+        }
     }
 
     /// Launched in a right-to-left language: the sidebar leaves by its own edge.

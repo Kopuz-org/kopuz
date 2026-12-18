@@ -14,6 +14,15 @@ final class PaneMotion {
     /// What the split views lay out. Changes only between slides, never during one.
     private(set) var sidebar = true
     private(set) var inspector: Bool
+    /// Panes that sit at their full frame but out of sight: one waiting to slide in, one slid off
+    /// and waiting for its layout. AppKit hit tests frames, not layers, so a local monitor drops
+    /// presses on them, and their lists are hidden from VoiceOver.
+    @ObservationIgnored private var veiled: [Side: [NSView]] = [:]
+    @ObservationIgnored private var clicks: Any?
+    #if KOPUZ_PERF
+    /// Called while a pane sits at its full frame out of sight, for the input checks.
+    @ObservationIgnored static var unseen: ((Side) -> Void)?
+    #endif
     /// Set while one of these unanimated updates lays out, so the page takes the new insets at once.
     var layingOut: Bool { layouts > 0 }
     /// One per unanimated update in flight; both sides can lay out at once.
@@ -30,6 +39,9 @@ final class PaneMotion {
     @ObservationIgnored private var resizes: [NSObjectProtocol] = []
     /// Where an opening pane waits, off screen, until its slide starts.
     @ObservationIgnored private var held: [Side: (x: CGFloat, opacity: Float)] = [:]
+    /// The layout a slide waits on, per side, until AppKit reports the item collapsed or expanded.
+    @ObservationIgnored private var landing: [Side: (shown: Bool, id: Int, done: () -> Void)] = [:]
+    @ObservationIgnored private var landings = 0
     /// A narrow window keeps the sidebar collapsed while the inspector is open; once the
     /// inspector has given its room back, the sidebar slides in as an opening.
     @ObservationIgnored private var sidebarAfterInspector = false
@@ -42,6 +54,10 @@ final class PaneMotion {
 
     init(inspector: Bool = Shell.shared.inspector) {
         self.inspector = inspector
+    }
+
+    isolated deinit {
+        if let clicks { NSEvent.removeMonitor(clicks) }
     }
 
     func moving(_ side: Side) -> Bool { targets[side] != nil }
@@ -63,6 +79,12 @@ final class PaneMotion {
         // the same update collapses the sidebar to make room.
         navigation.flatMap { item(.sidebar, in: $0) }?.collapseBehavior = .useConstraints
         panes.flatMap { item(.inspector, in: $0) }?.collapseBehavior = .useConstraints
+        if clicks == nil {
+            clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+                let (window, point) = (event.windowNumber, event.locationInWindow)
+                return MainActor.assumeIsolated { self?.lands(in: window, at: point) == true } ? nil : event
+            }
+        }
         guard navigation !== self.navigation || panes !== self.panes else { return }
         self.navigation = navigation
         self.panes = panes
@@ -145,6 +167,7 @@ final class PaneMotion {
               opening || pane(of: item)?.layer != nil else {
             targets[side] = nil
             held[side] = nil
+            veil(side, false)
             layOut(side, shown) {}
             return
         }
@@ -154,14 +177,20 @@ final class PaneMotion {
             // resize notice puts them with the pane before that pass is drawn.
             held[side] = (offscreen(side, pane(of: item)), 0)
             place(panel(side), x: offscreen(side, pane(of: item)), opacity: 0)
+            veil(side, true)
             layOut(side, true) { [weak self] in
                 guard let self, self.generation[side] == token else { return }
                 self.held[side] = nil
+                #if KOPUZ_PERF
+                Self.unseen?(side)
+                #endif
+                self.veil(side, false)
                 let away = self.offscreen(side, self.pane(of: item))
                 self.slide(side, from: (away, 0), to: (0, 1), distance: away, token: token)
             }
         } else if let layer = pane(of: item)?.layer {
             held[side] = nil
+            veil(side, false)
             let away = offscreen(side, pane(of: item))
             let current = layer.presentation() ?? layer
             slide(side, from: (current.affineTransform().tx, current.opacity), to: shown ? (0, 1) : (away, 0),
@@ -215,18 +244,28 @@ final class PaneMotion {
         targets[side] = nil
         guard !target else { return }
         let layers = panel(side)
+        veil(side, true)
+        #if KOPUZ_PERF
+        Self.unseen?(side)
+        #endif
         layOut(side, false) { [weak self] in
             // Collapsed, the pane and its divider are hidden; put them back for the next time
             // AppKit shows them, by whatever path.
             guard let self, self.generation[side] == token else { return }
             self.place(layers, x: 0, opacity: 1)
+            self.veil(side, false)
         }
     }
 
     /// Applies `shown` to the split without animation, then calls `done` once AppKit has laid
-    /// the pane out, after that update has been committed.
+    /// the pane out, on the turn after the one that collapsed or expanded the item, so that pass
+    /// has been committed.
     private func layOut(_ side: Side, _ shown: Bool, done: @escaping () -> Void) {
+        if landing.removeValue(forKey: side) != nil { layouts -= 1 }
         layouts += 1
+        landings += 1
+        let id = landings
+        landing[side] = (shown, id, done)
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -235,30 +274,70 @@ final class PaneMotion {
             case .inspector: inspector = shown
             }
         }
-        Task { [weak self] in
-            for _ in 0..<40 {
-                try? await Task.sleep(for: .milliseconds(4))
-                guard let self else { return }
-                if self.item(side).map({ $0.isCollapsed == !shown }) ?? true { break }
+        // AppKit already showing it sends no change to wait for.
+        if item(side).map({ $0.isCollapsed == !shown }) ?? true { afterCommit { [weak self] in self?.land(side, id) } }
+        // AppKit refusing the change sends none either: put the pane back at rest, unslid.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.land(side, id, refused: true) }
+    }
+
+    private func land(_ side: Side, _ id: Int, refused: Bool = false) {
+        guard let wait = landing[side], wait.id == id else { return }
+        landing[side] = nil
+        layouts -= 1
+        // A page that reported no edge change, for one, must not stay where a close left it.
+        if side == .sidebar, !wait.shown { placePage(0) }
+        if refused {
+            if held.removeValue(forKey: side) != nil { targets[side] = nil }
+            if targets[side] == nil {
+                place(panel(side), x: 0, opacity: 1)
+                veil(side, false)
             }
-            guard let self else { return }
-            // The pass that applied the new width has been committed by the time the next one runs.
-            try? await Task.sleep(for: .milliseconds(4))
-            self.layouts -= 1
-            // A page that reported no edge change, for one, must not stay where a close left it.
-            if side == .sidebar, !shown { self.placePage(0) }
-            done()
-            if side == .inspector, !shown, self.sidebarAfterInspector {
-                self.sidebarAfterInspector = false
-                self.set(.sidebar, true)
-            }
+        } else {
+            wait.done()
         }
+        if side == .inspector, !wait.shown, sidebarAfterInspector {
+            sidebarAfterInspector = false
+            set(.sidebar, true)
+        }
+    }
+
+    private func veil(_ side: Side, _ on: Bool) {
+        for list in veiled.removeValue(forKey: side) ?? [] { list.isHidden = false }
+        guard on, let pane = item(side).flatMap(pane(of:)) else { return }
+        func lists(_ view: NSView) -> [NSView] { view is NSTableView ? [view] : view.subviews.flatMap(lists) }
+        let shown = lists(pane).filter { !$0.isHidden }
+        for list in shown { list.isHidden = true }
+        veiled[side] = shown
+    }
+
+    /// A press on a veiled pane, which the local monitor drops.
+    private func lands(in window: Int, at point: NSPoint) -> Bool {
+        // The sidebar's glass runs under the toolbar, whose buttons sit above it and stay live.
+        guard !veiled.isEmpty, let hit = NSApp.window(withWindowNumber: window)?.contentView?.superview?.hitTest(point) else { return false }
+        return veiled.keys.contains { side in
+            guard let item = item(side), let pane = pane(of: item) else { return false }
+            return hit.isDescendant(of: pane)
+        }
+    }
+
+    /// Runs `body` once the run loop has committed the Core Animation transaction now open, so
+    /// a slide starts after the layout that collapsed or expanded the pane has been drawn.
+    private func afterCommit(_ body: @escaping @MainActor () -> Void) {
+        // Core Animation commits in a before-waiting observer of order 2000000.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_001) { _, _ in
+            MainActor.assumeIsolated { body() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
     /// AppKit collapsed or expanded an item. A pane that comes back by a path other than a slide
     /// (Now Playing closing, a divider) must not stay where the last slide left it.
     private func splitChanged(_ side: Side) {
         guard let item = item(side) else { return }
+        if let wait = landing[side], item.isCollapsed == !wait.shown {
+            // SwiftUI sizes the pane's contents to the new frame in the turn after AppKit's.
+            afterCommit { [weak self] in self?.afterCommit { self?.land(side, wait.id) } }
+        }
         if targets[side] == nil, !overridden(side), item.isCollapsed == laidOut(side) {
             // AppKit collapsed or expanded it on its own, for example a divider drag.
             let shown = !item.isCollapsed
@@ -273,6 +352,7 @@ final class PaneMotion {
         let layers = panel(side)
         for layer in layers { layer.removeAnimation(forKey: "paneMotion") }
         place(layers, x: 0, opacity: 1)
+        veil(side, false)
         if side == .sidebar { placePage(0) }
     }
 

@@ -313,7 +313,8 @@ enum PerfScenarios {
                 let inspector = item(.inspector, in: root)
                 let restored = controller.splitViewItems.first?.isCollapsed == !sidebarOpen
                     && shell.inspector && inspector?.isCollapsed == false && shell.pane == .lyrics
-                NSLog("SPLIT nowplaying-restore sidebar %d restored %d", sidebarOpen ? 1 : 0, restored ? 1 : 0)
+                NSLog("SPLIT nowplaying-restore sidebar %d restored %d (sidebar collapsed %d, inspector %d, collapsed %d, pane %@)", sidebarOpen ? 1 : 0, restored ? 1 : 0,
+                      controller.splitViewItems.first?.isCollapsed == true ? 1 : 0, shell.inspector ? 1 : 0, inspector?.isCollapsed == true ? 1 : 0, String(describing: shell.pane))
                 precondition(restored)
             }
         }
