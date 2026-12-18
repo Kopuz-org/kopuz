@@ -1661,3 +1661,83 @@ motion_artwork = Album video loops
 motion_artwork_hint = Choose a silent looping video for an album from the player menu. Other covers stay still.
 canvas_add = Choose artwork video
 canvas_remove = Remove artwork video
+
+recap_tab_most_played = Most played
+recap_minutes_listened = Minutes listened
+recap_top_tracks = Top tracks
+recap_top_artists = Top artists
+recap_top_albums = Top albums
+recap_streak = Longest streak
+recap_streak_days =
+    { $count ->
+        [one] { $count } day in a row
+       *[other] { $count } days in a row
+    }
+recap_month =
+    { $month ->
+        [1] January
+        [2] February
+        [3] March
+        [4] April
+        [5] May
+        [6] June
+        [7] July
+        [8] August
+        [9] September
+        [10] October
+        [11] November
+       *[12] December
+    }
+recap_tab = Recap
+recap_period_day = Last 24 hours
+recap_period_week = Last 7 days
+recap_period_month = Last 30 days
+recap_period_year = Last 12 months
+recap_period_all_time = All time
+recap_busiest_hour = Busiest hour
+recap_busiest_day = Busiest day
+recap_busiest_month = Busiest month
+recap_peak_hour = { $hour }:00
+recap_peak_day = { $month } { $day }
+recap_peak_month = { $month } { $year }
+recap_empty = Nothing played in this period yet. Songs you play from now on count toward your recap.
+
+recap_mode_history = History
+recap_scope_all = All sources
+recap_scope_current = Current source
+recap_import_history = Import history
+recap_importing = Importing…
+recap_import_done = Imported { $count } plays
+recap_active_days = Active days
+recap_avg_per_day = Plays / active day
+recap_timeline = Listening over time
+recap_by_hour = Time of day
+recap_by_weekday = Day of week
+recap_by_source = By source
+
+kopust_title = Kopust
+kopust_replay = Replay your Kopust
+kopust_story_time_kicker = Your listening time
+kopust_story_top_track_kicker = Your #1 track
+kopust_story_top_artist_kicker = Your #1 artist
+kopust_story_rhythm_kicker = Your listening rhythm
+kopust_story_sources_kicker = Across your sources
+kopust_story_summary_kicker = Your Kopust summary
+kopust_story_back = Back
+kopust_story_next = Next
+kopust_peak_badge = Peak: { $label }
+kopust_mon = Mon
+kopust_tue = Tue
+kopust_wed = Wed
+kopust_thu = Thu
+kopust_fri = Fri
+kopust_sat = Sat
+kopust_sun = Sun
+kopust_origin_remote = Cloud
+kopust_origin_import = Imported
+kopust_origin_sync = Synced
+kopust_undated = Undated
+kopust_load_more = Load more
+kopust_load_failed = Could not load listening activity
+kopust_import_failed = Could not import history file
+kopust_seconds = { $count } sec
