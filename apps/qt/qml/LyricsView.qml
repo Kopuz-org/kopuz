@@ -90,6 +90,7 @@ Item {
         objectName: "lyricList"
         Controls.ScrollBar.vertical: ThemedScrollBar {
             id: timedBar
+            edges.fadeDepth: 2 * view.scaledSize
             onPressedChanged: if (pressed) view.browse()
             controlInset: sync.visible ? sync.height + Theme.spacing.large : 0
         }
@@ -119,7 +120,8 @@ Item {
             required property var modelData
             required property int index
             width: list.width
-            enabled: y + height > list.contentY + Theme.unit && y < list.contentY + list.height - Theme.unit
+            readonly property real edge: Math.min(view.scaledSize / 2, list.height / 16)
+            enabled: y + height > list.contentY + edge && y < list.contentY + list.height - edge
             line: modelData
             size: view.scaledSize
             now: view.position

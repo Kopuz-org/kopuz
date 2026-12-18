@@ -98,10 +98,12 @@ TestCase {
         }
         list.contentY = middle - 60
         verify(contrast(60) > 2)
-        list.contentY = middle - 1
-        verify(contrast(1) < 1.05)
-        list.contentY = middle - list.height + 2
-        verify(contrast(list.height - 2) < 1.05)
+        for (const inset of [1, 8]) {
+            list.contentY = middle - inset
+            verify(contrast(inset) < 1.05)
+            list.contentY = middle - list.height + inset
+            verify(contrast(list.height - inset) < 1.05)
+        }
         list.positionViewAtEnd()
         tryVerify(() => list.itemAtIndex(49)?.visible)
     }

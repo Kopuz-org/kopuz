@@ -7,6 +7,7 @@ Item {
     id: edges
     required property Flickable viewport
     required property bool horizontal
+    property real fadeDepth: policy === "breeze" || policy === "adwaita" ? Theme.spacing.larger : Theme.spacing.extraLarge
     property color surface: Theme.surface
     property real barInset: 0
     property real leadingInset: 0
@@ -38,8 +39,7 @@ Item {
     component Undershoot: Rectangle {
         required property bool end
         objectName: end ? "edgeEnd" : "edgeStart"
-        readonly property real depth: Math.max(0, Math.min(
-            edges.policy === "breeze" || edges.policy === "adwaita" ? Theme.spacing.larger : Theme.spacing.extraLarge,
+        readonly property real depth: Math.max(0, Math.min(edges.fadeDepth,
             (edges.horizontal ? edges.width : edges.height) / 4))
         visible: end ? edges.after : edges.before
         width: edges.horizontal ? depth : parent.width
@@ -50,7 +50,7 @@ Item {
         gradient: Gradient {
             orientation: edges.horizontal ? Gradient.Horizontal : Gradient.Vertical
             GradientStop { position: 0; color: edges.surface }
-            GradientStop { position: 0.18; color: edges.surface }
+            GradientStop { position: 0.25; color: edges.surface }
             GradientStop { position: 1; color: Theme.alpha(edges.surface, 0) }
         }
     }
