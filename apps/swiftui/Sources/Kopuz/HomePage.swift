@@ -430,20 +430,44 @@ private struct RankedArtist: View {
     }
 }
 
-struct HomeMix: View {
-    let daemon: Daemon
+@MainActor @Observable
+final class HomeMixModel {
+    private(set) var tracks: [Track]?
+    private(set) var error: String?
+    private var revision = 0
+    private(set) var loaded: String?
 
-    var body: some View {
-        MixShelf(daemon: daemon).id(daemon.hasFavorites)
+    func refresh() { revision += 1 }
+
+    func token(for daemon: Daemon) -> String {
+        "\(daemon.activeSource?.id ?? "")-\(daemon.hasFavorites)-\(revision)"
+    }
+
+    func load(from daemon: Daemon, motion: Animation? = nil) async {
+        let token = token(for: daemon)
+        guard loaded != token, let api = daemon.api else { return }
+        guard daemon.hasFavorites else {
+            tracks = []
+            error = nil
+            loaded = token
+            return
+        }
+        withAppAnimation(motion) { tracks = nil; error = nil }
+        do {
+            let response = try await revision > 0 ? api.refreshForYou(.init()) : api.getForYou(.init())
+            try Task.checkCancellation()
+            loaded = token
+            withAppAnimation(motion) {
+                if case .mix(let mix) = response.outcome { tracks = mix.items } else { tracks = [] }
+            }
+        } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
     }
 }
 
-private struct MixShelf: View {
+struct HomeMix: View {
     let daemon: Daemon
-    @State private var tracks: [Track]?
-    @State private var error: String?
-    @State private var refresh = 0
-    @State private var loaded: String?
+    @State var model = HomeMixModel()
+
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var motion: Animation? {
@@ -452,8 +476,8 @@ private struct MixShelf: View {
 
     var body: some View {
         Group {
-            if let tracks, !tracks.isEmpty {
-                Shelf(title: Strings.label("for_you", "For You"), tileWidth: 150, homeShelf: .forYou, refresh: { refresh += 1 }) {
+            if let tracks = model.tracks, !tracks.isEmpty {
+                Shelf(title: Strings.label("for_you", "For You"), tileWidth: 150, homeShelf: .forYou, refresh: model.refresh) {
                     ForEach(tracks.indices, id: \.self) { index in
                         let song = tracks[index]
                         let play = { Playback.shared.playSong(song, radio: true) }
@@ -462,7 +486,7 @@ private struct MixShelf: View {
                              menu: AnyView(TrackMenu(track: song, play: play))).frame(width: 150)
                     }
                 }
-            } else if let error {
+            } else if let error = model.error {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(title: Strings.label("for_you", "For You"))
                     ContentUnavailableView {
@@ -470,10 +494,10 @@ private struct MixShelf: View {
                     } description: {
                         Text(error).textSelection(.enabled)
                     } actions: {
-                        Button(Strings.label("retry_now", "Retry Now")) { refresh += 1 }
+                        Button(Strings.label("retry_now", "Retry Now")) { model.refresh() }
                     }
                 }.padding(.horizontal, 28)
-            } else if tracks == nil {
+            } else if model.loaded != model.token(for: daemon) {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(title: Strings.label("for_you", "For You"))
                         .padding(.horizontal, 28)
@@ -497,21 +521,7 @@ private struct MixShelf: View {
                 }
             }
         }
-        .whileVisible("\(daemon.activeSource?.id ?? "")-\(refresh)") { await load() }
-    }
-
-    private func load() async {
-        let token = "\(daemon.activeSource?.id ?? "")-\(refresh)"
-        guard loaded != token, let api = daemon.api else { return }
-        withAppAnimation(motion) { tracks = nil; error = nil }
-        do {
-            let response = try await refresh > 0 ? api.refreshForYou(.init()) : api.getForYou(.init())
-            try Task.checkCancellation()
-            loaded = token
-            withAppAnimation(motion) {
-                if case .mix(let mix) = response.outcome { tracks = mix.items } else { tracks = [] }
-            }
-        } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
+        .whileVisible(model.token(for: daemon)) { await model.load(from: daemon, motion: motion) }
     }
 }
 

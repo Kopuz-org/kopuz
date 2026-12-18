@@ -73,12 +73,8 @@ final class Daemon {
     private(set) var loop: Kopuz_V1_LoopMode = .none
     private(set) var queueIndex: UInt32?
     private(set) var queueLength: UInt32 = 0
-    private(set) var favorites: Set<String> = [] {
-        didSet {
-            let any = !favorites.isEmpty
-            if hasFavorites != any { hasFavorites = any }
-        }
-    }
+    private(set) var favorites: Set<String> = []
+    /// A mix reads the source's favorites. Wait for the source to confirm an optimistic heart.
     private(set) var hasFavorites = false
     private(set) var sources: [Source] = []
     private(set) var playlists: [Playlist] = []
@@ -479,7 +475,12 @@ final class Daemon {
 
     private func loadFavorites() async {
         guard let api, let answer = try? await api.getFavorites(.init()) else { return }
-        favorites = Set(answer.refs)
+        receiveFavorites(Set(answer.refs))
+    }
+
+    func receiveFavorites(_ keys: Set<String>) {
+        favorites = keys
+        hasFavorites = !keys.isEmpty
     }
 
     func raise(_ notice: Notice) {
@@ -699,6 +700,7 @@ final class Daemon {
                 if favorite { favorites.remove(key) } else { favorites.insert(key) }
                 await loadFavorites()
             } else if source == activeSource?.id {
+                hasFavorites = !favorites.isEmpty
                 CatalogChanges.shared.changedFavorite(key, on: favorite)
                 guard !favorite else { return }
                 raise(.init(level: .info, text: fluent("unfavorited_count", ["count": "1"])) { [weak self] in

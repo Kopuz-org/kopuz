@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import GRPCCore
 import KopuzProto
+import SwiftUI
 import Testing
 @testable import Kopuz
 
@@ -155,6 +156,15 @@ private final class PrivateLibrary {
 @Suite(.serialized, .enabled(if: executable != nil))
 @MainActor
 struct PrivateLibraryTests {
+    private func host(_ view: some View) -> NSWindow {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 900, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentViewController = NSHostingController(rootView: view)
+        window.contentView?.layoutSubtreeIfNeeded()
+        return window
+    }
+
     @Test func remoteLibrarySyncRefreshAndOfflineAvailability() async throws {
         let library = PrivateLibrary()
         defer { library.close() }
@@ -177,8 +187,9 @@ struct PrivateLibraryTests {
         await player.loadPlaylists()
         let morning = try #require(player.playlists.first { $0.name == "Morning" })
         let reads = try library.requests("getPlaylist")
-        _ = try await api.refreshPlaylist(.with { $0.id = morning.id })
-        #expect(try library.requests("getPlaylist") > reads)
+        let window = host(PlaylistPage(id: morning.id, daemon: player))
+        defer { window.orderOut(nil) }
+        try await eventually { try library.requests("getPlaylist") > reads }
         await player.loadPlaylists()
         let updated = try #require(player.playlists.first { $0.id == morning.id })
         #expect(updated.trackKeys.count == 6)
@@ -226,23 +237,36 @@ struct PrivateLibraryTests {
     @Test func homeMixUsesFavoritesAndRefreshesTheRadio() async throws {
         let library = PrivateLibrary()
         defer { library.close() }
-        let api = try await library.start(remote: true)
+        _ = try await library.start(remote: true)
         try await library.addServer()
-        try #require(library.player.capabilities.trackRadio)
-        try await eventually { library.player.isFavorite("s1") }
-        let first = try await api.getForYou(.init())
-        try #require(!first.mix.items.isEmpty)
-        #expect(!first.mix.items.contains { $0.title == "Wave 1" })
+        let player = library.player
+        try #require(player.capabilities.trackRadio)
+        try await eventually { player.isFavorite("s1") }
+        player.setFavorite("s1", false)
+        try await eventually { try library.requests("unstar") > 0 && !player.hasFavorites }
+        let model = HomeMixModel()
+        await model.load(from: player)
+        #expect(model.tracks == [])
+        player.setFavorite("s1", true)
+        try await eventually { player.hasFavorites }
+        await model.load(from: player)
+        let first = try #require(model.tracks)
+        #expect(!first.contains { $0.title == "Wave 1" })
         let reads = try library.requests("getSimilarSongs")
-        #expect(try await api.getForYou(.init()).mix == first.mix)
+        await model.load(from: player)
+        #expect(model.tracks == first)
         #expect(try library.requests("getSimilarSongs") == reads)
         try library.failMix(true)
-        await #expect(throws: RPCError.self) { try await api.refreshForYou(.init()) }
+        model.refresh()
+        await model.load(from: player)
+        #expect(model.error != nil)
+        #expect(model.tracks == nil)
         let failed = try library.requests("getSimilarSongs")
         #expect(failed > reads)
         try library.failMix(false)
-        let fresh = try await api.refreshForYou(.init())
-        #expect(!fresh.mix.items.isEmpty)
+        model.refresh()
+        await model.load(from: player)
+        #expect(model.tracks?.isEmpty == false && model.error == nil)
         #expect(try library.requests("getSimilarSongs") > failed)
     }
 

@@ -871,8 +871,8 @@ private struct AlbumListRow: View {
 }
 
 struct PlaylistPage: View {
-    private var daemon: Daemon { .shared }
     let id: String
+    var daemon: Daemon = .shared
     @State private var tracks: [Track]?
     /// Where each shown song sits in the playlist, which differs from its row when a key in the
     /// playlist no longer resolves to a song.

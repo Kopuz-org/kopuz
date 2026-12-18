@@ -326,6 +326,8 @@ struct RedrawTests {
             mix.withLock { $0 = true }
         }
         daemon.setFavorite("first", true)
+        #expect(!mix.withLock { $0 })
+        daemon.receiveFavorites(["first"])
         #expect(mix.withLock { $0 })
         mix.withLock { $0 = false }
         withObservationTracking {
@@ -334,6 +336,7 @@ struct RedrawTests {
             mix.withLock { $0 = true }
         }
         daemon.setFavorite("second", true)
+        daemon.receiveFavorites(["first", "second"])
         #expect(!mix.withLock { $0 })
         try await daemon.handle(.with { $0.libraryInvalidated.table = .favorites })
         #expect(!feed.withLock { $0 })
@@ -425,7 +428,7 @@ struct RedrawTests {
             defer { window.orderOut(nil) }
             window.toolbar = NSToolbar(identifier: "Inspector")
             window.contentViewController = controller
-            func picker(in view: NSView) -> NSSegmentedControl? {
+            @MainActor func picker(in view: NSView) -> NSSegmentedControl? {
                 if let control = view as? NSSegmentedControl { return control }
                 for child in view.subviews {
                     if let control = picker(in: child) { return control }
