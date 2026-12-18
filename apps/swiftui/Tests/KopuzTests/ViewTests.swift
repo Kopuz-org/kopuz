@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.pwr_mgt
 import KopuzProto
 import SwiftUI
 import Testing
@@ -327,8 +328,19 @@ struct ViewTests {
 enum SharedShell {
     private static var busy = false
     private static var waiting: [CheckedContinuation<Void, Never>] = []
+    /// With the displays asleep AppKit's display link stops, so animations never finish and a
+    /// pane AppKit was animating stays collapsed. Held for the rest of the process, the same
+    /// assertions `caffeinate -u -d` takes.
+    private static let awake: Void = {
+        var display = IOPMAssertionID(0)
+        _ = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                                        IOPMAssertionLevel(kIOPMAssertionLevelOn), "Kopuz view tests" as CFString, &display)
+        var user = IOPMAssertionID(0)
+        _ = IOPMAssertionDeclareUserActivity("Kopuz view tests" as CFString, kIOPMUserActiveLocal, &user)
+    }()
 
     static func run<T>(_ body: () async throws -> T) async rethrows -> T {
+        _ = awake
         while busy { await withCheckedContinuation { waiting.append($0) } }
         busy = true
         defer {
