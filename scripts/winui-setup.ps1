@@ -28,6 +28,6 @@ $makensis = Join-Path $HOME '.dx\tools\nsis-3.11\makensis.exe'
 if (!(Test-Path $makensis)) { $makensis = (Get-Command makensis -ErrorAction Stop).Source }
 New-Item -ItemType Directory -Force $out | Out-Null
 $exe = Join-Path $out "Kopuz-WinUI-$Version-$Arch-setup.exe"
-& $makensis -V2 "-DVERSION=$Version" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$exe" (Join-Path $winui 'installer.nsi')
+& $makensis -V2 "-DARCH=$Arch" "-DVERSION=$Version" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$exe" (Join-Path $winui 'installer.nsi')
 if ($LASTEXITCODE -ne 0) { throw 'makensis failed' }
 Write-Host "Built $exe"

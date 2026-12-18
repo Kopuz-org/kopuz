@@ -27,8 +27,7 @@ public sealed partial class MainWindow : Window
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
 
-    private static readonly string SettingsDirectory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI");
+    private static readonly string SettingsDirectory = App.SettingsPath;
 
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherQueueTimer _noticeTimer;

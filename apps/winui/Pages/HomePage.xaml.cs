@@ -379,8 +379,7 @@ internal static class HomeSections
         ("source_feed", "From your source"),
     ];
 
-    private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "home.json");
+    private static readonly string FilePath = Path.Combine(App.SettingsPath, "home.json");
 
     public static double HeroHeight { get; private set; } = 300;
 

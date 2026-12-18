@@ -5,6 +5,9 @@ Unicode true
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
 
+!ifndef ARCH
+  !define ARCH "x64"
+!endif
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
@@ -18,7 +21,7 @@ RequestExecutionLevel user
   !error "DAEMON must name the folder holding kopuzd.exe and kopuzctl.exe"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "Kopuz-WinUI-${VERSION}-x64-setup.exe"
+  !define OUTFILE "Kopuz-WinUI-${VERSION}-${ARCH}-setup.exe"
 !endif
 
 ; Nightly installs beside stable, under its own name, folder, shortcuts and uninstall entry.
@@ -90,8 +93,13 @@ VIAddVersionKey "LegalCopyright" "temidaradev"
 !system 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${__FILEDIR__}\installer-files.ps1" -Publish "${PUBLISH}" -Out "${UNINSTALL_LIST}"' = 0
 
 Function .onInit
+!if "${ARCH}" == "arm64"
+  ${IfNot} ${IsNativeARM64}
+    MessageBox MB_ICONSTOP "${NAME} needs Windows on ARM64. Use the x64 installer on Intel or AMD PCs." /SD IDOK
+!else
   ${IfNot} ${RunningX64}
-    MessageBox MB_ICONSTOP "${NAME} needs 64-bit Windows 10 (1809) or later."
+    MessageBox MB_ICONSTOP "${NAME} needs 64-bit Windows 10 (1809) or later." /SD IDOK
+!endif
     Abort
   ${EndIf}
 FunctionEnd

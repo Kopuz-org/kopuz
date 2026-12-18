@@ -8,8 +8,7 @@ namespace Kopuz;
 /// <summary>A Windows notification with the cover when the song changes while Kopuz is in the background, if the user wants one.</summary>
 internal static class SongToasts
 {
-    private static readonly string FlagPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "song-notifications");
+    private static readonly string FlagPath = Path.Combine(App.SettingsPath, "song-notifications");
 
     /// <summary>Overlapping requests each write their own file, so one cannot lock another out of its cover.</summary>
     private static string CoverPath(int generation) => Path.Combine(Path.GetTempPath(), $"kopuz-now-playing-{generation % 4}.png");

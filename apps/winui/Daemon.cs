@@ -86,11 +86,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     /// dev run never reaches the real daemon.</summary>
     public static string PipeName { get; } = Environment.GetEnvironmentVariable("KOPUZ_SOCKET") is { Length: > 0 } socket
         ? socket.Replace(@"\\.\pipe\", "", StringComparison.OrdinalIgnoreCase)
-#if KOPUZ_NIGHTLY
-        : $"kopuz-nightly-{User?.Value}";
-#else
-        : $"kopuz-{User?.Value}";
-#endif
+        : $"{App.Channel}-{User?.Value}";
 
     public bool Connected
     {

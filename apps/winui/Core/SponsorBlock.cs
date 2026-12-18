@@ -6,8 +6,7 @@ namespace Kopuz;
 /// <summary>Opt-in SponsorBlock skipping for non-music segments on supported sources.</summary>
 internal static class SponsorBlock
 {
-    private static readonly string FlagPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "sponsorblock");
+    private static readonly string FlagPath = Path.Combine(App.SettingsPath, "sponsorblock");
 
     private static string? _trackKey;
     private static List<SponsorSegments.Types.Segment> _segments = [];

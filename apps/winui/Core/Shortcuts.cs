@@ -50,8 +50,7 @@ internal sealed record Shortcut(string Id, string Group, string Label, KeyChord 
 /// </summary>
 internal static class Shortcuts
 {
-    private static readonly string StorePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "shortcuts.json");
+    private static readonly string StorePath = Path.Combine(App.SettingsPath, "shortcuts.json");
 
     private static readonly List<Shortcut> Registered = [];
     private static UIElement? _host;
