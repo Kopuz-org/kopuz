@@ -70,6 +70,29 @@ TestCase {
         Api.waiting.find(item => item.name === "EditConfig").done({ view: { config: { romanizeLyrics: true } } })
         tryVerify(() => calls().length === 4)
     }
+    function test_edges_data() { return [{tag: "synced"}, {tag: "plain"}] }
+    function test_edges(data) {
+        const view = createTemporaryObject(panel, test)
+        tryVerify(() => calls().length === 1)
+        const rows = Array.from({length: 50}, (_, i) => ({ startMs: 3000 * i, text: "Line " + i }))
+        calls()[0].done(data.tag === "synced" ? { synced: rows } : { plain: rows.map(row => row.text).join("\n") })
+        const list = findChild(view, "lyricList")
+        tryCompare(list, "count", rows.length)
+        view.browse()
+        list.positionViewAtIndex(20, ListView.Center)
+        const row = list.itemAtIndex(20)
+        compare(row.opacity, 1)
+        list.contentY = row.y + row.height / 4
+        fuzzyCompare(row.opacity, 0.5, 0.01)
+        list.contentY = row.y + row.height / 2
+        compare(row.opacity, 0)
+        if (view.synced) verify(!row.enabled)
+        list.contentY = row.y + row.height / 2 - list.height
+        compare(row.opacity, 0)
+        list.positionViewAtEnd()
+        tryVerify(() => list.itemAtIndex(49)?.opacity === 1)
+    }
+
     function test_panel_data() { return [{tag:"kopuz"}, {tag:"material"}] }
     function test_panel(data) {
         Theme.forced = data.tag
