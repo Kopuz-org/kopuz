@@ -330,6 +330,26 @@ extension PrivateLibraryTests {
         #expect(ranks.map(\.plays) == [3, 2])
     }
 
+    @Test func albumsSortByGenreInBothDirections() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let api = try await library.start()
+        for (album, genre) in [("A", "Rock"), ("B", "Jazz"), ("C", "Pop")] {
+            try taggedWave(title: album, artist: "Alba", album: album, genre: genre)
+                .write(to: library.music.appending(path: "\(album).wav"))
+        }
+        _ = try await library.addMusic()
+        let job = try await api.startJob(.with { $0.kind = .scan })
+        try await eventually { library.player.finishedJobs.contains { $0.id == job.jobID && $0.success } }
+        for descending in [false, true] {
+            let result = try await api.getAlbums(.with {
+                $0.query.sort = [.with { $0.field = GridOrder.genre.albumField; $0.descending = descending }]
+            })
+            let genres = result.albums.filter { $0.artist == "Alba" }.map(\.genre)
+            #expect(genres == (descending ? ["Rock", "Pop", "Jazz"] : ["Jazz", "Pop", "Rock"]))
+        }
+    }
+
     @Test func missingArtistAndAlbumReadAsNotFound() async throws {
         let library = PrivateLibrary()
         defer { library.close() }

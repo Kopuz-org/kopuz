@@ -6,7 +6,7 @@ enum GridFacet: String {
 
     var sorting: [GridOrder] {
         switch self {
-        case .albums: [.title, .artist, .year, .played, .added]
+        case .albums: [.title, .artist, .year, .genre, .played, .added]
         case .artists: [.title, .songs, .albums]
         case .playlists: [.title, .songs]
         }
@@ -22,7 +22,7 @@ enum GridFacet: String {
 }
 
 enum GridOrder: String {
-    case title = "Name", artist = "Artist", year = "Year", played = "Last Played"
+    case title = "Name", artist = "Artist", year = "Year", genre = "Genre", played = "Last Played"
     case added = "Recently Added", songs = "Song Count", albums = "Album Count"
 
     var displayName: String {
@@ -30,6 +30,7 @@ enum GridOrder: String {
         case .title: fluent("sort_field_name")
         case .artist: fluent("artist")
         case .year: fluent("sort_field_year")
+        case .genre: fluent("sort_field_genre")
         case .played: Strings.label("sort_field_last_played", "Last Played")
         case .added: fluent("recently_added")
         case .songs: fluent("mac_song_count")
@@ -41,6 +42,7 @@ enum GridOrder: String {
         switch self {
         case .artist: .artist
         case .year: .year
+        case .genre: .genre
         case .played: .lastPlayed
         case .added: .recentlyAdded
         default: .title
@@ -167,6 +169,7 @@ struct LibraryGridPage: View {
     @State private var selection = RowSelection()
     @State private var gridWidth = GridWidth()
     @State private var compactControls = true
+    @State private var hasGenres = false
     @State private var typeAhead = GridCursor()
     @FocusState private var focused: Bool
 
@@ -316,7 +319,9 @@ struct LibraryGridPage: View {
 
     private var sortPicker: some View {
         Picker(Strings.label("sort_by", "Sort By"), selection: $sort) {
-            ForEach(facet.sorting, id: \.self) { Text($0.displayName).tag($0) }
+            ForEach(facet.sorting.filter { $0 != .genre || hasGenres || sort == .genre }, id: \.self) {
+                Text($0.displayName).tag($0)
+            }
         }
     }
 
@@ -493,6 +498,7 @@ struct LibraryGridPage: View {
                     return (result.albums, result.total)
                 }
                 try Task.checkCancellation()
+                hasGenres = albums.contains { !$0.genre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 show(albums.map { album in
                     LibraryCard(title: album.title, subtitle: album.artist, artwork: album.hasArtwork ? album.artwork : nil,
                                 route: .album(id: album.id, title: album.title), target: .album(album.id))

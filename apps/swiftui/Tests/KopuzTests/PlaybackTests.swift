@@ -560,6 +560,8 @@ import SwiftUI
     #expect(grid(by: .songs, descending: true).map(\.title) == ["Mixes", "Delta", "Beta"])
     #expect(grid().last?.downloaded == 3)
     #expect(GridOrder.played.albumField == .lastPlayed)
+    #expect(GridOrder.genre.albumField == .genre)
+    #expect(GridFacet.albums.sorting.contains(.genre))
     #expect(GridOrder.albums.artistField == .albumCount)
 }
 
