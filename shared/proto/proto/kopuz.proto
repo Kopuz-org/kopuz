@@ -270,6 +270,7 @@ message EventEnvelope {
 
 message Seek {
   uint64 position_ms = 1;
+  optional uint64 expected_token = 2;
 }
 
 message SetSpeed {
@@ -1008,6 +1009,7 @@ message WebUrl {
 message RefreshArtistArtworkRequest {
   reserved 1; // were names, now keys
   repeated string keys = 2;
+  bool force = 3;
 }
 
 message SearchResults {
@@ -3240,7 +3242,9 @@ enum HubOauthProvider {
 
 message GetHubStatusRequest {}
 message HubListPasskeysRequest {}
-message HubLogoutRequest {}
+message HubLogoutRequest {
+  string user_id = 1;
+}
 message HubListDevicesRequest {}
 
 message HubRegisterRequest {
@@ -3482,6 +3486,7 @@ message ExportHubAccountKeyRequest {}
 
 message ImportHubAccountKeyRequest {
   string recovery_code = 1;
+  bool replace = 2;
 }
 
 message HubAccountKeyStatus {

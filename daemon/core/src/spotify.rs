@@ -595,7 +595,10 @@ impl SpotifySink {
             "next" => api::PlayerCommand::Next,
             "prev" => api::PlayerCommand::Previous,
             "seek" => match position_ms {
-                Some(position_ms) => api::PlayerCommand::Seek { position_ms },
+                Some(position_ms) => api::PlayerCommand::Seek {
+                    position_ms,
+                    expected_token: None,
+                },
                 None => return,
             },
             _ => return,

@@ -151,10 +151,15 @@ pub(crate) async fn play(
             ApiError::invalid_input("not a Listen on Kopuz link"),
         )
     })?;
-    let candidates: Vec<SourceInfo> = sources
+    let all = sources
         .sources()
         .await
-        .map_err(|error| Refusal::new("listen_link_failed", error))?
+        .map_err(|error| Refusal::new("listen_link_failed", error))?;
+    let previous = all
+        .iter()
+        .find(|source| source.active)
+        .map(|source| source.id.clone());
+    let candidates: Vec<SourceInfo> = all
         .into_iter()
         .filter(|source| source.service.id == link.service.id())
         .collect();
@@ -173,7 +178,8 @@ pub(crate) async fn play(
                 ApiError::not_found(format!("no {} source to play from", link.service.id())),
             )
         })?;
-    if !source.active {
+    let switched = !source.active;
+    if switched {
         sources
             .switch_source(&source.id)
             .await
@@ -195,6 +201,12 @@ pub(crate) async fn play(
         .collect()
         .await;
     if found.first().is_none_or(Option::is_none) {
+        if switched
+            && let Some(previous) = previous.as_deref()
+            && previous != source.id
+        {
+            let _ = sources.switch_source(previous).await;
+        }
         return Err(Refusal::new(
             "listen_link_failed",
             ApiError::not_found("the shared song is not on this source"),
@@ -214,7 +226,11 @@ pub(crate) async fn play(
         .await
         .map_err(|error| Refusal::new("listen_link_failed", error))?;
     if link.at.position_ms(utils::unix_now() as u64) > 0 {
-        catch_up(session, &mut events, &first, link.at).await;
+        let expected = match session.state().intent {
+            Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
+            Intent::Stopped => None,
+        };
+        catch_up(session, &mut events, &first, link.at, expected).await;
     }
     Ok(())
 }
@@ -228,11 +244,15 @@ async fn catch_up(
     events: &mut broadcast::Receiver<ApiEvent>,
     key: &str,
     at: At,
+    expected: Option<u64>,
 ) {
     let sounding = |state: &PlayerState| {
         state.track.as_ref().is_some_and(|track| track.key == key)
             && state.phase == Phase::Playing
-            && matches!(state.intent, Intent::Committed { .. })
+            && match state.intent {
+                Intent::Committed { token } => expected.is_none_or(|expected| token == expected),
+                _ => false,
+            }
     };
     let started = tokio::time::timeout(SEEK_PATIENCE, async {
         while !sounding(&session.state()) {
@@ -249,7 +269,10 @@ async fn catch_up(
     }
     let position_ms = at.position_ms(utils::unix_now() as u64);
     if let Err(error) = session
-        .player_command(PlayerCommand::Seek { position_ms })
+        .player_command(PlayerCommand::Seek {
+            position_ms,
+            expected_token: expected,
+        })
         .await
     {
         tracing::debug!(%error, "could not seek to where the sharer is");

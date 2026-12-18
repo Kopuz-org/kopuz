@@ -27,14 +27,20 @@ enum Wanted {
     /// Every artist still missing a photo, paced: a background sweep.
     Missing,
     /// These keys, now: a caller asked.
-    Keys(HashSet<String>),
+    Keys { keys: HashSet<String>, force: bool },
 }
 
 impl LibraryService {
-    /// Find photos for these artists if the library has none for them and no fresh miss; the keys only scope a per-artist search.
-    pub async fn refresh_artist_artwork(&self, artists: Vec<String>) -> Result<(), ApiError> {
-        self.refresh_photos(Wanted::Keys(artists.into_iter().collect()))
-            .await
+    pub async fn refresh_artist_artwork(
+        &self,
+        artists: Vec<String>,
+        force: bool,
+    ) -> Result<(), ApiError> {
+        self.refresh_photos(Wanted::Keys {
+            keys: artists.into_iter().collect(),
+            force,
+        })
+        .await
     }
 
     /// Sweep the active source shortly after boot and whenever it changes, until the session ends.
@@ -89,9 +95,10 @@ impl LibraryService {
             ArtistView::Remote => {
                 let scope = source.source();
                 let rows = self.db.artists(scope).await.map_err(db_error)?;
+                let force = matches!(&wanted, Wanted::Keys { force: true, .. });
                 let linked = lookups(rows, &wanted, scope);
                 let gap = matches!(wanted, Wanted::Missing).then_some(SWEEP_LOOKUP_GAP);
-                self.refresh_each(&source, linked, gap).await
+                self.refresh_each(&source, linked, gap, force).await
             }
         }
     }
@@ -150,9 +157,12 @@ impl LibraryService {
             .into_iter()
             .filter(|row| match wanted {
                 Wanted::Missing => true,
-                Wanted::Keys(keys) => keys.contains(&row.key),
+                Wanted::Keys { keys, .. } => keys.contains(&row.key),
             })
             .filter(|row| {
+                if let Wanted::Keys { force: true, .. } = wanted {
+                    return true;
+                }
                 let identity = (scope.as_str().to_string(), row.key.clone());
                 !overrides.contains_key(&identity)
                     && !photos.contains_key(&identity)
@@ -200,6 +210,7 @@ impl LibraryService {
         source: &ActiveSource,
         artists: Vec<reader::ArtistCredit>,
         gap: Option<Duration>,
+        force: bool,
     ) -> Result<(), ApiError> {
         let (_, photos) = self.db.artist_images().await.map_err(db_error)?;
         let fresh_misses: std::collections::HashSet<String> = self
@@ -233,7 +244,7 @@ impl LibraryService {
                     let miss = db::artist_miss_name(&scope, key);
                     let has_photo =
                         photos.contains_key(&(scope.as_str().to_string(), key.to_string()));
-                    let wants_photo = !has_photo && !fresh_misses.contains(&miss);
+                    let wants_photo = force || (!has_photo && !fresh_misses.contains(&miss));
                     let wanted = wants_photo || unnamed.contains(key);
                     wanted && in_flight.insert(miss.clone()) && {
                         claim.keys.push(miss);
@@ -363,7 +374,7 @@ fn lookups(
     rows.into_iter()
         .filter(|row| match wanted {
             Wanted::Missing => true,
-            Wanted::Keys(keys) => keys.contains(&row.key),
+            Wanted::Keys { keys, .. } => keys.contains(&row.key),
         })
         .filter_map(|row| {
             let id = row.source_id?;
@@ -530,7 +541,10 @@ mod tests {
         let swept = lookups(rows(), &Wanted::Missing, &scope);
         let asked = lookups(
             rows(),
-            &Wanted::Keys(HashSet::from(["9f2b".to_string()])),
+            &Wanted::Keys {
+                keys: HashSet::from(["9f2b".to_string()]),
+                force: false,
+            },
             &scope,
         );
 

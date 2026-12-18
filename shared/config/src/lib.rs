@@ -1250,7 +1250,7 @@ fn default_hub_url() -> String {
 #[serde(default)]
 pub struct Hub {
     #[serde(default = "default_hub_url")]
-    #[garde(custom(http_url))]
+    #[garde(custom(hub_endpoint_url))]
     pub hub_url: String,
     /// Synchronize encrypted library state (favorites, playlists, listens, queue) via the hub.
     #[serde(default = "default_true")]
@@ -1364,6 +1364,47 @@ fn http_url(value: &str, _: &()) -> garde::Result {
     }
 }
 
+fn hub_endpoint_url(value: &str, _: &()) -> garde::Result {
+    let host = match value.strip_prefix("https://") {
+        Some(host) if !host.is_empty() && !host.starts_with('/') => return Ok(()),
+        _ => match value.strip_prefix("http://") {
+            Some(host) if !host.is_empty() && !host.starts_with('/') => host,
+            _ => return Err(garde::Error::new("not an http(s) address")),
+        },
+    };
+    if hub_http_is_loopback(host) {
+        Ok(())
+    } else {
+        Err(garde::Error::new(
+            "Hub URL must use https:// unless it is on localhost",
+        ))
+    }
+}
+
+pub fn hub_http_is_loopback(authority: &str) -> bool {
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains(['@', '\\']) {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(&format!("http://{authority}")) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
+}
+
+pub fn hub_transport_allowed(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    url.strip_prefix("http://")
+        .is_some_and(hub_http_is_loopback)
+}
+
 pub const DEFAULT_SYNC_INTERVAL_MINUTES: u32 = 24 * 60;
 
 /// The longest interval the settings UI offers.
@@ -1475,6 +1516,27 @@ mod tests {
         EqualizerSettings, ReplayGainInfo, ReplayGainMode, ReplayGainSettings, Settings,
         SettingsLayout, loudness_gain,
     };
+
+    #[test]
+    fn hub_cleartext_requires_a_loopback_host_without_userinfo() {
+        for url in [
+            "http://localhost:8080/api",
+            "http://127.0.0.2",
+            "http://[::1]:8090/",
+        ] {
+            assert!(super::hub_transport_allowed(url));
+            assert!(super::hub_endpoint_url(url, &()).is_ok());
+        }
+        for url in [
+            "http://localhost:80@example.org",
+            "http://[::1]@example.org",
+            "http://user@localhost",
+            "http://example.org",
+        ] {
+            assert!(!super::hub_transport_allowed(url));
+            assert!(super::hub_endpoint_url(url, &()).is_err());
+        }
+    }
 
     #[test]
     fn hosted_remote_control_requires_a_separate_opt_in() {

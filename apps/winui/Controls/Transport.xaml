@@ -1,0 +1,44 @@
+<UserControl
+    x:Class="Kopuz.Controls.Transport"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+
+    <StackPanel Spacing="0" FlowDirection="LeftToRight">
+        <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="8">
+            <ToggleButton x:Name="ShuffleButton" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnShuffle"
+                          AutomationProperties.AutomationId="TransportShuffleButton" AutomationProperties.Name="Shuffle" ToolTipService.ToolTip="Shuffle">
+                <FontIcon Glyph="&#xE8B1;" FontSize="16" />
+            </ToggleButton>
+            <Button x:Name="PreviousButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnPrevious"
+                    AutomationProperties.AutomationId="TransportPreviousButton" AutomationProperties.Name="Previous song" ToolTipService.ToolTip="Previous song (Ctrl+B)">
+                <FontIcon Glyph="&#xE892;" FontSize="16" />
+            </Button>
+            <Button x:Name="ToggleButton" Style="{StaticResource PlayButton}" Click="OnToggle"
+                    AutomationProperties.AutomationId="TransportPlayPauseButton" AutomationProperties.Name="Play" ToolTipService.ToolTip="Play (Ctrl+P)">
+                <FontIcon x:Name="ToggleGlyph" Glyph="&#xE768;" FontSize="16" />
+            </Button>
+            <Button x:Name="NextButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnNext"
+                    AutomationProperties.AutomationId="TransportNextButton" AutomationProperties.Name="Next song" ToolTipService.ToolTip="Next song (Ctrl+F)">
+                <FontIcon Glyph="&#xE893;" FontSize="16" />
+            </Button>
+            <ToggleButton x:Name="RepeatButton" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnRepeat"
+                          AutomationProperties.AutomationId="TransportRepeatButton" AutomationProperties.Name="Repeat" ToolTipService.ToolTip="Repeat">
+                <FontIcon x:Name="RepeatGlyph" Glyph="&#xE8EE;" FontSize="16" />
+            </ToggleButton>
+        </StackPanel>
+        <Grid x:Name="SeekRow" ColumnSpacing="8" Margin="0,4,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" MinWidth="40" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" MinWidth="40" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="Elapsed" Text="0:00" VerticalAlignment="Center" HorizontalAlignment="Right"
+                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Slider x:Name="SeekBar" Grid.Column="1" Maximum="1" IsThumbToolTipEnabled="False" VerticalAlignment="Center"
+                    ValueChanged="OnSeekChanged" AutomationProperties.AutomationId="TransportSeekSlider" AutomationProperties.Name="Seek" />
+            <TextBlock x:Name="Duration" Grid.Column="2" Text="0:00" VerticalAlignment="Center"
+                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Grid>
+    </StackPanel>
+</UserControl>

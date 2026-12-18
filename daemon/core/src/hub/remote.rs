@@ -1524,7 +1524,10 @@ async fn apply_remote_command(
         }
         HubRemoteCommand::Seek { position_ms } => {
             session
-                .player_command(PlayerCommand::Seek { position_ms })
+                .player_command(PlayerCommand::Seek {
+                    position_ms,
+                    expected_token: None,
+                })
                 .await?;
         }
         HubRemoteCommand::SetVolume { volume } => {
