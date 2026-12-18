@@ -10,6 +10,21 @@ TestCase {
     Component { id: dialog; Dialog {} }
     Component { id: menu; Menu {} }
 
+    Component { id: dropdown; Dropdown { text: "Date added" } }
+    Component { id: chip; Chip { text: "Songs" } }
+
+    function test_gnome_dropdown() {
+        Theme.forced = "kopuz"
+        const view = createTemporaryObject(shell, test, { desktopHints: { session: "GNOME" } })
+        const button = createTemporaryObject(dropdown, view.contentItem)
+        const tab = createTemporaryObject(chip, view.contentItem)
+        compare(button.height, tab.height)
+        compare(findChild(button, "adwaitaDropdown").radius, 6)
+        compare(createTemporaryObject(menu, view.contentItem).background.radius, 12)
+        view.desktopHints = { session: "KDE" }
+        tryVerify(() => !findChild(button, "adwaitaDropdown"))
+    }
+
     function test_button_layout() {
         Daemon.page = "nosetup"
         const view = createTemporaryObject(shell, test, { desktopHints: { session: "GNOME" } })

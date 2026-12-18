@@ -90,7 +90,7 @@ Popup {
     }
 
     background: Rectangle {
-        radius: Theme.rounding.normal
+        radius: Desktop.gnome && !Theme.material ? Desktop.radius : Theme.rounding.normal
         color: Theme.surfaceContainer
         border.width: 1
         border.color: Theme.alpha(Theme.outlineVariant, 0.6)

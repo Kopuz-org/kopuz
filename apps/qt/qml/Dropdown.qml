@@ -13,7 +13,34 @@ Item {
     Loader {
         id: loader
         anchors.fill: parent
-        sourceComponent: Theme.material ? expressive : desktop
+        sourceComponent: Theme.material ? expressive : Desktop.gnome ? adwaita : desktop
+    }
+
+    Component {
+        id: adwaita
+        Rectangle {
+            objectName: "adwaitaDropdown"
+            implicitHeight: Math.max(34, Theme.font.normal + 16)
+            implicitWidth: label.implicitWidth + 46
+            radius: 6
+            color: Theme.surfaceContainerHigh
+            StateLayer {
+                label: menuButton.text
+                onActivated: menuButton.clicked()
+            }
+            AppText {
+                id: label
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.leftMargin: 14
+                width: Math.max(0, parent.width - 46)
+                text: menuButton.text
+                elide: Text.ElideRight
+                font.weight: Font.Medium
+                color: Theme.m3onSurface
+            }
+            Arrow {}
+        }
     }
 
     Component {
