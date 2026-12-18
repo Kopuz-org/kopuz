@@ -203,10 +203,31 @@ TestCase {
         try {
             Desktop.hints = { pixels: 13 }
             const original = view.compactWidth
+            Desktop.hints = { pixels: 16 }
+            findChild(view, "railDestinations").model = [{ id: "library", icon: "library", label: "Wiedergabelisten" }]
             Desktop.hints = { pixels: 22 }
+            tryVerify(() => view.compactWidth > 150)
             tryVerify(() => view.compactWidth > original)
             const label = findChild(findChild(view, "nav.library"), "railLabel")
             tryVerify(() => label.implicitWidth <= label.width)
+        } finally {
+            Desktop.hints = previous
+        }
+    }
+
+    function test_gnome_rail_controls() {
+        const previous = Desktop.hints
+        try {
+            Desktop.hints = { session: "GNOME" }
+            Store.materialTopBar = true
+            const view = createTemporaryObject(rail, test)
+            const toolbar = createTemporaryObject(bar, test)
+            const toggle = findChild(toolbar, "toggleRail")
+            verify(!toggle.toggle)
+            const expand = findChild(view, "toggleRail")
+            tryVerify(() => expand && expand.y > view.height / 2)
+            mouseClick(expand)
+            tryVerify(() => view.expanded)
         } finally {
             Desktop.hints = previous
         }

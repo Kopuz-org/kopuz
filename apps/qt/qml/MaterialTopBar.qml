@@ -20,7 +20,7 @@ Rectangle {
         IconButton {
             objectName: "toggleRail"
             icon: "menu"
-            toggle: true
+            toggle: !bar.integrated
             checked: !Nav.sidebarHidden
             tip: Api.t("toggle_sidebar")
             onClicked: Nav.sidebarHidden = !Nav.sidebarHidden

@@ -17,9 +17,9 @@ Rectangle {
     }
     readonly property int compactWidth: {
         const inset = Math.max(12, metrics.font.pixelSize)
-        return Math.min(150, Math.max(94,
+        return Math.min(UiPrefs.defaults.panelWidth, Math.max(94,
             ...strip.model.map(item => Math.ceil(metrics.advanceWidth(item.label)) + 2 * inset),
-            Nav.hasBar ? 0 : Math.ceil(metrics.advanceWidth(Api.t("settings"))) + 16))
+            Nav.hasBar ? 0 : Math.ceil(metrics.advanceWidth(Api.t("settings"))) + 2 * inset))
     }
     implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : iconsOnly ? 94 : compactWidth
     implicitHeight: railLayout.implicitHeight + Theme.spacing.normal * 2
@@ -30,6 +30,8 @@ Rectangle {
         .filter(page => !(page.label && page.label.value === "home"))
         .map(page => ({ id: "page:" + page.id, icon: Api.glyph(page.icon, "explore"), label: Api.text(page.label), page: page }))
 
+    readonly property bool headerToggle: Desktop.gnome && Nav.hasBar
+
     ColumnLayout {
         id: railLayout
         anchors.fill: parent
@@ -39,8 +41,8 @@ Rectangle {
         anchors.bottomMargin: 12
         spacing: 2
 
-        IconButton {
-            objectName: "toggleRail"
+        component RailToggle: IconButton {
+            objectName: visible ? "toggleRail" : ""
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: rail.expanded ? 8 : 0
             icon: Nav.hasBar ? (rail.expanded ? "back" : "chevron_right") : "menu"
@@ -49,6 +51,7 @@ Rectangle {
             onClicked: UiPrefs.set("railExpanded", !rail.expanded)
         }
 
+        RailToggle { visible: !rail.headerToggle }
         SearchTrigger {
             visible: !Nav.hasBar
             Layout.fillWidth: rail.expanded
@@ -159,6 +162,7 @@ Rectangle {
             }
         }
 
+        RailToggle { visible: rail.headerToggle }
         PanelToggle {
             visible: !Nav.hasBar && available
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
@@ -213,6 +217,7 @@ Rectangle {
                 }
             }
             AppText {
+                id: caption
                 objectName: "railLabel"
                 visible: !rail.iconsOnly
                 width: item.width - 2
@@ -238,7 +243,7 @@ Rectangle {
                 color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 label: item.label
-                Tooltip { text: item.hint; shown: item.stacked && rail.iconsOnly && (target.containsMouse || target.activeFocus) }
+                Tooltip { text: item.hint; shown: item.stacked && (rail.iconsOnly || caption.truncated) && (target.containsMouse || target.activeFocus) }
                 onClicked: mouse => {
                     if (mouse.button === Qt.RightButton)
                         item.menu(mouse.x, mouse.y)
