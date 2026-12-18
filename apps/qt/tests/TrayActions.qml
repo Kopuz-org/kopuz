@@ -162,7 +162,8 @@ TestCase {
         }
         findChild(window, "playerCover").activated()
         check()
-        tryCompare(loader, "opacity", 1)
+        // tryCompare considers near-opaque frames equal to 1 while the cover is still flying.
+        tryVerify(() => loader.opacity === 1 && !inFlight())
         compare(bar.opacity, 1)
         compare(findChild(window, "heroArtwork").parent, findChild(window, "sheetCover"))
         loader.item.close()
