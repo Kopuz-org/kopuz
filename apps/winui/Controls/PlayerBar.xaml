@@ -15,7 +15,7 @@
             <ColumnDefinition x:Name="RightColumn" Width="*" />
         </Grid.ColumnDefinitions>
 
-        <Grid ColumnSpacing="12" VerticalAlignment="Center">
+        <Grid ColumnSpacing="12" HorizontalAlignment="Left" VerticalAlignment="Center">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
