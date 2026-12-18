@@ -4,6 +4,8 @@ mod launch;
 mod link;
 #[cfg(test)]
 mod localization;
+#[cfg(target_os = "linux")]
+mod notification;
 mod palette;
 #[cfg(target_os = "linux")]
 mod portal;
