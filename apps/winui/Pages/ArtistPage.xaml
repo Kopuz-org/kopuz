@@ -1,0 +1,79 @@
+<local:KopuzPage
+    x:Class="Kopuz.Pages.ArtistPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz.Pages"
+    xmlns:kopuz="using:Kopuz">
+
+    <ListView x:Name="List" SelectionMode="Extended" IsItemClickEnabled="False"
+              ItemContainerStyle="{StaticResource TrackListItem}" ItemTemplate="{StaticResource TrackTemplate}"
+              AutomationProperties.Name="Songs">
+        <ListView.Header>
+            <StackPanel Spacing="28">
+                <Grid x:Name="Hero" Padding="36,40,36,0" ColumnSpacing="28">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid x:Name="Portrait" Width="200" Height="200">
+                        <Ellipse Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" Stroke="{ThemeResource CardStrokeColorDefaultBrush}" />
+                        <FontIcon Glyph="&#xE77B;" FontSize="64" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        <Ellipse>
+                            <Ellipse.Fill>
+                                <ImageBrush x:Name="PortraitBrush" Stretch="UniformToFill" kopuz:Art.Size="400" />
+                            </Ellipse.Fill>
+                        </Ellipse>
+                    </Grid>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+                        <TextBlock Text="ARTIST" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="NameText" Style="{StaticResource TitleLargeTextBlockStyle}" FontWeight="Bold" TextWrapping="Wrap"
+                                   MaxLines="2" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1" />
+                        <TextBlock x:Name="MetaText" Style="{StaticResource Secondary}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+                            <Button x:Name="PlayButton" Style="{StaticResource AccentButtonStyle}" Click="OnPlay" Padding="20,7">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xF5B0;" FontSize="14" />
+                                    <TextBlock Text="Play" />
+                                </StackPanel>
+                            </Button>
+                            <Button Click="OnShuffle">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8B1;" FontSize="14" />
+                                    <TextBlock Text="Shuffle" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="RadioButton" Click="OnRadio" Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE93E;" FontSize="14" />
+                                    <TextBlock Text="Artist radio" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="MoreButton" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                <Button.Flyout>
+                                    <MenuFlyout x:Name="MoreMenu" Opening="OnMoreOpening" />
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+                <Border x:Name="AboutCard" Style="{StaticResource Card}" Margin="36,0,36,0" Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="AboutText" TextWrapping="Wrap" MaxLines="5" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" />
+                        <HyperlinkButton x:Name="AboutMore" Content="Read more" Padding="0" Click="OnAboutMore" />
+                    </StackPanel>
+                </Border>
+                <StackPanel x:Name="Shelves" Spacing="28" />
+                <TextBlock x:Name="SongsTitle" Text="Songs" Style="{StaticResource SectionTitle}" Margin="36,0,36,4" />
+                <ContentPresenter x:Name="State" />
+            </StackPanel>
+        </ListView.Header>
+        <ListView.Footer>
+            <Button x:Name="MoreRowsButton" Content="Show more songs" HorizontalAlignment="Center" Margin="0,16,0,40"
+                    Visibility="Collapsed" Click="OnLoadMore" />
+        </ListView.Footer>
+    </ListView>
+</local:KopuzPage>
