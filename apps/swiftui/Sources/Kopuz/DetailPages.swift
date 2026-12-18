@@ -1279,28 +1279,46 @@ extension Daemon {
     }
 }
 
+/// A row of an editable playlist takes a dragged row of the same playlist above or below itself,
+/// whichever half the pointer is over, and shows the line where it would land.
 struct PlaylistDrop: ViewModifier {
     let id: String?
     let index: Int
     let move: ((Int, Int) -> Void)?
-    @State private var targeted = false
+    @State private var targeted: Edge?
+
+    /// The move a drop makes: from the dragged row to the slot before `insertion`, nil if it stays put.
+    static func move(from: Int, insertion: Int) -> (Int, Int)? {
+        let to = insertion > from ? insertion - 1 : insertion
+        return from == to ? nil : (from, to)
+    }
 
     @ViewBuilder func body(content: Content) -> some View {
         if let id, let move {
             content
-                .overlay(alignment: .top) {
-                    if targeted { Rectangle().fill(.tint).frame(height: 2) }
+                .background {
+                    VStack(spacing: 0) {
+                        half(.top, id: id, move: move)
+                        half(.bottom, id: id, move: move)
+                    }
                 }
-                .dropDestination(for: SongDragPayload.self) { items, point in
-                    guard let item = items.first, item.playlistID == id, let from = item.row,
-                          item.keys.count == 1 else { return false }
-                    let insertion = index + (point.y >= 24 ? 1 : 0)
-                    let to = insertion > from ? insertion - 1 : insertion
-                    if from != to { move(from, to) }
-                    return true
-                } isTargeted: { targeted = $0 }
+                .overlay(alignment: targeted == .bottom ? .bottom : .top) {
+                    if targeted != nil { Rectangle().fill(.tint).frame(height: 2) }
+                }
         } else {
             content
         }
+    }
+
+    private func half(_ edge: Edge, id: String, move: @escaping (Int, Int) -> Void) -> some View {
+        Color.clear.contentShape(.rect)
+            .dropDestination(for: SongDragPayload.self) { items, _ in
+                guard let item = items.first, item.playlistID == id, let from = item.row,
+                      item.keys.count == 1 else { return false }
+                if let (from, to) = Self.move(from: from, insertion: index + (edge == .bottom ? 1 : 0)) { move(from, to) }
+                return true
+            } isTargeted: { over in
+                if over { targeted = edge } else if targeted == edge { targeted = nil }
+            }
     }
 }
