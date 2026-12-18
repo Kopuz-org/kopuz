@@ -7,7 +7,6 @@ Item {
     id: edges
     required property Flickable viewport
     required property bool horizontal
-    property bool fadeEdges: policy === "kopuz"
     property color surface: Theme.surface
     property real barInset: 0
     property real leadingInset: 0
@@ -39,18 +38,16 @@ Item {
     component Undershoot: Rectangle {
         required property bool end
         objectName: end ? "edgeEnd" : "edgeStart"
-        readonly property bool soften: edges.fadeEdges
-        readonly property real depth: soften ? Math.min(Theme.spacing.extraLarge,
-            (edges.horizontal ? edges.width : edges.height) / 4) : 1
-        visible: (soften || edges.policy !== "material") && (end ? edges.after : edges.before)
+        readonly property real depth: Math.max(0, Math.min(
+            edges.policy === "breeze" || edges.policy === "adwaita" ? Theme.spacing.larger : Theme.spacing.extraLarge,
+            (edges.horizontal ? edges.width : edges.height) / 4))
+        visible: end ? edges.after : edges.before
         width: edges.horizontal ? depth : parent.width
         height: edges.horizontal ? parent.height : depth
         x: end ? parent.width - width : 0
         y: end ? parent.height - height : 0
         rotation: end ? 180 : 0
-        color: edges.policy === "adwaita" ? Theme.alpha(Theme.m3onSurface, 0.14) : Theme.outlineVariant
-        gradient: soften ? fade : null
-        property Gradient fade: Gradient {
+        gradient: Gradient {
             orientation: edges.horizontal ? Gradient.Horizontal : Gradient.Vertical
             GradientStop { position: 0; color: edges.surface }
             GradientStop { position: 0.18; color: edges.surface }

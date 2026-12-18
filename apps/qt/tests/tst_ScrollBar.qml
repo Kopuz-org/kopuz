@@ -18,7 +18,7 @@ TestCase {
             height: 400
             topPadding: 0
             property real rows: 399
-            Item { implicitHeight: scroll.rows }
+            Rectangle { implicitHeight: scroll.rows; implicitWidth: scroll.width; color: Theme.m3onSurface }
         }
     }
     Component {
@@ -70,11 +70,12 @@ TestCase {
         const top = findChild(edges, "edgeStart")
         const bottom = findChild(edges, "edgeEnd")
         verify(!top.visible)
-        compare(bottom.visible, data.policy !== "material")
-        if (data.desktop) {
-            compare(bottom.height, 1)
-            verify(!bottom.gradient)
-        }
+        verify(bottom.visible && bottom.gradient && bottom.height > 1)
+        waitForRendering(page, 100)
+        const image = grabImage(page)
+        const x = Math.floor(image.width / 2)
+        verify(Theme.contrast(image.pixel(x, image.height - 1), edges.surface) < 1.05)
+        verify(Theme.contrast(image.pixel(x, Math.floor(image.height / 2)), edges.surface) > 3)
         compare(edges.headerTone, Theme.surface)
         page.contentY = 250
         tryVerify(() => edges.before && edges.after)
@@ -87,7 +88,7 @@ TestCase {
         page.contentY = page.contentHeight + page.bottomMargin - page.height
         tryVerify(() => edges.before && !edges.after)
         verify(!bottom.visible)
-        compare(top.visible, data.policy !== "material")
+        verify(top.visible && top.gradient)
     }
 
     function test_overlay(data) {

@@ -90,7 +90,6 @@ Item {
         objectName: "lyricList"
         Controls.ScrollBar.vertical: ThemedScrollBar {
             id: timedBar
-            edges.fadeEdges: true
             onPressedChanged: if (pressed) view.browse()
             controlInset: sync.visible ? sync.height + Theme.spacing.large : 0
         }
