@@ -36,6 +36,33 @@ struct ViewTests {
         return nil
     }
 
+    @Test func reopeningTheSidebarKeepsTheMinimumWindowSize() async throws {
+        try await SharedShell.run {
+            let shell = Shell.shared
+            let previous = (shell.inspector, shell.fullPlayer)
+            defer { (shell.inspector, shell.fullPlayer) = previous }
+            shell.fullPlayer = false
+            shell.inspector = false
+            let (window, _) = window(ContentView().frame(minWidth: 720), width: 720, height: 480)
+            defer { window.orderOut(nil) }
+            try await settle(window)
+            let root = try #require(window.contentView?.superview)
+            let sidebar = try #require(split(.sidebar, in: root))
+            let controller = try #require(sidebar.viewController.parent as? NSSplitViewController)
+            if !sidebar.isCollapsed {
+                controller.toggleSidebar(nil)
+                try await settle(window)
+            }
+            try #require(sidebar.isCollapsed)
+            window.setContentSize(NSSize(width: 720, height: 480))
+            try await settle(window)
+            controller.toggleSidebar(nil)
+            try await settle(window)
+            #expect(!sidebar.isCollapsed)
+            #expect(window.frame.width == 720)
+        }
+    }
+
     @Test func closingNowPlayingBringsBackThePanesItHid() async throws {
         try await SharedShell.run {
             let shell = Shell.shared

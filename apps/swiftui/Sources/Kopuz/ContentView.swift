@@ -134,6 +134,31 @@ private struct PaneSplit: View {
             SidebarColumn(room: room)
         } detail: {
             DetailColumn(room: room)
+                .background(SidebarSizing())
+        }
+    }
+}
+
+/// AppKit's default sidebar animation can grow a minimum-size window by the sidebar's width.
+private struct SidebarSizing: NSViewRepresentable {
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {}
+
+    final class Marker: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            var ancestor = superview
+            while let view = ancestor {
+                if let split = view as? NSSplitView, let controller = split.delegate as? NSSplitViewController,
+                   let sidebar = controller.splitViewItems.first, sidebar.behavior == .sidebar {
+                    sidebar.collapseBehavior = .useConstraints
+                    return
+                }
+                ancestor = view.superview
+            }
         }
     }
 }
