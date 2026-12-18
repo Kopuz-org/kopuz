@@ -1,5 +1,6 @@
 import Foundation
 import KopuzProto
+import SwiftUI
 import Testing
 @testable import Kopuz
 
@@ -60,4 +61,39 @@ func taggedWave(title: String, artist: String, album: String, genre: String) -> 
     let riff = UInt32(wave.count - 8).littleEndian
     withUnsafeBytes(of: riff) { wave.replaceSubrange(4..<8, with: $0) }
     return wave
+}
+
+@Test @MainActor func onlyMultiCardShelvesNeedAHorizontalScroller() async throws {
+    struct Row: View {
+        var count: Int
+
+        var body: some View {
+            Shelf(title: "Albums") {
+                ForEach(0..<count, id: \.self) { i in
+                    Button(String(i)) {}.frame(width: 170, height: 200)
+                }
+            }
+        }
+    }
+
+    func scrollViews(in view: NSView) -> [NSScrollView] {
+        if let scroll = view as? NSScrollView { return [scroll] }
+        return view.subviews.flatMap { scrollViews(in: $0) }
+    }
+
+    _ = NSApplication.shared
+    let controller = NSHostingController(rootView: Row(count: 1))
+    let window = NSWindow(contentViewController: controller)
+    defer { window.orderOut(nil) }
+    window.setContentSize(NSSize(width: 500, height: 280))
+    for count in [1, 8, 1] {
+        controller.rootView = Row(count: count)
+        try await eventually {
+            controller.view.layoutSubtreeIfNeeded()
+            let scrolls = scrollViews(in: controller.view)
+            if count == 1 { return scrolls.isEmpty }
+            guard let scroll = scrolls.first, let document = scroll.documentView else { return false }
+            return document.bounds.width > scroll.contentView.bounds.width
+        }
+    }
 }

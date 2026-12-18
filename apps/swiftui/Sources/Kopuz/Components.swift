@@ -676,32 +676,39 @@ struct Shelf<Content: View>: View {
                 }
             }
             .padding(.horizontal, Self.margin)
-            ScrollView(.horizontal) {
-                Group(subviews: content) { tiles in
-                    LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: paging.width, tile: tileWidth) : 18) {
-                        ForEach(Array(zip(tiles.indices, tiles)), id: \.1.id) { index, tile in
-                            tile.focused($focusedTile, equals: index)
+            Group(subviews: content) { tiles in
+                if tiles.count == 1 {
+                    tiles.first
+                        .padding(.horizontal, Self.margin)
+                        .padding(.bottom, 6)
+                } else {
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: paging.width, tile: tileWidth) : 18) {
+                            ForEach(Array(zip(tiles.indices, tiles)), id: \.1.id) { index, tile in
+                                tile.focused($focusedTile, equals: index)
+                            }
                         }
+                        .onMoveCommand { direction in
+                            focusedTile = ShelfPaging.rove(from: focusedTile, direction, count: tiles.count)
+                        }
+                        .padding(.bottom, 6)
                     }
-                    .onMoveCommand { direction in
-                        focusedTile = ShelfPaging.rove(from: focusedTile, direction, count: tiles.count)
+                    .scrollPosition($position)
+                    .onScrollGeometryChange(for: ShelfPaging.Metrics.self) { geometry in
+                        ShelfPaging.Metrics(
+                            offset: geometry.contentOffset.x + geometry.contentInsets.leading,
+                            visible: geometry.containerSize.width,
+                            content: geometry.contentSize.width,
+                            leading: geometry.contentInsets.leading,
+                            trailing: geometry.contentInsets.trailing
+                        )
+                    } action: { _, new in
+                        paging.update(new)
                     }
+                    .shelfOverflow()
+                    .onDisappear { paging.update(.init()) }
                 }
-                .padding(.bottom, 6)
             }
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: ShelfPaging.Metrics.self) { geometry in
-                ShelfPaging.Metrics(
-                    offset: geometry.contentOffset.x + geometry.contentInsets.leading,
-                    visible: geometry.containerSize.width,
-                    content: geometry.contentSize.width,
-                    leading: geometry.contentInsets.leading,
-                    trailing: geometry.contentInsets.trailing
-                )
-            } action: { _, new in
-                paging.update(new)
-            }
-            .shelfOverflow()
         }
     }
 
