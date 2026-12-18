@@ -511,7 +511,8 @@ struct Sidebar: View {
         }
         .background(Reselection())
         .contentMargins(.trailing, 5, for: .scrollIndicators)
-        .bottomBar { SidebarStatus().background(.bar) }
+        .bottomBar { SidebarStatus() }
+        .footEdge()
     }
 
     private func rows(_ destinations: [Destination]) -> some View {
@@ -1191,6 +1192,17 @@ private struct Welcome: View {
 }
 
 extension View {
+    /// Rows scrolling under the sidebar's foot fade out under the system's hard edge, which the
+    /// soft one leaves legible as blurred text between the foot's items.
+    @ViewBuilder
+    func footEdge() -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.hard, for: .bottom)
+        } else {
+            self
+        }
+    }
+
     /// Keep the same soft scroll edge under both the native and full-screen toolbar surfaces.
     @ViewBuilder
     func clearToolbar() -> some View {
