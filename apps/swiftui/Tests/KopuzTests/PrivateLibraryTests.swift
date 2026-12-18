@@ -556,6 +556,39 @@ extension PrivateLibraryTests {
         #expect(library.player.playlistsLoaded)
     }
 
+    @Test func selectionResolvesTheCurrentFilterAndEveryPickedAlbum() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        try FileManager.default.createDirectory(at: library.music, withIntermediateDirectories: true)
+        for name in ["North", "South"] {
+            try taggedWave(title: name, artist: "Breakwater", album: name, genre: "Jazz")
+                .write(to: library.music.appending(path: "\(name).wav"))
+        }
+        let api = try await library.start()
+        let source = try await library.addMusic()
+        let job = try await api.startJob(.with { $0.kind = .scan })
+        try await eventually { library.player.finishedJobs.contains { $0.id == job.jobID && $0.success } }
+        let cards = try await api.getAlbums(.init()).albums.filter { ["North", "South"].contains($0.title) }.map {
+            LibraryCard(title: $0.title, subtitle: "", artwork: nil, route: .album(id: $0.id, title: $0.title), target: nil)
+        }
+        try #require(cards.count == 2)
+        let songs = try await LibraryCard.songs(for: cards, api: api, playlists: [])
+        #expect(songs.map(\.title) == cards.map(\.title))
+        let request = SongRequest(source: source, filter: .with { $0.search = "Breakwater" },
+                                  sort: SongOrder(field: .added), grouping: nil, genres: false,
+                                  generation: 0, recents: 0, favorites: 0, retry: 0)
+        let page = try await request.page(api, offset: 0, stats: .init())
+        try #require(page.total == 2)
+        let window = SongWindow(request: request, total: page.total, stats: .init(), rows: page.rows)
+        let first = try #require(page.rows.first?.track)
+        var draft = TagDraft(first)
+        draft.title = "Renamed"
+        _ = try await api.updateTrackMetadata(try #require(draft.patch(for: first)))
+        let all = try await window.resolve([0, 1], kept: [], api: api)
+        #expect(all.count == 2)
+        #expect(all.first { $0.key == first.key }?.title == "Renamed")
+    }
+
     @Test func removingPlaylistRowsSaysSoAndUndoPutsThemBack() async throws {
         let library = PrivateLibrary()
         defer { library.close() }

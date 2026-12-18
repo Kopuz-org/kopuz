@@ -123,6 +123,15 @@ struct LibraryCard: Identifiable {
         }
     }
 
+    @MainActor static func songs(for selected: [Self], api: KopuzClient, playlists: [Playlist]) async throws -> [Track] {
+        var tracks: [Track] = []
+        for card in selected {
+            try Task.checkCancellation()
+            tracks += try await card.songs(api, playlists: playlists)
+        }
+        return tracks
+    }
+
     @MainActor func songs(_ api: KopuzClient, playlists: [Playlist]) async throws -> [Track] {
         switch route {
         case .album(let id, _):
@@ -451,13 +460,7 @@ struct LibraryGridPage: View {
 
     private func resolve(_ selected: [LibraryCard]) async throws -> [Track] {
         guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
-        let playlists = daemon.playlists
-        var tracks: [Track] = []
-        for card in selected {
-            try Task.checkCancellation()
-            tracks += try await card.songs(api, playlists: playlists)
-        }
-        return tracks
+        return try await LibraryCard.songs(for: selected, api: api, playlists: daemon.playlists)
     }
 
     private func run(_ selected: [LibraryCard], action: @escaping ([Track]) -> Void) {

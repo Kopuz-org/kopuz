@@ -308,6 +308,38 @@ struct SongWindow {
         }
     }
 
+    /// Select All represents the current filter, even when the visible rows are already cached.
+    @MainActor func resolve(_ indexes: Set<Int>, kept: Set<String>, api: KopuzClient) async throws -> [Track] {
+        if total > 0, indexes.count == total, kept.isEmpty {
+            if request.whole {
+                return try await request.page(api, offset: 0, stats: stats).rows.map(\.track)
+            }
+            return try await readAll { page in
+                try Task.checkCancellation()
+                let result = try await api.getTracks(.with { $0.filter = request.filter; $0.page = page })
+                return (result.items, result.total)
+            }
+        }
+        var held: [Track] = []
+        if !kept.isEmpty {
+            held = try await api.getTracksByKeys(.with { $0.keys = Array(kept) }).items
+        }
+        let sorted = indexes.sorted()
+        let rows = sorted.compactMap { self[$0]?.track }
+        if rows.count == indexes.count { return rows + held }
+        var result: [Track] = []
+        for page in Set(indexes.map { $0 / SongWindow.size }).sorted() {
+            try Task.checkCancellation()
+            let offset = page * SongWindow.size
+            let batch: [LibrarySong]
+            if let loaded = pages[page] { batch = loaded }
+            else { batch = try await request.page(api, offset: offset, stats: stats).rows }
+            result += batch.filter { indexes.contains($0.id) }.map(\.track)
+        }
+        guard result.count == indexes.count else { throw URLError(.resourceUnavailable) }
+        return result + held
+    }
+
     /// Every row of the listing is loaded.
     var complete: Bool { request.whole || pages.values.reduce(0) { $0 + $1.count } >= total }
 

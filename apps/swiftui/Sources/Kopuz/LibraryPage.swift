@@ -480,26 +480,12 @@ struct SongsTable: View {
     }
 
     private func resolve(_ indexes: Set<Int>, window: SongWindow, kept: Set<String> = []) async throws -> [Track] {
-        var held: [Track] = []
-        if !kept.isEmpty {
-            guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
-            held = try await api.getTracksByKeys(.with { $0.keys = Array(kept) }).items
+        guard let api = daemon.api, daemon.activeSource?.id == window.request.source else {
+            throw URLError(.notConnectedToInternet)
         }
-        let sorted = indexes.sorted()
-        let rows = sorted.compactMap { window[$0]?.track }
-        if rows.count == indexes.count { return rows + held }
-        guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
-        var result: [Track] = []
-        for page in Set(indexes.map { $0 / SongWindow.size }).sorted() {
-            try Task.checkCancellation()
-            let offset = page * SongWindow.size
-            let batch: [LibrarySong]
-            if let loaded = window.pages[page] { batch = loaded }
-            else { batch = try await window.request.page(api, offset: offset, stats: window.stats).rows }
-            result += batch.filter { indexes.contains($0.id) }.map(\.track)
-        }
-        guard result.count == indexes.count else { throw URLError(.resourceUnavailable) }
-        return result + held
+        let tracks = try await window.resolve(indexes, kept: kept, api: api)
+        guard daemon.activeSource?.id == window.request.source else { throw CancellationError() }
+        return tracks
     }
 
     private func load(_ request: SongRequest) async {
