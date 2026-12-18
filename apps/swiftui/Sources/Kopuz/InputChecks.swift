@@ -42,6 +42,32 @@ enum InputChecks {
         if wanted("inspector-menu") { await inspectorMenu(h) }
         if wanted("rtl") { await rightToLeft(h) }
         if wanted("veil") { await veil(h) }
+        if wanted("panel-close") { await panelClose(h) }
+    }
+
+    /// PL-53: the playlists panel closes from its own header button, the header's last accessory.
+    private static func panelClose(_ h: PerfHarness) async {
+        let layout = SidebarLayout.shared
+        layout.panel = true
+        await h.frames(30)
+        guard let list = outline(in: h.window),
+              let header = (0..<list.numberOfRows).last(where: { list.rowView(atRow: $0, makeIfNecessary: false)?.isGroupRowStyle == true }) else {
+            check("PL-53-close", false, "no playlists header")
+            return
+        }
+        let rect = list.convert(list.rect(ofRow: header), to: nil)
+        // 12 points of trailing padding, then the centre of a 24 point button.
+        let point = NSPoint(x: rect.maxX - 24, y: rect.midY)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: h.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                                 pressure: type == .leftMouseDown ? 1 : 0) else { continue }
+            NSApp.sendEvent(event)
+        }
+        await h.frames(30)
+        check("PL-53-close", !layout.panel, "header row \(header) of \(list.numberOfRows), panel \(layout.panel)")
+        layout.panel = true
+        await h.frames(30)
     }
 
     /// Review-4 nit 1: a sidebar at its full frame but out of sight, slid off before its layout or

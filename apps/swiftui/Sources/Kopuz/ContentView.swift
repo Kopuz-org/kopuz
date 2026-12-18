@@ -658,6 +658,12 @@ private struct PlaylistSections: View {
                 }
                 .help(fluent("mac_new_playlist"))
             }
+            let hide = fluent("mac_hide_arg1", ["v1": fluent("interface_panel")])
+            Button { layout.panel = false } label: {
+                Label(hide, systemImage: "xmark")
+                    .frame(minWidth: 24, minHeight: 24).contentShape(.rect)
+            }
+            .help(hide)
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
