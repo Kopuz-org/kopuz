@@ -1036,6 +1036,8 @@ private struct TableScrollProbe: NSViewRepresentable {
             guard found !== scroll else { return }
             detach()
             scroll = found
+            // A table reopened in a smaller window can inherit wider columns than its viewport.
+            if bounds.width > 0, table.bounds.width > bounds.width + 1 { table.sizeToFit() }
             observer = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification, object: found.contentView, queue: .main
             ) { [weak self] _ in

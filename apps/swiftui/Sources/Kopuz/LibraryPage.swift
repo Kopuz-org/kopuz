@@ -264,6 +264,7 @@ struct SongsTable: View {
             .fixedSize().labelStyle(.iconOnly)
             if let window, window.total > 0 {
                 PlayButtons(target: target(window), play: { play(window) }, shuffle: { play(window, shuffle: true) })
+                    .environment(\.actionRoom, narrow ? 0 : nil)
                     .disabled(window.request != request)
             }
         }
