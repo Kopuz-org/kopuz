@@ -247,9 +247,6 @@ final class PaneMotion {
             return
         }
         let layers = panel(side)
-        #if KOPUZ_PERF
-        Self.unseen?(side)
-        #endif
         layOut(side, false) { [weak self] in
             // Collapsed, the pane and its divider are hidden; put them back for the next time
             // AppKit shows them, by whatever path.
@@ -257,6 +254,9 @@ final class PaneMotion {
             self.place(layers, x: 0, opacity: 1)
             self.cover(side, false)
         }
+        #if KOPUZ_PERF
+        Self.unseen?(side)
+        #endif
     }
 
     /// Applies `shown` to the split without animation, then calls `done` once AppKit has laid

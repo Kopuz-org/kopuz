@@ -43,6 +43,25 @@ enum InputChecks {
         if wanted("rtl") { await rightToLeft(h) }
         if wanted("veil") { await veil(h) }
         if wanted("panel-close") { await panelClose(h) }
+        if wanted("reopen") { await reopen(h) }
+    }
+
+    /// Closing the library window releases its split views, inspector included, and the Window
+    /// menu brings it back. The run's log is read for AppKit's separator item exception.
+    private static func reopen(_ h: PerfHarness) async {
+        h.window.performClose(nil)
+        await h.frames(60)
+        let closed = PlayerWindow.library?.isVisible != true
+        menuItems(NSApp.mainMenu).compactMap(\.submenu).forEach { $0.delegate?.menuNeedsUpdate?($0) }
+        guard let windows = NSApp.windowsMenu, let item = windows.items.first(where: { $0.title == "Kopuz" }) else {
+            check("REOPEN", false, "closed \(closed), no Kopuz item in the Window menu")
+            return
+        }
+        windows.performActionForItem(at: windows.index(of: item))
+        await h.frames(120)
+        let window = PlayerWindow.library
+        check("REOPEN", closed && window?.isVisible == true && inspectorPane(in: window?.contentView?.superview) != nil,
+              "closed \(closed), reopened \(window?.isVisible == true), inspector \(inspectorPane(in: window?.contentView?.superview) != nil)")
     }
 
     /// PL-53: the playlists panel closes from its own header button, the header's last accessory.
@@ -119,6 +138,11 @@ enum InputChecks {
 
     /// Launched in a right-to-left language: the sidebar leaves by its own edge.
     private static func rightToLeft(_ h: PerfHarness) async {
+        // Through the Language setting, as the person would pick it, when the launch was not already right to left.
+        if fluent("is_rtl") != "true" {
+            Preferences.shared.edit(.language("ar")) { $0.language = "ar" }
+            await h.frames(120)
+        }
         guard let pane = sidebarPane(in: h.window.contentView?.superview), let split = pane.superview,
               let button = h.window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") })?.view else {
             check("RTL-sidebar", false, "no sidebar or toolbar button")
@@ -146,7 +170,7 @@ enum InputChecks {
         }
         await h.frames(30)
         check("RTL-sidebar", fluent("is_rtl") == "true" && furthest != 0 && (furthest > 0) == onRight,
-              "rtl \(fluent("is_rtl")) sidebar on the \(onRight ? "right" : "left") moved \(furthest)")
+              "rtl \(fluent("is_rtl")) language \(Strings.selected) of \(Strings.languages.count) config \(Preferences.shared.config.language) sidebar on the \(onRight ? "right" : "left") moved \(furthest)")
         press()
         await h.frames(60)
         await capture(h.window, "rtl-reopened")
