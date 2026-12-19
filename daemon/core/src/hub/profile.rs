@@ -358,6 +358,7 @@ impl ProfileSync {
             ciphertext,
             nonce: nonce.clone(),
             key_version: 1,
+            expected_updated_at_unix_ms: None,
         };
         hub.authed_channel_rpc(|channel, token| {
             let payload = payload.clone();

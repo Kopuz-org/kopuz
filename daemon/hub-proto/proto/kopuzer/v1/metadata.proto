@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+// Shared, server-side cache for public catalog metadata fetched from external
+// providers (LRCLIB, Cover Art Archive, MusicBrainz). Results are shared across
+// all authenticated users so devices do not each hit upstream rate limits.
+service MetadataService {
+  // Look up time-synced or plain lyrics for a track.
+  rpc GetLyrics(GetLyricsRequest) returns (LyricsResponse);
+
+  // Fetch front cover art for a release, or resolve a release from a recording.
+  rpc GetCoverArt(GetCoverArtRequest) returns (CoverArtResponse);
+
+  // Look up canonical MusicBrainz recording metadata by MBID, ISRC, or search keys.
+  rpc GetTrackMetadata(GetTrackMetadataRequest) returns (TrackMetadata);
+}
+
+message GetLyricsRequest {
+  string title = 1;
+  string artist = 2;
+  string album = 3;
+  uint64 duration_ms = 4;
+  string recording_id = 5;
+}
+
+message LyricLine {
+  int64 timestamp_ms = 1;
+  string text = 2;
+}
+
+message LyricsResponse {
+  bool found = 1;
+  bool synced = 2;
+  string plain_lyrics = 3;
+  repeated LyricLine lines = 4;
+  string provider = 5;
+  string source_url = 6;
+  bool from_cache = 7;
+}
+
+message GetCoverArtRequest {
+  string release_id = 1;
+  string recording_id = 2;
+  string title = 3;
+  string artist = 4;
+  string size = 5;
+}
+
+message CoverArtResponse {
+  bool found = 1;
+  bytes image = 2;
+  string content_type = 3;
+  string source_url = 4;
+  bool from_cache = 5;
+}
+
+message GetTrackMetadataRequest {
+  string recording_id = 1;
+  string isrc = 2;
+  string title = 3;
+  string artist = 4;
+}
+
+message TrackMetadata {
+  bool found = 1;
+  string recording_id = 2;
+  string title = 3;
+  string artist = 4;
+  string album = 5;
+  string album_artist = 6;
+  repeated string release_ids = 7;
+  uint64 duration_ms = 8;
+  string isrc = 9;
+  bool from_cache = 10;
+}

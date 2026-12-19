@@ -1,0 +1,185 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+// Friends, privacy settings, now-playing presence, encrypted playlist shares,
+// and discovery of public Jam rooms.
+//
+// All RPCs require a bearer JWT except GetPlaylistShare, which is public and
+// addressed by its opaque share token.
+service SocialService {
+  rpc GetPrivacySettings(GetPrivacySettingsRequest) returns (PrivacySettings);
+  // Replaces all three privacy booleans. Proto3 booleans that are not set
+  // become false, so clients must send the complete desired state.
+  rpc UpdatePrivacySettings(UpdatePrivacySettingsRequest) returns (PrivacySettings);
+  rpc SearchProfiles(SearchProfilesRequest) returns (SearchProfilesResponse);
+  rpc SendFriendRequest(SendFriendRequestRequest) returns (Friendship);
+  rpc RespondFriendRequest(RespondFriendRequestRequest) returns (Friendship);
+  rpc RemoveFriend(RemoveFriendRequest) returns (RemoveFriendResponse);
+  rpc ListFriends(ListFriendsRequest) returns (ListFriendsResponse);
+  rpc ListFriendRequests(ListFriendRequestsRequest) returns (ListFriendRequestsResponse);
+  // Publishes or clears the caller's now-playing state. Clearing works even
+  // when sharing is disabled; other updates require share_now_playing=true.
+  rpc UpdateNowPlaying(UpdateNowPlayingRequest) returns (UpdateNowPlayingResponse);
+  rpc GetNowPlaying(GetNowPlayingRequest) returns (NowPlaying);
+  rpc CreatePlaylistShare(CreatePlaylistShareRequest) returns (PlaylistShare);
+  // Public by share token; returns NOT_FOUND when revoked or expired.
+  rpc GetPlaylistShare(GetPlaylistShareRequest) returns (PlaylistSharePayload);
+  rpc RevokePlaylistShare(RevokePlaylistShareRequest) returns (RevokePlaylistShareResponse);
+  // Public Jam rooms are visible to any authenticated user.
+  rpc ListPublicJamRooms(ListPublicJamRoomsRequest) returns (ListPublicJamRoomsResponse);
+}
+
+message GetPrivacySettingsRequest {}
+
+message PrivacySettings {
+  bool discoverable = 1;
+  bool share_now_playing = 2;
+  bool allow_friend_requests = 3;
+}
+
+message UpdatePrivacySettingsRequest {
+  bool discoverable = 1;
+  bool share_now_playing = 2;
+  bool allow_friend_requests = 3;
+}
+
+message SearchProfilesRequest {
+  string query = 1;
+}
+
+message ProfileSummary {
+  string user_id = 1;
+  string display_name = 2;
+  string avatar_url = 3;
+  // One of "none", "friend", "incoming_request", "outgoing_request".
+  string relationship = 4;
+}
+
+message SearchProfilesResponse {
+  repeated ProfileSummary profiles = 1;
+}
+
+message SendFriendRequestRequest {
+  string target_user_id = 1;
+}
+
+message RespondFriendRequestRequest {
+  string requester_user_id = 1;
+  bool accept = 2;
+}
+
+message Friendship {
+  string user_id = 1;
+  string display_name = 2;
+  string avatar_url = 3;
+  // "pending", "accepted", or "rejected" (returned for a rejected request
+  // without persisting the rejection).
+  string status = 4;
+  string requested_by_user_id = 5;
+  int64 created_at_unix_ms = 6;
+}
+
+message RemoveFriendRequest {
+  string friend_user_id = 1;
+}
+
+message RemoveFriendResponse {}
+
+message ListFriendsRequest {}
+
+message ListFriendsResponse {
+  repeated Friendship friends = 1;
+}
+
+message ListFriendRequestsRequest {}
+
+message ListFriendRequestsResponse {
+  repeated Friendship incoming = 1;
+  repeated Friendship outgoing = 2;
+}
+
+message UpdateNowPlayingRequest {
+  string source = 1;
+  string track_key = 2;
+  string title = 3;
+  string artist = 4;
+  string album = 5;
+  int64 position_ms = 6;
+  bool playing = 7;
+  bool clear = 8;
+}
+
+message UpdateNowPlayingResponse {}
+
+message GetNowPlayingRequest {
+  string user_id = 1;
+}
+
+message NowPlaying {
+  bool found = 1;
+  string user_id = 2;
+  string display_name = 3;
+  string source = 4;
+  string track_key = 5;
+  string title = 6;
+  string artist = 7;
+  string album = 8;
+  int64 position_ms = 9;
+  bool playing = 10;
+  int64 updated_at_unix_ms = 11;
+}
+
+message CreatePlaylistShareRequest {
+  string title = 1;
+  bytes ciphertext = 2;
+  bytes nonce = 3;
+  uint32 key_version = 4;
+  int64 expires_in_secs = 5;
+}
+
+message PlaylistShare {
+  string token = 1;
+  string url_path = 2;
+  int64 expires_at_unix_ms = 3;
+}
+
+message GetPlaylistShareRequest {
+  string token = 1;
+}
+
+message PlaylistSharePayload {
+  string token = 1;
+  string title = 2;
+  bytes ciphertext = 3;
+  bytes nonce = 4;
+  uint32 key_version = 5;
+  int64 created_at_unix_ms = 6;
+  int64 expires_at_unix_ms = 7;
+}
+
+message RevokePlaylistShareRequest {
+  string token = 1;
+}
+
+message RevokePlaylistShareResponse {}
+
+message ListPublicJamRoomsRequest {
+  uint32 limit = 1;
+}
+
+message PublicJamRoom {
+  string room_id = 1;
+  string invite_code = 2;
+  string name = 3;
+  string host_user_id = 4;
+  string host_display_name = 5;
+  int32 policy = 6;
+  int64 created_at_unix_ms = 7;
+  // Members currently connected to the room. Rooms with none are not listed.
+  uint32 member_count = 8;
+}
+
+message ListPublicJamRoomsResponse {
+  repeated PublicJamRoom rooms = 1;
+}

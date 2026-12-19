@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+import "kopuzer/v1/locker.proto";
+
+service FamilyService {
+  rpc CreateFamily(CreateFamilyRequest) returns (Family);
+  rpc GetFamily(GetFamilyRequest) returns (Family);
+  rpc UpdateFamily(UpdateFamilyRequest) returns (Family);
+  rpc DeleteFamily(DeleteFamilyRequest) returns (DeleteFamilyResponse);
+  rpc CreateInvite(CreateInviteRequest) returns (FamilyInvite);
+  rpc JoinFamily(JoinFamilyRequest) returns (Family);
+  rpc LeaveFamily(LeaveFamilyRequest) returns (LeaveFamilyResponse);
+  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
+  rpc UpdateMember(UpdateMemberRequest) returns (FamilyMember);
+  rpc SetParentalControls(SetParentalControlsRequest) returns (ParentalControls);
+  rpc GetParentalControls(GetParentalControlsRequest) returns (ParentalControls);
+  rpc ListFamilyTracks(ListFamilyTracksRequest) returns (ListFamilyTracksResponse);
+  rpc StreamFamilyTrack(StreamFamilyTrackRequest) returns (stream TrackChunk);
+}
+
+enum FamilyRole {
+  FAMILY_ROLE_UNSPECIFIED = 0;
+  FAMILY_ROLE_OWNER = 1;
+  FAMILY_ROLE_ADULT = 2;
+  FAMILY_ROLE_CHILD = 3;
+}
+
+message CreateFamilyRequest {
+  string name = 1;
+}
+
+message GetFamilyRequest {}
+
+message UpdateFamilyRequest {
+  string name = 1;
+}
+
+message DeleteFamilyRequest {}
+
+message DeleteFamilyResponse {}
+
+message FamilyMember {
+  string user_id = 1;
+  string display_name = 2;
+  string profile_name = 3;
+  string avatar_url = 4;
+  FamilyRole role = 5;
+  bool share_locker = 6;
+  int64 joined_at_unix_ms = 7;
+}
+
+message Family {
+  string id = 1;
+  string name = 2;
+  string owner_user_id = 3;
+  repeated FamilyMember members = 4;
+  int64 created_at_unix_ms = 5;
+}
+
+message CreateInviteRequest {
+  FamilyRole role = 1;
+}
+
+message FamilyInvite {
+  string code = 1;
+  string family_id = 2;
+  FamilyRole role = 3;
+  int64 expires_at_unix_ms = 4;
+}
+
+message JoinFamilyRequest {
+  string code = 1;
+  string profile_name = 2;
+}
+
+message LeaveFamilyRequest {}
+
+message LeaveFamilyResponse {}
+
+message RemoveMemberRequest {
+  string user_id = 1;
+}
+
+message RemoveMemberResponse {}
+
+message UpdateMemberRequest {
+  string user_id = 1;
+  string profile_name = 2;
+  string avatar_url = 3;
+  bool update_profile = 4;
+  bool share_locker = 5;
+  bool update_sharing = 6;
+  FamilyRole role = 7;
+  bool update_role = 8;
+}
+
+message ParentalControls {
+  string user_id = 1;
+  bool allow_explicit = 2;
+  uint64 max_track_duration_ms = 3;
+  uint32 allowed_start_minute_utc = 4;
+  uint32 allowed_end_minute_utc = 5;
+  int64 updated_at_unix_ms = 6;
+}
+
+message SetParentalControlsRequest {
+  string user_id = 1;
+  bool allow_explicit = 2;
+  uint64 max_track_duration_ms = 3;
+  uint32 allowed_start_minute_utc = 4;
+  uint32 allowed_end_minute_utc = 5;
+}
+
+message GetParentalControlsRequest {
+  string user_id = 1;
+}
+
+message FamilyTrack {
+  LockerTrack track = 1;
+  string owner_user_id = 2;
+  string owner_display_name = 3;
+}
+
+message ListFamilyTracksRequest {
+  uint32 limit = 1;
+  string page_token = 2;
+}
+
+message ListFamilyTracksResponse {
+  repeated FamilyTrack tracks = 1;
+  string next_page_token = 2;
+}
+
+message StreamFamilyTrackRequest {
+  string track_id = 1;
+  uint64 offset = 2;
+  uint64 length = 3;
+  StreamQuality quality = 4;
+}

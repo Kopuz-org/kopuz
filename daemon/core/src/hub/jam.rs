@@ -371,6 +371,7 @@ impl HubJamService {
                             name,
                             policy: policy_to_hub(policy) as i32,
                             initial_queue,
+                            is_public: false,
                         },
                         &token,
                     )?;
@@ -1053,6 +1054,7 @@ mod tests {
                     joined_at_unix_ms: unix_now_ms(),
                 }],
                 created_at_unix_ms: unix_now_ms(),
+                is_public: false,
             }
         }
     }
@@ -1060,6 +1062,8 @@ mod tests {
     #[hub_proto::tonic::async_trait]
     impl JamService for MockJamServer {
         type JamStreamStream = Pin<Box<dyn Stream<Item = Result<JamServerFrame, Status>> + Send>>;
+        type WatchJamRoomStream =
+            Pin<Box<dyn Stream<Item = Result<JamServerFrame, Status>> + Send>>;
 
         async fn create_room(
             &self,
@@ -1148,6 +1152,20 @@ mod tests {
                 }
             });
             Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
+        }
+
+        async fn send_jam_frame(
+            &self,
+            _request: Request<hub_proto::v1::SendJamFrameRequest>,
+        ) -> Result<Response<hub_proto::v1::JamFrameAck>, Status> {
+            Err(Status::unimplemented("mock"))
+        }
+
+        async fn watch_jam_room(
+            &self,
+            _request: Request<hub_proto::v1::WatchJamRoomRequest>,
+        ) -> Result<Response<Self::WatchJamRoomStream>, Status> {
+            Err(Status::unimplemented("mock"))
         }
     }
 
