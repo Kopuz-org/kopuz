@@ -92,7 +92,7 @@ struct DetailHeader<Byline: View, Actions: View>: View {
     var onCover: (() -> Void)?
     @ViewBuilder var byline: Byline
     @ViewBuilder var actions: Actions
-    @Environment(\.pageContentWidth) private var width
+    @PageWidth private var width
 
     var body: some View {
         let cover = headerCoverSize(width)
@@ -196,7 +196,7 @@ struct ArtistHeader<Actions: View>: View {
     /// Uploads a new photo from a click on the current one, where the source edits tags.
     var changePhoto: (() -> Void)?
     @ViewBuilder var actions: Actions
-    @Environment(\.pageContentWidth) private var width
+    @PageWidth private var width
 
     var body: some View {
         let side = headerCoverSize(width) * 0.85

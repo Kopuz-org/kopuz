@@ -4,6 +4,13 @@ import KopuzProto
 import ScreenCaptureKit
 import SwiftUI
 
+@MainActor @Observable
+final class PerfReflow {
+    static let shared = PerfReflow()
+    /// Taken off the page's width, so a reflow happens with no pane moving.
+    var narrow: CGFloat = 0
+}
+
 /// The scripted Kopuz scenarios perf/run.sh measures. Started when `KOPUZ_PERF_OUT` names the
 /// file to write; the app quits when they are done.
 @MainActor
@@ -61,6 +68,13 @@ enum PerfScenarios {
 
         if only?.contains("input") == true {
             await InputChecks.run(h)
+            h.finish()
+            NSApp.terminate(nil)
+            return
+        }
+
+        if only?.contains("reflow") == true {
+            await measureReflow(h, rounds: rounds)
             h.finish()
             NSApp.terminate(nil)
             return
@@ -199,6 +213,31 @@ enum PerfScenarios {
         }
         h.finish()
         NSApp.terminate(nil)
+    }
+
+    /// One width change of the page and nothing else: no pane moves, the page loses or gets
+    /// back 220 pt at its trailing edge in one update.
+    private static func measureReflow(_ h: PerfHarness, rounds: Int) async {
+        let shell = Shell.shared
+        let screens = ProcessInfo.processInfo.environment["KOPUZ_PERF_SCREENS"]?.split(separator: ",").map(String.init) ?? ["home", "songs"]
+        shell.inspector = ProcessInfo.processInfo.environment["KOPUZ_PERF_INSPECTOR"] != "0"
+        for screen in screens {
+            switch screen {
+            case "home": shell.select(.home)
+            case "albums": shell.select(.albums)
+            default: shell.select(.library)
+            }
+            await h.frames(120)
+            for _ in 0..<rounds {
+                for (name, narrow) in [("narrow", CGFloat(220)), ("widen", 0)] {
+                    await h.measure("\(screen)-reflow-\(name)") {
+                        PerfReflow.shared.narrow = narrow
+                        await h.frames(16)
+                    }
+                    await h.frames(20)
+                }
+            }
+        }
     }
 
     /// Capture the system split animation itself. Changing the window frame exercises a

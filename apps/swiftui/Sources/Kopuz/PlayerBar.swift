@@ -18,15 +18,19 @@ struct PlayerBar: View {
 
     private var daemon: Daemon { .shared }
 
+    @State private var density = Density.full
+
     var body: some View {
         let scale = size.scale
-        GeometryReader { proxy in
-            layout(density(width: proxy.size.width / scale))
-                .frame(width: proxy.size.width / scale, height: Self.height)
+        let fold = fold()
+        BarScale(scale: scale) {
+            layout(density)
+                .frame(height: Self.height)
                 .glassCapsule()
                 .scaleEffect(scale, anchor: .topLeading)
         }
-        .frame(height: Self.height * scale)
+        // Only a fold changes what the bar holds; a width change alone is a layout of the zones.
+        .onGeometryChange(for: Density.self) { fold.density(width: $0.size.width / scale) } action: { density = $0 }
         .padding(.horizontal, 16)
         .padding(Self.top ? .top : .bottom, Self.bottomInset)
         // Take the width offered rather than the widest layout's, so the bar never holds the
@@ -41,14 +45,24 @@ struct PlayerBar: View {
     private static let essentialWidth: CGFloat = 200
     fileprivate static let sliderWidth: CGFloat = 114
 
-    private func density(width: CGFloat) -> Density {
+    private func fold() -> Fold {
         let showsOutput = daemon.output != nil || daemon.external != nil
         let wireless = daemon.external != nil || daemon.output?.kind.wireless == true
         // Every transport target has a fixed frame. Reserve the device label at its
         // maximum width when it can appear, so a long route name never overlaps the seek bar.
         let output: CGFloat = wireless ? 136 : showsOutput ? 30 : 0
         let buttons = [queue, lyrics, daemon.hasQuickControls].filter { $0 }.count
-        return Self.density(width: width, buttons: buttons, output: output, volume: volume)
+        return Fold(buttons: buttons, output: output, volume: volume)
+    }
+
+    struct Fold {
+        let buttons: Int
+        let output: CGFloat
+        let volume: Bool
+
+        func density(width: CGFloat) -> Density {
+            PlayerBar.density(width: width, buttons: buttons, output: output, volume: volume)
+        }
     }
 
     static func density(width: CGFloat, buttons: Int, output: CGFloat, volume: Bool) -> Density {
@@ -519,6 +533,7 @@ final class PageInsets {
 
 struct SplitPage: ViewModifier {
     @State private var insets = PageInsets()
+    @State private var column = PageColumn()
     @Environment(\.paneMotion) private var motion
     @Environment(\.layoutDirection) private var direction
 
@@ -530,19 +545,24 @@ struct SplitPage: ViewModifier {
             let stable = motion?.layingOut == true ? edges : insets.value ?? edges
             let leading = stable.leading - edges.leading
             let trailing = stable.trailing - edges.trailing
+            #if KOPUZ_PERF
+            let width = max(0, proxy.size.width - leading - trailing - PerfReflow.shared.narrow)
+            #else
             let width = max(0, proxy.size.width - leading - trailing)
+            #endif
+            let margin = Self.margin(width: width)
             content
                 // The Page Width setting caps the content, not the scroll views, so the wheel and
                 // the scroll edge effect still reach the column's edges.
-                .contentMargins(.horizontal, Self.margin(width: width), for: .scrollContent)
-                .environment(\.pageMargin, Self.margin(width: width))
-                .environment(\.pageColumn, width)
+                .contentMargins(.horizontal, margin, for: .scrollContent)
+                .environment(\.pageColumn, column)
                 .frame(width: width, height: proxy.size.height)
                 // Only the moving inspector can cover the document's trailing edge.
                 // Keep this path fixed when the sidebar changes the leading safe area.
                 .clipShape(TrailingEdge(inset: max(0, -trailing)))
                 .position(x: stable.leading + width / 2, y: proxy.size.height / 2)
                 .ignoresSafeArea(.container, edges: .horizontal)
+                .onChange(of: PageColumn.Span(width: width, margin: margin), initial: true) { _, span in column.span = span }
                 .onChange(of: direction, initial: true) { motion?.pageLeftToRight = direction == .leftToRight }
                 .onChange(of: edges, initial: true) { old, new in
                     // In this update, before it is drawn, so the page's layer is placed with it.
@@ -560,10 +580,10 @@ struct SplitPage: ViewModifier {
 /// Lines chrome pinned outside a page's scroll view up with the content the Page Width
 /// setting caps inside it.
 private struct PageInset: ViewModifier {
-    @Environment(\.pageMargin) private var margin
+    @PageWidth private var width
 
     func body(content: Content) -> some View {
-        content.padding(.horizontal, margin)
+        content.padding(.horizontal, $width.margin)
     }
 }
 
@@ -573,19 +593,39 @@ extension View {
     /// A native Table ignores horizontal content margins, so a page built on one fills the
     /// column the way Music's song lists do, its header included.
     func uncappedPage() -> some View {
-        contentMargins(.horizontal, 0, for: .scrollContent).environment(\.pageMargin, 0)
+        contentMargins(.horizontal, 0, for: .scrollContent).environment(\.pageUncapped, true)
     }
+}
+
+/// The detail column's width and the Page Width cap's side margin, set where the page is laid
+/// out. One object for the page's life: a width change updates the views that read it, where an
+/// environment value would make every view under the page check its environment again.
+@MainActor @Observable
+final class PageColumn {
+    struct Span: Equatable {
+        var width: CGFloat
+        var margin: CGFloat
+    }
+
+    var span = Span(width: .infinity, margin: 0)
+}
+
+/// The width a page's content gets inside the Page Width cap, and that cap's side margin.
+@MainActor @propertyWrapper
+struct PageWidth: DynamicProperty {
+    @Environment(\.pageColumn) private var column
+    @Environment(\.pageUncapped) private var uncapped
+
+    var margin: CGFloat { uncapped ? 0 : column?.span.margin ?? 0 }
+    var wrappedValue: CGFloat { column.map { max(0, $0.span.width - 2 * margin) } ?? .infinity }
+    var projectedValue: Self { self }
 }
 
 extension EnvironmentValues {
     @Entry var paneMotion: PaneMotion?
-    @Entry var pageMargin: CGFloat = 0
-    /// The detail column's width, handed down in the pass that lays the page out so a view can
-    /// pick its arrangement from it without measuring itself and laying out a second time.
-    @Entry var pageColumn: CGFloat = .infinity
-
-    /// The width a page's content gets inside the Page Width cap.
-    var pageContentWidth: CGFloat { max(0, pageColumn - 2 * pageMargin) }
+    @Entry var pageColumn: PageColumn?
+    /// A page built on a table fills the column whatever the Page Width cap is.
+    @Entry var pageUncapped = false
 }
 
 extension SplitPage {
@@ -1072,4 +1112,26 @@ private struct TableScrollProbe: NSViewRepresentable {
             report(false)
         }
     }
+}
+
+/// Lays the bar out at the width offered divided by its scale, for the scale effect to bring back
+/// to the width offered.
+private struct BarScale: Layout {
+    let scale: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 0, height: PlayerBar.height * scale)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width / scale, height: PlayerBar.height))
+        }
+    }
+
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
 }

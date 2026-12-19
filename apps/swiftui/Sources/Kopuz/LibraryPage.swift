@@ -36,7 +36,7 @@ struct PlayButtons: View {
     var play: () -> Void
     var shuffle: () -> Void
     private var playback: Playback { .shared }
-    @Environment(\.pageContentWidth) private var content
+    @PageWidth private var content
     @Environment(\.actionRoom) private var room
 
     var body: some View {

@@ -285,7 +285,7 @@ struct HomePage: View {
     }
 
     private struct ListenGrid<Content: View>: View {
-        @Environment(\.pageContentWidth) private var width
+        @PageWidth private var width
         @ViewBuilder let content: Content
 
         var body: some View {
@@ -531,7 +531,7 @@ struct FeaturedAlbum: View {
     @Binding var layout: HomeLayout
     @State private var start: Int?
     private enum Heading { case compact, regular, large }
-    @Environment(\.pageContentWidth) private var width
+    @PageWidth private var width
     private var heading: Heading { width >= 656 ? .large : width > 556 ? .regular : .compact }
     @State private var songs: [Track] = []
 
@@ -682,7 +682,7 @@ private struct NowPlayingCard: View {
     let track: Track
     let album: Album?
     private enum Layout { case compact, cover, queue }
-    @Environment(\.pageContentWidth) private var width
+    @PageWidth private var width
     private var layout: Layout {
         width - 56 >= Self.upNextWidth ? .queue : width - 56 >= Self.coverWidth ? .cover : .compact
     }
