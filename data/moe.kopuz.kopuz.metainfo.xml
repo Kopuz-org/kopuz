@@ -48,6 +48,11 @@
   </screenshots>
 
   <releases>
+    <release version="1.3.0" date="2026-12-19">
+      <description>
+        <p>Kopuz 1.3 replaces the Android app with a native one built on Material 3 Expressive, and YouTube Music now plays on Android without Premium. Spotify can play directly through Soloist instead of a browser tab, the player bar shows where audio is going, and the Flexoki themes join the theme picker. YouTube Music likes no longer fail when the session goes stale, playlists refresh every time they open, and listening hours no longer grow from remote play sync.</p>
+      </description>
+    </release>
     <release version="1.2.1" date="2026-12-13">
       <description>
         <p>Kopuz 1.2.1 adds support for Bandcamp purchases through Subsonic. YouTube Music keeps playing when a session refreshes, and Android lowers the volume for notifications. Switching from a paused track no longer plays a snippet of the previous song. Only the playlist that started playback shows the speaker icon.</p>
