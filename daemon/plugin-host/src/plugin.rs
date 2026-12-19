@@ -58,9 +58,24 @@ impl std::fmt::Debug for Plugin {
     }
 }
 
-pub(crate) struct Instance<B = SourcePlugin> {
+pub(crate) enum Source {
+    Current(SourcePlugin),
+    Legacy(crate::legacy::LegacySource),
+}
+
+pub(crate) struct Instance<B = Source> {
     pub(crate) store: Store<State>,
     pub(crate) bindings: B,
+}
+
+fn legacy_uploads(component: &Component) -> bool {
+    let Some(source) = component.get_export_index(None, "kopuz:plugin/source@0.2.0") else {
+        return false;
+    };
+    let has = |method| component.get_export_index(Some(&source), method).is_some();
+    has("[method]session.upload-track")
+        && !has("[method]session.upload-album")
+        && !has("[method]session.upload-targets")
 }
 
 struct Runtime {
@@ -204,10 +219,21 @@ impl Plugin {
         let runtime = runtime()?;
         let mut store = self.store(runtime, server_url, folders);
         let started = self
-            .starting(
-                "instantiating",
-                SourcePlugin::instantiate_async(&mut store, component, &runtime.linker),
-            )
+            .starting("instantiating", async {
+                if legacy_uploads(component) {
+                    crate::legacy::LegacySource::instantiate_async(
+                        &mut store,
+                        component,
+                        &runtime.linker,
+                    )
+                    .await
+                    .map(Source::Legacy)
+                } else {
+                    SourcePlugin::instantiate_async(&mut store, component, &runtime.linker)
+                        .await
+                        .map(Source::Current)
+                }
+            })
             .await?;
         let bindings = started.map_err(|error| self.trapped(error))?;
         Ok(Instance { store, bindings })
@@ -286,12 +312,22 @@ impl Plugin {
             .map_err(PluginError::into_source_error)?;
         instance.store.data_mut().allow_sign_in(browser);
         let guest = self.guest_connection(&connection);
-        let login = instance.bindings.kopuz_plugin_source().call_login(
-            &mut instance.store,
-            &guest,
-            username,
-            password,
-        );
+        let login = async {
+            match &instance.bindings {
+                Source::Current(source) => {
+                    source
+                        .kopuz_plugin_source()
+                        .call_login(&mut instance.store, &guest, username, password)
+                        .await
+                }
+                Source::Legacy(source) => {
+                    source
+                        .kopuz_plugin_source()
+                        .call_login(&mut instance.store, &guest, username, password)
+                        .await
+                }
+            }
+        };
         match tokio::time::timeout(crate::session::CALL_LIMIT, login).await {
             Ok(result) => result.map_err(|error| self.trapped(error).into_source_error())?,
             Err(_) => Err(PluginError::TimedOut.into_source_error()),
@@ -321,6 +357,49 @@ impl Plugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Exercise a real source without signing in or asking it to access the network.
+    #[tokio::test]
+    #[ignore = "set KOPUZ_TEST_SOURCE to a directory with a source manifest and plugin.wasm"]
+    async fn source_upload_contract() {
+        let path = std::path::PathBuf::from(std::env::var_os("KOPUZ_TEST_SOURCE").unwrap());
+        let manifest =
+            Manifest::parse(&std::fs::read_to_string(path.join(crate::MANIFEST_FILE)).unwrap())
+                .unwrap();
+        let wasm = std::fs::read(path.join(crate::COMPONENT_FILE)).unwrap();
+        let plugin = Arc::new(Plugin::new(
+            manifest,
+            Code::Wasm(wasm.into()),
+            Origin::Installed,
+        ));
+        let connection = wit::Connection {
+            service: plugin.id().to_owned(),
+            url: String::new(),
+            token: String::new(),
+            user_id: String::new(),
+            device_id: String::new(),
+            account: None,
+            folders: Vec::new(),
+        };
+        let legacy = legacy_uploads(plugin.component().await.unwrap());
+        let session = crate::Session::new(plugin, connection);
+        let targets = session.upload_targets().await.unwrap().unwrap();
+        if legacy {
+            assert!(targets.albums.is_empty());
+            assert!(!targets.new_albums);
+            assert!(matches!(
+                session.upload_album("test", None, &[]).await.unwrap(),
+                Err(wit::SourceError::Unsupported(_))
+            ));
+            assert!(matches!(
+                session
+                    .upload_track("test", &[], Some("album"))
+                    .await
+                    .unwrap(),
+                Err(wit::SourceError::Unsupported(_))
+            ));
+        }
+    }
 
     #[tokio::test]
     async fn startup_that_never_finishes_times_out() {

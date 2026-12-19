@@ -36,6 +36,10 @@ mod bindings {
     });
 }
 
+mod legacy {
+    include!(concat!(env!("OUT_DIR"), "/legacy.rs"));
+}
+
 // Its imports are the source world's, so one host implementation serves both.
 mod integration_bindings {
     wasmtime::component::bindgen!({
