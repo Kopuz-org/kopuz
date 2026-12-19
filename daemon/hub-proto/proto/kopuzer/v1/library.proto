@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+service LibraryService {
+  rpc ListTracks(ListLibraryTracksRequest) returns (ListLibraryTracksResponse);
+  rpc GetTrack(GetLibraryTrackRequest) returns (LibraryTrack);
+  rpc StreamTrack(StreamLibraryTrackRequest) returns (stream LibraryChunk);
+  rpc Rescan(RescanLibraryRequest) returns (LibraryScanSummary);
+  rpc GetStats(GetLibraryStatsRequest) returns (LibraryStats);
+}
+
+message LibraryTrack {
+  string id = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  uint32 track_number = 5;
+  uint64 duration_ms = 6;
+  uint64 size_bytes = 7;
+  string content_type = 8;
+  string relative_path = 9;
+  bool explicit = 10;
+}
+
+message ListLibraryTracksRequest {
+  uint32 limit = 1;
+  string page_token = 2;
+  string query = 3;
+}
+
+message ListLibraryTracksResponse {
+  repeated LibraryTrack tracks = 1;
+  string next_page_token = 2;
+}
+
+message GetLibraryTrackRequest {
+  string track_id = 1;
+}
+
+message StreamLibraryTrackRequest {
+  string track_id = 1;
+  uint64 offset = 2;
+  uint64 length = 3;
+}
+
+message LibraryChunk {
+  bytes data = 1;
+  string content_type = 2;
+  uint64 offset = 3;
+  uint64 total_size = 4;
+}
+
+message RescanLibraryRequest {}
+
+message LibraryScanSummary {
+  uint32 added = 1;
+  uint32 updated = 2;
+  uint32 removed = 3;
+  uint32 total = 4;
+}
+
+message GetLibraryStatsRequest {}
+
+message LibraryStats {
+  uint32 track_count = 1;
+  uint64 total_bytes = 2;
+  string root_path = 3;
+  int64 last_scanned_at_unix_ms = 4;
+}

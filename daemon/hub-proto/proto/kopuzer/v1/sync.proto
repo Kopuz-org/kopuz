@@ -78,6 +78,10 @@ message PutSnapshotRequest {
   bytes ciphertext = 4;
   bytes nonce = 5;
   uint32 key_version = 6;
+  // Optional optimistic concurrency guard. When set, the write succeeds only
+  // if it matches the existing snapshot's `updated_at_unix_ms`; otherwise the
+  // server returns ABORTED. Absent means unconditional overwrite.
+  optional uint64 expected_updated_at_unix_ms = 7;
 }
 
 message SnapshotMeta {

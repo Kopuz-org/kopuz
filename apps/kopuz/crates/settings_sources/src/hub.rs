@@ -289,6 +289,7 @@ impl HubAccount {
                 String::new(),
                 JamControlPolicy::HostTransportSharedQueue,
                 true,
+                false,
             )
             .await
         });
@@ -757,6 +758,20 @@ impl Render for HubAccount {
                     )),
             );
 
+        let admin_row = config::hub_admin_url(&hub_cfg.hub_url).map(|url| {
+            h_flex()
+                .w_full()
+                .justify_end()
+                .child(components::phone::touch_height(
+                    Button::new("hub-manage-on-server")
+                        .outline()
+                        .small()
+                        .label(t("hub_manage_on_server"))
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                    cx,
+                ))
+        });
+
         let key_status = self.key.read(cx).value().cloned().unwrap_or_default();
         let sync_status = self.sync.read(cx).value().cloned().unwrap_or_default();
         let sync_summary: SharedString = if !hub_cfg.hub_sync_enabled {
@@ -1094,6 +1109,7 @@ impl Render for HubAccount {
             .children(key_card)
             .children(jam_card)
             .child(url_row)
+            .children(admin_row)
             .child(sync_row)
             .children(sync_action_row)
             .child(remote_row)

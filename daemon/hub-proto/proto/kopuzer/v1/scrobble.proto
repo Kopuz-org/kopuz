@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+service ScrobbleService {
+  // Read the caller's opt-in scrobble relay settings. Secret values are
+  // represented by has_* flags and never returned in plaintext.
+  rpc GetSettings(GetScrobbleSettingsRequest) returns (ScrobbleSettings);
+
+  // Create or update the caller's opt-in scrobble relay settings. An empty
+  // incoming secret preserves the stored value unless clear_* is set.
+  rpc UpdateSettings(UpdateScrobbleSettingsRequest) returns (ScrobbleSettings);
+
+  // Queue plaintext listens for delivery to every enabled scrobble service.
+  // Deduplicates on (user_id, service, client_id) when client_id is set.
+  rpc SubmitScrobbles(SubmitScrobblesRequest) returns (SubmitScrobblesResponse);
+
+  // List the caller's scrobble delivery queue, newest first.
+  rpc ListScrobbleQueue(ListScrobbleQueueRequest) returns (ListScrobbleQueueResponse);
+
+  // Requeue failed queue rows for another delivery attempt.
+  rpc RetryScrobbles(RetryScrobblesRequest) returns (RetryScrobblesResponse);
+}
+
+message GetScrobbleSettingsRequest {}
+
+message ScrobbleSettings {
+  bool enabled = 1;
+  bool lastfm_enabled = 2;
+  bool listenbrainz_enabled = 3;
+  string lastfm_username = 4;
+  bool has_lastfm_session_key = 5;
+  bool has_listenbrainz_token = 6;
+  string listenbrainz_username = 7;
+}
+
+message UpdateScrobbleSettingsRequest {
+  bool enabled = 1;
+  bool lastfm_enabled = 2;
+  bool listenbrainz_enabled = 3;
+  string lastfm_session_key = 4;
+  bool clear_lastfm_session_key = 5;
+  string listenbrainz_token = 6;
+  bool clear_listenbrainz_token = 7;
+  string lastfm_username = 8;
+  string listenbrainz_username = 9;
+}
+
+message ScrobbleRecord {
+  string artist = 1;
+  string track = 2;
+  string album = 3;
+  string album_artist = 4;
+  int64 played_at_unix_ms = 5;
+  uint64 duration_ms = 6;
+  string musicbrainz_recording_id = 7;
+  string isrc = 8;
+  string client_id = 9;
+}
+
+message SubmitScrobblesRequest {
+  repeated ScrobbleRecord scrobbles = 1;
+}
+
+message SubmitScrobblesResponse {
+  uint32 queued_count = 1;
+  uint32 deduplicated_count = 2;
+}
+
+message ListScrobbleQueueRequest {
+  uint32 limit = 1;
+  string status = 2;
+}
+
+message ScrobbleQueueItem {
+  string id = 1;
+  ScrobbleRecord scrobble = 2;
+  string service = 3;
+  string status = 4;
+  uint32 attempts = 5;
+  string last_error = 6;
+  int64 next_attempt_at_unix_ms = 7;
+  int64 created_at_unix_ms = 8;
+  int64 sent_at_unix_ms = 9;
+}
+
+message ListScrobbleQueueResponse {
+  repeated ScrobbleQueueItem items = 1;
+}
+
+message RetryScrobblesRequest {
+  repeated string ids = 1;
+}
+
+message RetryScrobblesResponse {
+  uint32 requeued_count = 1;
+}

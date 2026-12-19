@@ -1,0 +1,98 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+service LockerService {
+  rpc UploadTrack(stream UploadTrackRequest) returns (LockerTrack);
+  rpc ListTracks(ListTracksRequest) returns (ListTracksResponse);
+  rpc GetTrack(GetTrackRequest) returns (LockerTrack);
+  rpc DeleteTrack(DeleteTrackRequest) returns (DeleteTrackResponse);
+  rpc StreamTrack(StreamTrackRequest) returns (stream TrackChunk);
+  rpc GetUsage(GetUsageRequest) returns (LockerUsage);
+}
+
+message UploadTrackRequest {
+  oneof payload {
+    UploadTrackMeta meta = 1;
+    bytes chunk = 2;
+  }
+}
+
+message UploadTrackMeta {
+  string filename = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  string content_type = 5;
+  uint64 size_bytes = 6;
+  uint32 track_number = 7;
+  bool explicit = 8;
+  string sha256 = 9;
+}
+
+message LockerTrack {
+  string id = 1;
+  string filename = 2;
+  string title = 3;
+  string artist = 4;
+  string album = 5;
+  string content_type = 6;
+  uint64 size_bytes = 7;
+  string sha256 = 8;
+  uint32 track_number = 9;
+  bool explicit = 10;
+  int64 created_at_unix_ms = 11;
+}
+
+message ListTracksRequest {
+  uint32 limit = 1;
+  string page_token = 2;
+}
+
+message ListTracksResponse {
+  repeated LockerTrack tracks = 1;
+  string next_page_token = 2;
+}
+
+message GetTrackRequest {
+  string track_id = 1;
+}
+
+message DeleteTrackRequest {
+  string track_id = 1;
+}
+
+message DeleteTrackResponse {}
+
+message StreamTrackRequest {
+  string track_id = 1;
+  uint64 offset = 2;
+  uint64 length = 3;
+  StreamQuality quality = 4;
+}
+
+enum StreamQuality {
+  STREAM_QUALITY_UNSPECIFIED = 0;
+  STREAM_QUALITY_ORIGINAL = 1;
+  STREAM_QUALITY_OPUS_64 = 2;
+  STREAM_QUALITY_OPUS_96 = 3;
+  STREAM_QUALITY_OPUS_128 = 4;
+  STREAM_QUALITY_AAC_128 = 5;
+  STREAM_QUALITY_AAC_192 = 6;
+}
+
+message TrackChunk {
+  bytes data = 1;
+  string content_type = 2;
+  uint64 offset = 3;
+  uint64 total_size = 4;
+  bool transcoded = 5;
+}
+
+message GetUsageRequest {}
+
+message LockerUsage {
+  uint64 used_bytes = 1;
+  uint64 quota_bytes = 2;
+  uint64 track_count = 3;
+}

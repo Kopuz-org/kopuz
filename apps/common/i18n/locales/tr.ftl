@@ -1383,6 +1383,7 @@ hub_jam_queue = Jam sırası
 hub_jam_add_current = Çalan parçayı ekle
 
 hub_sync_now = Şimdi eşitle
+hub_manage_on_server = Sunucuda yönet
 hub_sync_status_synced = Eşitlendi
 hub_sync_status_syncing = Eşitleniyor...
 hub_sync_status_pending = { $count } bekliyor
