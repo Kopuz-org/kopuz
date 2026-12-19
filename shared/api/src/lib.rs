@@ -46,7 +46,7 @@ pub use hub::{
     HubAccountKeyStatus, HubAuthResult, HubDeviceInfo, HubLinkedIdentity, HubOauthCompleteRequest,
     HubOauthProvider, HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubQueueHandoff,
     HubStatus, HubSyncStatus, HubUserProfile, JamControlPolicy, JamMemberInfo, JamPlaybackInfo,
-    JamRoomState, JamStatus, JamTrackInfo,
+    JamPublicRoom, JamRoomState, JamStatus, JamTrackInfo,
 };
 pub use jobs::{
     DownloadCandidate, DownloadHistoryEntry, DownloadItemState, DownloadItemStatus, DownloadState,
@@ -898,7 +898,11 @@ pub trait HubApi: Send + Sync {
         name: String,
         policy: JamControlPolicy,
         seed_current_queue: bool,
+        is_public: bool,
     ) -> Result<JamRoomState, ApiError>;
+
+    /// Rooms the hub lists publicly; empty when the hub has no directory.
+    async fn jam_public_rooms(&self) -> Result<Vec<JamPublicRoom>, ApiError>;
 
     async fn jam_join(&self, invite_code: String) -> Result<JamRoomState, ApiError>;
 

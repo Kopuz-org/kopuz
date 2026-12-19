@@ -138,6 +138,19 @@ pub struct JamRoomState {
     pub is_host: bool,
     pub clock_offset_ms: i64,
     pub invite_url: String,
+    /// Listed in the hub's public room directory.
+    pub is_public: bool,
+}
+
+/// A room the hub lists publicly, joinable by its invite code.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JamPublicRoom {
+    pub room_id: String,
+    pub invite_code: String,
+    pub name: String,
+    pub host_display_name: String,
+    pub member_count: u32,
+    pub created_at_unix_ms: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -289,6 +289,7 @@ impl HubAccount {
                 String::new(),
                 JamControlPolicy::HostTransportSharedQueue,
                 true,
+                false,
             )
             .await
         });

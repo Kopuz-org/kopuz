@@ -2657,10 +2657,23 @@ impl Kopuz for KopuzGrpc {
         let room = self
             .0
             .api
-            .jam_create(req.name, policy, req.seed_current_queue)
+            .jam_create(req.name, policy, req.seed_current_queue, req.is_public)
             .await
             .map_err(failed)?;
         Ok(Response::new(convert::jam_room_to_proto(&room)))
+    }
+
+    async fn jam_public_rooms(
+        &self,
+        _request: Request<proto::JamPublicRoomsRequest>,
+    ) -> Result<Response<proto::JamPublicRoomList>, Status> {
+        let rooms = self.0.api.jam_public_rooms().await.map_err(failed)?;
+        Ok(Response::new(proto::JamPublicRoomList {
+            rooms: rooms
+                .iter()
+                .map(convert::jam_public_room_to_proto)
+                .collect(),
+        }))
     }
 
     async fn jam_join(

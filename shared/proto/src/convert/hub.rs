@@ -314,6 +314,28 @@ pub fn jam_playback_from_proto(v: &JamPlaybackInfo) -> api::JamPlaybackInfo {
     }
 }
 
+pub fn jam_public_room_to_proto(v: &api::JamPublicRoom) -> JamPublicRoom {
+    JamPublicRoom {
+        room_id: v.room_id.clone(),
+        invite_code: v.invite_code.clone(),
+        name: v.name.clone(),
+        host_display_name: v.host_display_name.clone(),
+        member_count: v.member_count,
+        created_at_unix_ms: v.created_at_unix_ms,
+    }
+}
+
+pub fn jam_public_room_from_proto(v: &JamPublicRoom) -> api::JamPublicRoom {
+    api::JamPublicRoom {
+        room_id: v.room_id.clone(),
+        invite_code: v.invite_code.clone(),
+        name: v.name.clone(),
+        host_display_name: v.host_display_name.clone(),
+        member_count: v.member_count,
+        created_at_unix_ms: v.created_at_unix_ms,
+    }
+}
+
 pub fn jam_room_to_proto(v: &api::JamRoomState) -> JamRoomState {
     JamRoomState {
         room_id: v.room_id.clone(),
@@ -327,6 +349,7 @@ pub fn jam_room_to_proto(v: &api::JamRoomState) -> JamRoomState {
         is_host: v.is_host,
         clock_offset_ms: v.clock_offset_ms,
         invite_url: v.invite_url.clone(),
+        is_public: v.is_public,
     }
 }
 
@@ -347,6 +370,7 @@ pub fn jam_room_from_proto(v: &JamRoomState) -> api::JamRoomState {
         is_host: v.is_host,
         clock_offset_ms: v.clock_offset_ms,
         invite_url: v.invite_url.clone(),
+        is_public: v.is_public,
     }
 }
 
@@ -565,6 +589,7 @@ mod tests {
                 is_host: true,
                 clock_offset_ms: -12,
                 invite_url: "kopuz://jam/ABC234".into(),
+                is_public: true,
             }),
             connected: true,
             last_error: None,

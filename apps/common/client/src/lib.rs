@@ -2380,6 +2380,7 @@ impl api::HubApi for GrpcApi {
         name: String,
         policy: api::JamControlPolicy,
         seed_current_queue: bool,
+        is_public: bool,
     ) -> Result<api::JamRoomState, ApiError> {
         let resp = self
             .client()
@@ -2387,11 +2388,26 @@ impl api::HubApi for GrpcApi {
                 name,
                 policy: convert::jam_policy_to_proto(policy) as i32,
                 seed_current_queue,
+                is_public,
             }))
             .await
             .map_err(wire_error)?
             .into_inner();
         Ok(convert::jam_room_from_proto(&resp))
+    }
+
+    async fn jam_public_rooms(&self) -> Result<Vec<api::JamPublicRoom>, ApiError> {
+        let list = self
+            .client()
+            .jam_public_rooms(Request::new(proto::JamPublicRoomsRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(list
+            .rooms
+            .iter()
+            .map(convert::jam_public_room_from_proto)
+            .collect())
     }
 
     async fn jam_join(&self, invite_code: String) -> Result<api::JamRoomState, ApiError> {

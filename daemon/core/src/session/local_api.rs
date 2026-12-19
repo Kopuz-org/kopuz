@@ -1729,10 +1729,15 @@ impl api::HubApi for LocalApi {
         name: String,
         policy: api::JamControlPolicy,
         seed_current_queue: bool,
+        is_public: bool,
     ) -> Result<api::JamRoomState, ApiError> {
         self.hub_jam()?
-            .create(name, policy, seed_current_queue)
+            .create(name, policy, seed_current_queue, is_public)
             .await
+    }
+
+    async fn jam_public_rooms(&self) -> Result<Vec<api::JamPublicRoom>, ApiError> {
+        self.hub_jam()?.public_rooms().await
     }
 
     async fn jam_join(&self, invite_code: String) -> Result<api::JamRoomState, ApiError> {

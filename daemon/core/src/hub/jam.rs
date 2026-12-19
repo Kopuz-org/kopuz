@@ -22,10 +22,12 @@ use api::{
 use futures_util::StreamExt;
 use hub_proto::tonic::Code;
 use hub_proto::v1::jam_service_client::JamServiceClient;
+use hub_proto::v1::social_service_client::SocialServiceClient;
 use hub_proto::v1::{
     CreateRoomRequest, JamClientFrame, JamClockPing, JamControlPolicy as HubJamPolicy, JamEnqueue,
     JamHello, JamMember, JamPlaybackState, JamRemoveTrack, JamRoom, JamSetPlayback, JamTrack,
-    JoinRoomRequest, LeaveRoomRequest, jam_client_frame, jam_server_frame,
+    JoinRoomRequest, LeaveRoomRequest, ListPublicJamRoomsRequest, jam_client_frame,
+    jam_server_frame,
 };
 use reader::Track;
 use tokio::sync::mpsc;
@@ -247,6 +249,7 @@ fn room_from_hub(room: &JamRoom, current_user_id: &str, clock_offset_ms: i64) ->
         is_host: !current_user_id.is_empty() && room.host_user_id == current_user_id,
         clock_offset_ms,
         invite_url,
+        is_public: room.is_public,
     }
 }
 
@@ -340,6 +343,7 @@ impl HubJamService {
         name: String,
         policy: JamControlPolicy,
         seed_current_queue: bool,
+        is_public: bool,
     ) -> Result<JamRoomState, ApiError> {
         self.hub.require_self_hosted().await?;
         if self.with_state(|s| s.room.is_some()) {
@@ -371,7 +375,7 @@ impl HubJamService {
                             name,
                             policy: policy_to_hub(policy) as i32,
                             initial_queue,
-                            is_public: false,
+                            is_public,
                         },
                         &token,
                     )?;
@@ -381,6 +385,46 @@ impl HubJamService {
             .await?;
 
         self.enter_room(proto_room).await
+    }
+
+    /// The hub's public room directory. A hub without it (an older one, or
+    /// one with social features off) answers with no rooms, not an error.
+    pub async fn public_rooms(&self) -> Result<Vec<api::JamPublicRoom>, ApiError> {
+        if config::is_public_hub(&self.hub.hub_url().await) {
+            return Ok(Vec::new());
+        }
+        let rooms = self
+            .hub
+            .authed_channel_rpc(|channel, token| async move {
+                let req = authed_request(ListPublicJamRoomsRequest { limit: 50 }, &token)?;
+                match SocialServiceClient::new(channel)
+                    .list_public_jam_rooms(req)
+                    .await
+                {
+                    Ok(resp) => Ok(resp.into_inner().rooms),
+                    Err(status)
+                        if matches!(
+                            status.code(),
+                            Code::Unimplemented | Code::FailedPrecondition | Code::NotFound
+                        ) =>
+                    {
+                        Ok(Vec::new())
+                    }
+                    Err(status) => Err(status),
+                }
+            })
+            .await?;
+        Ok(rooms
+            .into_iter()
+            .map(|room| api::JamPublicRoom {
+                room_id: room.room_id,
+                invite_code: room.invite_code,
+                name: room.name,
+                host_display_name: room.host_display_name,
+                member_count: room.member_count,
+                created_at_unix_ms: room.created_at_unix_ms,
+            })
+            .collect())
     }
 
     pub async fn join(&self, invite_code: String) -> Result<JamRoomState, ApiError> {
@@ -1020,6 +1064,7 @@ mod tests {
 
     #[derive(Default)]
     struct MockJamState {
+        created_public: Option<bool>,
         left_room: Option<String>,
         last_playback: Option<JamSetPlayback>,
         removed_entry: Option<String>,
@@ -1067,9 +1112,14 @@ mod tests {
 
         async fn create_room(
             &self,
-            _request: Request<CreateRoomRequest>,
+            request: Request<CreateRoomRequest>,
         ) -> Result<Response<JamRoom>, Status> {
-            Ok(Response::new(Self::sample_room()))
+            let is_public = request.into_inner().is_public;
+            self.state.lock().await.created_public = Some(is_public);
+            Ok(Response::new(JamRoom {
+                is_public,
+                ..Self::sample_room()
+            }))
         }
 
         async fn join_room(
@@ -1233,11 +1283,12 @@ mod tests {
         let jam = HubJamService::new(hub, session, library, catalog);
 
         let room = jam
-            .create("Test Jam".into(), JamControlPolicy::Everyone, false)
+            .create("Test Jam".into(), JamControlPolicy::Everyone, false, true)
             .await
             .expect("create jam");
         assert_eq!(room.invite_code, "JAM123");
         assert!(room.is_host);
+        assert!(room.is_public);
 
         // Wait briefly for the JamStream to connect and complete the initial clock ping.
         let mut connected = false;
@@ -1273,13 +1324,14 @@ mod tests {
             assert!(pb.playing);
             assert_eq!(pb.position_ms, 12_000);
             assert_eq!(guard.removed_entry.as_deref(), Some("entry-9"));
+            assert_eq!(guard.created_public, Some(true));
         }
 
         jam.leave().await.expect("leave");
         assert!(jam.status().active.is_none());
         assert_eq!(mock_state.lock().await.left_room.as_deref(), Some("room-1"));
 
-        jam.create("Second".into(), JamControlPolicy::Everyone, false)
+        jam.create("Second".into(), JamControlPolicy::Everyone, false, false)
             .await
             .unwrap();
         config_service
@@ -1300,7 +1352,7 @@ mod tests {
             ErrorCode::Unsupported
         );
         assert_eq!(
-            jam.create("Blocked".into(), JamControlPolicy::Everyone, false)
+            jam.create("Blocked".into(), JamControlPolicy::Everyone, false, false)
                 .await
                 .unwrap_err()
                 .code,

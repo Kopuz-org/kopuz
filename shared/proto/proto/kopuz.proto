@@ -200,6 +200,7 @@ service Kopuz {
 
   rpc GetJamStatus(GetJamStatusRequest) returns (JamStatus);
   rpc JamCreate(JamCreateRequest) returns (JamRoomState);
+  rpc JamPublicRooms(JamPublicRoomsRequest) returns (JamPublicRoomList);
   rpc JamJoin(JamJoinRequest) returns (JamRoomState);
   rpc JamLeave(JamLeaveRequest) returns (Unit);
   rpc JamSetPlayback(JamSetPlaybackRequest) returns (Unit);
@@ -3367,6 +3368,7 @@ message JamRoomState {
   bool is_host = 9;
   int64 clock_offset_ms = 10;
   string invite_url = 11;
+  bool is_public = 12;
 }
 
 message JamStatus {
@@ -3382,6 +3384,22 @@ message JamCreateRequest {
   string name = 1;
   JamControlPolicy policy = 2;
   bool seed_current_queue = 3;
+  bool is_public = 4;
+}
+
+message JamPublicRoomsRequest {}
+
+message JamPublicRoom {
+  string room_id = 1;
+  string invite_code = 2;
+  string name = 3;
+  string host_display_name = 4;
+  uint32 member_count = 5;
+  int64 created_at_unix_ms = 6;
+}
+
+message JamPublicRoomList {
+  repeated JamPublicRoom rooms = 1;
 }
 
 message JamJoinRequest {
