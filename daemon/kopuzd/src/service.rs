@@ -2738,6 +2738,32 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(convert::hub_sync_status_to_proto(&status)))
     }
 
+    async fn hub_queue_handoffs(
+        &self,
+        _request: Request<proto::HubQueueHandoffsRequest>,
+    ) -> Result<Response<proto::HubQueueHandoffList>, Status> {
+        let handoffs = self.0.api.hub_queue_handoffs().await.map_err(failed)?;
+        Ok(Response::new(proto::HubQueueHandoffList {
+            handoffs: handoffs
+                .iter()
+                .map(convert::hub_queue_handoff_to_proto)
+                .collect(),
+        }))
+    }
+
+    async fn hub_resume_handoff(
+        &self,
+        request: Request<proto::HubResumeHandoffRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let request = request.into_inner();
+        self.0
+            .api
+            .hub_resume_handoff(request.device_id, request.play)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
     async fn get_hub_account_key_status(
         &self,
         _request: Request<proto::GetHubAccountKeyStatusRequest>,

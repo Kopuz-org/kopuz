@@ -25,11 +25,12 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use crate::hub::{HubService, authed_request, crypto, map_hub_status};
 use crate::session::SessionHandle;
 
-const SYNC_DOMAIN: &str = "sync-ops-v1";
+pub(crate) const SYNC_DOMAIN: &str = "sync-ops-v1";
 pub(crate) const KEY_VERSION: u32 = 1;
 const PUSH_BATCH_LIMIT: u32 = 200;
 const PULL_BATCH_LIMIT: u32 = 250;
 const PERIODIC_SYNC_INTERVAL: Duration = Duration::from_secs(60);
+const HANDOFF_THROTTLE: Duration = Duration::from_secs(5);
 
 const NS_FAVORITES: &str = "favorites";
 const NS_PLAY_COUNTS: &str = "play_counts";
@@ -87,6 +88,7 @@ pub struct HubSyncService {
     profile: std::sync::OnceLock<super::profile::ProfileSync>,
     profile_wake: tokio::sync::Notify,
     playlists: super::playlist_sync::PlaylistSync,
+    handoff: super::handoff::Publisher,
     state: Mutex<SyncRuntime>,
 }
 
@@ -101,6 +103,7 @@ impl HubSyncService {
             profile: std::sync::OnceLock::new(),
             profile_wake: tokio::sync::Notify::new(),
             playlists,
+            handoff: super::handoff::Publisher::default(),
             state: Mutex::new(SyncRuntime::default()),
         })
     }
@@ -316,6 +319,21 @@ impl HubSyncService {
         self.session.invalidate(Table::Hub);
         result?;
         self.status().await
+    }
+
+    pub async fn queue_handoffs(&self) -> Result<Vec<api::HubQueueHandoff>, ApiError> {
+        super::handoff::list(&self.hub).await
+    }
+
+    pub async fn resume_handoff(&self, device_id: &str, play: bool) -> Result<(), ApiError> {
+        super::handoff::resume(&self.hub, &self.session, &self.db, device_id, play).await
+    }
+
+    async fn publish_queue(&self) {
+        let hlc_ms = self.playlists.next_hlc();
+        if let Err(error) = self.handoff.publish(&self.hub, &self.session, hlc_ms).await {
+            tracing::debug!(%error, "could not publish the queue handoff");
+        }
     }
 
     /// Queues local playlist and folder edits; returns how many ops.
@@ -679,6 +697,11 @@ impl HubSyncService {
         let mut profile_dirty = false;
         let delay = tokio::time::sleep(Duration::ZERO);
         tokio::pin!(delay);
+        // Queue handoff writes are throttled, not pushed back, so a queue that
+        // keeps changing still reaches the hub every few seconds.
+        let mut handoff_dirty = false;
+        let handoff_delay = tokio::time::sleep(Duration::ZERO);
+        tokio::pin!(handoff_delay);
 
         loop {
             tokio::select! {
@@ -737,6 +760,14 @@ impl HubSyncService {
                         profile_dirty = true;
                         delay.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(2));
                     }
+                    Ok(ApiEvent::QueueChanged { .. } | ApiEvent::PlayerState(_)) => {
+                        if !handoff_dirty {
+                            handoff_dirty = true;
+                            handoff_delay
+                                .as_mut()
+                                .reset(tokio::time::Instant::now() + HANDOFF_THROTTLE);
+                        }
+                    }
                     Ok(ApiEvent::LibraryInvalidated { table: Table::Hub }) => {
                         if !self.hub.is_sync_enabled()
                             || self.hub.e2ee_key(SYNC_DOMAIN).ok().map(|(_, k)| k) != Some(key)
@@ -761,6 +792,10 @@ impl HubSyncService {
                 _ = &mut delay, if profile_dirty => {
                     profile_dirty = false;
                     let _ = self.sync_now().await;
+                }
+                _ = &mut handoff_delay, if handoff_dirty => {
+                    handoff_dirty = false;
+                    self.publish_queue().await;
                 }
                 _ = periodic.tick() => {
                     let _ = self.sync_now().await;

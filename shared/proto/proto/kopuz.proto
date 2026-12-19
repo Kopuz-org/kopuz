@@ -208,6 +208,8 @@ service Kopuz {
 
   rpc GetHubSyncStatus(GetHubSyncStatusRequest) returns (HubSyncStatus);
   rpc HubSyncNow(HubSyncNowRequest) returns (HubSyncStatus);
+  rpc HubQueueHandoffs(HubQueueHandoffsRequest) returns (HubQueueHandoffList);
+  rpc HubResumeHandoff(HubResumeHandoffRequest) returns (Unit);
   rpc GetHubAccountKeyStatus(GetHubAccountKeyStatusRequest) returns (HubAccountKeyStatus);
   rpc CreateHubAccountKey(CreateHubAccountKeyRequest) returns (HubAccountKeyStatus);
   rpc ImportHubAccountKey(ImportHubAccountKeyRequest) returns (HubAccountKeyStatus);
@@ -3414,6 +3416,29 @@ message HubSyncStatus {
   uint64 last_server_seq = 5;
   int64 last_synced_at_unix = 6;
   optional string last_error = 7;
+}
+
+message HubQueueHandoffsRequest {}
+
+message HubQueueHandoff {
+  string device_id = 1;
+  string device_name = 2;
+  int64 captured_at_unix_ms = 3;
+  bool playing = 4;
+  uint64 position_ms = 5;
+  uint32 track_count = 6;
+  string current_title = 7;
+  string current_artist = 8;
+  optional uint64 current_duration_ms = 9;
+}
+
+message HubQueueHandoffList {
+  repeated HubQueueHandoff handoffs = 1;
+}
+
+message HubResumeHandoffRequest {
+  string device_id = 1;
+  bool play = 2;
 }
 
 // ---------------- Kopuzer hub end-to-end key ----------------

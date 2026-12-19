@@ -2468,6 +2468,31 @@ impl api::HubApi for GrpcApi {
         Ok(convert::hub_sync_status_from_proto(&resp))
     }
 
+    async fn hub_queue_handoffs(&self) -> Result<Vec<api::HubQueueHandoff>, ApiError> {
+        let list = self
+            .client()
+            .hub_queue_handoffs(Request::new(proto::HubQueueHandoffsRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(list
+            .handoffs
+            .iter()
+            .map(convert::hub_queue_handoff_from_proto)
+            .collect())
+    }
+
+    async fn hub_resume_handoff(&self, device_id: String, play: bool) -> Result<(), ApiError> {
+        self.client()
+            .hub_resume_handoff(Request::new(proto::HubResumeHandoffRequest {
+                device_id,
+                play,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
     async fn hub_account_key_status(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
         let resp = self
             .client()

@@ -158,6 +158,21 @@ pub struct HubSyncStatus {
     pub last_error: Option<String>,
 }
 
+/// Another device's last queue, offered as "continue from <device>".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HubQueueHandoff {
+    pub device_id: String,
+    pub device_name: String,
+    pub captured_at_unix_ms: i64,
+    /// Whether that device was playing when it wrote the queue.
+    pub playing: bool,
+    pub position_ms: u64,
+    pub track_count: u32,
+    pub current_title: String,
+    pub current_artist: String,
+    pub current_duration_ms: Option<u64>,
+}
+
 /// Whether this device holds the account's end-to-end key. The fingerprint is
 /// empty without one; it is safe to show and lets the user compare devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

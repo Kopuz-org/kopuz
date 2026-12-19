@@ -1770,6 +1770,14 @@ impl api::HubApi for LocalApi {
         self.hub_sync()?.sync_now().await
     }
 
+    async fn hub_queue_handoffs(&self) -> Result<Vec<api::HubQueueHandoff>, ApiError> {
+        self.hub_sync()?.queue_handoffs().await
+    }
+
+    async fn hub_resume_handoff(&self, device_id: String, play: bool) -> Result<(), ApiError> {
+        self.hub_sync()?.resume_handoff(&device_id, play).await
+    }
+
     async fn hub_account_key_status(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
         self.hub()?.account_key_status().await
     }

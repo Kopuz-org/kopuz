@@ -6,6 +6,7 @@
 //! password, OAuth (loopback PKCE + explicit), and Passkey flows.
 
 pub(crate) mod crypto;
+pub(crate) mod handoff;
 pub(crate) mod jam;
 pub(crate) mod playlist_crdt;
 pub(crate) mod playlist_sync;

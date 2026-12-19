@@ -76,7 +76,7 @@ impl PlaylistSync {
         self.hlc.fetch_max(hlc_ms, Ordering::SeqCst);
     }
 
-    fn next_hlc(&self) -> i64 {
+    pub(crate) fn next_hlc(&self) -> i64 {
         let now = super::sync::unix_now_ms();
         let mut current = self.hlc.load(Ordering::SeqCst);
         loop {

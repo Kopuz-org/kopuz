@@ -390,6 +390,34 @@ pub fn hub_sync_status_from_proto(v: &HubSyncStatus) -> api::HubSyncStatus {
     }
 }
 
+pub fn hub_queue_handoff_to_proto(v: &api::HubQueueHandoff) -> HubQueueHandoff {
+    HubQueueHandoff {
+        device_id: v.device_id.clone(),
+        device_name: v.device_name.clone(),
+        captured_at_unix_ms: v.captured_at_unix_ms,
+        playing: v.playing,
+        position_ms: v.position_ms,
+        track_count: v.track_count,
+        current_title: v.current_title.clone(),
+        current_artist: v.current_artist.clone(),
+        current_duration_ms: v.current_duration_ms,
+    }
+}
+
+pub fn hub_queue_handoff_from_proto(v: &HubQueueHandoff) -> api::HubQueueHandoff {
+    api::HubQueueHandoff {
+        device_id: v.device_id.clone(),
+        device_name: v.device_name.clone(),
+        captured_at_unix_ms: v.captured_at_unix_ms,
+        playing: v.playing,
+        position_ms: v.position_ms,
+        track_count: v.track_count,
+        current_title: v.current_title.clone(),
+        current_artist: v.current_artist.clone(),
+        current_duration_ms: v.current_duration_ms,
+    }
+}
+
 pub fn hub_account_key_status_to_proto(v: &api::HubAccountKeyStatus) -> HubAccountKeyStatus {
     HubAccountKeyStatus {
         present: v.present,

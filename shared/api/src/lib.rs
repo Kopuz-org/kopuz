@@ -44,9 +44,9 @@ pub use events::{
 };
 pub use hub::{
     HubAccountKeyStatus, HubAuthResult, HubDeviceInfo, HubLinkedIdentity, HubOauthCompleteRequest,
-    HubOauthProvider, HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubSyncStatus,
-    HubUserProfile, JamControlPolicy, JamMemberInfo, JamPlaybackInfo, JamRoomState, JamStatus,
-    JamTrackInfo,
+    HubOauthProvider, HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubQueueHandoff,
+    HubStatus, HubSyncStatus, HubUserProfile, JamControlPolicy, JamMemberInfo, JamPlaybackInfo,
+    JamRoomState, JamStatus, JamTrackInfo,
 };
 pub use jobs::{
     DownloadCandidate, DownloadHistoryEntry, DownloadItemState, DownloadItemStatus, DownloadState,
@@ -918,6 +918,12 @@ pub trait HubApi: Send + Sync {
     async fn hub_sync_status(&self) -> Result<HubSyncStatus, ApiError>;
 
     async fn hub_sync_now(&self) -> Result<HubSyncStatus, ApiError>;
+
+    /// Other devices' last queues, newest first.
+    async fn hub_queue_handoffs(&self) -> Result<Vec<HubQueueHandoff>, ApiError>;
+
+    /// Replace the local queue with `device_id`'s, paused unless `play`.
+    async fn hub_resume_handoff(&self, device_id: String, play: bool) -> Result<(), ApiError>;
 
     async fn hub_account_key_status(&self) -> Result<HubAccountKeyStatus, ApiError>;
 
