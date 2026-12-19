@@ -395,6 +395,7 @@ private struct LargeSeekBar: View {
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.6))
             }
+            .playbackDirection()
         }
     }
 }
@@ -435,6 +436,7 @@ private struct LargeTransport: View {
         .buttonStyle(.borderless)
         .tint(.white)
         .disabled(daemon.track == nil)
+        .playbackDirection()
     }
 }
 

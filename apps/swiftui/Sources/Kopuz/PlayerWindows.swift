@@ -398,6 +398,7 @@ private struct MiniPlayer: View {
                     PlaybackClock(duration: daemon.duration, position: position)
                 }
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .playbackDirection()
             }
         }
         .labelStyle(.iconOnly)

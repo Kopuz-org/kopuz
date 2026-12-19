@@ -366,6 +366,7 @@ private struct SeekRow: View {
             .font(.system(size: 11).monospacedDigit())
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            .playbackDirection()
         }
     }
 }
@@ -413,6 +414,14 @@ struct Transport: View {
         }
         .labelStyle(.iconOnly)
         .disabled(daemon.track == nil)
+        .playbackDirection()
+    }
+}
+
+extension View {
+    /// Transport buttons and the timeline follow tape direction, which the HIG keeps left to right in right-to-left languages.
+    func playbackDirection() -> some View {
+        environment(\.layoutDirection, .leftToRight)
     }
 }
 
