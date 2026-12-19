@@ -1,0 +1,214 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
+
+Item {
+    id: page
+    property string category: Nav.settings
+    onCategoryChanged: Nav.settings = category
+
+    readonly property var categories: [
+        { id: "general", icon: "settings", label: Api.t("settings_general"), page: "SettingsGeneral.qml" },
+        { id: "interface", icon: "tune", label: Api.t("settings_interface"), page: "SettingsInterface.qml" },
+        { id: "playback", icon: "play", label: Api.t("settings_group_playback"), page: "SettingsPlayback.qml" },
+        { id: "sound", icon: "tune", label: qsTr("Sound"), page: "SettingsSound.qml" },
+        { id: "lyrics", icon: "lyrics", label: Api.t("lyrics"), page: "SettingsLyrics.qml" },
+        { id: "sources", icon: "library", label: Api.t("sources"), page: "SettingsSources.qml" },
+        { id: "account", icon: "person", label: Api.t("source_account"), page: "SettingsAccount.qml" },
+        { id: "integrations", icon: "link", label: qsTr("Integrations"), page: "SettingsIntegrations.qml" },
+        { id: "plugins", icon: "extension", label: Api.t("plugins"), page: "SettingsPlugins.qml" },
+        { id: "advanced", icon: "build", label: qsTr("Advanced"), page: "SettingsAdvanced.qml" }
+    ]
+
+    readonly property bool compact: width < 820 || (!Theme.material && Store.config.settingsLayout === "SETTINGS_LAYOUT_TOP_BAR")
+    readonly property var current: categories.find(item => item.id === category) || categories[0]
+    readonly property string query: search.text.trim().toLowerCase()
+    readonly property var entries: {
+        const list = []
+        for (let i = 0; i < categories.length; ++i) {
+            const section = categories[i]
+            if (!query || section.label.toLowerCase().includes(query))
+                list.push({ section, label: section.label })
+            const loader = pages.itemAt(i)
+            if (query && loader && loader.item)
+                list.push(...loader.item.matches(query, section))
+        }
+        return list
+    }
+
+    function choose(entry) {
+        category = entry.section.id
+        search.text = ""
+        if (entry.target)
+            pages.itemAt(categories.indexOf(entry.section)).item.reveal(entry.target)
+    }
+
+    GridLayout {
+        anchors.fill: parent
+        anchors.leftMargin: page.compact ? 12 : Math.max(16, (page.width - 1100) / 2)
+        anchors.rightMargin: page.compact ? 12 : Math.max(16, (page.width - 1100) / 2)
+        columns: page.compact ? 1 : 2
+        columnSpacing: 12
+        rowSpacing: 0
+
+        ColumnLayout {
+            Layout.fillWidth: page.compact
+            Layout.fillHeight: !page.compact
+            Layout.preferredWidth: page.compact ? 0 : 254
+            Layout.minimumWidth: 0
+            Layout.topMargin: 16
+            Layout.bottomMargin: 12
+            spacing: 16
+
+            AppText {
+                visible: !page.compact
+                Layout.leftMargin: 12
+                text: Api.t("settings")
+                font.pixelSize: Theme.font.headline
+                font.weight: Font.DemiBold
+                color: Theme.m3onSurface
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TextButton {
+                    objectName: "settingsCategories"
+                    visible: page.compact
+                    icon: "expand_more"
+                    text: page.current.label
+                    kind: "tonal"
+                    onClicked: Nav.menu(page.categories.map(section => ({
+                        label: section.label, icon: section.icon, checked: page.category === section.id,
+                        action: () => page.choose({ section })
+                    })), this, 0, height)
+                }
+                SearchBar {
+                    id: search
+                    objectName: "settingsSearch"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    placeholder: Api.t("settings_search")
+                    onAccepted: if (page.entries.length) page.choose(page.entries[0])
+                }
+            }
+
+            Loader {
+                active: !page.compact
+                visible: active
+                Layout.fillHeight: true
+                Layout.fillWidth: true
+                Layout.minimumHeight: 0
+                sourceComponent: navigation
+            }
+        }
+
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumWidth: 0
+            Layout.minimumHeight: 0
+
+            Repeater {
+                id: pages
+                model: page.categories
+                delegate: Loader {
+                    required property var modelData
+                    readonly property bool current: modelData.id === page.current.id
+                    objectName: current ? "settingsPane" : ""
+                    anchors.fill: parent
+                    active: current || !!page.query
+                    asynchronous: !current
+                    source: modelData.page
+                    enabled: current && !(page.compact && page.query)
+                    opacity: enabled ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.anim.effects } }
+                }
+            }
+            Loader {
+                anchors.fill: parent
+                active: page.compact && !!page.query
+                visible: active
+                sourceComponent: navigation
+            }
+        }
+    }
+
+    Component {
+        id: navigation
+        ListView {
+            id: list
+            clip: true
+            model: page.entries
+            spacing: 3
+            boundsBehavior: Flickable.StopAtBounds
+            property Wheel wheel: Wheel { flick: list }
+            Controls.ScrollBar.vertical: ThemedScrollBar {}
+
+            AppText {
+                visible: list.count === 0
+                anchors.centerIn: parent
+                text: qsTr("No matching settings")
+                color: Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.larger
+            }
+            delegate: Controls.ItemDelegate {
+                id: entry
+                required property var modelData
+                required property int index
+                readonly property bool selected: !page.query && page.category === modelData.section.id
+                readonly property bool head: index === 0 || (!page.query && (index === 5 || index === 8))
+                readonly property bool tail: index === list.count - 1 || (!page.query && (index === 4 || index === 7))
+                width: list.width - 8
+                height: page.query ? 64 : Math.max(46, Math.min(54, (list.height - 28) / page.categories.length))
+                topInset: head && index > 0 ? 6 : 0
+                leftPadding: 16
+                rightPadding: 12
+                topPadding: topInset
+                bottomPadding: 0
+                Accessible.name: modelData.label
+                onClicked: page.choose(modelData)
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                background: Rectangle {
+                    readonly property real outer: entry.down ? 12 : 22
+                    topLeftRadius: entry.head || entry.selected ? outer : 5
+                    topRightRadius: topLeftRadius
+                    bottomLeftRadius: entry.tail || entry.selected ? outer : 5
+                    bottomRightRadius: bottomLeftRadius
+                    color: entry.selected ? Theme.secondaryContainer : entry.hovered || entry.visualFocus
+                        ? Theme.surfaceContainerHighest : Theme.surfaceContainerLow
+                    Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+                    Behavior on topLeftRadius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
+                    Behavior on bottomLeftRadius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
+                }
+                contentItem: RowLayout {
+                    spacing: 12
+                    Icon {
+                        name: entry.modelData.section.icon
+                        color: entry.selected ? Theme.m3onSecondaryContainer : Theme.primary
+                        size: 20
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        AppText {
+                            Layout.fillWidth: true
+                            text: entry.modelData.label
+                            color: entry.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                            font.pixelSize: 14
+                            font.weight: entry.selected ? Font.Bold : Font.Medium
+                            elide: Text.ElideRight
+                        }
+                        AppText {
+                            visible: !!entry.modelData.target
+                            Layout.fillWidth: true
+                            text: entry.modelData.section.label
+                            color: Theme.m3onSurfaceVariant
+                            font.pixelSize: Theme.font.smaller
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

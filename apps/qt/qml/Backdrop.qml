@@ -1,0 +1,41 @@
+import QtQuick
+import QtQuick.Effects
+
+Item {
+    id: backdrop
+    readonly property string custom: Store.config.customBackgroundPath || ""
+    readonly property var art: Store.track ? Store.track.artwork || null : null
+    readonly property string image: !Theme.backdrop ? "" : custom ? Api.fileUrl(custom) : Api.art(art, true)
+    readonly property real darkening: Math.max(0, Math.min(95, Store.config.coverArtDarkening === undefined ? 60 : Store.config.coverArtDarkening)) / 100
+    readonly property real blurPixels: Math.max(0, Math.min(100, Store.config.coverArtBlur || 0))
+
+    visible: Theme.backdrop
+    clip: true
+
+    Image {
+        id: picture
+        anchors.fill: parent
+        source: backdrop.image
+        sourceSize: Qt.size(1440, 1440)
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        cache: true
+        visible: backdrop.blurPixels === 0
+        opacity: status === Image.Ready ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.anim.large } }
+    }
+    MultiEffect {
+        anchors.fill: parent
+        source: picture
+        visible: backdrop.blurPixels > 0 && picture.status === Image.Ready
+        autoPaddingEnabled: false
+        blurEnabled: true
+        blurMax: 64
+        blur: Math.min(1, backdrop.blurPixels / 64)
+    }
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.surface
+        opacity: backdrop.darkening
+    }
+}
