@@ -828,6 +828,9 @@ async fn wait_for_sync_wake(
 }
 
 #[cfg(test)]
+mod live_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::pin::Pin;
@@ -847,6 +850,10 @@ mod tests {
     struct MockSyncStore {
         snapshot: SnapshotResponse,
         ops: Vec<EncryptedOp>,
+        /// Bumped on every write, as the hub's `updated_at` is.
+        stamp: i64,
+        /// Another device's write that lands just before the next guarded put.
+        intercept: Option<SnapshotResponse>,
     }
 
     #[derive(Clone, Default)]
@@ -931,13 +938,29 @@ mod tests {
             request: Request<PutSnapshotRequest>,
         ) -> Result<Response<SnapshotMeta>, Status> {
             let req = request.into_inner();
+            let mut store = self.store.lock().await;
+            if let Some(expected) = req.expected_updated_at_unix_ms {
+                if let Some(mut other) = store.intercept.take() {
+                    store.stamp += 1;
+                    if let Some(meta) = other.meta.as_mut() {
+                        meta.updated_at_unix_ms = store.stamp;
+                    }
+                    store.snapshot = other;
+                }
+                let current = store.snapshot.meta.as_ref().map(|m| m.updated_at_unix_ms);
+                if !store.snapshot.found || current != Some(expected as i64) {
+                    return Err(Status::aborted("stale"));
+                }
+            }
+            store.stamp += 1;
             let meta = SnapshotMeta {
                 kind: req.kind,
                 device_id: req.device_id,
                 key_version: req.key_version,
+                updated_at_unix_ms: store.stamp,
                 ..Default::default()
             };
-            self.store.lock().await.snapshot = SnapshotResponse {
+            store.snapshot = SnapshotResponse {
                 found: true,
                 meta: Some(meta.clone()),
                 ciphertext: req.ciphertext,
@@ -1104,6 +1127,99 @@ mod tests {
         assert!(sync.db.frontend_prefs("legacy").await.unwrap().is_empty());
     }
 
+    async fn attach_layout_profile(sync: &HubSyncService) -> Arc<crate::PrefsService> {
+        let sources = crate::SourceService::new(
+            sync.db.clone(),
+            sync.session.clone(),
+            sync.hub.config.clone(),
+            sync.session.sources(),
+        );
+        let prefs = crate::PrefsService::new(sync.db.clone(), sync.session.clone());
+        sync.attach_profile(crate::hub::profile::ProfileSync::new(
+            prefs.clone(),
+            sources,
+            Arc::new(crate::PluginService::default()),
+        ));
+        prefs
+    }
+
+    async fn set_layout(prefs: &crate::PrefsService, key: &str, value: &str) {
+        prefs
+            .set(
+                "gpui",
+                vec![api::PrefEntry {
+                    key: key.into(),
+                    value: Some(format!("{value:?}")),
+                }],
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn layout(sync: &HubSyncService) -> std::collections::BTreeMap<String, String> {
+        sync.db
+            .frontend_prefs("gpui")
+            .await
+            .unwrap()
+            .into_iter()
+            .collect()
+    }
+
+    /// Another device writes the profile between this one's read and its
+    /// guarded write: the write is refused, and the retry merges again so no
+    /// device's edit is lost.
+    #[tokio::test]
+    async fn a_device_that_loses_the_write_race_merges_and_retries() {
+        let server = MockSyncServer::default();
+        let url = serve_sync(server.clone()).await;
+        let (_dir_a, _a, a) = build_device(&url, "device-a").await;
+        let (_dir_b, _b, b) = build_device(&url, "device-b").await;
+        let prefs_a = attach_layout_profile(&a).await;
+        let prefs_b = attach_layout_profile(&b).await;
+        let sync = |device: &Arc<HubSyncService>| {
+            let device = device.clone();
+            async move {
+                device
+                    .profile
+                    .get()
+                    .unwrap()
+                    .sync(&device.hub)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        set_layout(&prefs_a, "nav", "a").await;
+        sync(&a).await;
+        sync(&b).await;
+        assert_eq!(layout(&b).await["nav"], "\"a\"");
+
+        set_layout(&prefs_b, "nav", "b").await;
+        set_layout(&prefs_a, "panel", "a").await;
+        sync(&a).await;
+        let second = server.store.lock().await.snapshot.clone();
+        set_layout(&prefs_a, "player", "a").await;
+        sync(&a).await;
+        {
+            let mut store = server.store.lock().await;
+            let third = std::mem::replace(&mut store.snapshot, second);
+            store.intercept = Some(third);
+        }
+
+        sync(&b).await;
+        assert!(
+            server.store.lock().await.intercept.is_none(),
+            "b's first guarded write met the intercepted one"
+        );
+        sync(&a).await;
+        for device in [&a, &b] {
+            let layout = layout(device).await;
+            assert_eq!(layout["nav"], "\"b\"");
+            assert_eq!(layout["panel"], "\"a\"");
+            assert_eq!(layout["player"], "\"a\"");
+        }
+    }
+
     #[tokio::test]
     async fn another_gpui_device_restores_only_portable_settings() {
         let server = MockSyncServer::default();
@@ -1262,124 +1378,5 @@ mod tests {
                 .await
                 .expect("check fav on b")
         );
-    }
-
-    /// Runs against a real hub: `KOPUZ_TEST_HUB_URL=http://localhost:50051
-    /// cargo test -p kopuz-daemon --lib live_hub -- --ignored`. Registers a
-    /// throwaway account.
-    #[tokio::test]
-    #[ignore = "needs a running Kopuzer hub"]
-    async fn live_hub_conditional_snapshots_and_playlist_ops() {
-        let Ok(url) = std::env::var("KOPUZ_TEST_HUB_URL") else {
-            return;
-        };
-        let (_dir, _db, sync) = build_device(&url, "live-test-device").await;
-        let email = format!(
-            "kopuz-live-{}@example.invalid",
-            uuid::Uuid::new_v4().simple()
-        );
-        sync.hub
-            .register(
-                email,
-                "correct horse battery staple".into(),
-                "Live test".into(),
-            )
-            .await
-            .expect("register on the hub");
-        sync.hub.create_account_key().await.expect("account key");
-        let (device_id, _, _, _) = sync.hub.ensure_device_identity().await.unwrap();
-
-        let put = |expected: Option<u64>| PutSnapshotRequestLive {
-            device_id: device_id.clone(),
-            expected,
-        };
-        let first = super::super::snapshot::put(&sync.hub, put(None).into())
-            .await
-            .expect("unconditional put")
-            .expect("written");
-        let stamp = u64::try_from(first.updated_at_unix_ms).unwrap();
-        assert!(
-            super::super::snapshot::put(&sync.hub, put(Some(stamp)).into())
-                .await
-                .expect("guarded put")
-                .is_some(),
-            "a write against the current stamp succeeds"
-        );
-        assert!(
-            super::super::snapshot::put(&sync.hub, put(Some(stamp)).into())
-                .await
-                .expect("stale put")
-                .is_none(),
-            "a write against a stale stamp is refused"
-        );
-
-        let source = config::Source::default();
-        let playlist = uuid::Uuid::new_v4().to_string();
-        sync.db
-            .upsert_playlist_meta(&source, &playlist, "Live", None, None)
-            .await
-            .unwrap();
-        sync.db
-            .set_playlist_tracks(
-                &source,
-                &playlist,
-                &[reader::PlaylistEntry::of("/m/x.flac")],
-            )
-            .await
-            .unwrap();
-        assert!(sync.capture_playlists().await.unwrap() > 0);
-        sync.push_pending().await.expect("push playlist ops");
-
-        let (user_id, key) = sync.hub.e2ee_key(SYNC_DOMAIN).unwrap();
-        let pulled = sync
-            .hub
-            .authed_channel_rpc(|channel, token| async move {
-                let req = authed_request(
-                    PullOpsRequest {
-                        since_server_seq: 0,
-                        limit: 100,
-                        namespace: String::new(),
-                    },
-                    &token,
-                )?;
-                SyncServiceClient::new(channel)
-                    .pull_ops(req)
-                    .await
-                    .map(|r| r.into_inner().ops)
-            })
-            .await
-            .expect("pull");
-        let dir = tempfile::tempdir().unwrap();
-        let other = db::init(&dir.path().join("other.db")).await.unwrap();
-        let receiver =
-            super::super::playlist_sync::PlaylistSync::new(other.clone(), sync.session.clone());
-        let refs: Vec<&EncryptedOp> = pulled
-            .iter()
-            .filter(|op| super::super::playlist_sync::is_contract_namespace(&op.namespace))
-            .collect();
-        assert!(!refs.is_empty(), "the hub kept the playlist ops");
-        receiver.apply_remote(&user_id, &key, &refs).await.unwrap();
-        let store = other.load_playlists(&source).await.unwrap();
-        assert_eq!(store.playlists[0].name, "Live");
-        assert_eq!(store.playlists[0].tracks, ["/m/x.flac"]);
-    }
-
-    struct PutSnapshotRequestLive {
-        device_id: String,
-        expected: Option<u64>,
-    }
-
-    impl From<PutSnapshotRequestLive> for PutSnapshotRequest {
-        fn from(live: PutSnapshotRequestLive) -> Self {
-            PutSnapshotRequest {
-                device_id: live.device_id,
-                kind: "kopuz-live-test-v1".into(),
-                through_server_seq: 0,
-                ciphertext: vec![1, 2, 3],
-                nonce: vec![0; 12],
-                key_version: 1,
-                expected_updated_at_unix_ms: live.expected,
-            }
-        }
     }
 }
