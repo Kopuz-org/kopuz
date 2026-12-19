@@ -41,8 +41,16 @@ object MediaSessionHelper {
     // Set when a *transient* loss (call, nav prompt) paused us, so we resume on the
     // matching AUDIOFOCUS_GAIN. A permanent loss clears it.
     private var resumeOnFocusGain = false
+    private var ducking = false
+
+    private fun duck(enabled: Boolean) {
+        if (ducking == enabled) return
+        ducking = enabled
+        MediaReceiver.nativeOnAction(if (enabled) "duck" else "unduck")
+    }
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        duck(change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 // Another app took over for good — pause, don't auto-resume, and drop
@@ -51,9 +59,7 @@ object MediaSessionHelper {
                 hasFocus = false
                 MediaReceiver.nativeOnAction("pause")
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                // We requested willPauseWhenDucked, so duck collapses into pause.
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 resumeOnFocusGain = wasPlaying
                 MediaReceiver.nativeOnAction("pause")
             }
@@ -116,6 +122,8 @@ object MediaSessionHelper {
             nm(app).createNotificationChannel(channel)
         }
 
+        publishedMeta = null
+        publishedState = null
         session = MediaSession(app, "kopuz").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = MediaReceiver.nativeOnAction("play")
@@ -171,6 +179,7 @@ object MediaSessionHelper {
         val s = session ?: return
         synchronized(stateLock) {
             notReady = true
+            publishedState = null
             s.setPlaybackState(
                 PlaybackState.Builder()
                     .setState(PlaybackState.STATE_ERROR, 0, 0f)
@@ -188,6 +197,7 @@ object MediaSessionHelper {
         synchronized(stateLock) {
             if (!notReady) return
             notReady = false
+            publishedState = null
             s.setPlaybackState(
                 PlaybackState.Builder()
                     .setState(PlaybackState.STATE_NONE, 0, 0f)
@@ -199,16 +209,25 @@ object MediaSessionHelper {
 
     // Artwork is cached by path so we don't decode on every update.
     // @Volatile because loadArt runs on a background thread (see updateNowPlaying).
+    private val artLock = Any()
     @Volatile private var cachedArtPath: String? = null
     @Volatile private var cachedArtBitmap: Bitmap? = null
+
+    // One lock for the generation check, the publish and teardown, so a stop cannot land between them.
+    private val renderLock = Any()
 
     // Bumped on every updateNowPlaying call so a slow background artwork load can
     // tell whether it's still the current track before re-rendering.
     @Volatile private var generation = 0L
+    @Volatile private var playbackSpeed = 1f
+
+    private fun cachedArt(path: String?): Bitmap? = synchronized(artLock) {
+        if (path != null && path == cachedArtPath) cachedArtBitmap else null
+    }
 
     private fun loadArt(path: String?): Bitmap? {
         if (path == null) return null
-        if (path == cachedArtPath) return cachedArtBitmap
+        synchronized(artLock) { if (path == cachedArtPath) return cachedArtBitmap }
         val bmp = try {
             if (path.startsWith("http://") || path.startsWith("https://")) {
                 val conn = java.net.URL(path).openConnection() as java.net.HttpURLConnection
@@ -224,8 +243,12 @@ object MediaSessionHelper {
                 BitmapFactory.decodeFile(path)
             }
         } catch (_: Exception) { null }
-        cachedArtPath = path
-        cachedArtBitmap = bmp
+        if (bmp != null) {
+            synchronized(artLock) {
+                cachedArtPath = path
+                cachedArtBitmap = bmp
+            }
+        }
         return bmp
     }
 
@@ -250,19 +273,24 @@ object MediaSessionHelper {
 
     @Volatile private var lastRender: LastRender? = null
 
+    /** What the session last published, so an unchanged update is not sent again. */
+    private var publishedMeta: List<Any?>? = null
+    private var publishedState: List<Any?>? = null
+
+    /** The host's own now-playing surfaces (a widget, a tile), told each time the session changes. */
     @JvmStatic
-    fun updateModes(context: Context, shuffle: Boolean, repeat: Int) {
+    @Volatile
+    var surfaces: ((title: String, artist: String, playing: Boolean, art: Bitmap?) -> Unit)? = null
+
+    @JvmStatic
+    fun updateModes(context: Context, shuffle: Boolean, repeat: Int): Unit = synchronized(renderLock) {
         if (shuffle == shuffleOn && repeat == repeatMode) return
         shuffleOn = shuffle
         repeatMode = repeat
         val last = lastRender ?: return
         // Cached art only: this runs on the caller's thread, and loadArt would go to
         // disk or the network for anything else.
-        val art = if (last.artworkPath != null && last.artworkPath == cachedArtPath) {
-            cachedArtBitmap
-        } else {
-            null
-        }
+        val art = cachedArt(last.artworkPath)
         render(
             context, last.title, last.artist, last.album, last.durationMs,
             last.positionMs, last.playing, art,
@@ -278,8 +306,10 @@ object MediaSessionHelper {
         durationMs: Long,
         positionMs: Long,
         playing: Boolean,
+        speed: Float,
         artworkPath: String?,
-    ) {
+    ): Unit = synchronized(renderLock) {
+        playbackSpeed = if (speed > 0f) speed else 1f
         lastRender =
             LastRender(title, artist, album, durationMs, positionMs, playing, artworkPath)
         // Grab focus + arm the noisy receiver as soon as we start playing.
@@ -293,16 +323,28 @@ object MediaSessionHelper {
         // Render immediately with already-cached art so the calling (player) thread
         // never blocks on artwork I/O. Anything not cached is fetched off-thread and
         // re-rendered — but only if this is still the current track.
-        val cached = if (artworkPath != null && artworkPath == cachedArtPath) cachedArtBitmap else null
+        val cached = cachedArt(artworkPath)
         render(context, title, artist, album, durationMs, positionMs, playing, cached)
-        if (artworkPath != null && artworkPath != cachedArtPath) {
+        if (artworkPath != null && cached == null) {
             Thread {
                 val art = loadArt(artworkPath)
-                if (gen == generation) {
-                    render(context, title, artist, album, durationMs, positionMs, playing, art)
-                }
+                renderIfCurrent(gen, context, title, artist, album, durationMs, positionMs, playing, art)
             }.apply { isDaemon = true }.start()
         }
+    }
+
+    private fun renderIfCurrent(
+        gen: Long,
+        context: Context,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        positionMs: Long,
+        playing: Boolean,
+        art: Bitmap?,
+    ): Unit = synchronized(renderLock) {
+        if (gen == generation) render(context, title, artist, album, durationMs, positionMs, playing, art)
     }
 
     // Dotted glyph for active, plain for off — a custom action renders as an icon
@@ -324,6 +366,7 @@ object MediaSessionHelper {
 
     private fun shuffleLabel() = if (shuffleOn) "Shuffle: on" else "Shuffle: off"
 
+    // Callers hold renderLock.
     private fun render(
         context: Context,
         title: String,
@@ -345,7 +388,11 @@ object MediaSessionHelper {
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, art)
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
         }
-        s.setMetadata(metaBuilder.build())
+        val meta = listOf(title, artist, album, durationMs, art)
+        if (meta != publishedMeta) {
+            publishedMeta = meta
+            s.setMetadata(metaBuilder.build())
+        }
 
         val stateVal = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         var actions = PlaybackState.ACTION_PLAY or
@@ -361,7 +408,7 @@ object MediaSessionHelper {
             actions = actions or PlaybackState.ACTION_SEEK_TO
         }
         val state = PlaybackState.Builder()
-            .setState(stateVal, positionMs, if (playing) 1f else 0f)
+            .setState(stateVal, positionMs, if (playing) playbackSpeed else 0f)
             .setActions(actions)
             .addCustomAction(
                 PlaybackState.CustomAction.Builder(
@@ -374,10 +421,15 @@ object MediaSessionHelper {
                 ).build()
             )
             .build()
+        val published = listOf(stateVal, positionMs, actions, shuffleOn, repeatMode, playbackSpeed)
         synchronized(stateLock) {
             notReady = false
-            s.setPlaybackState(state)
+            if (published != publishedState) {
+                publishedState = published
+                s.setPlaybackState(state)
+            }
         }
+        surfaces?.invoke(title, artist, playing, art)
 
         val playPauseIcon =
             if (playing) android.R.drawable.ic_media_pause
@@ -446,7 +498,12 @@ object MediaSessionHelper {
     }
 
     @JvmStatic
-    fun stopSession(context: Context) {
+    fun isPlaying(): Boolean = wasPlaying
+
+    @JvmStatic
+    fun stopSession(context: Context): Unit = synchronized(renderLock) {
+        generation++
+        lastRender = null
         pendingNotification = null
         wasPlaying = false
         resumeOnFocusGain = false
@@ -454,8 +511,11 @@ object MediaSessionHelper {
         unregisterNoisy(context)
         MusicService.stop(context)
         nm(context).cancel(NOTIF_ID)
+        surfaces?.invoke("", "", false, null)
         synchronized(stateLock) {
             notReady = false
+            publishedState = null
+            publishedMeta = null
             session?.setPlaybackState(
                 PlaybackState.Builder()
                     .setState(PlaybackState.STATE_STOPPED, 0, 1f)
@@ -466,7 +526,10 @@ object MediaSessionHelper {
     }
 
     @JvmStatic
-    fun release(context: Context) {
+    fun release(context: Context): Unit = synchronized(renderLock) {
+        generation++
+        lastRender = null
+        wasPlaying = false
         abandonFocus()
         unregisterNoisy(context)
         session?.release()
@@ -484,9 +547,6 @@ object MediaSessionHelper {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
                 .setOnAudioFocusChangeListener(focusListener)
-                // We can't lower volume from here (cpal writes the device directly),
-                // so collapse "duck" into a clean pause.
-                .setWillPauseWhenDucked(true)
                 .build()
             focusRequest = req
             am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
@@ -501,6 +561,7 @@ object MediaSessionHelper {
     }
 
     private fun abandonFocus() {
+        duck(false)
         val am = audioManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             focusRequest?.let { am.abandonAudioFocusRequest(it) }

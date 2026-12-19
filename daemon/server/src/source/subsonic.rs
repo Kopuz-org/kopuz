@@ -173,9 +173,11 @@ impl SubsonicSource {
         let mut play_history = Vec::new();
         let mut seen = HashSet::new();
         let mut offset = 0;
+        let page_size = if self.client.bandcamp { 100 } else { SONG_PAGE };
         loop {
-            let page = match self.client.search_all_songs_page(offset, SONG_PAGE).await {
+            let page = match self.client.search_all_songs_page(offset, page_size).await {
                 Ok(page) => page,
+                Err(SourceError::Auth) => return Err(SourceError::Auth),
                 Err(_) if offset == 0 => return Ok(None),
                 Err(error) => return Err(error),
             };
@@ -183,6 +185,7 @@ impl SubsonicSource {
                 break;
             }
             let count = page.len();
+            let previous = tracks.len();
             for song in page {
                 if !seen.insert(song.id.clone()) {
                     continue;
@@ -202,8 +205,13 @@ impl SubsonicSource {
             }
             offset += count;
             on_progress(format!("Synced {} tracks", tracks.len()));
-            if count < SONG_PAGE {
+            if count < page_size {
                 break;
+            }
+            if tracks.len() == previous {
+                return Err(SourceError::Backend(
+                    "Subsonic search repeated a full page".into(),
+                ));
             }
         }
         Ok((!tracks.is_empty()).then_some((tracks, track_stats, play_history)))
@@ -463,6 +471,18 @@ impl MediaSource for SubsonicSource {
     }
 
     fn capabilities(&self) -> Capabilities {
+        if self.client.bandcamp {
+            return Capabilities {
+                play_queue: false,
+                external_devices: false,
+                stream_quality: false,
+                ratings: false,
+                radio: RadioSeeds::NONE,
+                radio_stations: false,
+                sonic_path: false,
+                ..CAPABILITIES
+            };
+        }
         CAPABILITIES
     }
 
@@ -521,8 +541,16 @@ impl MediaSource for SubsonicSource {
         let artists = self.fetch_artists().await.unwrap_or_default();
 
         let mut offset = 0;
+        let mut album_error = None;
         loop {
-            let page = self.client.get_album_list(offset, ALBUM_PAGE).await?;
+            let page = match self.client.get_album_list(offset, ALBUM_PAGE).await {
+                Ok(page) => page,
+                Err(error @ SourceError::Backend(_)) if self.client.bandcamp && offset == 0 => {
+                    album_error = Some(error);
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
             if page.is_empty() {
                 break;
             }
@@ -562,6 +590,40 @@ impl MediaSource for SubsonicSource {
             .fetch_all_songs_via_search(&fallbacks, &on_progress)
             .await?
         {
+            if self.client.bandcamp {
+                let listed: HashSet<_> = fallbacks.values().map(|(id, _, _)| id.as_str()).collect();
+                let mut synthesized = HashMap::<&str, usize>::new();
+                for track in &tracks {
+                    if track.album_id.is_empty() || listed.contains(track.album_id.as_str()) {
+                        continue;
+                    }
+                    let artist_id = track.credits.first().and_then(|credit| credit.id.clone());
+                    if let Some(&index) = synthesized.get(track.album_id.as_str()) {
+                        let album = &mut albums[index];
+                        if album.title.trim().is_empty() {
+                            album.title.clone_from(&track.album);
+                        }
+                        if album.artist.trim().is_empty() && !track.artist.trim().is_empty() {
+                            album.artist.clone_from(&track.artist);
+                            album.artist_key = artist_id.clone();
+                            album.artist_id = artist_id;
+                        }
+                        continue;
+                    }
+                    synthesized.insert(&track.album_id, albums.len());
+                    albums.push(Album {
+                        id: track.album_id.clone(),
+                        title: track.album.clone(),
+                        artist: track.artist.clone(),
+                        genre: String::new(),
+                        year: 0,
+                        cover_path: track.cover.as_ref().map(PathBuf::from),
+                        manual_cover: false,
+                        artist_key: artist_id.clone(),
+                        artist_id,
+                    });
+                }
+            }
             return Ok(LibrarySnapshot {
                 albums,
                 tracks,
@@ -569,6 +631,9 @@ impl MediaSource for SubsonicSource {
                 track_stats,
                 play_history,
             });
+        }
+        if let Some(error) = album_error {
+            return Err(error);
         }
 
         // Plain Subsonic servers reject or ignore empty search3 queries, so fetch
@@ -1494,6 +1559,98 @@ mod tests {
         assert_eq!(release_kind(&["EP".into()]), Some(ReleaseKind::Ep));
         assert_eq!(release_kind(&["Album".into()]), Some(ReleaseKind::Album));
         assert_eq!(release_kind(&[]), None);
+    }
+
+    #[tokio::test]
+    async fn bandcamp_fills_missing_album_fields_only_for_unlisted_albums() {
+        let (url, _) = fake_subsonic(HashMap::from([
+            ("/rest/getAlbumList2.view", subsonic_ok(serde_json::json!({
+                "albumList2": {"album": [{"id": "a", "name": "Listed"}]}
+            }))),
+            ("/rest/search3.view", subsonic_ok(serde_json::json!({
+                "searchResult3": {"song": [
+                    {"id": "1", "title": "First", "albumId": "b"},
+                    {"id": "2", "title": "Second", "albumId": "b", "album": "Found"},
+                    {"id": "3", "title": "Third", "albumId": "b", "album": "Other", "artist": "Ada", "artistId": "ar"},
+                    {"id": "4", "title": "Fourth", "albumId": "a", "album": "Other", "artist": "Guest"}
+                ]}
+            }))),
+        ])).await;
+        let mut source = source_for(&url).await;
+        source.client.bandcamp = true;
+        let albums = source.fetch_library().await.unwrap().albums;
+        assert_eq!(albums.len(), 2);
+        assert_eq!(albums[0].title, "Listed");
+        assert!(albums[0].artist.is_empty());
+        assert_eq!(albums[1].title, "Found");
+        assert_eq!(albums[1].artist, "Ada");
+        assert_eq!(albums[1].artist_id.as_deref(), Some("ar"));
+        assert_eq!(albums[1].artist_key, albums[1].artist_id);
+    }
+
+    #[tokio::test]
+    async fn bandcamp_sync_survives_an_album_list_error_and_keeps_playlist_entries() {
+        let song = serde_json::json!({
+            "id": "s-1", "title": "Track", "albumId": "al-1", "album": "One",
+            "artist": "Ada", "artistId": "ar-1", "coverArt": "art"
+        });
+        let (url, seen) = fake_subsonic(HashMap::from([
+            ("/api/subsonic/rest/ping.view", subsonic_ok(serde_json::json!({}))),
+            ("/api/subsonic/rest/getAlbumList2.view", (500, String::new())),
+            ("/api/subsonic/rest/search3.view", subsonic_ok(serde_json::json!({
+                "searchResult3": { "song": [song, { "id": "s-2", "title": "Two", "albumId": "al-1" }] }
+            }))),
+            ("/api/subsonic/rest/getPlaylists.view", subsonic_ok(serde_json::json!({
+                "playlists": { "playlist": [{"id": "pl-1", "name": "Mix"}] }
+            }))),
+            ("/api/subsonic/rest/getPlaylist.view", subsonic_ok(serde_json::json!({
+                "playlist": { "entry": [song] }
+            }))),
+        ])).await;
+        let mut source = source_for(&format!("{url}/api/subsonic")).await;
+        source.client.bandcamp = true;
+        assert!(matches!(source.validate().await, AuthOutcome::Valid));
+        let snapshot = source.fetch_library().await.unwrap();
+        assert_eq!(snapshot.tracks.len(), 2);
+        assert_eq!(snapshot.albums.len(), 1);
+        assert_eq!(snapshot.albums[0].title, "One");
+        assert_eq!(snapshot.tracks[0].album_id, snapshot.albums[0].id);
+        let playlists = source.fetch_playlists().await.unwrap();
+        let entries = source
+            .fetch_playlist_entries(&playlists[0].id)
+            .await
+            .unwrap();
+        assert_eq!(entries[0].id, snapshot.tracks[0].id);
+        let requests = seen.lock().unwrap();
+        let (_, search, _) = requests
+            .iter()
+            .find(|(_, path, _)| path.contains("/search3.view?"))
+            .unwrap();
+        let url = reqwest::Url::parse(&format!("{url}{search}")).unwrap();
+        let params: HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(params["query"], "");
+        assert_eq!(params["artistOffset"], "0");
+        assert_eq!(params["albumOffset"], "0");
+        assert_eq!(params["songOffset"], "0");
+        assert_eq!(params["f"], "json");
+    }
+
+    #[tokio::test]
+    async fn an_empty_search_cannot_erase_the_collection_after_a_failed_album_listing() {
+        let (url, _) = fake_subsonic(HashMap::from([
+            ("/rest/getAlbumList2.view", (500, String::new())),
+            (
+                "/rest/search3.view",
+                subsonic_ok(serde_json::json!({"searchResult3": {}})),
+            ),
+        ]))
+        .await;
+        let mut source = source_for(&url).await;
+        source.client.bandcamp = true;
+        assert!(matches!(
+            source.fetch_library().await,
+            Err(SourceError::Backend(_))
+        ));
     }
 
     #[tokio::test]

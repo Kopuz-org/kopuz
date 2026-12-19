@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use api::{ArtworkTarget, PlaylistCapability, PlaylistReorder, Table, TrackInfo};
+use api::{ArtworkTarget, PlaylistCapability, PlaylistReorder, QueueContext, Table, TrackInfo};
 use components::format::{t, t_with};
 use components::track_list::{
     NowPlaying, TrackActions, TrackList, TrackListEvent, TrackListOptions,
@@ -19,7 +19,8 @@ use gpui_kit::{
 };
 use link::Link;
 use store::{
-    DownloadsModel, Offline, Pictured, PlaylistsModel, Query, SourcesModel, Target, actions,
+    DownloadsModel, Navigator, Offline, Pictured, PlaylistsModel, Query, QueueModel, Route,
+    SourcesModel, Target, actions,
 };
 
 /// The cover on a phone, where the header stacks into a column above the tracks.
@@ -62,16 +63,28 @@ impl PlaylistDetail {
         });
         // The same song queued from elsewhere should not light up here.
         let list = cx.new(|cx| {
-            TrackList::new(cx).with_options(TrackListOptions {
-                now_playing: NowPlaying::WhenQueued,
-                ..TrackListOptions::default()
-            })
+            TrackList::new(cx)
+                .with_queue_context(QueueContext::Playlist { id: id.to_string() })
+                .with_options(TrackListOptions {
+                    now_playing: NowPlaying::WhenQueued,
+                    ..TrackListOptions::default()
+                })
         });
         commands::bind_track_list(&list, cx);
         let sources = SourcesModel::global(cx);
+        let navigator = Navigator::global(cx);
         let subscriptions = vec![
             cx.observe(&tracks, |this, _, cx| this.adopt_rows(cx)),
             cx.subscribe(&list, Self::on_list_event),
+            cx.observe(&navigator, |this, navigator, cx| {
+                if matches!(
+                    navigator.read(cx).current(),
+                    Route::Playlist(id) if id == &this.id.to_string()
+                ) {
+                    this.refreshed = false;
+                    this.request_refresh(cx);
+                }
+            }),
             cx.observe(&list, |this, list, cx| {
                 let list = list.read(cx);
                 let (collapsed, stacked) = (
@@ -186,8 +199,12 @@ impl PlaylistDetail {
         let id = self.id.to_string();
         match event {
             TrackListEvent::Play(index) => {
-                let keys = self.list.read(cx).keys();
-                actions::play_listing(keys, *index, cx);
+                if self.list.read(cx).matches_queue(cx) {
+                    QueueModel::global(cx)
+                        .update(cx, |queue, cx| queue.jump_physical(*index as u32, cx));
+                } else {
+                    actions::play_context(QueueContext::Playlist { id }, Some(*index as u32), cx);
+                }
             }
             TrackListEvent::RemoveFromPlaylist(indices) => self.remove_rows(indices.clone(), cx),
             TrackListEvent::Delete(keys) => {
@@ -299,6 +316,11 @@ impl Render for PlaylistDetail {
 
         let name = SharedString::from(playlist.name.clone());
         let (cover_id, radio_id) = (self.id.to_string(), self.id.to_string());
+        let play = QueueContext::Playlist {
+            id: self.id.to_string(),
+        };
+        let shuffle = play.clone();
+        let slim = play.clone();
         let picture = Picture::new(playlist.artwork.as_ref(), Pictured::Playlist(name.clone()));
         let menu = menus::menu_for(Target::Playlist {
             id: self.id.clone(),
@@ -335,8 +357,10 @@ impl Render for PlaylistDetail {
             .action(
                 DetailActions::new("playlist", self.keys.clone())
                     .offline(self.offline)
-                    .play(commands::play_all)
-                    .shuffle_play(commands::shuffle_play)
+                    .play(move |_, cx| actions::play_context(play.clone(), None, cx))
+                    .shuffle_play(move |_, cx| {
+                        actions::play_context_with_shuffle(shuffle.clone(), None, Some(true), cx)
+                    })
                     .radio(move |_, _, cx| actions::start_playlist_radio(radio_id.clone(), cx))
                     .download(commands::set_offline)
                     .extra(select_all)
@@ -345,17 +369,14 @@ impl Render for PlaylistDetail {
 
         let body = self.body(self.keys.len(), window, cx);
         let header = match compact && self.collapsed {
-            true => {
-                let keys = self.keys.clone();
-                components::phone::slim_header(
-                    "playlist-slim",
-                    SharedString::from(playlist.name.clone()),
-                    playlist.artwork.as_ref(),
-                    false,
-                    move |_, cx| commands::play_all(&keys, cx),
-                    cx,
-                )
-            }
+            true => components::phone::slim_header(
+                "playlist-slim",
+                SharedString::from(playlist.name.clone()),
+                playlist.artwork.as_ref(),
+                false,
+                move |_, cx| actions::play_context(slim.clone(), None, cx),
+                cx,
+            ),
             false => header.into_any_element(),
         };
         components::page()

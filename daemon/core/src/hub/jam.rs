@@ -341,6 +341,7 @@ impl HubJamService {
         policy: JamControlPolicy,
         seed_current_queue: bool,
     ) -> Result<JamRoomState, ApiError> {
+        self.hub.require_self_hosted().await?;
         if self.with_state(|s| s.room.is_some()) {
             let _ = self.leave().await;
         }
@@ -382,6 +383,7 @@ impl HubJamService {
     }
 
     pub async fn join(&self, invite_code: String) -> Result<JamRoomState, ApiError> {
+        self.hub.require_self_hosted().await?;
         let normalized = normalize_invite_input(&invite_code)?;
         if self.with_state(|s| s.room.is_some()) {
             let _ = self.leave().await;
@@ -428,7 +430,9 @@ impl HubJamService {
                 was_nudged,
             )
         });
-        if let Some(task) = stream_task {
+        if let Some(task) = stream_task
+            && Some(task.id()) != tokio::task::try_id()
+        {
             task.abort();
         }
         if let Some(task) = drift_task {
@@ -440,7 +444,9 @@ impl HubJamService {
                 .player_command(PlayerCommand::SetSpeed { speed: 1.0 })
                 .await;
         }
-        if let Some(room_id) = room_id {
+        if let Some(room_id) = room_id
+            && self.hub.require_self_hosted().await.is_ok()
+        {
             let _ = self
                 .hub
                 .authed_channel_rpc(|channel, token| {
@@ -513,6 +519,7 @@ impl HubJamService {
     }
 
     async fn send_frame(&self, frame: JamClientFrame) -> Result<(), ApiError> {
+        self.hub.require_self_hosted().await?;
         let tx = self
             .with_state(|state| state.outbound.clone())
             .ok_or_else(|| ApiError::invalid_input("not currently connected to a Jam room"))?;
@@ -547,7 +554,12 @@ impl HubJamService {
         let stream_service = this.clone();
         let stream_room_id = room_id;
         let stream_task = tokio::spawn(async move {
-            stream_service.run_jam_stream(stream_room_id).await;
+            let mut settings = stream_service.session.settings_watch();
+            tokio::select! {
+                _ = stream_service.clone().run_jam_stream(stream_room_id) => return,
+                _ = settings.wait_for(|settings| config::is_public_hub(&settings.hub.hub_url)) => {}
+            }
+            let _ = stream_service.leave().await;
         });
 
         let drift_service = this;
@@ -592,6 +604,7 @@ impl HubJamService {
     }
 
     async fn connect_once(&self, room_id: &str) -> Result<(), ApiError> {
+        self.hub.require_self_hosted().await?;
         let (device_id, _, _, _) = self.hub.ensure_device_identity().await?;
         let token = self.hub.access_token().await?;
         let (_, channel) = self.hub.stream_channel().await?;
@@ -1197,7 +1210,8 @@ mod tests {
         );
         let catalog =
             crate::CatalogService::new(database.clone(), session.clone(), library.clone());
-        let hub = HubService::new(config_service, creds, session.clone());
+        config_service.attach_session(session.clone());
+        let hub = HubService::new(config_service.clone(), creds, session.clone());
         let jam = HubJamService::new(hub, session, library, catalog);
 
         let room = jam
@@ -1246,5 +1260,33 @@ mod tests {
         jam.leave().await.expect("leave");
         assert!(jam.status().active.is_none());
         assert_eq!(mock_state.lock().await.left_room.as_deref(), Some("room-1"));
+
+        jam.create("Second".into(), JamControlPolicy::Everyone, false)
+            .await
+            .unwrap();
+        config_service
+            .edit(vec![config::SettingsEdit::Hub(config::HubEdit::HubUrl(
+                config::DEFAULT_HUB_URL.into(),
+            ))])
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while jam.status().active.is_some() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("switching to public sync leaves the self-hosted room");
+        assert_eq!(
+            jam.join("JAM123".into()).await.unwrap_err().code,
+            ErrorCode::Unsupported
+        );
+        assert_eq!(
+            jam.create("Blocked".into(), JamControlPolicy::Everyone, false)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Unsupported
+        );
     }
 }

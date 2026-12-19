@@ -3,7 +3,32 @@
 //! the profile usually has a working one, so a signed-out answer earns one retry.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use server::sources::Sources;
+
+tokio::task_local! {
+    /// The sources an attempt is served from. A replay after a repair runs on
+    /// the exact snapshot that was checked, so a sign-in or a source picked
+    /// while it runs cannot move its writes elsewhere.
+    static PINNED: Arc<Sources>;
+}
+
+/// The sources the running attempt is pinned to, if it is one.
+pub(crate) fn pinned() -> Option<Arc<Sources>> {
+    PINNED.try_with(Arc::clone).ok()
+}
+
+/// Run `attempt` with every source resolution in it reading `sources`, the
+/// ones a caller makes before handing back its future included.
+pub(crate) async fn pinned_to<A: Future>(
+    sources: Arc<Sources>,
+    attempt: impl FnOnce() -> A,
+) -> A::Output {
+    let future = PINNED.sync_scope(sources.clone(), attempt);
+    PINNED.scope(sources, future).await
+}
 
 /// One repair at a time; a failure during a repair waits for it and takes its answer.
 #[derive(Default)]

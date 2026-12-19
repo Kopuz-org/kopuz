@@ -1,11 +1,12 @@
 //! What the player is on, by the ids a card is keyed by.
 
-use api::TrackInfo;
+use api::{QueueContext, TrackInfo};
 
 /// Two albums sharing a title are two albums, so a card is marked by id and never by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Playing {
     track: Option<String>,
+    playlist: Option<String>,
     album: Option<String>,
     artists: Vec<String>,
 }
@@ -14,6 +15,7 @@ impl Playing {
     pub fn of(track: &TrackInfo) -> Self {
         Self {
             track: (!track.key.is_empty()).then(|| track.key.clone()),
+            playlist: None,
             album: (!track.album_id.is_empty()).then(|| track.album_id.clone()),
             artists: track
                 .credits
@@ -23,8 +25,16 @@ impl Playing {
         }
     }
 
-    pub fn track(&self) -> Option<&str> {
-        self.track.as_deref()
+    pub fn with_context(mut self, context: Option<&QueueContext>) -> Self {
+        self.playlist = match context {
+            Some(QueueContext::Playlist { id }) => Some(id.clone()),
+            _ => None,
+        };
+        self
+    }
+
+    pub fn is_playlist(&self, id: &str) -> bool {
+        self.playlist.as_deref() == Some(id)
     }
 
     pub fn is_track(&self, key: &str) -> bool {
@@ -66,6 +76,20 @@ mod tests {
         assert!(playing.is_artist("boc"));
         assert!(!playing.is_artist("Boards of Canada"));
         assert!(playing.is_track("t1"));
+    }
+
+    #[test]
+    fn switching_playlists_on_the_same_song_moves_the_mark() {
+        let from = |id: &str| {
+            Playing::of(&now()).with_context(Some(&QueueContext::Playlist { id: id.into() }))
+        };
+        let first = from("one");
+        let second = from("two");
+        assert_ne!(first, second);
+        assert!(first.is_playlist("one"));
+        assert!(!first.is_playlist("two"));
+        assert!(second.is_playlist("two"));
+        assert!(!Playing::of(&now()).with_context(None).is_playlist("one"));
     }
 
     #[test]

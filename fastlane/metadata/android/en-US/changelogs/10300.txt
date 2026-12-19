@@ -1,0 +1,1 @@
+A native Android app built on Material 3 Expressive. YouTube Music plays without Premium, Kopuz accounts can sync with your desktop, and search, playback speed and settings work as expected.

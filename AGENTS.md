@@ -1,23 +1,22 @@
 # Agent Development Guide
 
-A file for [guiding coding agents](https://agents.md/). Kopuz is a Rust + Dioxus
-music player; one Cargo workspace holds the daemon, laid out by layer under
-`shared/`, `daemon/` and `apps/`, and its two frontends have workspaces of their
-own, the GPUI one in this tree and the legacy one a submodule (see Directory Structure). See
+A file for [guiding coding agents](https://agents.md/). Kopuz is a Rust
+music player with GPUI desktop and Compose Android apps. See
 `CONTRIBUTING.md` for the human process and the
 [wiki](https://github.com/Kopuz-org/kopuz/wiki) for platform setup.
 
 ## Commands
 
-- **Submodules:** `git submodule update --init --recursive` after a clone or a
-  pull that moves `apps/legacy`.
-- **Serve (dev):** `just serve` (= `just legacy serve`) — regenerates Tailwind, then
-  `dx serve` for the legacy app on a debug `kopuzd` and a socket of its own.
+- **Serve (dev):** `just serve` runs the GPUI app on a debug `kopuzd` and a socket of its own.
   Debug builds use a separate `kopuz-debug.db`, so this never touches real data
   (`KOPUZ_DB_PATH` overrides the location).
-- **Build (release):** `just build` (= `just legacy build`).
+- **Build (release):** `just build` (= `just gpui build release`).
 - **GPUI frontend:** `just gpui run` builds it and `kopuzd` and starts both on
   a dev socket; `just gpui` lists the rest. See `apps/kopuz/CLAUDE.md`.
+- **Android app:** `cd apps/android && ./gradlew :app:assembleDebug` cross-compiles
+  the core through `scripts/build-core.sh` and builds the Compose app; it needs
+  the SDK (platform 37.1), NDK 26.3.11579264 and rustup's `aarch64-linux-android`
+  target, and runs outside the nix shell. See `apps/android/README.md`.
 - **Lint (gate):** `cargo clippy --workspace --all-targets -- -D warnings`. Run it
   in **both** debug and `--release` — some code is `cfg`-gated. Prefix with
   `SQLX_OFFLINE=true` if it tries to reach a live DB.
@@ -99,19 +98,9 @@ Three layers, enforced by `scripts/check_layers.nu` (CI):
 - `apps/` — the frontends. `apps/common/` (shared by frontends only) depends only
   on `shared/`; `apps/cli` on `shared/` and `apps/common/`, never on `daemon/`.
 
-The two app frontends are Cargo workspaces of their own, outside this one.
-`apps/kopuz` lives in this repo and names its contract crates by path;
-`apps/legacy` is a git submodule,
-[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy), whose manifests name
-them by git. They reach `kopuzd` over its socket and start it through
-`client::launch` when nothing answers. Both carry version `0.0.0`;
-`scripts/pin-frontend.sh` points them at this checkout and stamps its version,
-which the release, the Nix packages and the AUR source packages all run. Kopuz
-has one version: this workspace's. A change to the GPUI app is a commit here; a
-change to the legacy app is a commit in its repo, then a submodule bump here.
+`apps/kopuz` has its own Cargo workspace. Release builds use `scripts/pin-frontend.sh`
+to stamp the workspace version into the desktop app.
 
-- `apps/legacy` — the legacy Dioxus app, package and binary `kopuz-legacy`
-  (its `kopuz` crate, plus `hooks`, `pages`, `components`, `kopuz_route`).
 - `shared/api` — the client-facing trait and its wire types; `shared/proto` —
   the gRPC schema; `apps/common/client` — the same trait over a socket.
 - `daemon/core` — the core: session, library, catalog, radio, sources,
@@ -124,10 +113,14 @@ change to the legacy app is a commit in its repo, then a submodule bump here.
 - `daemon/server` — `MediaSource` backends, sync, cover resolution.
 - `apps/kopuz/` — the native GPUI frontend: `crates/app` (the `kopuz` binary)
   and its feature crates, a socket-only client, with its patched gpui platform
-  crate in `vendor/` and the Android app in `mobile/`.
+  crate in `vendor/`.
+- `apps/android/` — the native Android frontend: Jetpack Compose on Material 3
+  Expressive (`app/`, a Gradle build) over the daemon core, which `core/` (a
+  cdylib, its own Cargo workspace) boots in the app's process and serves on a
+  Unix socket; the UI speaks the gRPC contract to it like every other frontend.
 - `daemon/player` audio · `daemon/radio` · `daemon/scrobble` · `daemon/discord-presence`
   · `apps/common/i18n` · `shared/utils` (`CoverUrl`, image-URL builders; frontend utilities do not link SQLite).
-- `daemon/player/android-src/` — the Kotlin side of `player`'s Android JNI (media session, playback service, Android Auto, sign-in), compiled into the GPUI Android app (`apps/kopuz/mobile`).
+- `daemon/player/android-src/` — the Kotlin side of `player`'s Android JNI (media session, playback service, Android Auto, sign-in), compiled into the Android app (`apps/android`).
 - `packaging/` (flatpak / AUR / nix) · `scripts/` (codegen + vendor helpers).
 
 ## Issues and PRs

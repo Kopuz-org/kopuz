@@ -11,34 +11,20 @@ use gpui_kit::{
     Anchor, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled, WeakEntity,
     Window, div, px,
 };
-use store::{Chrome, ConfigModel, HubModel, Link, Notices, PlayerModel, SourcesModel};
+use store::{Chrome, Link, Notices, PlayerModel, SourcesModel};
 
 use crate::NowPlaying;
 use crate::bar::utility;
 
 const PANEL_WIDTH: gpui_kit::Pixels = px(280.);
 
-/// The active source's id whenever either the active source has external devices
-/// of its own (and is signed in) or Kopuzer hub remote control is active.
-pub(crate) fn device_source(cx: &App) -> Option<String> {
-    let sources = SourcesModel::global(cx);
-    let active = sources.read(cx).active().cloned();
-    if let Some(source) = active.as_ref()
-        && source.capabilities.external_devices
-        && source.authenticated
-    {
-        return Some(source.id.clone());
-    }
-    let hub_ready = HubModel::global(cx).read(cx).signed_in()
-        && ConfigModel::global(cx)
-            .read(cx)
-            .config()
-            .hub
-            .hub_remote_control_enabled;
-    if hub_ready {
-        return Some(active.map(|s| s.id).unwrap_or_else(|| "hub".to_string()));
-    }
-    None
+/// The source whose devices the list asks for; the daemon adds the hub's and its own targets to any.
+pub(crate) fn device_source(cx: &App) -> String {
+    SourcesModel::global(cx)
+        .read(cx)
+        .active()
+        .map(|source| source.id.clone())
+        .unwrap_or_default()
 }
 
 impl NowPlaying {
@@ -46,8 +32,7 @@ impl NowPlaying {
         &self,
         accent: Hsla,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        device_source(cx)?;
+    ) -> impl IntoElement + use<> {
         let elsewhere = PlayerModel::global(cx)
             .read(cx)
             .external()
@@ -65,30 +50,28 @@ impl NowPlaying {
         }
 
         // The popover wants a `Selectable` trigger, so the button is handed to it inside its frame.
-        Some(
-            button
-                .toggled(elsewhere)
-                .accent(accent)
-                .tooltip(t("external_play_on"))
-                .host(move |button| {
-                    Popover::new("external-devices")
-                        .anchor(Anchor::BottomRight)
-                        .open(open)
-                        .on_open_change(changed)
-                        .trigger(button)
-                        .content(move |_, _, cx| {
-                            device_list(
-                                devices.clone(),
-                                failure.clone(),
-                                loading,
-                                selecting.clone(),
-                                owner.clone(),
-                                cx,
-                            )
-                        })
-                        .into_any_element()
-                }),
-        )
+        button
+            .toggled(elsewhere)
+            .accent(accent)
+            .tooltip(t("external_play_on"))
+            .host(move |button| {
+                Popover::new("external-devices")
+                    .anchor(Anchor::BottomRight)
+                    .open(open)
+                    .on_open_change(changed)
+                    .trigger(button)
+                    .content(move |_, _, cx| {
+                        device_list(
+                            devices.clone(),
+                            failure.clone(),
+                            loading,
+                            selecting.clone(),
+                            owner.clone(),
+                            cx,
+                        )
+                    })
+                    .into_any_element()
+            })
     }
 
     fn set_devices_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -101,26 +84,19 @@ impl NowPlaying {
         cx.notify();
     }
 
-    /// A source switch invalidates the list; keep it only while the new source still offers one.
+    /// A source switch invalidates the list, which holds that source's own devices.
     pub(crate) fn forget_devices(&mut self, cx: &mut Context<Self>) {
-        if device_source(cx).is_none() {
-            self.devices_open = false;
+        if self.devices_open || self.outputs_open {
+            self.refresh_devices(cx);
+        } else {
             self.devices.clear();
             self.devices_error = None;
-            self.devices_loading = false;
             self.selecting = None;
-        } else if self.devices_open {
-            self.refresh_devices(cx);
         }
     }
 
-    fn refresh_devices(&mut self, cx: &mut Context<Self>) {
-        let Some(source) = device_source(cx) else {
-            self.devices.clear();
-            self.devices_error = None;
-            self.devices_loading = false;
-            return;
-        };
+    pub(crate) fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        let source = device_source(cx);
         self.devices_loading = true;
         cx.notify();
         let call =
@@ -146,10 +122,8 @@ impl NowPlaying {
         }));
     }
 
-    fn select_device(&mut self, device_id: Option<String>, cx: &mut Context<Self>) {
-        let Some(source) = device_source(cx) else {
-            return;
-        };
+    pub(crate) fn select_device(&mut self, device_id: Option<String>, cx: &mut Context<Self>) {
+        let source = device_source(cx);
         self.selecting = Some(device_id.clone());
         cx.notify();
         let call = Link::global(cx)
@@ -164,7 +138,7 @@ impl NowPlaying {
     }
 }
 
-fn device_list(
+pub(crate) fn device_list(
     devices: Vec<ExternalDevice>,
     failure: Option<SharedString>,
     loading: bool,
@@ -191,6 +165,11 @@ fn device_list(
         .iter()
         .map(|device| {
             DeviceRow::new(device.id.clone(), device.name.clone())
+                .glyph(
+                    device
+                        .output
+                        .map_or(icons::SPEAKER, crate::output::output_glyph),
+                )
                 .subtitle((!device.kind.is_empty()).then(|| device.kind.clone().into()))
                 .chosen(chosen.as_deref() == Some(device.id.as_str()))
                 .on_select(pick(Some(device.id.clone())))

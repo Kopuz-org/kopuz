@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background" android:gravity="center_vertical"
+    android:orientation="horizontal" android:paddingHorizontal="8dp">
+    <TextView android:id="@+id/shortcut_text" android:layout_width="0dp"
+        android:layout_weight="1" android:layout_height="match_parent" android:gravity="center"
+        android:ellipsize="end" android:maxLines="2" android:textColor="@android:color/system_accent2_900"
+        android:textStyle="bold" android:text="@string/app_name" />
+    <ImageButton android:id="@+id/shortcut_edit" android:layout_width="44dp" android:layout_height="match_parent"
+        android:visibility="gone" android:background="@android:color/transparent" android:src="@android:drawable/ic_menu_edit" />
+</LinearLayout>

@@ -1,7 +1,5 @@
 name: AUR
 
-# Pushes a release to the AUR: kopuz, kopuz-bin and kopuz-legacy for a stable tag, kopuz-nightly and kopuz-nightly-bin
-# for a nightly, nothing for a beta.
 on:
   # release.yml calls this once its tag's packages are on the GitHub release.
   workflow_call:
@@ -77,7 +75,6 @@ jobs:
           version="${TAG#v}"
           release="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           mkdir -p dist
-          # The release's own source tarball carries the frontend submodules; a tag from before it has GitHub's archive.
           if ! curl -fsSL --retry 3 -o "dist/source.tar.gz" "${release}/kopuz-${version}-src.tar.gz"; then
             archive="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
             curl -fsSL --retry 3 -o "dist/source.tar.gz" "$archive"
@@ -92,19 +89,10 @@ jobs:
             plan+=("kopuz-nightly-bin dist/${deb} build")
             plan+=("kopuz-nightly dist/source.tar.gz source")
           else
-            # Tags from release-0.67 ship Kopuz Legacy alone; the GPUI app's .deb is how a release says it has Kopuz.
             deb="kopuz_${version}-1_amd64.deb"
-            if curl -fsSL --retry 3 -o "dist/${deb}" "${release}/${deb}"; then
-              plan+=("kopuz-bin dist/${deb} build")
-              plan+=("kopuz dist/source.tar.gz source")
-            else
-              rm -f "dist/${deb}"
-              echo "${TAG} has no ${deb}; publishing Kopuz Legacy only"
-            fi
-            # No kopuz-legacy-bin: the release's legacy binary is built on Ubuntu 22.04 and links libxdo.so.3, which Arch's
-            # xdotool 4 no longer ships.
-            # A full source build of the legacy app takes most of an hour; the checksum is what can drift.
-            plan+=("kopuz-legacy dist/source.tar.gz source")
+            curl -fsSL --retry 3 -o "dist/${deb}" "${release}/${deb}"
+            plan+=("kopuz-bin dist/${deb} build")
+            plan+=("kopuz dist/source.tar.gz source")
           fi
 
           printf '%s\n' "${plan[@]}" > dist/plan

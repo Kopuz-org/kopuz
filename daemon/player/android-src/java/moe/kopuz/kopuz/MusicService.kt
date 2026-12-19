@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import dev.dioxus.main.MainActivity
 
 class MusicService : Service() {
 
@@ -17,7 +16,7 @@ class MusicService : Service() {
 
         /** Start/refresh the foreground service, carrying the current playing state. */
         fun update(context: Context, playing: Boolean) {
-            if (playing) MainActivity.requestBatteryExemptionOnce()
+            if (playing) AppHost.requestBatteryExemptionOnce()
             try {
                 val intent = Intent(context, MusicService::class.java)
                     .putExtra(EXTRA_PLAYING, playing)
@@ -49,7 +48,7 @@ class MusicService : Service() {
             e.printStackTrace()
         }
 
-        if (intent?.getBooleanExtra(EXTRA_PLAYING, true) != false) {
+        if (intent?.getBooleanExtra(EXTRA_PLAYING, MediaSessionHelper.isPlaying()) == true) {
             acquireWakeLock()
         } else {
             releaseWakeLock()

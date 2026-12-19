@@ -79,6 +79,22 @@ pub trait MediaSource: Send + Sync {
         item_refs: &[String],
     ) -> Result<Vec<String>, SourceError>;
 
+    /// [`Self::add_to_playlist`] for the refs `progress` has not handled yet.
+    /// A source that sends one request per ref stops at a session refusal with
+    /// `progress` on the first ref left, so a retry after the session is
+    /// recovered adds nothing twice.
+    async fn add_to_playlist_from(
+        &self,
+        playlist_id: &str,
+        item_refs: &[String],
+        progress: &mut AddProgress,
+    ) -> Result<Vec<String>, SourceError> {
+        let rest = item_refs.get(progress.done..).unwrap_or_default();
+        let added = self.add_to_playlist(playlist_id, rest).await?;
+        progress.done = item_refs.len();
+        Ok(added)
+    }
+
     /// Create a playlist seeded with `item_refs`, returning its id (a fresh
     /// UUID for local, the remote's id for a server, also mirrored into the DB).
     async fn create_playlist(
@@ -1023,6 +1039,15 @@ pub(super) async fn mirror_added(
         db.add_playlist_tracks(source, pid, added).await?;
     }
     Ok(())
+}
+
+/// How far an add to a playlist got, kept for the retry after a refusal.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AddProgress {
+    /// Refs handled so far, added or given up on.
+    pub done: usize,
+    /// Refs the remote took that the DB cache could not record yet.
+    pub unmirrored: Vec<String>,
 }
 
 /// Mirror a remote playlist-create into the DB cache.

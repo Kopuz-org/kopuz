@@ -74,6 +74,9 @@ pub struct Player {
     now_playing: Option<NowPlayingMeta>,
     metadata_token: Option<u64>,
     incoming: Option<(u64, NowPlayingMeta)>,
+    /// The rate last asked for, as f32 bits: the engine applies it asynchronously, so the
+    /// status snapshot can still hold the old one when the OS display is told.
+    speed: std::sync::atomic::AtomicU32,
 }
 
 impl Player {
@@ -83,6 +86,7 @@ impl Player {
             now_playing: None,
             metadata_token: None,
             incoming: None,
+            speed: std::sync::atomic::AtomicU32::new(1.0_f32.to_bits()),
         }
     }
 
@@ -107,6 +111,7 @@ impl Player {
                     SinkEvent::DeviceLost => ActorMsg::DeviceError { device_lost: true },
                     SinkEvent::StreamStalled => ActorMsg::DeviceError { device_lost: false },
                     SinkEvent::DefaultDeviceChanged => ActorMsg::DefaultDeviceChanged,
+                    SinkEvent::Rerouted => ActorMsg::Rerouted,
                 };
                 let _ = tx.send(msg);
             })
@@ -267,6 +272,9 @@ impl Player {
 
     pub fn set_speed(&self, speed: f32) {
         self.engine.send(Command::SetSpeed(speed));
+        self.speed
+            .store(speed.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        self.update_now_playing_system();
     }
 
     pub fn set_channel_mode(&self, mode: ChannelMode) {
@@ -305,6 +313,27 @@ impl Player {
     /// Move output to another device now, or back to the system default with `None`.
     pub fn set_output_device(&self, device: Option<String>) {
         self.engine.send(Command::SetOutputDevice(device));
+    }
+
+    /// The link a target sink is built with, before it is handed over by [`Self::play_on`].
+    pub fn target_link(&self) -> crate::engine::TargetLink {
+        self.engine.target_link()
+    }
+
+    /// Send the output to a target away from this machine; it reports its loss through `link`.
+    pub fn play_on(
+        &self,
+        link: &crate::engine::TargetLink,
+        sink: Box<dyn crate::engine::AudioSink>,
+    ) {
+        self.engine.send(Command::PlayOn {
+            target: link.clone(),
+            sink,
+        });
+    }
+
+    pub fn play_here(&self) {
+        self.engine.send(Command::PlayHere);
     }
 
     /// Hold the chosen ALSA device's hardware path alone at each track's rate, or share it again.
@@ -358,6 +387,11 @@ impl Player {
         self.status().output_latency()
     }
 
+    /// The device audio goes to now; [`crate::engine::Event::OutputChanged`] marks a move.
+    pub fn output_route(&self) -> Option<crate::output::OutputRoute> {
+        self.status().output().cloned()
+    }
+
     /// The outgoing (fading) session's live position during a crossfade, if one
     /// is in progress. Lets the UI show the track it is still displaying.
     pub fn fading_position(&self) -> Option<Duration> {
@@ -401,6 +435,7 @@ impl Player {
             target_os = "android"
         ))]
         if let Some(meta) = &self.now_playing {
+            let speed = f32::from_bits(self.speed.load(std::sync::atomic::Ordering::Relaxed));
             systemint::update_now_playing(
                 &meta.title,
                 &meta.artist,
@@ -408,6 +443,7 @@ impl Player {
                 meta.duration.as_secs_f64(),
                 position.as_secs_f64(),
                 playing,
+                speed,
                 meta.artwork.as_deref(),
             );
         }

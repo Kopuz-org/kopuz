@@ -989,12 +989,12 @@ impl Library {
 
     fn adopt_playing(&mut self, cx: &mut Context<Self>) {
         let player = PlayerModel::global(cx);
+        let player = player.read(cx);
         let playing = player
-            .read(cx)
             .track()
-            .map(store::Playing::of)
+            .map(|track| store::Playing::of(track).with_context(player.queue_context()))
             .unwrap_or_default();
-        let sounding = player.read(cx).is_playing();
+        let sounding = player.is_playing();
         if sounding != self.sounding {
             self.sounding = sounding;
             cx.notify();

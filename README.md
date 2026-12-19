@@ -4,7 +4,7 @@
   <h1>Kopuz</h1>
   <p>
     Kopuz is a modern, lightweight, music player application built with Rust
-    and the Dioxus framework. It provides a clean and responsive interface
+    and GPUI. It provides a clean and responsive interface
     for managing and enjoying your local music collection.
   </p>
   <p><a href="https://kopuz.moe">kopuz.moe</a></p>
@@ -93,6 +93,9 @@ Kopuz with a [`kopuz://` link](docs/protocol.md).
   exposed through one unified `MediaSource` layer, and the UI adapts to each
   source's capabilities (search, downloads, radio, discover, favorites sync,
   etc.) rather than hardcoding per-service behavior.
+- **Bandcamp** lets you stream purchases through its Subsonic beta. Generate
+  Subsonic credentials in Bandcamp's Fan Settings, then add a Subsonic source in
+  Kopuz with `https://bandcamp.com/api/subsonic` and those credentials.
 - **Clippsly Listener**: Add Clippsly in source settings, then sign in with your
   username and an App Password created at [clippsly.app](https://clippsly.app).
   Browse and stream your locker, download tracks, and upload audio files from
@@ -111,10 +114,8 @@ Kopuz with a [`kopuz://` link](docs/protocol.md).
   like/unlike. Added via a one-time browser sign-in in an isolated profile. See
   [SoundCloud Setup](#soundcloud-setup).
 - **Spotify**: Your saved tracks, albums, and playlists, a **Discover** page,
-  search, and scrobbling, with playback through Spotify's official Web Playback
-  SDK or any **Spotify Connect** device you own. Needs Premium and a one-time
-  app setup, or the Spotify Premium plugin with a browser sign-in. See
-  [Spotify Setup](#spotify-setup).
+  search, and scrobbling, with playback through **Spotify Soloist**, a browser,
+  or a **Spotify Connect** device. See [Spotify Setup](#spotify-setup).
 - **SMB / NAS**: Add an SMB 2/3 share or subfolder as a music library, with
   embedded tags, cover art, and seekable playback without mounting the share.
   See [SMB setup and validation](docs/smb.md).
@@ -178,16 +179,9 @@ Kopuz with a [`kopuz://` link](docs/protocol.md).
 
 ## Installation
 
-Every desktop release has two apps. **Kopuz** is the native GPUI app; its
-packages also install `kopuzd`, the music daemon it starts and talks to, and
-`kopuzctl`. **Kopuz Legacy** is the previous Dioxus interface; it runs on the
-same `kopuzd`, which its AppImage, macOS app, Windows installer and Flatpak
-carry and its `.deb`, `.rpm` and AUR package take from the Kopuz package. Both
-read the same library and settings. On the
-[releases page](https://github.com/Kopuz-org/kopuz/releases) Kopuz is
-`Kopuz_<version>_…` / `kopuz_<version>-1_amd64.deb`, and Kopuz Legacy is
-`Kopuz-Legacy-<version>-…` / `kopuz-legacy_<version>_amd64.deb`. Android ships
-the GPUI app, still named Kopuz.
+[Desktop releases](https://github.com/Kopuz-org/kopuz/releases) include the GPUI
+app, its daemon `kopuzd` and the command-line client `kopuzctl`. Android uses
+Jetpack Compose.
 
 Every way to install Kopuz is in the
 [wiki](https://github.com/Kopuz-org/kopuz/wiki):
@@ -204,6 +198,28 @@ Every way to install Kopuz is in the
   dependencies, the three repositories and releases
 - [Where Kopuz Keeps Its Files](https://github.com/Kopuz-org/kopuz/wiki/Where-Kopuz-Keeps-Its-Files)
 
+## Kopuz Account
+
+**The central Kopuz server does not support Jam or music sharing.** It does not
+host, stream or transfer music files. Do not use it to share copyrighted
+material. Jam requires a self-hosted Kopuzer server.
+
+In Settings → Connectivity, register at `https://public-sync.kopuz.moe` using
+your email and password. Create an encryption key on your first device. Sign in
+and enter its recovery code on each additional device to sync favorites and play
+counts. Keep the code somewhere safe.
+
+The native Kopuz app also restores your sources, themes, layout, playback and
+lyrics settings, and compatible Marketplace plugins on other devices using the
+same frontend. Sign in to each music provider separately. Browser sessions,
+local folders, audio devices and window positions stay on the device.
+
+Remote control is off by default on the central server. Turn it on separately on
+each device to control playback on your own account. Kopuz exchanges encrypted
+commands and playback details, including track metadata and cover URLs. Each
+device needs its own access to the music. Social sign-in and passkeys are only
+available on self-hosted servers that support them.
+
 ## YouTube Music Setup
 
 Signing in, the anonymous mode and Premium tracks are on the
@@ -217,10 +233,28 @@ The one-time browser sign-in is on the
 
 ## Spotify Setup
 
-There are two ways to bring Spotify into Kopuz, the built-in source and the
-Spotify Premium plugin, both needing Premium. Both, and Spotify's November 2025
-sign-in change, are on the
-[Spotify](https://github.com/Kopuz-org/kopuz/wiki/Spotify) wiki page.
+Spotify playback requires Premium. You can set up Soloist to play music on your
+desktop without keeping a browser tab open.
+
+1. Create a [Spotify developer app](https://developer.spotify.com/dashboard)
+   with `http://127.0.0.1:8898/callback` as its redirect URI. Add Spotify as a
+   source and enter the Client ID. If you already signed in, open the source
+   settings.
+2. Enter your
+   [personal Soloist API key](https://developer.spotify.com/dashboard/soloist).
+   Kopuz saves it locally. On first play Kopuz looks for `soloist` on PATH. If
+   needed, it downloads and verifies Spotify's build for Apple Silicon, Linux
+   (x86-64, ARM32 or ARM64) or Windows x86-64.
+3. Play a track. When prompted, open Spotify on the same network and choose
+   **Kopuz** from the device list. The latest track you picked starts
+   automatically. Soloist remembers the pairing for this source.
+
+Choose **Browser only** in Spotify source settings to use the browser player. In
+automatic mode, if neither a saved key nor `SOLOIST_API_KEY` is available, Kopuz
+checks for a running Soloist at `127.0.0.1:9090` before opening a browser. Keep
+the WebSocket on loopback. For playback on another device or from Android,
+choose a Spotify Connect device. Soloist outputs audio directly, so Kopuz's
+equalizer and effects do not apply.
 
 ## Logs & Debugging
 
@@ -236,7 +270,6 @@ How Kopuz stays quick with large libraries is on the
 ## Tech Stack
 
 - **GPUI**: UI framework of the Kopuz app
-- **Dioxus**: UI framework of Kopuz Legacy
 - **Symphonia**: Audio decoding library
 - **Cpal**: Audio I/O library
 - **Lofty**: Metadata parsing

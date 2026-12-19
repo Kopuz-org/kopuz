@@ -9,11 +9,6 @@ use super::{
     LibrarySnapshot, MediaSource, PlaylistMeta, PlaylistOps, RadioSeeds, SourceError, StreamInfo,
 };
 
-/// Read-only Spotify Web API source. Playback does NOT flow through this impl:
-/// the player controller intercepts Spotify tracks and drives the Web Playback
-/// SDK in the user's browser (`crate::spotify::host`), so `resolve_stream` is
-/// never reached on the happy path. Everything else — library, liked songs,
-/// playlists, search — comes from the public Web API.
 pub(super) struct SpotifySource {
     db: Db,
     source: Source,
@@ -97,7 +92,7 @@ impl MediaSource for SpotifySource {
         _: config::StreamQuality,
     ) -> Result<StreamInfo, SourceError> {
         Err(SourceError::unsupported(
-            "Spotify playback (handled by the browser player)",
+            "Spotify playback (handled by Soloist or Spotify Connect)",
         ))
     }
 

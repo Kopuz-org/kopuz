@@ -1,14 +1,16 @@
-//! Content PoToken minting for anonymous YouTube streaming.
+//! Content PoToken minting for anonymous and free-account YouTube streaming.
 //!
 //! Anon googlevideo URLs 403 on deep/seek ranges without a content-bound PO
-//! token (Premium sessions are exempt). Minted headlessly by [`runtime`]; this
-//! module is the typed channel + lazy bootstrap, self-starting on the first
-//! [`mint_content_pot`]. Absent on Android (no V8) — callers get the same
-//! anonymous-degraded path as before.
+//! token (Premium sessions are exempt). On desktop it is minted headlessly by
+//! `runtime`, self-starting on the first [`mint_content_pot`]. Android has no
+//! V8, so its host runs BotGuard in a WebView and registers it through
+//! [`hosted::start`]; without one, callers get the token-less degraded path.
 
 use std::sync::OnceLock;
 
 use tokio::sync::{mpsc, oneshot};
+
+pub mod hosted;
 
 #[cfg(not(target_os = "android"))]
 mod runtime;

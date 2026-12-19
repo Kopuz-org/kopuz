@@ -695,8 +695,9 @@ pub async fn bump_listen_count(
 }
 
 /// Blend remote play counts and timestamps into `listen_counts` and `listen_events`.
-/// Counts take `MAX(local, remote)` so local listens are never lost, and only the
-/// missing event delta (`remote - existing`) is inserted so repeated syncs stay idempotent.
+/// Counts take `MAX(local, remote)` so local listens are never lost. Remote count gains
+/// since the last merge become one timestamped row with `plays` set to the gain, because
+/// the server only knows when the track was last played, not when each earlier play was.
 pub async fn merge_remote_play_history(
     pool: &SqlitePool,
     source: &Source,
@@ -742,22 +743,17 @@ pub async fn merge_remote_play_history(
         .execute(&mut *tx)
         .await?;
 
-        let existing_events: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM listen_events WHERE source = ?1 AND track_key = ?2",
-        )
-        .bind(source.as_str())
-        .bind(&record.track_key)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        let missing = remote_count.saturating_sub(existing_events);
-        for _ in 0..missing {
+        let previous = before.as_ref().map_or(0, |(count, _)| (*count).max(0));
+        let new_plays = remote_count.saturating_sub(previous);
+        if new_plays > 0 {
             sqlx::query(
-                "INSERT INTO listen_events (source, track_key, played_at) VALUES (?1, ?2, ?3)",
+                "INSERT INTO listen_events (source, track_key, played_at, plays) \
+                 VALUES (?1, ?2, ?3, ?4)",
             )
             .bind(source.as_str())
             .bind(&record.track_key)
             .bind(played_at)
+            .bind(new_plays)
             .execute(&mut *tx)
             .await?;
         }
@@ -768,7 +764,7 @@ pub async fn merge_remote_play_history(
             (Some(old), Some(new)) => new > old,
             _ => false,
         };
-        if count_changed || ts_changed || missing > 0 {
+        if count_changed || ts_changed || new_plays > 0 {
             merged += 1;
         }
     }
@@ -784,36 +780,38 @@ pub async fn listening(
 ) -> Result<crate::ListeningRows, DbError> {
     const FROM: &str = "FROM listen_events e          LEFT JOIN tracks t ON t.source = e.source AND t.track_key = e.track_key          WHERE e.source = ?1 AND e.played_at >= ?2";
     let since = since.unwrap_or(0);
+    // A collapsed remote backfill row holds `plays` plays at one timestamp but contributes
+    // the track length once, since the server gave one time for all of them.
     let (plays, seconds): (i64, i64) = sqlx::query_as(&format!(
-        "SELECT COUNT(*), COALESCE(SUM(t.duration), 0) {FROM}"
+        "SELECT COALESCE(SUM(e.plays), 0), COALESCE(SUM(t.duration), 0) {FROM}"
     ))
     .bind(source.as_str())
     .bind(since)
     .fetch_one(pool)
     .await?;
     let tracks: Vec<(String, Option<String>, Option<String>, i64)> = sqlx::query_as(&format!(
-        "SELECT e.track_key, MAX(t.title), MAX(t.artist), COUNT(*) AS plays {FROM}          GROUP BY e.track_key ORDER BY plays DESC LIMIT 25"
+        "SELECT e.track_key, MAX(t.title), MAX(t.artist), SUM(e.plays) AS plays {FROM}          GROUP BY e.track_key ORDER BY plays DESC LIMIT 25"
     ))
     .bind(source.as_str())
     .bind(since)
     .fetch_all(pool)
     .await?;
     let artists: Vec<(String, i64)> = sqlx::query_as(&format!(
-        "SELECT t.artist, COUNT(*) AS plays {FROM} AND t.artist != ''          GROUP BY t.artist ORDER BY plays DESC LIMIT 15"
+        "SELECT t.artist, SUM(e.plays) AS plays {FROM} AND t.artist != ''          GROUP BY t.artist ORDER BY plays DESC LIMIT 15"
     ))
     .bind(source.as_str())
     .bind(since)
     .fetch_all(pool)
     .await?;
     let albums: Vec<(String, String, i64)> = sqlx::query_as(&format!(
-        "SELECT t.album, MAX(t.artist), COUNT(*) AS plays {FROM} AND t.album != ''          GROUP BY t.album ORDER BY plays DESC LIMIT 15"
+        "SELECT t.album, MAX(t.artist), SUM(e.plays) AS plays {FROM} AND t.album != ''          GROUP BY t.album ORDER BY plays DESC LIMIT 15"
     ))
     .bind(source.as_str())
     .bind(since)
     .fetch_all(pool)
     .await?;
     let days: Vec<(i64, i64)> = sqlx::query_as(&format!(
-        "SELECT e.played_at / 86400 AS day, COUNT(*) {FROM} GROUP BY day ORDER BY day"
+        "SELECT e.played_at / 86400 AS day, SUM(e.plays) {FROM} GROUP BY day ORDER BY day"
     ))
     .bind(source.as_str())
     .bind(since)
@@ -1198,5 +1196,62 @@ mod tests {
 
         let rows = listening(&pool, &source, None).await.expect("listening");
         assert_eq!(rows.plays, 7);
+    }
+
+    #[tokio::test]
+    async fn a_remote_backfill_counts_its_plays_once_and_times_them_once() {
+        let (_dir, pool) = file_pool().await;
+        let source = Source::Server("jf-1".into());
+        sqlx::query(
+            "INSERT INTO tracks (source, track_key, title, duration) VALUES (?1, 't-1', 'One', 200)",
+        )
+        .bind(source.as_str())
+        .execute(&pool)
+        .await
+        .expect("track");
+
+        let at = 1_700_000_000;
+        let records = vec![crate::PlayRecord {
+            track_key: "t-1".into(),
+            count: 140,
+            last_played_at: Some(at),
+        }];
+        merge_remote_play_history(&pool, &source, &records)
+            .await
+            .expect("merge");
+
+        let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM listen_events")
+            .fetch_one(&pool)
+            .await
+            .expect("events");
+        assert_eq!(events, 1);
+
+        let rows = listening(&pool, &source, None).await.expect("listening");
+        assert_eq!(rows.plays, 140);
+        assert_eq!(rows.seconds, 200);
+        assert_eq!(
+            rows.days,
+            vec![crate::DayPlays {
+                day: at / 86_400,
+                plays: 140
+            }]
+        );
+
+        let again = merge_remote_play_history(&pool, &source, &records)
+            .await
+            .expect("re-merge");
+        assert_eq!(again, 0);
+
+        let caught_up = vec![crate::PlayRecord {
+            track_key: "t-1".into(),
+            count: 140,
+            last_played_at: Some(at + 60),
+        }];
+        merge_remote_play_history(&pool, &source, &caught_up)
+            .await
+            .expect("catch-up");
+        let rows = listening(&pool, &source, None).await.expect("listening");
+        assert_eq!(rows.plays, 140);
+        assert_eq!(rows.seconds, 200);
     }
 }

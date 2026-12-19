@@ -33,6 +33,7 @@ mod radio_feed;
 mod reconciler;
 mod smart_fade;
 mod stations;
+mod target_route;
 mod versions;
 pub(crate) use stations::has_unrecorded_station;
 
@@ -295,6 +296,13 @@ enum SessionCmd {
     /// once at boot and consulted on every load.
     SetExternalSink(crate::external::SharedExternalPlayer),
     DetachExternal,
+    DetachExternalIf(crate::external::SharedExternalPlayer),
+    TargetLink(oneshot::Sender<Result<player::engine::TargetLink, ApiError>>),
+    PlayOn(
+        player::engine::TargetLink,
+        Box<dyn player::engine::AudioSink>,
+    ),
+    PlayHere,
     ExternalReport(Box<crate::external::ExternalReport>),
     ExternalArtworkFetched(String),
     SetStationRegistry(Arc<radio::registry::StationRegistry>),
@@ -403,6 +411,7 @@ impl SessionHandle {
             pending_resume: None,
             replaced: None,
             engine_released: false,
+            target_route: target_route::TargetRoute::default(),
             pending_transition: None,
             armed_transition: None,
             load_task: None,
@@ -514,9 +523,10 @@ impl SessionHandle {
         self.sources_rx.clone()
     }
 
-    /// The sources as the session last adopted them.
+    /// The sources as the session last adopted them, or the ones a recovering
+    /// attempt is pinned to.
     pub fn sources(&self) -> Arc<server::sources::Sources> {
-        self.sources_rx.borrow().clone()
+        crate::recovery::pinned().unwrap_or_else(|| self.sources_rx.borrow().clone())
     }
 
     /// The downloaded copies every wire row and offline playback reads.
@@ -560,6 +570,28 @@ impl SessionHandle {
 
     pub fn detach_external(&self) {
         let _ = self.cmd_tx.send(SessionCmd::DetachExternal);
+    }
+
+    /// The link a target sink reports its loss through; see [`crate::targets`].
+    pub async fn target_link(&self) -> Result<player::engine::TargetLink, ApiError> {
+        self.request(SessionCmd::TargetLink).await
+    }
+
+    /// Send what the player plays to a target instead of this machine's output.
+    pub fn play_on(
+        &self,
+        link: player::engine::TargetLink,
+        sink: Box<dyn player::engine::AudioSink>,
+    ) {
+        let _ = self.cmd_tx.send(SessionCmd::PlayOn(link, sink));
+    }
+
+    pub fn play_here(&self) {
+        let _ = self.cmd_tx.send(SessionCmd::PlayHere);
+    }
+
+    pub fn detach_external_if(&self, player: crate::external::SharedExternalPlayer) {
+        let _ = self.cmd_tx.send(SessionCmd::DetachExternalIf(player));
     }
 
     /// Offer the integration that plays what the engine cannot. Consulted
@@ -847,6 +879,7 @@ struct Session {
     /// A paused version switch stopped the engine for good: whatever session
     /// it still reports is the old cut, so resuming loads the swapped one.
     engine_released: bool,
+    target_route: target_route::TargetRoute,
     pending_transition: Option<PendingTransition>,
     armed_transition: Option<u64>,
     load_task: Option<(u64, JoinHandle<()>)>,
@@ -1038,8 +1071,37 @@ impl Session {
                 self.publish(state_tx, false);
             }
             SessionCmd::SetExternalSink(player) => self.sink = Some(player),
+            SessionCmd::TargetLink(reply) => {
+                let link = self.player.target_link();
+                self.target_route.pick(link.id());
+                let _ = reply.send(Ok(link));
+            }
+            SessionCmd::PlayOn(link, sink) => {
+                if self.target_route.connected(link.id()) {
+                    self.player.play_on(&link, sink);
+                } else {
+                    tracing::debug!("a newer output pick overtook this target; dropping it");
+                }
+            }
+            SessionCmd::PlayHere => {
+                self.target_route.home();
+                self.player.play_here();
+            }
             SessionCmd::DetachExternal => {
                 if self.external.take().is_some() {
+                    self.stop_playback();
+                    self.last_recent_key = None;
+                    self.push_external_now_playing();
+                    self.publish(state_tx, false);
+                }
+            }
+            SessionCmd::DetachExternalIf(player) => {
+                if self
+                    .external
+                    .as_ref()
+                    .is_some_and(|attached| Arc::ptr_eq(&attached.player, &player))
+                {
+                    self.external = None;
                     self.stop_playback();
                     self.last_recent_key = None;
                     self.push_external_now_playing();
@@ -2085,9 +2147,12 @@ impl Session {
                 SettingKey::Playback(PlaybackKey::SampleRateMode) => self
                     .player
                     .set_sample_rate_mode(settings.playback.sample_rate_mode),
-                SettingKey::Playback(PlaybackKey::OutputDevice) => self
-                    .player
-                    .set_output_device(settings.playback.output_device.clone()),
+                SettingKey::Playback(PlaybackKey::OutputDevice) => {
+                    // A local output brings the output home, which a pick still connecting must not undo.
+                    self.target_route.home();
+                    self.player
+                        .set_output_device(settings.playback.output_device.clone());
+                }
                 SettingKey::Playback(PlaybackKey::ExclusiveOutput) => self
                     .player
                     .set_exclusive_output(settings.playback.exclusive_output),
@@ -2120,6 +2185,9 @@ impl Session {
         let Some(external) = self.external.as_mut() else {
             return;
         };
+        if !external.player.accepts_report(report.route) {
+            return;
+        }
         external.device = report.device;
         // The tab reports only what its SDK knows (no album id, sometimes no art); when it is the track kopuz queued, show the library's row.
         let reported = report.track.map(|track| match self.model.current_track() {
@@ -2208,7 +2276,7 @@ impl Session {
     /// never reaches for the system integration itself.
     fn push_external_now_playing(&self) {
         let Some(track) = self.external.as_ref().and_then(|it| it.track.as_ref()) else {
-            player::systemint::update_now_playing("", "", "", 0.0, 0.0, false, None);
+            player::systemint::update_now_playing("", "", "", 0.0, 0.0, false, 1.0, None);
             return;
         };
         let artwork = self.external.as_ref().and_then(|it| it.artwork.clone());
@@ -2221,6 +2289,7 @@ impl Session {
                 .map(|anchor| anchor.ms as f64 / 1000.0)
                 .unwrap_or_default(),
             self.phase == ApiPhase::Playing,
+            1.0,
             artwork.as_deref(),
         );
     }
@@ -2821,7 +2890,7 @@ struct ExternalState {
     completed_key: Option<String>,
 }
 
-fn offline_refusal() -> ApiError {
+pub(crate) fn offline_refusal() -> ApiError {
     ApiError::new(
         api::ErrorCode::SourceUnreachable,
         "offline mode is on, and what was asked for has no copy that plays offline",
@@ -2896,4 +2965,4 @@ mod local_api;
 pub use local_api::LocalApi;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

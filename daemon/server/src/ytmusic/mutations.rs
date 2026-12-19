@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::actions::{ItemRef, bare_playlist_id, privacy_name};
 use super::clients::{ORIGIN_YOUTUBE_MUSIC, WEB_REMIX};
 use super::discover::{Privacy, Rating};
-use super::innertube::{sapisid_hash, signed};
+use super::innertube::{SIGNED_OUT, sapisid_hash, signed};
 
 async fn post(endpoint: &str, mut body: Value, cookies: &str) -> Result<Value, String> {
     let client = WEB_REMIX;
@@ -30,11 +30,22 @@ async fn post(endpoint: &str, mut body: Value, cookies: &str) -> Result<Value, S
         .await
         .map_err(|e| format!("{endpoint} HTTP: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("{endpoint} HTTP {}", resp.status()));
+        return Err(refused(endpoint, resp.status()));
     }
     resp.json::<Value>()
         .await
         .map_err(|e| format!("{endpoint} JSON parse: {e}"))
+}
+
+/// A write is refused with a bare 401 where a read on the same dead session
+/// gets a 200 marked `logged_in=0`, so both have to name the session as signed
+/// out for the caller to recover it and retry.
+pub(crate) fn refused(endpoint: &str, status: reqwest::StatusCode) -> String {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        SIGNED_OUT.to_string()
+    } else {
+        format!("{endpoint} HTTP {status}")
+    }
 }
 
 fn ytmusic_context() -> Value {

@@ -363,8 +363,7 @@ impl Library {
     }
 }
 
-pub(crate) fn playlist_tile(playlist: &PlaylistInfo, playing: Option<&str>) -> Tile {
-    let playing = playing.is_some_and(|key| playlist.track_keys.iter().any(|held| held == key));
+pub(crate) fn playlist_tile(playlist: &PlaylistInfo, playing: bool) -> Tile {
     Tile {
         id: SharedString::from(playlist.id.clone()),
         title: SharedString::from(playlist.name.clone()),

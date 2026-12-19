@@ -5,7 +5,7 @@ const FORBIDDEN = '(?i)Source::Local|LocalLibrary|local_source|local_library|mus
 
 def main [] {
   let root = ($env.FILE_PWD | path dirname)
-  let crates = [shared/api apps/common/client apps/cli apps/legacy/hooks apps/legacy/pages apps/legacy/components apps/legacy/kopuz apps/legacy/kopuz_route]
+  let crates = [shared/api apps/common/client apps/cli apps/kopuz/crates]
   let hits = (
     $crates
     | each {|c| glob ($root | path join $c "**" "*.rs") }
@@ -14,7 +14,7 @@ def main [] {
         open $file
         | lines
         | enumerate
-        | where {|row| $row.item =~ $FORBIDDEN }
+        | where {|row| $row.item !~ '^\s*//' and $row.item =~ $FORBIDDEN }
         | each {|row| $"($file | path relative-to $root):($row.index + 1): ($row.item | str trim)" }
       }
     | flatten
