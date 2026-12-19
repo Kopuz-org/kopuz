@@ -28,6 +28,7 @@ service Kopuz {
   rpc SetVolume(.kopuz.v1.SetVolume) returns (MutationResult);
   rpc SetMuted(.kopuz.v1.SetMuted) returns (MutationResult);
   rpc SetSpeed(.kopuz.v1.SetSpeed) returns (MutationResult);
+  rpc SetSleepTimer(.kopuz.v1.SetSleepTimer) returns (MutationResult);
   rpc SetMode(.kopuz.v1.SetMode) returns (MutationResult);
   rpc SetVersion(.kopuz.v1.SetVersion) returns (MutationResult);
 
@@ -274,6 +275,17 @@ message SetSpeed {
   float speed = 1;
 }
 
+// The daemon pauses on its own clock, whether or not any frontend is open.
+message SetSleepTimer {
+  // Neither turns the timer off.
+  oneof after {
+    uint64 after_ms = 1;
+    // When the playing track gives way to another; with nothing playing, the
+    // first track to start is the one.
+    Unit end_of_track = 2;
+  }
+}
+
 message SetVolume {
   // 0.0 to 1.0. Also unmutes.
   float volume = 1;
@@ -483,8 +495,23 @@ message PlayerState {
   bool muted = 15;
   // Playback speed; 0 means normal, for daemons that predate it.
   float speed = 16;
+  // The armed sleep timer; absent when off.
+  optional SleepTimer sleep = 17;
   // Where this daemon's player sends audio; absent while it has no device or `external` plays.
   optional OutputRoute output = 18;
+}
+
+message SleepTimer {
+  message Deadline {
+    // On the daemon clock, as now_ms.
+    uint64 at_ms = 1;
+    // The original choice, so every client can mark it in the menu.
+    uint64 duration_ms = 2;
+  }
+  oneof kind {
+    Deadline deadline = 1;
+    Unit end_of_track = 2;
+  }
 }
 
 // phase is engine truth; intent is what the daemon is trying to do.
