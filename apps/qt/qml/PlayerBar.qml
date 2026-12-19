@@ -94,6 +94,7 @@ Item {
 
         Item {
             Layout.fillWidth: true
+            Layout.minimumWidth: 260
             Layout.fillHeight: true
 
             ColumnLayout {
@@ -181,6 +182,7 @@ Item {
                             Store.seek(value * Store.durationMs)
                             playhead.release()
                         }
+                        onCanceled: playhead.release()
                     }
                     AppText {
                         text: Api.clock(Store.durationMs)
@@ -204,18 +206,12 @@ Item {
 
             IconButton {
                 id: devices
-                visible: !!Store.capabilities.externalDevices && !!Store.activeSource
-                icon: "speaker"
+                visible: Store.connected
+                icon: Nav.outputIcon(Store.output ? Store.output.kind : "")
+                iconColor: Store.external || (Store.output && !Store.output.systemDefault) ? Theme.primary : Theme.m3onSurfaceVariant
                 size: 38
-                tip: Api.t("external_play_on")
-                onClicked: Api.call("GetExternalDevices", { sourceId: Store.activeSource.id }, reply => {
-                    const list = reply.devices || []
-                    const pick = id => Api.call("SelectExternalDevice", id ? { sourceId: Store.activeSource.id, deviceId: id } : { sourceId: Store.activeSource.id })
-                    Nav.menu([{ label: qsTr("This computer"), icon: "speaker", checked: !list.some(device => device.active), action: () => pick(null) }]
-                        .concat(list.length > 0 ? [{ divider: true }] : [])
-                        .concat(list.map(device => ({ label: device.name, icon: Api.glyph(device.icon, "speaker"), checked: device.active, action: () => pick(device.id) }))),
-                        devices, 0, -8 - Math.min(10, list.length + 2) * 42)
-                })
+                tip: Nav.outputTip()
+                onClicked: Nav.openOutputMenu(devices)
             }
             IconButton {
                 visible: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length > 0

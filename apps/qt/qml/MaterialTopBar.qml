@@ -4,7 +4,21 @@ import QtQuick.Layouts
 
 Item {
     id: bar
+    property bool dragWindow: false
     implicitHeight: 64
+
+    MouseArea {
+        anchors.fill: parent
+        visible: bar.dragWindow
+        onPressed: {
+            if (bar.Window.window)
+                bar.Window.window.startSystemMove()
+        }
+        onDoubleClicked: {
+            if (bar.Window.window)
+                bar.Window.window.toggleMaximized()
+        }
+    }
 
     RowLayout {
         anchors.fill: parent
@@ -131,15 +145,15 @@ Item {
         IconButton {
             icon: "lyrics"
             toggle: true
-            checked: Nav.pane === "lyrics"
-            disabled: !Store.track
+            checked: Nav.paneOpen("lyrics")
+            disabled: !Store.track && !Nav.paneOpen("lyrics")
             tip: qsTr("Show Lyrics")
             onClicked: Nav.togglePane("lyrics")
         }
         IconButton {
             icon: "queue"
             toggle: true
-            checked: Nav.pane === "queue"
+            checked: Nav.paneOpen("queue")
             tip: qsTr("Show Queue")
             onClicked: Nav.togglePane("queue")
         }

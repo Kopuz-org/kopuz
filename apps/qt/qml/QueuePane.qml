@@ -183,6 +183,8 @@ Item {
                 width: ListView.view.width
                 height: 60
                 opacity: pane.dragFrom === entry.index ? 0.4 : 1
+                ListView.delayRemove: pane.dragFrom === entry.index
+                Component.onDestruction: if (pane.dragFrom === entry.index) pane.dragFrom = -1
 
                 function options() {
                     const here = entry.modelData.index
@@ -214,11 +216,11 @@ Item {
                         focusable: false
                         radius: parent.radius
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onActivated: Store.jump(entry.modelData.index)
+                        onMenuRequested: (x, y) => Nav.menu(entry.options().concat(Nav.trackMenu(entry.modelData.track).slice(3)), entry, x, y)
                         onClicked: mouse => {
                             if (mouse.button === Qt.RightButton)
                                 Nav.menu(entry.options().concat(Nav.trackMenu(entry.modelData.track).slice(3)), entry, mouse.x, mouse.y)
-                            else
-                                Store.jump(entry.modelData.index)
                         }
                     }
                 }

@@ -1,8 +1,11 @@
 [workspace]
 
+[workspace.package]
+version = "0.0.0"
+
 [package]
 name = "kopuz-qt"
-version = "0.0.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.95.0"
 license = "EUPL-1.2"

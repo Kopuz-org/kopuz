@@ -50,12 +50,12 @@ ColumnLayout {
                                 case "PANEL_CONTROL_TAG_TOGGLE": return toggle
                                 case "PANEL_CONTROL_TAG_SLIDER": return slider
                                 case "PANEL_CONTROL_TAG_CHOICE": return choice
-                                default: return status
+                                default: return statusRow
                                 }
                             }
 
                             Component {
-                                id: status
+                                id: statusRow
                                 SettingRow {
                                     title: control.label
                                     subtitle: control.text || ""

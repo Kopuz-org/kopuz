@@ -101,24 +101,28 @@ ColumnLayout {
 
     SettingsCard {
         visible: !!jam.room
+        readonly property bool canControl: !!jam.room && (jam.room.isHost || jam.room.policy === "JAM_CONTROL_POLICY_EVERYONE")
+        readonly property bool canQueue: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
+        readonly property var queue: jam.room && jam.room.playback && jam.room.playback.queue ? jam.room.playback.queue : []
         title: Api.t("hub_jam_queue")
-        footer: jam.room && (jam.room.playback.queue || []).length === 0 ? qsTr("Nothing queued") : ""
+        footer: jam.room && queue.length === 0 ? qsTr("Nothing queued") : ""
         Repeater {
-            model: jam.room ? jam.room.playback.queue || [] : []
+            model: jam.room && jam.room.playback && jam.room.playback.queue ? jam.room.playback.queue : []
             delegate: SettingRow {
                 required property var modelData
                 required property int index
-                readonly property bool current: jam.room && index === jam.room.playback.currentIndex
+                readonly property bool current: !!jam.room && !!jam.room.playback && index === jam.room.playback.currentIndex
                 title: (current ? "▶  " : "") + modelData.title
                 subtitle: modelData.addedByName ? modelData.artist + "  ·  " + modelData.addedByName : modelData.artist
                 IconButton {
-                    visible: jam.room.isHost || jam.room.policy === "JAM_CONTROL_POLICY_EVERYONE"
+                    visible: !!jam.room && (jam.room.isHost || jam.room.policy === "JAM_CONTROL_POLICY_EVERYONE")
                     icon: "play"
                     size: 36
                     tip: Api.t("play")
                     onClicked: Api.call("JamSetPlayback", { currentIndex: index, playing: true, positionMs: 0 }, () => Hub.loadJam())
                 }
                 IconButton {
+                    visible: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
                     icon: "close"
                     size: 36
                     tip: Api.t("remove")
@@ -127,6 +131,7 @@ ColumnLayout {
             }
         }
         SettingRow {
+            visible: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
             title: qsTr("Add the song that's playing")
             TextButton {
                 kind: "tonal"

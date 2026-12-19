@@ -12,11 +12,16 @@ Dialog {
     readonly property var keys: Object.keys(Palettes.named["default"])
     readonly property bool valid: name.text.trim().length > 0 && keys.every(key => /^#[0-9a-fA-F]{6}$/.test(vars[key] || ""))
 
+    property string editingId: ""
+
     function start(from) {
         base = from || Store.config.theme || "default"
         const custom = (Store.config.customThemes || {})[base]
+        editingId = custom ? base : ""
         vars = Object.assign({}, Palettes.named["default"], Palettes.named[base] || {}, custom ? custom.vars : {})
         name.text = custom ? custom.name || base : ""
+        author.text = ""
+        about.text = ""
         open()
     }
 
@@ -27,12 +32,22 @@ Dialog {
     }
 
     function slug() {
-        return "custom-" + name.text.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+        const clean = name.text.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+        if (clean)
+            return "custom-" + clean
+        let hash = 0
+        const raw = name.text.trim()
+        for (let i = 0; i < raw.length; i++)
+            hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0
+        return "custom-" + (hash >>> 0).toString(36)
     }
 
     function save(share) {
         const id = slug()
-        Api.call("EditConfig", { edits: [{ customThemes: { put: { name: id, theme: { name: name.text.trim(), vars: vars } } } }, { theme: id }] }, report => {
+        const edits = [{ customThemes: { put: { name: id, theme: { name: name.text.trim(), vars: vars } } } }, { theme: id }]
+        if (editingId && editingId !== id)
+            edits.unshift({ customThemes: { remove: editingId } })
+        Api.call("EditConfig", { edits: edits }, report => {
             if (report.view)
                 Store.configView = report.view
             Store.raise(qsTr("Saved %1").arg(name.text.trim()))
@@ -63,8 +78,8 @@ Dialog {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 4
-                Text { text: name.text || qsTr("Your theme"); color: editor.vars.text || "#ffffff"; font.pixelSize: Theme.font.large; font.weight: Font.Bold }
-                Text { text: qsTr("Muted text and a progress bar"); color: editor.vars["text-muted"] || "#999999"; font.pixelSize: Theme.font.normal }
+                AppText { text: name.text || qsTr("Your theme"); color: editor.vars.text || "#ffffff"; font.pixelSize: Theme.font.large; font.weight: Font.Bold }
+                AppText { text: qsTr("Muted text and a progress bar"); color: editor.vars["text-muted"] || "#999999"; font.pixelSize: Theme.font.normal }
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 4
@@ -78,7 +93,7 @@ Dialog {
                 implicitHeight: 32
                 radius: 16
                 color: editor.vars.highlight || "#888888"
-                Text { anchors.centerIn: parent; text: Api.t("play"); color: editor.vars.bg || "#000000"; font.weight: Font.DemiBold }
+                AppText { anchors.centerIn: parent; text: Api.t("play"); color: editor.vars.bg || "#000000"; font.weight: Font.DemiBold }
             }
         }
     }
@@ -116,7 +131,7 @@ Dialog {
                     border.width: 1
                     border.color: Theme.outlineVariant
                 }
-                Text {
+                AppText {
                     Layout.preferredWidth: 110
                     text: modelData
                     color: Theme.m3onSurfaceVariant
@@ -132,7 +147,7 @@ Dialog {
         }
     }
 
-    Text {
+    AppText {
         Layout.topMargin: 8
         text: qsTr("To share it")
         color: Theme.m3onSurfaceVariant

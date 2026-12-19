@@ -28,6 +28,7 @@ ScrollPage {
         color: GenreColors.of(page.genre)
         ColumnLayout {
             anchors.left: parent.left
+            anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.margins: 28
             spacing: 4
@@ -38,10 +39,12 @@ ScrollPage {
                 font.weight: Font.DemiBold
             }
             AppText {
+                Layout.fillWidth: true
                 text: page.genre
                 color: "white"
                 font.pixelSize: Theme.font.display
                 font.weight: Font.Bold
+                elide: Text.ElideRight
             }
             AppText {
                 visible: page.loaded

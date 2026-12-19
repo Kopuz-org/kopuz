@@ -65,6 +65,10 @@
             inherit craneLib gitRev;
             inherit (self.packages.${system}) kopuzd;
           };
+          kopuz-qt = pkgs.callPackage ./packaging/nix/kopuz-qt.nix {
+            inherit craneLib gitRev;
+            inherit (self.packages.${system}) kopuzd;
+          };
         }
       );
 

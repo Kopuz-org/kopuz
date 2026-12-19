@@ -827,6 +827,11 @@ impl api::LibraryApi for LocalApi {
             .await
     }
 
+    async fn quick_dial(&self, limit: u32) -> Result<api::QuickDial, ApiError> {
+        self.recovering(|| async move { self.catalog()?.quick_dial(limit).await })
+            .await
+    }
+
     async fn radio_stations(&self) -> Result<Vec<api::RadioStationInfo>, ApiError> {
         Ok(self.radio()?.stations().await)
     }

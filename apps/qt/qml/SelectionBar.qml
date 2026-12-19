@@ -14,6 +14,7 @@ Rectangle {
     border.color: Theme.outlineVariant
     opacity: count > 0 ? 1 : 0
     visible: opacity > 0
+    enabled: count > 0
     scale: count > 0 ? 1 : 0.9
     Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
     Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
@@ -81,6 +82,8 @@ Rectangle {
             tip: qsTr("More")
             onClicked: {
                 const picked = bar.picked
+                if (!picked)
+                    return
                 const entries = Nav.tracksMenu(bar.tracks(), () => picked.clear())
                 Nav.menu(entries, more, 0, -Math.min(entries.length * 42, 400))
             }

@@ -164,6 +164,9 @@ fn report(thread: &CxxQtThread<qobject::Daemon>, connected: bool, status: &str) 
 impl qobject::Daemon {
     fn set_language(&self, language: &QString) {
         i18n::set_locale(&language.to_string());
+        unsafe {
+            crate::kopuz_retranslate();
+        }
     }
 
     fn languages(&self) -> QString {

@@ -107,8 +107,10 @@ Item {
             }
         }
 
-        Row {
+        Flow {
+            Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.extraLarge
+            Layout.rightMargin: Theme.spacing.extraLarge
             spacing: 8
             Repeater {
                 model: [

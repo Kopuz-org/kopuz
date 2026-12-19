@@ -21,9 +21,9 @@ Item {
     Component.onCompleted: load()
 
     function load() {
-        lyrics = null
-        loaded = false
         active = -1
+        lyrics = null
+        loaded = !key
         if (!key)
             return
         const asked = key

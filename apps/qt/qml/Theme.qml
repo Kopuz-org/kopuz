@@ -25,7 +25,7 @@ Item {
     readonly property string themeName: material ? "" : Store.config.theme || "default"
     readonly property bool followsCover: material
         ? UiPrefs.values.accent === "on" || (UiPrefs.values.accent === "sheet" && Nav.nowPlaying)
-        : themeName === "album-art"
+        : themeName === "album-art" || themeName === "system"
     property var liveColors: null
     Timer {
         interval: 1500
@@ -34,8 +34,12 @@ Item {
         running: theme.themeName === "live"
         onTriggered: {
             const json = Daemon.livePalette(Store.config.liveThemePath || "")
-            if (json)
-                theme.liveColors = JSON.parse(json)
+            if (json) {
+                try {
+                    theme.liveColors = JSON.parse(json)
+                } catch (ignored) {
+                }
+            }
         }
     }
 
@@ -91,7 +95,8 @@ Item {
         if (!colors)
             return false
         const pairs = [
-            ["onSurface", "surface"], ["onSurfaceVariant", "surfaceContainerLow"],
+            ["onSurface", "surface"], ["onSurface", "surfaceContainer"],
+            ["onSurfaceVariant", "surfaceContainerLow"], ["onSurfaceVariant", "surfaceContainer"],
             ["onPrimary", "primary"], ["onPrimaryContainer", "primaryContainer"],
             ["onSecondaryContainer", "secondaryContainer"], ["primary", "surface"]
         ]

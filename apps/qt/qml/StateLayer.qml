@@ -5,7 +5,7 @@ MouseArea {
     id: stateLayer
     property color color: Theme.m3onSurface
     property real radius: 0
-    readonly property Rectangle surface: parent instanceof Rectangle ? parent : null
+    readonly property var surface: parent instanceof Rectangle ? parent : null
     property bool disabled: false
     property string label
     property int role: Accessible.Button

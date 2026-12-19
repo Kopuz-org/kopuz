@@ -6,6 +6,7 @@ Rectangle {
     property alias text: input.text
     property string placeholder
     property bool secret: false
+    signal accepted(string value)
     signal committed(string value)
     signal edited(string value)
 
@@ -34,7 +35,7 @@ Rectangle {
         leftPadding: 0
         rightPadding: 0
         verticalAlignment: TextInput.AlignVCenter
-        onAccepted: field.committed(text)
+        onAccepted: field.accepted(text)
         onEditingFinished: field.committed(text)
         onTextEdited: field.edited(text)
         Keys.onPressed: event => { if (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier)) { event.accepted = true; Nav.paletteRequested("") } }

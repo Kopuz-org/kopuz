@@ -216,10 +216,17 @@ SettingsPane {
         SettingChoice { title: Api.t("interface_sheet_side"); preference: "sheetSide"; options: pane.sides }
         SettingChoice { title: Api.t("interface_queue_side"); preference: "queueSide"; options: pane.sides }
         SettingSlider {
-            title: qsTr("Queue and lyrics width")
+            title: qsTr("Queue width")
             preference: "queueWidth"
             from: 300
             to: 600
+            step: 10
+        }
+        SettingSlider {
+            title: qsTr("Lyrics width")
+            preference: "lyricsWidth"
+            from: 300
+            to: 800
             step: 10
         }
         SettingChoice {
@@ -248,7 +255,7 @@ SettingsPane {
             ]
         }
         SettingChoice {
-            title: Api.t("interface_player_cover")
+            title: qsTr("Now Playing cover size")
             preference: "heroSize"
             options: [{ value: "auto", label: Api.t("replay_gain_mode_auto") }].concat(pane.sizes, [
                 { value: "xl", label: Api.t("interface_player_cover_extra_large") }

@@ -54,11 +54,11 @@ Item {
         property real preview
         onPressed: mouse => {
             preview = side.width - width
-            start = preview - mapToItem(null, mouse.x, 0).x * (side.onLeft ? 1 : -1)
+            start = preview - mapToItem(side.parent, mouse.x, 0).x * (side.onLeft ? 1 : -1)
         }
         onPositionChanged: mouse => {
             if (pressed)
-                preview = Math.max(300, Math.min(side.limit, start + mapToItem(null, mouse.x, 0).x * (side.onLeft ? 1 : -1)))
+                preview = Math.max(300, Math.min(side.limit, start + mapToItem(side.parent, mouse.x, 0).x * (side.onLeft ? 1 : -1)))
         }
         onReleased: UiPrefs.set(side.preference, Math.round(preview))
         onDoubleClicked: UiPrefs.set(side.preference, UiPrefs.defaults[side.preference])

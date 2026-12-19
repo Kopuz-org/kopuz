@@ -116,6 +116,7 @@ Item {
                             if (committedGains)
                                 bands.committed(committedGains)
                         }
+                        onCanceled: bands.held = null
                         onDoubleClicked: {
                             const next = bands.gains.slice()
                             next[band.index] = 0

@@ -71,6 +71,7 @@ SettingsCard {
             visible: card.integration.connect === "CONNECT_KIND_BROWSER_PROFILE"
             kind: card.integration.configured ? "tonal" : "filled"
             text: card.integration.configured ? Api.t("reconnect") : Api.t("first_run_step_connect")
+            disabled: card.profiles.length === 0
             onClicked: Nav.menu(card.profiles.map(profile => ({
                 label: profile.browser + ": " + profile.name,
                 action: () => card.run("ConnectIntegrationFromBrowser", { id: card.integration.id, profile: profile.id })

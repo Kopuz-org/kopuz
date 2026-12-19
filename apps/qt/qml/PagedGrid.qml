@@ -60,9 +60,18 @@ GridView {
 
     function reset() {
         serial += 1
+        const mine = serial
         pendingJump = -1
         if (lettersCall)
-            Api.call(lettersCall, request.query || {}, reply => grid.letters = reply.letters || [], () => grid.letters = [])
+            Api.call(lettersCall, request.query || {}, reply => {
+                if (mine === grid.serial)
+                    grid.letters = reply.letters || []
+            }, () => {
+                if (mine === grid.serial)
+                    grid.letters = []
+            })
+        else
+            grid.letters = []
         loading = false
         done = false
         failure = ""
@@ -122,7 +131,7 @@ GridView {
         parent: grid
         visible: grid.letters.length > 1
         anchors.right: parent.right
-        anchors.rightMargin: 2
+        anchors.rightMargin: 14
         anchors.verticalCenter: parent.verticalCenter
         z: 3
         spacing: 0

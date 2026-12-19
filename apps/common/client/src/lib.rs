@@ -627,6 +627,15 @@ impl api::LibraryApi for GrpcApi {
         Ok(convert::for_you_from_proto(mix.get_ref()))
     }
 
+    async fn quick_dial(&self, limit: u32) -> Result<api::QuickDial, ApiError> {
+        let dial = self
+            .client()
+            .get_quick_dial(Request::new(proto::GetQuickDialRequest { limit }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::quick_dial_from_proto(dial.get_ref()))
+    }
+
     async fn discover_rows(&self) -> Result<api::DiscoverRows, ApiError> {
         let rows = self
             .client()

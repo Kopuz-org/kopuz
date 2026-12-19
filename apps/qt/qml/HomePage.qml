@@ -15,6 +15,7 @@ ScrollPage {
     property var genreAlbums: []
     property var artists: []
     property var catalog: []
+    property var daemonDial: null
     readonly property bool hasCatalog: UiPrefs.catalog
     onHasCatalogChanged: refresh.restart()
     property bool loaded: false
@@ -23,12 +24,116 @@ ScrollPage {
     property string topGenre: ""
 
     readonly property var lead: jumpBackIn.length > 0 ? jumpBackIn[0] : added.length > 0 ? added[0] : null
-    readonly property int stamp: Store.generation("TABLE_RECENTS") + Store.generation("TABLE_ALBUMS")
-
-    onStampChanged: load()
+    readonly property var dialItems: {
+        const out = []
+        const seen = {}
+        const add = (key, entry) => {
+            if (!key || seen[key] || out.length >= 36)
+                return
+            seen[key] = true
+            out.push(entry)
+        }
+        for (const pin of Store.pins || []) {
+            let artwork = null
+            if (pin.kind === "playlist") {
+                const pl = (Store.playlists || []).find(item => item.id === pin.id)
+                artwork = pl ? pl.artwork || null : null
+            } else if (pin.kind === "album") {
+                const al = jumpBackIn.find(item => item.id === pin.id) || added.find(item => item.id === pin.id)
+                artwork = al ? al.artwork || null : null
+            }
+            add("p:" + pin.kind + ":" + pin.id, {
+                kind: "pin",
+                title: pin.title,
+                artwork: artwork,
+                icon: pin.kind === "artist" ? "person" : pin.kind === "playlist" ? "playlist" : "album",
+                pinned: true,
+                item: pin
+            })
+        }
+        if (daemonDial !== null) {
+            for (const entry of daemonDial) {
+                if (entry.album) {
+                    add("a:" + entry.album.id, {
+                        kind: "album",
+                        title: entry.album.title,
+                        artwork: entry.album.artwork || null,
+                        icon: "album",
+                        pinned: false,
+                        item: entry.album
+                    })
+                } else if (entry.track) {
+                    add("t:" + entry.track.key, {
+                        kind: "track",
+                        title: entry.track.title,
+                        artwork: entry.track.artwork || null,
+                        icon: "note",
+                        pinned: false,
+                        item: entry.track
+                    })
+                } else if (entry.catalog) {
+                    const c = entry.catalog
+                    add("c:" + c.kind + ":" + c.id, {
+                        kind: "catalog",
+                        title: c.title,
+                        artwork: c.artwork || null,
+                        icon: c.kind === "CATALOG_ITEM_ARTIST" ? "person" : c.kind === "CATALOG_ITEM_PLAYLIST" ? "playlist" : "album",
+                        pinned: false,
+                        item: c
+                    })
+                }
+            }
+            return out
+        }
+        for (const album of jumpBackIn) {
+            add("a:" + album.id, {
+                kind: "album",
+                title: album.title,
+                artwork: album.artwork || null,
+                icon: "album",
+                pinned: false,
+                item: album
+            })
+        }
+        for (const track of recents) {
+            if (track.albumId && seen["a:" + track.albumId])
+                continue
+            add("t:" + track.key, {
+                kind: "track",
+                title: track.title,
+                artwork: track.artwork || null,
+                icon: "note",
+                pinned: false,
+                item: track
+            })
+        }
+        if (catalog.length > 0) {
+            for (const entry of catalog[0].items || []) {
+                add("c:" + entry.kind + ":" + entry.id, {
+                    kind: "catalog",
+                    title: entry.title,
+                    artwork: entry.artwork || null,
+                    icon: entry.kind === "CATALOG_ITEM_ARTIST" ? "person" : entry.kind === "CATALOG_ITEM_PLAYLIST" ? "playlist" : "album",
+                    pinned: false,
+                    item: entry
+                })
+            }
+        }
+        for (const album of added) {
+            add("a:" + album.id, {
+                kind: "album",
+                title: album.title,
+                artwork: album.artwork || null,
+                icon: "album",
+                pinned: false,
+                item: album
+            })
+        }
+        return out
+    }
     Component.onCompleted: load()
 
-    readonly property int generation: (Store.generations.TABLE_RECENTS || 0) + (Store.generations.TABLE_ALBUMS || 0)
+    readonly property int generation: Store.generation("TABLE_RECENTS") + Store.generation("TABLE_ALBUMS")
     onGenerationChanged: refresh.restart()
     Timer {
         id: refresh
@@ -58,6 +163,8 @@ ScrollPage {
             Api.call("GetListeningStats", {}, reply => page.artists = (reply.artists || []).slice(0, 18), () => {})
         if (hasCatalog && !hidden.includes("catalog"))
             Api.call("GetCatalog", {}, reply => page.catalog = reply.shelves || [], () => {})
+        if (!hidden.includes("dial"))
+            Api.call("GetQuickDial", { limit: 36 }, reply => page.daemonDial = reply.items || [], () => page.daemonDial = null)
         Api.call("GetRecentTracks", { limit: 60 }, reply => {
             const tracks = reply.items || []
             const order = []
@@ -114,6 +221,14 @@ ScrollPage {
             Layout.column: 0
             visible: !UiPrefs.values.hiddenHome.includes("hero") && page.kopuz && !Store.track && !!page.lead
             album: page.lead
+        }
+
+        QuickDial {
+            Layout.row: page.order("dial")
+            Layout.column: 0
+            visible: !UiPrefs.values.hiddenHome.includes("dial") && page.dialItems.length > 0
+            items: page.dialItems
+            showHistory: page.recents.length > 0
         }
 
         ColumnLayout {
@@ -261,7 +376,7 @@ ScrollPage {
                     id: mixTile
                     required property var modelData
                     required property int index
-                    width: 152
+                    implicitWidth: 152
                     title: modelData.title
                     subtitle: modelData.artist || ""
                     artwork: modelData.artwork || null
@@ -473,11 +588,14 @@ ScrollPage {
                     elide: Text.ElideRight
                 }
                 RowLayout {
+                    Layout.fillWidth: true
                     spacing: 8
                     AppText {
+                        Layout.fillWidth: true
                         text: Store.track ? Store.track.artist : ""
                         color: Theme.m3onSurfaceVariant
                         font.pixelSize: Theme.font.normal
+                        elide: Text.ElideRight
                     }
                     AppText {
                         visible: page.upcoming > 0
@@ -612,7 +730,7 @@ ScrollPage {
                 Rectangle {
                     anchors.fill: parent
                     radius: parent.radius
-                    visible: area.containsMouse
+                    visible: area.containsMouse || playArea.containsMouse
                     color: Qt.rgba(0, 0, 0, 0.45)
                     Icon {
                         anchors.centerIn: parent
@@ -620,11 +738,13 @@ ScrollPage {
                         size: 22
                         color: "#ffffff"
                     }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Store.play({ album: { id: card.modelData.id } })
-                    }
+                }
+                MouseArea {
+                    id: playArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Store.play({ album: { id: card.modelData.id } })
                 }
             }
             ColumnLayout {

@@ -361,6 +361,48 @@ pub fn discover_rows_to_proto(value: &api::DiscoverRows) -> DiscoverRows {
     }
 }
 
+pub fn quick_dial_to_proto(value: &api::QuickDial) -> QuickDial {
+    QuickDial {
+        items: value
+            .items
+            .iter()
+            .map(|item| QuickDialItem {
+                target: Some(match item {
+                    api::QuickDialItem::Album(album) => {
+                        quick_dial_item::Target::Album(album_info_to_proto(album))
+                    }
+                    api::QuickDialItem::Track(track) => {
+                        quick_dial_item::Target::Track(track_info_to_proto(track))
+                    }
+                    api::QuickDialItem::Catalog(entry) => {
+                        quick_dial_item::Target::Catalog(catalog_item_to_proto(entry))
+                    }
+                }),
+            })
+            .collect(),
+    }
+}
+
+pub fn quick_dial_from_proto(value: &QuickDial) -> api::QuickDial {
+    api::QuickDial {
+        items: value
+            .items
+            .iter()
+            .filter_map(|item| match item.target.as_ref()? {
+                quick_dial_item::Target::Album(album) => {
+                    Some(api::QuickDialItem::Album(album_info_from_proto(album)))
+                }
+                quick_dial_item::Target::Track(track) => Some(api::QuickDialItem::Track(Box::new(
+                    track_info_from_proto(track),
+                ))),
+                quick_dial_item::Target::Catalog(entry) => Some(api::QuickDialItem::Catalog(
+                    Box::new(catalog_item_from_proto(entry)),
+                )),
+            })
+            .collect(),
+    }
+}
+
 pub fn discover_rows_from_proto(value: &DiscoverRows) -> api::DiscoverRows {
     api::DiscoverRows {
         mixes: value.mixes.iter().map(catalog_item_from_proto).collect(),
@@ -685,6 +727,34 @@ mod tests {
                 value,
                 discover_rows_from_proto(&discover_rows_to_proto(&value))
             );
+        }
+    }
+
+    #[test]
+    fn quick_dial_round_trips() {
+        let track = super::super::fixtures::sample_state()
+            .track
+            .expect("the sample state plays a track");
+        let dial = api::QuickDial {
+            items: vec![
+                api::QuickDialItem::Album(api::AlbumInfo {
+                    id: "al-1".into(),
+                    title: "Recent".into(),
+                    artist: "Ada".into(),
+                    year: 2024,
+                    ..Default::default()
+                }),
+                api::QuickDialItem::Track(Box::new(track)),
+                api::QuickDialItem::Catalog(Box::new(api::CatalogItem {
+                    kind: api::CatalogItemKind::Playlist,
+                    id: "pl-1".into(),
+                    title: "Replay Mix".into(),
+                    ..Default::default()
+                })),
+            ],
+        };
+        for value in [dial, api::QuickDial::default()] {
+            assert_eq!(value, quick_dial_from_proto(&quick_dial_to_proto(&value)));
         }
     }
 }

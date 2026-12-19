@@ -92,11 +92,14 @@ ScrollPage {
     }
 
     AppText {
+        Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
+        Layout.rightMargin: Theme.spacing.extraLarge
         Layout.bottomMargin: 18
         text: qsTr("Save music from a link or a search, and keep your source's songs on this computer.")
         color: Theme.m3onSurfaceVariant
         font.pixelSize: Theme.font.larger
+        wrapMode: Text.Wrap
     }
 
     Rectangle {
@@ -356,6 +359,24 @@ ScrollPage {
                     visible: !!line.artwork || !!line.image
                     source: line.image || Api.art(line.artwork, false)
                     radius: Theme.rounding.small
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Theme.rounding.small
+                    color: Theme.alpha(Theme.scrim, 0.55)
+                    visible: (!!line.artwork || !!line.image) && (line.busy || line.glyph === "error" || line.glyph === "timer")
+                    Icon {
+                        anchors.centerIn: parent
+                        visible: !line.busy
+                        name: line.glyph || "note"
+                        size: 22
+                        color: line.glyph === "error" ? Theme.error : "#ffffff"
+                    }
+                    Loading {
+                        anchors.centerIn: parent
+                        visible: line.busy
+                        size: 28
+                    }
                 }
             }
             ColumnLayout {

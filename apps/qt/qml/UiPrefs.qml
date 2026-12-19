@@ -20,6 +20,7 @@ QtObject {
     readonly property bool catalog: !!Store.capabilities.discover || (Store.capabilities.pages || []).length > 0
     readonly property var home: ordered([
         { id: "hero", label: Api.t("home_section_hero") },
+        { id: "dial", label: qsTr("Quick dial") },
         { id: "jump", label: Api.t("jump_back_in") },
         { id: "mix", label: Api.t("for_you") },
         { id: "listen", label: Api.t("listen_now") },
@@ -35,7 +36,7 @@ QtObject {
         { id: "JOB_KIND_LIBRARY_SYNC", label: qsTr("Library sync") },
         { id: "JOB_KIND_FAVORITES_SYNC", label: qsTr("Favorites sync") },
         { id: "JOB_KIND_PLAYLIST_SYNC", label: qsTr("Playlist sync") },
-        { id: "JOB_KIND_DOWNLOAD", label: qsTr("Downloads") },
+        { id: "JOB_KIND_DOWNLOAD", label: Api.t("downloads") },
         { id: "JOB_KIND_URL_DOWNLOAD", label: qsTr("Link downloads") },
         { id: "JOB_KIND_AUDIO_RIP", label: qsTr("Audio extraction") }
     ]

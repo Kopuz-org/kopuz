@@ -103,7 +103,7 @@ Item {
 
             AppText {
                 anchors.centerIn: parent
-                visible: row.numbered && !area.containsMouse && !row.current
+                visible: row.numbered && !(area.containsMouse || playArea.containsMouse) && !row.current
                 text: row.track.trackNumber || row.position + 1
                 color: row.detail
                 font.pixelSize: Theme.font.normal
@@ -114,25 +114,27 @@ Item {
                 anchors.fill: parent
                 radius: row.numbered ? width / 2 : Theme.rounding.small - 2
                 color: row.numbered ? "transparent" : Theme.alpha(Theme.scrim, 0.45)
-                visible: area.containsMouse || row.current
+                visible: area.containsMouse || playArea.containsMouse || row.current
 
                 Equalizer {
                     anchors.centerIn: parent
-                    visible: row.current && Store.playing && !area.containsMouse
+                    visible: row.current && Store.playing && !(area.containsMouse || playArea.containsMouse)
                     color: row.numbered ? Theme.primary : "white"
                 }
                 Icon {
                     anchors.centerIn: parent
-                    visible: area.containsMouse || !Store.playing
+                    visible: area.containsMouse || playArea.containsMouse || !Store.playing
                     name: "play"
                     size: 20
                     color: row.numbered ? Theme.primary : "white"
                 }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: row.play()
-                }
+            }
+            MouseArea {
+                id: playArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: row.play()
             }
         }
 
@@ -173,8 +175,8 @@ Item {
             size: 32
             iconColor: row.favorite ? (Theme.material ? Theme.tertiary : Theme.primary) : Theme.m3onSurfaceVariant
             tip: row.favorite ? Api.t("remove_from_favorites") : Api.t("add_to_favorites")
-            focusable: false
-            opacity: row.favorite || area.containsMouse || containsMouse ? 1 : 0
+            focusable: true
+            opacity: row.favorite || area.containsMouse || containsMouse || focused ? 1 : 0
             onClicked: Store.setFavorite(row.track.key, !row.favorite)
         }
 

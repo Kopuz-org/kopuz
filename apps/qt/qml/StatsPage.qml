@@ -25,10 +25,11 @@ ScrollPage {
         Layout.rightMargin: Theme.spacing.extraLarge
         title: qsTr("Listening")
         Segmented {
-            Layout.preferredWidth: 380
+            Layout.preferredWidth: 480
             options: [
-                { value: 7, label: qsTr("Week") },
-                { value: 30, label: qsTr("Month") },
+                { value: 1, label: Api.t("listening_day") },
+                { value: 7, label: Api.t("listening_week") },
+                { value: 30, label: Api.t("listening_month") },
                 { value: 365, label: Api.t("listening_year") },
                 { value: 0, label: Api.t("listening_all_time") }
             ]
@@ -101,7 +102,7 @@ ScrollPage {
                         anchors.bottom: parent.bottom
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: Math.max(2, Math.min(28, columns.slot * 0.62))
-                        height: Math.max(4, parent.height * (bar.modelData.plays || 0) / chart.peak)
+                        height: (bar.modelData.plays || 0) > 0 ? Math.max(4, parent.height * bar.modelData.plays / chart.peak) : 0
                         radius: Math.min(width / 2, 6)
                         color: chart.hovered === bar.index ? Theme.tertiary : Theme.primary
                         Behavior on height { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial } }
@@ -122,7 +123,7 @@ ScrollPage {
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: !!page.stats && page.stats.plays > 0
         spacing: 12
-        Ranking { title: qsTr("Top songs"); rows: page.stats ? (page.stats.tracks || []).slice(0, 10).map(row => ({ name: row.title, detail: row.artist, plays: row.plays })) : [] }
+        Ranking { title: Api.t("listening_top_tracks"); rows: page.stats ? (page.stats.tracks || []).slice(0, 10).map(row => ({ name: row.title, detail: row.artist, plays: row.plays })) : [] }
         Ranking { title: Api.t("listening_top_artists"); rows: page.stats ? (page.stats.artists || []).slice(0, 10) : [] }
         Ranking { title: Api.t("listening_top_albums"); rows: page.stats ? (page.stats.albums || []).slice(0, 10) : [] }
     }

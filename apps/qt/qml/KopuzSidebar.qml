@@ -7,33 +7,20 @@ Rectangle {
     implicitWidth: 200
     color: Theme.surface
 
-    readonly property var entries: {
-        const list = [
-            { id: "home", icon: "home", label: Api.t("home") },
-            { id: "library", tab: "songs", icon: "library", label: Api.t("library") }
-        ]
-        if (Store.capabilities.discover)
-            list.push({ id: "discover", icon: "explore", label: Api.t("discover") })
-        list.push({ id: "radio", icon: "radio", label: Api.t("radio") })
-        list.push({ id: "library", tab: "playlists", icon: "playlist", label: Api.t("playlists") })
-        list.push({ id: "library", tab: "favorites", icon: "favorite_border", label: Api.t("favorites") })
-        list.push({ id: "stats", icon: "stats", label: qsTr("Listening") })
-        list.push({ id: "downloads", icon: "download", label: Api.t("downloads") })
-        return list
-    }
+    readonly property var entries: Nav.visibleDestinations.filter(item => item.id !== "search")
     readonly property var browse: (Store.capabilities.pages || [])
         .filter(page => !(page.label && page.label.value === "home"))
 
     function selected(entry) {
-        if (entry.id !== Nav.section)
-            return false
-        return !entry.tab || entry.tab === Nav.libraryTab || (entry.tab === "songs" && ["playlists", "favorites"].indexOf(Nav.libraryTab) < 0)
+        if (entry.id === "playlists" || entry.id === "favorites")
+            return Nav.section === "library" && Nav.libraryTab === entry.id
+        if (entry.id === "library")
+            return Nav.section === "library" && Nav.libraryTab !== "playlists" && Nav.libraryTab !== "favorites"
+        return Nav.section === entry.id
     }
 
     function open(entry) {
-        if (entry.tab)
-            Nav.libraryTab = entry.tab
-        Nav.go(entry.id)
+        Nav.destination(entry.id)
     }
 
     Rectangle {
@@ -109,7 +96,7 @@ Rectangle {
                     onClicked: Nav.menu(Nav.createMenu(), create, 0, create.height)
                 }
             }
-            Text {
+            AppText {
                 Layout.fillWidth: true
                 Layout.leftMargin: 6
                 visible: Store.playlists.length === 0
@@ -135,7 +122,7 @@ Rectangle {
         }
     }
 
-    component Heading: Text {
+    component Heading: AppText {
         Layout.leftMargin: 6
         Layout.topMargin: 10
         Layout.bottomMargin: 2
@@ -183,7 +170,7 @@ Rectangle {
                 size: 16
                 color: row.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
             }
-            Text {
+            AppText {
                 Layout.fillWidth: true
                 text: row.label
                 color: row.selected ? Theme.m3onSurface : row.compact ? Theme.m3onSurfaceVariant : Theme.alpha(Theme.m3onSurface, 0.85)

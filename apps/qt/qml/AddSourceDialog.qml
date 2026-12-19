@@ -42,9 +42,20 @@ Dialog {
     width: Math.min(680, (parent ? parent.width : 700) - 48)
     title: service ? qsTr("Add %1").arg(Api.text(service.name)) : qsTr("Add a Source")
 
-    onOpened: {
+    function reset() {
+        check.stop()
         service = null
+        answers = ({})
+        problems = []
+        probe = []
+        touched = false
         error = ""
+        busy = false
+        probing = false
+    }
+
+    onOpened: {
+        reset()
         Api.call("GetServices", {}, reply => dialog.services = reply.services || [], () => {})
     }
 
@@ -150,7 +161,7 @@ Dialog {
                 color: Theme.surfaceContainerHighest
                 StateLayer {
                     radius: tile.radius
-                    label: Api.text(tile.modelData.label) || tile.modelData.name || ""
+                    label: Api.text(tile.modelData.name)
                     onActivated: dialog.choose(tile.modelData)
                 }
                 ColumnLayout {
@@ -211,6 +222,11 @@ Dialog {
                 id: name
                 Layout.preferredWidth: 260
                 placeholder: dialog.service ? Api.text(dialog.service.name) : ""
+                onEdited: {
+                    dialog.touched = true
+                    dialog.probe = []
+                    check.restart()
+                }
             }
         }
     }
@@ -246,7 +262,7 @@ Dialog {
     }
 
     Repeater {
-        model: dialog.probe
+        model: dialog.service ? dialog.probe : []
         delegate: RowLayout {
             required property var modelData
             spacing: 8
@@ -266,7 +282,7 @@ Dialog {
 
     AppText {
         Layout.fillWidth: true
-        visible: dialog.error.length > 0
+        visible: !!dialog.service && dialog.error.length > 0
         text: dialog.error
         color: Theme.error
         wrapMode: Text.Wrap
@@ -277,7 +293,7 @@ Dialog {
             visible: !!dialog.service
             kind: "text"
             text: Api.t("go_back")
-            onClicked: dialog.service = null
+            onClicked: dialog.reset()
         },
         TextButton {
             visible: !!dialog.service

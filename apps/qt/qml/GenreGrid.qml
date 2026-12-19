@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic as Controls
-import QtQuick.Layouts
 
 GridView {
     id: grid
@@ -25,6 +24,23 @@ GridView {
     boundsBehavior: Flickable.StopAtBounds
     property Wheel wheel: Wheel { flick: grid }
     Controls.ScrollBar.vertical: ThemedScrollBar {}
+
+    activeFocusOnTab: true
+    keyNavigationEnabled: true
+    highlightFollowsCurrentItem: true
+    highlightMoveDuration: Theme.anim.small
+    highlight: FocusHighlight { view: grid }
+    Accessible.role: Accessible.Table
+    Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers === Qt.NoModifier
+    Keys.onReturnPressed: event => Nav.activateRow(currentItem, event.modifiers)
+    Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)
+    Keys.onMenuPressed: Nav.rowMenu(currentItem)
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+            event.accepted = true
+            Nav.rowMenu(currentItem)
+        }
+    }
 
     delegate: Item {
         id: cell
@@ -55,15 +71,19 @@ GridView {
                 id: area
                 radius: card.radius
                 color: "white"
+                label: cell.modelData
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onActivated: Nav.open("GenrePage", { genre: cell.modelData })
+                onMenuRequested: (x, y) => Nav.menu([
+                    { label: Api.t("play"), icon: "play", action: () => Store.play({ genre: { name: cell.modelData } }) },
+                    { label: Api.t("shuffle"), icon: "shuffle", action: () => Store.play({ genre: { name: cell.modelData } }, null, true) }
+                ], card, x, y)
                 onClicked: mouse => {
                     if (mouse.button === Qt.RightButton)
                         Nav.menu([
                             { label: Api.t("play"), icon: "play", action: () => Store.play({ genre: { name: cell.modelData } }) },
                             { label: Api.t("shuffle"), icon: "shuffle", action: () => Store.play({ genre: { name: cell.modelData } }, null, true) }
                         ], card, mouse.x, mouse.y)
-                    else
-                        Nav.open("GenrePage", { genre: cell.modelData })
                 }
             }
         }

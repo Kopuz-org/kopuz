@@ -728,6 +728,19 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(convert::discover_rows_to_proto(&rows)))
     }
 
+    async fn get_quick_dial(
+        &self,
+        request: Request<proto::GetQuickDialRequest>,
+    ) -> Result<Response<proto::QuickDial>, Status> {
+        let dial = self
+            .0
+            .api
+            .quick_dial(request.into_inner().limit)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::quick_dial_to_proto(&dial)))
+    }
+
     async fn refresh_discover_rows(
         &self,
         _request: Request<proto::RefreshDiscoverRowsRequest>,
