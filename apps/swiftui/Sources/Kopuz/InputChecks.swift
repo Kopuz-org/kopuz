@@ -104,18 +104,16 @@ enum InputChecks {
         }
         for phase in ["close", "open"] {
             var unseen = false
-            var hidden = false
             PaneMotion.unseen = { side in
                 guard side == .sidebar, !unseen else { return }
                 unseen = true
-                hidden = list.isHiddenOrHasHiddenAncestor
                 click(row(stray))
             }
             click(button.convert(button.bounds, to: nil))
             await h.frames(90)
             PaneMotion.unseen = nil
-            check("VEIL-\(phase)", unseen && shell.sidebarSelection == keptItem && hidden && !list.isHidden,
-                  "caught unseen \(unseen), selection \(String(describing: shell.sidebarSelection)) kept \(String(describing: keptItem)), list hidden while unseen \(hidden), after \(list.isHidden)")
+            check("VEIL-\(phase)", unseen && shell.sidebarSelection == keptItem,
+                  "caught unseen \(unseen), selection \(String(describing: shell.sidebarSelection)) kept \(String(describing: keptItem))")
         }
     }
 

@@ -535,14 +535,14 @@ struct SplitPage: ViewModifier {
     @State private var insets = PageInsets()
     @State private var column = PageColumn()
     @Environment(\.paneMotion) private var motion
-    @Environment(\.layoutDirection) private var direction
 
     func body(content: Content) -> some View {
         GeometryReader { proxy in
             let edges = EdgeInsets(top: 0, leading: proxy.safeAreaInsets.leading,
                                    bottom: 0, trailing: proxy.safeAreaInsets.trailing)
             // A pane motion's single layout takes the new edges in this pass instead of a second one.
-            let stable = motion?.layingOut == true ? edges : insets.value ?? edges
+            let covered = motion?.covered ?? []
+            let stable = Self.uncovered(motion?.layingOut == true ? edges : insets.value ?? edges, by: covered)
             let leading = stable.leading - edges.leading
             let trailing = stable.trailing - edges.trailing
             #if KOPUZ_PERF
@@ -559,21 +559,27 @@ struct SplitPage: ViewModifier {
                 .frame(width: width, height: proxy.size.height)
                 // Only the moving inspector can cover the document's trailing edge.
                 // Keep this path fixed when the sidebar changes the leading safe area.
-                .clipShape(TrailingEdge(inset: max(0, -trailing)))
+                .clipShape(TrailingEdge(inset: covered.contains(.inspector) ? 0 : max(0, -trailing)))
                 .position(x: stable.leading + width / 2, y: proxy.size.height / 2)
                 .ignoresSafeArea(.container, edges: .horizontal)
                 .onChange(of: PageColumn.Span(width: width, margin: margin), initial: true) { _, span in column.span = span }
-                .onChange(of: direction, initial: true) { motion?.pageLeftToRight = direction == .leftToRight }
-                .onChange(of: edges, initial: true) { old, new in
-                    // In this update, before it is drawn, so the page's layer is placed with it.
-                    if motion?.layingOut == true, new.leading != old.leading {
-                        motion?.pageEdgeMoved(by: new.leading - old.leading)
-                    }
+                // In this update, before it is drawn, so the page's layer is placed with it.
+                .onChange(of: stable) { motion?.pageLaidOut() }
+                .onChange(of: edges, initial: true) {
+                    motion?.pageRoom(edges.leading)
                     let resizing = PlayerWindow.library?.inLiveResize == true || NSEvent.pressedMouseButtons != 0
                         || motion?.layingOut == true
                     insets.update(edges, resizing: resizing)
                 }
         }
+    }
+
+    /// A collapsed pane leaves no safe area, so a moving pane's room is laid out as if it were.
+    private static func uncovered(_ insets: EdgeInsets, by covered: Set<PaneMotion.Side>) -> EdgeInsets {
+        var insets = insets
+        if covered.contains(.sidebar) { insets.leading = 0 }
+        if covered.contains(.inspector) { insets.trailing = 0 }
+        return insets
     }
 }
 

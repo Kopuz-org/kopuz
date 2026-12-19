@@ -4,9 +4,10 @@ import SwiftUI
 
 /// Opens and closes the sidebar and the inspector without laying the page out inside the motion.
 /// AppKit's own split animation moves the detail column's edge every frame, and every one of
-/// those frames lays out the whole page. Here a closing pane slides off as a layer transform over
-/// the page as it is, and the split applies the new width in one unanimated update once the pane
-/// is gone. An opening pane gets its room in one unanimated update first, then slides in.
+/// those frames lays out the whole page. Here the pane slides as a layer transform and the page
+/// is laid out once, while nothing moves: an opening pane gets its frame and slides over the page
+/// at its old width, which narrows once the pane is in; a closing pane slides off the page as it
+/// is, which widens once the pane is gone.
 @MainActor @Observable
 final class PaneMotion {
     enum Side { case sidebar, inspector }
@@ -14,10 +15,10 @@ final class PaneMotion {
     /// What the split views lay out. Changes only between slides, never during one.
     private(set) var sidebar = true
     private(set) var inspector: Bool
-    /// Panes that sit at their full frame but out of sight: one waiting to slide in, one slid off
-    /// and waiting for its layout. AppKit hit tests frames, not layers, so a local monitor drops
-    /// presses on them, and their lists are hidden from VoiceOver.
-    @ObservationIgnored private var veiled: [Side: [NSView]] = [:]
+    /// Sides whose room the page lays out under, as if their pane were closed, while it opens.
+    private(set) var covered: Set<Side> = []
+    /// AppKit hit tests frames, not layers, so a local monitor drops presses on a pane that is
+    /// moving or out of sight, and on a page drawn away from its frame.
     @ObservationIgnored private var clicks: Any?
     #if KOPUZ_PERF
     /// Called while a pane sits at its full frame out of sight, for the input checks.
@@ -45,10 +46,8 @@ final class PaneMotion {
     /// A narrow window keeps the sidebar collapsed while the inspector is open; once the
     /// inspector has given its room back, the sidebar slides in as an opening.
     @ObservationIgnored private var sidebarAfterInspector = false
-    /// How far the sidebar's room last moved the page's leading edge.
-    @ObservationIgnored private var carry: CGFloat = 0
-    /// The page lays out left to right, so its leading edge is the one the sidebar moves.
-    @ObservationIgnored var pageLeftToRight = true
+    /// The sidebar's room at the page's leading edge, as the page last saw it.
+    @ObservationIgnored private var room: CGFloat = 0
 
     static let duration: CFTimeInterval = 0.2
 
@@ -167,7 +166,7 @@ final class PaneMotion {
               opening || pane(of: item)?.layer != nil else {
             targets[side] = nil
             held[side] = nil
-            veil(side, false)
+            cover(side, false)
             layOut(side, shown) {}
             return
         }
@@ -177,20 +176,18 @@ final class PaneMotion {
             // resize notice puts them with the pane before that pass is drawn.
             held[side] = (offscreen(side, pane(of: item)), 0)
             place(panel(side), x: offscreen(side, pane(of: item)), opacity: 0)
-            veil(side, true)
+            cover(side, true)
             layOut(side, true) { [weak self] in
                 guard let self, self.generation[side] == token else { return }
                 self.held[side] = nil
                 #if KOPUZ_PERF
                 Self.unseen?(side)
                 #endif
-                self.veil(side, false)
                 let away = self.offscreen(side, self.pane(of: item))
                 self.slide(side, from: (away, 0), to: (0, 1), distance: away, token: token)
             }
         } else if let layer = pane(of: item)?.layer {
             held[side] = nil
-            veil(side, false)
             let away = offscreen(side, pane(of: item))
             let current = layer.presentation() ?? layer
             slide(side, from: (current.affineTransform().tx, current.opacity), to: shown ? (0, 1) : (away, 0),
@@ -212,16 +209,17 @@ final class PaneMotion {
         group.animations = [move, fade]
         group.duration = Self.duration * max(0.4, fraction)
         // A slide that turns back mid way is already moving, so it does not ease in again.
-        group.timingFunction = CAMediaTimingFunction(name: fraction < 1 ? .easeOut : .easeInEaseOut)
+        group.timingFunction = fraction < 1 ? CAMediaTimingFunction(name: .easeOut) : CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
         let layers = panel(side)
-        // The page under the sidebar travels with it: on an open from where the layout moved it
-        // back to its place, on a close to where the coming layout will put it. A layer
-        // transform, so the page is not laid out on any frame of the slide.
+        // The page under the sidebar travels with it. Laid out wide under an opening sidebar, it
+        // is pushed over by the sidebar's room, its far side running under the window edge or the
+        // inspector; at its narrow width under a closing one, it moves to where the coming layout
+        // puts it.
         let page = side == .sidebar ? self.page() : nil
         let travel = CABasicAnimation(keyPath: "transform.translation.x")
         if let layer = page?.layer {
             travel.fromValue = (layer.presentation() ?? layer).affineTransform().tx
-            travel.toValue = to.1 == 0 ? -carried() : 0
+            travel.toValue = (to.1 == 0 ? -carried() : 0) + (covered.contains(.sidebar) ? carried() : 0)
             travel.duration = group.duration
             travel.timingFunction = group.timingFunction
         }
@@ -242,9 +240,13 @@ final class PaneMotion {
     private func slideEnded(_ side: Side, token: Int) {
         guard generation[side] == token, let target = targets[side] else { return }
         targets[side] = nil
-        guard !target else { return }
+        guard !target else {
+            // The page takes its narrower width in this update, and `pageLaidOut` puts it back
+            // in place under the pane before that update is drawn.
+            cover(side, false)
+            return
+        }
         let layers = panel(side)
-        veil(side, true)
         #if KOPUZ_PERF
         Self.unseen?(side)
         #endif
@@ -253,7 +255,7 @@ final class PaneMotion {
             // AppKit shows them, by whatever path.
             guard let self, self.generation[side] == token else { return }
             self.place(layers, x: 0, opacity: 1)
-            self.veil(side, false)
+            self.cover(side, false)
         }
     }
 
@@ -290,7 +292,8 @@ final class PaneMotion {
             if held.removeValue(forKey: side) != nil { targets[side] = nil }
             if targets[side] == nil {
                 place(panel(side), x: 0, opacity: 1)
-                veil(side, false)
+                cover(side, false)
+                if side == .sidebar { placePage(0) }
             }
         } else {
             wait.done()
@@ -301,20 +304,25 @@ final class PaneMotion {
         }
     }
 
-    private func veil(_ side: Side, _ on: Bool) {
-        for list in veiled.removeValue(forKey: side) ?? [] { list.isHidden = false }
-        guard on, let pane = item(side).flatMap(pane(of:)) else { return }
-        func lists(_ view: NSView) -> [NSView] { view is NSTableView ? [view] : view.subviews.flatMap(lists) }
-        let shown = lists(pane).filter { !$0.isHidden }
-        for list in shown { list.isHidden = true }
-        veiled[side] = shown
+    private func cover(_ side: Side, _ on: Bool) {
+        guard covered.contains(side) != on else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if on { covered.insert(side) } else { covered.remove(side) }
+        }
     }
 
-    /// A press on a veiled pane, which the local monitor drops.
+    /// A press on a pane that is moving or out of sight, or on a page drawn away from its frame,
+    /// which the local monitor drops.
     private func lands(in window: Int, at point: NSPoint) -> Bool {
+        let unseen = [Side.sidebar, .inspector].filter { targets[$0] != nil || held[$0] != nil || landing[$0] != nil }
+        let carried = page()?.layer.map { $0.animation(forKey: "paneMotion") != nil || $0.affineTransform() != .identity } == true
         // The sidebar's glass runs under the toolbar, whose buttons sit above it and stay live.
-        guard !veiled.isEmpty, let hit = NSApp.window(withWindowNumber: window)?.contentView?.superview?.hitTest(point) else { return false }
-        return veiled.keys.contains { side in
+        guard !unseen.isEmpty || carried,
+              let hit = NSApp.window(withWindowNumber: window)?.contentView?.superview?.hitTest(point) else { return false }
+        if carried, let page = page(), hit.isDescendant(of: page) { return true }
+        return unseen.contains { side in
             guard let item = item(side), let pane = pane(of: item) else { return false }
             return hit.isDescendant(of: pane)
         }
@@ -352,7 +360,6 @@ final class PaneMotion {
         let layers = panel(side)
         for layer in layers { layer.removeAnimation(forKey: "paneMotion") }
         place(layers, x: 0, opacity: 1)
-        veil(side, false)
         if side == .sidebar { placePage(0) }
     }
 
@@ -422,11 +429,11 @@ final class PaneMotion {
         return (side == .sidebar) == (pane?.userInterfaceLayoutDirection != .rightToLeft)
     }
 
-    /// How far a close will move the page's leading edge: what the last layout measured, or the
-    /// sidebar's width before one has. Only a sidebar on the left moves the leading edge.
+    /// How far the sidebar's room moves the page: rightward for a sidebar on the left.
     private func carried() -> CGFloat {
-        guard pageLeftToRight, let item = item(.sidebar), let pane = pane(of: item), onLeft(.sidebar, pane) else { return 0 }
-        return carry > 0 ? carry : pane.frame.width
+        guard let item = item(.sidebar), let pane = pane(of: item) else { return 0 }
+        let room = room > 0 ? room : pane.frame.width
+        return onLeft(.sidebar, pane) ? room : -room
     }
 
     /// The navigation split's page column. It spans the window under the sidebar's glass.
@@ -441,12 +448,15 @@ final class PaneMotion {
         place([layer], x: x, opacity: layer.opacity)
     }
 
-    /// The page took the sidebar's new room in a pane layout. An opening sidebar holds the page
-    /// where it was until its slide carries it over; a closed one leaves it where it now is.
-    func pageEdgeMoved(by delta: CGFloat) {
-        guard pageLeftToRight, let item = item(.sidebar), onLeft(.sidebar, pane(of: item)) else { return }
-        carry = abs(delta)
-        placePage(delta > 0 && targets[.sidebar] == true ? -delta : 0)
+    /// The page's leading safe area, the sidebar's room while it is open.
+    func pageRoom(_ leading: CGFloat) {
+        if leading > 0 { room = leading }
+    }
+
+    /// The page laid out at new insets, in the update that does so, before it is drawn.
+    func pageLaidOut() {
+        // A sidebar that has landed leaves the page at its new width, where it is drawn in place.
+        if targets[.sidebar] == nil, !covered.contains(.sidebar) { placePage(0) }
     }
 }
 
