@@ -136,8 +136,10 @@ Item {
         }
     }
 
-    property color primary: scheme.primary || "#d0bcff"
-    property color m3onPrimary: scheme.onPrimary || "#381e72"
+    // Hyprland only: its active border color stands in for the accent when asked to.
+    readonly property string hyprAccent: Hyprland.available && UiPrefs.values.hyprAccent ? Hyprland.accent : ""
+    property color primary: hyprAccent || scheme.primary || "#d0bcff"
+    property color m3onPrimary: hyprAccent ? (luminance(hyprAccent) > 0.55 ? "#111111" : "#ffffff") : scheme.onPrimary || "#381e72"
     property color primaryContainer: scheme.primaryContainer || "#4f378b"
     property color m3onPrimaryContainer: scheme.onPrimaryContainer || "#eaddff"
     property color secondary: scheme.secondary || "#ccc2dc"
@@ -201,11 +203,17 @@ Item {
     Behavior on outline { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
     Behavior on outlineVariant { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
 
+    // Hyprland only: its window rounding becomes the normal radius and the others scale with it.
+    readonly property real hyprRounding: Hyprland.available && UiPrefs.values.hyprRounding ? Hyprland.rounding : -1
+    // A container's own radius, or Hyprland's when matching it; flat containers stay flat.
+    function corner(fallback) {
+        return fallback > 0 && hyprRounding >= 0 ? hyprRounding : fallback
+    }
     readonly property QtObject rounding: QtObject {
-        readonly property real small: theme.material ? 12 : 6
-        readonly property real normal: theme.material ? 17 : 8
-        readonly property real large: theme.material ? 25 : 12
-        readonly property real extraLarge: theme.material ? 32 : 16
+        readonly property real small: theme.hyprRounding >= 0 ? Math.round(theme.hyprRounding * 0.6) : theme.material ? 12 : 6
+        readonly property real normal: theme.hyprRounding >= 0 ? theme.hyprRounding : theme.material ? 17 : 8
+        readonly property real large: theme.hyprRounding >= 0 ? Math.round(theme.hyprRounding * 1.5) : theme.material ? 25 : 12
+        readonly property real extraLarge: theme.hyprRounding >= 0 ? theme.hyprRounding * 2 : theme.material ? 32 : 16
         readonly property real full: 1000
     }
 

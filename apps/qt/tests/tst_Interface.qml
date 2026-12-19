@@ -251,6 +251,19 @@ TestCase {
         verify(!Theme.legible({}))
     }
 
+    function test_hyprland_settings_follow_availability() {
+        const view = createTemporaryObject(settings, test)
+        const visible = () => view.categories.some(item => item.id === "hyprland")
+        verify(!visible())
+        Hyprland.available = true
+        try {
+            verify(visible())
+        } finally {
+            Hyprland.available = false
+        }
+        verify(!visible())
+    }
+
     function test_global_search() {
         const view = createTemporaryObject(settings, test)
         const search = findChild(view, "settingsSearch")

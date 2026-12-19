@@ -25,7 +25,7 @@ Item {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.topMargin: Theme.material ? 10 : 0
-        radius: Theme.material ? 24 : 0
+        radius: Theme.corner(Theme.material ? 24 : 0)
         color: Theme.alpha(Theme.material ? Theme.surface : Theme.surfaceContainerLow, Theme.backdrop ? 0.6 : 1)
         border.width: Theme.material ? 0 : 1
         border.color: Theme.outlineVariant

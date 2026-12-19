@@ -16,7 +16,7 @@ ApplicationWindow {
     color: Theme.backdrop ? "black" : Theme.material ? Theme.surfaceContainer : Theme.surface
     title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
 
-    readonly property bool customTitle: Store.config.titlebarMode === "TITLEBAR_MODE_CUSTOM" && visibility !== Window.FullScreen
+    readonly property bool customTitle: Store.config.titlebarMode === "TITLEBAR_MODE_CUSTOM" && !Hyprland.available && visibility !== Window.FullScreen
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
     readonly property int playerHeight: Theme.material ? UiPrefs.barHeight : 96
     readonly property real uiScale: Math.min(width / 760, UiPrefs.values.scale / 100)
@@ -25,6 +25,11 @@ ApplicationWindow {
     font.family: Theme.interfaceFont
 
     Tray { id: tray; window: window }
+    HyprlandIntegration { window: window }
+    Loader {
+        active: Hyprland.available && UiPrefs.values.hyprLyrics && !!Store.track
+        sourceComponent: LyricsOverlay {}
+    }
     onClosing: close => {
         if (tray.visible) {
             close.accepted = false
@@ -271,7 +276,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.topMargin: Theme.material ? 10 : 0
-                    radius: Theme.material ? 24 : 0
+                    radius: Theme.corner(Theme.material ? 24 : 0)
                     color: Theme.backdrop ? "transparent" : Theme.surface
                     clip: true
 

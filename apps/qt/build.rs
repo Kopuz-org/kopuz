@@ -27,6 +27,6 @@ fn main() {
         .qrc_resources(["assets/logo.png"])
         .qt_module("Widgets")
         .cpp_file("cpp/app.cpp")
-        .files(["src/daemon.rs"])
+        .files(["src/daemon.rs", "src/hyprland.rs"])
         .build();
 }

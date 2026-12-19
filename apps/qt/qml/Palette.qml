@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import Kopuz
 
 Popup {
     id: box
@@ -79,7 +80,7 @@ Popup {
         { id: "integrations", label: qsTr("Integrations") },
         { id: "plugins", label: Api.t("plugins") },
         { id: "advanced", label: qsTr("Advanced") }
-    ]
+    ].concat(Hyprland.available ? [{ id: "hyprland", label: "Hyprland" }] : [])
 
     function library(tab) {
         Nav.libraryTab = tab

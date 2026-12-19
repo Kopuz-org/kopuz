@@ -1,4 +1,5 @@
 mod daemon;
+mod hyprland;
 mod link;
 mod palette;
 mod server;
