@@ -9,6 +9,7 @@ pub(crate) mod crypto;
 pub(crate) mod jam;
 pub(crate) mod profile;
 pub(crate) mod remote;
+pub(crate) mod snapshot;
 pub(crate) mod sync;
 
 use std::sync::Arc;

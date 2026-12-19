@@ -6,12 +6,11 @@ use config::{
     BackgroundEdit, CustomThemeOp, LyricsEdit, MusicService, PlaybackEdit, SavedServer, Settings,
     SettingsEdit, UiEdit,
 };
-use hub_proto::v1::sync_service_client::SyncServiceClient;
-use hub_proto::v1::{GetSnapshotRequest, PutSnapshotRequest};
+use hub_proto::v1::PutSnapshotRequest;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use super::{HubService, authed_request, crypto};
+use super::{HubService, crypto, snapshot};
 use crate::{PluginService, PrefsService, SourceService};
 
 pub(crate) const FRONTEND: &str = "gpui";
@@ -297,20 +296,29 @@ impl ProfileSync {
 
     pub(super) async fn sync(&self, hub: &HubService) -> Result<(), ApiError> {
         let mut previous = self.previous.lock().await;
+        for _ in 0..snapshot::CONFLICT_RETRIES {
+            if self.sync_once(hub, &mut previous).await? {
+                return Ok(());
+            }
+            tracing::debug!("profile snapshot changed on another device; merging again");
+        }
+        Ok(())
+    }
+
+    /// One read, merge and conditional write; `false` when another device
+    /// wrote the profile in between and the caller should go around again.
+    async fn sync_once(
+        &self,
+        hub: &HubService,
+        previous: &mut Option<Baseline>,
+    ) -> Result<bool, ApiError> {
         let (user, key) = hub.e2ee_key(KIND)?;
         let (device_id, _, _, _) = hub.ensure_device_identity().await?;
         let aad = format!("{KIND}:{user}");
-        let snapshot = hub
-            .authed_channel_rpc(|channel, token| async move {
-                let req = authed_request(GetSnapshotRequest { kind: KIND.into() }, &token)?;
-                SyncServiceClient::new(channel)
-                    .get_snapshot(req)
-                    .await
-                    .map(|r| r.into_inner())
-            })
-            .await?;
+        let snapshot = snapshot::get(hub, KIND).await?;
+        let expected = snapshot::expected_from(&snapshot);
         if !hub.is_sync_enabled() || hub.current_user_id().as_ref() != Some(&user) {
-            return Ok(());
+            return Ok(true);
         }
         if previous.as_ref().is_some_and(|b| b.user != user) {
             self.with_pending(BTreeMap::clear);
@@ -326,7 +334,7 @@ impl ProfileSync {
         let nonce = snapshot.nonce;
         if snapshot.found {
             if last.is_some_and(|b| b.nonce == nonce && b.local == local) {
-                return Ok(());
+                return Ok(true);
             }
             let meta = snapshot
                 .meta
@@ -337,14 +345,22 @@ impl ProfileSync {
             let remote: Profile =
                 crypto::decrypt_json(&key, aad.as_bytes(), &snapshot.ciphertext, &nonce)?;
             if last.is_none_or(|b| b.nonce != nonce) && meta.device_id != device_id {
-                self.restore(hub, &remote).await?;
+                // Edits made here since the last sync survive another device's
+                // write; without any, adopt the remote profile and write nothing,
+                // so two devices never take turns rewriting it.
+                let edited = last.filter(|b| b.local != local);
+                let merged =
+                    edited.map_or_else(|| remote.clone(), |b| merge(&b.local, &local, &remote));
+                let had_edits = edited.is_some();
+                self.restore(hub, &merged).await?;
                 local = self.capture(hub).await?;
+                if !had_edits || local == remote {
+                    *previous = Some(Baseline { user, nonce, local });
+                    return Ok(true);
+                }
+            } else if remote == local {
                 *previous = Some(Baseline { user, nonce, local });
-                return Ok(());
-            }
-            if remote == local {
-                *previous = Some(Baseline { user, nonce, local });
-                return Ok(());
+                return Ok(true);
             }
         }
         let (ciphertext, nonce) = crypto::encrypt_json(&key, aad.as_bytes(), &local)?;
@@ -358,24 +374,130 @@ impl ProfileSync {
             ciphertext,
             nonce: nonce.clone(),
             key_version: 1,
-            expected_updated_at_unix_ms: None,
+            expected_updated_at_unix_ms: expected,
         };
-        hub.authed_channel_rpc(|channel, token| {
-            let payload = payload.clone();
-            async move {
-                let req = authed_request(payload, &token)?;
-                SyncServiceClient::new(channel).put_snapshot(req).await
-            }
-        })
-        .await?;
+        if snapshot::put(hub, payload).await?.is_none() {
+            return Ok(false);
+        }
         *previous = Some(Baseline { user, nonce, local });
-        Ok(())
+        Ok(true)
+    }
+}
+
+/// Per-key three-way merge: a key this device changed since `base` keeps its
+/// local value (or stays removed), every other key takes the remote one.
+fn merge_map<K: Ord + Clone, V: PartialEq + Clone>(
+    base: &BTreeMap<K, V>,
+    local: &BTreeMap<K, V>,
+    remote: &BTreeMap<K, V>,
+) -> BTreeMap<K, V> {
+    let mut out = remote.clone();
+    for key in base.keys().chain(local.keys()) {
+        let mine = local.get(key);
+        if base.get(key) == mine {
+            continue;
+        }
+        match mine {
+            Some(value) => out.insert(key.clone(), value.clone()),
+            None => out.remove(key),
+        };
+    }
+    out
+}
+
+fn merge(base: &Profile, local: &Profile, remote: &Profile) -> Profile {
+    let by_id = |servers: &[SavedServer]| -> BTreeMap<String, SavedServer> {
+        servers.iter().map(|s| (s.id.clone(), s.clone())).collect()
+    };
+    let providers = merge_map(
+        &by_id(&base.providers),
+        &by_id(&local.providers),
+        &by_id(&remote.providers),
+    );
+    let mut ordered: Vec<SavedServer> = remote
+        .providers
+        .iter()
+        .chain(&local.providers)
+        .filter_map(|s| providers.get(&s.id).cloned())
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    ordered.retain(|s| seen.insert(s.id.clone()));
+    Profile {
+        settings: merge_map(&base.settings, &local.settings, &remote.settings),
+        themes: merge_map(&base.themes, &local.themes, &remote.themes),
+        layout: merge_map(&base.layout, &local.layout, &remote.layout),
+        providers: ordered,
+        plugins: merge_map(&base.plugins, &local.plugins, &remote.plugins),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn layout(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn merge_keeps_local_edits_and_takes_remote_for_the_rest() {
+        let base = Profile {
+            layout: layout(&[("nav", "a"), ("panel", "a"), ("player", "a")]),
+            ..Default::default()
+        };
+        let local = Profile {
+            layout: layout(&[("nav", "local"), ("panel", "a")]),
+            ..Default::default()
+        };
+        let remote = Profile {
+            layout: layout(&[
+                ("nav", "remote"),
+                ("panel", "remote"),
+                ("player", "a"),
+                ("sheet", "new"),
+            ]),
+            ..Default::default()
+        };
+        let merged = merge(&base.clone(), &local, &remote);
+        assert_eq!(
+            merged.layout,
+            layout(&[("nav", "local"), ("panel", "remote"), ("sheet", "new")])
+        );
+        // Merging with no local edits is just the remote profile.
+        assert!(merge(&base, &base, &remote) == remote);
+    }
+
+    #[test]
+    fn merge_unions_providers_by_id() {
+        let a = SavedServer::new(
+            "A".into(),
+            "https://a.example".into(),
+            MusicService::Jellyfin,
+        );
+        let b = SavedServer::new(
+            "B".into(),
+            "https://b.example".into(),
+            MusicService::Subsonic,
+        );
+        let base = Profile::default();
+        let local = Profile {
+            providers: vec![a.clone()],
+            ..Default::default()
+        };
+        let remote = Profile {
+            providers: vec![b.clone()],
+            ..Default::default()
+        };
+        let ids: Vec<_> = merge(&base, &local, &remote)
+            .providers
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(ids, vec![b.id, a.id]);
+    }
 
     #[test]
     fn provider_sync_leaves_credentials_and_local_sources_behind() {
