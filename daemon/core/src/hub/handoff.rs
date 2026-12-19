@@ -9,9 +9,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
-use api::{
-    ApiError, HubQueueHandoff, Page, PlayerCommand, QueueContext, QueueMode, SetQueueRequest,
-};
+use api::{ApiError, HubQueueHandoff, Page, PlayerCommand};
 use hub_proto::v1::{PutSnapshotRequest, SnapshotResponse};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -404,17 +402,12 @@ pub(crate) async fn resume(
         .iter()
         .map(|e| e.track.track_key.clone())
         .collect();
-    let playable: HashMap<String, Option<u64>> = db
+    let playable: HashMap<String, reader::Track> = db
         .tracks_by_keys(&active, &keys)
         .await
         .map_err(|e| ApiError::internal(format!("reading the library: {e}")))?
         .into_iter()
-        .map(|t| {
-            (
-                t.id.key().into_owned(),
-                Some(t.duration.saturating_mul(1000)),
-            )
-        })
+        .map(|t| (t.id.key().into_owned(), t))
         .collect();
     let kept: Vec<&Entry> = payload
         .queue
@@ -430,31 +423,36 @@ pub(crate) async fn resume(
         .current
         .as_ref()
         .and_then(|c| kept.iter().position(|e| e.entry_id == c.entry_id));
-    session
-        .set_queue(SetQueueRequest {
-            mode: QueueMode::Replace,
-            context: QueueContext::Tracks {
-                keys: kept.iter().map(|e| e.track.track_key.clone()).collect(),
-            },
-            start_index: start.map(|i| i as u32),
-            shuffle: Some(false),
-        })
-        .await?;
-    if !play {
-        session.player_command(PlayerCommand::Pause).await?;
-    }
-    if let Some(entry) = start.map(|i| kept[i]) {
-        let duration = entry
+    let position_ms = start.map_or(0, |i| {
+        let duration = kept[i]
             .track
             .duration_ms
-            .or_else(|| playable.get(&entry.track.track_key).copied().flatten())
+            .or_else(|| {
+                playable
+                    .get(&kept[i].track.track_key)
+                    .map(|t| t.duration.saturating_mul(1000))
+            })
             .filter(|d| *d > 0);
-        let position_ms = duration.map_or(payload.position_ms, |d| payload.position_ms.min(d));
-        if position_ms > 0 {
-            session
-                .player_command(PlayerCommand::Seek { position_ms })
-                .await?;
-        }
+        duration.map_or(payload.position_ms, |d| payload.position_ms.min(d))
+    });
+    // The startup restore path: the queue lands paused with a resume point,
+    // so nothing plays before the user asks.
+    let queue: Vec<reader::Track> = kept
+        .iter()
+        .filter_map(|e| playable.get(&e.track.track_key).cloned())
+        .collect();
+
+    session
+        .restore_queue(db::QueueSnapshot {
+            version: 1,
+            queue,
+            current_queue_index: start.unwrap_or(0),
+            progress_secs: position_ms / 1000,
+            ..Default::default()
+        })
+        .await?;
+    if play {
+        session.player_command(PlayerCommand::Play).await?;
     }
     Ok(())
 }
