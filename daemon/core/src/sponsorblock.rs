@@ -38,17 +38,20 @@ fn sponsored(id: &str, records: Vec<Recording>) -> Vec<SponsorSegment> {
 }
 
 pub(crate) async fn lookup(url: &str) -> Result<Vec<SponsorSegment>, ApiError> {
-    let Some(id) = url
-        .strip_prefix("https://music.youtube.com/watch?v=")
-        .filter(|id| {
-            id.len() == 11
-                && id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-        })
-    else {
+    let Some(id) = url.strip_prefix("https://music.youtube.com/watch?v=") else {
         return Ok(Vec::new());
     };
+    lookup_video(id).await
+}
+
+pub(crate) async fn lookup_video(id: &str) -> Result<Vec<SponsorSegment>, ApiError> {
+    if id.len() != 11
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    {
+        return Ok(Vec::new());
+    }
     let hash = Sha256::digest(id.as_bytes());
     let endpoint = format!(
         "https://sponsor.ajay.app/api/skipSegments/{:02x}{:02x}",

@@ -32,6 +32,7 @@ mod origin;
 mod radio_feed;
 mod reconciler;
 mod smart_fade;
+mod sponsors;
 mod stations;
 mod target_route;
 mod versions;
@@ -986,8 +987,10 @@ impl Session {
             PERSIST_INTERVAL,
         );
         persist.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut sponsors = sponsors::Sponsors::default();
 
         loop {
+            sponsors.follow(&self);
             let deadline = match self.sleep {
                 Some(Sleep::At { at_ms, .. }) => {
                     self.epoch.checked_add(Duration::from_millis(at_ms))
@@ -1001,6 +1004,9 @@ impl Session {
                 _ = tokio::time::sleep_until(deadline.unwrap_or(self.epoch).into()), if deadline.is_some() => {
                     self.sleep = None;
                     let _ = self.handle_player_command(PlayerCommand::Pause, &state_tx);
+                }
+                _ = sponsors.ready(), if self.phase == ApiPhase::Playing => {
+                    sponsors.skip(&mut self, &state_tx);
                 }
                 command = cmd_rx.recv() => {
                     let Some(command) = command else { break };
