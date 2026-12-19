@@ -1263,4 +1263,123 @@ mod tests {
                 .expect("check fav on b")
         );
     }
+
+    /// Runs against a real hub: `KOPUZ_TEST_HUB_URL=http://localhost:50051
+    /// cargo test -p kopuz-daemon --lib live_hub -- --ignored`. Registers a
+    /// throwaway account.
+    #[tokio::test]
+    #[ignore = "needs a running Kopuzer hub"]
+    async fn live_hub_conditional_snapshots_and_playlist_ops() {
+        let Ok(url) = std::env::var("KOPUZ_TEST_HUB_URL") else {
+            return;
+        };
+        let (_dir, _db, sync) = build_device(&url, "live-test-device").await;
+        let email = format!(
+            "kopuz-live-{}@example.invalid",
+            uuid::Uuid::new_v4().simple()
+        );
+        sync.hub
+            .register(
+                email,
+                "correct horse battery staple".into(),
+                "Live test".into(),
+            )
+            .await
+            .expect("register on the hub");
+        sync.hub.create_account_key().await.expect("account key");
+        let (device_id, _, _, _) = sync.hub.ensure_device_identity().await.unwrap();
+
+        let put = |expected: Option<u64>| PutSnapshotRequestLive {
+            device_id: device_id.clone(),
+            expected,
+        };
+        let first = super::super::snapshot::put(&sync.hub, put(None).into())
+            .await
+            .expect("unconditional put")
+            .expect("written");
+        let stamp = u64::try_from(first.updated_at_unix_ms).unwrap();
+        assert!(
+            super::super::snapshot::put(&sync.hub, put(Some(stamp)).into())
+                .await
+                .expect("guarded put")
+                .is_some(),
+            "a write against the current stamp succeeds"
+        );
+        assert!(
+            super::super::snapshot::put(&sync.hub, put(Some(stamp)).into())
+                .await
+                .expect("stale put")
+                .is_none(),
+            "a write against a stale stamp is refused"
+        );
+
+        let source = config::Source::default();
+        let playlist = uuid::Uuid::new_v4().to_string();
+        sync.db
+            .upsert_playlist_meta(&source, &playlist, "Live", None, None)
+            .await
+            .unwrap();
+        sync.db
+            .set_playlist_tracks(
+                &source,
+                &playlist,
+                &[reader::PlaylistEntry::of("/m/x.flac")],
+            )
+            .await
+            .unwrap();
+        assert!(sync.capture_playlists().await.unwrap() > 0);
+        sync.push_pending().await.expect("push playlist ops");
+
+        let (user_id, key) = sync.hub.e2ee_key(SYNC_DOMAIN).unwrap();
+        let pulled = sync
+            .hub
+            .authed_channel_rpc(|channel, token| async move {
+                let req = authed_request(
+                    PullOpsRequest {
+                        since_server_seq: 0,
+                        limit: 100,
+                        namespace: String::new(),
+                    },
+                    &token,
+                )?;
+                SyncServiceClient::new(channel)
+                    .pull_ops(req)
+                    .await
+                    .map(|r| r.into_inner().ops)
+            })
+            .await
+            .expect("pull");
+        let dir = tempfile::tempdir().unwrap();
+        let other = db::init(&dir.path().join("other.db")).await.unwrap();
+        let receiver =
+            super::super::playlist_sync::PlaylistSync::new(other.clone(), sync.session.clone());
+        let refs: Vec<&EncryptedOp> = pulled
+            .iter()
+            .filter(|op| super::super::playlist_sync::is_contract_namespace(&op.namespace))
+            .collect();
+        assert!(!refs.is_empty(), "the hub kept the playlist ops");
+        receiver.apply_remote(&user_id, &key, &refs).await.unwrap();
+        let store = other.load_playlists(&source).await.unwrap();
+        assert_eq!(store.playlists[0].name, "Live");
+        assert_eq!(store.playlists[0].tracks, ["/m/x.flac"]);
+    }
+
+    struct PutSnapshotRequestLive {
+        device_id: String,
+        expected: Option<u64>,
+    }
+
+    impl From<PutSnapshotRequestLive> for PutSnapshotRequest {
+        fn from(live: PutSnapshotRequestLive) -> Self {
+            PutSnapshotRequest {
+                device_id: live.device_id,
+                kind: "kopuz-live-test-v1".into(),
+                through_server_seq: 0,
+                ciphertext: vec![1, 2, 3],
+                nonce: vec![0; 12],
+                key_version: 1,
+                expected_updated_at_unix_ms: live.expected,
+            }
+        }
+    }
 }
