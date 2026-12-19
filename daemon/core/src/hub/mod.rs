@@ -7,6 +7,8 @@
 
 pub(crate) mod crypto;
 pub(crate) mod jam;
+pub(crate) mod playlist_crdt;
+pub(crate) mod playlist_sync;
 pub(crate) mod profile;
 pub(crate) mod remote;
 pub(crate) mod snapshot;

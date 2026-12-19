@@ -26,7 +26,7 @@ use crate::hub::{HubService, authed_request, crypto, map_hub_status};
 use crate::session::SessionHandle;
 
 const SYNC_DOMAIN: &str = "sync-ops-v1";
-const KEY_VERSION: u32 = 1;
+pub(crate) const KEY_VERSION: u32 = 1;
 const PUSH_BATCH_LIMIT: u32 = 200;
 const PULL_BATCH_LIMIT: u32 = 250;
 const PERIODIC_SYNC_INTERVAL: Duration = Duration::from_secs(60);
@@ -41,7 +41,7 @@ fn unix_now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-fn unix_now_ms() -> i64 {
+pub(crate) fn unix_now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -86,11 +86,13 @@ pub struct HubSyncService {
     sync_lock: AsyncMutex<()>,
     profile: std::sync::OnceLock<super::profile::ProfileSync>,
     profile_wake: tokio::sync::Notify,
+    playlists: super::playlist_sync::PlaylistSync,
     state: Mutex<SyncRuntime>,
 }
 
 impl HubSyncService {
     pub fn new(hub: Arc<HubService>, db: db::Db, session: SessionHandle) -> Arc<Self> {
+        let playlists = super::playlist_sync::PlaylistSync::new(db.clone(), session.clone());
         Arc::new(Self {
             hub,
             db,
@@ -98,6 +100,7 @@ impl HubSyncService {
             sync_lock: AsyncMutex::new(()),
             profile: std::sync::OnceLock::new(),
             profile_wake: tokio::sync::Notify::new(),
+            playlists,
             state: Mutex::new(SyncRuntime::default()),
         })
     }
@@ -315,8 +318,25 @@ impl HubSyncService {
         self.status().await
     }
 
+    /// Queues local playlist and folder edits; returns how many ops.
+    async fn capture_playlists(&self) -> Result<usize, ApiError> {
+        let Some(user_id) = self.hub.current_user_id() else {
+            return Ok(0);
+        };
+        let hub_url = self.hub.hub_url().await;
+        let (device_id, _, _, _) = self.hub.ensure_device_identity().await?;
+        self.playlists
+            .capture(&super::playlist_sync::Ctx {
+                user_id: &user_id,
+                hub_url: &hub_url,
+                device_id: &device_id,
+            })
+            .await
+    }
+
     async fn run_sync_cycle(&self) -> Result<(), ApiError> {
         self.capture_local_changes().await?;
+        self.capture_playlists().await?;
         self.push_pending().await?;
         self.pull_all().await?;
         if let Some(profile) = self.profile.get()
@@ -345,7 +365,11 @@ impl HubSyncService {
             let max_client_seq = pending.last().map(|op| op.client_seq).unwrap_or_default();
             let mut incoming = Vec::with_capacity(pending.len());
             for op in pending {
-                let aad = op_aad(&user_id, &op.namespace, &device_id, op.client_seq);
+                let aad = if super::playlist_sync::is_contract_namespace(&op.namespace) {
+                    super::playlist_crdt::aad(&op.namespace)
+                } else {
+                    op_aad(&user_id, &op.namespace, &device_id, op.client_seq)
+                };
                 let (ciphertext, nonce) =
                     crypto::encrypt_bytes(&key, &aad, op.payload_json.as_bytes())?;
                 incoming.push(IncomingOp {
@@ -406,13 +430,21 @@ impl HubSyncService {
                 .await?;
 
             let mut max_seq = since;
+            let mut playlist_ops = Vec::new();
             for op in &resp.ops {
                 max_seq = max_seq.max(op.server_seq);
                 if op.device_id == own_device_id {
                     continue;
                 }
-                self.apply_encrypted_op(&user_id, &key, op).await?;
+                if super::playlist_sync::is_contract_namespace(&op.namespace) {
+                    playlist_ops.push(op);
+                } else {
+                    self.apply_encrypted_op(&user_id, &key, op).await?;
+                }
             }
+            self.playlists
+                .apply_remote(&user_id, &key, &playlist_ops)
+                .await?;
             if !resp.has_more {
                 max_seq = max_seq.max(resp.latest_server_seq);
             }
@@ -652,9 +684,14 @@ impl HubSyncService {
             tokio::select! {
                 incoming = stream.next() => match incoming {
                     Some(Ok(op)) => {
-                        if op.device_id != own_device_id
-                            && let Err(error) = self.apply_encrypted_op(&user_id, &key, &op).await
-                        {
+                        let applied = if op.device_id == own_device_id {
+                            Ok(())
+                        } else if super::playlist_sync::is_contract_namespace(&op.namespace) {
+                            self.playlists.apply_remote(&user_id, &key, &[&op]).await
+                        } else {
+                            self.apply_encrypted_op(&user_id, &key, &op).await
+                        };
+                        if let Err(error) = applied {
                             return WatchExit::Failed(error);
                         }
                         let _ = self
@@ -678,6 +715,16 @@ impl HubSyncService {
                         table: Table::Favorites | Table::Recents,
                     }) => {
                         if let Ok(enqueued) = self.capture_local_changes().await
+                            && enqueued > 0
+                        {
+                            let _ = self.push_pending().await;
+                            self.session.invalidate(Table::Hub);
+                        }
+                    }
+                    Ok(ApiEvent::LibraryInvalidated {
+                        table: Table::Playlists | Table::Folders,
+                    }) => {
+                        if let Ok(enqueued) = self.capture_playlists().await
                             && enqueued > 0
                         {
                             let _ = self.push_pending().await;
