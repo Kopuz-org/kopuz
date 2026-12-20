@@ -100,8 +100,8 @@ struct ViewTests {
     /// The page column the sidebar's slide carries is back in place, nothing attached.
     private func pageResting(_ root: NSView) throws -> Bool {
         let sidebar = try #require(split(.sidebar, in: root))
-        let split = try #require((sidebar.viewController.parent as? NSSplitViewController)?.splitView)
-        let page = try #require(split.arrangedSubviews.first { !sidebar.viewController.view.isDescendant(of: $0) })
+        let splitView = try #require((sidebar.viewController.parent as? NSSplitViewController)?.splitView)
+        let page = try #require(splitView.arrangedSubviews.first { !sidebar.viewController.view.isDescendant(of: $0) })
         return page.layer.map { $0.animation(forKey: "paneMotion") == nil && $0.affineTransform() == .identity } ?? true
     }
 
