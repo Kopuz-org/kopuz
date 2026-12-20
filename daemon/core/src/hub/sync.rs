@@ -25,11 +25,12 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use crate::hub::{HubService, authed_request, crypto, map_hub_status};
 use crate::session::SessionHandle;
 
-const SYNC_DOMAIN: &str = "sync-ops-v1";
-const KEY_VERSION: u32 = 1;
+pub(crate) const SYNC_DOMAIN: &str = "sync-ops-v1";
+pub(crate) const KEY_VERSION: u32 = 1;
 const PUSH_BATCH_LIMIT: u32 = 200;
 const PULL_BATCH_LIMIT: u32 = 250;
 const PERIODIC_SYNC_INTERVAL: Duration = Duration::from_secs(60);
+const HANDOFF_THROTTLE: Duration = Duration::from_secs(5);
 
 const NS_FAVORITES: &str = "favorites";
 const NS_PLAY_COUNTS: &str = "play_counts";
@@ -41,7 +42,7 @@ fn unix_now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-fn unix_now_ms() -> i64 {
+pub(crate) fn unix_now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -86,11 +87,14 @@ pub struct HubSyncService {
     sync_lock: AsyncMutex<()>,
     profile: std::sync::OnceLock<super::profile::ProfileSync>,
     profile_wake: tokio::sync::Notify,
+    playlists: super::playlist_sync::PlaylistSync,
+    handoff: super::handoff::Publisher,
     state: Mutex<SyncRuntime>,
 }
 
 impl HubSyncService {
     pub fn new(hub: Arc<HubService>, db: db::Db, session: SessionHandle) -> Arc<Self> {
+        let playlists = super::playlist_sync::PlaylistSync::new(db.clone(), session.clone());
         Arc::new(Self {
             hub,
             db,
@@ -98,6 +102,8 @@ impl HubSyncService {
             sync_lock: AsyncMutex::new(()),
             profile: std::sync::OnceLock::new(),
             profile_wake: tokio::sync::Notify::new(),
+            playlists,
+            handoff: super::handoff::Publisher::default(),
             state: Mutex::new(SyncRuntime::default()),
         })
     }
@@ -315,8 +321,40 @@ impl HubSyncService {
         self.status().await
     }
 
+    pub async fn queue_handoffs(&self) -> Result<Vec<api::HubQueueHandoff>, ApiError> {
+        super::handoff::list(&self.hub).await
+    }
+
+    pub async fn resume_handoff(&self, device_id: &str, play: bool) -> Result<(), ApiError> {
+        super::handoff::resume(&self.hub, &self.session, &self.db, device_id, play).await
+    }
+
+    async fn publish_queue(&self) {
+        let hlc_ms = self.playlists.next_hlc();
+        if let Err(error) = self.handoff.publish(&self.hub, &self.session, hlc_ms).await {
+            tracing::debug!(%error, "could not publish the queue handoff");
+        }
+    }
+
+    /// Queues local playlist and folder edits; returns how many ops.
+    async fn capture_playlists(&self) -> Result<usize, ApiError> {
+        let Some(user_id) = self.hub.current_user_id() else {
+            return Ok(0);
+        };
+        let hub_url = self.hub.hub_url().await;
+        let (device_id, _, _, _) = self.hub.ensure_device_identity().await?;
+        self.playlists
+            .capture(&super::playlist_sync::Ctx {
+                user_id: &user_id,
+                hub_url: &hub_url,
+                device_id: &device_id,
+            })
+            .await
+    }
+
     async fn run_sync_cycle(&self) -> Result<(), ApiError> {
         self.capture_local_changes().await?;
+        self.capture_playlists().await?;
         self.push_pending().await?;
         self.pull_all().await?;
         if let Some(profile) = self.profile.get()
@@ -345,7 +383,11 @@ impl HubSyncService {
             let max_client_seq = pending.last().map(|op| op.client_seq).unwrap_or_default();
             let mut incoming = Vec::with_capacity(pending.len());
             for op in pending {
-                let aad = op_aad(&user_id, &op.namespace, &device_id, op.client_seq);
+                let aad = if super::playlist_sync::is_contract_namespace(&op.namespace) {
+                    super::playlist_crdt::aad(&op.namespace)
+                } else {
+                    op_aad(&user_id, &op.namespace, &device_id, op.client_seq)
+                };
                 let (ciphertext, nonce) =
                     crypto::encrypt_bytes(&key, &aad, op.payload_json.as_bytes())?;
                 incoming.push(IncomingOp {
@@ -406,13 +448,21 @@ impl HubSyncService {
                 .await?;
 
             let mut max_seq = since;
+            let mut playlist_ops = Vec::new();
             for op in &resp.ops {
                 max_seq = max_seq.max(op.server_seq);
                 if op.device_id == own_device_id {
                     continue;
                 }
-                self.apply_encrypted_op(&user_id, &key, op).await?;
+                if super::playlist_sync::is_contract_namespace(&op.namespace) {
+                    playlist_ops.push(op);
+                } else {
+                    self.apply_encrypted_op(&user_id, &key, op).await?;
+                }
             }
+            self.playlists
+                .apply_remote(&user_id, &key, &playlist_ops)
+                .await?;
             if !resp.has_more {
                 max_seq = max_seq.max(resp.latest_server_seq);
             }
@@ -647,14 +697,24 @@ impl HubSyncService {
         let mut profile_dirty = false;
         let delay = tokio::time::sleep(Duration::ZERO);
         tokio::pin!(delay);
+        // Queue handoff writes are throttled, not pushed back, so a queue that
+        // keeps changing still reaches the hub every few seconds.
+        let mut handoff_dirty = false;
+        let handoff_delay = tokio::time::sleep(Duration::ZERO);
+        tokio::pin!(handoff_delay);
 
         loop {
             tokio::select! {
                 incoming = stream.next() => match incoming {
                     Some(Ok(op)) => {
-                        if op.device_id != own_device_id
-                            && let Err(error) = self.apply_encrypted_op(&user_id, &key, &op).await
-                        {
+                        let applied = if op.device_id == own_device_id {
+                            Ok(())
+                        } else if super::playlist_sync::is_contract_namespace(&op.namespace) {
+                            self.playlists.apply_remote(&user_id, &key, &[&op]).await
+                        } else {
+                            self.apply_encrypted_op(&user_id, &key, &op).await
+                        };
+                        if let Err(error) = applied {
                             return WatchExit::Failed(error);
                         }
                         let _ = self
@@ -684,11 +744,29 @@ impl HubSyncService {
                             self.session.invalidate(Table::Hub);
                         }
                     }
+                    Ok(ApiEvent::LibraryInvalidated {
+                        table: Table::Playlists | Table::Folders,
+                    }) => {
+                        if let Ok(enqueued) = self.capture_playlists().await
+                            && enqueued > 0
+                        {
+                            let _ = self.push_pending().await;
+                            self.session.invalidate(Table::Hub);
+                        }
+                    }
                     Ok(ApiEvent::FrontendPrefsChanged { .. } | ApiEvent::ConfigChanged { .. }
                         | ApiEvent::LibraryInvalidated { table: Table::Servers | Table::Plugins })
                         if self.profile.get().is_some() && config::is_public_hub(&hub_url) => {
                         profile_dirty = true;
                         delay.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(2));
+                    }
+                    Ok(ApiEvent::QueueChanged { .. } | ApiEvent::PlayerState(_)) => {
+                        if !handoff_dirty {
+                            handoff_dirty = true;
+                            handoff_delay
+                                .as_mut()
+                                .reset(tokio::time::Instant::now() + HANDOFF_THROTTLE);
+                        }
                     }
                     Ok(ApiEvent::LibraryInvalidated { table: Table::Hub }) => {
                         if !self.hub.is_sync_enabled()
@@ -714,6 +792,10 @@ impl HubSyncService {
                 _ = &mut delay, if profile_dirty => {
                     profile_dirty = false;
                     let _ = self.sync_now().await;
+                }
+                _ = &mut handoff_delay, if handoff_dirty => {
+                    handoff_dirty = false;
+                    self.publish_queue().await;
                 }
                 _ = periodic.tick() => {
                     let _ = self.sync_now().await;
@@ -746,6 +828,9 @@ async fn wait_for_sync_wake(
 }
 
 #[cfg(test)]
+mod live_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::pin::Pin;
@@ -765,6 +850,10 @@ mod tests {
     struct MockSyncStore {
         snapshot: SnapshotResponse,
         ops: Vec<EncryptedOp>,
+        /// Bumped on every write, as the hub's `updated_at` is.
+        stamp: i64,
+        /// Another device's write that lands just before the next guarded put.
+        intercept: Option<SnapshotResponse>,
     }
 
     #[derive(Clone, Default)]
@@ -849,13 +938,29 @@ mod tests {
             request: Request<PutSnapshotRequest>,
         ) -> Result<Response<SnapshotMeta>, Status> {
             let req = request.into_inner();
+            let mut store = self.store.lock().await;
+            if let Some(expected) = req.expected_updated_at_unix_ms {
+                if let Some(mut other) = store.intercept.take() {
+                    store.stamp += 1;
+                    if let Some(meta) = other.meta.as_mut() {
+                        meta.updated_at_unix_ms = store.stamp;
+                    }
+                    store.snapshot = other;
+                }
+                let current = store.snapshot.meta.as_ref().map(|m| m.updated_at_unix_ms);
+                if !store.snapshot.found || current != Some(expected as i64) {
+                    return Err(Status::aborted("stale"));
+                }
+            }
+            store.stamp += 1;
             let meta = SnapshotMeta {
                 kind: req.kind,
                 device_id: req.device_id,
                 key_version: req.key_version,
+                updated_at_unix_ms: store.stamp,
                 ..Default::default()
             };
-            self.store.lock().await.snapshot = SnapshotResponse {
+            store.snapshot = SnapshotResponse {
                 found: true,
                 meta: Some(meta.clone()),
                 ciphertext: req.ciphertext,
@@ -1020,6 +1125,99 @@ mod tests {
             vec![("accent".into(), "\"blue\"".into())]
         );
         assert!(sync.db.frontend_prefs("legacy").await.unwrap().is_empty());
+    }
+
+    async fn attach_layout_profile(sync: &HubSyncService) -> Arc<crate::PrefsService> {
+        let sources = crate::SourceService::new(
+            sync.db.clone(),
+            sync.session.clone(),
+            sync.hub.config.clone(),
+            sync.session.sources(),
+        );
+        let prefs = crate::PrefsService::new(sync.db.clone(), sync.session.clone());
+        sync.attach_profile(crate::hub::profile::ProfileSync::new(
+            prefs.clone(),
+            sources,
+            Arc::new(crate::PluginService::default()),
+        ));
+        prefs
+    }
+
+    async fn set_layout(prefs: &crate::PrefsService, key: &str, value: &str) {
+        prefs
+            .set(
+                "gpui",
+                vec![api::PrefEntry {
+                    key: key.into(),
+                    value: Some(format!("{value:?}")),
+                }],
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn layout(sync: &HubSyncService) -> std::collections::BTreeMap<String, String> {
+        sync.db
+            .frontend_prefs("gpui")
+            .await
+            .unwrap()
+            .into_iter()
+            .collect()
+    }
+
+    /// Another device writes the profile between this one's read and its
+    /// guarded write: the write is refused, and the retry merges again so no
+    /// device's edit is lost.
+    #[tokio::test]
+    async fn a_device_that_loses_the_write_race_merges_and_retries() {
+        let server = MockSyncServer::default();
+        let url = serve_sync(server.clone()).await;
+        let (_dir_a, _a, a) = build_device(&url, "device-a").await;
+        let (_dir_b, _b, b) = build_device(&url, "device-b").await;
+        let prefs_a = attach_layout_profile(&a).await;
+        let prefs_b = attach_layout_profile(&b).await;
+        let sync = |device: &Arc<HubSyncService>| {
+            let device = device.clone();
+            async move {
+                device
+                    .profile
+                    .get()
+                    .unwrap()
+                    .sync(&device.hub)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        set_layout(&prefs_a, "nav", "a").await;
+        sync(&a).await;
+        sync(&b).await;
+        assert_eq!(layout(&b).await["nav"], "\"a\"");
+
+        set_layout(&prefs_b, "nav", "b").await;
+        set_layout(&prefs_a, "panel", "a").await;
+        sync(&a).await;
+        let second = server.store.lock().await.snapshot.clone();
+        set_layout(&prefs_a, "player", "a").await;
+        sync(&a).await;
+        {
+            let mut store = server.store.lock().await;
+            let third = std::mem::replace(&mut store.snapshot, second);
+            store.intercept = Some(third);
+        }
+
+        sync(&b).await;
+        assert!(
+            server.store.lock().await.intercept.is_none(),
+            "b's first guarded write met the intercepted one"
+        );
+        sync(&a).await;
+        for device in [&a, &b] {
+            let layout = layout(device).await;
+            assert_eq!(layout["nav"], "\"b\"");
+            assert_eq!(layout["panel"], "\"a\"");
+            assert_eq!(layout["player"], "\"a\"");
+        }
     }
 
     #[tokio::test]

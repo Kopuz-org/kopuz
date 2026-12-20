@@ -216,6 +216,71 @@ pub async fn try_apply_lww(
     Ok(true)
 }
 
+/// Every stored entity of one register namespace, as `(entity_key, state_json)`.
+pub async fn crdt_load(
+    pool: &SqlitePool,
+    namespace: &str,
+) -> Result<Vec<(String, String)>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT entity_key, state_json FROM hub_sync_crdt WHERE namespace = ?1 ORDER BY entity_key",
+    )
+    .bind(namespace)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Upserts the given entities of one register namespace in one transaction.
+pub async fn crdt_store(
+    pool: &SqlitePool,
+    namespace: &str,
+    entities: &[(String, String)],
+) -> Result<(), DbError> {
+    let mut tx = super::begin_immediate(pool).await?;
+    for (entity_key, state_json) in entities {
+        sqlx::query(
+            "INSERT INTO hub_sync_crdt (namespace, entity_key, state_json) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(namespace, entity_key) DO UPDATE SET state_json = excluded.state_json",
+        )
+        .bind(namespace)
+        .bind(entity_key)
+        .bind(state_json)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Replaces one folder's membership with `playlist_refs`, in that order,
+/// taking each playlist out of any other folder first.
+pub async fn set_folder_playlists(
+    pool: &SqlitePool,
+    folder_id: &str,
+    playlist_refs: &[String],
+) -> Result<(), DbError> {
+    let mut tx = super::begin_immediate(pool).await?;
+    sqlx::query("DELETE FROM folder_playlists WHERE folder_id = ?1")
+        .bind(folder_id)
+        .execute(&mut *tx)
+        .await?;
+    for (position, playlist_ref) in playlist_refs.iter().enumerate() {
+        sqlx::query("DELETE FROM folder_playlists WHERE playlist_ref = ?1")
+            .bind(playlist_ref)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO folder_playlists (folder_id, playlist_ref, position) VALUES (?1, ?2, ?3)",
+        )
+        .bind(folder_id)
+        .bind(playlist_ref)
+        .bind(position as i64)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

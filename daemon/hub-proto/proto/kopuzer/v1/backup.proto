@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+import "kopuzer/v1/auth.proto";
+
+service BackupService {
+  // Store an opaque E2EE full backup of a device's library and settings.
+  // Retention keeps only the newest backups per (user, device).
+  rpc UploadBackup(UploadBackupRequest) returns (BackupMeta);
+
+  // List backup metadata newest first, optionally filtered by device_id.
+  rpc ListBackups(ListBackupsRequest) returns (ListBackupsResponse);
+
+  // Fetch the ciphertext of one backup owned by the caller.
+  rpc GetBackup(GetBackupRequest) returns (BackupPayload);
+
+  // Delete one backup owned by the caller.
+  rpc DeleteBackup(DeleteBackupRequest) returns (Empty);
+}
+
+message UploadBackupRequest {
+  string device_id = 1;
+  // Optional human label, at most 128 bytes.
+  string label = 2;
+  uint32 schema_version = 3;
+  // Opaque AEAD-encrypted backup payload.
+  bytes ciphertext = 4;
+  bytes nonce = 5;
+  uint32 key_version = 6;
+}
+
+message BackupMeta {
+  string id = 1;
+  string device_id = 2;
+  string label = 3;
+  uint32 schema_version = 4;
+  uint64 size_bytes = 5;
+  uint32 key_version = 6;
+  int64 created_at_unix_ms = 7;
+}
+
+message ListBackupsRequest {
+  // Optional device filter; empty lists all of the caller's backups.
+  string device_id = 1;
+}
+
+message ListBackupsResponse {
+  repeated BackupMeta backups = 1;
+}
+
+message GetBackupRequest {
+  string id = 1;
+}
+
+message BackupPayload {
+  bool found = 1;
+  BackupMeta meta = 2;
+  bytes ciphertext = 3;
+  bytes nonce = 4;
+}
+
+message DeleteBackupRequest {
+  string id = 1;
+}

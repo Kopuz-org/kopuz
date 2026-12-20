@@ -1,0 +1,99 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+service PairingService {
+  // Start a short-lived pairing session owned by the authenticated desktop
+  // account. Returns a bearer token, a short human code, and a QR payload.
+  rpc CreatePairingSession(CreatePairingSessionRequest) returns (CreatePairingSessionResponse);
+
+  // Called by the unauthenticated new device with either the pairing token or
+  // the short pairing code and its public key.
+  rpc SubmitNewDevice(SubmitNewDeviceRequest) returns (PairingSession);
+
+  // Polled by the authenticated owner desktop to observe session status and
+  // the new device's public key, name, and platform.
+  rpc GetPairingSession(GetPairingSessionRequest) returns (PairingSession);
+
+  // Called by the authenticated owner desktop with the account key encrypted
+  // for the new device's public key. The hub only stores the ciphertext.
+  rpc CompletePairing(CompletePairingRequest) returns (PairingSession);
+
+  // Called by the unauthenticated new device with its bearer token. Pending
+  // sessions return their status; a completed result is returned once and
+  // then consumed.
+  rpc FetchPairingResult(FetchPairingResultRequest) returns (PairingResult);
+}
+
+enum PairingStatus {
+  PAIRING_STATUS_UNSPECIFIED = 0;
+  PAIRING_STATUS_WAITING_FOR_DEVICE = 1;
+  PAIRING_STATUS_DEVICE_READY = 2;
+  PAIRING_STATUS_COMPLETED = 3;
+  PAIRING_STATUS_EXPIRED = 4;
+}
+
+message PairingSession {
+  string session_id = 1;
+  PairingStatus status = 2;
+  int64 created_at_unix_ms = 3;
+  int64 expires_at_unix_ms = 4;
+  string device_name = 5;
+  string device_platform = 6;
+  // Present on owner endpoints once the new device has submitted its key.
+  bytes device_public_key = 7;
+  int64 submitted_at_unix_ms = 8;
+  int64 completed_at_unix_ms = 9;
+  uint32 key_version = 10;
+}
+
+message CreatePairingSessionRequest {}
+
+message CreatePairingSessionResponse {
+  string session_id = 1;
+  // Random unguessable bearer token for the new device (base64url, no padding).
+  string pairing_token = 2;
+  // Short human code from the unambiguous 32-character alphabet, 8 chars.
+  string pairing_code = 3;
+  // Content for a QR code, e.g. kopuz://pair?session=<id>&token=<token>.
+  string qr_payload = 4;
+  int64 expires_at_unix_ms = 5;
+}
+
+message SubmitNewDeviceRequest {
+  string pairing_token = 1;
+  string pairing_code = 2;
+  string device_name = 3;
+  string device_platform = 4;
+  bytes public_key = 5;
+}
+
+message GetPairingSessionRequest {
+  string session_id = 1;
+}
+
+message CompletePairingRequest {
+  string session_id = 1;
+  // Account key sealed for the new device public key (opaque to the hub).
+  bytes ciphertext = 2;
+  bytes nonce = 3;
+  uint32 key_version = 4;
+}
+
+message FetchPairingResultRequest {
+  string pairing_token = 1;
+  string pairing_code = 2;
+}
+
+message PairingResult {
+  string session_id = 1;
+  PairingStatus status = 2;
+  // Populated only when status is PAIRING_STATUS_COMPLETED.
+  bytes ciphertext = 3;
+  bytes nonce = 4;
+  uint32 key_version = 5;
+  string user_id = 6;
+  int64 expires_at_unix_ms = 7;
+  string device_name = 8;
+  string device_platform = 9;
+}

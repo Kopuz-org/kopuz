@@ -1406,6 +1406,7 @@ hub_jam_queue = Jam queue
 hub_jam_add_current = Add current track
 
 hub_sync_now = Sync now
+hub_manage_on_server = Manage on server
 hub_sync_status_synced = Synced
 hub_sync_status_syncing = Syncing...
 hub_sync_status_pending = { $count } pending

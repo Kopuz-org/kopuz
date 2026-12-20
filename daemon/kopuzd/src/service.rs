@@ -2657,10 +2657,23 @@ impl Kopuz for KopuzGrpc {
         let room = self
             .0
             .api
-            .jam_create(req.name, policy, req.seed_current_queue)
+            .jam_create(req.name, policy, req.seed_current_queue, req.is_public)
             .await
             .map_err(failed)?;
         Ok(Response::new(convert::jam_room_to_proto(&room)))
+    }
+
+    async fn jam_public_rooms(
+        &self,
+        _request: Request<proto::JamPublicRoomsRequest>,
+    ) -> Result<Response<proto::JamPublicRoomList>, Status> {
+        let rooms = self.0.api.jam_public_rooms().await.map_err(failed)?;
+        Ok(Response::new(proto::JamPublicRoomList {
+            rooms: rooms
+                .iter()
+                .map(convert::jam_public_room_to_proto)
+                .collect(),
+        }))
     }
 
     async fn jam_join(
@@ -2736,6 +2749,32 @@ impl Kopuz for KopuzGrpc {
     ) -> Result<Response<proto::HubSyncStatus>, Status> {
         let status = self.0.api.hub_sync_now().await.map_err(failed)?;
         Ok(Response::new(convert::hub_sync_status_to_proto(&status)))
+    }
+
+    async fn hub_queue_handoffs(
+        &self,
+        _request: Request<proto::HubQueueHandoffsRequest>,
+    ) -> Result<Response<proto::HubQueueHandoffList>, Status> {
+        let handoffs = self.0.api.hub_queue_handoffs().await.map_err(failed)?;
+        Ok(Response::new(proto::HubQueueHandoffList {
+            handoffs: handoffs
+                .iter()
+                .map(convert::hub_queue_handoff_to_proto)
+                .collect(),
+        }))
+    }
+
+    async fn hub_resume_handoff(
+        &self,
+        request: Request<proto::HubResumeHandoffRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let request = request.into_inner();
+        self.0
+            .api
+            .hub_resume_handoff(request.device_id, request.play)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
     }
 
     async fn get_hub_account_key_status(

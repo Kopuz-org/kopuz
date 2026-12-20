@@ -138,6 +138,19 @@ pub struct JamRoomState {
     pub is_host: bool,
     pub clock_offset_ms: i64,
     pub invite_url: String,
+    /// Listed in the hub's public room directory.
+    pub is_public: bool,
+}
+
+/// A room the hub lists publicly, joinable by its invite code.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JamPublicRoom {
+    pub room_id: String,
+    pub invite_code: String,
+    pub name: String,
+    pub host_display_name: String,
+    pub member_count: u32,
+    pub created_at_unix_ms: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -156,6 +169,21 @@ pub struct HubSyncStatus {
     pub last_server_seq: u64,
     pub last_synced_at_unix: i64,
     pub last_error: Option<String>,
+}
+
+/// Another device's last queue, offered as "continue from <device>".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HubQueueHandoff {
+    pub device_id: String,
+    pub device_name: String,
+    pub captured_at_unix_ms: i64,
+    /// Whether that device was playing when it wrote the queue.
+    pub playing: bool,
+    pub position_ms: u64,
+    pub track_count: u32,
+    pub current_title: String,
+    pub current_artist: String,
+    pub current_duration_ms: Option<u64>,
 }
 
 /// Whether this device holds the account's end-to-end key. The fingerprint is

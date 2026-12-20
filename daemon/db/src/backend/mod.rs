@@ -892,6 +892,26 @@ impl Storage for Native {
         .await
     }
 
+    async fn hub_sync_crdt_load(&self, namespace: &str) -> Result<Vec<(String, String)>, DbError> {
+        hub_sync::crdt_load(&self.pool(), namespace).await
+    }
+
+    async fn hub_sync_crdt_store(
+        &self,
+        namespace: &str,
+        entities: &[(String, String)],
+    ) -> Result<(), DbError> {
+        hub_sync::crdt_store(&self.pool(), namespace, entities).await
+    }
+
+    async fn set_folder_playlists(
+        &self,
+        folder_id: &str,
+        playlist_refs: &[String],
+    ) -> Result<(), DbError> {
+        hub_sync::set_folder_playlists(&self.pool(), folder_id, playlist_refs).await
+    }
+
     async fn save_queue(
         &self,
         source: &crate::Source,

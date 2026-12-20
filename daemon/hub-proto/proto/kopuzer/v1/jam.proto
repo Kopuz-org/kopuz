@@ -11,6 +11,10 @@ service JamService {
   // Bidirectional real-time Jam stream for clock synchronization, collaborative
   // queue updates, and playback anchor broadcasts across all room members.
   rpc JamStream(stream JamClientFrame) returns (stream JamServerFrame);
+
+  // Unary/server-streaming Jam transport for browser and gRPC-web clients.
+  rpc SendJamFrame(SendJamFrameRequest) returns (JamFrameAck);
+  rpc WatchJamRoom(WatchJamRoomRequest) returns (stream JamServerFrame);
 }
 
 enum JamControlPolicy {
@@ -67,12 +71,14 @@ message JamRoom {
   JamPlaybackState playback = 6;
   repeated JamMember members = 7;
   int64 created_at_unix_ms = 8;
+  bool is_public = 9;
 }
 
 message CreateRoomRequest {
   string name = 1;
   JamControlPolicy policy = 2;
   repeated JamTrack initial_queue = 3;
+  bool is_public = 4;
 }
 
 message JoinRoomRequest {
@@ -140,4 +146,23 @@ message JamServerFrame {
     string member_left_user_id = 5;
     string error_message = 6;
   }
+}
+
+message SendJamFrameRequest {
+  string room_id = 1;
+  string device_id = 2;
+  JamClientFrame frame = 3;
+}
+
+message JamFrameAck {
+  bool accepted = 1;
+  string error = 2;
+  // Set when the frame was a JamClockPing; pongs are returned only to the
+  // sender instead of being broadcast to the room.
+  JamClockPong clock_pong = 3;
+}
+
+message WatchJamRoomRequest {
+  string room_id = 1;
+  string device_id = 2;
 }

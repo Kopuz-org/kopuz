@@ -2009,6 +2009,7 @@ mod row_fill_tests {
             "DROP TABLE hub_sync_state",
             "DROP TABLE hub_sync_outbox",
             "DROP TABLE hub_sync_lww",
+            "DROP TABLE hub_sync_crdt",
             "DELETE FROM _sqlx_migrations WHERE version >= 20260930000000",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();

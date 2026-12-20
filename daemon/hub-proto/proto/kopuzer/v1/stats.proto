@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+// Opt-in server-side listening stats and recaps. Unlike SyncService, which
+// stays end-to-end encrypted, RecordListens sends plaintext listen metadata
+// only when the user explicitly enables listening stats.
+service StatsService {
+  rpc GetSettings(GetStatsSettingsRequest) returns (StatsSettings);
+  rpc UpdateSettings(UpdateStatsSettingsRequest) returns (StatsSettings);
+  rpc RecordListens(RecordListensRequest) returns (RecordListensResponse);
+  rpc GetRecap(GetRecapRequest) returns (Recap);
+  rpc CreateRecapShare(CreateRecapShareRequest) returns (RecapShare);
+  rpc DeleteRecapShare(DeleteRecapShareRequest) returns (DeleteRecapShareResponse);
+}
+
+message GetStatsSettingsRequest {}
+
+message StatsSettings {
+  bool enabled = 1;
+}
+
+message UpdateStatsSettingsRequest {
+  bool enabled = 1;
+  // When disabling, also delete retained listen events and recap shares.
+  bool purge_existing = 2;
+}
+
+message ListenInput {
+  string source = 1;
+  string track_key = 2;
+  string title = 3;
+  string artist = 4;
+  string album = 5;
+  uint64 duration_ms = 6;
+  int64 played_at_unix_ms = 7;
+  string recording_id = 8;
+  string isrc = 9;
+  string client_id = 10;
+}
+
+message RecordListensRequest {
+  repeated ListenInput listens = 1;
+}
+
+message RecordListensResponse {
+  uint32 accepted = 1;
+  uint32 deduplicated = 2;
+}
+
+message GetRecapRequest {
+  string period = 1;
+  string anchor = 2;
+  int32 utc_offset_minutes = 3;
+}
+
+message TopItem {
+  string key = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  uint64 plays = 5;
+  uint64 total_ms = 6;
+}
+
+message Recap {
+  string period = 1;
+  string period_start = 2;
+  string period_end = 3;
+  uint64 total_plays = 4;
+  uint64 total_ms = 5;
+  uint64 unique_artists = 6;
+  uint64 unique_tracks = 7;
+  repeated TopItem top_artists = 8;
+  repeated TopItem top_tracks = 9;
+  repeated TopItem top_albums = 10;
+  bool enabled = 11;
+}
+
+message CreateRecapShareRequest {
+  string period = 1;
+  string anchor = 2;
+  int32 utc_offset_minutes = 3;
+}
+
+message RecapShare {
+  string token = 1;
+  string url_path = 2;
+  int64 expires_at_unix_ms = 3;
+}
+
+message DeleteRecapShareRequest {
+  string token = 1;
+}
+
+message DeleteRecapShareResponse {}

@@ -1238,6 +1238,21 @@ pub fn is_public_hub(value: &str) -> bool {
         })
 }
 
+/// The web console of a self-hosted hub, `<origin>/admin`. Only a TLS hub
+/// serves gRPC and HTTP on one origin; a plain `http://host:port` hub has its
+/// HTTP side on another port, so it gets no link.
+pub fn hub_admin_url(value: &str) -> Option<String> {
+    if is_public_hub(value) {
+        return None;
+    }
+    let url = url::Url::parse(value.trim()).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
+    let origin = url.origin().ascii_serialization();
+    Some(format!("{origin}/admin"))
+}
+
 fn default_hub_url() -> String {
     DEFAULT_HUB_URL.to_string()
 }
@@ -1469,8 +1484,23 @@ fn music_directory_of(audio_dir: Option<&Path>, home_dir: Option<&Path>) -> Path
 mod tests {
     use super::{
         EqualizerSettings, ReplayGainInfo, ReplayGainMode, ReplayGainSettings, Settings,
-        SettingsLayout, loudness_gain,
+        SettingsLayout, hub_admin_url, loudness_gain,
     };
+
+    #[test]
+    fn admin_link_only_for_self_hosted_tls_hubs() {
+        assert_eq!(
+            hub_admin_url("https://hub.example.org").as_deref(),
+            Some("https://hub.example.org/admin")
+        );
+        assert_eq!(
+            hub_admin_url("https://hub.example.org:8443/grpc/").as_deref(),
+            Some("https://hub.example.org:8443/admin")
+        );
+        assert_eq!(hub_admin_url("http://localhost:50051"), None);
+        assert_eq!(hub_admin_url("https://public-sync.kopuz.moe"), None);
+        assert_eq!(hub_admin_url(""), None);
+    }
 
     #[test]
     fn hosted_remote_control_requires_a_separate_opt_in() {

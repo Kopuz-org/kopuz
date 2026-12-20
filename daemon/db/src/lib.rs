@@ -905,6 +905,22 @@ pub trait Storage: ReadStore {
         tombstone: bool,
     ) -> Result<bool, DbError>;
 
+    /// Every stored entity of one hub register namespace, as `(entity_key, state_json)`.
+    async fn hub_sync_crdt_load(&self, namespace: &str) -> Result<Vec<(String, String)>, DbError>;
+
+    async fn hub_sync_crdt_store(
+        &self,
+        namespace: &str,
+        entities: &[(String, String)],
+    ) -> Result<(), DbError>;
+
+    /// Replace one folder's playlists with `playlist_refs`, in that order.
+    async fn set_folder_playlists(
+        &self,
+        folder_id: &str,
+        playlist_refs: &[String],
+    ) -> Result<(), DbError>;
+
     /// Replace `source`'s stored queue, rows and all.
     async fn save_queue(&self, source: &Source, snap: &QueueSnapshot) -> Result<(), DbError>;
 
