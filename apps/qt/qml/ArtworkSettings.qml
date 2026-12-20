@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Kopuz
 
 // A queued write must survive the user leaving Playback before its predecessor completes.
 QtObject {

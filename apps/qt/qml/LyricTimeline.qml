@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Kopuz
 
 // The tray, overlay and both panels can all be looking at the same song.
 QtObject {

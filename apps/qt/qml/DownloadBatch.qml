@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Kopuz
 
 QtObject {
     readonly property var job: Object.values(Store.jobs).find(item => item.kind === "JOB_KIND_DOWNLOAD") || null

@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Kopuz
 
 QtObject {
     readonly property var order: ["default", "amoled", "gruvbox", "gruvbox-classic", "gruvbox-dark-soft", "dracula", "nord", "catppuccin", "ef-night", "ayu-dark", "ayu-mirage", "vague", "onedarkpro", "osmium", "kanagawa-dragon", "everforest", "rosepine", "kettek16", "flexoki", "default-light", "catppuccin-latte", "rosepine-dawn", "everforest-light", "ayu-light", "one-light", "gruvbox-light", "flexoki-light"]
