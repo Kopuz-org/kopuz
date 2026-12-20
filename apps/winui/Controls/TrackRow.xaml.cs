@@ -20,7 +20,11 @@ public sealed partial class TrackRow : UserControl
         DataContextChanged += OnDataContextChanged;
         SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
         // Row images can be turned on or off while a cached page keeps these rows.
-        Loaded += (_, _) => Session.ConfigChanged += OnConfigChanged;
+        Loaded += (_, _) =>
+        {
+            Session.ConfigChanged += OnConfigChanged;
+            ApplyWidth(ActualWidth);
+        };
         Unloaded += (_, _) => Session.ConfigChanged -= OnConfigChanged;
     }
 

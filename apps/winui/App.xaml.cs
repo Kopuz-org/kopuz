@@ -4,6 +4,15 @@ namespace Kopuz;
 
 public partial class App : Application
 {
+#if KOPUZ_NIGHTLY
+    internal const string Channel = "kopuz-nightly";
+#else
+    internal const string Channel = "kopuz";
+#endif
+    internal static string DataPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Channel);
+    internal static string SettingsPath => Path.Combine(DataPath, "WinUI");
+
     private Window? _window;
 
     public App()
@@ -31,7 +40,7 @@ public partial class App : Application
     {
         try
         {
-            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI");
+            var directory = SettingsPath;
             Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, "crash.log"), $"{DateTime.Now:O}\n{error}\n");
         }

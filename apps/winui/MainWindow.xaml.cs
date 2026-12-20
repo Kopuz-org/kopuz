@@ -24,14 +24,14 @@ namespace Kopuz;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
-    private static readonly string SettingsDirectory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI");
+    private static string SettingsDirectory => App.SettingsPath;
 
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherQueueTimer _noticeTimer;
     private readonly DispatcherQueueTimer _jobsTimer;
     private readonly UISettings _colors = new();
     private CancellationTokenSource? _suggestions;
+    private int _jobsGeneration;
     private NowPlayingView? _nowPlaying;
     private SidePane _pane = SidePane.None;
     private ElementTheme _theme;
@@ -478,6 +478,8 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            _jobsGeneration++;
+            ActivityBadge.Visibility = KopuzActivityBadge.Visibility = Visibility.Collapsed;
             UpdatePlaylists();
         }
         UpdateSource();
@@ -528,6 +530,7 @@ public sealed partial class MainWindow : Window
 
     private async Task RefreshJobsAsync()
     {
+        var generation = ++_jobsGeneration;
         if (!Daemon.Connected)
         {
             ActivityBadge.Visibility = KopuzActivityBadge.Visibility = Visibility.Collapsed;
@@ -536,6 +539,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var jobs = await Daemon.Api.GetJobsAsync(new GetJobsRequest(), cancellationToken: Lifetime);
+            if (generation != _jobsGeneration || !Daemon.Connected) return;
             var running = jobs.Jobs.Count(job => job.State == JobState.Running);
             // The Kopuz look shows its own badge, so both follow the count.
             ActivityBadge.Visibility = KopuzActivityBadge.Visibility = running > 0 ? Visibility.Visible : Visibility.Collapsed;

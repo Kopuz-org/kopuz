@@ -37,6 +37,7 @@ public sealed partial class PlayerBar : UserControl
     {
         Root.Background = kopuz ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) : global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush");
         TransportBar.ApplyLook(kopuz);
+        UpdateDevices();
     }
 
     public bool BorderOnTop

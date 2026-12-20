@@ -35,6 +35,7 @@ public sealed partial class SearchPage : KopuzPage
         BuildFilters();
         Shelves.Children.Clear();
         SongsTitle.Visibility = MoreButton.Visibility = CorrectionLink.Visibility = Visibility.Collapsed;
+        MoreButton.IsEnabled = true;
         List.ItemsSource = null;
         _continuation = "";
         State.Content = new ProgressRing { IsActive = true, Margin = new Thickness(0, 32, 0, 0) };

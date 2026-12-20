@@ -27,6 +27,12 @@ public sealed partial class HomePage : KopuzPage
         State.Content = Disconnected();
     }
 
+    protected override void ShowError(RpcException error)
+    {
+        Shelves.Children.Clear();
+        State.Content = Message("\uE783", "Couldn't load Home", error.Status.Detail, ("Try again", Reload, false));
+    }
+
     protected override async Task LoadAsync(CancellationToken token)
     {
         var kopuz = Session.Window.Look == Look.Kopuz;
@@ -353,8 +359,7 @@ internal static class HomeSections
         ("source_feed", "From your source"),
     ];
 
-    private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "home.json");
+    private static readonly string FilePath = Path.Combine(App.SettingsPath, "home.json");
 
     public static double HeroHeight { get; private set; } = 300;
 

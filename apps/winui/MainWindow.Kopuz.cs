@@ -11,8 +11,7 @@ namespace Kopuz;
 /// </summary>
 public sealed partial class MainWindow
 {
-    private static readonly string PlaylistsPanelPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "playlists-panel");
+    private static readonly string PlaylistsPanelPath = Path.Combine(App.SettingsPath, "playlists-panel");
 
     private static readonly (string Tag, string Label, string Glyph)[] KopuzSections =
     [

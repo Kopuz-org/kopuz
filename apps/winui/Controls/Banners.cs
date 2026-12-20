@@ -22,6 +22,7 @@ public sealed class Banners : StackPanel
     private string? _dismissedError;
     /// <summary>Jobs that ended, and whether an update event came, while a seed was in flight; a seed is older than both.</summary>
     private readonly HashSet<string> _endedDuringSeed = new(StringComparer.Ordinal);
+    private int _seedGeneration;
     private int _updateEvents;
     private UpdateStatus? _updateStatus;
 
@@ -71,6 +72,8 @@ public sealed class Banners : StackPanel
             if (Session.Daemon.Connected) _ = SeedAsync();
             else
             {
+                _seedGeneration++;
+                _endedDuringSeed.Clear();
                 _jobs.Clear();
                 foreach (Microsoft.UI.Xaml.Controls.InfoBar bar in Children) bar.IsOpen = false;
             }
@@ -87,10 +90,12 @@ public sealed class Banners : StackPanel
 
     private async Task SeedAsync()
     {
+        var generation = ++_seedGeneration;
         _endedDuringSeed.Clear();
         try
         {
             var jobs = await Session.Daemon.Api.GetJobsAsync(new GetJobsRequest(), cancellationToken: Session.Lifetime);
+            if (generation != _seedGeneration || !Session.Daemon.Connected) return;
             var live = new Dictionary<string, JobProgress>(_jobs, StringComparer.Ordinal);
             _jobs.Clear();
             foreach (var job in jobs.Jobs.Where(job => job.State == JobState.Running && !_endedDuringSeed.Contains(job.Id)))
@@ -106,6 +111,7 @@ public sealed class Banners : StackPanel
             UpdateJob();
             var events = _updateEvents;
             var update = await Session.Daemon.Api.GetUpdateStatusAsync(new GetUpdateStatusRequest(), cancellationToken: Session.Lifetime);
+            if (generation != _seedGeneration || !Session.Daemon.Connected) return;
             if (events == _updateEvents) ShowUpdate(update);
         }
         catch (RpcException)

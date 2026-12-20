@@ -290,30 +290,32 @@ internal static class Actions
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var first = true;
             var daemon = Session.Daemon;
-            var owned = -1;
+            // Capture the queue generation before the first request so a newer Play supersedes even page 1.
+            var expected = daemon.QueueGeneration;
             for (var page = 0; page < 50; page++)
             {
                 var request = new CatalogDetailRequest { Kind = kind, Id = id };
                 if (continuation.Length > 0) request.Continuation = continuation;
                 var detail = await daemon.Api.GetCatalogDetailAsync(request, cancellationToken: Session.Lifetime);
                 // Another Play replaced the queue meanwhile; the rest of this catalog is not wanted there.
-                if (!first && daemon.QueueGeneration != owned) return;
+                if (daemon.QueueGeneration != expected) return;
                 var keys = new QueueContext.Types.TrackKeys();
                 keys.Keys.AddRange(detail.Tracks.Select(track => track.Key).Where(seen.Add));
                 if (keys.Keys.Count > 0)
                 {
                     if (first)
                     {
-                        // A refused replacement (all explicit, say) keeps the old queue, so the next page tries again.
-                        if (await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Replace))
-                        {
-                            first = false;
-                            owned = daemon.QueueGeneration;
-                        }
+                        // A refused replacement (all explicit, say) keeps the old queue, so the next page tries again
+                        // as long as no other Play superseded this invocation during the await.
+                        var (ok, claimed) = await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Replace);
+                        if (daemon.QueueGeneration != claimed) return;
+                        expected = claimed;
+                        if (ok) first = false;
                     }
-                    else if (daemon.QueueGeneration == owned)
+                    else
                     {
-                        await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Append);
+                        var (ok, _) = await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Append);
+                        if (!ok || daemon.QueueGeneration != expected) return;
                     }
                 }
                 var next = detail.HasContinuation ? detail.Continuation : "";

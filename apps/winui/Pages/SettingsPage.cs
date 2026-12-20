@@ -919,7 +919,7 @@ public sealed partial class SettingsPage : KopuzPage
         var logs = new Button { Content = "Open folder" };
         logs.Click += async (_, _) =>
         {
-            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "kopuz");
+            var root = App.DataPath;
             var folder = Directory.Exists(Path.Combine(root, "logs")) ? Path.Combine(root, "logs") : root;
             Directory.CreateDirectory(folder);
             await Windows.System.Launcher.LaunchFolderPathAsync(folder);

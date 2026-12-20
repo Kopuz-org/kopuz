@@ -20,6 +20,10 @@ public sealed partial class DetailPage : KopuzPage
     private Func<Task>? _loadMore;
     private PlaylistInfo? _playlist;
     private static readonly HashSet<string> Refreshed = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, SemaphoreSlim> PlaylistLocks = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, int> ActiveEdits = new(StringComparer.Ordinal);
+
+    private static bool IsEditingPlaylist(string id) => ActiveEdits.TryGetValue(id, out var count) && count > 0;
 
     public DetailPage()
     {
@@ -250,9 +254,9 @@ public sealed partial class DetailPage : KopuzPage
                 set.Add(track, positions.TryGetValue(track.Key, out var at) && at.TryDequeue(out var index) ? index : null);
             loaded += request.Keys.Count;
             MoreRowsButton.Visibility = loaded < keys.Length ? Visibility.Visible : Visibility.Collapsed;
-            // Rows stand for playlist positions only once every entry is loaded and resolved; an entry that no
-            // longer resolves would shift each drop onto the wrong stored position.
-            List.CanReorderItems = List.AllowDrop = reorder && loaded >= keys.Length && set.Items.Count == keys.Length;
+            // Rows stand for playlist positions only once every entry is loaded and resolved and no edit batch is running;
+            // an entry that no longer resolves or an in-flight batch would shift each drop onto the wrong stored position.
+            List.CanReorderItems = List.AllowDrop = reorder && !IsEditingPlaylist(playlist.Id) && loaded >= keys.Length && set.Items.Count == keys.Length;
         }
         await LoadPage();
         _loadMore = LoadPage;
@@ -303,14 +307,23 @@ public sealed partial class DetailPage : KopuzPage
     /// <summary>Applies <paramref name="moves"/> (from, to) in order, or removes <paramref name="remove"/>, if the stored order is still <paramref name="keys"/>.</summary>
     private async Task EditPlaylistAsync(PlaylistInfo playlist, string[] keys, IReadOnlyList<(uint From, uint To)> moves, uint? remove = null)
     {
+        ActiveEdits[playlist.Id] = ActiveEdits.GetValueOrDefault(playlist.Id) + 1;
+        List.CanReorderItems = List.AllowDrop = false;
+        if (!PlaylistLocks.TryGetValue(playlist.Id, out var gate))
+        {
+            gate = new SemaphoreSlim(1, 1);
+            PlaylistLocks[playlist.Id] = gate;
+        }
+        var acquired = false;
         try
         {
+            await gate.WaitAsync(Session.Lifetime);
+            acquired = true;
             var catalog = await Session.Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(), cancellationToken: Session.Lifetime);
             var actual = catalog.Playlists.FirstOrDefault(entry => entry.Id == playlist.Id);
             if (actual is null || !actual.TrackKeys.SequenceEqual(keys, StringComparer.Ordinal))
             {
                 Session.Notify("The playlist changed elsewhere, so here is its latest order.", InfoBarSeverity.Warning);
-                await Session.RefreshPlaylistsAsync();
                 return;
             }
             foreach (var (from, to) in moves)
@@ -319,13 +332,23 @@ public sealed partial class DetailPage : KopuzPage
             if (remove is uint index)
                 await Session.Daemon.Api.RemovePlaylistTrackAsync(new RemovePlaylistTrackRequest { Id = playlist.Id, Index = index },
                     cancellationToken: Session.Lifetime);
-            await Session.RefreshPlaylistsAsync();
         }
         catch (RpcException error)
         {
             Session.Error(error);
-            await Session.RefreshPlaylistsAsync();
         }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            if (acquired) gate.Release();
+            var remaining = ActiveEdits.GetValueOrDefault(playlist.Id) - 1;
+            if (remaining > 0) ActiveEdits[playlist.Id] = remaining;
+            else ActiveEdits.Remove(playlist.Id);
+        }
+        await Session.RefreshPlaylistsAsync();
     }
 
     /// <summary>An extended selection drags several rows at once, so the whole new order is sent, one move per row out of place.</summary>
@@ -399,19 +422,34 @@ public sealed partial class DetailPage : KopuzPage
         AddShelves(detail.Shelves);
         _continuation = detail.HasContinuation && detail.Continuation.Length > 0 ? detail.Continuation : null;
         MoreRowsButton.Visibility = _continuation is null ? Visibility.Collapsed : Visibility.Visible;
-        _loadMore = async () =>
+        Task? inFlight = null;
+        _loadMore = () =>
         {
-            if (_continuation is null) return;
-            var next = await Session.Daemon.Api.GetCatalogDetailAsync(new CatalogDetailRequest
+            if (inFlight is not null) return inFlight;
+            inFlight = LoadNextAsync();
+            return inFlight;
+
+            async Task LoadNextAsync()
             {
-                Kind = target.Kind, Id = target.Id, Continuation = _continuation,
-            }, cancellationToken: token);
-            // A reload replaced this page while the request was out.
-            if (token.IsCancellationRequested) return;
-            foreach (var track in next.Tracks) set.Add(track);
-            AddShelves(next.Shelves);
-            _continuation = next.HasContinuation && next.Continuation.Length > 0 && next.Continuation != _continuation ? next.Continuation : null;
-            MoreRowsButton.Visibility = _continuation is null ? Visibility.Collapsed : Visibility.Visible;
+                try
+                {
+                    if (_continuation is null) return;
+                    var next = await Session.Daemon.Api.GetCatalogDetailAsync(new CatalogDetailRequest
+                    {
+                        Kind = target.Kind, Id = target.Id, Continuation = _continuation,
+                    }, cancellationToken: token);
+                    // A reload replaced this page while the request was out.
+                    if (token.IsCancellationRequested) return;
+                    foreach (var track in next.Tracks) set.Add(track);
+                    AddShelves(next.Shelves);
+                    _continuation = next.HasContinuation && next.Continuation.Length > 0 && next.Continuation != _continuation ? next.Continuation : null;
+                    MoreRowsButton.Visibility = _continuation is null ? Visibility.Collapsed : Visibility.Visible;
+                }
+                finally
+                {
+                    inFlight = null;
+                }
+            }
         };
         _menu = menu =>
         {

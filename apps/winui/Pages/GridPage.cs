@@ -16,7 +16,7 @@ public class GridPage : KopuzPage
     private readonly Microsoft.UI.Xaml.Controls.Primitives.ToggleButton _gridView = ViewToggle("\uF0E2", "Grid view");
     private readonly Microsoft.UI.Xaml.Controls.Primitives.ToggleButton _listView = ViewToggle("\uE8FD", "List view");
 
-    private static readonly string ViewsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "list-views");
+    private static readonly string ViewsPath = Path.Combine(App.SettingsPath, "list-views");
     private static readonly HashSet<string> ListModes = ReadListModes();
 
     private static HashSet<string> ReadListModes()

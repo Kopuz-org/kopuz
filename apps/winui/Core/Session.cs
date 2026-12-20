@@ -11,6 +11,8 @@ internal static class Session
 {
     private static DispatcherQueueTimer? _refresh;
     private static CancellationTokenSource? _load;
+    private static CancellationTokenSource? _playlistsLoad;
+    private static int _playlistsGeneration;
 
     public static Daemon Daemon { get; private set; } = null!;
     public static MainWindow Window { get; private set; } = null!;
@@ -66,6 +68,8 @@ internal static class Session
         {
             if (args.PropertyName != nameof(Daemon.Connected) || daemon.Connected) return;
             _load?.Cancel();
+            _playlistsLoad?.Cancel();
+            _playlistsGeneration++;
             _configRevision = null;
             Source = null;
             Sources = [];
@@ -107,19 +111,33 @@ internal static class Session
         }
     }
 
-    // Each refresh drops its result once a newer refresh has cancelled it, so a late answer never overwrites a newer one.
+    // Every playlist refresh (including default-token manual calls) shares one generation and cancellation owner,
+    // so a late response from an older source or refresh never overwrites a newer one.
     public static async Task RefreshPlaylistsAsync(CancellationToken token = default)
     {
-        if (token == default) token = Lifetime;
+        var generation = ++_playlistsGeneration;
+        _playlistsLoad?.Cancel();
+        var linked = token == default
+            ? CancellationTokenSource.CreateLinkedTokenSource(Lifetime)
+            : CancellationTokenSource.CreateLinkedTokenSource(Lifetime, token);
+        _playlistsLoad = linked;
         try
         {
-            var catalog = await Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(), cancellationToken: token);
-            if (token.IsCancellationRequested) return;
+            var catalog = await Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(), cancellationToken: linked.Token);
+            if (generation != _playlistsGeneration || linked.IsCancellationRequested) return;
             Playlists = catalog;
             PlaylistsChanged?.Invoke();
         }
         catch (RpcException)
         {
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_playlistsLoad, linked)) _playlistsLoad = null;
+            linked.Dispose();
         }
     }
 

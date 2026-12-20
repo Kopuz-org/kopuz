@@ -17,6 +17,7 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
 {
     private readonly Func<uint, CancellationToken, Task<(IReadOnlyList<T> Items, bool More)>> _read;
     private CancellationToken _token;
+    private int _generation;
     private bool _loading;
     /// <summary>A read was cancelled by leaving the page, not ended by the daemon, so a resumed feed may read on.</summary>
     private bool _cutShort;
@@ -33,6 +34,9 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
     void IResumableFeed.Resume(CancellationToken token)
     {
         _token = token;
+        _generation++;
+        // An old visit's read may still be settling; let the resumed visit read without waiting on it.
+        _loading = false;
         if (!_cutShort) return;
         _cutShort = false;
         HasMoreItems = true;
@@ -50,7 +54,9 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
     public async Task<uint> LoadNextAsync()
     {
         if (_loading || !HasMoreItems) return 0;
-        if (_token.IsCancellationRequested)
+        var token = _token;
+        var generation = _generation;
+        if (token.IsCancellationRequested)
         {
             _cutShort = true;
             return 0;
@@ -58,8 +64,14 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
         _loading = true;
         try
         {
-            var (items, more) = await _read((uint)Count, _token);
-            if (_token.IsCancellationRequested) return 0;
+            var (items, more) = await _read((uint)Count, token);
+            if (generation != _generation) return 0;
+            if (token.IsCancellationRequested)
+            {
+                HasMoreItems = false;
+                _cutShort = true;
+                return 0;
+            }
             foreach (var item in items) Add(item);
             HasMoreItems = more && items.Count > 0;
             PageLoaded?.Invoke();
@@ -67,20 +79,22 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
         }
         catch (RpcException error)
         {
+            if (generation != _generation) return 0;
             HasMoreItems = false;
-            _cutShort = _token.IsCancellationRequested;
-            if (!_token.IsCancellationRequested) Failed?.Invoke(error);
+            _cutShort = token.IsCancellationRequested;
+            if (!token.IsCancellationRequested) Failed?.Invoke(error);
             return 0;
         }
         catch (OperationCanceledException)
         {
+            if (generation != _generation) return 0;
             HasMoreItems = false;
             _cutShort = true;
             return 0;
         }
         finally
         {
-            _loading = false;
+            if (generation == _generation) _loading = false;
         }
     }
 }

@@ -81,11 +81,19 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     private static SecurityIdentifier? User { get; } = WindowsIdentity.GetCurrent().User;
 
-    /// <summary>kopuzd's pipe for this user, as <c>proto::pipe::default_name</c> names it for the stable flavor;
-    /// <c>KOPUZ_SOCKET</c> picks another, as it does for the GPUI app, so a dev run never reaches the real daemon.</summary>
+    /// <summary>kopuzd's pipe for this user, as <c>proto::pipe::default_name</c> names it for this flavor;
+    /// <c>KOPUZ_SOCKET</c> picks another, normalized the same way as <c>proto::pipe::name</c>.</summary>
     public static string PipeName { get; } = Environment.GetEnvironmentVariable("KOPUZ_SOCKET") is { Length: > 0 } socket
-        ? socket.Replace(@"\\.\pipe\", "", StringComparison.OrdinalIgnoreCase)
-        : $"kopuz-{User?.Value}";
+        ? NormalizePipeName(socket)
+        : $"{App.Channel}-{User?.Value}";
+
+    private static string NormalizePipeName(string socket)
+    {
+        const string prefix = @"\\.\pipe\";
+        if (socket.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return socket[prefix.Length..];
+        return socket.Replace('\\', '-').Replace('/', '-').Replace(':', '-').TrimStart('-');
+    }
 
     public bool Connected
     {
@@ -171,14 +179,38 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         Send(token => _client.SetQueueAsync(request, cancellationToken: token).ResponseAsync);
     }
 
-    /// <summary><see cref="ChangeQueue"/> for a caller that needs to know whether the daemon took it.</summary>
-    internal async Task<bool> TryChangeQueueAsync(QueueContext context, QueueMode mode)
+    /// <summary><see cref="ChangeQueue"/> for a caller that needs to know whether the daemon took it and which generation it claimed.</summary>
+    internal async Task<(bool Ok, int Generation)> TryChangeQueueAsync(QueueContext context, QueueMode mode)
     {
-        if (mode == QueueMode.Replace) QueueGeneration++;
+        var generation = mode == QueueMode.Replace ? ++QueueGeneration : QueueGeneration;
         var token = _stop.Token;
         try
         {
             await _client.SetQueueAsync(new SetQueueRequest { Mode = mode, Context = context }, cancellationToken: token).ResponseAsync;
+            CommandError = "";
+            return (true, generation);
+        }
+        catch (RpcException error) when (!token.IsCancellationRequested)
+        {
+            CommandError = error.Status.Detail;
+            return (false, generation);
+        }
+        catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException)
+        {
+            return (false, generation);
+        }
+    }
+
+    internal void EditQueue(QueueEditRequest edit) => Send(token =>
+        _client.EditQueueAsync(edit, cancellationToken: token).ResponseAsync);
+
+    /// <summary><see cref="EditQueue"/> for a caller that needs to wait for confirmation before committing local positions.</summary>
+    internal async Task<bool> TryEditQueueAsync(QueueEditRequest edit)
+    {
+        var token = _stop.Token;
+        try
+        {
+            await _client.EditQueueAsync(edit, cancellationToken: token).ResponseAsync;
             CommandError = "";
             return true;
         }
@@ -192,9 +224,6 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
             return false;
         }
     }
-
-    internal void EditQueue(QueueEditRequest edit) => Send(token =>
-        _client.EditQueueAsync(edit, cancellationToken: token).ResponseAsync);
 
     internal void SetFavorite(string key, bool favorite) => Send(token =>
         _client.SetFavoriteAsync(new FavoriteRequest { Key = key, Favorite = favorite },

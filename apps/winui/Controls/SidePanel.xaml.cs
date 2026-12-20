@@ -13,6 +13,7 @@ public sealed partial class SidePanel : UserControl
     private ulong _revision;
     private bool _choosing;
     private bool _active;
+    private bool _moving;
 
     public SidePanel()
     {
@@ -83,14 +84,22 @@ public sealed partial class SidePanel : UserControl
                 : Enumerable.Range(0, queue.Items.Count).Select(index => (uint)index).ToList();
             var set = new TrackSet(TrackColumns.Queue)
             {
-                OnPlay = item => Edit(new QueueEditRequest { Jump = new QueueEditRequest.Types.Jump { Index = item.QueuePosition ?? 0 } }),
+                OnPlay = item =>
+                {
+                    if (_moving) return;
+                    Edit(new QueueEditRequest { Jump = new QueueEditRequest.Types.Jump { Index = item.QueuePosition ?? 0 } });
+                },
                 ExtraActions = (menu, item) =>
                 {
                     Actions.Separate(menu);
-                    Actions.Add(menu, "Remove from queue", "", () => Edit(new QueueEditRequest
+                    Actions.Add(menu, "Remove from queue", "", () =>
                     {
-                        Remove = new QueueEditRequest.Types.Remove { Index = item.QueuePosition ?? 0 },
-                    }));
+                        if (_moving) return;
+                        Edit(new QueueEditRequest
+                        {
+                            Remove = new QueueEditRequest.Types.Remove { Index = item.QueuePosition ?? 0 },
+                        });
+                    });
                 },
             };
             TrackItem? current = null;
@@ -155,7 +164,7 @@ public sealed partial class SidePanel : UserControl
     /// <summary>Dropped songs go in where they land: before the row under the pointer's upper half, after its lower half.</summary>
     private void OnQueueDrop(object sender, DragEventArgs args)
     {
-        if (!TrackDrag.Active) return;
+        if (!TrackDrag.Active || _moving) return;
         var keys = TrackDrag.Items.Select(item => item.Key).ToList();
         var y = args.GetPosition(QueueList).Y;
         var index = (uint)_queue.Items.Count;
@@ -185,17 +194,40 @@ public sealed partial class SidePanel : UserControl
         if (args.ClickedItem is TrackItem item) item.Owner.Play(item);
     }
 
-    private void OnDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    private async void OnDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
     {
+        if (_moving || !Session.Daemon.Connected) return;
         if (args.Items.FirstOrDefault() is not TrackItem item || item.QueuePosition is not uint from) return;
-        var rows = _queue.Items.OfType<TrackItem>().Where(row => row.QueuePosition is not null).ToList();
+        var set = _queue;
+        var rows = set.Items.OfType<TrackItem>().Where(row => row.QueuePosition is not null).ToList();
         // The daemon's positions in order; a row's slot in this list is where it now sits in the queue.
         var positions = rows.Select(row => row.QueuePosition!.Value).Order().ToList();
         var index = rows.IndexOf(item);
         if (index < 0 || positions[index] == from) return;
-        Edit(new QueueEditRequest { Move = new QueueEditRequest.Types.Move { From = from, To = positions[index] } });
-        // Rows keep their pre-drag positions until the next snapshot; renumber so an edit before it hits the right row.
-        for (var slot = 0; slot < rows.Count; slot++) rows[slot].QueuePosition = positions[slot];
+        _moving = true;
+        QueueList.CanReorderItems = false;
+        try
+        {
+            var ok = await Session.Daemon.TryEditQueueAsync(new QueueEditRequest
+            {
+                Move = new QueueEditRequest.Types.Move { From = from, To = positions[index] },
+            });
+            if (ok)
+            {
+                // Commit the new positions only after the daemon accepted the move and no newer snapshot replaced this list.
+                if (ReferenceEquals(_queue, set))
+                    for (var slot = 0; slot < rows.Count; slot++) rows[slot].QueuePosition = positions[slot];
+            }
+            else
+            {
+                await RefreshQueueAsync();
+            }
+        }
+        finally
+        {
+            _moving = false;
+            QueueList.CanReorderItems = true;
+        }
     }
 
     private void OnShuffleUpcoming(object sender, RoutedEventArgs args) =>
