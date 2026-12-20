@@ -22,7 +22,7 @@ TestCase {
         Store.activeSource = local
         Store.configView = {config:{coverArtDarkening:60,reduceAnimations:true}}
         Store.network = {}
-        UiPrefs.values = UiPrefs.defaults
+        UiPrefs.saved = UiPrefs.defaults
         Api.waiting = []
     }
     function last(name) {

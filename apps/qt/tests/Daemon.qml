@@ -22,6 +22,8 @@ QtObject {
             paletteRead(request, path || "/test/matugen.json", "", "")
     }
     property string portal: ""
+    property string customization: ""
+    function interfaceToml(values, defaults) { return values }
     property string page: ""
     property string status: ""
     property string phase: ""

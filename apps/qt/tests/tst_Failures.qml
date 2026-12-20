@@ -17,8 +17,8 @@ TestCase {
 
     function cleanup() {
         Store.pins = []
-        Store.nowPlayingScale = 1
-        Store.materialTopBar = false
+        Store.setNowPlayingScale(1)
+        Store.setMaterialTopBar(false)
         Nav.position = "top"
         Theme.forced = ""
     }

@@ -2026,6 +2026,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "toml",
  "tonic",
  "tower 0.5.3",
  "tracing",

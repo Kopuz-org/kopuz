@@ -345,6 +345,7 @@ SettingsPane {
             from: 0.7
             to: 1.8
             step: 0.05
+            preferenceLock: "playerZoom"
             value: Store.nowPlayingScale
             format: value => Math.round(value * 100) + "%"
             onCommitted: value => Store.setNowPlayingScale(value)

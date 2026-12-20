@@ -1,5 +1,6 @@
 mod daemon;
 mod hyprland;
+mod interface;
 mod launch;
 mod link;
 #[cfg(test)]

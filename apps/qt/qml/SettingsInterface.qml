@@ -19,8 +19,8 @@ SettingsPane {
             if (group.resettable) Object.assign(changes, group.defaults())
         }
         UiPrefs.save(changes)
-        Nav.setPosition(Theme.material ? "left" : "top")
-        Store.setMaterialTopBar(false)
+        Nav.setPosition(UiPrefs.defaults.navPosition || (Theme.material ? "left" : "top"))
+        Store.setMaterialTopBar(UiPrefs.defaults.controlsUpTop)
     }
 
     component Group: SettingsCard {
@@ -37,8 +37,8 @@ SettingsPane {
         onReset: {
             UiPrefs.save(defaults())
             if (group === navigation) {
-                Nav.setPosition(Theme.material ? "left" : "top")
-                Store.setMaterialTopBar(false)
+                Nav.setPosition(UiPrefs.defaults.navPosition || (Theme.material ? "left" : "top"))
+                Store.setMaterialTopBar(UiPrefs.defaults.controlsUpTop)
             }
         }
     }
@@ -54,16 +54,18 @@ SettingsPane {
             IconButton {
                 icon: "arrow_up"
                 tip: Api.t("move_up")
-                disabled: index === 0
+                disabled: UiPrefs.locked(order.orderKey) || index === 0
                 onClicked: UiPrefs.move(order.orderKey, order.model, index, index - 1)
             }
             IconButton {
                 icon: "arrow_down"
                 tip: Api.t("move_down")
-                disabled: index === order.count - 1
+                disabled: UiPrefs.locked(order.orderKey) || index === order.count - 1
                 onClicked: UiPrefs.move(order.orderKey, order.model, index, index + 1)
             }
             Switch {
+                enabled: !UiPrefs.locked(order.hiddenKey)
+                opacity: enabled ? 1 : 0.38
                 checked: !UiPrefs.values[order.hiddenKey].includes(modelData.id)
                 onToggled: value => UiPrefs.show(order.hiddenKey, modelData.id, value)
             }
@@ -73,6 +75,16 @@ SettingsPane {
     Group {
         title: Api.t("interface_general")
         extraKeys: ["font", "automaticFrame"]
+        SettingRow {
+            title: Api.t("qt_interface_file")
+            subtitle: [UiPrefs.config.path, UiPrefs.config.error].filter(Boolean).join("\n")
+            TextButton {
+                objectName: "copyQtToml"
+                text: Api.t("qt_copy_toml")
+                kind: "tonal"
+                onClicked: UiPrefs.copyToml()
+            }
+        }
         SettingChoice {
             title: Api.t("interface_motion")
             subtitle: disabled ? Api.t("interface_motion_overridden") : ""
@@ -122,6 +134,7 @@ SettingsPane {
         }
         SettingRow {
             title: Api.t("interface_font")
+            preferenceLock: "font"
             subtitle: UiPrefs.values.font && !Theme.namedFont ? Api.t("interface_font_missing", { font: UiPrefs.values.font })
                 : Theme.namedFont && Store.config.customFontPath ? Api.t("interface_font_overrides_file") : ""
             TextInputField {
@@ -168,7 +181,8 @@ SettingsPane {
             visible: !Theme.sectioned
             title: Api.t("interface_nav_position")
             subtitle: Api.t("interface_nav_position_description")
-            value: Nav.position
+            preferenceLock: "navPosition"
+            value: Nav.preferredPosition
             options: [
                 { value: "top", label: Api.t("interface_nav_position_top") },
                 { value: "left", label: Api.t("interface_nav_position_left") }
@@ -179,6 +193,7 @@ SettingsPane {
             visible: Nav.effectivePosition === "left"
             title: Api.t("interface_nav_controls_up_top")
             subtitle: Api.t("interface_nav_controls_up_top_description")
+            preferenceLock: "controlsUpTop"
             value: Store.materialTopBar
             onToggled: value => Store.setMaterialTopBar(value)
         }
@@ -192,6 +207,7 @@ SettingsPane {
     Group {
         title: Api.t("interface_sidebar")
         extraKeys: ["navOrder", "hiddenNav"]
+        footer: Array.from(new Set(extraKeys.map(key => UiPrefs.lockFor(key)).filter(Boolean))).join("\n")
         OrderRows { model: Theme.sectioned ? [] : Nav.destinations; orderKey: "navOrder"; hiddenKey: "hiddenNav" }
         SettingChoice {
             title: Api.t("interface_panel")
@@ -248,6 +264,7 @@ SettingsPane {
     Group {
         title: Api.t("home")
         extraKeys: [UiPrefs.homeOrderKey, UiPrefs.homeHiddenKey]
+        footer: Array.from(new Set(extraKeys.map(key => UiPrefs.lockFor(key)).filter(Boolean))).join("\n")
         OrderRows { model: UiPrefs.home; orderKey: UiPrefs.homeOrderKey; hiddenKey: UiPrefs.homeHiddenKey }
     }
 
@@ -410,6 +427,7 @@ SettingsPane {
         extraKeys: ["shortcuts"]
         SettingRow {
             title: Api.t("shortcuts_editor_hint")
+            preferenceLock: "shortcuts"
             TextButton {
                 text: Api.t("edit")
                 kind: "tonal"

@@ -20,7 +20,7 @@ TestCase {
         Nav.ahead = []
         Nav.pane = ""
         Nav.section = "home"
-        UiPrefs.values = Object.assign({},UiPrefs.defaults,{panel:false,pageWidth:"standard",tipsClosed:true})
+        UiPrefs.saved = Object.assign({},UiPrefs.defaults,{panel:false,pageWidth:"standard",tipsClosed:true})
         const win = createTemporaryObject(shell,test)
         wait(30)
         return win

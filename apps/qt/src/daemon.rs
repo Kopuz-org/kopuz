@@ -29,7 +29,12 @@ pub mod qobject {
         #[qproperty(QString, base)]
         #[qproperty(QString, page)]
         #[qproperty(QString, portal)]
+        #[qproperty(QString, customization)]
         type Daemon = super::DaemonRust;
+
+        #[qinvokable]
+        #[cxx_name = "interfaceToml"]
+        fn interface_toml(self: &Daemon, values: &QString, defaults: &QString) -> QString;
 
         #[qinvokable]
         fn pid(self: &Daemon) -> u32;
@@ -142,6 +147,7 @@ pub struct DaemonRust {
     base: QString,
     page: QString,
     portal: QString,
+    customization: QString,
     wallpaper: std::cell::RefCell<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -157,6 +163,28 @@ impl cxx_qt::Initialize for qobject::Daemon {
                 return;
             }
         };
+        if let Some(path) = crate::interface::path() {
+            let mut files = crate::interface::Files::default();
+            if let Some(snapshot) = files.refresh(&path) {
+                self.as_mut().set_customization(QString::from(snapshot));
+            }
+            let thread = self.qt_thread();
+            link.runtime.spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let update = tokio::task::block_in_place(|| files.refresh(&path));
+                    if let Some(snapshot) = update
+                        && thread
+                            .queue(move |mut daemon| {
+                                daemon.as_mut().set_customization(QString::from(snapshot))
+                            })
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
         #[cfg(target_os = "linux")]
         {
             let thread = self.qt_thread();
@@ -375,6 +403,16 @@ impl qobject::Daemon {
 
     fn languages(&self) -> QString {
         QString::from(serde_json::json!(i18n::available_languages()).to_string())
+    }
+
+    fn interface_toml(&self, values: &QString, defaults: &QString) -> QString {
+        match (
+            serde_json::from_str(&values.to_string()),
+            serde_json::from_str(&defaults.to_string()),
+        ) {
+            (Ok(current), Ok(base)) => QString::from(crate::interface::export(&current, &base)),
+            _ => QString::default(),
+        }
     }
 
     fn copper_palette(&self) -> QString {

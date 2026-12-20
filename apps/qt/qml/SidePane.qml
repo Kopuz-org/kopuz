@@ -49,6 +49,7 @@ PaneSlot {
 
     MouseArea {
         id: drag
+        enabled: !UiPrefs.locked(side.preference)
         objectName: "resize." + side.kind
         anchors.left: side.onLeft ? undefined : parent.left
         anchors.right: side.onLeft ? parent.right : undefined

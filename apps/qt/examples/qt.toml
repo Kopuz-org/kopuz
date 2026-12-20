@@ -1,0 +1,43 @@
+# Copy only the sections you want to ~/.config/kopuz/qt.toml.
+# Prefix a section with defaults. to let the user override it in the app.
+
+[navigation]
+position = "left"
+controls_up_top = true
+order = ["home", "library", "favorites", "discover", "radio"]
+
+[sidebar]
+always_visible = true
+covers = true
+width = 300
+
+[home]
+order = ["hero", "dial", "mix"]
+hidden = []
+catalog_order = ["hero", "dial", "mix", "catalog"]
+catalog_hidden = ["jump", "added", "genre", "artists", "recent"]
+hero_height = 320
+# hero_image = "/home/alice/Pictures/banner.jpg"
+dial_rows = 1
+
+[defaults.appearance]
+mode = "dark"
+accent_color = "#9ebcff"
+corner_radius = 12
+scale = 100
+
+[defaults.library]
+density = "compact"
+tile_size = "medium"
+
+[defaults.player]
+quality = true
+cover_size = "large"
+
+[defaults.now_playing]
+queue_side = "right"
+lyrics_size = 110
+
+# Quote dotted command IDs. An empty array unbinds a command.
+# [shortcuts]
+# "view.lyrics" = ["Ctrl+Shift+L"]

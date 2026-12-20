@@ -52,7 +52,7 @@ QtObject {
             Api.t("reduce_animations")
         ],
         interface: [
-            Api.t("interface_general"), Api.t("interface_motion"), Api.t("interface_accent"),
+            Api.t("interface_general"), Api.t("qt_interface_file"), Api.t("interface_motion"), Api.t("interface_accent"),
             (Theme.accentMode === "on") && Api.t("interface_ambient"), Api.t("interface_scale"),
             Api.t("interface_page_width"), Api.t("interface_font"), Api.t("interface_similar_artists"),
             Api.t("show_source_toggle"), Api.t("show_row_images"), (!Theme.material) && Api.t("settings_layout"),

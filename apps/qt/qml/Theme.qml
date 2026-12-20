@@ -310,14 +310,14 @@ Item {
         ? (surface.hslLightness < 0.5 ? coverPalette.dark.primary : coverPalette.light.primary) : "transparent"
     readonly property bool useArtworkAccent: !preview && followsCover && source !== "cover" && artworkAccent.a
         && contrast(artworkAccent, surface) >= 3
-    readonly property color accent: preview ? scheme.primary : hyprAccent || (useArtworkAccent ? artworkAccent : scheme.primary || "#d0bcff")
+    readonly property color accent: preview ? scheme.primary : UiPrefs.values.accentColor || hyprAccent || (useArtworkAccent ? artworkAccent : scheme.primary || "#d0bcff")
     property color animatedAccent: accent
     property color primary: !preview && spatial && followsCover && source !== "cover" ? animatedAccent : accent
     readonly property color primaryText: readable(primary, textGround)
     readonly property color primaryIndicator: readable(primary, textGround, 3)
     property color m3onPrimary: contrast(scheme.onPrimary || "#381e72", primary) >= 4.5
         ? scheme.onPrimary || "#381e72" : inkOn(primary, { bg: "black" })
-    property color primaryContainer: useArtworkAccent ? mix(surface, primary, 0.26) : scheme.primaryContainer || "#4f378b"
+    property color primaryContainer: useArtworkAccent || (!preview && UiPrefs.values.accentColor) ? mix(surface, primary, 0.26) : scheme.primaryContainer || "#4f378b"
     property color m3onPrimaryContainer: readable(scheme.onPrimaryContainer || "#eaddff", primaryContainer)
     property color secondary: scheme.secondary || "#ccc2dc"
     property color m3onSecondary: readable(scheme.onSecondary || "#332d41", secondary)
@@ -367,6 +367,8 @@ Item {
     }
 
     readonly property real desktopRadius: {
+        if (UiPrefs.values.cornerRadius >= 0)
+            return UiPrefs.values.cornerRadius
         if (material)
             return -1
         if (Hyprland.available && (UiPrefs.values.hyprRounding || system) && Hyprland.rounding >= 0)
@@ -385,7 +387,7 @@ Item {
         readonly property real full: 1000
     }
 
-    readonly property real unit: system ? Desktop.spacing : 6
+    readonly property real unit: UiPrefs.values.spacingUnit || (system ? Desktop.spacing : 6)
     // Leave room for the cover, title and actions in a detail header.
     readonly property real minimumPageWidth: 560
     readonly property real catalogCoverSize: 300

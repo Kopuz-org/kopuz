@@ -955,26 +955,20 @@ Item {
         setPins(next)
     }
 
-    property real nowPlayingScale: 1
+    readonly property real nowPlayingScale: UiPrefs.values.playerZoom
     function setNowPlayingScale(value) {
-        nowPlayingScale = Math.round(Math.max(0.7, Math.min(1.8, value)) * 20) / 20
-        UiPrefs.write([{ key: "nowPlayingScale", value: String(nowPlayingScale) }])
+        UiPrefs.set("playerZoom", Math.round(Math.max(0.7, Math.min(1.8, value)) * 20) / 20)
     }
 
-    property bool materialTopBar: false
+    readonly property bool materialTopBar: UiPrefs.values.controlsUpTop
     function setMaterialTopBar(on) {
-        materialTopBar = on
-        UiPrefs.write([{ key: "materialTopBar", value: on ? "true" : "false" }])
+        UiPrefs.set("controlsUpTop", on)
     }
 
     function loadPins() {
         Api.retryRead("GetFrontendPrefs", { frontend: "qt" }, reply => {
             UiPrefs.load(reply.prefs || [])
             Nav.restoreLibrary(UiPrefs.values.libraryView)
-            materialTopBar = ((reply.prefs || []).find(pref => pref.key === "materialTopBar") || {}).value === "true"
-            const scale = Number(((reply.prefs || []).find(pref => pref.key === "nowPlayingScale") || {}).value)
-            if (scale > 0)
-                nowPlayingScale = scale
             const saved = (reply.prefs || []).find(pref => pref.key === "pins")
             try {
                 pins = saved ? JSON.parse(saved.value) : []

@@ -4,7 +4,9 @@ import Kopuz
 
 QtObject {
     id: prefs
-    readonly property var defaults: ({
+    readonly property var builtin: ({
+        accentColor: "", cornerRadius: -1, spacingUnit: 0, heroImage: "", dialRows: 2,
+        controlsUpTop: false, playerZoom: 1, navPosition: "",
         themeSource: "style", appearance: "style", automaticFrame: true,
         motion: "full", accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
         start: "home", tipsClosed: false, railExpanded: false, panel: true, panelWidth: 260, panelOrder: [], panelSide: "left",
@@ -20,7 +22,21 @@ QtObject {
         feedOrder: [], hiddenFeed: ["jump", "added", "genre", "artists", "recent", "dial"],
         homeHeroHeight: 300, listenLayout: "cards", mutedJobs: []
     })
-    property var values: defaults
+    // Keep saved values separate so dropping a file immediately reveals the user's choices.
+    readonly property var config: Daemon.customization ? JSON.parse(Daemon.customization) : ({})
+    readonly property var defaults: Object.assign({}, builtin, config.defaults)
+    property var saved: ({})
+    readonly property var values: Object.assign({}, defaults, saved, config.values)
+    function locked(key) { return !!config.locks?.[key] }
+    function lockFor(key) {
+        const path = config.locks?.[key]
+        return path ? Api.t("setting_locked_by_file", { path }) : ""
+    }
+    function copyToml() {
+        const current = Object.assign({}, values, { navPosition: Nav.preferredPosition })
+        const base = Object.assign({}, builtin, { navPosition: Theme.material ? "left" : "top" })
+        Nav.copy(Daemon.interfaceToml(JSON.stringify(current), JSON.stringify(base)), Api.t("qt_copied"))
+    }
     readonly property bool panelEnabled: values.pins || values.playlists
     readonly property bool panelOpen: values.panelAlwaysVisible || values.panel
     readonly property bool catalog: !!Store.capabilities.discover || (Store.capabilities.pages || []).length > 0
@@ -34,7 +50,7 @@ QtObject {
             genre: Api.t("made_for_you"), artists: Api.t("top_artists"), lists: Api.t("home_section_playlists"),
             recent: Api.t("recently_played"), catalog: Api.t("home_section_catalog"), dial: Api.t("qt_dial")
         }
-        const ids = catalog ? ["mix", "catalog", "lists", "jump", "added", "genre", "artists", "recent", "dial"]
+        const ids = catalog ? ["mix", "hero", "catalog", "lists", "jump", "added", "genre", "artists", "recent", "dial"]
             : ["mix", "hero", "jump", "listen", "added", "releases", "genre", "artists", "lists", "recent", "dial"]
         return ordered(ids.map(id => ({ id, label: labels[id] })), values[homeOrderKey])
     }
@@ -88,25 +104,32 @@ QtObject {
                 shortcuts = entry ? JSON.parse(entry.value) : {}
             } catch (ignored) { return }
             if (!shortcuts || typeof shortcuts !== "object" || Array.isArray(shortcuts)) return
-            if (JSON.stringify(prefs.values.shortcuts) !== JSON.stringify(shortcuts))
-                prefs.values = Object.assign({}, prefs.values, { shortcuts })
+            if (JSON.stringify(prefs.saved.shortcuts) === JSON.stringify(entry ? shortcuts : undefined)) return
+            const next = Object.assign({}, prefs.saved)
+            if (entry) next.shortcuts = shortcuts
+            else delete next.shortcuts
+            prefs.saved = next
         })
     }
 
     function load(entries) {
         ++shortcutRevision
-        const next = Object.assign({}, defaults)
+        const next = {}
         const pane = entries.find(entry => entry.key === "pane_width")
         if (pane && Number(pane.value) >= 280)
             next.queueWidth = next.lyricsWidth = Number(pane.value)
         for (const entry of entries) {
+            if (entry.key === "materialTopBar")
+                next.controlsUpTop = entry.value === "true"
+            if (entry.key === "nowPlayingScale" && Number(entry.value) > 0)
+                next.playerZoom = Number(entry.value)
             if (entry.key === "shortcuts" || entry.key === "home_hidden") {
                 try {
                     const old = JSON.parse(entry.value)
-                    if (entry.key === "home_hidden" && Array.isArray(old) && next.hiddenHome === defaults.hiddenHome) {
+                    if (entry.key === "home_hidden" && Array.isArray(old) && next.hiddenHome === undefined) {
                         const ids = { continue: "hero", listen: "jump", recents: "recent" }
                         next.hiddenHome = defaults.hiddenHome.concat(old.map(id => ids[id] || id))
-                    } else if (entry.key === "shortcuts" && next.shortcuts === defaults.shortcuts) {
+                    } else if (entry.key === "shortcuts" && next.shortcuts === undefined) {
                         next.shortcuts = {}
                         for (const id of Object.keys(old))
                             next.shortcuts[id] = old[id] ? [old[id]] : []
@@ -123,12 +146,12 @@ QtObject {
                     next[key] = value
             } catch (ignored) {}
         }
-        next.homeHeroHeight = heroHeight(next.homeHeroHeight)
-        next.scale = Math.max(80, Math.min(140, next.scale))
-        next.panelWidth = panelSize(next.panelWidth, next.panelWidth)
-        next.queueWidth = Math.max(280, Math.min(600, next.queueWidth))
-        next.lyricsWidth = Math.max(280, Math.min(600, next.lyricsWidth))
-        values = next
+        if ("homeHeroHeight" in next) next.homeHeroHeight = heroHeight(next.homeHeroHeight)
+        if ("scale" in next) next.scale = Math.max(80, Math.min(140, next.scale))
+        if ("panelWidth" in next) next.panelWidth = panelSize(next.panelWidth, next.panelWidth)
+        for (const key of ["queueWidth", "lyricsWidth"])
+            if (key in next) next[key] = Math.max(280, Math.min(600, next[key]))
+        saved = next
     }
 
     readonly property int railWidth: 72
@@ -145,7 +168,7 @@ QtObject {
     }
 
     function set(key, value) {
-        if (values[key] === value)
+        if (locked(key) || values[key] === value)
             return
         const changes = {}
         changes[key] = value
@@ -175,9 +198,16 @@ QtObject {
     }
 
     function save(changes) {
-        if (changes.shortcuts) ++shortcutRevision
-        values = Object.assign({}, values, changes)
-        const entries = Object.keys(changes).map(key => ({ key: "ui." + key, value: JSON.stringify(changes[key]) }))
+        const keys = Object.keys(changes).filter(key => !locked(key))
+        if (!keys.length) return
+        if (keys.includes("shortcuts")) ++shortcutRevision
+        const next = Object.assign({}, saved)
+        const legacy = { controlsUpTop: "materialTopBar", playerZoom: "nowPlayingScale" }
+        const entries = keys.map(key => {
+            next[key] = changes[key]
+            return { key: legacy[key] || "ui." + key, value: JSON.stringify(changes[key]) }
+        })
+        saved = next
         write(entries)
     }
 

@@ -32,6 +32,9 @@ QtObject {
                 return { id: track.albumId, title, artist: known(album?.artist, "artist") ? album.artist : track.artist,
                     artwork: album?.artwork || track.artwork || null }
         }
+        // Catalog sources can have a synced library before they have local play history.
+        if (UiPrefs.catalog || UiPrefs.values.heroImage)
+            return added.find(named) || albums.find(named) || null
         return null
     }
     readonly property var jump: {

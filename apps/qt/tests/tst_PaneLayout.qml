@@ -12,7 +12,7 @@ TestCase {
         Daemon.page = "nosetup,nav:top,library:songs"
         Nav.pane = ""
         Nav.sidebarHidden = false
-        Store.materialTopBar = false
+        Store.setMaterialTopBar(false)
         Store.configView = { config: { reduceAnimations: true } }
         Store.playlists = [{ id: "p", name: "Weekend mix" }]
         UiPrefs.load([])
@@ -20,7 +20,7 @@ TestCase {
     }
 
     function cleanup() {
-        Store.materialTopBar = false
+        Store.setMaterialTopBar(false)
         Nav.sidebarHidden = false
         Theme.forced = ""
         Store.configView = {}
@@ -89,7 +89,7 @@ TestCase {
         failOnWarning(/Detected recursive rearrange/)
         Theme.forced = data.tag
         Daemon.page = "nosetup,nav:left,library:songs"
-        Store.materialTopBar = true
+        Store.setMaterialTopBar(true)
         const view = createTemporaryObject(shell, test)
         const root = view.contentItem
         const sidebar = findChild(root, Theme.material ? "navigationRail" : "navigationSidebar")
@@ -106,7 +106,7 @@ TestCase {
         for (const expanded of [false, true]) {
             UiPrefs.set("railExpanded", expanded)
             for (const top of [true, false]) {
-                Store.materialTopBar = top
+                Store.setMaterialTopBar(top)
                 tryVerify(() => panel.visible && !button.visible && panel.height > 0)
                 tryVerify(() => panel.mapToItem(sidebar, 0, 0).y >= sidebar.height)
                 tryCompare(panel, "width", sidebar.width)
@@ -120,7 +120,7 @@ TestCase {
         button.clicked()
         tryVerify(() => panel.visible)
         Nav.sidebarHidden = true
-        Store.materialTopBar = true
+        Store.setMaterialTopBar(true)
         tryVerify(() => !sidebar.visible && !panel.visible)
         view.toggleLibrary()
         tryVerify(() => sidebar.visible && panel.visible)

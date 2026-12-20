@@ -34,7 +34,7 @@ TestCase {
         Store.configView = { config: { uiStyle: "UI_STYLE_MATERIAL3", reduceAnimations: true } }
         Nav.pane = ""
         Nav.canPair = false
-        Store.materialTopBar = false
+        Store.setMaterialTopBar(false)
         Store.track = null
         Store.queueIndex = 196
         UiPrefs.load([])
@@ -238,7 +238,7 @@ TestCase {
         const previous = Desktop.hints
         try {
             Desktop.hints = { session: "GNOME" }
-            Store.materialTopBar = true
+            Store.setMaterialTopBar(true)
             const view = createTemporaryObject(rail, test)
             const toolbar = createTemporaryObject(bar, test)
             const toggle = findChild(toolbar, "toggleRail")
@@ -269,7 +269,7 @@ TestCase {
         const source = findChild(view, "railSource")
         const menu = findChild(view, "toggleRail")
         tryVerify(() => menu.visible && source.y >= menu.height)
-        Store.materialTopBar = true
+        Store.setMaterialTopBar(true)
         tryVerify(() => menu.visible && !source.visible)
         const toggle = findChild(toolbar, "toggleRail")
         mouseClick(toggle)
@@ -278,7 +278,7 @@ TestCase {
         verify(!Nav.sidebarHidden)
         mouseClick(menu)
         tryVerify(() => view.expanded && !source.visible)
-        Store.materialTopBar = false
+        Store.setMaterialTopBar(false)
         tryVerify(() => menu.visible && source.visible && source.width > 180 && source.y >= menu.height)
     }
 

@@ -315,7 +315,7 @@ PaneSurface {
 
     MouseArea {
         id: grip
-        enabled: !panel.floating && !panel.compactRail
+        enabled: !panel.floating && !panel.compactRail && !UiPrefs.locked("panelWidth")
         objectName: "panelGrip"
         width: Theme.unit
         height: parent.height

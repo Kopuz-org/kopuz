@@ -19,7 +19,7 @@ TestCase {
         Theme.forced = ""
         Store.configView = {config:{uiStyle:"UI_STYLE_VAXRY", reduceAnimations:true}}
         Store.capabilities = {discover:true}
-        Store.materialTopBar = false
+        Store.setMaterialTopBar(false)
         UiPrefs.load([])
         Nav.position = "top"
         Nav.section = "home"
@@ -65,7 +65,7 @@ TestCase {
     }
     function test_direction(data) {
         Theme.forced = data.tag
-        UiPrefs.values = Object.assign({},UiPrefs.defaults,{panel:false,queueSide:"right",tipsClosed:true})
+        UiPrefs.saved = Object.assign({},UiPrefs.defaults,{panel:false,queueSide:"right",tipsClosed:true})
         const win = createTemporaryObject(app,test)
         win.width = 1480
         Nav.pane = "queue"

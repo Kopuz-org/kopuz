@@ -34,7 +34,7 @@ ColumnLayout {
         default: return []
         }
     }
-    readonly property bool populated: key === "hero" ? !!library.lead || editing : mix ? library.showMix
+    readonly property bool populated: key === "hero" ? !!library.lead || !!UiPrefs.values.heroImage || editing : mix ? library.showMix
         : feed ? !!items.length || !!library.chips.length || library.fetching || !!library.feedError : !!items.length
     readonly property bool inView: visible && y < page.contentY + page.height && y + height > page.contentY
     // Give earlier shelves time to settle before treating this row as on screen.
@@ -66,18 +66,19 @@ ColumnLayout {
             visible: section.key === "hero"
             icon: "remove"
             tip: Api.t("hero_shorter")
-            disabled: UiPrefs.values.homeHeroHeight <= UiPrefs.heroHeight(0)
+            disabled: UiPrefs.locked("homeHeroHeight") || UiPrefs.values.homeHeroHeight <= UiPrefs.heroHeight(0)
             onClicked: UiPrefs.set("homeHeroHeight", UiPrefs.heroHeight(UiPrefs.values.homeHeroHeight - 40))
         }
         IconButton {
             visible: section.key === "hero"
             icon: "add"
             tip: Api.t("hero_taller")
-            disabled: UiPrefs.values.homeHeroHeight >= UiPrefs.heroHeight(Infinity)
+            disabled: UiPrefs.locked("homeHeroHeight") || UiPrefs.values.homeHeroHeight >= UiPrefs.heroHeight(Infinity)
             onClicked: UiPrefs.set("homeHeroHeight", UiPrefs.heroHeight(UiPrefs.values.homeHeroHeight + 40))
         }
         TextButton {
             visible: section.key === "listen"
+            disabled: UiPrefs.locked("listenLayout")
             text: Api.t(section.listed ? "layout_cards" : "layout_list")
             kind: "tonal"
             onClicked: UiPrefs.set("listenLayout", section.listed ? "cards" : "list")
@@ -85,17 +86,18 @@ ColumnLayout {
         IconButton {
             icon: "arrow_up"
             tip: Api.t("move_up")
-            disabled: section.index === 0
+            disabled: UiPrefs.locked(UiPrefs.homeOrderKey) || section.index === 0
             onClicked: UiPrefs.move(UiPrefs.homeOrderKey, UiPrefs.home, section.index, section.index - 1)
         }
         IconButton {
             icon: "arrow_down"
             tip: Api.t("move_down")
-            disabled: section.index === UiPrefs.home.length - 1
+            disabled: UiPrefs.locked(UiPrefs.homeOrderKey) || section.index === UiPrefs.home.length - 1
             onClicked: UiPrefs.move(UiPrefs.homeOrderKey, UiPrefs.home, section.index, section.index + 1)
         }
         TextButton {
             text: Api.t(section.hidden ? "show_section" : "hide_section")
+            disabled: UiPrefs.locked(UiPrefs.homeHiddenKey)
             kind: "text"
             onClicked: UiPrefs.show(UiPrefs.homeHiddenKey, section.key, section.hidden)
         }
@@ -131,7 +133,7 @@ ColumnLayout {
     Component {
         id: hero
         Item {
-            implicitHeight: section.editing || UiPrefs.values.homeHeroHeight !== UiPrefs.defaults.homeHeroHeight
+            implicitHeight: section.editing || UiPrefs.locked("homeHeroHeight") || UiPrefs.values.homeHeroHeight !== UiPrefs.builtin.homeHeroHeight
                 ? banner.implicitHeight : Math.min(banner.implicitHeight, Math.max(168, section.page.height * 0.6))
             HomeHero {
                 id: banner

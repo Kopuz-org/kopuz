@@ -6,8 +6,10 @@ ColumnLayout {
     property var items: []
     property bool showHistory: true
 
-    readonly property int columns: Math.max(2, Math.round((shelf.pageWidth + Theme.spacing.normal) / UiPrefs.tileWidth))
-    readonly property int perPage: columns * 2
+    readonly property real innerWidth: Math.max(0, width - Theme.spacing.extraLarge * 2)
+    readonly property int columns: Math.max(2, Math.round((innerWidth + Theme.spacing.normal) / UiPrefs.tileWidth))
+    readonly property int perPage: columns * UiPrefs.values.dialRows
+    readonly property int rows: Math.max(1, Math.min(UiPrefs.values.dialRows, Math.ceil(items.length / columns)))
     readonly property int pageCount: Math.max(1, Math.ceil(items.length / perPage))
     readonly property int currentPage: Math.min(pageCount - 1, shelf.currentPage)
 
@@ -18,8 +20,7 @@ ColumnLayout {
         id: shelf
         Layout.fillWidth: true
         title: Api.t("qt_dial")
-        rowHeight: tileWidth * (dial.items.length > dial.columns ? 2 : 1)
-            + (dial.items.length > dial.columns ? Theme.spacing.normal : 0)
+        rowHeight: tileWidth * dial.rows + Theme.spacing.normal * (dial.rows - 1)
         tileWidth: Math.max(0, Math.floor((pageWidth - Theme.spacing.normal * (dial.columns - 1)) / dial.columns))
         actions: TextButton {
             visible: dial.showHistory

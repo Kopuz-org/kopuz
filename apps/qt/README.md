@@ -127,6 +127,56 @@ defaults or the compositor's rounding value on Hyprland for Kopuz. Material
 keeps its own shapes. Linux uses the Settings portal for appearance preferences
 and GNOME settings, and watches kdeglobals for Plasma accent changes.
 
+### Configure Qt with TOML
+
+Open **Settings → Interface → General → Qt interface configuration** and
+select **Copy TOML**. Paste the result into the file shown there, normally
+`~/.config/kopuz/qt.toml` on Linux. Built-in values are commented out and
+each line lists the accepted values. Keep just the options you want. Check
+local paths before sharing your file.
+
+Start with the [example configuration](examples/qt.toml) or try this layout.
+
+```toml
+[sidebar]
+always_visible = true
+width = 300
+
+[home]
+order = ["hero", "dial", "mix"]
+catalog_order = ["hero", "dial", "mix", "catalog"]
+hero_image = "/home/alice/Pictures/banner.jpg"
+hero_height = 320
+
+[defaults.appearance]
+accent_color = "#9ebcff"
+scale = 105
+```
+
+Ordinary options lock the corresponding controls. Remove a key to reveal
+your previous choice. Use `[defaults.appearance]`, `[defaults.player]` or
+another section under `defaults` for starting values that people can change
+in the app. Saved preferences take priority over those defaults. Kopuz
+never writes to these files.
+
+Kopuz checks the file and then `qt.d/*.toml` in filename order every two
+seconds. Later files win within each layer. If a file is invalid, Kopuz
+keeps its last valid values and shows the error next to **Copy TOML**.
+Set `KOPUZ_QT_CONFIG_PATH` to select another file. For example,
+`studio.toml` uses `studio.d/`. The start page takes effect on the next launch.
+
+- Use `home.catalog_order` and `home.catalog_hidden` for sources with discovery
+  or catalog pages, including Jellyfin. Other sources use `home.order` and
+  `home.hidden`. Ordering a hidden section leaves it hidden. Use `hidden = []`
+  or `catalog_hidden = []` to show all available sections.
+- Omit `hero_image` to use album artwork. A custom image needs an absolute
+  local path. Set `dial_rows` from 1 to 4 to change Quick dial.
+- In `[shortcuts]`, quote command IDs, for example
+  `"view.lyrics" = ["Ctrl+Shift+L"]`. An empty list clears a binding. The
+  shortcuts table is one preference, so a later table replaces the whole map.
+- Shared settings such as language and UI style still live in `settings.toml`.
+  The Vaxry style keeps its fixed navigation groups.
+
 ### Wallpaper palettes
 
 Select Live theme and choose a file, or let Kopuz look for

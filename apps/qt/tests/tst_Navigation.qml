@@ -16,7 +16,7 @@ TestCase {
     function init() {
         Store.configView = {config:{reduceAnimations:true}}
         Store.capabilities = {discover:true}
-        Store.materialTopBar = false
+        Store.setMaterialTopBar(false)
         UiPrefs.load([])
         Nav.position = "top"
         Nav.section = "home"
@@ -149,7 +149,7 @@ TestCase {
     }
     function test_toolbar() {
         Nav.position = "left"
-        Store.materialTopBar = true
+        Store.setMaterialTopBar(true)
         const view = createTemporaryObject(top,test)
         const dock = findChild(view,"toggleDock")
         dock.clicked()
@@ -169,7 +169,7 @@ TestCase {
         compare(Store.notice,"refreshing_everything")
         Nav.sidebarHidden = true
         verify(!Nav.railVisible)
-        Store.materialTopBar = false
+        Store.setMaterialTopBar(false)
         verify(Nav.railVisible)
         verify(!Nav.hasBar)
     }

@@ -44,7 +44,7 @@ Dialog {
         reveal(row)
     }
     function record(index) {
-        if (commands[index].fixed || recording === commands[index].id) {
+        if (UiPrefs.locked("shortcuts") || commands[index].fixed || recording === commands[index].id) {
             focusRow(index)
             return
         }
@@ -172,14 +172,14 @@ Dialog {
                     }
                     TextButton {
                         objectName: "clear." + line.modelData.id
-                        visible: line.selected && !line.modelData.fixed && line.keys.length > 0
+                        visible: !UiPrefs.locked("shortcuts") && line.selected && !line.modelData.fixed && line.keys.length > 0
                         kind: "text"
                         text: Api.t("clear")
                         onClicked: sheet.clearBinding()
                     }
                     IconButton {
                         objectName: "reset." + line.modelData.id
-                        visible: line.changed
+                        visible: line.changed && !UiPrefs.locked("shortcuts")
                         icon: "refresh"
                         size: Theme.toolbarButton
                         tip: Api.t("theme_reset")
@@ -265,7 +265,7 @@ Dialog {
         TextButton {
             kind: "text"
             text: Api.t("qt_reset")
-            visible: Object.keys(UiPrefs.values.shortcuts).length > 0
+            visible: !UiPrefs.locked("shortcuts") && Object.keys(UiPrefs.values.shortcuts).length > 0
             onClicked: Commands.reset("")
         },
         TextButton { text: Api.t("done_editing"); onClicked: sheet.close() }

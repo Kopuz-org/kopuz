@@ -486,7 +486,7 @@ ApplicationWindow {
                 color: headerBackground.color
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                visible: Nav.hasBar && (!Theme.material || Nav.position === "top")
+                visible: Nav.hasBar && (!Theme.material || Nav.preferredPosition === "top")
                 LayoutMirroring.enabled: contentArea.rtl
                 LayoutMirroring.childrenInherit: true
                 dragWindow: window.framelessDrag || window.customTitle || window.trafficLights > 0
@@ -496,7 +496,7 @@ ApplicationWindow {
                 color: headerBackground.color
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                visible: Theme.material && Nav.position === "left" && Nav.hasBar
+                visible: Theme.material && Nav.preferredPosition === "left" && Nav.hasBar
                 LayoutMirroring.enabled: contentArea.rtl
                 LayoutMirroring.childrenInherit: true
                 dragWindow: window.framelessDrag || window.customTitle || window.trafficLights > 0
@@ -877,7 +877,7 @@ ApplicationWindow {
                 return
             try {
                 if (JSON.parse(nav.value).position === "left")
-                    Nav.position = "left"
+                    Nav.position = Qt.binding(() => UiPrefs.defaults.navPosition || "left")
             } catch (ignored) {
                 Store.retryError({}, () => window.adoptGpuiNav(revision))
             }
@@ -953,10 +953,12 @@ ApplicationWindow {
         Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
             if (epoch !== window.setupEpoch) return
             const prefs = reply.prefs || []
-            const start = prefs.find(pref => pref.key === "ui.start")
+            const start = UiPrefs.config.values?.start
+                ?? prefs.find(pref => pref.key === "ui.start")?.value
+                ?? UiPrefs.config.defaults?.start
             if (!Daemon.page && !openRequests.pending.length && start && Nav.section === "home") {
                 try {
-                    const id = JSON.parse(start.value)
+                    const id = start.startsWith('"') ? JSON.parse(start) : start
                     if (id !== "home" && Nav.destinations.some(item => item.id === id))
                         Nav.destination(id)
                 } catch (ignored) {}

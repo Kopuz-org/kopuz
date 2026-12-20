@@ -42,6 +42,7 @@ Item {
         objectName: "heroCover"
         anchors.fill: parent
         artwork: hero.album?.artwork || null
+        source: UiPrefs.values.heroImage ? Api.fileUrl(UiPrefs.values.heroImage) : Api.art(artwork, true)
         hq: true
         radius: Theme.rounding.large
     }
@@ -141,7 +142,7 @@ Item {
     MouseArea {
         id: grip
         objectName: "heroGrip"
-        visible: hero.editing
+        visible: hero.editing && !UiPrefs.locked("homeHeroHeight")
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom

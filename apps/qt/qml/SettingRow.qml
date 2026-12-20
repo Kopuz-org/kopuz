@@ -6,12 +6,13 @@ Item {
     property string title
     property string subtitle
     property string preference
+    property string preferenceLock: preference
     property string setting
     property string lockKey: setting
     property bool disabled: false
     default property alias control: end.data
 
-    readonly property string lock: lockKey ? Store.lockFor(lockKey) : ""
+    readonly property string lock: (lockKey && Store.lockFor(lockKey)) || UiPrefs.lockFor(preferenceLock)
     readonly property bool inactive: disabled || lock.length > 0
 
     readonly property bool stacked: width < Theme.font.normal * 40

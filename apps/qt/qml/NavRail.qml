@@ -44,6 +44,7 @@ Rectangle {
         spacing: 2
 
         component RailToggle: IconButton {
+            disabled: UiPrefs.locked("railExpanded")
             objectName: visible ? "toggleRail" : ""
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: rail.expanded ? 4 : 0

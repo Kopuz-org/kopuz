@@ -39,7 +39,7 @@ TestCase {
         Store.playlists = []
         Api.waiting = []
         Theme.forced = ""
-        UiPrefs.values = UiPrefs.defaults
+        UiPrefs.saved = UiPrefs.defaults
         Nav.floatingInset = 0
         Desktop.hints = {}
     }
@@ -58,7 +58,7 @@ TestCase {
     function test_edges(data) {
         Theme.forced = data.policy === "material" ? "material" : "kopuz"
         if (data.desktop) {
-            UiPrefs.values = Object.assign({}, UiPrefs.defaults, { themeSource: "desktop" })
+            UiPrefs.saved = Object.assign({}, UiPrefs.defaults, { themeSource: "desktop" })
             Desktop.hints = { session: data.desktop }
         }
         const page = createTemporaryObject(sample, test)

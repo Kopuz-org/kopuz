@@ -55,7 +55,7 @@ TestCase {
     }
     function test_heroContrast(data) {
         Theme.forced = data.style
-        UiPrefs.values = Object.assign({}, UiPrefs.values, {appearance:data.mode, themeSource:"desktop"})
+        UiPrefs.saved = Object.assign({}, UiPrefs.values, {appearance:data.mode, themeSource:"desktop"})
         const banner = createTemporaryObject(hero, test)
         const button = findChild(banner,"heroPlay")
         verify(Theme.contrast(button.filledColor, Theme.scrim) >= 3)

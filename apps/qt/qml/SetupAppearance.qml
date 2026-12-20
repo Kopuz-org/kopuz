@@ -73,7 +73,8 @@ ColumnLayout {
         SettingChoice {
             visible: !Theme.sectioned
             title: Api.t("interface_nav_position")
-            value: Nav.position
+            preferenceLock: "navPosition"
+            value: Nav.preferredPosition
             options: [
                 {value:"top",label:Api.t("interface_nav_position_top")},
                 {value:"left",label:Api.t("interface_nav_position_left")}
@@ -83,6 +84,7 @@ ColumnLayout {
         SettingSwitch {
             visible: Nav.effectivePosition === "left"
             title: Api.t("interface_nav_controls_up_top")
+            preferenceLock: "controlsUpTop"
             value: Store.materialTopBar
             onToggled: value => Store.setMaterialTopBar(value)
         }

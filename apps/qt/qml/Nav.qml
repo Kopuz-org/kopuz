@@ -74,8 +74,9 @@ QtObject {
     }
     property var statsExpanded: null
     property bool nowPlaying: false
-    property string position: Theme.material ? "left" : "top"
-    readonly property string effectivePosition: Theme.sectioned ? "left" : position
+    property string position: UiPrefs.defaults.navPosition || (Theme.material ? "left" : "top")
+    readonly property string preferredPosition: (Daemon.page || "").includes("nav:") ? position : UiPrefs.config.values?.navPosition || position
+    readonly property string effectivePosition: Theme.sectioned ? "left" : preferredPosition
     readonly property bool hasBar: effectivePosition === "top" || Store.materialTopBar || (Desktop.gnome && Desktop.titlebar === "custom")
     readonly property bool railVisible: effectivePosition === "left" && (!hasBar || !sidebarHidden)
     property bool sidebarHidden: false
@@ -119,13 +120,14 @@ QtObject {
     function customizeMenu() {
         const entries = Theme.sectioned ? [] : destinations.map(item => ({
             label: item.label,
+            disabled: UiPrefs.locked("hiddenNav"),
             checked: !UiPrefs.values.hiddenNav.includes(item.id),
             action: () => UiPrefs.show("hiddenNav", item.id, UiPrefs.values.hiddenNav.includes(item.id))
         }))
         if (entries.length) entries.push({divider:true})
         for (const [key,label] of [["pins","interface_panel_show_pins"], ["playlists","interface_panel_show_playlists"],
                                     ["playlistCovers","interface_panel_playlist_covers"]])
-            entries.push({label:Api.t(label), checked:UiPrefs.values[key], action:() => UiPrefs.set(key,!UiPrefs.values[key])})
+            entries.push({label:Api.t(label), disabled:UiPrefs.locked(key), checked:UiPrefs.values[key], action:() => UiPrefs.set(key,!UiPrefs.values[key])})
         entries.push({divider:true}, {label:Api.t("customize_sidebar"), icon:"tune", action:() => {
             settings = "interface"
             go("settings")
@@ -145,6 +147,7 @@ QtObject {
 
     property int positionRevision: 0
     function setPosition(value) {
+        if (UiPrefs.locked("navPosition")) return
         ++positionRevision
         position = value
         UiPrefs.write([{ key: "nav_position", value: value }])
