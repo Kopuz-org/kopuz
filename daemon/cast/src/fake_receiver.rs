@@ -806,6 +806,12 @@ async fn a_new_track_loads_again_with_its_metadata_and_what_was_not_played_yet()
         "only {} bytes were replayed",
         unplayed.len()
     );
+    until("the new stream finishes the replay", || {
+        fake.load(1)
+            .is_some_and(|(_, _, pcm)| pcm.len() >= unplayed.len())
+    })
+    .await;
+    let (_, _, after) = fake.load(1).unwrap();
     assert_eq!(
         &after[..unplayed.len()],
         unplayed,
