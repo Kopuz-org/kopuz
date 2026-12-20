@@ -3,6 +3,8 @@ import QtQuick.Layouts
 
 SettingsPane {
     id: pane
+    property string setupTarget: ""
+    signal configureRequested(var plugin)
     property var catalog: null
     property var busy: ({})
     property var pending: null
@@ -10,9 +12,10 @@ SettingsPane {
     property string failure: ""
     property bool loading: false
     property int serial: 0
-    property bool themes: SettingsIndex.themes
+    property bool themes: !setupTarget && SettingsIndex.themes
     Connections {
         target: SettingsIndex
+        enabled: !pane.setupTarget
         function onThemesChanged() { pane.themes = SettingsIndex.themes }
     }
     readonly property bool working: Object.keys(busy).length > 0
@@ -22,7 +25,7 @@ SettingsPane {
     ]
     onThemesChanged: {
         contentY = 0
-        SettingsIndex.themes = themes
+        if (!setupTarget) SettingsIndex.themes = themes
         if (themes && gallery) gallery.load()
     }
 
@@ -102,6 +105,7 @@ SettingsPane {
         mark(id, true)
         Api.call("InstallPlugin", request, () => {
             Plugins.load()
+            Plugins.catalogChanged()
             if (!pane) return
             pane.mark(id, false)
             pane.load()
@@ -122,6 +126,7 @@ SettingsPane {
         mark(plugin.id, true)
         Api.call("UninstallPlugin", { id: plugin.id }, () => {
             Plugins.load()
+            Plugins.catalogChanged()
             if (!pane) return
             pane.mark(plugin.id, false)
             pane.load()
@@ -151,14 +156,14 @@ SettingsPane {
 
     Segmented {
         objectName: "marketSegments"
-        visible: Theme.material
+        visible: !pane.setupTarget && Theme.material
         Layout.fillWidth: true
         options: pane.tabs
         value: pane.themes
         onChosen: choice => pane.themes = choice
     }
     Row {
-        visible: !Theme.material
+        visible: !pane.setupTarget && !Theme.material
         spacing: Theme.unit
         Repeater {
             model: pane.tabs
@@ -204,15 +209,18 @@ SettingsPane {
     }
 
     Repeater {
-        model: pane.catalog && !pane.themes ? [
-            { title: Api.t("plugins_installed"), plugins: (pane.catalog.plugins || []).filter(pane.onDisk) },
-            { title: Api.t("plugins_marketplace"), plugins: (pane.catalog.plugins || []).filter(plugin => !pane.onDisk(plugin)) }
-        ] : []
+        model: {
+            if (!pane.catalog || pane.themes) return []
+            const plugins = (pane.catalog.plugins || []).filter(plugin =>
+                pane.setupTarget !== "sources" || plugin.services?.length)
+            const installed = { title: Api.t("plugins_installed"), plugins: plugins.filter(pane.onDisk) }
+            const available = { marketplace: true, title: Api.t("plugins_marketplace"), plugins: plugins.filter(plugin => !pane.onDisk(plugin)) }
+            return pane.setupTarget ? [available, installed] : [installed, available]
+        }
         delegate: SettingsCard {
             id: group
             required property var modelData
-            required property int index
-            visible: modelData.plugins.length > 0 || index === 1
+            visible: modelData.plugins.length > 0 || !!modelData.marketplace
             title: modelData.title
             EmptyState {
                 objectName: "pluginEmpty"
@@ -357,12 +365,16 @@ SettingsPane {
                                 onClicked: pane.install(row.plugin)
                             }
                             TextButton {
-                                visible: !!row.plugin.integration && row.plugin.installedVersion !== undefined
+                                visible: row.plugin.installedVersion !== undefined &&
+                                         (pane.setupTarget === "sources" || !!row.plugin.integration)
                                 objectName: "setupPlugin." + row.plugin.id
                                 kind: "tonal"
                                 text: Api.t("plugin_set_up")
                                 disabled: pane.working
-                                onClicked: Nav.settings = "integrations"
+                                onClicked: {
+                                    if (pane.setupTarget) pane.configureRequested(row.plugin)
+                                    else Nav.settings = "integrations"
+                                }
                             }
                             TextButton {
                                 visible: !pane.busy[row.plugin.id] && pane.removable(row.plugin)

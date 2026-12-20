@@ -141,6 +141,94 @@ TestCase {
         }
         return details.item
     }
+    function test_sourcePlugins_data() { return styles }
+    function test_sourcePlugins(data) {
+        Theme.forced = data.tag
+        const pane = createTemporaryObject(guide, test, {step:1})
+        last("GetServices").done({services:[]})
+        verify(!Api.waiting.some(row => row.name === "GetPlugins"))
+        const market = openSection(pane, "plugins")
+        const source = {id:"local", name:"Local", services:["files"], sandboxed:true,
+            origin:"PLUGIN_ORIGIN_COMMUNITY"}
+        last("GetPlugins").done({plugins:[source, {id:"links", name:"Links", integration:true}]})
+        verify(!findChild(market, "installPlugin.links"))
+        findChild(market, "installPlugin.local").clicked()
+        last("InstallPlugin").done({})
+        const refreshed = last("GetServices")
+        last("GetPlugins").done({plugins:[Object.assign({}, source, {installedVersion:"1"})]})
+        const configure = findChild(market, "setupPlugin.local")
+        verify(configure.visible)
+        configure.clicked()
+        compare(pane.step, 1)
+        refreshed.done({services:[service]})
+        tryCompare(pane, "step", 2)
+        compare(pane.draft.service.id, service.id)
+        compare(pane.section, "")
+    }
+    function test_servicePlugins_data() { return styles }
+    function test_servicePlugins(data) {
+        Theme.forced = data.tag
+        SettingsIndex.themes = true
+        const previous = Nav.settings
+        try {
+            const pane = createTemporaryObject(guide, test, {step:6})
+            const stale = last("GetIntegrations")
+            verify(!Api.waiting.some(row => row.name === "GetPlugins"))
+            const market = openSection(pane, "plugins")
+            verify(!market.themes && !findChild(market, "marketSegments").visible)
+            verify(!Api.waiting.some(row => row.name === "GetCommunityThemes"))
+            const plugin = {id:"links", name:"Links", integration:true, network:["music.test"],
+                readsLibrary:true, sandboxed:true, origin:"PLUGIN_ORIGIN_COMMUNITY"}
+            last("GetPlugins").done({plugins:[plugin]})
+            const install = findChild(market, "installPlugin.links")
+            install.clicked()
+            const dialog = findChild(market, "pluginConsent")
+            tryCompare(dialog, "opened", true)
+            verify(!Api.waiting.some(row => row.name === "InstallPlugin"))
+            findChild(dialog.contentItem, "allowPlugin").clicked()
+            const call = last("InstallPlugin")
+            compare(call.request.network, ["music.test", "$library:read"])
+            call.done({})
+            const refreshed = last("GetIntegrations")
+            verify(refreshed !== stale)
+            last("GetPlugins").done({plugins:[Object.assign({}, plugin, {installedVersion:"1"})]})
+            findChild(market, "setupPlugin.links").clicked()
+            compare(pane.section, "")
+            refreshed.done({integrations:[{id:"plugin:links", name:{value:"Links"}}]})
+            stale.done({integrations:[]})
+            const card = findChild(pane, "integration.plugin:links")
+            tryCompare(card, "collapsed", false)
+            compare(Nav.settings, previous)
+            verify(SettingsIndex.themes)
+            pane.forward()
+            compare(pane.step, 7)
+        } finally {
+            SettingsIndex.themes = false
+        }
+    }
+    function test_pluginRefreshKeepsDraft() {
+        const pane = createTemporaryObject(guide, test, {step:6})
+        const integration = {id:"history", name:{value:"History"}}
+        last("GetIntegrations").done({integrations:[integration]})
+        findChild(pane, "integration.history").stage("enabled", "true")
+        const market = openSection(pane, "plugins")
+        last("GetPlugins").done({plugins:[]})
+        Plugins.catalogChanged()
+        last("GetIntegrations").done({integrations:[{id:"plugin:new"}, integration]})
+        openSection(pane, "")
+        const card = findChild(pane, "integration.history")
+        compare(card.answers.enabled, "true")
+        verify(card.dirty && !card.collapsed)
+    }
+    function test_skipMarketplace() {
+        const pane = createTemporaryObject(guide, test, {step:6})
+        const market = openSection(pane, "plugins")
+        last("GetPlugins").fail({message:"Offline"})
+        verify(findChild(market, "pluginFailure").visible)
+        pane.forward()
+        compare(pane.step, 7)
+        verify(!Api.waiting.some(row => row.name === "InstallPlugin"))
+    }
     function test_customization_data() { return styles }
     function test_customization(data) {
         Theme.forced = data.tag

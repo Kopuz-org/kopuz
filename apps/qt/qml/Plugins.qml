@@ -9,6 +9,7 @@ Item {
     property var actions: []
     property var panels: []
 
+    signal catalogChanged()
     signal askRequested(var action, var target)
 
     function load() {

@@ -23,6 +23,12 @@ Home and player bar. Playback includes library and cache settings, advanced
 output and streaming options, sound and lyrics. Continue moves to the next
 step from any tab. Changes save as you make them and respect managed settings.
 Use **Copy TOML** in the Interface tab to reuse the layout in `qt.toml` or Hjem.
+
+Open **Music → Plugins** to add a source before choosing your library, or
+**Services → Plugins** to browse the full marketplace. Select **Set up** on an
+installed integration to open its controls in the guide. The marketplace
+loads only when you open the tab. You can continue without installing anything.
+
 To reopen setup, go to Settings → General → Run setup again.
 
 ## Why cxx-qt and not qtgrpc

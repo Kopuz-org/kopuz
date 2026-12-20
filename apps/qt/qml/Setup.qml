@@ -11,7 +11,11 @@ Rectangle {
     signal finished()
     property int step: 0
     property string section: ""
-    readonly property var sections: step === 4 ? [
+    property var pluginTarget: null
+    readonly property var sections: step === 1 || step === 6 ? [
+        { key: "", label: Api.t(step === 1 ? "sources" : "mac_integrations") },
+        { key: "plugins", label: Api.t("plugins") }
+    ] : step === 4 ? [
         { key: "", label: Api.t("ui_style") },
         { key: "theme", label: Api.t("settings_group_theme") },
         { key: "interface", label: Api.t("settings_interface") },
@@ -68,7 +72,29 @@ Rectangle {
             else music.validate()
         } else ++step
     }
+    function configurePlugin() {
+        if (!pluginTarget || section) return
+        if (step === 1) {
+            if (form.reading || form.error) return
+            const choices = form.services.filter(service => pluginTarget.services.includes(service.id))
+            pluginTarget = null
+            if (choices.length === 1) form.picked(choices[0])
+        } else if (step === 6) {
+            if (services.busy || services.error) return
+            const index = services.items.findIndex(item => item.id === "plugin:" + pluginTarget.id)
+            pluginTarget = null
+            const card = integrations.itemAt(index)
+            if (!card) return
+            card.collapsed = false
+            Qt.callLater(() => {
+                if (!card || !card.visible) return
+                const y = card.mapToItem(scroller.contentItem, 0, 0).y
+                scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height, y))
+            })
+        }
+    }
     function enter() {
+        pluginTarget = null
         section = ""
         failure = ""
         if (step === 1) {
@@ -97,6 +123,7 @@ Rectangle {
         else next.forceActiveFocus(Qt.TabFocusReason)
     }
     onSectionChanged: {
+        if (section) pluginTarget = null
         const page = details.item || scroller
         page.cancelFlick()
         page.contentY = page.originY
@@ -123,6 +150,13 @@ Rectangle {
     }
     onStepChanged: if (initialized) enter()
 
+    Connections {
+        target: Plugins
+        function onCatalogChanged() {
+            if (setup.step === 1) form.begin()
+            if (setup.step === 6) services.load()
+        }
+    }
     SetupMusic {
         id: music
         onActiveChanged: if (setup.initialized && setup.step === 1) checkLibrary()
@@ -227,6 +261,7 @@ Rectangle {
                     switch (setup.section) {
                     case "theme":
                     case "library": return general
+                    case "plugins": return marketplace
                     case "playback": return playback
                     case "sound": return sound
                     case "lyrics": return lyrics
@@ -235,6 +270,17 @@ Rectangle {
                 }
                 Component { id: general; SettingsGeneral { setupSection: setup.section } }
                 Component { id: layoutOptions; SettingsInterface { setupSection: setup.section } }
+                Component {
+                    id: marketplace
+                    SettingsPlugins {
+                        setupTarget: setup.step === 1 ? "sources" : "integrations"
+                        onConfigureRequested: plugin => {
+                            setup.section = ""
+                            setup.pluginTarget = plugin
+                            Qt.callLater(setup.configurePlugin)
+                        }
+                    }
+                }
                 Component { id: playback; SettingsPlayback {} }
                 Component { id: sound; SettingsSound {} }
                 Component { id: lyrics; SettingsLyrics {} }
@@ -293,6 +339,7 @@ Rectangle {
                         visible: setup.step === 1 || (setup.step === 2 && !music.added)
                         enabled: !music.busy
                         guided: true
+                        onReadingChanged: if (!reading && setup.pluginTarget) Qt.callLater(setup.configurePlugin)
                         onPicked: service => {
                             music.choose(service)
                             form.choose(service, music.permanent)
@@ -378,16 +425,30 @@ Rectangle {
                         property var items: []
                         property bool busy: false
                         property string error
+                        property int revision: 0
                         function load() {
-                            if (busy) return
+                            const mine = ++revision
                             busy = true
                             error = ""
                             Api.call("GetIntegrations", {}, reply => {
-                                if (!services) return
+                                if (!services || mine !== services.revision) return
                                 services.busy = false
+                                // Refreshing installed plugins must keep edits in other integrations.
+                                const drafts = new Map()
+                                for (let i = 0; i < integrations.count; ++i) {
+                                    const card = integrations.itemAt(i)
+                                    if (card?.dirty) drafts.set(card.integration.id, card.answers)
+                                }
                                 services.items = reply.integrations || []
+                                for (let i = 0; i < integrations.count; ++i) {
+                                    const card = integrations.itemAt(i)
+                                    if (!card || !drafts.has(card.integration.id)) continue
+                                    card.answers = drafts.get(card.integration.id)
+                                    card.collapsed = false
+                                }
+                                if (setup.pluginTarget) Qt.callLater(setup.configurePlugin)
                             }, failure => {
-                                if (!services) return
+                                if (!services || mine !== services.revision) return
                                 services.busy = false
                                 services.error = failure.message
                             })
@@ -402,9 +463,11 @@ Rectangle {
                             onAction: services.load()
                         }
                         Repeater {
+                            id: integrations
                             model: services.items
                             delegate: IntegrationCard {
                                 required property var modelData
+                                objectName: "integration." + modelData.id
                                 title: Api.text(modelData.name)
                                 collapsed: true
                                 integration: modelData
