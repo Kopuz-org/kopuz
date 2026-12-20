@@ -26,8 +26,9 @@ Item {
 
     Rectangle {
         id: shape
+        objectName: "textButtonSurface"
         anchors.fill: parent
-        radius: Theme.corner(area.pressed && Theme.material ? height / 4 : height / 2)
+        radius: Theme.kopuz ? Theme.rounding.normal : Theme.corner(area.pressed && Theme.material ? height / 4 : height / 2)
         color: {
             if (!Theme.material && !Theme.system)
                 return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"

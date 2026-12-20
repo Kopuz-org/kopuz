@@ -13,18 +13,20 @@ Item {
     Loader {
         id: loader
         anchors.fill: parent
-        sourceComponent: Theme.material ? expressive : Desktop.gnome ? adwaita : desktop
+        sourceComponent: Theme.material ? expressive : Theme.kopuz || Desktop.gnome ? rounded : desktop
     }
 
     Component {
-        id: adwaita
+        id: rounded
         Rectangle {
-            objectName: "adwaitaDropdown"
+            objectName: "roundedDropdown"
             implicitHeight: Math.max(34, Theme.font.normal + 16)
             implicitWidth: label.implicitWidth + 46
-            radius: 6
+            radius: Theme.kopuz ? Theme.rounding.normal : 6
             color: Theme.surfaceContainerHigh
             StateLayer {
+                radius: parent.radius
+                role: Accessible.ComboBox
                 label: menuButton.text
                 onActivated: menuButton.clicked()
             }

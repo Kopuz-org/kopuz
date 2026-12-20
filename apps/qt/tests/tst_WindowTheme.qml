@@ -13,16 +13,24 @@ TestCase {
     Component { id: dropdown; Dropdown { text: "Date added" } }
     Component { id: chip; Chip { text: "Songs" } }
 
-    function test_gnome_dropdown() {
+    Component { id: action; TextButton { text: "Open" } }
+
+    function test_kopuz_controls() {
         Theme.forced = "kopuz"
         const view = createTemporaryObject(shell, test, { desktopHints: { session: "GNOME" } })
         const button = createTemporaryObject(dropdown, view.contentItem)
         const tab = createTemporaryObject(chip, view.contentItem)
         compare(button.height, tab.height)
-        compare(findChild(button, "adwaitaDropdown").radius, 6)
+        const textButton = createTemporaryObject(action, view.contentItem)
+        compare(findChild(button, "roundedDropdown").radius, Theme.rounding.normal)
+        compare(findChild(textButton, "textButtonSurface").radius, Theme.rounding.normal)
         compare(createTemporaryObject(menu, view.contentItem).background.radius, 12)
         view.desktopHints = { session: "KDE" }
-        tryVerify(() => !findChild(button, "adwaitaDropdown"))
+        compare(findChild(button, "roundedDropdown").radius, Theme.rounding.normal)
+        Theme.forced = "material"
+        tryVerify(() => !findChild(button, "roundedDropdown"))
+        tryCompare(findChild(textButton, "textButtonSurface"), "radius", textButton.height / 2)
+        Theme.forced = "kopuz"
     }
 
     function test_button_layout() {

@@ -79,6 +79,7 @@ TestCase {
             const selected = rail.currentItem.background
             verify(selected.radius > 0)
             compare(selected.topLeftRadius, selected.bottomRightRadius)
+            if (Theme.kopuz) compare(selected.topLeftRadius, Theme.rounding.normal)
             keyClick(Qt.Key_Down)
             compare(rail.currentIndex, 2)
             keyClick(Qt.Key_Return)

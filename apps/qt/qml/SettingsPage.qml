@@ -270,9 +270,9 @@ Item {
                 onClicked: page.choose(modelData)
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 background: Rectangle {
-                    readonly property real outer: entry.down ? 12 : 22
+                    readonly property real outer: Theme.kopuz ? Theme.rounding.normal : entry.down ? 12 : 22
                     // Qt 6.8 software rendering checks only radius when culling the surface behind this row.
-                    radius: 5
+                    radius: Theme.kopuz ? Theme.rounding.normal : 5
                     topLeftRadius: entry.head || entry.selected ? outer : radius
                     topRightRadius: topLeftRadius
                     bottomLeftRadius: entry.tail || entry.selected ? outer : radius
