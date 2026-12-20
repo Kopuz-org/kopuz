@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Kopuz
 
 Item {
     id: plugins

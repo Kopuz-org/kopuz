@@ -99,7 +99,7 @@ TestCase {
         tryVerify(() => view.compact && menu.visible && pane.width <= 480)
         view.width = 980
         Store.configView = { config: { settingsLayout: "SETTINGS_LAYOUT_TOP_BAR" } }
-        tryVerify(() => view.compact && pane.width > 900)
+        tryVerify(() => view.compact && menu.visible && pane.width > 500)
     }
 
     Component {

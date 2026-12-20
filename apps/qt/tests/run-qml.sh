@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")/.."
+for file in qml/*.qml; do
+    if grep -q '^pragma Singleton' "$file" && ! grep -q '^import Kopuz' "$file"; then
+        echo "$file: pragma Singleton files must import Kopuz"
+        exit 1
+    fi
+done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/Kopuz"

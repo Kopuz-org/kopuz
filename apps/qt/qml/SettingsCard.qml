@@ -33,15 +33,15 @@ ColumnLayout {
     }
     Rectangle {
         Layout.fillWidth: true
-        implicitHeight: body.implicitHeight + 8
-        radius: Theme.rounding.large
-        color: Theme.surfaceContainerLow
+        implicitHeight: body.implicitHeight + (Theme.material ? 0 : 8)
+        radius: Theme.material ? 0 : Theme.rounding.large
+        color: Theme.material ? "transparent" : Theme.surfaceContainerLow
         ColumnLayout {
             id: body
             x: 0
-            y: 4
+            y: Theme.material ? 0 : 4
             width: parent.width
-            spacing: 0
+            spacing: Theme.material ? 2 : 0
         }
     }
     AppText {

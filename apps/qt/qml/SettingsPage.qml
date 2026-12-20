@@ -46,8 +46,9 @@ Item {
 
     GridLayout {
         anchors.fill: parent
-        anchors.leftMargin: page.compact ? 12 : Math.max(16, (page.width - 1100) / 2)
-        anchors.rightMargin: page.compact ? 12 : Math.max(16, (page.width - 1100) / 2)
+        readonly property real compactLimit: Theme.material ? 840 : 760
+        anchors.leftMargin: page.compact ? Math.max(12, (page.width - compactLimit) / 2) : Math.max(16, (page.width - 1100) / 2)
+        anchors.rightMargin: anchors.leftMargin
         columns: page.compact ? 1 : 2
         columnSpacing: 12
         rowSpacing: 0

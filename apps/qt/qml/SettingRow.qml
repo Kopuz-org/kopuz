@@ -13,9 +13,28 @@ Item {
 
     readonly property string lock: lockKey ? Store.lockFor(lockKey) : ""
     readonly property bool inactive: disabled || lock.length > 0
+    readonly property var siblings: parent ? Array.from(parent.visibleChildren) : []
+    readonly property int siblingIndex: siblings.indexOf(row)
+    readonly property bool firstRow: siblingIndex <= 0
+    readonly property bool lastRow: siblingIndex < 0 || siblingIndex === siblings.length - 1
 
     Layout.fillWidth: true
     implicitHeight: Math.max(56, text.implicitHeight + 24)
+    HoverHandler { id: hover }
+    Rectangle {
+        anchors.fill: parent
+        readonly property real outer: Theme.rounding.large
+        readonly property real inner: 4
+        radius: Theme.material ? inner : Theme.rounding.normal
+        topLeftRadius: Theme.material ? (row.firstRow ? outer : inner) : radius
+        topRightRadius: topLeftRadius
+        bottomLeftRadius: Theme.material ? (row.lastRow ? outer : inner) : radius
+        bottomRightRadius: bottomLeftRadius
+        color: Theme.material
+            ? (hover.hovered ? Theme.surfaceContainer : Theme.surfaceContainerLow)
+            : Theme.alpha(Theme.m3onSurface, hover.hovered ? 0.06 : 0)
+        Behavior on color { ColorAnimation { duration: Theme.anim.small } }
+    }
 
     ColumnLayout {
         id: text

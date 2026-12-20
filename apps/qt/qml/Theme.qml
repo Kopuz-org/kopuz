@@ -127,7 +127,7 @@ Item {
             primary: c.accent, onPrimary: inkOn(c.accent, c),
             primaryContainer: c["accent-deep"], onPrimaryContainer: c["accent-soft"],
             secondary: c["text-muted"], onSecondary: bg,
-            secondaryContainer: mix(raised, text, 0.1), onSecondaryContainer: text,
+            secondaryContainer: material ? mix(raised, c.accent, Qt.color(bg).hslLightness < 0.5 ? 0.24 : 0.16) : mix(raised, text, 0.1), onSecondaryContainer: text,
             tertiary: c.highlight, onTertiary: inkOn(c.highlight, c),
             tertiaryContainer: c["highlight-dark"], onTertiaryContainer: text,
             error: c.danger, onError: inkOn(c.danger, c),
