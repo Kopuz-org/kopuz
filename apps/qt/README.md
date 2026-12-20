@@ -36,6 +36,43 @@ On Linux, run `nix run github:Kopuz-org/kopuz#kopuz-qt` or install
 configuration. The default package and `#kopuz` still launch GPUI. Both desktop
 entries can be installed together and share the same daemon and library.
 
+### Hjem
+
+With [Hjem](https://hjem.feel-co.org/options.html) enabled, add the module
+to your NixOS configuration. Replace `alice` with your username.
+
+```nix
+{ inputs, ... }:
+{
+  hjem.extraModules = [ inputs.kopuz.hjemModules.kopuz-qt ];
+  hjem.users.alice.programs.kopuz-qt = {
+    enable = true;
+    settings = {
+      navigation.position = "left";
+      sidebar = {
+        always_visible = true;
+        covers = true;
+        width = 300;
+      };
+      home.catalog_order = [ "hero" "dial" "mix" "catalog" ];
+      defaults.player.quality = true;
+    };
+    sharedSettings.ui_style = "Material3";
+  };
+}
+```
+
+The module installs the Qt package when available. Set `package = null;`
+to manage configuration alone. `settings` generates `kopuz/qt.toml` in
+your XDG configuration directory. To reuse an existing file, set
+`settings = builtins.fromTOML (builtins.readFile ./qt.toml);`.
+See [Configure Qt with TOML](#configure-qt-with-toml) for the available
+options and how to let people change your defaults.
+
+The optional `sharedSettings` generates `kopuz/settings.d/50-hjem.toml`.
+It affects every client connected to that daemon. Omit it for a Qt-only
+setup. Keep credentials out of both files because they enter the Nix store.
+
 ## Building
 
 The app is its own Cargo workspace, outside the root one, like `apps/kopuz`. It needs Qt 6.8 or

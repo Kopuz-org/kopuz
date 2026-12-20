@@ -38,6 +38,8 @@
         );
     in
     {
+      hjemModules.kopuz-qt = import ./packaging/nix/hjem-qt.nix self;
+
       devShells = forAllSystems (
         system:
         let
