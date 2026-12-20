@@ -10,6 +10,7 @@ ColumnLayout {
         {value:"left",label:Api.t("interface_sheet_side_left")},
         {value:"right",label:Api.t("interface_sheet_side_right")}
     ]
+    readonly property string styleLock: Store.lockFor("uiStyle")
     property int previousBlur: Store.config.coverArtBlur || 40
     function backdrop(value) {
         if (Store.config.coverArtBlur) previousBlur = Store.config.coverArtBlur
@@ -17,13 +18,25 @@ ColumnLayout {
     }
 
     function pickStyle(value) {
-        if (Store.config.uiStyle !== value)
+        if (!styleLock && Store.config.uiStyle !== value)
             Store.setConfig("uiStyle", value)
     }
 
-    RowLayout {
+    AppText {
         Layout.fillWidth: true
-        spacing: Theme.spacing.larger
+        visible: !!look.styleLock
+        text: look.styleLock
+        wrapMode: Text.Wrap
+        color: Theme.m3onSurfaceVariant
+    }
+    GridLayout {
+        id: styles
+        objectName: "setupStyles"
+        columns: look.width < Theme.font.normal * 38 ? 1 : 3
+        enabled: !look.styleLock
+        Layout.fillWidth: true
+        columnSpacing: Theme.spacing.larger
+        rowSpacing: Theme.spacing.small
         StyleCard {
             title: Api.t("ui_style_kopuz")
             note: Api.t("qt_classic")
@@ -50,6 +63,7 @@ ColumnLayout {
         SettingRow {
             title: Api.t("settings_group_theme")
             setting: "theme"
+            preferenceLock: Theme.source === "palette" ? "" : "themeSource"
             Dropdown {
                 text: gallery.label(gallery.names.includes(Theme.themeName) ? Theme.themeName : "default")
                 onClicked: gallery.open()
@@ -63,7 +77,8 @@ ColumnLayout {
             visible: Theme.supportsBackdrop
             title: Api.t("cover_art_background")
             lockKey: "coverArtBackground"
-            disabled: !!Store.lockFor("coverArtBlur")
+            subtitle: Store.lockFor("coverArtBlur")
+            disabled: !!subtitle
             value: !Store.config.coverArtBackground ? "off" : Store.config.coverArtBlur ? "blurred" : "cover"
             options: ["off","cover","blurred"].map(key => ({value:key, label:Api.t("cover_art_background_" + key)}))
             onChosen: choice => look.backdrop(choice)
@@ -90,6 +105,14 @@ ColumnLayout {
         }
         SettingChoice {
             title: Api.t("interface_panel")
+            preference: "panelAlwaysVisible"
+            options: [
+                { value: false, label: Api.t("qt_panel_button") },
+                { value: true, label: Api.t("qt_panel_always") }
+            ]
+        }
+        SettingChoice {
+            title: Api.t("interface_panel_side")
             preference: "panelSide"
             options: look.sides
         }
@@ -111,7 +134,9 @@ ColumnLayout {
 
         Layout.fillWidth: true
         Layout.preferredWidth: 1
-        implicitHeight: 300
+        implicitHeight: styles.columns === 1 ? caption.implicitHeight + 32 : Math.max(220, caption.implicitHeight + 164)
+        Layout.fillHeight: true
+        opacity: look.styleLock && !chosen ? 0.55 : 1
         radius: Theme.rounding.extraLarge
         color: Theme.surfaceContainerLow
         border.width: chosen ? 2 : 1
@@ -130,6 +155,7 @@ ColumnLayout {
 
             Rectangle {
                 Layout.fillWidth: true
+                visible: styles.columns === 3
                 Layout.fillHeight: true
                 radius: Theme.rounding.normal
                 clip: true
@@ -245,6 +271,7 @@ ColumnLayout {
             }
 
             RowLayout {
+                id: caption
                 Layout.fillWidth: true
                 spacing: 10
                 Rectangle {

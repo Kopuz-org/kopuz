@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 SettingsPane {
     id: pane
+    property string setupSection: ""
     readonly property var sides: [
         { value: "left", label: Api.t("interface_sheet_side_left") },
         { value: "right", label: Api.t("interface_sheet_side_right") }
@@ -26,6 +27,9 @@ SettingsPane {
     component Group: SettingsCard {
         id: group
         objectName: "interfaceGroup." + title
+        property string section: "interface"
+        readonly property bool inSection: !pane.setupSection || pane.setupSection === section
+        visible: inSection
         property var extraKeys: []
         resettable: true
         function defaults() {
@@ -189,6 +193,7 @@ SettingsPane {
 
     Group {
         id: navigation
+        section: "sidebar"
         title: Api.t("interface_nav")
         SettingChoice {
             visible: !Theme.sectioned
@@ -218,6 +223,7 @@ SettingsPane {
     }
 
     Group {
+        section: "sidebar"
         title: Api.t("interface_sidebar")
         extraKeys: ["navOrder", "hiddenNav"]
         footer: Array.from(new Set(extraKeys.map(key => UiPrefs.lockFor(key)).filter(Boolean))).join("\n")
@@ -236,6 +242,7 @@ SettingsPane {
     }
 
     Group {
+        section: "sidebar"
         title: Api.t("interface_panel")
         SettingSwitch { visible: !UiPrefs.values.panelAlwaysVisible; title: Api.t("interface_panel_shown"); preference: "panel" }
         SettingChoice { title: Api.t("interface_panel_side"); preference: "panelSide"; options: pane.sides }
@@ -275,6 +282,7 @@ SettingsPane {
     }
 
     Group {
+        section: "home"
         title: Api.t("home")
         extraKeys: [UiPrefs.homeOrderKey, UiPrefs.homeHiddenKey]
         footer: Array.from(new Set(extraKeys.map(key => UiPrefs.lockFor(key)).filter(Boolean))).join("\n")
@@ -321,6 +329,7 @@ SettingsPane {
     }
 
     Group {
+        section: "home"
         title: Api.t("interface_library")
         SettingChoice {
             title: Api.t("library_density")
@@ -387,6 +396,7 @@ SettingsPane {
     }
 
     Group {
+        section: "player"
         title: Api.t("interface_player")
         SettingChoice {
             title: Api.t("player_bar_position")
@@ -415,6 +425,7 @@ SettingsPane {
     }
 
     Group {
+        section: "player"
         title: Api.t("interface_sheet")
         SettingSwitch { title: Api.t("fullscreen_use_player_bar"); setting: "fullscreenUsePlayerBar" }
         SettingChoice {
@@ -474,7 +485,7 @@ SettingsPane {
     }
 
     Group {
-        visible: !Desktop.touchNavigation
+        visible: inSection && !Desktop.touchNavigation
         title: Api.t("keyboard_shortcuts")
         extraKeys: ["shortcuts"]
         SettingRow {
@@ -490,7 +501,7 @@ SettingsPane {
 
     TextButton {
         objectName: "resetInterface"
-        visible: !pane.searching
+        visible: !pane.searching && !pane.setupSection
         Layout.alignment: Qt.AlignRight
         text: Api.t("reset_section", {section:Api.t("settings_interface")})
         onClicked: Nav.prompt({title:text, text:Api.t("reset_section_confirm", {section:Api.t("settings_interface")}),

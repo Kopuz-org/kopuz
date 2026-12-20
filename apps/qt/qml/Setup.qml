@@ -10,6 +10,21 @@ Rectangle {
     color: Theme.surface
     signal finished()
     property int step: 0
+    property string section: ""
+    readonly property var sections: step === 4 ? [
+        { key: "", label: Api.t("ui_style") },
+        { key: "theme", label: Api.t("settings_group_theme") },
+        { key: "interface", label: Api.t("settings_interface") },
+        { key: "sidebar", label: Api.t("interface_sidebar") },
+        { key: "home", label: Api.t("home") },
+        { key: "player", label: Api.t("interface_player") }
+    ] : step === 5 ? [
+        { key: "", label: Api.t("interface_general") },
+        { key: "library", label: Api.t("library") },
+        { key: "playback", label: Api.t("mac_advanced") },
+        { key: "sound", label: Api.t("mac_sound") },
+        { key: "lyrics", label: Api.t("lyrics") }
+    ] : []
     property bool unprompted: false
     property bool visitedAppearance: false
     property bool finishing: false
@@ -54,6 +69,7 @@ Rectangle {
         } else ++step
     }
     function enter() {
+        section = ""
         failure = ""
         if (step === 1) {
             form.begin()
@@ -69,12 +85,37 @@ Rectangle {
         fade.restart()
         Qt.callLater(focusStep)
     }
+    function containsItem(container, item) {
+        for (let node = item; node; node = node.parent)
+            if (node === container) return true
+        return false
+    }
     function focusStep() {
         scroller.contentY = scroller.originY
         const first = body.nextItemInFocusChain(true)
-        if (first && body.containsItem(first)) first.forceActiveFocus(Qt.TabFocusReason)
+        if (first && containsItem(body, first)) first.forceActiveFocus(Qt.TabFocusReason)
         else next.forceActiveFocus(Qt.TabFocusReason)
     }
+    onSectionChanged: {
+        const page = details.item || scroller
+        page.cancelFlick()
+        page.contentY = page.originY
+    }
+    Connections {
+        target: setup.Window.window
+        function onActiveFocusItemChanged() {
+            const item = setup.Window.window?.activeFocusItem
+            const page = details.item || scroller
+            if (!item || !setup.containsItem(page.contentItem, item)) return
+            const y = item.mapToItem(page, 0, 0).y
+            const margin = Theme.spacing.large
+            if (y < margin || y + item.height > page.height - margin) {
+                page.contentY += y < margin ? y - margin : y + item.height - page.height + margin
+                page.returnToBounds()
+            }
+        }
+    }
+    Component.onDestruction: Store.flushConfig()
     property bool initialized: false
     Component.onCompleted: {
         initialized = true
@@ -139,7 +180,7 @@ Rectangle {
             spacing: Theme.spacing.large
             ScrollHeader {
                 Layout.fillWidth: true
-                edges: scroller.scrollEdges
+                edges: details.item?.scrollEdges ?? scroller.scrollEdges
                 horizontalPadding: Theme.spacing.larger
                 AppText {
                     Layout.fillWidth: true
@@ -156,8 +197,51 @@ Rectangle {
                     onClicked: setup.finish(true)
                 }
             }
+            Flow {
+                id: categories
+                visible: setup.sections.length > 0
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: Theme.wideContent
+                spacing: Theme.spacing.small
+                Repeater {
+                    model: setup.sections
+                    delegate: Chip {
+                        required property var modelData
+                        objectName: "setupSection." + modelData.key
+                        width: Math.min(implicitWidth, categories.width)
+                        text: modelData.label
+                        selected: setup.section === modelData.key
+                        onClicked: setup.section = modelData.key
+                    }
+                }
+            }
+            Loader {
+                id: details
+                objectName: "setupDetails"
+                visible: active
+                active: !!setup.section
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                sourceComponent: {
+                    switch (setup.section) {
+                    case "theme":
+                    case "library": return general
+                    case "playback": return playback
+                    case "sound": return sound
+                    case "lyrics": return lyrics
+                    default: return layoutOptions
+                    }
+                }
+                Component { id: general; SettingsGeneral { setupSection: setup.section } }
+                Component { id: layoutOptions; SettingsInterface { setupSection: setup.section } }
+                Component { id: playback; SettingsPlayback {} }
+                Component { id: sound; SettingsSound {} }
+                Component { id: lyrics; SettingsLyrics {} }
+            }
             ScrollPage {
                 id: scroller
+                visible: !details.active
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 topPadding: Theme.spacing.larger
@@ -168,24 +252,6 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.maximumWidth: Math.min(Theme.wideContent, scroller.width - Theme.spacing.extraLarge * 2)
                     spacing: Theme.spacing.large
-                    function containsItem(item) {
-                        for (let node = item; node; node = node.parent)
-                            if (node === body) return true
-                        return false
-                    }
-                    Connections {
-                        target: setup.Window.window
-                        function onActiveFocusItemChanged() {
-                            const item = setup.Window.window?.activeFocusItem
-                            if (!item || !body.containsItem(item)) return
-                            const y = item.mapToItem(scroller,0,0).y
-                            const margin = Theme.spacing.large
-                            if (y < margin || y + item.height > scroller.height - margin) {
-                                scroller.contentY += y < margin ? y - margin : y + item.height - scroller.height + margin
-                                scroller.returnToBounds()
-                            }
-                        }
-                    }
                     NumberAnimation {
                         id: fade
                         target: body
@@ -201,6 +267,7 @@ Rectangle {
                         size: Theme.font.display
                     }
                     Note {
+                        visible: !setup.sections.length
                         text: setup.step === 0 ? Api.t("first_run_title")
                             : setup.step === 2 ? Api.text(form.service?.name)
                             : setup.step === 3 ? Api.t("first_run_sync_title")

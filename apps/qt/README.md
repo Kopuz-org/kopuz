@@ -18,6 +18,13 @@ playback controls. Material 3 Expressive uses a navigation rail, rounded panes,
 a morphing play button and a wavy seek bar. It can draw its colors from the
 playing song's cover.
 
+During setup, Appearance has optional tabs for the theme, interface, sidebar,
+Home and player bar. Playback includes library and cache settings, advanced
+output and streaming options, sound and lyrics. Continue moves to the next
+step from any tab. Changes save as you make them and respect managed settings.
+Use **Copy TOML** in the Interface tab to reuse the layout in `qt.toml` or Hjem.
+To reopen setup, go to Settings → General → Run setup again.
+
 ## Why cxx-qt and not qtgrpc
 
 Qt ships its own gRPC client, and the first cut of this app used it. It cannot reach `kopuzd`:

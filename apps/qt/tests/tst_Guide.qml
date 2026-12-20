@@ -20,6 +20,7 @@ TestCase {
     function init() {
         Store.sources = [local]
         Store.activeSource = local
+        Store.capabilities = local.capabilities
         Store.configView = {config:{coverArtDarkening:60,reduceAnimations:true}}
         Store.network = {}
         UiPrefs.saved = UiPrefs.defaults
@@ -126,6 +127,76 @@ TestCase {
         stale.done({jobs:[]})
         compare(pane.step,2)
         verify(!music.added && !music.filling && !music.outcome)
+    }
+    function openSection(pane, key) {
+        const tab = findChild(pane, "setupSection." + key)
+        verify(tab && tab.visible, key)
+        tab.clicked()
+        compare(pane.section, key)
+        const details = findChild(pane, "setupDetails")
+        compare(details.visible, !!key)
+        if (key) {
+            verify(!!details.item)
+            tryVerify(() => details.item.height > 100 && details.item.contentHeight > 0)
+        }
+        return details.item
+    }
+    function test_customization_data() { return styles }
+    function test_customization(data) {
+        Theme.forced = data.tag
+        const pane = createTemporaryObject(guide, test, {step:4})
+        const theme = openSection(pane, "theme")
+        verify(findChild(theme, "themeSource").visible)
+        verify(!findChild(theme, "settingsLanguage").visible)
+        verify(!Api.waiting.some(row => row.name === "GetOfflineCacheStatus"))
+        const general = openSection(pane, "interface")
+        verify(findChild(general, "copyQtToml").visible)
+        verify(!findChild(general, "resetInterface").visible)
+        general.contentY = 200
+        const sidebar = openSection(pane, "sidebar")
+        compare(sidebar.contentY, sidebar.originY)
+        verify(findChild(sidebar, "interfaceGroup.interface_sidebar").visible)
+        verify(!findChild(sidebar, "interfaceGroup.home").visible)
+        const home = findChild(openSection(pane, "home"), "interfaceGroup.home")
+        verify(home.visible)
+        const height = Array.from(home.rows).find(row => row.preference === "homeHeroHeight")
+        height.commit(420)
+        compare(last("SetFrontendPrefs").request.entries[0].key, "ui.homeHeroHeight")
+        verify(findChild(openSection(pane, "player"), "interfaceGroup.interface_player").visible)
+        pane.forward()
+        compare(pane.step, 5)
+        compare(pane.section, "")
+        verify(!Api.waiting.some(row => row.name === "GetOutputDevices"))
+        verify(findChild(openSection(pane, "library"), "syncInterval").visible)
+        last("GetOfflineCacheStatus").done({})
+        openSection(pane, "playback")
+        last("GetOutputDevices").done({devices:[]})
+        verify(openSection(pane, "sound").matches("equalizer", "sound").length > 0)
+        verify(openSection(pane, "lyrics").matches("prefer_local_lyrics", "lyrics").length > 0)
+        pane.back()
+        compare(pane.step, 4)
+        compare(pane.section, "")
+        compare(UiPrefs.values.homeHeroHeight, 420)
+        openSection(pane, "interface")
+        openSection(pane, "")
+        compare(findChild(pane, "setupDetails").item, null)
+    }
+    function test_managedSetup() {
+        Store.configView = {config:{uiStyle:"UI_STYLE_NORMAL"}, locks:[
+            {key:"SETTING_KEY_UI_STYLE", managedFile:"settings.toml"}]}
+        Daemon.customization = JSON.stringify({values:{dialRows:3}, locks:{dialRows:"qt.toml"}})
+        try {
+            const pane = createTemporaryObject(guide, test, {step:4})
+            verify(!findChild(pane, "setupStyles").enabled)
+            const home = findChild(openSection(pane, "home"), "interfaceGroup.home")
+            const dial = Array.from(home.rows).find(row => row.preference === "dialRows")
+            verify(dial.inactive && dial.lock.includes("qt.toml"))
+            home.reset()
+            compare(dial.value, 3)
+            verify(!last("SetFrontendPrefs").request.entries.some(entry => entry.key === "ui.dialRows"))
+        } finally {
+            Daemon.customization = ""
+        }
     }
     function test_rerun_data() { return styles }
     function test_rerun(data) {

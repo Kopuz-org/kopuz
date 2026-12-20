@@ -4,6 +4,7 @@ import Kopuz
 
 SettingsPane {
     id: pane
+    property string setupSection: ""
     property var cache: null
     property string cacheFailure: ""
     property int cacheRequest: 0
@@ -17,6 +18,7 @@ SettingsPane {
 
     Component.onCompleted: loadCache()
     function loadCache() {
+        if (setupSection === "theme") return
         const mine = ++cacheRequest
         cacheFailure = ""
         Api.call("GetOfflineCacheStatus", {}, reply => {
@@ -53,8 +55,10 @@ SettingsPane {
     }
 
     SettingsCard {
+        visible: pane.setupSection !== "library"
         title: Api.t("appearance")
         SettingChoice {
+            visible: !pane.setupSection
             title: Api.t("language")
             setting: "language"
             objectName: "settingsLanguage"
@@ -63,12 +67,14 @@ SettingsPane {
                 JSON.parse(Daemon.languages()).map(pair => ({value: pair[0], label: pair[1]})))
         }
         SettingChoice {
+            visible: !pane.setupSection
             title: Api.t("ui_style")
             setting: "uiStyle"
             value: Store.config.uiStyle || "UI_STYLE_NORMAL"
             options: Theme.styles
         }
         SettingRow {
+            visible: !pane.setupSection
             title: Api.t("theme_editor")
             TextButton {
                 text: Api.t("marketplace_theme_open_editor")
@@ -165,6 +171,7 @@ SettingsPane {
             onCommitted: value => Store.queueSetting("coverArtBlur", value)
         }
         SettingRow {
+            visible: !pane.setupSection
             title: Api.t("mac_setup")
             subtitle: Api.t("qt_setup")
             TextButton {
@@ -176,6 +183,7 @@ SettingsPane {
     }
 
     SettingsCard {
+        visible: pane.setupSection === ""
         title: Api.t("mac_updates")
         SettingSwitch {
             title: Api.t("mac_check_for_updates_automatically")
@@ -216,6 +224,7 @@ SettingsPane {
     }
 
     SettingsCard {
+        visible: pane.setupSection !== "theme"
         title: Api.t("library")
         footer: pane.job ? Api.t("qt_status", { label: pane.jobTitle(pane.job.kind), value: pane.job.message || (pane.job.total ? Api.t("first_run_progress", { current: pane.job.current || 0, total: pane.job.total }) : pane.job.phase) }) : ""
         SettingSwitch {
@@ -269,6 +278,7 @@ SettingsPane {
     }
 
     SettingsCard {
+        visible: pane.setupSection !== "theme"
         title: Api.t("mac_network")
         SettingSwitch {
             title: Api.t("mac_work_offline")
@@ -280,6 +290,7 @@ SettingsPane {
     }
 
     SettingsCard {
+        visible: pane.setupSection !== "theme"
         title: Api.t("offline_cache")
         SettingSwitch {
             title: Api.t("offline_cache_enabled")
@@ -333,6 +344,7 @@ SettingsPane {
     }
 
     SettingsCard {
+        visible: pane.setupSection !== "library"
         title: Api.t("menu_window")
         SettingSwitch {
             title: Api.t("minimize_to_tray")
@@ -353,6 +365,7 @@ SettingsPane {
     }
 
     SettingsCard {
+        visible: pane.setupSection !== "library"
         title: Api.t("interface_motion")
         SettingSwitch {
             title: Api.t("reduce_animations")
