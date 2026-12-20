@@ -8,7 +8,7 @@ QtObject {
         themeSource: "style", appearance: "style", automaticFrame: true,
         motion: "full", accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
         start: "home", tipsClosed: false, railExpanded: false, panel: true, panelWidth: 260, panelOrder: [], panelSide: "left",
-        pins: true, playlists: true, playlistCovers: false,
+        panelAlwaysVisible: false, pins: true, playlists: true, playlistCovers: false,
         playerSize: "normal", playerCover: "medium", shuffle: true, repeat: true, volume: true, wheelVolumeOff: false,
         queue: true, lyrics: true, favorite: true, quality: false, miniFrameless: false, miniHidesMain: true,
         trayLyrics: false, sheetTab: "lyrics", sheetPlugin: "", sheetFolded: false, dockTab: "queue", dockPlugin: "", sheetSide: "right", queueSide: "right", queueStyle: "classic",
@@ -21,6 +21,8 @@ QtObject {
         homeHeroHeight: 300, listenLayout: "cards", mutedJobs: []
     })
     property var values: defaults
+    readonly property bool panelEnabled: values.pins || values.playlists
+    readonly property bool panelOpen: values.panelAlwaysVisible || values.panel
     readonly property bool catalog: !!Store.capabilities.discover || (Store.capabilities.pages || []).length > 0
     readonly property string homeOrderKey: catalog ? "feedOrder" : "homeOrder"
     readonly property string homeHiddenKey: catalog ? "hiddenFeed" : "hiddenHome"

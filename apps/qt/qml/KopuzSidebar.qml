@@ -34,9 +34,17 @@ Rectangle {
         color: Theme.outlineVariant
     }
 
+    PanelToggle {
+        id: panelButton
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.unit
+    }
+
     Flickable {
         id: scroller
         anchors.fill: parent
+        anchors.bottomMargin: panelButton.visible ? panelButton.height + 2 * Theme.unit : 0
         anchors.rightMargin: 1
         contentHeight: column.implicitHeight + column.y * 2
         clip: true
@@ -103,12 +111,9 @@ Rectangle {
                     onClicked: Nav.goPage(modelData.id, Api.text(modelData.label))
                 }
             }
-            RowLayout {
+            StatusCluster {
                 visible: !Nav.hasBar
                 Layout.alignment: Qt.AlignHCenter
-                spacing: Theme.unit
-                StatusCluster {}
-                PanelToggle {}
             }
             OfflineChip { visible: !Nav.hasBar && Store.offline; Layout.alignment: Qt.AlignHCenter }
             SourceButton {

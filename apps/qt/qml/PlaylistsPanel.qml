@@ -8,11 +8,12 @@ PaneSurface {
     LayoutMirroring.enabled: Api.rtl
     LayoutMirroring.childrenInherit: true
     property bool merged: false
+    property bool compactRail: false
     property bool onRight: false
     readonly property bool resizing: grip.pressed
     readonly property bool compactHeader: width < UiPrefs.defaults.panelWidth
     readonly property real desired: Math.max(merged ? UiPrefs.defaults.panelWidth * 0.75 : 0, grip.pressed ? grip.preview : UiPrefs.values.panelWidth)
-    readonly property bool collapsed: !floating && !merged && desired <= UiPrefs.railWidth
+    readonly property bool collapsed: compactRail || (!floating && !merged && width <= UiPrefs.railWidth)
     readonly property int pinCount: UiPrefs.values.pins ? Store.pins.length : 0
     readonly property var rows: !visible ? [] : (UiPrefs.values.pins
         ? Store.pins.map(pin => ({ kind: "pin", pin, playlist: pin.kind === "playlist"
@@ -22,9 +23,10 @@ PaneSurface {
     readonly property bool customOrder: UiPrefs.values.panelOrder.length > 0
     property var artwork: new Map()
     implicitWidth: desired
-    Keys.onShortcutOverride: event => event.accepted = !floating && event.key === Qt.Key_Escape
+    readonly property bool dismissible: !floating && !UiPrefs.values.panelAlwaysVisible
+    Keys.onShortcutOverride: event => event.accepted = dismissible && event.key === Qt.Key_Escape
     Keys.onEscapePressed: event => {
-        if (floating)
+        if (!dismissible)
             event.accepted = false
         else
             UiPrefs.set("panel", false)
@@ -81,11 +83,16 @@ PaneSurface {
         anchors.margins: Theme.spacing.small
         spacing: Theme.unit
 
+        PanelToggle {
+            visible: available && !panel.floating && !panel.merged && panel.collapsed
+            Layout.alignment: Qt.AlignHCenter
+        }
         ScrollHeader {
             edges: panelBar.edges
             visible: !panel.collapsed
             Layout.fillWidth: true
             spacing: 0
+            PanelToggle { visible: available && !panel.floating && !panel.merged }
             AppText {
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.material ? Theme.spacing.normal : Theme.unit
@@ -211,11 +218,13 @@ PaneSurface {
                     color: row.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : Theme.alpha(Theme.surface, 0)
                     border.width: Desktop.keyboardNavigation && list.activeFocus && list.currentIndex === row.index ? Theme.unit / 3 : 0
                     border.color: Theme.primaryIndicator
-                    RowLayout {
+                    GridLayout {
                         anchors.fill: parent
                         anchors.leftMargin: panel.collapsed ? 0 : Theme.navInset
                         anchors.rightMargin: anchors.leftMargin
-                        spacing: Theme.material ? Theme.spacing.normal : Theme.spacing.smaller
+                        columns: panel.compactRail ? 1 : 3
+                        columnSpacing: Theme.material ? Theme.spacing.normal : Theme.spacing.smaller
+                        rowSpacing: 0
                         Cover {
                             id: art
                             visible: !!row.art
@@ -252,6 +261,16 @@ PaneSurface {
                                 font.pixelSize: Theme.font.smaller
                                 elide: Text.ElideRight
                             }
+                        }
+                        AppText {
+                            visible: panel.compactRail
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: row.title
+                            horizontalAlignment: Text.AlignHCenter
+                            font.pixelSize: Theme.font.smaller
+                            color: cell.ink
+                            elide: Text.ElideRight
                         }
                         AppText {
                             visible: !Theme.material && !panel.collapsed && !row.pin
@@ -296,7 +315,7 @@ PaneSurface {
 
     MouseArea {
         id: grip
-        enabled: !panel.floating
+        enabled: !panel.floating && !panel.compactRail
         objectName: "panelGrip"
         width: Theme.unit
         height: parent.height

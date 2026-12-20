@@ -11,6 +11,8 @@ TestCase {
     function init() {
         Daemon.page = "nosetup,nav:top,library:songs"
         Nav.pane = ""
+        Nav.sidebarHidden = false
+        Store.materialTopBar = false
         Store.configView = { config: { reduceAnimations: true } }
         Store.playlists = [{ id: "p", name: "Weekend mix" }]
         UiPrefs.load([])
@@ -18,6 +20,8 @@ TestCase {
     }
 
     function cleanup() {
+        Store.materialTopBar = false
+        Nav.sidebarHidden = false
         Theme.forced = ""
         Store.configView = {}
         Store.playlists = []
@@ -33,7 +37,8 @@ TestCase {
         failOnWarning(/Radius .*cannot be less than 0/)
         Theme.forced = data.tag
         Store.configView = { config: {} }
-        Daemon.page = "nosetup,minimum,library:songs,queue"
+        Daemon.page = "nosetup,nav:top,minimum,library:songs,queue"
+        UiPrefs.set("panelSide", "left")
         const view = createTemporaryObject(shell, test)
         const root = view.contentItem
         const page = findChild(root, "pageSurface")
@@ -63,7 +68,10 @@ TestCase {
         for (const width of [760, 1280, 1600]) {
             view.width = width
             verify(!view.libraryVisible)
-            tryVerify(() => page.width >= width - (Theme.material ? rail.width + Theme.paneGap * 2 : 0))
+            const button = findChild(view.contentItem, "libraryToggle")
+            verify(button && button.visible)
+            tryVerify(() => page.width >= width - (Theme.material ? rail.width + Theme.paneGap * 2
+                : button.width + Theme.spacing.small * 2))
             view.toggleLibrary()
             tryVerify(() => findChild(view.contentItem, "libraryPopup").visible)
             view.toggleLibrary()
@@ -73,9 +81,70 @@ TestCase {
         verify(findChild(view.contentItem, "playlistPanel").visible)
     }
 
+    function test_sidebarModes_data() {
+        return [{ tag: "kopuz" }, { tag: "material" }, { tag: "vaxry" }]
+    }
+
+    function test_sidebarModes(data) {
+        failOnWarning(/Detected recursive rearrange/)
+        Theme.forced = data.tag
+        Daemon.page = "nosetup,nav:left,library:songs"
+        Store.materialTopBar = true
+        const view = createTemporaryObject(shell, test)
+        const root = view.contentItem
+        const sidebar = findChild(root, Theme.material ? "navigationRail" : "navigationSidebar")
+        const panel = findChild(root, "playlistPanel")
+        const button = findChild(sidebar, "libraryToggle")
+        verify(!findChild(findChild(root, "kopuzToolbar"), "libraryToggle"))
+        verify(!findChild(findChild(root, "materialToolbar"), "libraryToggle"))
+        tryVerify(() => button.visible && button.checked && panel.visible)
+        button.clicked()
+        tryVerify(() => !panel.visible && !button.checked)
+        UiPrefs.set("panelAlwaysVisible", true)
+        const prefs = Api.waiting.pop().request.entries
+        UiPrefs.load(prefs.concat([{ key: "ui.panel", value: "false" }]))
+        for (const expanded of [false, true]) {
+            UiPrefs.set("railExpanded", expanded)
+            for (const top of [true, false]) {
+                Store.materialTopBar = top
+                tryVerify(() => panel.visible && !button.visible && panel.height > 0)
+                tryVerify(() => panel.mapToItem(sidebar, 0, 0).y >= sidebar.height)
+                tryCompare(panel, "width", sidebar.width)
+                view.toggleLibrary()
+                verify(view.libraryVisible)
+                verify(!UiPrefs.values.panel)
+            }
+        }
+        UiPrefs.set("panelAlwaysVisible", false)
+        tryVerify(() => button.visible && !panel.visible)
+        button.clicked()
+        tryVerify(() => panel.visible)
+        Nav.sidebarHidden = true
+        Store.materialTopBar = true
+        tryVerify(() => !sidebar.visible && !panel.visible)
+        view.toggleLibrary()
+        tryVerify(() => sidebar.visible && panel.visible)
+        UiPrefs.save({ pins: false, playlists: false })
+        tryVerify(() => !panel.visible && !button.visible)
+    }
+
+    function test_shortRail() {
+        Theme.forced = "material"
+        Daemon.page = "nosetup,minimum,nav:left,library:songs"
+        const view = createTemporaryObject(shell, test)
+        const rail = findChild(view.contentItem, "navigationRail")
+        const panel = findChild(view.contentItem, "playlistPanel")
+        const button = findChild(rail, "libraryToggle")
+        tryVerify(() => panel.visible && button.visible && button.height > 0)
+        tryVerify(() => button.mapToItem(rail, 0, button.height).y <= rail.height)
+        verify(panel.compactRail)
+        UiPrefs.set("panelAlwaysVisible", true)
+        UiPrefs.set("railExpanded", true)
+        tryVerify(() => !button.visible && !panel.collapsed && panel.width >= rail.minimumExpandedWidth)
+    }
+
     function test_supportingPane(data) {
         Theme.forced = data.tag
-        if (Theme.material) Daemon.page = "nosetup,nav:left,library:songs"
         const view = createTemporaryObject(shell, test)
         const root = view.contentItem
         const library = findChild(root, "playlistPanel")
@@ -91,21 +160,21 @@ TestCase {
         }
         tryVerify(() => page.width > Theme.minimumPageWidth)
         aligned(library)
-        if (Theme.material) {
-            const rail = findChild(root, "navigationRail")
-            compare(left(page) - rail.width, Theme.paneGap)
+        if (Theme.material)
             compare(view.width - left(library) - library.width, Theme.paneGap)
-        }
         const row = findChild(library, "panelRow.0")
         compare(row.height, Theme.navRowHeight)
         verify(!findChild(library, "panelClose"))
-        const toggle = findChild(findChild(root, Theme.material ? "navigationRail" : "kopuzToolbar"), "libraryToggle")
+        const toggle = findChild(library, "libraryToggle")
         verify(toggle.visible && toggle.checked)
         const initial = page.width
         toggle.clicked()
         compare(library.parent.extent, 0)
         verify(!toggle.checked)
-        tryCompare(page, "width", initial + library.width + Theme.paneGap)
+        const tab = findChild(root, "libraryToggle")
+        verify(tab.visible && !tab.checked)
+        const closedWidth = initial + library.width + Theme.paneGap - tab.width - Theme.spacing.small * 2
+        tryCompare(page, "width", closedWidth)
         for (const kind of ["queue", "lyrics", "panels"]) {
             Nav.pane = kind
             const pane = findChild(root, "dockSurface." + kind)
@@ -113,7 +182,7 @@ TestCase {
             tryVerify(() => pane.width > 0 && pane.height === page.height)
             aligned(pane)
             Nav.pane = ""
-            tryCompare(page, "width", initial + library.width + Theme.paneGap)
+            tryCompare(page, "width", closedWidth)
         }
         view.width = view.minimumWidth
         view.height = view.minimumHeight

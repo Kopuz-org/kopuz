@@ -91,6 +91,25 @@ TestCase {
         compare(Store.config.theme, "gruvbox-dark-soft")
     }
 
+    SignalSpy { id: menuSpy; target: Nav; signalName: "menuRequested" }
+    function test_sidebar_panel_choice() {
+        const view = createTemporaryObject(settings, test)
+        const pane = findChild(view, "settingsPane").item
+        const sidebar = findChild(pane, "interfaceGroup.interface_sidebar")
+        const row = Array.from(sidebar.rows).find(item => item.preference === "panelAlwaysVisible")
+        const choice = findChild(row, "choice")
+        compare(choice.text, "qt_panel_button")
+        menuSpy.clear()
+        choice.clicked()
+        const options = menuSpy.signalArguments[0][0]
+        options.find(item => item.label === "qt_panel_always").action()
+        compare(choice.text, "qt_panel_always")
+        verify(!pane.matches("interface_panel_shown", "interface").length)
+        sidebar.reset()
+        compare(choice.text, "qt_panel_button")
+        verify(pane.matches("interface_panel_shown", "interface").length > 0)
+    }
+
     function test_settings_navigation() {
         const view = createTemporaryObject(settings, test)
         const pane = findChild(view, "settingsPane")

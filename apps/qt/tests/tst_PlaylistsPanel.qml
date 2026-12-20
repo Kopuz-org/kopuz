@@ -41,6 +41,15 @@ TestCase {
         verify(!UiPrefs.values.panel)
     }
 
+    function test_alwaysVisible() {
+        UiPrefs.set("panelAlwaysVisible", true)
+        const view = createTemporaryObject(panel, test)
+        findChild(view, "panelList").forceActiveFocus()
+        keyClick(Qt.Key_Escape)
+        verify(UiPrefs.values.panel)
+        verify(!findChild(view, "libraryToggle"))
+    }
+
     function test_keyboard() {
         const view = createTemporaryObject(panel, test)
         const list = findChild(view, "panelList")

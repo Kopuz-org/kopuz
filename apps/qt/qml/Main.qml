@@ -284,15 +284,24 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Ctrl+B"
-        enabled: Store.connected && !window.setupOpen && !window.popupOpen && !commandPalette.opened
+        enabled: Store.connected && UiPrefs.panelEnabled && !window.setupOpen && !window.popupOpen && !commandPalette.opened
         onActivated: window.toggleLibrary()
     }
     readonly property bool hasLibraryRows: (UiPrefs.values.pins && Store.pins.length > 0)
         || (UiPrefs.values.playlists && Store.panelEntries.length > 0)
     readonly property bool libraryVisible: librarySlot.open || libraryPopup.visible
     function toggleLibrary() {
+        if (!UiPrefs.panelEnabled)
+            return
+        if (Nav.effectivePosition === "left" && !Nav.railVisible) {
+            Nav.sidebarHidden = false
+            if (librarySlot.open)
+                return
+        }
         if (libraryPopup.visible)
             libraryPopup.close()
+        else if (UiPrefs.values.panelAlwaysVisible)
+            return
         else if (!hasLibraryRows || !contentArea.fitsLibrary)
             libraryPopup.open()
         else
@@ -558,15 +567,21 @@ ApplicationWindow {
             readonly property bool rtl: Api.rtl
             readonly property bool rightPanel: (UiPrefs.values.panelSide === "right") !== rtl
             readonly property bool hasSidebar: !Theme.material && Nav.railVisible
-            readonly property bool merged: hasSidebar || (rail.visible && rail.expanded)
+            readonly property bool merged: Nav.railVisible
+            readonly property bool topNav: Nav.effectivePosition === "top"
+            readonly property bool compactRail: rail.visible && !rail.expanded
             readonly property real inset: Theme.material ? Theme.paneGap : 0
-            readonly property bool railRight: merged && librarySlot.visible ? rightPanel : rtl
+            readonly property bool railRight: UiPrefs.panelEnabled ? rightPanel : rtl
             readonly property real dockSize: !Nav.pane ? 0 : Nav.pane === "lyrics" ? UiPrefs.values.lyricsWidth : UiPrefs.values.queueWidth
             readonly property real room: frame.width - (dockSize ? dockSize + Theme.paneGap : 0) - Theme.minimumPageWidth - inset * 2
-            readonly property bool fitsLibrary: playlists.desired + (merged ? 0 : Theme.paneGap + (rail.visible ? rail.implicitWidth : 0)) <= room
+            readonly property bool fitsLibrary: compactRail || playlists.desired + (merged ? 0 : Theme.paneGap) <= room
             onFitsLibraryChanged: if (fitsLibrary && window.hasLibraryRows && libraryPopup.visible) libraryPopup.close()
-            readonly property real navWidth: librarySlot.visible && merged ? playlists.desired
-                : Theme.material ? rail.implicitWidth : Math.min(sidebar.implicitWidth, frame.width - Theme.minimumPageWidth)
+            readonly property real navWidth: {
+                const preferred = librarySlot.open && !compactRail ? playlists.desired
+                    : Theme.material ? rail.implicitWidth : sidebar.implicitWidth
+                const minimum = rail.visible && rail.expanded ? rail.minimumExpandedWidth : 0
+                return Math.min(preferred, Math.max(minimum, frame.width - Theme.minimumPageWidth - inset * 2))
+            }
             rowSpacing: 0
             columnSpacing: 0
             columns: 3
@@ -576,7 +591,8 @@ ApplicationWindow {
                 objectName: "navigationRail"
                 Layout.row: 0
                 Layout.column: contentArea.railRight ? 2 : 0
-                Layout.fillHeight: !librarySlot.visible || !contentArea.merged
+                Layout.fillHeight: !librarySlot.visible
+                Layout.preferredHeight: contentArea.height * 0.6
                 Layout.maximumHeight: Layout.fillHeight ? contentArea.height : contentArea.height * 0.6
                 Layout.preferredWidth: contentArea.navWidth
                 visible: Theme.material && Nav.railVisible
@@ -591,15 +607,24 @@ ApplicationWindow {
                 Layout.preferredWidth: contentArea.navWidth
                 visible: contentArea.hasSidebar
             }
+            // With navigation across the top the playlists panel is the only sidebar.
+            PanelToggle {
+                visible: available && contentArea.topNav && !librarySlot.visible
+                Layout.row: 0
+                Layout.column: contentArea.rightPanel ? 2 : 0
+                Layout.alignment: Qt.AlignTop
+                Layout.margins: Theme.spacing.small
+            }
             PaneSlot {
                 id: librarySlot
                 onOpenChanged: if (open && libraryPopup.visible) libraryPopup.close()
-                open: UiPrefs.values.panel && window.hasLibraryRows
-                    && (playlists.resizing || contentArea.fitsLibrary)
+                open: (contentArea.topNav || contentArea.merged) && UiPrefs.panelEnabled
+                    && UiPrefs.panelOpen && (UiPrefs.values.panelAlwaysVisible
+                        || (window.hasLibraryRows && (playlists.resizing || contentArea.fitsLibrary)))
                 resizing: playlists.resizing || contentArea.merged
-                span: playlists.desired + (contentArea.merged ? 0 : Theme.paneGap)
+                span: contentArea.merged ? contentArea.navWidth : playlists.width + Theme.paneGap
                 Layout.row: contentArea.merged ? 1 : 0
-                Layout.column: !contentArea.merged && contentArea.rightPanel === contentArea.rtl ? 1 : contentArea.rightPanel ? 2 : 0
+                Layout.column: contentArea.rightPanel ? 2 : 0
                 Layout.topMargin: contentArea.inset
                 Layout.bottomMargin: contentArea.inset
 
@@ -607,8 +632,10 @@ ApplicationWindow {
                     id: playlists
                     objectName: "playlistPanel"
                     merged: contentArea.merged
+                    compactRail: contentArea.compactRail
                     onRight: contentArea.rightPanel
-                    width: merged ? parent.width : desired
+                    width: merged ? parent.width : UiPrefs.values.panelAlwaysVisible && !contentArea.fitsLibrary
+                        ? UiPrefs.railWidth : desired
                     height: parent.height
                     readonly property real gap: merged ? 0 : Theme.paneGap - contentArea.inset
                     x: onRight ? gap : parent.width - width - gap
@@ -619,8 +646,7 @@ ApplicationWindow {
                 id: workspace
                 Layout.row: 0
                 Layout.rowSpan: contentArea.merged && librarySlot.visible ? 2 : 1
-                Layout.column: librarySlot.visible && !contentArea.merged && contentArea.rightPanel === contentArea.rtl
-                    ? (contentArea.rtl ? 0 : 2) : 1
+                Layout.column: 1
                 Layout.margins: contentArea.inset
                 Layout.minimumWidth: 0
                 Layout.minimumHeight: 0

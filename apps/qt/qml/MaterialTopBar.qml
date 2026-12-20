@@ -36,7 +36,6 @@ Rectangle {
 
         Item { Layout.fillWidth: true }
 
-        PanelToggle {}
         DockToggle {}
         StatusCluster { compact: bar.integrated }
         OfflineChip { compact: bar.width < 1060 }

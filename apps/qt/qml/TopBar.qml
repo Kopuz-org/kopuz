@@ -87,7 +87,6 @@ Rectangle {
 
         Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
 
-        PanelToggle {}
         DockToggle { visible: bar.sidebar }
         StatusCluster { compact: bar.integrated || (bar.sections.length > 6 && bar.width < 940) }
         OfflineChip { compact: bar.width < 1160 }

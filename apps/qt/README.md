@@ -98,6 +98,11 @@ player bar and choose where the queue opens. Reset restores the Qt preferences i
 that group. Settings shared with other frontends, such as the player bar position,
 keep their values.
 
+In Settings → Interface → Sidebar, set Playlists panel to **Sidebar button**
+to toggle the list with the button or Ctrl+B, or **Always visible** to keep
+the list in the sidebar without a button. With navigation across the top,
+the button stays at the side of the window.
+
 In Material 3 Expressive, the menu button expands the navigation rail to show
 sources, pinned items and playlists. Open both lyrics and the queue on wide windows.
 Drag a panel divider to change its width or double-click it to restore the default.

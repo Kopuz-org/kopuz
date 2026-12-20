@@ -193,6 +193,14 @@ SettingsPane {
         title: Api.t("interface_sidebar")
         extraKeys: ["navOrder", "hiddenNav"]
         OrderRows { model: Theme.sectioned ? [] : Nav.destinations; orderKey: "navOrder"; hiddenKey: "hiddenNav" }
+        SettingChoice {
+            title: Api.t("interface_panel")
+            preference: "panelAlwaysVisible"
+            options: [
+                { value: false, label: Api.t("qt_panel_button") },
+                { value: true, label: Api.t("qt_panel_always") }
+            ]
+        }
         SettingSwitch { title: Api.t("interface_panel_show_pins"); preference: "pins" }
         SettingSwitch { title: Api.t("interface_panel_show_playlists"); preference: "playlists" }
         SettingSwitch { title: Api.t("interface_panel_playlist_covers"); preference: "playlistCovers" }
@@ -200,7 +208,7 @@ SettingsPane {
 
     Group {
         title: Api.t("interface_panel")
-        SettingSwitch { title: Api.t("interface_panel_shown"); preference: "panel" }
+        SettingSwitch { visible: !UiPrefs.values.panelAlwaysVisible; title: Api.t("interface_panel_shown"); preference: "panel" }
         SettingChoice { title: Api.t("interface_panel_side"); preference: "panelSide"; options: pane.sides }
         SettingChoice {
             title: Api.t("interface_panel_width")

@@ -1,9 +1,9 @@
 import QtQuick
 
 IconButton {
-    readonly property bool available: UiPrefs.values.pins || UiPrefs.values.playlists
+    readonly property bool available: UiPrefs.panelEnabled && !UiPrefs.values.panelAlwaysVisible
     visible: available
-    objectName: "libraryToggle"
+    objectName: visible ? "libraryToggle" : ""
     size: Theme.toolbarButton
     icon: "playlist"
     toggle: true

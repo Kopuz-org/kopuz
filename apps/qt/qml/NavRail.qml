@@ -7,8 +7,10 @@ Rectangle {
     id: rail
     LayoutMirroring.enabled: Api.rtl
     LayoutMirroring.childrenInherit: true
-    readonly property bool iconsOnly: height < 142 + 58 * (Nav.visibleDestinations.length + 1)
+    readonly property bool compactHeight: height > 0 && height < 420
+    readonly property bool iconsOnly: compactHeight || (scroller.height > 0 && scroller.height < 52 * Math.max(1, Nav.visibleDestinations.length))
     readonly property bool expanded: UiPrefs.values.railExpanded
+    readonly property real minimumExpandedWidth: 24 + 44 + 4 + Theme.unit + history.implicitWidth
     FontMetrics {
         id: metrics
         font.family: Theme.interfaceFont
@@ -24,7 +26,7 @@ Rectangle {
     implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : iconsOnly ? 94 : compactWidth
     implicitHeight: railLayout.implicitHeight + Theme.spacing.normal * 2
     Behavior on implicitWidth { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
-    readonly property bool panel: expanded && UiPrefs.values.panel
+    readonly property bool panel: UiPrefs.panelEnabled && UiPrefs.panelOpen
 
     readonly property var browse: (Store.capabilities.pages || [])
         .filter(page => !(page.label && page.label.value === "home"))
@@ -37,26 +39,40 @@ Rectangle {
         anchors.fill: parent
         anchors.leftMargin: rail.expanded ? 12 : 6
         anchors.rightMargin: rail.expanded ? 12 : 6
-        anchors.topMargin: Nav.hasBar ? 10 : 12
-        anchors.bottomMargin: 12
+        anchors.topMargin: rail.compactHeight ? 6 : Nav.hasBar ? 10 : 12
+        anchors.bottomMargin: rail.compactHeight ? 6 : 12
         spacing: 2
 
         component RailToggle: IconButton {
             objectName: visible ? "toggleRail" : ""
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
-            Layout.leftMargin: rail.expanded ? 8 : 0
+            Layout.leftMargin: rail.expanded ? 4 : 0
             icon: Nav.hasBar ? (rail.expanded ? "back" : "chevron_right") : "menu"
             tip: rail.expanded ? Api.t("qt_collapse") : Api.t("qt_expand")
-            size: 44
+            size: rail.compactHeight && !rail.expanded ? 36 : 44
             onClicked: UiPrefs.set("railExpanded", !rail.expanded)
         }
 
-        RailToggle { visible: !rail.headerToggle }
+        RowLayout {
+            visible: !rail.headerToggle
+            Layout.fillWidth: rail.expanded
+            Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
+            spacing: Theme.unit
+            RailToggle { visible: !rail.headerToggle }
+            Item { Layout.fillWidth: true; visible: rail.expanded && !Nav.hasBar }
+            HistoryControls {
+                id: history
+                visible: rail.expanded && !Nav.hasBar
+            }
+        }
         SearchTrigger {
             visible: !Nav.hasBar
             Layout.fillWidth: rail.expanded
-            Layout.preferredWidth: rail.expanded ? implicitWidth : implicitHeight
+            Layout.preferredWidth: rail.expanded ? implicitWidth : (rail.compactHeight ? 36 : implicitHeight)
+            Layout.preferredHeight: !rail.expanded && rail.compactHeight ? 36 : implicitHeight
             Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: rail.compactHeight ? 0 : 4
+            Layout.bottomMargin: rail.compactHeight ? 0 : 4
         }
         Flickable {
             id: scroller
@@ -66,6 +82,7 @@ Rectangle {
             }
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.minimumHeight: 44
             Layout.topMargin: 0
             property Wheel wheel: Wheel { flick: scroller }
             clip: true
@@ -76,7 +93,7 @@ Rectangle {
 
             Column {
                 id: more
-                width: scroller.width - (indicator.visible ? Theme.spacing.normal : 0)
+                width: scroller.width
                 spacing: 2
 
                 RovingStrip {
@@ -108,28 +125,6 @@ Rectangle {
                     }
                 }
 
-                HistoryControls {
-                    visible: !Nav.hasBar
-                    vertical: !rail.expanded
-                    anchors.horizontalCenter: parent.horizontalCenter
-                }
-                StatusCluster {
-                    visible: !Nav.hasBar
-                    vertical: !rail.expanded
-                    anchors.horizontalCenter: parent.horizontalCenter
-                }
-                OfflineChip {
-                    visible: Store.offline && !Nav.hasBar
-                    compact: !rail.expanded
-                    anchors.horizontalCenter: parent.horizontalCenter
-                }
-                SourceButton {
-                    objectName: "railSource"
-                    visible: !Nav.hasBar && Store.config.showSourceToggle !== false
-                    railOnly: !rail.expanded
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: rail.expanded ? more.width : implicitWidth
-                }
                 Component {
                     id: heading
                     Item {
@@ -158,20 +153,59 @@ Rectangle {
                         onClicked: modelData.page ? Nav.goPage(modelData.page.id, modelData.label) : Nav.go(modelData.id)
                     }
                 }
-
+                LayoutItemProxy {
+                    visible: rail.compactHeight && !Nav.hasBar
+                    target: footer
+                    width: more.width
+                    height: footer.implicitHeight
+                }
             }
         }
 
-        RailToggle { visible: rail.headerToggle }
-        PanelToggle {
-            visible: !Nav.hasBar && available
-            Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
-            Layout.leftMargin: rail.expanded ? Theme.unit : 0
-        }
-
-        DrawerItem {
-            visible: !Nav.hasBar
+        LayoutItemProxy {
+            visible: !rail.compactHeight && !Nav.hasBar
+            target: footer
             Layout.fillWidth: true
+        }
+        RailToggle { visible: rail.headerToggle }
+        PanelToggle { Layout.alignment: Qt.AlignHCenter }
+    }
+
+    // On short rails the source and settings scroll with destinations, leaving
+    // the playlist toggle reachable directly above the list.
+    ColumnLayout {
+        id: footer
+        spacing: 2
+        Rectangle {
+            visible: rail.expanded
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            Layout.bottomMargin: 4
+            implicitHeight: 1
+            color: Theme.alpha(Theme.outlineVariant, 0.5)
+        }
+        OfflineChip {
+            visible: Store.offline
+            compact: !rail.expanded
+            Layout.alignment: Qt.AlignHCenter
+        }
+        StatusCluster {
+            compact: !rail.expanded
+            Layout.alignment: Qt.AlignHCenter
+        }
+        SourceButton {
+            objectName: "railSource"
+            visible: Store.config.showSourceToggle !== false
+            railOnly: !rail.expanded
+            Layout.alignment: Qt.AlignHCenter
+            Layout.fillWidth: rail.expanded
+            Layout.preferredHeight: !rail.expanded && rail.compactHeight ? 36 : implicitHeight
+            Layout.topMargin: rail.compactHeight ? 0 : 2
+            Layout.bottomMargin: rail.compactHeight ? 0 : 2
+        }
+        DrawerItem {
+            Layout.fillWidth: true
+            Layout.preferredHeight: !rail.expanded && rail.compactHeight ? 38 : implicitHeight
             icon: "settings"
             label: Api.t("settings")
             hint: Commands.tip("app.settings", label)
@@ -196,7 +230,7 @@ Rectangle {
 
         readonly property bool stacked: !rail.expanded && !small
         implicitHeight: !stacked ? (small ? 44 : Theme.navRowHeight) : rail.iconsOnly ? 44
-            : Math.max(44, Math.min(76, (rail.height - 142) / (Nav.visibleDestinations.length + 1)))
+            : Math.max(48, Math.min(60, scroller.height > 0 ? scroller.height / Math.max(1, Nav.visibleDestinations.length) : 56))
 
         Column {
             anchors.centerIn: parent
