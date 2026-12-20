@@ -50,8 +50,8 @@ QtObject {
             genre: Api.t("made_for_you"), artists: Api.t("top_artists"), lists: Api.t("home_section_playlists"),
             recent: Api.t("recently_played"), catalog: Api.t("home_section_catalog"), dial: Api.t("qt_dial")
         }
-        const ids = catalog ? ["mix", "hero", "catalog", "lists", "jump", "added", "genre", "artists", "recent", "dial"]
-            : ["mix", "hero", "jump", "listen", "added", "releases", "genre", "artists", "lists", "recent", "dial"]
+        const ids = catalog ? ["hero", "mix", "catalog", "lists", "jump", "added", "genre", "artists", "recent", "dial"]
+            : ["hero", "mix", "jump", "listen", "added", "releases", "genre", "artists", "lists", "recent", "dial"]
         return ordered(ids.map(id => ({ id, label: labels[id] })), values[homeOrderKey])
     }
     function heroHeight(value) { return Math.min(800, Math.max(220, Math.round(value))) }

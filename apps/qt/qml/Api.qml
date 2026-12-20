@@ -146,6 +146,8 @@ QtObject {
         return Daemon.base + "/art?q=" + encodeURIComponent(JSON.stringify(query)) + "&v=" + (ref.version || 0)
     }
 
+    // The theme editor uses positive IDs on the same imageSeedRead signal.
+    property int heroSeedRequest: 0
     function palette(ref, done) {
         if (!ref || !ref.target || !Daemon.base) {
             done(null)

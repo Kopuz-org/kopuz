@@ -49,6 +49,20 @@ TestCase {
         last("GetArtists").done({ artists: [] })
     }
     Component { id: hero; HomeHero { width: 720; height: 300; album: test.albums[0] } }
+    function test_heroUsesCurrentImageColors() {
+        const banner = createTemporaryObject(hero, test)
+        const cover = findChild(banner, "heroCover")
+        UiPrefs.set("heroImage", Api.localPath(Qt.resolvedUrl("../assets/logo.png")))
+        tryVerify(() => cover.ready)
+        tryVerify(() => banner.request < 0)
+        const request = banner.request
+        Daemon.imageSeedRead(request, "#357abb")
+        compare(banner.seed, "#357abb")
+        UiPrefs.set("heroImage", "")
+        tryCompare(banner, "request", 0)
+        Daemon.imageSeedRead(request, "#ff0000")
+        compare(banner.seed, "")
+    }
     function test_heroContrast_data() {
         return ["kopuz","material"].reduce((rows, style) => rows.concat(["light","dark"].map(mode =>
             ({tag:style + mode, style, mode}))), [])
@@ -57,14 +71,20 @@ TestCase {
         Theme.forced = data.style
         UiPrefs.saved = Object.assign({}, UiPrefs.values, {appearance:data.mode, themeSource:"desktop"})
         const banner = createTemporaryObject(hero, test)
+        const cover = findChild(banner,"heroCover")
+        const title = findChild(banner,"heroTitle")
+        compare(cover.width, cover.height)
+        verify(cover.x + cover.width < title.mapToItem(banner, 0, 0).x)
+        banner.seed = "#679dec"
+        verify(Theme.contrast(banner.ink, banner.ground) >= 7)
         const button = findChild(banner,"heroPlay")
-        verify(Theme.contrast(button.filledColor, Theme.scrim) >= 3)
+        verify(Theme.contrast(button.filledColor, banner.ground) >= 4.5)
         verify(Theme.contrast(button.content, button.filledColor) >= 4.5)
         banner.width = 340
         const compact = findChild(banner,"heroCompactPlay")
         verify(compact.visible)
         verify(Theme.contrast(compact.iconColor, compact.filledColor) >= 4.5)
-        const cover = findChild(banner,"heroCover")
+        verify(cover.x + cover.width < title.mapToItem(banner, 0, 0).x)
         if (cover.software) {
             cover.source = Qt.resolvedUrl("../assets/logo.png")
             tryCompare(cover, "ready", true)
@@ -127,7 +147,7 @@ TestCase {
     function test_shortWindow_data() { return test_browse_data() }
     function test_shortWindow(data) {
         Theme.forced = data.tag
-        UiPrefs.move(UiPrefs.homeOrderKey, UiPrefs.home, 1, 0)
+        compare(UiPrefs.home[0].id, "hero")
         const page = open()
         fill()
         page.anchors.fill = undefined
@@ -153,15 +173,15 @@ TestCase {
         verify(UiPrefs.values.homeHeroHeight > 300)
         compare(UiPrefs.heroHeight(-1), 220)
         compare(UiPrefs.heroHeight(900), 800)
-        UiPrefs.move(UiPrefs.homeOrderKey, UiPrefs.home, 1, 0)
+        UiPrefs.move(UiPrefs.homeOrderKey, UiPrefs.home, UiPrefs.home.findIndex(row => row.id === "jump"), 0)
         UiPrefs.show(UiPrefs.homeHiddenKey, "mix", false)
         UiPrefs.set("listenLayout", "list")
-        compare(UiPrefs.home[0].id, "hero")
+        compare(UiPrefs.home[0].id, "jump")
         verify(findChild(page, "home.listen").listed)
         keyClick(Qt.Key_Escape)
         verify(!page.editing)
         Store.capabilities = { discover: true, pages: [{ id: "feed" }] }
-        compare(UiPrefs.home[0].id, "mix")
+        compare(UiPrefs.home[0].id, "hero")
         verify(!UiPrefs.hidden.includes("mix"))
         UiPrefs.show(UiPrefs.homeHiddenKey, "catalog", false)
         UiPrefs.resetHome()
@@ -170,7 +190,7 @@ TestCase {
         prompt.signalArguments[0][0].done()
         verify(!UiPrefs.hidden.includes("catalog"))
         Store.capabilities = { completePlayHistory: true }
-        compare(UiPrefs.home[0].id, "hero")
+        compare(UiPrefs.home[0].id, "jump")
         verify(UiPrefs.hidden.includes("mix"))
     }
     function test_offlineAndEmpty() {

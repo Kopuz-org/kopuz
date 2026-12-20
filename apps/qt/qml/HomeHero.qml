@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import Kopuz
 
 Item {
     id: hero
@@ -10,9 +11,57 @@ Item {
     readonly property string albumId: album?.id || ""
     readonly property bool liked: tracks.length > 0 && tracks.every(track => Store.isFavorite(track.key))
     readonly property bool compact: width < Theme.font.normal * 34
-    readonly property color ink: Theme.readable(Theme.m3onSurface, Theme.scrim, 18)
-    readonly property color playFill: Theme.material || Theme.system ? Theme.readable(Theme.primary, Theme.scrim, 3) : ink
-    readonly property color playInk: Theme.readable(Theme.material || Theme.system ? Theme.m3onPrimary : Theme.scrim, playFill)
+    readonly property real inset: Math.min(height / 10, compact ? Theme.spacing.normal : Theme.spacing.extraLarge)
+    readonly property real artSize: Math.max(0, Math.min(height - 2 * inset, width * 0.34))
+    readonly property var sources: {
+        const choices = []
+        const path = UiPrefs.values.heroImage
+        if (path) choices.push({ url: Api.fileUrl(path), path })
+        const albumArt = album?.artwork
+        const trackArt = tracks.find(track => track.artwork?.target)?.artwork
+        for (const ref of [albumArt, trackArt]) {
+            if (!ref?.target) continue
+            for (const hq of [true, false]) {
+                const url = Api.art(ref, hq)
+                if (url && !choices.some(item => item.url === url)) choices.push({ url, ref })
+            }
+        }
+        return choices
+    }
+    property int attempt: 0
+    onSourcesChanged: attempt = 0
+    readonly property var image: sources[attempt]
+    property int request: 0
+    property string seed: ""
+    function updateTint() {
+        seed = ""
+        request = 0
+        const current = image
+        if (current?.path) {
+            request = --Api.heroSeedRequest
+            Daemon.imageSeed(current.path, request)
+        } else if (current?.ref) {
+            Api.palette(current.ref, palette => {
+                if (hero && hero.image?.url === current.url) hero.seed = palette?.source || ""
+            })
+        }
+    }
+    Connections {
+        target: Daemon
+        function onImageSeedRead(request, value) {
+            if (request && request === hero.request) hero.seed = value
+        }
+    }
+    // Give very dark covers enough lightness to retain their hue under the gradient.
+    readonly property color tint: {
+        const color = seed ? Qt.color(seed) : Theme.primary
+        if (color.hslLightness >= 0.5) return color
+        return Qt.hsla(Math.max(0, color.hslHue), color.hslSaturation, 0.5, 1)
+    }
+    readonly property color ground: Theme.mix(Theme.scrim, tint, 0.36)
+    readonly property color ink: Theme.readable(Theme.m3onSurface, ground, 7)
+    readonly property color playFill: Theme.readable(tint, ground, 4.5)
+    readonly property color playInk: Theme.readable(Theme.scrim, playFill)
     implicitHeight: grip.pressed ? grip.preview : UiPrefs.values.homeHeroHeight
     Layout.fillWidth: true
     Layout.leftMargin: Theme.spacing.extraLarge
@@ -30,30 +79,35 @@ Item {
         Store.setFavorites(tracks.map(track => track.key), target)
     }
     function menu(x, y, onArtwork = false) {
-        if (album) Nav.menu(Nav.albumMenu(album), hero, x, y, onArtwork ? artwork : null, Nav.pictureName(album.title, album.artist))
+        if (album) Nav.menu(Nav.albumMenu(album), hero, x, y, onArtwork ? cover : null, Nav.pictureName(album.title, album.artist))
     }
 
     PaneCorners {
         radius: GraphicsInfo.api === GraphicsInfo.Software ? Theme.rounding.large : 0
         fill: Theme.surface
     }
-    Cover {
-        id: artwork
-        objectName: "heroCover"
-        anchors.fill: parent
-        artwork: hero.album?.artwork || null
-        source: UiPrefs.values.heroImage ? Api.fileUrl(UiPrefs.values.heroImage) : Api.art(artwork, true)
-        hq: true
-        radius: Theme.rounding.large
-    }
     Rectangle {
         anchors.fill: parent
         radius: Theme.rounding.large
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: Theme.alpha(Theme.scrim, hero.LayoutMirroring.enabled ? 0.2 : 0.95) }
-            GradientStop { position: 0.5; color: Theme.alpha(Theme.scrim, 0.95) }
-            GradientStop { position: 1; color: Theme.alpha(Theme.scrim, hero.LayoutMirroring.enabled ? 0.95 : 0.2) }
+            GradientStop { position: 0; color: Theme.mix(Theme.scrim, hero.tint, 0.68) }
+            GradientStop { position: 0.35; color: hero.ground }
+            GradientStop { position: 1; color: Theme.mix(Theme.scrim, hero.tint, 0.22) }
+        }
+        Cover {
+            id: cover
+            objectName: "heroCover"
+            anchors.left: parent.left
+            anchors.leftMargin: hero.inset
+            anchors.verticalCenter: parent.verticalCenter
+            width: hero.artSize
+            height: width
+            clipSoftware: true
+            artwork: hero.image?.ref || null
+            source: hero.image?.url || ""
+            onSourceChanged: Qt.callLater(hero.updateTint)
+            onFailedChanged: if (failed && hero.attempt + 1 < hero.sources.length) ++hero.attempt
         }
         StateLayer {
             id: area
@@ -69,19 +123,21 @@ Item {
 
     ColumnLayout {
         anchors.left: parent.left
-        anchors.leftMargin: hero.compact ? Theme.spacing.larger : Theme.spacing.extraLarge
+        anchors.leftMargin: hero.artSize + 2 * hero.inset
+        anchors.right: parent.right
+        anchors.rightMargin: hero.inset
         anchors.verticalCenter: parent.verticalCenter
-        width: hero.width * (hero.compact ? 0.78 : 0.6)
         spacing: Theme.spacing.normal
         AppText {
             id: title
+            objectName: "heroTitle"
             Layout.fillWidth: true
             text: hero.album?.title || Api.t("featured_album")
             horizontalAlignment: Text.AlignLeft
             color: hero.ink
             font.pixelSize: hero.compact ? Theme.font.headline : Theme.font.display
             font.weight: Font.DemiBold
-            maximumLineCount: 2
+            maximumLineCount: hero.height < 210 ? 1 : 2
             wrapMode: Text.Wrap
             elide: Text.ElideRight
             Tooltip { text: title.text; shown: title.truncated && area.containsMouse }
@@ -123,7 +179,7 @@ Item {
                 objectName: "heroHeart"
                 icon: hero.liked ? "favorite" : "favorite_border"
                 disabled: !hero.tracks.length
-                iconColor: hero.liked ? Theme.readable(Theme.error, Theme.scrim) : hero.ink
+                iconColor: hero.liked ? Theme.readable(Theme.error, hero.ground) : hero.ink
                 tip: Api.t(hero.liked ? "remove_from_favorites" : "add_to_favorites")
                 onClicked: hero.toggleAlbum()
             }

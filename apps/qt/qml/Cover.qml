@@ -14,6 +14,7 @@ Item {
     property string source: bucket > 0 ? Api.art(artwork, hq || bucket > 256) : ""
     readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
     readonly property bool ready: image.status === Image.Ready
+    readonly property bool failed: image.status === Image.Error
 
     Rectangle {
         anchors.fill: parent
