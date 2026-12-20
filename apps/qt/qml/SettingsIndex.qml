@@ -52,6 +52,8 @@ QtObject {
             Api.t("reduce_animations")
         ],
         interface: [
+            Api.t("qt_corner_radius"), Api.t("qt_spacing"), Api.t("qt_hero_image"),
+            Api.t("qt_hero_height"), Api.t("qt_dial_rows"),
             Api.t("interface_general"), Api.t("qt_interface_file"), Api.t("interface_motion"), Api.t("interface_accent"),
             (Theme.accentMode === "on") && Api.t("interface_ambient"), Api.t("interface_scale"),
             Api.t("interface_page_width"), Api.t("interface_font"), Api.t("interface_similar_artists"),

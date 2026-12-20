@@ -123,6 +123,19 @@ SettingsPane {
             options: (presets.includes(value) ? presets : [value].concat(presets))
                 .map(size => ({ value: size, label: size + "%" }))
         }
+        SettingSlider {
+            title: Api.t("qt_corner_radius")
+            preference: "cornerRadius"
+            from: -1
+            to: 36
+            format: value => value < 0 ? Api.t("default_theme") : value + " px"
+        }
+        SettingSlider {
+            title: Api.t("qt_spacing")
+            preference: "spacingUnit"
+            to: 12
+            format: value => value ? value + " px" : Api.t("default_theme")
+        }
         SettingChoice {
             title: Api.t("interface_page_width")
             preference: "pageWidth"
@@ -265,6 +278,45 @@ SettingsPane {
         title: Api.t("home")
         extraKeys: [UiPrefs.homeOrderKey, UiPrefs.homeHiddenKey]
         footer: Array.from(new Set(extraKeys.map(key => UiPrefs.lockFor(key)).filter(Boolean))).join("\n")
+        SettingRow {
+            title: Api.t("qt_hero_image")
+            preference: "heroImage"
+            subtitle: UiPrefs.values.heroImage
+            TextButton {
+                visible: !!UiPrefs.values.heroImage
+                text: Api.t("clear")
+                kind: "text"
+                onClicked: UiPrefs.set("heroImage", "")
+            }
+            TextButton {
+                objectName: "chooseHeroImage"
+                text: Api.t("choose_image")
+                kind: "tonal"
+                onClicked: Nav.fileRequested({ title: Api.t("qt_hero_image"),
+                    nameFilters: [Api.t("qt_images") + " (*.jpg *.jpeg *.png *.webp *.avif)"],
+                    done: file => UiPrefs.set("heroImage", file) })
+            }
+        }
+        SettingSlider {
+            title: Api.t("qt_hero_height")
+            preference: "homeHeroHeight"
+            from: UiPrefs.heroHeight(0)
+            to: UiPrefs.heroHeight(Infinity)
+            step: 10
+            format: value => value + " px"
+        }
+        SettingSlider {
+            title: Api.t("qt_dial_rows")
+            preference: "dialRows"
+            from: 1
+            to: 4
+        }
+        SettingChoice {
+            visible: !UiPrefs.catalog
+            title: Api.t("listen_now")
+            preference: "listenLayout"
+            options: [{ value: "cards", label: Api.t("layout_cards") }, { value: "list", label: Api.t("layout_list") }]
+        }
         OrderRows { model: UiPrefs.home; orderKey: UiPrefs.homeOrderKey; hiddenKey: UiPrefs.homeHiddenKey }
     }
 

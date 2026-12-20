@@ -92,6 +92,35 @@ TestCase {
     }
 
     SignalSpy { id: menuSpy; target: Nav; signalName: "menuRequested" }
+    SignalSpy { id: files; target: Nav; signalName: "fileRequested" }
+    function test_layout_preferences() {
+        const view = createTemporaryObject(settings, test)
+        const pane = findChild(view, "settingsPane").item
+        const home = findChild(pane, "interfaceGroup.home")
+        const general = findChild(pane, "interfaceGroup.interface_general")
+        function row(group, key) { return Array.from(group.rows).find(item => item.preference === key) }
+        row(general, "cornerRadius").commit(14)
+        row(general, "spacingUnit").commit(8)
+        compare(Theme.rounding.normal, 14)
+        compare(Theme.unit, 8)
+        files.clear()
+        findChild(home, "chooseHeroImage").clicked()
+        files.signalArguments[0][0].done("/pictures/cover.png")
+        compare(UiPrefs.values.heroImage, "/pictures/cover.png")
+        row(home, "homeHeroHeight").commit(360)
+        row(home, "dialRows").nudge(1)
+        compare(UiPrefs.values.homeHeroHeight, 360)
+        compare(UiPrefs.values.dialRows, 3)
+        home.reset()
+        compare(UiPrefs.values.heroImage, "")
+        compare(UiPrefs.values.homeHeroHeight, UiPrefs.defaults.homeHeroHeight)
+        compare(UiPrefs.values.dialRows, UiPrefs.defaults.dialRows)
+        compare(UiPrefs.values.cornerRadius, 14)
+        general.reset()
+        compare(UiPrefs.values.cornerRadius, -1)
+        compare(UiPrefs.values.spacingUnit, 0)
+    }
+
     function test_sidebar_panel_choice() {
         const view = createTemporaryObject(settings, test)
         const pane = findChild(view, "settingsPane").item
