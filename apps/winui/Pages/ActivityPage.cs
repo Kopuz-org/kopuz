@@ -236,7 +236,7 @@ public sealed partial class ActivityPage : KopuzPage
         {
             var byDay = stats.Days.GroupBy(d => (long)d.Day).ToDictionary(group => group.Key, group => (uint)group.Sum(d => (long)d.Plays));
             var today = (long)Math.Floor((DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalDays);
-            var firstDay = shownDays is { } span ? today - span + 1 : byDay.Keys.Min();
+            var firstDay = shownDays is { } span ? Math.Min(today - span + 1, byDay.Keys.Min()) : byDay.Keys.Min();
             var lastDay = Math.Max(today, byDay.Keys.Max());
             var totalDays = (int)Math.Max(1, lastDay - firstDay + 1);
             var bucketCount = Math.Min(totalDays, 30);

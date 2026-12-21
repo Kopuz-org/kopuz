@@ -31,7 +31,7 @@ public sealed partial class Transport : UserControl
         {
             var daemon = Session.Daemon;
             if (daemon.Connected && daemon.Track?.Key == _seekTrack && daemon.PositionToken == _seekToken && SeekBar.IsEnabled)
-                _ = daemon.TrySeekAsync((ulong)SeekBar.Value, _seekToken);
+                _ = daemon.TrySeekAsync((ulong)SeekBar.Value, _seekToken, reportError: true);
         };
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;

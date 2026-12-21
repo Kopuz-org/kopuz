@@ -10,7 +10,8 @@ internal static partial class Session
     private static Dictionary<string, uint> _ratingEdits = new();
     private static bool _ratingsLoaded;
     private static bool _ratingsLoading;
-    private static long _ratingsGeneration;
+    private static long _ratingsSourceGeneration;
+    private static long _ratingsLoadGeneration;
 
     public static event Action<string>? RatingChanged;
     public static event Action? RatingsLoaded;
@@ -25,30 +26,31 @@ internal static partial class Session
 
     private static void InvalidateRatings()
     {
-        _ratingsGeneration++;
+        _ratingsSourceGeneration++;
+        _ratingsLoadGeneration++;
         _ratingsLoading = false;
         _ratingsLoaded = false;
         _ratings = new Dictionary<string, uint>();
         _ratingEdits = new Dictionary<string, uint>();
     }
 
-    /// <summary>Refreshes cached ratings after library invalidation so external edits appear without losing in-flight writes.</summary>
+    /// <summary>Refreshes cached ratings after library invalidation without invalidating in-flight same-source writes.</summary>
     private static void RefreshRatingsOnLibrary()
     {
         if (!_ratingsLoaded && !_ratingsLoading) return;
-        _ratingsGeneration++;
         _ = LoadRatingsAsync();
     }
 
     private static async Task LoadRatingsAsync()
     {
-        var generation = _ratingsGeneration;
+        var sourceGen = _ratingsSourceGeneration;
+        var loadGen = ++_ratingsLoadGeneration;
         _ratingsLoading = true;
         _ratingEdits = new Dictionary<string, uint>();
         try
         {
             var stats = await Daemon.Api.GetStatsAsync(new GetStatsRequest(), cancellationToken: Lifetime);
-            if (generation != _ratingsGeneration) return;
+            if (sourceGen != _ratingsSourceGeneration || loadGen != _ratingsLoadGeneration) return;
             var merged = new Dictionary<string, uint>(stats.Ratings);
             foreach (var (key, stars) in _ratingEdits)
             {
@@ -56,6 +58,7 @@ internal static partial class Session
                 else merged[key] = stars;
             }
             _ratings = merged;
+            _ratingEdits.Clear();
             _ratingsLoaded = true;
             _ratingsLoading = false;
             RatingsLoaded?.Invoke();
@@ -63,20 +66,19 @@ internal static partial class Session
         catch (RpcException)
         {
             // Asked again on the next menu.
-            if (generation == _ratingsGeneration)
+            if (sourceGen == _ratingsSourceGeneration && loadGen == _ratingsLoadGeneration)
             {
                 _ratingsLoading = false;
-                _ratingsLoaded = false;
             }
         }
     }
 
     public static async Task RateAsync(string key, uint stars)
     {
-        var generation = _ratingsGeneration;
+        var sourceGen = _ratingsSourceGeneration;
         if (!await Try(token => Daemon.Api.SetStarRatingAsync(new StarRatingRequest { Key = key, Stars = stars }, cancellationToken: token).ResponseAsync)) return;
-        if (generation != _ratingsGeneration) return;
-        if (!_ratingsLoaded) _ratingEdits[key] = stars;
+        if (sourceGen != _ratingsSourceGeneration) return;
+        if (_ratingsLoading || !_ratingsLoaded) _ratingEdits[key] = stars;
         if (stars == 0) _ratings.Remove(key);
         else _ratings[key] = stars;
         RatingChanged?.Invoke(key);

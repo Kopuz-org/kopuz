@@ -13,7 +13,9 @@ internal static partial class Session
     private static CancellationTokenSource? _load;
     private static CancellationTokenSource? _playlistsLoad;
     private static int _playlistsGeneration;
-    private static readonly Dictionary<string, int> FavoriteEdits = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, long> FavoriteEdits = new(StringComparer.Ordinal);
+    private static HashSet<string> _confirmedFavorites = new(StringComparer.Ordinal);
+    private static long _favoriteEditId;
 
     public static Daemon Daemon { get; private set; } = null!;
     public static MainWindow Window { get; private set; } = null!;
@@ -80,6 +82,7 @@ internal static partial class Session
             PlaylistsGeneration++;
             FavoritesKnown = false;
             FavoriteEdits.Clear();
+            _confirmedFavorites = new HashSet<string>(StringComparer.Ordinal);
             InvalidateRatings();
             SourceChanged?.Invoke();
             PlaylistsChanged?.Invoke();
@@ -167,6 +170,7 @@ internal static partial class Session
             var favorites = await Daemon.Api.GetFavoritesAsync(new GetFavoritesRequest(), cancellationToken: token);
             if (token.IsCancellationRequested) return;
             FavoriteEdits.Clear();
+            _confirmedFavorites = new HashSet<string>(favorites.Refs, StringComparer.Ordinal);
             Favorites = new HashSet<string>(favorites.Refs, StringComparer.Ordinal);
             FavoritesKnown = true;
         }
@@ -228,21 +232,28 @@ internal static partial class Session
 
     public static void SetFavorite(string key, bool favorite)
     {
-        var previous = Favorites.Contains(key);
-        var edit = FavoriteEdits.GetValueOrDefault(key) + 1;
+        var edit = ++_favoriteEditId;
         FavoriteEdits[key] = edit;
         if (favorite) Favorites.Add(key);
         else Favorites.Remove(key);
         FavoritesChanged?.Invoke();
-        _ = CommitFavoriteAsync(key, favorite, previous, edit);
+        _ = CommitFavoriteAsync(key, favorite, edit);
     }
 
-    private static async Task CommitFavoriteAsync(string key, bool favorite, bool previous, int edit)
+    private static async Task CommitFavoriteAsync(string key, bool favorite, long edit)
     {
-        if (await Daemon.TrySetFavoriteAsync(key, favorite)) return;
+        if (await Daemon.TrySetFavoriteAsync(key, favorite))
+        {
+            if (FavoriteEdits.TryGetValue(key, out var current) && current == edit)
+            {
+                if (favorite) _confirmedFavorites.Add(key);
+                else _confirmedFavorites.Remove(key);
+            }
+            return;
+        }
         // A newer edit or a fresh server snapshot superseded this optimistic change.
-        if (!FavoriteEdits.TryGetValue(key, out var current) || current != edit) return;
-        if (previous) Favorites.Add(key);
+        if (!FavoriteEdits.TryGetValue(key, out var latest) || latest != edit) return;
+        if (_confirmedFavorites.Contains(key)) Favorites.Add(key);
         else Favorites.Remove(key);
         FavoritesChanged?.Invoke();
     }

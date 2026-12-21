@@ -368,28 +368,17 @@ impl HubSyncService {
             if pending.is_empty() {
                 return Ok(());
             }
-            let mismatched = pending
-                .iter()
-                .take_while(|op| op.key_fingerprint != fingerprint)
-                .count();
-            if mismatched > 0 {
-                let stale_seq = pending[mismatched - 1].client_seq;
-                tracing::warn!(
-                    count = mismatched,
-                    stale_seq,
-                    "discarding pending sync outbox entries queued under a replaced encryption key"
-                );
-                self.db
-                    .hub_sync_ack_outbox(&user_id, &hub_url, stale_seq)
-                    .await
-                    .map_err(|e| ApiError::internal(format!("clearing stale sync outbox: {e}")))?;
-                continue;
-            }
             let matching = pending
                 .iter()
                 .take_while(|op| op.key_fingerprint == fingerprint)
                 .count();
             pending.truncate(matching);
+            if pending.is_empty() {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "pending sync changes were queued with a different encryption key; restore the original recovery code before syncing",
+                ));
+            }
 
             let max_client_seq = pending.last().map(|op| op.client_seq).unwrap_or_default();
             let mut incoming = Vec::with_capacity(pending.len());

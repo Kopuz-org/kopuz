@@ -85,6 +85,7 @@ public sealed partial class DownloaderPage : KopuzPage
 
     protected override void ShowDisconnected()
     {
+        _active.IsOpen = false;
         _history.Children.Clear();
         _history.Children.Add(Disconnected());
     }

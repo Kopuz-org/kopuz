@@ -155,6 +155,7 @@ internal static partial class Actions
 
     public static void AddPlaylistSubmenu(MenuFlyout menu, Func<Task<TrackInfo[]>> loadTracks)
     {
+        var sourceId = Session.Source?.Id;
         var submenu = new MenuFlyoutSubItem { Text = "Add to playlist", Icon = new FontIcon { Glyph = "" } };
         var create = new MenuFlyoutItem { Text = "New playlist…", Icon = new FontIcon { Glyph = "" } };
         create.Click += async (_, _) =>
@@ -162,6 +163,7 @@ internal static partial class Actions
             try
             {
                 var tracks = await loadTracks();
+                if (Session.Source?.Id != sourceId) return;
                 if (tracks.Length > 0) await CreatePlaylistAsync(tracks.Select(track => track.Key));
             }
             catch (RpcException error)
@@ -179,6 +181,7 @@ internal static partial class Actions
                 try
                 {
                     var tracks = await loadTracks();
+                    if (Session.Source?.Id != sourceId) return;
                     if (tracks.Length > 0) await AddToPlaylistAsync(playlist, tracks);
                 }
                 catch (RpcException error)

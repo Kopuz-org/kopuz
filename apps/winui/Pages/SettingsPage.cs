@@ -198,10 +198,13 @@ public sealed partial class SettingsPage : KopuzPage
     private readonly SemaphoreSlim _gainSaves = new(1, 1);
     private Action? _restoreGainControls;
     private bool _restoringGain;
+    private int _gainPending;
+    private bool _gainHadFailure;
 
     private ConfigEdit? Gain(Action<ReplayGainSettings> change)
     {
         if (_restoringGain) return null;
+        _gainPending++;
         _ = SaveGainAsync();
         return null;
         async Task SaveGainAsync()
@@ -220,15 +223,21 @@ public sealed partial class SettingsPage : KopuzPage
                 }
                 else
                 {
+                    _gainHadFailure = true;
                     try { await Session.Daemon.Api.PreviewReplayGainAsync(_gain, cancellationToken: Session.Lifetime); }
                     catch (RpcException) { }
-                    _restoringGain = true;
-                    try { _restoreGainControls?.Invoke(); }
-                    finally { _restoringGain = false; }
                 }
             }
             finally
             {
+                _gainPending--;
+                if (_gainPending == 0 && _gainHadFailure)
+                {
+                    _gainHadFailure = false;
+                    _restoringGain = true;
+                    try { _restoreGainControls?.Invoke(); }
+                    finally { _restoringGain = false; }
+                }
                 _gainSaves.Release();
             }
         }
@@ -556,6 +565,8 @@ public sealed partial class SettingsPage : KopuzPage
         var accepted = eq.Clone();
         var eqSaves = new SemaphoreSlim(1, 1);
         var eqVersion = 0;
+        var restoringEq = false;
+        Action? restoreEqControls = null;
         var preview = DispatcherQueue.CreateTimer();
         preview.Interval = TimeSpan.FromMilliseconds(80);
         preview.IsRepeating = false;
@@ -596,6 +607,7 @@ public sealed partial class SettingsPage : KopuzPage
                 {
                     try { await Session.Daemon.Api.PreviewEqualizerAsync(accepted, cancellationToken: Session.Lifetime); }
                     catch (RpcException) { }
+                    if (version == eqVersion) restoreEqControls?.Invoke();
                 }
             }
             finally
@@ -635,6 +647,7 @@ public sealed partial class SettingsPage : KopuzPage
         var preampLabel = new TextBlock { Text = $"{eq.PreampDb:+0.0;-0.0;0} dB", MinWidth = 52, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         preamp.ValueChanged += (_, args) =>
         {
+            if (restoringEq) return;
             eq.PreampDb = (float)args.NewValue;
             preampLabel.Text = $"{args.NewValue:+0.0;-0.0;0} dB";
             Changed();
@@ -656,6 +669,7 @@ public sealed partial class SettingsPage : KopuzPage
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, $"{Bands[band]} Hz");
             slider.ValueChanged += (_, args) =>
             {
+                if (restoringEq) return;
                 eq.Bands[at] = (float)args.NewValue;
                 if (settingPreset) return;
                 eq.Preset = EqPreset.Custom;
@@ -689,9 +703,31 @@ public sealed partial class SettingsPage : KopuzPage
         }
         enabled.Toggled += (_, _) =>
         {
+            if (restoringEq) return;
             eq.Enabled = enabled.IsOn;
             Gate();
             Changed();
+        };
+        restoreEqControls = () =>
+        {
+            restoringEq = true;
+            settingPreset = true;
+            try
+            {
+                eq = accepted.Clone();
+                while (eq.Bands.Count < 10) eq.Bands.Add(0);
+                enabled.IsOn = eq.Enabled;
+                preset.SelectedItem = presetChoices.FirstOrDefault(choice => choice.Value == eq.Preset) ?? presetChoices[^1];
+                preamp.Value = eq.PreampDb;
+                preampLabel.Text = $"{eq.PreampDb:+0.0;-0.0;0} dB";
+                for (var band = 0; band < 10; band++) sliders[band].Value = eq.Bands[band];
+                Gate();
+            }
+            finally
+            {
+                settingPreset = false;
+                restoringEq = false;
+            }
         };
         Gate();
     }
