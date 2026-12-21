@@ -98,21 +98,26 @@ Item {
         }
     }
 
-    MultiEffect {
+    Loader {
         anchors.fill: parent
-        source: image
-        opacity: image.opacity
-        visible: cover.ready && !cover.software && cover.radius > 0
-        maskEnabled: true
-        maskSource: mask
-        maskThresholdMin: 0.5
-        maskSpreadAtMin: 1
-    }
-
-    RoundedMask {
-        id: mask
-        radius: cover.radius
-        layer.enabled: !cover.software && cover.ready && cover.visible && cover.radius > 0
+        active: cover.ready && !cover.software && cover.radius > 0
+        sourceComponent: Item {
+            anchors.fill: parent
+            RoundedMask {
+                id: mask
+                radius: cover.radius
+                layer.enabled: true
+            }
+            MultiEffect {
+                anchors.fill: parent
+                source: image
+                opacity: image.opacity
+                maskEnabled: true
+                maskSource: mask
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1
+            }
+        }
     }
 
     Rectangle {
