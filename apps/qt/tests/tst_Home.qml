@@ -124,6 +124,10 @@ TestCase {
         verify(!page.resume)
         Store.track = tracks[2]
         verify(page.resume)
+        Store.playing = true
+        verify(!page.resume)
+        Store.playing = false
+        verify(page.resume)
         const list = findChild(findChild(page, "home.listen"), "shelfViewport")
         waitForRendering(page)
         verify(page.contentHeight > page.height)

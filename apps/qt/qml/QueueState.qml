@@ -6,6 +6,7 @@ QtObject {
     id: queue
     property int viewers: 0
     property int serial: 0
+    property string loadedStamp: ""
     property var tracks: []
     property int current: -1
     property bool loading: false
@@ -34,11 +35,24 @@ QtObject {
     onPositionChanged: if (!pending.length) current = position
     onStampChanged: if (viewers) debounce.restart()
     onViewersChanged: {
-        if (viewers === 1)
+        if (viewers === 1 && (stamp !== loadedStamp || !tracks.length))
             load()
         if (!viewers && !pending.length) {
             ++serial
-            tracks = []
+            debounce.stop()
+        }
+    }
+    property Connections lifecycle: Connections {
+        target: Store
+        function onConnectedChanged() {
+            if (!Store.connected) {
+                queue.loadedStamp = ""
+                queue.tracks = []
+            }
+        }
+        function onSourceIdChanged() {
+            queue.loadedStamp = ""
+            if (!queue.viewers) queue.tracks = []
         }
     }
     property Timer debounce: Timer {
@@ -56,6 +70,7 @@ QtObject {
             if (mine !== serial)
                 return
             tracks = items.map(item => item.track)
+            loadedStamp = stamp
             current = position
             loading = false
         }, error => {

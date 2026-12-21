@@ -14,8 +14,18 @@ Item {
     readonly property int current: QueueState.current
     readonly property var entries: QueueState.tracks.slice(first)
 
-    Component.onCompleted: ++QueueState.viewers
-    Component.onDestruction: --QueueState.viewers
+    property bool registered: false
+    function observe(wanted) {
+        if (wanted === registered) return
+        registered = wanted
+        QueueState.viewers += wanted ? 1 : -1
+    }
+    onVisibleChanged: {
+        observe(visible)
+        if (visible) Qt.callLater(follow)
+    }
+    Component.onCompleted: observe(visible)
+    Component.onDestruction: observe(false)
     onCurrentChanged: Qt.callLater(follow)
     onSectionsChanged: Qt.callLater(follow)
     onTotalChanged: Qt.callLater(follow)

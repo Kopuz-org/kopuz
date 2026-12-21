@@ -10,7 +10,7 @@ ScrollPage {
     property var positions: new Map()
     readonly property int upcoming: Math.max(0, Store.queueLength - Store.queueIndex - 1)
     readonly property bool featured: !!library.lead && !UiPrefs.hidden.includes("hero")
-    readonly property bool resume: !!Store.track && !(featured && Store.track.albumId === library.lead.id)
+    readonly property bool resume: !!Store.track && !Store.playing && !Store.opening && !(featured && Store.track.albumId === library.lead.id)
     readonly property string chipsAt: {
         if (!UiPrefs.catalog || (!editing && UiPrefs.hidden.includes("catalog"))) return ""
         return UiPrefs.home.find(entry => (editing || !UiPrefs.hidden.includes(entry.id))

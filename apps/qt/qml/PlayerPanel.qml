@@ -93,10 +93,15 @@ Item {
 
     component Page: Loader {
         required property string tab
+        property bool keepWarm: tab !== "panels"
+        property bool loadedOnce: false
         anchors.fill: parent
         enabled: panel.kind === tab
         opacity: enabled ? 1 : 0
-        active: panel.visible && (enabled || opacity > 0)
+        visible: panel.visible && (enabled || opacity > 0)
+        onVisibleChanged: if (visible && enabled) loadedOnce = true
+        onEnabledChanged: if (visible && enabled) loadedOnce = true
+        active: visible || (keepWarm && loadedOnce)
         Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
     }
 

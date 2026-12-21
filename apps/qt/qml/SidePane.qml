@@ -24,6 +24,7 @@ PaneSlot {
     Layout.preferredWidth: standalone ? 0 : extent
 
     PaneSurface {
+        id: surface
         parent: side.floatingLayer ?? side
         floating: side.standalone
         visible: side.standalone ? side.open : side.visible
@@ -34,6 +35,29 @@ PaneSlot {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         objectName: "dockSurface." + side.kind
+        property real slide: 0
+        transform: Translate { x: surface.slide }
+        NumberAnimation {
+            id: enter
+            target: surface
+            property: "slide"
+            to: 0
+            duration: Theme.anim.fastSpatial
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.emphasizedDecel
+        }
+        Connections {
+            target: side
+            function onOpenChanged() {
+                if (side.open && Theme.spatial && !drag.pressed) {
+                    surface.slide = side.onLeft ? -side.paneWidth : side.paneWidth
+                    enter.restart()
+                } else {
+                    enter.stop()
+                    surface.slide = 0
+                }
+            }
+        }
         MouseArea {
             anchors.fill: parent
             enabled: side.standalone

@@ -1,17 +1,14 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Reserve only the revealed width. The contents keep their natural size while sliding.
+// Reserve the pane width in one layout pass so opening or closing never reflows
+// the main page every frame. Child surfaces handle their own GPU slide motion.
 Item {
     id: slot
     required property bool open
     required property real span
     property bool resizing: false
-    property real extent: open ? span : 0
-    Behavior on extent {
-        enabled: !slot.resizing && Theme.spatial
-        NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic }
-    }
+    readonly property real extent: open ? span : 0
     visible: extent > 0
     clip: true
     Layout.preferredWidth: extent
