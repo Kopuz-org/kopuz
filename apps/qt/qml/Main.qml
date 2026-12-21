@@ -602,6 +602,8 @@ ApplicationWindow {
             columnSpacing: 0
             columns: 3
 
+            readonly property real navMaxHeight: Math.max(240, Math.round((frame.height - window.playerHeight - (toolbar.visible ? toolbar.height : 0) - status.implicitHeight) * 0.58))
+
             NavRail {
                 id: rail
                 objectName: "navigationRail"
@@ -609,7 +611,7 @@ ApplicationWindow {
                 Layout.row: 0
                 Layout.column: contentArea.railRight ? 2 : 0
                 Layout.fillHeight: !librarySlot.visible
-                Layout.maximumHeight: Layout.fillHeight ? contentArea.height : contentArea.height * 0.6
+                Layout.maximumHeight: Layout.fillHeight ? Infinity : contentArea.navMaxHeight
                 Layout.preferredWidth: contentArea.navWidth
                 visible: Theme.material && Nav.railVisible
             }
@@ -620,7 +622,7 @@ ApplicationWindow {
                 Layout.row: 0
                 Layout.column: contentArea.railRight ? 2 : 0
                 Layout.fillHeight: !librarySlot.visible
-                Layout.maximumHeight: Layout.fillHeight ? contentArea.height : contentArea.height * 0.6
+                Layout.maximumHeight: Layout.fillHeight ? Infinity : contentArea.navMaxHeight
                 Layout.preferredWidth: contentArea.navWidth
                 visible: contentArea.hasSidebar
             }

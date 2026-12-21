@@ -35,6 +35,7 @@ Rectangle {
         .map(page => ({ id: "page:" + page.id, icon: Api.glyph(page.icon, "explore"), label: Api.text(page.label), page: page }))
 
     readonly property bool headerToggle: Desktop.gnome && Nav.hasBar
+    readonly property bool hideToggleRow: headerToggle || (Nav.hasBar && UiPrefs.locked("railExpanded"))
 
     ColumnLayout {
         id: railLayout
@@ -57,11 +58,11 @@ Rectangle {
         }
 
         RowLayout {
-            visible: !rail.headerToggle
+            visible: !rail.hideToggleRow
             Layout.fillWidth: rail.expanded
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             spacing: Theme.unit
-            RailToggle { visible: !rail.headerToggle }
+            RailToggle { visible: !rail.hideToggleRow }
             Item { Layout.fillWidth: true; visible: rail.expanded && !Nav.hasBar }
             HistoryControls {
                 id: history
@@ -161,6 +162,18 @@ Rectangle {
                     visible: rail.compactHeight && !Nav.hasBar
                     width: more.width
                     height: visible ? footer.implicitHeight : 0
+                }
+            }
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: Theme.spacing.extraLarge
+                visible: scroller.contentY + scroller.height < scroller.contentHeight - 1
+                z: 2
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "transparent" }
+                    GradientStop { position: 1; color: rail.color }
                 }
             }
         }

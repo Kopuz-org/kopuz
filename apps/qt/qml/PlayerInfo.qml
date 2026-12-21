@@ -77,12 +77,16 @@ RowLayout {
     }
 
     ColumnLayout {
-        Layout.fillWidth: true
+        id: meta
+        Layout.fillWidth: false
         Layout.minimumWidth: 0
+        Layout.maximumWidth: Math.max(0, info.width - artSlot.width - (favoriteBtn.visible ? favoriteBtn.width + info.spacing : 0) - info.spacing)
+        Layout.preferredWidth: Math.min(implicitWidth, Layout.maximumWidth)
         spacing: 0
         Item {
             id: heading
             Layout.fillWidth: true
+            implicitWidth: title.implicitWidth
             implicitHeight: title.implicitHeight
             clip: true
             readonly property real distance: Math.max(0, title.implicitWidth - width)
@@ -149,6 +153,7 @@ RowLayout {
     }
 
     IconButton {
+        id: favoriteBtn
         objectName: "playerFavorite"
         visible: UiPrefs.values.favorite
         disabled: !info.song
@@ -158,6 +163,8 @@ RowLayout {
         tip: Commands.tip("player.favorite", Api.t(info.liked ? "remove_from_favorites" : "add_to_favorites"))
         onClicked: Store.setFavorite(info.song.key, !info.liked)
     }
+
+    Item { Layout.fillWidth: true }
 
     component Link: AppText {
         id: link

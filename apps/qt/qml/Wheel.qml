@@ -18,6 +18,11 @@ MouseArea {
         ? flick.originX + flick.contentWidth + flick.rightMargin - flick.width
         : flick.originY + flick.contentHeight + flick.bottomMargin - flick.height)
 
+    onHighestChanged: {
+        if (!horizontal && !glide.running && !flick.moving && flick.contentY > highest + 0.5)
+            flick.contentY = highest
+    }
+
     anchors.fill: parent
     acceptedButtons: Qt.NoButton
     z: -1
