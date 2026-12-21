@@ -239,6 +239,7 @@ public sealed partial class MainWindow : Window
     {
         if (_closed) return;
         if (AppTitleBar.XamlRoot is null) return;
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) return;
         var scale = AppTitleBar.XamlRoot.RasterizationScale;
         // Windows reports physical insets. XAML reverses the grid columns in RTL.
         var left = Math.Max(4, AppWindow.TitleBar.LeftInset / scale);
@@ -821,23 +822,37 @@ public sealed partial class MainWindow : Window
 
     private void OnLeaveMiniPlayer(object sender, RoutedEventArgs args) => AppWindow.SetPresenter(AppWindowPresenterKind.Default);
 
+    private bool _mini;
+
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_closed) return;
         if (args.DidVisibilityChange) WindowLog.Write($"visibility {sender.IsVisible}");
-        if (args.DidSizeChange) UpdateDragRegions();
+        // Re-entering SetTitleBar / AppWindow.TitleBar / InputNonClientPointerSource synchronously from inside
+        // AppWindow.Changed can FailFast Microsoft.UI.Windowing.dll (0xe0464645) on maximize/restore or presenter transitions.
+        if (args.DidSizeChange) DispatcherQueue.TryEnqueue(UpdateDragRegions);
         if (!args.DidPresenterChange) return;
-        WindowLog.Write($"presenter {sender.Presenter.Kind}");
-        var mini = sender.Presenter.Kind == AppWindowPresenterKind.CompactOverlay;
-        // The palette sits above everything and would cover the mini player's controls.
-        if (mini) _palette?.Close();
-        MiniPlayer.Visibility = mini ? Visibility.Visible : Visibility.Collapsed;
-        Nav.Visibility = Player.Visibility = AppTitleBar.Visibility = mini ? Visibility.Collapsed : Visibility.Visible;
-        if (mini) SetTitleBar(MiniDrag);
-        else SetTitleBar(AppTitleBar);
-        UpdateMiniPlayer();
-        UpdateCaptionColors();
-        UpdateDragRegions();
+        var kind = sender.Presenter.Kind;
+        WindowLog.Write($"presenter {kind}");
+        var mini = kind == AppWindowPresenterKind.CompactOverlay;
+        var miniChanged = mini != _mini;
+        _mini = mini;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_closed) return;
+            if (miniChanged)
+            {
+                // The palette sits above everything and would cover the mini player's controls.
+                if (mini) _palette?.Close();
+                MiniPlayer.Visibility = mini ? Visibility.Visible : Visibility.Collapsed;
+                Nav.Visibility = Player.Visibility = AppTitleBar.Visibility = mini ? Visibility.Collapsed : Visibility.Visible;
+                if (mini) SetTitleBar(MiniDrag);
+                else SetTitleBar(AppTitleBar);
+                UpdateMiniPlayer();
+            }
+            UpdateCaptionColors();
+            UpdateDragRegions();
+        });
     }
 
     private void UpdateMiniPlayer()
