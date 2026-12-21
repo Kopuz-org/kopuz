@@ -2,9 +2,12 @@ package moe.kopuz.kopuz.compose
 
 import android.app.Application
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.util.Log
 import android.util.LruCache
+import java.io.File
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
@@ -574,6 +577,100 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { onResult(fetch { trackWebUrl(track.key) }) }
     }
 
+    private val _historyImport = MutableStateFlow<HistoryImportState?>(null)
+    val historyImport: StateFlow<HistoryImportState?> = _historyImport.asStateFlow()
+
+    private val _historyImportVersion = MutableStateFlow(0)
+    val historyImportVersion: StateFlow<Int> = _historyImportVersion.asStateFlow()
+
+    fun dismissHistoryImport() {
+        if (_historyImport.value !is HistoryImportState.Importing) {
+            _historyImport.value = null
+        }
+    }
+
+    /**
+     * Copy picked SAF export files into temporary cache files and import them via the daemon
+     * inside [viewModelScope] so rotation or navigation cannot cancel a large history import.
+     */
+    fun importHistoryFiles(uris: List<Uri>) {
+        if (uris.isEmpty() || _historyImport.value is HistoryImportState.Importing) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _historyImport.value = HistoryImportState.Importing
+            var importedTotal = 0L
+            try {
+                for (uri in uris) {
+                    importedTotal += copyAndImportHistoryFile(app, uri)
+                }
+                _historyImport.value = HistoryImportState.Imported(importedTotal)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Exception) {
+                _historyImport.value = HistoryImportState.Failed(err.message)
+            } finally {
+                if (importedTotal > 0L) {
+                    _historyImportVersion.update { it + 1 }
+                }
+            }
+        }
+    }
+
+    private suspend fun copyAndImportHistoryFile(app: Application, uri: Uri): Long =
+        withContext(Dispatchers.IO) {
+            val resolver = app.contentResolver
+            val (displayName, reportedSize) = runCatching {
+                resolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val name = cursor.getString(0)
+                        val size = if (cursor.isNull(1)) -1L else cursor.getLong(1)
+                        name to size
+                    } else {
+                        null to -1L
+                    }
+                } ?: (null to -1L)
+            }.getOrDefault(null to -1L)
+            if (reportedSize > MAX_HISTORY_IMPORT_BYTES) {
+                throw IllegalStateException("History file exceeds 512 MB limit")
+            }
+            if (reportedSize > 0L && app.cacheDir.usableSpace < reportedSize + 8L * 1024L * 1024L) {
+                throw IllegalStateException("Not enough free storage to import this history file")
+            }
+            val mime = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
+            val isCsv = displayName?.endsWith(".csv", ignoreCase = true) == true ||
+                mime.contains("csv", ignoreCase = true) ||
+                uri.toString().contains(".csv", ignoreCase = true)
+            val tmp = File.createTempFile("kopust-import-", if (isCsv) ".csv" else ".json", app.cacheDir)
+            try {
+                val stream = resolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Could not open history file")
+                stream.use { input ->
+                    tmp.outputStream().use { output ->
+                        val buf = ByteArray(32 * 1024)
+                        var written = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            written += n
+                            if (written > MAX_HISTORY_IMPORT_BYTES) {
+                                throw IllegalStateException("History file exceeds 512 MB limit")
+                            }
+                            output.write(buf, 0, n)
+                        }
+                    }
+                }
+                attempt { importListeningHistory(tmp.absolutePath) }.getOrThrow()
+            } finally {
+                tmp.delete()
+            }
+        }
+
     /** A cover, decoded once and kept while it is in use. */
     suspend fun cover(art: Art, hq: Boolean): ImageBitmap? {
         val id = "${art.id}:$hq"
@@ -596,6 +693,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         private const val TAG = "kopuz-ui"
         private const val RETRY_MS = 1_000L
         private const val HOME_ROW = 20
+        private const val MAX_HISTORY_IMPORT_BYTES = 512L * 1024L * 1024L
 
         fun jobKey(kind: kopuz.v1.KopuzOuterClass.JobKind): String = when (kind) {
             kopuz.v1.KopuzOuterClass.JobKind.JOB_KIND_SCAN -> "job_scan"
@@ -614,4 +712,10 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 sealed interface Sleep {
     data class At(val deadline: Long) : Sleep
     data class EndOfTrack(val track: String?) : Sleep
+}
+
+sealed interface HistoryImportState {
+    data object Importing : HistoryImportState
+    data class Imported(val count: Long) : HistoryImportState
+    data class Failed(val message: String?) : HistoryImportState
 }
