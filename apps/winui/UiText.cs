@@ -139,6 +139,9 @@ internal sealed partial class UiText : DependencyObject
 
     public static bool Active => !WireText.ActiveLocale.Equals("en", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Once any non-English locale has painted the tree, switching back to English still needs one pass to restore originals.</summary>
+    private static bool _everTranslated;
+
     // Controls can survive several language changes. Keep the source per property, since
     // translating the last rendered string back to English is ambiguous.
     private sealed class Originals
@@ -174,6 +177,8 @@ internal sealed partial class UiText : DependencyObject
     public static void Apply(DependencyObject? root)
     {
         if (root is null) return;
+        if (Active) _everTranslated = true;
+        else if (!_everTranslated) return;
         Walk(root);
     }
 

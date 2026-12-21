@@ -478,7 +478,7 @@ public sealed partial class MainWindow : Window
         if (_nowPlaying is not null && NowPlayingHost.Visibility == Visibility.Visible) ShowNowPlaying(false);
         if (ContentFrame.CurrentSourcePageType == page && Equals(CurrentParameter, parameter)) return;
         CurrentParameter = parameter;
-        ContentFrame.Navigate(page, parameter, new EntranceNavigationTransitionInfo());
+        ContentFrame.Navigate(page, parameter, new SuppressNavigationTransitionInfo());
     }
 
     private object? CurrentParameter { get; set; }

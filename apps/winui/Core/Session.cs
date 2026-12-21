@@ -28,6 +28,8 @@ internal static partial class Session
     public static NetworkStatus? Network { get; private set; }
     /// <summary>Counts library changes, so a cached page knows whether what it shows is still current.</summary>
     public static long LibraryGeneration { get; private set; }
+    /// <summary>Counts playlist catalog changes, so cached playlist pages reload only when playlists changed.</summary>
+    public static long PlaylistsGeneration { get; private set; }
     public static bool HasGenres { get; private set; } = true;
     public static ConfigView? ConfigView { get; private set; }
     /// <summary>The newest config revision seen from this daemon; a restarted daemon counts from zero again.</summary>
@@ -129,6 +131,7 @@ internal static partial class Session
             var catalog = await Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(), cancellationToken: linked.Token);
             if (generation != _playlistsGeneration || linked.IsCancellationRequested) return;
             Playlists = catalog;
+            PlaylistsGeneration++;
             PlaylistsChanged?.Invoke();
         }
         catch (RpcException)

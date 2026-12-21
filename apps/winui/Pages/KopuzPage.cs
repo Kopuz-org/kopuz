@@ -16,7 +16,9 @@ public class KopuzPage : Page
     private readonly List<TrackSet> _sets = [];
     private readonly List<IResumableFeed> _feeds = [];
     private long _loaded = -1;
+    private long _loadedPlaylists = -1;
     private string? _loadedLocale;
+    private Look? _styledLook;
     private bool _styled;
 
     /// <summary>The Kopuz look sets page titles heavy and large, as the GPUI app does; Windows keeps Segoe's title ramp.</summary>
@@ -51,9 +53,17 @@ public class KopuzPage : Page
         {
             _styled = true;
             Loading += (_, _) => UiText.Apply(this);
-            Loaded += (_, _) => { StyleTitles(this); UiText.Apply(this); };
+            Loaded += (_, _) =>
+            {
+                if (_styledLook != Session.Window.Look)
+                {
+                    _styledLook = Session.Window.Look;
+                    StyleTitles(this);
+                }
+                UiText.Apply(this);
+            };
         }
-        var revisit = args.NavigationMode == NavigationMode.Back && Parameter is not null && Equals(Parameter, args.Parameter);
+        var revisit = _loaded >= 0 && Equals(Parameter, args.Parameter);
         Parameter = args.Parameter;
         _visit?.Cancel();
         _visit?.Dispose();
@@ -63,7 +73,10 @@ public class KopuzPage : Page
         Session.FavoritesChanged += RefreshRows;
         Session.Daemon.TrackChanged += RefreshRows;
         Session.Daemon.PropertyChanged += OnDaemonChanged;
-        if (revisit && NavigationCacheMode != NavigationCacheMode.Disabled && _loaded == Session.LibraryGeneration && _loadedLocale == WireText.ActiveLocale)
+        var currentLibrary = !ReloadsOnLibrary || _loaded == Session.LibraryGeneration;
+        var currentPlaylists = !ReloadsOnPlaylists || _loadedPlaylists == Session.PlaylistsGeneration;
+        if (revisit && Session.Daemon.Connected && NavigationCacheMode != NavigationCacheMode.Disabled
+            && currentLibrary && currentPlaylists && _loadedLocale == WireText.ActiveLocale)
         {
             // The kept feeds' token died with the last visit; give them this visit's so they can page on.
             var resumed = CancellationTokenSource.CreateLinkedTokenSource(_visit.Token);
@@ -149,11 +162,13 @@ public class KopuzPage : Page
             _sets.Clear();
             _feeds.Clear();
             var generation = Session.LibraryGeneration;
+            var playlists = Session.PlaylistsGeneration;
             await LoadAsync(load.Token);
             if (!load.IsCancellationRequested)
             {
                 UiText.Apply(this);
                 _loaded = generation;
+                _loadedPlaylists = playlists;
                 _loadedLocale = WireText.ActiveLocale;
             }
         }
