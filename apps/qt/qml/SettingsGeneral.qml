@@ -71,10 +71,13 @@ SettingsPane {
         }
         SettingChoice {
             visible: !pane.setupSection
+            objectName: "settingsUiStyle"
             title: Api.t("ui_style")
-            setting: "uiStyle"
-            value: Store.config.uiStyle || "UI_STYLE_NORMAL"
+            lockKey: "uiStyle"
+            preferenceLock: "customStyle"
+            value: Theme.styleValue
             options: Theme.styles
+            onChosen: value => Theme.selectStyle(value)
         }
         SettingRow {
             visible: !pane.setupSection

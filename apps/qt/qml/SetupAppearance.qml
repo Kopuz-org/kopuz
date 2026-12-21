@@ -10,7 +10,7 @@ ColumnLayout {
         {value:"left",label:Api.t("interface_sheet_side_left")},
         {value:"right",label:Api.t("interface_sheet_side_right")}
     ]
-    readonly property string styleLock: Store.lockFor("uiStyle")
+    readonly property string styleLock: Store.lockFor("uiStyle") || UiPrefs.lockFor("customStyle")
     property int previousBlur: Store.config.coverArtBlur || 40
     function backdrop(value) {
         if (Store.config.coverArtBlur) previousBlur = Store.config.coverArtBlur
@@ -18,8 +18,14 @@ ColumnLayout {
     }
 
     function pickStyle(value) {
-        if (!styleLock && Store.config.uiStyle !== value)
-            Store.setConfig("uiStyle", value)
+        if (!styleLock)
+            Theme.selectStyle(value)
+    }
+
+    function baseNote(base) {
+        if (base === "material") return Api.t("qt_material")
+        if (base === "vaxry") return Api.t("ui_vaxry")
+        return Api.t("ui_style_kopuz")
     }
 
     AppText {
@@ -32,7 +38,7 @@ ColumnLayout {
     GridLayout {
         id: styles
         objectName: "setupStyles"
-        columns: look.width < Theme.font.normal * 38 ? 1 : 3
+        columns: look.width < Theme.font.normal * 38 ? 1 : Math.min(4, 3 + UiPrefs.customStyleList.length)
         enabled: !look.styleLock
         Layout.fillWidth: true
         columnSpacing: Theme.spacing.larger
@@ -40,23 +46,37 @@ ColumnLayout {
         StyleCard {
             title: Api.t("ui_style_kopuz")
             note: Api.t("qt_classic")
-            chosen: !Theme.material && !Theme.sectioned
+            chosen: !UiPrefs.activeStyle && !Theme.material && !Theme.sectioned
             material: false
             onPicked: look.pickStyle("UI_STYLE_NORMAL")
         }
         StyleCard {
             title: Api.t("ui_vaxry")
             note: [Api.t("settings_layout_sidebar"), Api.t("library_density_compact")].join(" · ")
-            chosen: Theme.sectioned
+            chosen: !UiPrefs.activeStyle && Theme.sectioned
             sectioned: true
             onPicked: look.pickStyle("UI_STYLE_VAXRY")
         }
         StyleCard {
             title: Api.t("qt_material")
             note: Api.t("qt_expressive")
-            chosen: Theme.material
+            chosen: !UiPrefs.activeStyle && Theme.material
             material: true
             onPicked: look.pickStyle("UI_STYLE_MATERIAL3")
+        }
+        Repeater {
+            model: UiPrefs.customStyleList
+            delegate: StyleCard {
+                required property var modelData
+                objectName: "customStyleCard." + modelData.id
+                title: modelData.name || modelData.id
+                note: look.baseNote(modelData.base)
+                chosen: Theme.styleValue === "custom:" + modelData.id
+                material: modelData.base === "material"
+                sectioned: modelData.base === "vaxry"
+                accentOverride: modelData.values?.accentColor || modelData.defaults?.accentColor || ""
+                onPicked: look.pickStyle("custom:" + modelData.id)
+            }
         }
     }
     SettingsCard {
@@ -128,6 +148,7 @@ ColumnLayout {
         property bool chosen: false
         property bool material: false
         property bool sectioned: false
+        property string accentOverride: ""
         signal picked
 
         Layout.fillWidth: true
@@ -153,7 +174,7 @@ ColumnLayout {
 
             Rectangle {
                 Layout.fillWidth: true
-                visible: styles.columns === 3
+                visible: styles.columns > 1
                 Layout.fillHeight: true
                 radius: Theme.rounding.normal
                 clip: true
@@ -255,7 +276,7 @@ ColumnLayout {
                         width: card.material ? 26 : 18
                         height: 18
                         radius: card.material ? 6 : 9
-                        color: card.material ? "#d0bcff" : "#ffffff"
+                        color: card.accentOverride || (card.material ? "#d0bcff" : "#ffffff")
                     }
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
@@ -263,7 +284,7 @@ ColumnLayout {
                         width: 18
                         height: 18
                         radius: card.material ? 5 : 3
-                        color: card.material ? "#4f378b" : "#d9842f"
+                        color: card.accentOverride ? Theme.alpha(card.accentOverride, 0.5) : (card.material ? "#4f378b" : "#d9842f")
                     }
                 }
             }

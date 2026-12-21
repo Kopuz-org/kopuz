@@ -30,6 +30,7 @@ const SIZES: Kind = Choice("small medium large");
 
 // File name, UiPrefs key, accepted values. This also drives the copyable TOML reference.
 const OPTIONS: &[(&str, &str, Kind)] = &[
+    ("appearance.style", "customStyle", Text),
     (
         "appearance.mode",
         "appearance",
@@ -182,10 +183,36 @@ impl Kind {
     }
 }
 
+#[derive(Default, Clone)]
+struct StyleLayer {
+    name: Option<String>,
+    base: Option<String>,
+    defaults: Map<String, Value>,
+    values: Map<String, Value>,
+}
+
 #[derive(Default)]
 struct Layer {
     defaults: Map<String, Value>,
     values: Map<String, Value>,
+    style_overrides: BTreeMap<String, StyleLayer>,
+    styles: BTreeMap<String, StyleLayer>,
+}
+
+fn builtin_style_key(id: &str) -> Option<&'static str> {
+    match id.to_ascii_lowercase().as_str() {
+        "kopuz" | "normal" => Some("kopuz"),
+        "vaxry" => Some("vaxry"),
+        "material" | "material3" => Some("material"),
+        _ => None,
+    }
+}
+
+fn valid_style_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn parse(text: &str) -> Result<Layer, String> {
@@ -197,13 +224,69 @@ fn parse(text: &str) -> Result<Layer, String> {
         read_groups(
             defaults.as_table().ok_or("expected [defaults]")?,
             &mut layer.defaults,
+            true,
         )?;
     }
-    read_groups(&table, &mut layer.values)?;
+    if let Some(styles) = table.remove("styles") {
+        let styles = styles.as_table().ok_or("expected [styles]")?;
+        for (id, entry) in styles {
+            if !valid_style_id(id) {
+                return Err(format!("invalid style id '{id}'"));
+            }
+            let mut entries = entry
+                .as_table()
+                .ok_or_else(|| format!("expected [styles.{id}]"))?
+                .clone();
+            let mut style = StyleLayer::default();
+            let builtin = builtin_style_key(id);
+            if let Some(name) = entries.remove("name") {
+                if builtin.is_some() {
+                    return Err(format!("built-in style '{id}' cannot set name"));
+                }
+                let text = name
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| format!("styles.{id}.name expects a non-empty string"))?;
+                style.name = Some(text.trim().to_owned());
+            }
+            if let Some(base) = entries.remove("base") {
+                if builtin.is_some() {
+                    return Err(format!("built-in style '{id}' cannot set base"));
+                }
+                let text = base
+                    .as_str()
+                    .and_then(builtin_style_key)
+                    .ok_or_else(|| format!("styles.{id}.base expects kopuz | vaxry | material"))?;
+                style.base = Some(text.to_owned());
+            }
+            if let Some(defaults) = entries.remove("defaults") {
+                read_groups(
+                    defaults
+                        .as_table()
+                        .ok_or_else(|| format!("expected [styles.{id}.defaults]"))?,
+                    &mut style.defaults,
+                    false,
+                )?;
+            }
+            read_groups(&entries, &mut style.values, false)?;
+            if let Some(key) = builtin {
+                let target = layer.style_overrides.entry(key.to_owned()).or_default();
+                target.defaults.extend(style.defaults);
+                target.values.extend(style.values);
+            } else {
+                layer.styles.insert(id.clone(), style);
+            }
+        }
+    }
+    read_groups(&table, &mut layer.values, true)?;
     Ok(layer)
 }
 
-fn read_groups(groups: &toml::Table, settings: &mut Map<String, Value>) -> Result<(), String> {
+fn read_groups(
+    groups: &toml::Table,
+    settings: &mut Map<String, Value>,
+    allow_style_select: bool,
+) -> Result<(), String> {
     for (group, entries) in groups {
         let entries = entries
             .as_table()
@@ -233,6 +316,9 @@ fn read_groups(groups: &toml::Table, settings: &mut Map<String, Value>) -> Resul
         }
         for (name, value) in entries {
             let path = format!("{group}.{name}");
+            if !allow_style_select && path == "appearance.style" {
+                return Err("appearance.style cannot be nested inside [styles.*]".into());
+            }
             let Some((_, key, kind)) = OPTIONS.iter().find(|(option, _, _)| *option == path) else {
                 return Err(format!("unknown option {path}"));
             };
@@ -361,6 +447,16 @@ impl Files {
         let mut defaults = Map::new();
         let mut values = Map::new();
         let mut locks = Map::new();
+        #[derive(Default)]
+        struct MergedStyle {
+            name: Option<String>,
+            base: Option<String>,
+            defaults: Map<String, Value>,
+            values: Map<String, Value>,
+            locks: Map<String, Value>,
+        }
+        let mut merged_overrides: BTreeMap<String, MergedStyle> = BTreeMap::new();
+        let mut merged_styles: BTreeMap<String, MergedStyle> = BTreeMap::new();
         let main = self.good.get_key_value(path);
         for (file, layer) in main
             .into_iter()
@@ -371,11 +467,64 @@ impl Files {
             for key in layer.values.keys() {
                 locks.insert(key.clone(), json!(file));
             }
+            for (id, style) in &layer.style_overrides {
+                let target = merged_overrides.entry(id.clone()).or_default();
+                target.defaults.extend(style.defaults.clone());
+                target.values.extend(style.values.clone());
+                for key in style.values.keys() {
+                    target.locks.insert(key.clone(), json!(file));
+                }
+            }
+            for (id, style) in &layer.styles {
+                let target = merged_styles.entry(id.clone()).or_default();
+                if let Some(name) = &style.name {
+                    target.name = Some(name.clone());
+                }
+                if let Some(base) = &style.base {
+                    target.base = Some(base.clone());
+                }
+                target.defaults.extend(style.defaults.clone());
+                target.values.extend(style.values.clone());
+                for key in style.values.keys() {
+                    target.locks.insert(key.clone(), json!(file));
+                }
+            }
         }
+        let style_overrides: Map<String, Value> = merged_overrides
+            .into_iter()
+            .map(|(id, style)| {
+                (
+                    id,
+                    json!({
+                        "defaults": style.defaults,
+                        "values": style.values,
+                        "locks": style.locks,
+                    }),
+                )
+            })
+            .collect();
+        let styles: Map<String, Value> = merged_styles
+            .into_iter()
+            .map(|(id, style)| {
+                let name = style.name.unwrap_or_else(|| id.clone());
+                let base = style.base.unwrap_or_else(|| "kopuz".into());
+                (
+                    id.clone(),
+                    json!({
+                        "id": id,
+                        "name": name,
+                        "base": base,
+                        "defaults": style.defaults,
+                        "values": style.values,
+                        "locks": style.locks,
+                    }),
+                )
+            })
+            .collect();
         for error in &errors {
             tracing::warn!(%error, "could not load Qt configuration");
         }
-        Some(json!({"path": path, "defaults": defaults, "values": values, "locks": locks, "error": errors.join("\n")}).to_string())
+        Some(json!({"path": path, "defaults": defaults, "values": values, "locks": locks, "styleOverrides": style_overrides, "styles": styles, "error": errors.join("\n")}).to_string())
     }
 }
 
@@ -448,9 +597,115 @@ mod tests {
             "home.dial_rows = 0",
             "shortcuts.player.next = ['Ctrl+N']",
             "navigation.hidden = ['lyrics']",
+            "[styles.material]\nname = 'Clash'",
+            "[styles.kopuz]\nbase = 'material'",
+            "[styles.studio]\nbase = 'unknown'",
+            "[styles.studio]\nname = '   '",
+            "[styles.studio.appearance]\nstyle = 'other'",
+            "[styles.'bad id']\nname = 'Bad'",
         ] {
             assert!(parse(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn builtin_style_overrides_and_discrete_custom_styles_layer_across_dropins() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("qt.toml");
+        let dropins = dir.path().join("qt.d");
+        fs::create_dir(&dropins).unwrap();
+        fs::write(
+            &path,
+            r##"
+[defaults.appearance]
+style = "studio"
+
+[styles.normal.appearance]
+corner_radius = 6
+
+[styles.vaxry.player]
+quality = true
+
+[styles.material3.sidebar]
+expanded = true
+
+[styles.material.defaults.appearance]
+ambient = "glow"
+
+[styles.studio]
+name = "Studio"
+base = "material"
+
+[styles.studio.sidebar]
+width = 280
+covers = true
+
+[styles.studio.defaults.appearance]
+accent_color = "#e68a5c"
+"##,
+        )
+        .unwrap();
+        let dropin = dropins.join("10-studio.toml");
+        fs::write(
+            &dropin,
+            r#"
+[styles.kopuz.appearance]
+corner_radius = 8
+
+[styles.studio.sidebar]
+width = 304
+
+[styles.minimal]
+name = "Minimal"
+base = "normal"
+
+[styles.minimal.appearance]
+corner_radius = 4
+"#,
+        )
+        .unwrap();
+        let mut files = Files::default();
+        let loaded = snapshot(&mut files, &path);
+        assert_eq!(loaded["error"], "");
+        assert_eq!(loaded["defaults"]["customStyle"], "studio");
+        assert_eq!(
+            loaded["styleOverrides"]["kopuz"]["values"]["cornerRadius"],
+            8
+        );
+        assert_eq!(
+            loaded["styleOverrides"]["kopuz"]["locks"]["cornerRadius"],
+            json!(dropin)
+        );
+        assert_eq!(loaded["styleOverrides"]["vaxry"]["values"]["quality"], true);
+        assert_eq!(
+            loaded["styleOverrides"]["material"]["values"]["railExpanded"],
+            true
+        );
+        assert_eq!(
+            loaded["styleOverrides"]["material"]["defaults"]["ambient"],
+            "glow"
+        );
+        assert!(loaded["styles"].get("kopuz").is_none());
+        assert!(loaded["styles"].get("material").is_none());
+        assert_eq!(loaded["styles"]["studio"]["name"], "Studio");
+        assert_eq!(loaded["styles"]["studio"]["base"], "material");
+        assert_eq!(loaded["styles"]["studio"]["values"]["panelWidth"], 304);
+        assert_eq!(loaded["styles"]["studio"]["values"]["playlistCovers"], true);
+        assert_eq!(
+            loaded["styles"]["studio"]["defaults"]["accentColor"],
+            "#e68a5c"
+        );
+        assert_eq!(
+            loaded["styles"]["studio"]["locks"]["panelWidth"],
+            json!(dropin)
+        );
+        assert_eq!(
+            loaded["styles"]["studio"]["locks"]["playlistCovers"],
+            json!(path)
+        );
+        assert_eq!(loaded["styles"]["minimal"]["name"], "Minimal");
+        assert_eq!(loaded["styles"]["minimal"]["base"], "kopuz");
+        assert_eq!(loaded["styles"]["minimal"]["values"]["cornerRadius"], 4);
     }
 
     #[test]

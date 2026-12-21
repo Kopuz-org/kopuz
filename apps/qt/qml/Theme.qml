@@ -7,18 +7,45 @@ Item {
     id: theme
     visible: false
 
-    readonly property bool material: forced ? forced === "material" : Store.config.uiStyle === "UI_STYLE_MATERIAL3"
-    readonly property bool sectioned: forced ? forced === "vaxry" : Store.config.uiStyle === "UI_STYLE_VAXRY"
+    readonly property string activeBase: {
+        if (forced)
+            return UiPrefs.customStyles[forced]?.base || forced
+        if (UiPrefs.activeStyle)
+            return UiPrefs.activeStyle.base || "kopuz"
+        if (Store.config.uiStyle === "UI_STYLE_MATERIAL3")
+            return "material"
+        if (Store.config.uiStyle === "UI_STYLE_VAXRY")
+            return "vaxry"
+        return "kopuz"
+    }
+    readonly property bool material: activeBase === "material"
+    readonly property bool sectioned: activeBase === "vaxry"
     readonly property bool kopuz: !material && !sectioned
     readonly property real trackHeight: sectioned || UiPrefs.compact ? 44 : 56
     readonly property real trackImage: sectioned ? 32 : UiPrefs.compact ? 34 : 40
     readonly property real heroSize: sectioned ? 176 : 232
     readonly property real playerHeight: sectioned ? 64 : 92
+    readonly property string styleValue: UiPrefs.activeStyle ? "custom:" + UiPrefs.activeStyle.id : (Store.config.uiStyle || "UI_STYLE_NORMAL")
     readonly property var styles: [
         { value: "UI_STYLE_NORMAL", label: Api.t("ui_style_kopuz") },
         { value: "UI_STYLE_VAXRY", label: Api.t("ui_vaxry") },
         { value: "UI_STYLE_MATERIAL3", label: Api.t("qt_material") }
-    ]
+    ].concat(UiPrefs.customStyleList.map(style => ({
+        value: "custom:" + style.id,
+        label: style.name || style.id
+    })))
+    function selectStyle(value) {
+        if (Store.lockFor("uiStyle") || UiPrefs.locked("customStyle"))
+            return
+        if (String(value).startsWith("custom:")) {
+            UiPrefs.set("customStyle", String(value).slice(7))
+            return
+        }
+        if (UiPrefs.configuredStyle)
+            UiPrefs.set("customStyle", "")
+        if (Store.config.uiStyle !== value)
+            Store.setConfig("uiStyle", value)
+    }
     property string forced: ""
     readonly property string themeName: Store.config.theme || "default"
     readonly property string source: {

@@ -5,7 +5,7 @@ import Kopuz
 QtObject {
     id: prefs
     readonly property var builtin: ({
-        accentColor: "", cornerRadius: -1, spacingUnit: 0, heroImage: "", dialRows: 2,
+        customStyle: "", accentColor: "", cornerRadius: -1, spacingUnit: 0, heroImage: "", dialRows: 2,
         controlsUpTop: false, playerZoom: 1, navPosition: "",
         themeSource: "style", appearance: "style", automaticFrame: true,
         motion: "full", accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
@@ -24,12 +24,33 @@ QtObject {
     })
     // Keep saved values separate so dropping a file immediately reveals the user's choices.
     readonly property var config: Daemon.customization ? JSON.parse(Daemon.customization) : ({})
-    readonly property var defaults: Object.assign({}, builtin, config.defaults)
+    readonly property var styleOverrides: config.styleOverrides || ({})
+    readonly property var customStyles: config.styles || ({})
+    readonly property var customStyleList: Object.values(customStyles)
+    readonly property string configuredStyle: config.values?.customStyle ?? saved.customStyle ?? config.defaults?.customStyle ?? ""
+    readonly property string forcedStyle: Theme.forced && customStyles[Theme.forced] ? Theme.forced : ""
+    readonly property string builtinStyleKey: {
+        if (Theme.forced === "material" || (!Theme.forced && Store.config.uiStyle === "UI_STYLE_MATERIAL3"))
+            return "material"
+        if (Theme.forced === "vaxry" || (!Theme.forced && Store.config.uiStyle === "UI_STYLE_VAXRY"))
+            return "vaxry"
+        return "kopuz"
+    }
+    readonly property string activeStyleId: {
+        if (Theme.forced)
+            return forcedStyle
+        if (Store.lockFor("uiStyle"))
+            return ""
+        return configuredStyle && customStyles[configuredStyle] ? configuredStyle : ""
+    }
+    readonly property var activeStyle: activeStyleId ? customStyles[activeStyleId] || null : null
+    readonly property var activeLayer: activeStyle || styleOverrides[builtinStyleKey] || null
+    readonly property var defaults: Object.assign({}, builtin, config.defaults, activeLayer?.defaults)
     property var saved: ({})
-    readonly property var values: Object.assign({}, defaults, saved, config.values)
-    function locked(key) { return !!config.locks?.[key] }
+    readonly property var values: Object.assign({}, defaults, saved, activeLayer?.values, config.values)
+    function locked(key) { return !!(config.locks?.[key] || activeLayer?.locks?.[key]) }
     function lockFor(key) {
-        const path = config.locks?.[key]
+        const path = config.locks?.[key] || activeLayer?.locks?.[key]
         return path ? Api.t("setting_locked_by_file", { path }) : ""
     }
     function copyToml() {

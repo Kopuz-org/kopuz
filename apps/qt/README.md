@@ -224,6 +224,14 @@ Set `KOPUZ_QT_CONFIG_PATH` to select another file. For example,
 - In `[shortcuts]`, quote command IDs, for example
   `"view.lyrics" = ["Ctrl+Shift+L"]`. An empty list clears a binding. The
   shortcuts table is one preference, so a later table replaces the whole map.
+- Scope options to a single built-in style under `[styles.kopuz.*]` (alias
+  `normal`), `[styles.vaxry.*]` or `[styles.material.*]` (alias `material3`),
+  including `[styles.<name>.defaults.*]`. Unified top-level sections apply to
+  every style.
+- Add discrete selectable styles alongside Kopuz, Vaxry and Material 3
+  Expressive under `[styles.<id>]` with optional `name` and
+  `base = "kopuz" | "vaxry" | "material"`. Select one from Settings → General,
+  Setup → Appearance, or `appearance.style = "<id>"`.
 - Shared settings such as language and UI style still live in `settings.toml`.
   The Vaxry style keeps its fixed navigation groups.
 

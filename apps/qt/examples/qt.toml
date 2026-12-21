@@ -41,3 +41,22 @@ lyrics_size = 110
 # Quote dotted command IDs. An empty array unbinds a command.
 # [shortcuts]
 # "view.lyrics" = ["Ctrl+Shift+L"]
+
+# Style-specific overrides apply only when that built-in style is active
+# (kopuz / normal, vaxry, or material / material3).
+# [styles.material.sidebar]
+# expanded = true
+
+# Discrete custom styles appear in Settings -> General and Setup -> Appearance
+# alongside Kopuz, Vaxry and Material 3 Expressive.
+# [styles.studio]
+# name = "Studio"
+# base = "material"
+#
+# [styles.studio.sidebar]
+# expanded = true
+# covers = true
+#
+# [styles.studio.defaults.appearance]
+# accent_color = "#e68a5c"
+# ambient = "glow"

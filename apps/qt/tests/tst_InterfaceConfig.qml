@@ -10,6 +10,8 @@ TestCase {
     visible: true
     when: windowShown
     Component { id: settings; SettingsInterface { anchors.fill: parent } }
+    Component { id: general; SettingsGeneral { anchors.fill: parent } }
+    Component { id: setupLook; SetupAppearance { width: 960 } }
     Component { id: home; HomePage { anchors.fill: parent } }
     Component { id: dial; QuickDial { width: 800 } }
     Component { id: main; Main { visible: false } }
@@ -126,5 +128,89 @@ TestCase {
         compare(tiles.perPage, tiles.columns * 3)
         configure({ hiddenFeed: ["hero"] })
         tryVerify(() => !view.featured && !findChild(view, "heroCover"))
+    }
+
+    function test_discreteCustomStyles() {
+        Daemon.customization = JSON.stringify({
+            path: "/config/qt.toml",
+            defaults: {},
+            values: { trayLyrics: true },
+            locks: { trayLyrics: "/config/qt.toml" },
+            styleOverrides: {
+                kopuz: {
+                    defaults: { density: "compact" },
+                    values: { cornerRadius: 5 },
+                    locks: { cornerRadius: "/config/qt.toml" }
+                },
+                vaxry: {
+                    defaults: {},
+                    values: { cornerRadius: 2, quality: true },
+                    locks: { cornerRadius: "/config/qt.toml", quality: "/config/qt.toml" }
+                },
+                material: {
+                    defaults: { ambient: "glow" },
+                    values: { railExpanded: true, cornerRadius: 22 },
+                    locks: { railExpanded: "/config/qt.toml", cornerRadius: "/config/qt.toml" }
+                }
+            },
+            styles: {
+                studio: {
+                    id: "studio",
+                    name: "Studio",
+                    base: "material",
+                    defaults: { quality: true },
+                    values: { panelWidth: 292, cornerRadius: 18, accentColor: "#e68a5c" },
+                    locks: { panelWidth: "/config/qt.toml", cornerRadius: "/config/qt.toml", accentColor: "/config/qt.toml" }
+                }
+            }
+        })
+        compare(Theme.styles.length, 4)
+        compare(Theme.styles[3].value, "custom:studio")
+        compare(Theme.styles[3].label, "Studio")
+        // Built-in Kopuz (normal) gets kopuz-only overrides + unified values.
+        verify(!Theme.material && !Theme.sectioned)
+        compare(UiPrefs.values.cornerRadius, 5)
+        compare(UiPrefs.values.density, "compact")
+        verify(UiPrefs.values.trayLyrics)
+        verify(!UiPrefs.values.railExpanded)
+        compare(UiPrefs.values.panelWidth, 260)
+
+        // Material 3 Expressive gets material-only overrides + unified values.
+        Theme.selectStyle("UI_STYLE_MATERIAL3")
+        verify(Theme.material)
+        compare(UiPrefs.values.cornerRadius, 22)
+        verify(UiPrefs.values.railExpanded)
+        compare(UiPrefs.values.ambient, "glow")
+        verify(UiPrefs.values.trayLyrics)
+
+        // Discrete custom style gets its own overrides + unified values, without built-in overrides.
+        Theme.selectStyle("custom:studio")
+        compare(Theme.styleValue, "custom:studio")
+        verify(Theme.material)
+        compare(UiPrefs.values.panelWidth, 292)
+        compare(UiPrefs.values.cornerRadius, 18)
+        verify(UiPrefs.values.quality)
+        verify(!UiPrefs.values.railExpanded)
+        verify(UiPrefs.values.trayLyrics)
+        verify(UiPrefs.locked("panelWidth"))
+        compare(String(Theme.primary), "#e68a5c")
+
+        const setup = createTemporaryObject(setupLook, test)
+        const card = findChild(setup, "customStyleCard.studio")
+        verify(!!card && card.chosen)
+
+        const gen = createTemporaryObject(general, test)
+        const row = findChild(gen, "settingsUiStyle")
+        compare(row.value, "custom:studio")
+
+        // Vaxry gets vaxry-only overrides + unified values.
+        Theme.selectStyle("UI_STYLE_VAXRY")
+        compare(Theme.styleValue, "UI_STYLE_VAXRY")
+        verify(Theme.sectioned && !Theme.material)
+        compare(UiPrefs.values.cornerRadius, 2)
+        verify(UiPrefs.values.quality)
+        compare(UiPrefs.values.panelWidth, 260)
+        verify(!UiPrefs.locked("panelWidth"))
+        verify(UiPrefs.values.trayLyrics)
     }
 }
