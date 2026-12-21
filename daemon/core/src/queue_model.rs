@@ -158,6 +158,10 @@ impl QueueModel {
     fn push_history_dedup(&mut self) {
         if self.history.last() != Some(&self.current) {
             self.history.push(self.current);
+            if self.history.len() > 512 {
+                let excess = self.history.len() - 512;
+                self.history.drain(..excess);
+            }
         }
     }
 

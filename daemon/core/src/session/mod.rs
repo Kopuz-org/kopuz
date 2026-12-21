@@ -449,6 +449,7 @@ impl SessionHandle {
             position_token: None,
             stalled: None,
             buffered: Vec::new(),
+            last_buffer_emit: None,
             error: None,
             rev: 0,
             queue_rev: 0,
@@ -928,6 +929,7 @@ struct Session {
     /// The session the engine reports stalled: its anchor stands still until audio flows again.
     stalled: Option<u64>,
     buffered: Vec<BufferedRange>,
+    last_buffer_emit: Option<(u64, Instant)>,
     error: Option<api::ErrorBody>,
     rev: u64,
     queue_rev: u64,
@@ -1266,7 +1268,10 @@ impl Session {
                 self.keep_queued_stations();
                 self.station_registry = registry;
             }
-            SessionCmd::SetActiveSource(source) => self.active_source = source,
+            SessionCmd::SetActiveSource(source) => {
+                self.active_source = source;
+                self.counterparts.clear();
+            }
             SessionCmd::ClearError => {
                 self.error = None;
                 self.publish(state_tx, false);
@@ -1351,6 +1356,9 @@ impl Session {
                 }
             }
             SessionCmd::CounterpartFound { uid, counterpart } => {
+                if self.counterparts.len() >= 512 {
+                    self.counterparts.clear();
+                }
                 self.counterparts
                     .insert(uid.clone(), Some(counterpart.as_ref().clone()));
                 if self.learn_counterpart(&uid, *counterpart) {
@@ -3077,6 +3085,19 @@ impl Session {
                 total: Some(total),
             },
         );
+        let now = Instant::now();
+        let complete = event.end >= total;
+        let should_emit = complete
+            || match self.last_buffer_emit {
+                Some((token, at)) if token == event.token => {
+                    now.duration_since(at) >= Duration::from_millis(200)
+                }
+                _ => true,
+            };
+        if !should_emit {
+            return;
+        }
+        self.last_buffer_emit = Some((event.token, now));
         self.emit(ApiEvent::PlayerBuffered {
             token: event.token,
             ranges: self.buffered.clone(),

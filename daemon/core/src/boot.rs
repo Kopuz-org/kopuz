@@ -187,6 +187,16 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
                     _ = downloads_pruned.notified() => {}
                     _ = cache_changed.notified() => {}
                 }
+                // Coalesce bursts from track caching + eviction + prefetch into one invalidation.
+                let debounce = tokio::time::sleep(std::time::Duration::from_millis(400));
+                tokio::pin!(debounce);
+                loop {
+                    tokio::select! {
+                        _ = &mut debounce => break,
+                        _ = downloads_pruned.notified() => {}
+                        _ = cache_changed.notified() => {}
+                    }
+                }
                 session.invalidate(api::Table::Tracks);
                 session.invalidate(api::Table::Albums);
             }
