@@ -171,7 +171,7 @@ struct AppAppearance: ViewModifier {
         let track = config.theme == "album-art" ? Daemon.shared.track : nil
         let art = track?.hasArtwork == true ? track?.artwork : nil
         let path = config.theme == "live" ? config.liveThemePath : nil
-        let bg = ThemeColors.background(for: config, live: live).flatMap(Color.init(hex:))
+        let bg = contrast == .increased ? nil : ThemeColors.background(for: config, live: live).flatMap(Color.init(hex:))
         let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(samples, scheme: scheme) : nil
         let vars = config.theme == "live" ? live : (bg == nil ? [:] : ThemeColors.vars(for: config))
         let palette: [String: Color] = contrast == .increased ? [:] : vars.compactMapValues(Color.init(hex:))
@@ -272,7 +272,7 @@ struct ThemedGlassButton: ViewModifier {
 
     func body(content: Content) -> some View {
         if !prominent {
-            content.buttonStyle(.glass).tint(tint)
+            content.buttonStyle(.glass)
         } else if active, let accent = colors["accent"] {
             content.buttonStyle(.glassProminent)
                 .foregroundStyle(ThemeColors.scheme(accent) == .light ? Color.black : Color.white)
@@ -299,6 +299,7 @@ struct ArtworkBackground: View {
 struct AppearanceSettings: View {
     private var prefs: Preferences { .shared }
     @State private var editing = false
+    @State private var editingNew = false
     @State private var community = false
     @State private var removing = false
     @State private var error: String?
@@ -306,6 +307,10 @@ struct AppearanceSettings: View {
     var body: some View {
         let config = prefs.config
         let custom = config.customThemes[config.theme]
+        let normalizedTheme = (config.theme.isEmpty || config.theme == "default") ? "system" : config.theme
+        let knownTheme = ["system", "album-art", "live"].contains(normalizedTheme)
+            || ThemeColors.builtIns.dropFirst().contains(where: { $0.id == normalizedTheme })
+            || config.customThemes[normalizedTheme] != nil
         SettingsForm {
             Section {
                 Picker(fluent("language"), selection: prefs.binding(\.language) { .language($0) }) {
@@ -318,8 +323,11 @@ struct AppearanceSettings: View {
                     .foregroundStyle(.secondary)
             }
             Section("Theme") {
-                Picker("Colors", selection: prefs.binding(\.theme) { .theme($0) }) {
-                    Text("System").tag(config.theme == "default" ? "default" : "system")
+                Picker("Colors", selection: Binding(
+                    get: { normalizedTheme },
+                    set: { value in prefs.edit(.theme(value)) { $0.theme = value } }
+                )) {
+                    Text("System").tag("system")
                     Text("Album Artwork").tag("album-art")
                     Text("Live Theme").tag("live")
                     Divider()
@@ -332,34 +340,63 @@ struct AppearanceSettings: View {
                             Text(config.customThemes[id]?.name ?? id).tag(id)
                         }
                     }
+                    if !knownTheme {
+                        Divider()
+                        Text(normalizedTheme).tag(normalizedTheme)
+                    }
                 }.setting(.theme)
                 if config.theme == "live" {
                     LabeledContent("JSON File") {
-                        Text(ThemeColors.liveURL(config.liveThemePath).path).lineLimit(1).truncationMode(.middle)
-                        Button("Choose…") { chooseFile(live: true) }
-                        Button("Reset") { prefs.edit(.liveThemePath("")) }
+                        HStack(spacing: 8) {
+                            Text(ThemeColors.liveURL(config.liveThemePath).path)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button("Choose…") { chooseFile(live: true) }
+                            Button("Reset") { prefs.edit(.liveThemePath("")) }
+                        }
                     }.setting(.liveThemePath)
                 }
                 HStack {
-                    Button(custom == nil ? "Create Theme…" : "Edit Theme…") { editing = true }
+                    Button("New Theme…") {
+                        editingNew = true
+                        editing = true
+                    }
+                    if custom != nil {
+                        Button("Edit Theme…") {
+                            editingNew = false
+                            editing = true
+                        }
+                    }
                     Button("Import…") { chooseFile(live: false) }
-                    Button("Export…") { export() }
                     if custom != nil {
                         Button("Delete…", role: .destructive) { removing = true }
+                            .disabled(prefs.lock(.theme) != nil)
                     }
                 }.setting(.customThemes)
-                Button("Browse Community Themes…") { community = true }
-                if let error { Text(error).foregroundStyle(.red) }
+                HStack {
+                    Button("Export Current Theme…") { export() }
+                    Button("Browse Community Themes…") { community = true }
+                }
+                if let error {
+                    Text(error)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .sheet(isPresented: $editing) {
-            ThemeEditor(id: custom == nil ? nil : config.theme, name: custom?.name ?? "", vars: ThemeColors.vars(for: config))
+            ThemeEditor(
+                id: editingNew ? nil : (custom == nil ? nil : config.theme),
+                name: editingNew ? "" : (custom?.name ?? ""),
+                vars: ThemeColors.vars(for: config)
+            )
         }
         .sheet(isPresented: $community) { CommunityThemes() }
         .confirmationDialog("Delete this theme?", isPresented: $removing) {
             Button("Delete", role: .destructive) {
                 prefs.editAll([.theme("default"), .customThemes(.with { $0.delete = .with { $0.name = config.theme } })])
-            }.disabled(prefs.lock(.theme) != nil)
+            }
         }
     }
 
@@ -422,48 +459,69 @@ private struct ThemeEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        GroupedSettingsForm {
-            TextField("Name", text: $name)
-            Section("Colors") {
-                ForEach(ThemeColors.keys, id: \.self) { key in
-                    ColorPicker(key.replacingOccurrences(of: "-", with: " ").capitalized, selection: Binding(
-                        get: { Color(hex: vars[key] ?? "") ?? .primary },
-                        set: { vars[key] = ThemeColors.hex($0) }
-                    ), supportsOpacity: false)
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        let trimmedAuthor = author.trimmingCharacters(in: .whitespaces)
+        VStack(spacing: 0) {
+            GroupedSettingsForm {
+                Section {
+                    TextField("Name", text: $name)
+                }
+                Section("Colors") {
+                    ForEach(ThemeColors.keys, id: \.self) { key in
+                        ColorPicker(key.replacingOccurrences(of: "-", with: " ").capitalized, selection: Binding(
+                            get: { Color(hex: vars[key] ?? "") ?? .primary },
+                            set: { vars[key] = ThemeColors.hex($0) }
+                        ), supportsOpacity: false)
+                    }
+                }
+                Section {
+                    DisclosureGroup("Share with the Community") {
+                        TextField("Author", text: $author)
+                        TextField("Description", text: $details)
+                        Button("Submit…") { confirming = true }
+                            .disabled(submitting || trimmedAuthor.isEmpty || trimmedName.isEmpty)
+                        if let result {
+                            Text(result)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
-            DisclosureGroup("Share with the Community") {
-                TextField("Author", text: $author)
-                TextField("Description", text: $details)
-                Button("Submit…") { confirming = true }.disabled(submitting || author.isEmpty || name.isEmpty)
-                if let result { Text(result) }
+            Divider()
+            HStack {
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Save") {
+                    Preferences.shared.saveTheme(id: id, name: trimmedName, vars: vars)
+                    dismiss()
+                }
+                .disabled(trimmedName.isEmpty)
+                .keyboardShortcut(.defaultAction)
             }
+            .padding(16)
         }
-        .frame(width: 460, height: 480)
+        .frame(width: 460, height: 540)
         .confirmationDialog("Publish this theme, author name and description to the community?", isPresented: $confirming) {
             Button("Submit") { submit() }
         }
-        HStack {
-            Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-            Spacer()
-            Button("Save") {
-                Preferences.shared.saveTheme(id: id, name: name, vars: vars)
-                dismiss()
-            }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty).keyboardShortcut(.defaultAction)
-        }.padding()
     }
 
     private func submit() {
         let submission = Kopuz_V1_ThemeSubmission.with {
-            $0.name = name
-            $0.author = author
-            $0.description_p = details
+            $0.name = name.trimmingCharacters(in: .whitespaces)
+            $0.author = author.trimmingCharacters(in: .whitespaces)
+            $0.description_p = details.trimmingCharacters(in: .whitespaces)
             $0.vars = vars
         }
         submitting = true
         Task {
             defer { submitting = false }
-            guard let api = Daemon.shared.api else { return }
+            guard let api = Daemon.shared.api else {
+                result = fluent("daemon_unreachable")
+                return
+            }
             do {
                 _ = try await api.submitCommunityTheme(submission)
                 result = String(localized: "Theme submitted.")
@@ -478,34 +536,74 @@ private struct CommunityThemes: View {
     @State private var error: String?
 
     var body: some View {
-        VStack {
+        let locked = Preferences.shared.lock(.customThemes)
+        VStack(spacing: 12) {
             Text("Community Themes").font(.headline)
-            if let error { Text(error) }
-            if let catalog {
-                if catalog.hasMarketplaceError { Text(catalog.marketplaceError) }
+            if let locked {
+                LockNote(text: locked)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let error {
+                ContentUnavailableView {
+                    Label("Couldn't Load Themes", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let catalog {
+                if catalog.hasMarketplaceError {
+                    Label(catalog.marketplaceError, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 List(catalog.themes, id: \.id) { theme in
                     HStack {
-                        Circle().fill(Color(hex: theme.vars["accent"] ?? "") ?? .secondary).frame(width: 20)
-                        VStack(alignment: .leading) {
+                        Circle().fill(Color(hex: theme.vars["accent"] ?? "") ?? .secondary).frame(width: 20, height: 20)
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(theme.name).bold()
-                            Text(theme.author).foregroundStyle(.secondary)
-                            Text(theme.description_p).font(.caption)
+                            if !theme.author.isEmpty {
+                                Text(theme.author).font(.callout).foregroundStyle(.secondary)
+                            }
+                            if !theme.description_p.isEmpty {
+                                Text(theme.description_p)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer()
                         Button("Install") {
                             Preferences.shared.saveTheme(id: "community-" + theme.id, name: theme.name, vars: theme.vars)
                             dismiss()
-                        }.setting(.customThemes)
+                        }
+                        .disabled(locked != nil)
                     }
                 }
-                .overlay { if catalog.themes.isEmpty { Text("No themes available") } }
-            } else if error == nil { ProgressView() }
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                .listStyle(.bordered)
+                .overlay {
+                    if catalog.themes.isEmpty {
+                        ContentUnavailableView("No Themes Available", systemImage: "paintpalette")
+                    }
+                }
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
         }
-        .padding()
+        .padding(16)
         .frame(width: 480, height: 420)
         .task {
-            do { catalog = try await Daemon.shared.api?.getCommunityThemes(.init()) }
+            guard let api = Daemon.shared.api else {
+                error = fluent("daemon_unreachable")
+                return
+            }
+            do { catalog = try await api.getCommunityThemes(.init()) }
             catch { self.error = Daemon.describe(error) }
         }
     }

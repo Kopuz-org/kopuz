@@ -239,13 +239,14 @@ extension View {
 
 struct ShortcutsSettings: View {
     private var shortcuts: Shortcuts { .shared }
+    @State private var recording: Command?
 
     var body: some View {
         SettingsForm {
             Section {
                 ForEach(Command.allCases) { command in
                     LabeledContent {
-                        ShortcutRecorder(command: command)
+                        ShortcutRecorder(command: command, recording: $recording)
                     } label: {
                         Text(command.title)
                     }
@@ -255,7 +256,10 @@ struct ShortcutsSettings: View {
                     Text("Click a shortcut, then press the new keys with Command, Control or Option. Delete removes it and Escape cancels.")
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Restore Defaults") { shortcuts.resetAll() }
+                    Button("Restore Defaults") {
+                        recording = nil
+                        shortcuts.resetAll()
+                    }
                 }
             }
         }
@@ -266,41 +270,48 @@ struct ShortcutsSettings: View {
 private struct ShortcutRecorder: View {
     private var shortcuts: Shortcuts { .shared }
     let command: Command
+    @Binding var recording: Command?
     @State private var monitor: Any?
+
+    private var active: Bool { recording == command }
 
     var body: some View {
         HStack(spacing: 6) {
-            if shortcuts.isCustom(command), monitor == nil {
+            if shortcuts.isCustom(command), !active {
                 Button("Reset", systemImage: "arrow.uturn.backward") { shortcuts.reset(command) }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .help("Restore the Standard Shortcut")
             }
             Button {
-                if monitor == nil { record() } else { stop() }
+                if active { recording = nil } else { recording = command }
             } label: {
-                Text(monitor != nil ? String(localized: "Press Keys…") : shortcuts.label(command) ?? String(localized: "None"))
+                Text(active ? String(localized: "Press Keys…") : shortcuts.label(command) ?? String(localized: "None"))
                     .monospacedDigit()
                     .frame(minWidth: 84)
             }
-            .foregroundStyle(monitor != nil ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+        }
+        .onChange(of: active) { _, isActive in
+            if isActive { record() } else { stop() }
         }
         .onDisappear(perform: stop)
     }
 
     private func record() {
+        stop()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let chord = !flags.intersection([.command, .control, .option]).isEmpty
             if event.keyCode == 53 {
-                stop()
+                recording = nil
             } else if event.keyCode == 51, !chord {
                 shortcuts.set(command, to: nil)
-                stop()
+                recording = nil
             } else if chord, let combo = KeyCombo(event: event) {
                 // A bare key would be taken from every text field, so one is never recorded.
                 shortcuts.set(command, to: combo)
-                stop()
+                recording = nil
             } else {
                 NSSound.beep()
             }

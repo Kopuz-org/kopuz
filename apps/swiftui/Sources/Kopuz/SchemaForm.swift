@@ -49,7 +49,7 @@ struct SchemaFields: View {
 
     var body: some View {
         let shown = fields.filter(answers.visible)
-        ForEach(sections(shown), id: \.title) { section in
+        ForEach(Array(sections(shown).enumerated()), id: \.offset) { _, section in
             Section {
                 ForEach(section.fields, id: \.key) { field in
                     SchemaField(field: field, value: $answers[field.key], problem: problems[field.key], remote: remote)
@@ -61,18 +61,21 @@ struct SchemaFields: View {
     }
 
     private func sections(_ fields: [FieldSpec]) -> [(title: String, fields: [FieldSpec])] {
-        var order: [String] = []
-        var grouped: [String: [FieldSpec]] = [:]
+        var groups: [(title: String, fields: [FieldSpec])] = []
         for field in fields {
-            let title = field.hasSection ? field.section.string : ""
-            if grouped[title] == nil { order.append(title) }
-            grouped[title, default: []].append(field)
+            if field.hasSection {
+                groups.append((field.section.string, [field]))
+            } else if groups.isEmpty {
+                groups.append(("", [field]))
+            } else {
+                groups[groups.count - 1].fields.append(field)
+            }
         }
-        return order.map { ($0, grouped[$0] ?? []) }
+        return groups
     }
 }
 
-private struct SchemaField: View {
+struct SchemaField: View {
     let field: FieldSpec
     @Binding var value: String
     let problem: String?
@@ -91,6 +94,7 @@ private struct SchemaField: View {
                 Label(problem, systemImage: "exclamationmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -170,7 +174,7 @@ private struct SchemaField: View {
             ForEach(field.kind.options, id: \.value) { option in
                 Text(option.hasUnavailable ? "\(option.label.string) (\(option.unavailable.string))" : option.label.string)
                     .tag(option.value)
-                    .selectionDisabled(option.hasUnavailable)
+                    .disabled(option.hasUnavailable)
             }
         }
     }
@@ -197,13 +201,15 @@ private struct FolderListField: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            .frame(minHeight: 90, maxHeight: 140)
+            .listStyle(.bordered)
+            .frame(height: 120)
             .overlay {
                 if paths.isEmpty {
                     Text("No folders yet")
                         .foregroundStyle(.secondary)
                 }
             }
+            let canAdd = remote.map { $0.active && $0.authenticated } ?? true
             HStack(spacing: 0) {
                 Button {
                     if remote != nil { browsing = true; return }
@@ -212,7 +218,8 @@ private struct FolderListField: View {
                     Image(systemName: "plus").frame(width: 22, height: 18)
                 }
                 .accessibilityLabel("Add Folder")
-                .disabled(remote.map { !$0.active || !$0.authenticated } ?? false)
+                .help(canAdd ? "Add Folder" : "Sign in and select this source to browse remote folders")
+                .disabled(!canAdd)
                 .sheet(isPresented: $browsing) {
                     if let remote {
                         SourceFolderBrowser(source: remote.id) { path in
@@ -249,20 +256,17 @@ func chooseFolders(multiple: Bool) -> [String] {
     return panel.runModal() == .OK ? panel.urls.map(\.path) : []
 }
 
-/// A service's or source's own icon when it ships one as SVG, else a generic symbol.
+/// A service's or source's own icon when it ships one as SVG or Font Awesome class, else a generic symbol.
 struct ServiceIcon: View {
     let icon: Kopuz_V1_Icon
     var size: CGFloat = 20
 
     var body: some View {
         Group {
-            if icon.kind == .svg, let image = Self.image(icon.value) {
-                Image(nsImage: image)
-                    .resizable()
-                    .renderingMode(.template)
-                    .scaledToFit()
+            if icon.kind == .svg, let shape = SVGPathShape(d: icon.value) {
+                shape.fill()
             } else {
-                Image(systemName: "music.note.house")
+                Image(systemName: Self.symbol(for: icon))
                     .resizable()
                     .scaledToFit()
             }
@@ -270,13 +274,162 @@ struct ServiceIcon: View {
         .frame(width: size, height: size)
     }
 
-    private static let decoded = NSCache<NSString, NSImage>()
+    private static func symbol(for icon: Kopuz_V1_Icon) -> String {
+        guard icon.kind == .class else { return "music.note.house" }
+        let name = icon.value.split(separator: " ").last.map(String.init) ?? ""
+        return switch name {
+        case "fa-youtube": "play.rectangle.fill"
+        case "fa-soundcloud": "cloud.fill"
+        case "fa-apple": "apple.logo"
+        case "fa-spotify": "waveform.circle.fill"
+        case "fa-server": "server.rack"
+        case "fa-compact-disc": "opticaldisc"
+        case "fa-folder-tree": "folder.fill"
+        case "fa-cloud": "cloud"
+        case "fa-puzzle-piece": "puzzlepiece.extension"
+        default: icon.symbol
+        }
+    }
+}
 
-    /// The SVG decoded once, instead of on every redraw of the row that shows it.
-    private static func image(_ svg: String) -> NSImage? {
-        if let image = decoded.object(forKey: svg as NSString) { return image }
-        guard let image = NSImage(data: Data(svg.utf8)) else { return nil }
-        decoded.setObject(image, forKey: svg as NSString)
-        return image
+/// Renders an SVG path `d` string (normalized to its bounding box inside a square frame).
+private struct SVGPathShape: Shape {
+    let path: Path
+    let bounds: CGRect
+
+    init?(d: String) {
+        let parsed = Self.parse(d)
+        let box = parsed.boundingRect
+        guard !box.isEmpty, box.width > 0, box.height > 0 else { return nil }
+        self.path = parsed
+        self.bounds = box
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width / bounds.width, rect.height / bounds.height)
+        let dx = rect.midX - bounds.midX * scale
+        let dy = rect.midY - bounds.midY * scale
+        let transform = CGAffineTransform(translationX: dx, y: dy).scaledBy(x: scale, y: scale)
+        return path.applying(transform)
+    }
+
+    private static func parse(_ d: String) -> Path {
+        var path = Path()
+        var scanner = Scanner(d)
+        var current = CGPoint.zero
+        var subpathStart = CGPoint.zero
+        var lastControl: CGPoint?
+        var command: Character = "M"
+
+        while let next = scanner.nextCommand(default: command) {
+            let relative = next.isLowercase
+            let op = next.uppercased().first ?? next
+            switch op {
+            case "M":
+                guard let x = scanner.nextNumber(), let y = scanner.nextNumber() else { return path }
+                current = relative ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                subpathStart = current
+                path.move(to: current)
+                lastControl = nil
+                command = relative ? "l" : "L"
+            case "L":
+                guard let x = scanner.nextNumber(), let y = scanner.nextNumber() else { return path }
+                current = relative ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                path.addLine(to: current)
+                lastControl = nil
+                command = next
+            case "H":
+                guard let x = scanner.nextNumber() else { return path }
+                current.x = relative ? current.x + x : x
+                path.addLine(to: current)
+                lastControl = nil
+                command = next
+            case "V":
+                guard let y = scanner.nextNumber() else { return path }
+                current.y = relative ? current.y + y : y
+                path.addLine(to: current)
+                lastControl = nil
+                command = next
+            case "C":
+                guard let x1 = scanner.nextNumber(), let y1 = scanner.nextNumber(),
+                      let x2 = scanner.nextNumber(), let y2 = scanner.nextNumber(),
+                      let x = scanner.nextNumber(), let y = scanner.nextNumber() else { return path }
+                let c1 = relative ? CGPoint(x: current.x + x1, y: current.y + y1) : CGPoint(x: x1, y: y1)
+                let c2 = relative ? CGPoint(x: current.x + x2, y: current.y + y2) : CGPoint(x: x2, y: y2)
+                let end = relative ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                path.addCurve(to: end, control1: c1, control2: c2)
+                lastControl = c2
+                current = end
+                command = next
+            case "S":
+                guard let x2 = scanner.nextNumber(), let y2 = scanner.nextNumber(),
+                      let x = scanner.nextNumber(), let y = scanner.nextNumber() else { return path }
+                let c1 = lastControl.map { CGPoint(x: 2 * current.x - $0.x, y: 2 * current.y - $0.y) } ?? current
+                let c2 = relative ? CGPoint(x: current.x + x2, y: current.y + y2) : CGPoint(x: x2, y: y2)
+                let end = relative ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                path.addCurve(to: end, control1: c1, control2: c2)
+                lastControl = c2
+                current = end
+                command = next
+            case "Q":
+                guard let x1 = scanner.nextNumber(), let y1 = scanner.nextNumber(),
+                      let x = scanner.nextNumber(), let y = scanner.nextNumber() else { return path }
+                let c = relative ? CGPoint(x: current.x + x1, y: current.y + y1) : CGPoint(x: x1, y: y1)
+                let end = relative ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                path.addQuadCurve(to: end, control: c)
+                lastControl = c
+                current = end
+                command = next
+            case "Z":
+                path.closeSubpath()
+                current = subpathStart
+                lastControl = nil
+                command = "M"
+            default:
+                return path
+            }
+        }
+        return path
+    }
+
+    private struct Scanner {
+        private let chars: [Character]
+        private var index = 0
+
+        init(_ string: String) { chars = Array(string) }
+
+        mutating func skipSeparators() {
+            while index < chars.count, chars[index].isWhitespace || chars[index] == "," { index += 1 }
+        }
+
+        mutating func nextCommand(default fallback: Character) -> Character? {
+            skipSeparators()
+            guard index < chars.count else { return nil }
+            if chars[index].isLetter {
+                let c = chars[index]
+                index += 1
+                return c
+            }
+            return fallback
+        }
+
+        mutating func nextNumber() -> CGFloat? {
+            skipSeparators()
+            guard index < chars.count else { return nil }
+            let start = index
+            if chars[index] == "+" || chars[index] == "-" { index += 1 }
+            var sawDot = false
+            while index < chars.count {
+                let c = chars[index]
+                if c.isNumber { index += 1 }
+                else if c == ".", !sawDot { sawDot = true; index += 1 }
+                else if (c == "e" || c == "E"), index > start {
+                    index += 1
+                    if index < chars.count, chars[index] == "+" || chars[index] == "-" { index += 1 }
+                } else { break }
+            }
+            guard index > start, let value = Double(String(chars[start..<index])) else { return nil }
+            return CGFloat(value)
+        }
     }
 }

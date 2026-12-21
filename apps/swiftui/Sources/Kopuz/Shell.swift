@@ -213,12 +213,20 @@ final class Shell {
     }
 
     func show(_ pane: Pane) {
-        if inspector && self.pane == pane {
+        if fullPlayer {
+            nowPlayingSide = nowPlayingSide == pane ? nil : pane
+        } else if inspector && self.pane == pane {
             inspector = false
         } else {
             self.pane = pane
             inspector = true
         }
+    }
+
+    func validatePanels(available: Bool) {
+        guard !available else { return }
+        if pane == .panels { pane = .queue }
+        if nowPlayingSide == .panels { nowPlayingSide = .lyrics }
     }
 
     func openAlbum(of track: Track) {
@@ -260,8 +268,9 @@ final class Shell {
 
     func openArtist(of track: Track) {
         let billed = track.artist.trimmingCharacters(in: .whitespaces)
-        let credit = track.credits.first { $0.name.trimmingCharacters(in: .whitespaces) == billed } ?? track.credits.first
-        if let credit, !credit.key.isEmpty {
+        let keyed = track.credits.filter { !$0.key.isEmpty }
+        let credit = keyed.first { $0.name.trimmingCharacters(in: .whitespaces) == billed } ?? keyed.first
+        if let credit {
             open(.artist(key: credit.key, name: credit.name))
         }
     }

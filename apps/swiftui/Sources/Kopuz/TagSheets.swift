@@ -40,7 +40,9 @@ struct BatchMetadataEditor: View {
     @State private var artist = ""
     @State private var album = ""
     @State private var done = 0
+    @State private var total = 0
     @State private var saving = false
+    @State private var saveTask: Task<Void, Never>?
     @State private var error: String?
     @FocusState private var focused: Bool
 
@@ -76,13 +78,16 @@ struct BatchMetadataEditor: View {
                 if saving {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Saving \(done + 1) of \(tracks.count)…")
+                    Text("Saving \(min(done + 1, max(total, 1))) of \(max(total, 1))…")
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) {
+                    saveTask?.cancel()
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
                 Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
@@ -90,7 +95,9 @@ struct BatchMetadataEditor: View {
         }
         .padding(20)
         .frame(minWidth: 440, idealWidth: 460)
+        .interactiveDismissDisabled(saving)
         .onAppear { focused = true }
+        .onDisappear { saveTask?.cancel() }
     }
 
     /// The value every song shares, or a note that they differ; either way a blank field keeps it.
@@ -113,7 +120,11 @@ struct BatchMetadataEditor: View {
     }
 
     private func save() {
-        guard canSave, let api = daemon.api else { return }
+        guard canSave else { return }
+        guard let api = daemon.api else {
+            error = fluent("daemon_unreachable")
+            return
+        }
         let artist = typedArtist
         let album = typedAlbum
         let patches = tracks.compactMap { track -> Kopuz_V1_TrackMetadataPatch? in
@@ -124,22 +135,28 @@ struct BatchMetadataEditor: View {
                 if let album { $0.album = album }
             }
         }
+        guard !patches.isEmpty else {
+            dismiss()
+            return
+        }
         saving = true
         error = nil
         done = 0
-        Task {
+        total = patches.count
+        saveTask = Task {
+            defer { saving = false }
             for patch in patches {
+                if Task.isCancelled { return }
                 do {
                     _ = try await api.updateTrackMetadata(patch)
                     done += 1
                 } catch {
+                    if Task.isCancelled { return }
                     self.error = String(localized: "Saved \(done) of \(patches.count) songs, then: \(Daemon.describe(error))")
-                    saving = false
                     return
                 }
             }
-            saving = false
-            daemon.raise(Notice(level: .info, text: String(localized: "Updated \(tracks.count) songs")))
+            daemon.raise(Notice(level: .info, text: String(localized: "Updated \(counted(patches.count, "song"))")))
             dismiss()
         }
     }
@@ -169,8 +186,8 @@ struct TrackInfoSheet: View {
                     LabeledContent(label) {
                         Text(value)
                             .textSelection(.enabled)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -182,7 +199,8 @@ struct TrackInfoSheet: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 440, idealWidth: 460)
+        .frame(width: 460)
+        .onExitCommand { dismiss() }
     }
 
     private var facts: [(String, String)] {

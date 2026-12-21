@@ -10,10 +10,12 @@ struct RadioPage: View {
     private var daemon: Daemon { .shared }
     @State private var stations: [Station]?
     @State private var results: [Station]?
+    @State private var searchedQuery = ""
     @State private var query = ""
     @State private var error: String?
 
     var body: some View {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
                 PageHeader(title: "Radio") {
@@ -21,12 +23,20 @@ struct RadioPage: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 240)
                 }
-                if let results {
-                    if results.isEmpty {
-                        ContentUnavailableView.search(text: query)
+                if !trimmed.isEmpty {
+                    if searchedQuery != trimmed {
+                        ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 280)
+                    } else if let results {
+                        if results.isEmpty {
+                            ContentUnavailableView.search(text: trimmed)
+                                .frame(maxWidth: .infinity, minHeight: 280)
+                        } else {
+                            section("Results", results)
+                        }
                     } else {
-                        section("Results", results)
+                        ContentUnavailableView("Couldn't Search Stations", systemImage: "exclamationmark.triangle")
+                            .frame(maxWidth: .infinity, minHeight: 280)
                     }
                 } else {
                     Loadable(value: stations, error: error, isEmpty: \.isEmpty, empty: ("No Stations", "dot.radiowaves.left.and.right")) { stations in
@@ -47,14 +57,18 @@ struct RadioPage: View {
             let text = query.trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty else {
                 results = nil
+                searchedQuery = ""
                 return
             }
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            results = await daemon.perform { try await $0.searchRadio(.with {
+            let answer = await daemon.perform { try await $0.searchRadio(.with {
                 $0.query = text
                 $0.limit = 60
-            }) }?.stations ?? []
+            }) }
+            guard !Task.isCancelled else { return }
+            results = answer?.stations
+            searchedQuery = text
         }
     }
 
@@ -77,7 +91,9 @@ struct RadioPage: View {
             stations = try await api.getRadioStations(.init()).stations
             error = nil
         } catch {
-            if stations == nil { self.error = Daemon.describe(error) }
+            if !Task.isCancelled, !Daemon.cancelled(error), stations == nil {
+                self.error = Daemon.describe(error)
+            }
         }
     }
 }
@@ -113,25 +129,29 @@ private struct StationCard: View {
             }
             Spacer(minLength: 0)
             let state = state
-            if state == .loading {
-                PlayGlyph(state: .loading)
-                    .foregroundStyle(.tint)
-            } else if hovering, state != .idle {
-                PlayGlyph(state: state)
-                    .foregroundStyle(.tint)
-            } else if state != .idle {
-                Image(systemName: "waveform")
-                    .symbolEffect(.variableColor.iterative, isActive: state == .playing && !reduceMotion)
-                    .foregroundStyle(.tint)
-            } else if hovering {
-                Image(systemName: "play.fill")
-                    .foregroundStyle(.secondary)
+            Group {
+                if state == .loading {
+                    PlayGlyph(state: .loading)
+                        .foregroundStyle(.tint)
+                } else if hovering, state != .idle {
+                    PlayGlyph(state: state)
+                        .foregroundStyle(.tint)
+                } else if state != .idle {
+                    Image(systemName: "waveform")
+                        .symbolEffect(.variableColor.iterative, isActive: state == .playing && !reduceMotion)
+                        .foregroundStyle(.tint)
+                } else if hovering {
+                    Image(systemName: "play.fill")
+                        .foregroundStyle(.secondary)
+                }
             }
+            .frame(width: 20)
         }
         .padding(10)
         .glassCard(radius: 12)
         .contentShape(.rect)
         .scrollQuietHover($hovering)
+        .onDisappear { hovering = false }
         .onTapGesture {
             Playback.shared.press(.station(station.id)) { play(station.streams.first?.id ?? "") }
         }
@@ -156,6 +176,9 @@ private struct StationCard: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            Playback.shared.press(.station(station.id)) { play(station.streams.first?.id ?? "") }
+        }
     }
 
     @ViewBuilder
@@ -267,13 +290,16 @@ struct CategoryCard: View {
                     .rotationEffect(.degrees(12))
                     .padding(14)
             }
+            .overlay {
+                LinearGradient(colors: [.clear, .black.opacity(0.32)], startPoint: .center, endPoint: .bottom)
+            }
             .overlay(alignment: .bottomLeading) {
                 Text(title)
                     .font(.title3.bold())
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
                     .padding(14)
             }
             .brightness(hovering ? -0.06 : 0)
@@ -282,6 +308,7 @@ struct CategoryCard: View {
         }
         .buttonStyle(TilePressStyle())
         .scrollQuietHover($hovering)
+        .onDisappear { hovering = false }
         .help(title)
     }
 }
@@ -295,12 +322,13 @@ struct GenrePage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                PageHeader(title: LocalizedStringKey(genre)) {
+                PageHeader(verbatim: genre) {
                     PlayButtons(target: .genre(genre)) {
                         Playback.shared.play(.genre(genre))
                     } shuffle: {
                         Playback.shared.play(.genre(genre), shuffle: true)
                     }
+                    .disabled(tracks?.isEmpty ?? true)
                 }
                 Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { tracks in
                     TrackRows(tracks: tracks, deletable: true) { Playback.shared.play(row: $0, of: tracks, from: .genre(genre)) }
@@ -310,19 +338,23 @@ struct GenrePage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(genre)
-        .task(id: genre) {
+        .task(id: "\(genre)-\(daemon.generation(.tracks))") {
             guard let api = daemon.api else { return }
             do {
-                tracks = try await readAll { page in
+                let loaded = try await readAll { page in
                     let answer = try await api.getGenreTracks(.with {
                         $0.genre = genre
                         $0.page = page
                     })
                     return (answer.items, answer.total)
                 }
+                guard !Task.isCancelled else { return }
+                tracks = loaded
                 error = nil
             } catch {
-                self.error = Daemon.describe(error)
+                if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
+                    self.error = Daemon.describe(error)
+                }
             }
         }
     }
@@ -340,18 +372,14 @@ struct StatsPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 PageHeader(title: "Listening") {
-                    Picker("Period", selection: $days) {
-                        Text(fluent("listening_day")).tag(UInt32(1))
-                        Text("Week").tag(UInt32(7))
-                        Text("Month").tag(UInt32(30))
-                        Text("Year").tag(UInt32(365))
-                        Text("All Time").tag(UInt32(0))
+                    ViewThatFits(in: .horizontal) {
+                        periodPicker
+                            .pickerStyle(.segmented)
+                            .fixedSize()
+                        periodPicker
+                            .pickerStyle(.menu)
+                            .fixedSize()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .padding(4)
-                    .glassPanel(radius: 12)
                 }
                 Loadable(value: stats, error: error, isEmpty: { $0.plays == 0 }, empty: ("Nothing Played Yet", "chart.bar")) { stats in
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
@@ -375,9 +403,15 @@ struct StatsPage: View {
                         .accessibilityLabel("Plays per day")
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 28, alignment: .top)], alignment: .leading, spacing: 34) {
-                        ranking("Top Songs", stats.tracks.prefix(10).map { ($0.title, $0.artist, $0.plays) })
-                        ranking("Top Artists", stats.artists.prefix(10).map { ($0.name, $0.detail, $0.plays) })
-                        ranking("Top Albums", stats.albums.prefix(10).map { ($0.name, $0.detail, $0.plays) })
+                        if !stats.tracks.isEmpty {
+                            ranking("Top Songs", stats.tracks.prefix(10).map { ($0.title, $0.artist, $0.plays) })
+                        }
+                        if !stats.artists.isEmpty {
+                            ranking("Top Artists", stats.artists.prefix(10).map { ($0.name, $0.detail, $0.plays) })
+                        }
+                        if !stats.albums.isEmpty {
+                            ranking("Top Albums", stats.albums.prefix(10).map { ($0.name, $0.detail, $0.plays) })
+                        }
                     }
                     .padding(.horizontal, 28)
                 }
@@ -385,6 +419,10 @@ struct StatsPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle("Listening")
+        .onChange(of: days) {
+            stats = nil
+            error = nil
+        }
         .task(id: "\(days)-\(daemon.generation(.recents))") {
             guard let api = daemon.api else { return }
             do {
@@ -393,10 +431,22 @@ struct StatsPage: View {
                 stats = result
                 error = nil
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !Daemon.cancelled(error) else { return }
+                stats = nil
                 self.error = Daemon.describe(error)
             }
         }
+    }
+
+    private var periodPicker: some View {
+        Picker("Period", selection: $days) {
+            Text(fluent("listening_day")).tag(UInt32(1))
+            Text("Week").tag(UInt32(7))
+            Text("Month").tag(UInt32(30))
+            Text("Year").tag(UInt32(365))
+            Text("All Time").tag(UInt32(0))
+        }
+        .labelsHidden()
     }
 
     private func figure(_ title: LocalizedStringKey, _ value: String, _ symbol: String) -> some View {
@@ -404,12 +454,15 @@ struct StatsPage: View {
             Label(title, systemImage: symbol)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
             Text(value)
                 .font(.title.bold())
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(.quinary, in: .rect(cornerRadius: 12, style: .continuous))
     }
 
@@ -437,6 +490,8 @@ struct StatsPage: View {
                     Text(counted(row.2, "play"))
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
                 .padding(.vertical, 4)
                 .overlay(alignment: .bottom) {

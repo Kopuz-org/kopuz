@@ -29,9 +29,11 @@ struct HubControls: View {
                    isOn: preferences.binding(\.hubPublicRemoteControlEnabled) { .hubPublicRemoteControlEnabled($0) })
                 .setting(.hubPublicRemoteControlEnabled)
         } else {
-            Toggle(fluent("hub_remote_control_enabled"),
-                   isOn: preferences.binding(\.hubRemoteControlEnabled) { .hubRemoteControlEnabled($0) })
-                .setting(.hubRemoteControlEnabled)
+            Toggle(fluent("hub_remote_control_enabled"), isOn: Binding(
+                get: { !config.hasHubRemoteControlEnabled || config.hubRemoteControlEnabled },
+                set: { value in preferences.edit(.hubRemoteControlEnabled(value)) { $0.hubRemoteControlEnabled = value } }
+            ))
+            .setting(.hubRemoteControlEnabled)
         }
     }
 }
@@ -43,6 +45,7 @@ final class Hub {
     static let shared = Hub()
 
     private(set) var status: Kopuz_V1_HubStatus?
+    private(set) var error: String?
     private(set) var jam = Kopuz_V1_JamStatus()
 
     var signedIn: Bool { status?.signedIn == true }
@@ -50,8 +53,15 @@ final class Hub {
 
     func load() async {
         guard let api = Daemon.shared.api else { return }
-        status = try? await api.getHubStatus(.init())
-        await loadJam()
+        do {
+            status = try await api.getHubStatus(.init())
+            error = nil
+            await loadJam()
+        } catch {
+            if !Task.isCancelled, !Daemon.cancelled(error) {
+                self.error = Daemon.describe(error)
+            }
+        }
     }
 
     func loadJam() async {
@@ -129,6 +139,13 @@ struct AccountSettings: View {
                 } else {
                     HubSignIn()
                 }
+            } else if let error = hub.error {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Retry") { Task { await hub.load() } }
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
@@ -157,22 +174,27 @@ private struct HubSignIn: View {
             if creating {
                 TextField("Name", text: $name)
                     .textContentType(.name)
+                    .disabled(working)
             }
             TextField("Email", text: $email)
                 .textContentType(.username)
                 .autocorrectionDisabled()
+                .disabled(working)
             SecureField("Password", text: $password)
                 .textContentType(creating ? .newPassword : .password)
+                .disabled(working)
                 .onSubmit(submit)
             if let error {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .foregroundStyle(.red)
                     .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
                 if working { ProgressView().controlSize(.small) }
                 Button(creating ? "Create Account" : "Sign In", action: submit)
+                    .glassButton(prominent: true)
                     .keyboardShortcut(.defaultAction)
                     .disabled(working || email.isEmpty || password.isEmpty || (creating && name.isEmpty))
             }
@@ -202,7 +224,7 @@ private struct HubSignIn: View {
     }
 
     private func submit() {
-        guard !email.isEmpty, !password.isEmpty else { return }
+        guard !working, !email.isEmpty, !password.isEmpty, (!creating || !name.isEmpty) else { return }
         let (email, password, name, creating) = (email, password, name, creating)
         run {
             if creating {
@@ -251,6 +273,8 @@ private struct SignedInSections: View {
     @State private var sync: Kopuz_V1_HubSyncStatus?
     @State private var key: Kopuz_V1_HubAccountKeyStatus?
     @State private var importing = false
+    @State private var importingBusy = false
+    @State private var importError: String?
     @State private var code = ""
 
     var body: some View {
@@ -299,6 +323,7 @@ private struct SignedInSections: View {
                 if sync.hasLastError {
                     Label(sync.lastError, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack {
@@ -353,6 +378,9 @@ private struct SignedInSections: View {
             Text("Account Key")
         }
         Section("Devices") {
+            if devices.isEmpty {
+                Text(fluent("hub_no_devices")).foregroundStyle(.secondary)
+            }
             ForEach(devices, id: \.deviceID) { device in
                 HStack {
                     Image(systemName: symbol(device.platform))
@@ -376,37 +404,60 @@ private struct SignedInSections: View {
                 }
             }
         }
-        .sheet(isPresented: $importing, onDismiss: { code = "" }) {
+        .sheet(isPresented: $importing, onDismiss: {
+            code = ""
+            importError = nil
+        }) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Import Account Key").font(.headline)
                 Text(key?.present == true
                      ? "Save your current recovery code first. Import the code from a device that syncs successfully to replace this device’s key."
                      : "Paste the recovery code from a device that already has the key.")
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 SecureField("Recovery code", text: $code)
                     .textFieldStyle(.roundedBorder)
+                    .disabled(importingBusy)
+                if let importError {
+                    Label(importError, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
+                    if importingBusy { ProgressView().controlSize(.small) }
                     Spacer()
                     Button("Cancel", role: .cancel) { importing = false }
                         .keyboardShortcut(.cancelAction)
+                        .disabled(importingBusy)
                     Button("Import") {
                         let code = code
+                        importingBusy = true
+                        importError = nil
                         Task {
-                            if let answer = await daemon.perform({ try await $0.importHubAccountKey(.with { $0.recoveryCode = code }) }) {
-                                key = answer
+                            defer { importingBusy = false }
+                            guard let api = daemon.api else {
+                                importError = fluent("daemon_unreachable")
+                                return
+                            }
+                            do {
+                                key = try await api.importHubAccountKey(.with { $0.recoveryCode = code })
                                 importing = false
                                 if sync?.enabled == true {
-                                    sync = await daemon.perform { try await $0.hubSyncNow(.init()) }
+                                    sync = try? await api.hubSyncNow(.init())
                                 }
+                            } catch {
+                                importError = Daemon.describe(error)
                             }
                         }
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(code.isEmpty)
+                    .disabled(importingBusy || code.isEmpty)
                 }
             }
             .padding(20)
             .frame(width: 380)
+            .interactiveDismissDisabled(importingBusy)
         }
         .task(id: Preferences.shared.config.hubURL) {
             await load()
@@ -471,6 +522,7 @@ private struct JamSection: View {
             if hub.jam.hasLastError {
                 Label(hub.jam.lastError, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let room = hub.room {
                 LabeledContent(room.name.isEmpty ? String(localized: "Jam") : room.name) {
@@ -517,19 +569,15 @@ private struct JamSection: View {
                         }
                     }
                 }
-                HStack {
-                    TextField("Invite Code", text: $code)
-                        .autocorrectionDisabled()
-                    Button("Join") {
-                        let code = code.trimmingCharacters(in: .whitespaces)
-                        Task {
-                            if await daemon.perform({ try await $0.jamJoin(.with { $0.inviteCode = code }) }) != nil {
-                                self.code = ""
-                            }
-                            await hub.loadJam()
-                        }
+                LabeledContent("Invite Code") {
+                    HStack {
+                        TextField("Invite Code", text: $code)
+                            .labelsHidden()
+                            .autocorrectionDisabled()
+                            .onSubmit(joinRoom)
+                        Button("Join", action: joinRoom)
+                            .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         } header: {
@@ -540,7 +588,14 @@ private struct JamSection: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .task(id: hub.room?.roomID) {
+            while !Task.isCancelled, hub.room != nil {
+                try? await Task.sleep(for: .seconds(3))
+                await hub.loadJam()
+            }
+        }
         if let room = hub.room {
+            let canEditQueue = room.isHost || room.policy != .hostOnly
             Section {
                 if room.playback.queue.isEmpty {
                     Text("Nothing queued").foregroundStyle(.secondary)
@@ -563,30 +618,38 @@ private struct JamSection: View {
                                 .labelStyle(.iconOnly)
                                 .buttonStyle(.borderless)
                         }
-                        Button("Remove", systemImage: "xmark.circle.fill") { remove(entry) }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
+                        if canEditQueue {
+                            Button("Remove", systemImage: "xmark.circle.fill") { remove(entry) }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
-                HStack {
-                    Spacer()
-                    Button("Add Current Song") {
-                        if let key = daemon.track?.key { hub.enqueue([key]) }
+                if canEditQueue {
+                    HStack {
+                        Spacer()
+                        Button("Add Current Song") {
+                            if let key = daemon.track?.key { hub.enqueue([key]) }
+                        }
+                        .disabled(daemon.track == nil)
                     }
-                    .disabled(daemon.track == nil)
                 }
             } header: {
                 Text("Jam Queue")
             }
         }
-        Color.clear.frame(height: 0)
-            .task(id: hub.room?.roomID) {
-                while !Task.isCancelled, hub.room != nil {
-                    try? await Task.sleep(for: .seconds(3))
-                    await hub.loadJam()
-                }
+    }
+
+    private func joinRoom() {
+        let code = code.trimmingCharacters(in: .whitespaces)
+        guard !code.isEmpty else { return }
+        Task {
+            if await daemon.perform({ try await $0.jamJoin(.with { $0.inviteCode = code }) }) != nil {
+                self.code = ""
             }
+            await hub.loadJam()
+        }
     }
 
     private func jump(to index: Int) {
@@ -618,6 +681,8 @@ private struct HubPasskeys: View {
         Section(fluent("hub_passkeys")) {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if keys.isEmpty {
                 Text(fluent("hub_no_passkeys")).foregroundStyle(.secondary)
             }

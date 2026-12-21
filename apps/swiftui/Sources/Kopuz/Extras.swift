@@ -20,9 +20,14 @@ struct FoldersPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                PageHeader(title: "Folders") {
+                VStack(alignment: .leading, spacing: 8) {
+                    PageHeader("Folders")
                     if let path {
-                        breadcrumbs(path)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            breadcrumbs(path)
+                                .padding(.horizontal, 28)
+                        }
+                        .scrollIndicators(.never)
                     }
                 }
                 let folders = path == nil ? roots : children
@@ -86,12 +91,18 @@ struct FoldersPage: View {
             let read = await Task.detached(priority: .userInitiated) { Self.subfolders(path) }.value
             if !Task.isCancelled { children = read }
         }
+        .onChange(of: path) {
+            tracks = nil
+            error = nil
+        }
         .task(id: "\(path ?? "")-\(daemon.generation(.tracks))") { await load() }
         .onChange(of: daemon.activeSource?.id) { path = nil }
     }
 
     private func breadcrumbs(_ path: String) -> some View {
-        let root = roots.first { path.hasPrefix($0) } ?? path
+        let root = roots.first { root in
+            path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+        } ?? path
         var trail: [String] = [root]
         var current = root
         for part in path.dropFirst(root.count).split(separator: "/") {
@@ -101,12 +112,14 @@ struct FoldersPage: View {
         return HStack(spacing: 4) {
             Button("All Folders") { self.path = nil }
                 .buttonStyle(.link)
+                .lineLimit(1)
             ForEach(trail, id: \.self) { step in
                 Image(systemName: "chevron.right")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                 Button((step as NSString).lastPathComponent) { self.path = step }
                     .buttonStyle(.link)
+                    .lineLimit(1)
                     .disabled(step == path)
             }
         }
@@ -136,7 +149,9 @@ struct FoldersPage: View {
             }
             error = nil
         } catch {
-            self.error = Daemon.describe(error)
+            if !Task.isCancelled && !Daemon.cancelled(error) {
+                self.error = Daemon.describe(error)
+            }
         }
     }
 }
@@ -353,6 +368,10 @@ struct ArtistAboutView: View {
     @State private var about: Kopuz_V1_ArtistAbout?
     @State private var similar: [Kopuz_V1_SimilarArtist] = []
     @State private var expanded = false
+    @State private var clampedHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+
+    private var truncated: Bool { fullHeight > clampedHeight + 1 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 34) {
@@ -365,11 +384,25 @@ struct ArtistAboutView: View {
                         .lineLimit(expanded ? nil : 4)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
-                            .buttonStyle(.link)
-                        if about.hasLink, let url = URL(string: about.link) {
-                            Link("Read More", destination: url)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            if !expanded { clampedHeight = $0 }
+                        }
+                        .background {
+                            Text(about.biography)
+                                .frame(maxWidth: 720, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .hidden()
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                        }
+                    if expanded || truncated || (about.hasLink && URL(string: about.link) != nil) {
+                        HStack {
+                            if expanded || truncated {
+                                Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
+                                    .buttonStyle(.link)
+                            }
+                            if about.hasLink, let url = URL(string: about.link) {
+                                Link("Read More", destination: url)
+                            }
                         }
                     }
                 }
@@ -414,6 +447,7 @@ private struct FlowChips: View {
                         .buttonBorderShape(.capsule)
                 }
             }
+            .padding(.vertical, 2)
         }
         .scrollIndicators(.never)
         .shelfOverflow()

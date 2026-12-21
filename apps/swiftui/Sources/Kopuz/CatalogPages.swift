@@ -63,7 +63,7 @@ struct CatalogShelfView: View {
                 heading
                     .padding(.horizontal, 28)
                 LazyVGrid(columns: shelf.layout == .trackGrid
-                    ? [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)]
+                    ? [GridItem(.adaptive(minimum: 340), spacing: 18)]
                     : [GridItem(.flexible())], spacing: 0) {
                     ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                         TrackRow(track: track, index: index, showsAlbum: shelf.layout == .list, catalog: shelf.items[index]) {
@@ -83,7 +83,7 @@ struct CatalogShelfView: View {
             VStack(alignment: .leading, spacing: 10) {
                 heading
                     .padding(.horizontal, 28)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 18)], alignment: .leading, spacing: 24) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 18, alignment: .top)], alignment: .leading, spacing: 24) {
                     ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
                         tile(item, index: index, tracks: tracks)
                     }
@@ -263,9 +263,11 @@ struct CatalogDetailPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
-                header
-                if let detail, !detail.chips.isEmpty {
-                    chips(detail.chips)
+                VStack(alignment: .leading, spacing: 14) {
+                    header
+                    if let detail, !detail.chips.isEmpty {
+                        chips(detail.chips)
+                    }
                 }
                 Loadable(value: detail, error: error, isEmpty: Self.isEmpty, empty: ("Nothing Here", kind.symbol)) { detail in
                     content(detail)
@@ -324,7 +326,7 @@ struct CatalogDetailPage: View {
                 actions(detail)
             }
         } else {
-            PageHeader(title: LocalizedStringKey(detail?.title ?? title)) {
+            PageHeader(verbatim: detail?.title ?? title) {
                 if let detail, detail.hasPlaybackID {
                     PlayButtons(target: .catalog(.playlist, detail.playbackID)) {
                         Playback.shared.playCatalog(kind: .playlist, id: detail.playbackID)
@@ -384,26 +386,17 @@ struct CatalogDetailPage: View {
                 }
             } else if detail.hasShuffleRadio {
                 let shuffling = Playback.shared.state(of: target, shuffle: true) == .loading
-                Button {
-                    Playback.shared.shuffle(target, .playlistRadio(detail.shuffleRadio))
-                } label: {
-                    Label {
-                        Text("Shuffle")
-                    } icon: {
-                        if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
-                    }
+                ViewThatFits(in: .horizontal) {
+                    shuffleRadioButton(detail.shuffleRadio, shuffling: shuffling, circle: false)
+                    shuffleRadioButton(detail.shuffleRadio, shuffling: shuffling, circle: true)
                 }
-                .buttonStyle(ActionButtonStyle(prominent: true))
             } else if detail.hasPlaybackID {
                 let playlist = PlayTarget.catalog(.playlist, detail.playbackID)
                 let state = Playback.shared.state(of: playlist)
-                Button {
-                    Playback.shared.press(playlist) { Playback.shared.playCatalog(kind: .playlist, id: detail.playbackID) }
-                } label: {
-                    PlayLabel(state: state)
+                ViewThatFits(in: .horizontal) {
+                    playbackIDButton(playlist, id: detail.playbackID, state: state, circle: false)
+                    playbackIDButton(playlist, id: detail.playbackID, state: state, circle: true)
                 }
-                .buttonStyle(ActionButtonStyle(prominent: true))
-                .help(state.help)
             }
             if CatalogMarks.shared.offers(.follow, detail.actions) {
                 CatalogMarkButton(mark: .follow, actions: detail.actions)
@@ -412,6 +405,36 @@ struct CatalogDetailPage: View {
             }
             MoreActionsMenu { more(detail) }
         }
+    }
+
+    private func shuffleRadioButton(_ radio: String, shuffling: Bool, circle: Bool) -> some View {
+        Button {
+            Playback.shared.shuffle(target, .playlistRadio(radio))
+        } label: {
+            if circle {
+                if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
+            } else {
+                Label {
+                    Text("Shuffle")
+                } icon: {
+                    if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
+                }
+            }
+        }
+        .buttonStyle(ActionButtonStyle(prominent: true, circle: circle))
+        .help("Shuffle")
+        .accessibilityLabel("Shuffle")
+    }
+
+    private func playbackIDButton(_ playlist: PlayTarget, id: String, state: Playback.State, circle: Bool) -> some View {
+        Button {
+            Playback.shared.press(playlist) { Playback.shared.playCatalog(kind: .playlist, id: id) }
+        } label: {
+            if circle { PlayGlyph(state: state) } else { PlayLabel(state: state) }
+        }
+        .buttonStyle(ActionButtonStyle(prominent: true, circle: circle))
+        .help(state.help)
+        .accessibilityLabel(state.help)
     }
 
     @ViewBuilder
@@ -515,6 +538,7 @@ struct CatalogDetailPage: View {
                         .buttonBorderShape(.capsule)
                 }
             }
+            .padding(.vertical, 2)
         }
         .scrollIndicators(.never)
         .shelfOverflow()
@@ -537,10 +561,17 @@ struct CatalogDetailPage: View {
         }
         guard let api = daemon.api else { return }
         do {
-            detail = try await api.getCatalogDetail(request)
+            let loaded = try await api.getCatalogDetail(request)
+            guard !Task.isCancelled else { return }
+            detail = loaded
             error = nil
         } catch {
-            if detail == nil { self.error = Daemon.describe(error) }
+            guard !Task.isCancelled, !Daemon.cancelled(error) else { return }
+            if detail == nil {
+                self.error = Daemon.describe(error)
+            } else {
+                daemon.raise(Notice(level: .error, text: Daemon.describe(error)))
+            }
         }
     }
 
@@ -627,6 +658,7 @@ struct CatalogFeed: View {
     @State private var shelves: [CatalogShelf] = []
     @State private var continuation: String?
     @State private var phase = Phase.loading
+    @State private var moreFailed = false
     @State private var attempt = 0
 
     private enum Phase { case loading, loaded, failed }
@@ -637,9 +669,17 @@ struct CatalogFeed: View {
                 CatalogShelfView(shelf: shelf)
             }
             if let continuation {
-                ProgressView()
+                if moreFailed {
+                    Button("Try Again") {
+                        moreFailed = false
+                        Task { await load(after: continuation) }
+                    }
                     .frame(maxWidth: .infinity)
-                    .whileVisible(continuation) { await load(after: continuation) }
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .whileVisible(continuation) { await load(after: continuation) }
+                }
             } else if shelves.isEmpty, phase == .loading {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 120)
@@ -655,6 +695,7 @@ struct CatalogFeed: View {
         .task(id: "\(daemon.activeSource?.id ?? "")|\(attempt)") {
             shelves = []
             continuation = nil
+            moreFailed = false
             phase = .loading
             await load(after: nil)
         }
@@ -666,9 +707,10 @@ struct CatalogFeed: View {
         let page = await daemon.perform { try await $0.getCatalog(request) }
         guard !Task.isCancelled, token == continuation else { return }
         guard let page else {
-            if token == nil { phase = .failed }
+            if token == nil { phase = .failed } else { moreFailed = true }
             return
         }
+        moreFailed = false
         shelves = token == nil ? page.shelves : shelves + page.shelves
         continuation = page.hasContinuation ? page.continuation : nil
         phase = .loaded
@@ -705,9 +747,11 @@ struct DiscoverPage: View {
     @State private var forYou: Kopuz_V1_ForYou?
     @State private var error: String?
     @State private var refreshing = false
+    @State private var loadingPages = false
     @State private var pageRows: [String: CatalogShelf] = [:]
 
     var body: some View {
+        let landingPages = pages.filter(\.landing)
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
                 PageHeader(title: "Discover") {
@@ -732,8 +776,14 @@ struct DiscoverPage: View {
                 }
                 if daemon.capabilities.discover {
                     discoverRows
+                } else if loadingPages && pageRows.isEmpty {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 240)
+                } else if !landingPages.isEmpty && pageRows.isEmpty && pages.isEmpty {
+                    ContentUnavailableView("Nothing to Discover Yet", systemImage: "sparkles")
+                        .frame(maxWidth: .infinity, minHeight: 240)
                 }
-                ForEach(pages.filter(\.landing), id: \.id) { page in
+                ForEach(landingPages, id: \.id) { page in
                     if let shelf = pageRows[page.id] {
                         CatalogShelfView(shelf: shelf, compact: true)
                     }
@@ -742,6 +792,12 @@ struct DiscoverPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle("Discover")
+        .onChange(of: daemon.activeSource?.id) {
+            rows = nil
+            forYou = nil
+            error = nil
+            pageRows = [:]
+        }
         .task(id: daemon.activeSource?.id) { await load() }
         .task(id: daemon.activeSource?.id) { await loadPageRows() }
     }
@@ -749,7 +805,14 @@ struct DiscoverPage: View {
     /// Each page the source marks for the landing, previewed by its first shelf that holds
     /// anything under the page's own name; the heading opens the whole page.
     private func loadPageRows() async {
-        for page in pages where page.landing {
+        let landing = pages.filter(\.landing)
+        guard !landing.isEmpty else {
+            pageRows = [:]
+            return
+        }
+        loadingPages = true
+        defer { loadingPages = false }
+        for page in landing {
             let request = Kopuz_V1_CatalogDetailRequest.with {
                 $0.kind = .page
                 $0.id = page.id
@@ -809,21 +872,34 @@ struct DiscoverPage: View {
     }
 
     private func load() async {
-        guard daemon.capabilities.discover, let api = daemon.api else { return }
+        guard daemon.capabilities.discover, let api = daemon.api else {
+            rows = nil
+            forYou = nil
+            error = nil
+            return
+        }
         do {
-            rows = try await api.getDiscoverRows(.init())
+            let loaded = try await api.getDiscoverRows(.init())
+            guard !Task.isCancelled else { return }
+            rows = loaded
             error = nil
         } catch {
-            if rows == nil { self.error = Daemon.describe(error) }
+            if !Task.isCancelled, !Daemon.cancelled(error), rows == nil {
+                self.error = Daemon.describe(error)
+            }
         }
-        forYou = try? await api.getForYou(.init())
+        let mix = try? await api.getForYou(.init())
+        if !Task.isCancelled { forYou = mix }
     }
 
     private func refresh() async {
         refreshing = true
         defer { refreshing = false }
-        if let fresh = await daemon.perform({ try await $0.refreshDiscoverRows(.init()) }) { rows = fresh }
-        if let fresh = await daemon.perform({ try await $0.refreshForYou(.init()) }) { forYou = fresh }
+        if daemon.capabilities.discover {
+            if let fresh = await daemon.perform({ try await $0.refreshDiscoverRows(.init()) }) { rows = fresh }
+            if let fresh = await daemon.perform({ try await $0.refreshForYou(.init()) }) { forYou = fresh }
+        }
+        await loadPageRows()
     }
 }
 
@@ -856,19 +932,22 @@ private struct SourcePageChips: View {
 private struct ForYouCard: View {
     private var daemon: Daemon { .shared }
     let tracks: [Track]
+    @State private var width: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 20) {
-            ZStack {
-                ForEach(Array(tracks.prefix(3).enumerated().reversed()), id: \.offset) { index, track in
-                    Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                        .cover(120, radius: 8)
-                        .rotationEffect(.degrees(Double(index) * 6 - 6))
-                        .offset(x: CGFloat(index) * 14)
-                        .shadow(radius: 4, y: 2)
+            if width >= 480 {
+                ZStack {
+                    ForEach(Array(tracks.prefix(3).enumerated().reversed()), id: \.offset) { index, track in
+                        Artwork(ref: track.hasArtwork ? track.artwork : nil)
+                            .cover(120, radius: 8)
+                            .rotationEffect(.degrees(Double(index) * 6 - 6))
+                            .offset(x: CGFloat(index - 1) * 14)
+                            .shadow(radius: 4, y: 2)
+                    }
                 }
+                .frame(width: 170, height: 140)
             }
-            .frame(width: 170, height: 140)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Your Mix")
                     .font(.title.bold())
@@ -881,10 +960,11 @@ private struct ForYouCard: View {
                 }
                 .padding(.top, 6)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(22)
         .background(.quinary, in: .rect(cornerRadius: 14, style: .continuous))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .padding(.horizontal, 28)
     }
 }

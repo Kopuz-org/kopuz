@@ -7,6 +7,7 @@ struct SearchPage: View {
     let query: String
     @State private var filter: String?
     @State private var results: Kopuz_V1_SearchResults?
+    @State private var resultsKey = ""
     @State private var error: String?
     @State private var loadingMore = false
     @State private var allSongs = false
@@ -31,20 +32,23 @@ struct SearchPage: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(Array(filters.enumerated()), id: \.element.id) { index, option in
-                                    chip(LocalizedStringKey(option.label.string), selected: filter == option.id || (filter == nil && index == 0)) {
+                                    chip(option.label.string, selected: filter == option.id || (filter == nil && index == 0)) {
                                         filter = index == 0 ? nil : option.id
                                     }
                                 }
                             }
+                            .padding(.vertical, 2)
                         }
                         .shelfOverflow()
                     }
                 }
-                if let results, isEmpty(results) {
+                let currentKey = "\(query)-\(filter ?? "")"
+                let shownResults = resultsKey == currentKey ? results : nil
+                if let shownResults, isEmpty(shownResults) {
                     ContentUnavailableView.search(text: query)
                         .frame(maxWidth: .infinity, minHeight: 320)
                 } else {
-                    Loadable(value: results, error: error) { results in
+                    Loadable(value: shownResults, error: error) { results in
                         sections(results)
                     }
                 }
@@ -54,18 +58,28 @@ struct SearchPage: View {
         }
         .navigationTitle("Search")
         .task(id: "\(query)-\(filter ?? "")") {
+            let key = "\(query)-\(filter ?? "")"
+            error = nil
+            loadingMore = false
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let api = daemon.api else { return }
             do {
                 let filter = filter
-                results = try await api.search(.with {
+                let answer = try await api.search(.with {
                     $0.query = query
                     if let filter { $0.filter = filter }
                 })
+                guard !Task.isCancelled else { return }
+                results = answer
+                resultsKey = key
                 allSongs = false
                 error = nil
             } catch {
-                if !Task.isCancelled { self.error = Daemon.describe(error) }
+                if !Task.isCancelled, !Daemon.cancelled(error) {
+                    results = nil
+                    resultsKey = key
+                    self.error = Daemon.describe(error)
+                }
             }
         }
         .onChange(of: daemon.activeSource?.id) { filter = nil }
@@ -261,24 +275,26 @@ struct SearchPage: View {
         }
     }
 
-    private func chip(_ title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).padding(.horizontal, 4)
+            Text(verbatim: title).padding(.horizontal, 4)
         }
         .glassButton(prominent: selected)
         .buttonBorderShape(.capsule)
     }
 
     private func more() {
-        guard let current = results, current.hasContinuation else { return }
+        guard !loadingMore, let current = results, current.hasContinuation else { return }
         loadingMore = true
         let (query, filter, token) = (query, filter, current.continuation)
         Task {
+            defer { if self.query == query, self.filter == filter { loadingMore = false } }
             if let page = await daemon.perform({ try await $0.search(.with {
                 $0.query = query
                 if let filter { $0.filter = filter }
                 $0.continuation = token
             }) }) {
+                guard self.query == query, self.filter == filter, results?.continuation == token else { return }
                 var merged = current
                 merged.tracks += page.tracks
                 merged.albums += page.albums
@@ -286,7 +302,6 @@ struct SearchPage: View {
                 if page.hasContinuation { merged.continuation = page.continuation } else { merged.clearContinuation() }
                 results = merged
             }
-            loadingMore = false
         }
     }
 }
@@ -326,8 +341,14 @@ private struct TopResultCard: View {
         .padding(14)
         .glassCard(radius: 14)
         .contentShape(.rect(cornerRadius: 14))
-        .onTapGesture(count: 2) { if !playback.isCurrent(target) { play() } }
-        .onTapGesture { open?() }
+        .onTapGesture {
+            if let open { open() } else { press() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            if let open { open() } else { press() }
+        }
     }
 
     private func press() {

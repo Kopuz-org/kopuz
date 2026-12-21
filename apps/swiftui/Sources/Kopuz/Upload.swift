@@ -69,20 +69,48 @@ private struct MusicUploadSheet: View {
     @State private var title = ""
     @State private var artist = ""
     @State private var sending = false
+    @State private var uploaded = 0
+    @State private var totalCount = 0
+    @State private var uploadTask: Task<Void, Never>?
     @State private var error: String?
     private var daemon: Daemon { .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Upload to \(source.name)").font(.headline)
-            List(urls, id: \.self) { url in Text(url.lastPathComponent) }
-                .frame(height: 140)
+            List {
+                ForEach(urls, id: \.self) { url in
+                    HStack {
+                        Text(url.lastPathComponent).lineLimit(1)
+                        Spacer()
+                        Button("Remove", systemImage: "xmark.circle.fill") {
+                            urls.removeAll { $0 == url }
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .disabled(sending)
+                    }
+                }
+            }
+            .listStyle(.bordered)
+            .frame(height: 140)
+            .overlay {
+                if urls.isEmpty {
+                    Text("No audio files chosen")
+                        .foregroundStyle(.secondary)
+                }
+            }
             Button("Choose Audio Files…") {
                 let panel = NSOpenPanel()
                 panel.allowedContentTypes = [.audio]
                 panel.allowsMultipleSelection = true
-                if panel.runModal() == .OK { urls = panel.urls }
+                if panel.runModal() == .OK {
+                    let added = panel.urls.filter { !urls.contains($0) }
+                    urls.append(contentsOf: added)
+                }
             }
+            .disabled(sending)
             Picker("Album", selection: $destination) {
                 Text("From File Tags").tag(Destination.tags)
                 if targets.newAlbums { Text("New Album").tag(Destination.new) }
@@ -91,24 +119,48 @@ private struct MusicUploadSheet: View {
                         .tag(Destination.existing(album.id))
                 }
             }
+            .disabled(sending)
             if destination == .new {
                 TextField("Album Title", text: $title)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(sending)
                 TextField("Artist (Optional)", text: $artist)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(sending)
             }
-            if let error { Label(error, systemImage: "exclamationmark.triangle") }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
-                if sending { ProgressView().controlSize(.small) }
+                if sending {
+                    ProgressView().controlSize(.small)
+                    if totalCount > 0 {
+                        Text("Uploading \(min(uploaded + 1, totalCount)) of \(totalCount)…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Upload") { Task { await upload() } }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(urls.isEmpty || (destination == .new && title.trimmingCharacters(in: .whitespaces).isEmpty))
+                Button("Cancel", role: .cancel) {
+                    uploadTask?.cancel()
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("Upload") {
+                    uploadTask = Task { await upload() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(sending || urls.isEmpty || (destination == .new && title.trimmingCharacters(in: .whitespaces).isEmpty))
             }
         }
         .frame(width: 420)
         .padding(20)
-        .disabled(sending)
         .interactiveDismissDisabled(sending)
+        .onDisappear { uploadTask?.cancel() }
         .task {
             guard let api = daemon.api else { return }
             do { targets = try await api.getUploadTargets(.with { $0.id = source.id }) }
@@ -117,9 +169,15 @@ private struct MusicUploadSheet: View {
     }
 
     private func upload() async {
-        guard let api = daemon.api, !sending else { return }
+        guard !sending else { return }
+        guard let api = daemon.api else {
+            error = fluent("daemon_unreachable")
+            return
+        }
         sending = true
         error = nil
+        uploaded = 0
+        totalCount = urls.count
         let count = urls.count
         defer {
             sending = false
@@ -139,6 +197,7 @@ private struct MusicUploadSheet: View {
                         $0.totalBytes = files.reduce(0) { $0 + $1.size }
                     })
                     for file in files {
+                        try Task.checkCancellation()
                         try await writer.write(.with {
                             $0.filename = file.url.lastPathComponent
                             $0.totalBytes = file.size
@@ -149,6 +208,7 @@ private struct MusicUploadSheet: View {
                 urls = []
             } else {
                 while let url = urls.first {
+                    try Task.checkCancellation()
                     let file = try UploadFile(url)
                     _ = try await api.uploadTrack(requestProducer: { [destination] writer in
                         try await writer.write(.with {
@@ -160,9 +220,12 @@ private struct MusicUploadSheet: View {
                         try await file.stream { data in try await writer.write(.with { $0.content = data }) }
                     })
                     urls.removeFirst()
+                    uploaded += 1
                 }
             }
             dismiss()
-        } catch { self.error = Daemon.describe(error) }
+        } catch {
+            if !Task.isCancelled { self.error = Daemon.describe(error) }
+        }
     }
 }

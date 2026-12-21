@@ -310,7 +310,8 @@ struct AlbumMenu: View {
             AddToPlaylistMenu { await songs() }
                 .disabled(tracks?.isEmpty == true)
         }
-        if capabilities.downloads || capabilities.ripAudio || Hub.shared.room != nil {
+        let hasDownloads = capabilities.downloads && (tracks.map { !$0.isEmpty } ?? true)
+        if hasDownloads || capabilities.ripAudio || Hub.shared.room != nil {
             Divider()
         }
         if let tracks {
@@ -320,7 +321,14 @@ struct AlbumMenu: View {
                 Task { daemon.download(await songs().filter { !$0.offline }.map(\.key)) }
             }
             Button("Remove Download", systemImage: "arrow.down.circle.dotted") {
-                Task { daemon.removeDownloads(await songs().filter(\.offline).map(\.key)) }
+                Task {
+                    let kept = await songs().filter(\.offline).map(\.key)
+                    if kept.isEmpty {
+                        daemon.raise(Notice(level: .info, text: String(localized: "No downloaded songs to remove")))
+                    } else {
+                        daemon.removeDownloads(kept)
+                    }
+                }
             }
         }
         if capabilities.ripAudio {
@@ -387,7 +395,7 @@ struct ArtistMenu: View {
         Button("Refresh Artist Artwork", systemImage: "arrow.clockwise") {
             Task { _ = await daemon.perform { [key] in try await $0.refreshArtistArtwork(.with { $0.keys = [key] }) } }
         }
-        if let tracks, capabilities.downloads {
+        if let tracks, !tracks.isEmpty, capabilities.downloads {
             Divider()
             DownloadItems(tracks: tracks, title: "Download All")
         }

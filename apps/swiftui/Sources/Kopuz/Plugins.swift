@@ -94,36 +94,78 @@ struct PluginActionItems: View {
 /// Every plugin panel for a place, one under another, each rendered for its item.
 struct PluginPanels: View {
     private var plugins: Plugins { .shared }
+    private var daemon: Daemon { .shared }
     let place: Kopuz_V1_PanelPlace
     let target: Kopuz_V1_RenderPluginPanelRequest.OneOf_Target
+    var compact = false
+    @State private var rendered: [PluginPanel: ([Kopuz_V1_PanelBlock], [String: [Track]])] = [:]
 
     var body: some View {
-        ForEach(plugins.panels(for: place), id: \.self) { panel in
-            PluginPanelView(panel: panel, target: target)
+        let panels = plugins.panels(for: place)
+        let active = panels.compactMap { panel -> (PluginPanel, [Kopuz_V1_PanelBlock], [String: [Track]])? in
+            guard let entry = rendered[panel], !entry.0.isEmpty else { return nil }
+            return (panel, entry.0, entry.1)
         }
+        Group {
+            if !active.isEmpty {
+                VStack(alignment: .leading, spacing: compact ? 16 : 22) {
+                    ForEach(active, id: \.0) { panel, blocks, tracks in
+                        PluginPanelView(panel: panel, target: target, compact: compact, blocks: blocks, tracks: tracks)
+                    }
+                }
+            }
+        }
+        .task(id: "\(panels.map { "\($0.plugin):\($0.id)" }.joined(separator: ","))-\(String(describing: target))") {
+            await renderAll(panels)
+        }
+    }
+
+    private func renderAll(_ panels: [PluginPanel]) async {
+        guard let api = daemon.api, !panels.isEmpty else {
+            rendered = [:]
+            return
+        }
+        var next: [PluginPanel: ([Kopuz_V1_PanelBlock], [String: [Track]])] = [:]
+        for panel in panels {
+            guard !Task.isCancelled else { return }
+            let request = Kopuz_V1_RenderPluginPanelRequest.with {
+                $0.plugin = panel.plugin
+                $0.id = panel.id
+                $0.target = target
+            }
+            guard let answer = try? await api.renderPluginPanel(request), !Task.isCancelled else { continue }
+            var loaded: [String: [Track]] = [:]
+            for block in answer.blocks {
+                guard case .tracks(let list) = block.kind, !list.keys.isEmpty else { continue }
+                let found = try? await api.getTracksByKeys(.with { $0.keys = list.keys })
+                guard !Task.isCancelled else { return }
+                loaded[list.keys.joined(separator: ",")] = found?.items ?? []
+            }
+            next[panel] = (answer.blocks, loaded)
+        }
+        guard !Task.isCancelled else { return }
+        rendered = next
     }
 }
 
 private struct PluginPanelView: View {
-    private var daemon: Daemon { .shared }
     let panel: PluginPanel
     let target: Kopuz_V1_RenderPluginPanelRequest.OneOf_Target
-    @State private var blocks: [Kopuz_V1_PanelBlock] = []
-    @State private var tracks: [String: [Track]] = [:]
+    let compact: Bool
+    let blocks: [Kopuz_V1_PanelBlock]
+    let tracks: [String: [Track]]
+
+    private var padding: CGFloat { compact ? 14 : 28 }
 
     var body: some View {
-        if !blocks.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(panel.title, systemImage: "puzzlepiece.extension")
-                    .font(.title2.bold())
-                    .padding(.horizontal, 28)
-                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                    self.block(block)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            Label(panel.title, systemImage: "puzzlepiece.extension")
+                .font(compact ? .headline : .title2.bold())
+                .padding(.horizontal, padding)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                self.block(block)
             }
         }
-        Color.clear.frame(height: 0)
-            .task(id: "\(panel.plugin)-\(panel.id)-\(String(describing: target))") { await render() }
     }
 
     @ViewBuilder
@@ -132,23 +174,25 @@ private struct PluginPanelView: View {
         case .heading(let heading):
             Text(heading)
                 .font(.headline)
-                .padding(.horizontal, 28)
+                .padding(.horizontal, padding)
         case .text(let text):
             Text(text)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 28)
+                .padding(.horizontal, padding)
         case .tracks(let list):
             let found = tracks[list.keys.joined(separator: ",")] ?? []
             if !found.isEmpty {
-                TrackRows(tracks: found) { Playback.shared.play(row: $0, of: found, in: .songs("plugin")) }
-                    .padding(.horizontal, 18)
+                TrackRows(tracks: found, showsAlbum: !compact) {
+                    Playback.shared.play(row: $0, of: found, in: .songs("plugin"))
+                }
+                .padding(.horizontal, compact ? 4 : 18)
             }
         case .action(let button):
             Button(button.label) { runAction(button.action) }
                 .glassButton()
-                .padding(.horizontal, 28)
+                .padding(.horizontal, padding)
         case nil:
             EmptyView()
         }
@@ -167,33 +211,13 @@ private struct PluginPanelView: View {
         case .trackKey(let track): Plugins.shared.run(action, tracks: [track])
         }
     }
-
-    private func render() async {
-        guard let api = daemon.api else { return }
-        let request = Kopuz_V1_RenderPluginPanelRequest.with {
-            $0.plugin = panel.plugin
-            $0.id = panel.id
-            $0.target = target
-        }
-        guard let answer = try? await api.renderPluginPanel(request) else {
-            blocks = []
-            return
-        }
-        var loaded: [String: [Track]] = [:]
-        for block in answer.blocks {
-            guard case .tracks(let list) = block.kind, !list.keys.isEmpty else { continue }
-            let found = try? await api.getTracksByKeys(.with { $0.keys = list.keys })
-            loaded[list.keys.joined(separator: ",")] = found?.items ?? []
-        }
-        tracks = loaded
-        blocks = answer.blocks
-    }
 }
 
 /// The plugin catalog: what is installed, what the marketplace offers, and updates waiting.
 struct PluginsSettings: View {
     private var daemon: Daemon { .shared }
     @State private var catalog: Kopuz_V1_PluginCatalog?
+    @State private var loadError: String?
     @State private var busy: Set<String> = []
 
     var body: some View {
@@ -203,6 +227,7 @@ struct PluginsSettings: View {
                     Section {
                         Label(catalog.marketplaceError, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 let installed = catalog.plugins.filter { $0.hasInstalledVersion }
@@ -217,6 +242,13 @@ struct PluginsSettings: View {
                     Section("Available") {
                         ForEach(available, id: \.id) { row($0) }
                     }
+                }
+            } else if let loadError {
+                Section {
+                    Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Retry") { Task { await load() } }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -310,8 +342,11 @@ struct PluginsSettings: View {
         guard let api = daemon.api else { return }
         do {
             catalog = try await api.getPlugins(.init())
+            loadError = nil
         } catch {
-            daemon.raise(Notice(level: .error, text: Daemon.describe(error)))
+            if !Task.isCancelled, !Daemon.cancelled(error) {
+                loadError = Daemon.describe(error)
+            }
         }
     }
 
@@ -327,11 +362,11 @@ struct PluginsSettings: View {
         busy.insert(plugin.id)
         let id = plugin.id
         Task {
+            defer { busy.remove(id) }
             _ = await daemon.perform { try await $0.installPlugin(.with {
                 $0.id = id
                 $0.network = network
             }) }
-            busy.remove(id)
             await load()
             await Plugins.shared.load()
         }
@@ -347,8 +382,8 @@ struct PluginsSettings: View {
         busy.insert(plugin.id)
         let id = plugin.id
         Task {
+            defer { busy.remove(id) }
             _ = await daemon.perform { try await $0.uninstallPlugin(.with { $0.id = id }) }
-            busy.remove(id)
             await load()
             await Plugins.shared.load()
         }

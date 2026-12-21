@@ -43,6 +43,7 @@ final class Pins {
     /// The GPUI app's "show pinned" switch, honoured here too.
     private(set) var shown = true
     private var daemon: Daemon { .shared }
+    @ObservationIgnored private var writeTask: Task<Void, Never>?
 
     func isPinned(_ kind: Pin.Kind, _ id: String) -> Bool {
         pins.contains { $0.kind == kind && $0.rawID == id }
@@ -57,27 +58,23 @@ final class Pins {
     /// goes back to the stored list when the daemon refuses it; the write's own
     /// FrontendPrefsChanged event then reloads the list, as it does for a pin made elsewhere.
     func toggle(_ pin: Pin) {
-        let before = pins
         if isPinned(pin.kind, pin.rawID) {
             pins.removeAll { $0.id == pin.id }
         } else {
             pins.append(pin)
         }
-        Task {
+        let desired = pins
+        let previous = writeTask
+        writeTask = Task {
+            await previous?.value
             guard var panel = await readPanel() else {
-                pins = before
+                await load()
                 return
             }
-            var stored = Self.pins(in: panel)
-            if before.contains(where: { $0.id == pin.id }) {
-                stored.removeAll { $0.id == pin.id }
-            } else if !stored.contains(where: { $0.id == pin.id }) {
-                stored.append(pin)
-            }
-            panel["pins"] = stored.map { ["kind": $0.kind.rawValue, "id": $0.rawID, "name": $0.name] }
+            panel["pins"] = desired.map { ["kind": $0.kind.rawValue, "id": $0.rawID, "name": $0.name] }
             guard let data = try? JSONSerialization.data(withJSONObject: panel),
                   let json = String(data: data, encoding: .utf8) else {
-                pins = before
+                await load()
                 return
             }
             let saved = await daemon.perform { try await $0.setFrontendPrefs(.with {
@@ -88,7 +85,6 @@ final class Pins {
                 }]
             }) }
             if saved == nil {
-                pins = before
                 await load()
             }
         }
@@ -155,11 +151,13 @@ struct PinnedSection: View {
             Artwork(ref: artwork(pin), symbol: pin.symbol)
                 .cover(18, radius: pin.kind == .artist ? 9 : 4)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
         .help(pin.name)
         switch pin.kind {
         case .playlist:
-            label
-                .tag(Destination.playlist(pin.rawID))
+            Button { shell.select(.playlist(pin.rawID)) } label: { label }
+                .buttonStyle(.plain)
                 .contextMenu {
                     if let playlist = daemon.playlists.first(where: { $0.id == pin.rawID }) {
                         PlaylistActions(playlist: playlist)
@@ -168,16 +166,16 @@ struct PinnedSection: View {
                     }
                 }
         case .album:
-            label
-                .onTapGesture { shell.open(.album(id: pin.rawID, title: pin.name)) }
+            Button { shell.open(.album(id: pin.rawID, title: pin.name)) } label: { label }
+                .buttonStyle(.plain)
                 .contextMenu { AlbumMenu(id: pin.rawID, title: pin.name) }
         case .artist:
-            label
-                .onTapGesture { shell.open(.artist(key: pin.rawID, name: pin.name)) }
+            Button { shell.open(.artist(key: pin.rawID, name: pin.name)) } label: { label }
+                .buttonStyle(.plain)
                 .contextMenu { ArtistMenu(key: pin.rawID, name: pin.name) }
         case .folder:
-            label
-                .onTapGesture { shell.open(.playlistFolder(pin.rawID)) }
+            Button { shell.open(.playlistFolder(pin.rawID)) } label: { label }
+                .buttonStyle(.plain)
                 .contextMenu {
                     if let folder = daemon.folders.first(where: { $0.id == pin.rawID }) {
                         FolderMenu(folder: folder)

@@ -61,35 +61,56 @@ struct PaletteView: View {
     private var shell: Shell { .shared }
     private var palette: Palette { .shared }
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.themeColors) private var colors
     @State private var query = ""
     @State private var selection = 0
     @State private var results: Kopuz_V1_SearchResults?
     @State private var searchedFor = ""
+    @State private var lastPointer: CGPoint?
     @FocusState private var focused: Bool
 
     var body: some View {
         let items = visibleItems
-        ZStack(alignment: .top) {
-            Color.black.opacity(0.18)
-                .ignoresSafeArea()
-                .contentShape(.rect)
-                .onTapGesture(perform: close)
-                .accessibilityHidden(true)
-            VStack(spacing: 0) {
-                field(items)
-                if !items.isEmpty || !trimmed.isEmpty {
-                    Divider()
-                    list(items)
-                    Divider()
-                    footer
+        GeometryReader { proxy in
+            let topPadding = min(72, max(20, proxy.size.height * 0.1))
+            let listMaxHeight = min(400, max(140, proxy.size.height - topPadding - 140))
+            let panelWidth = min(640, max(320, proxy.size.width - 40))
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.18)
+                    .ignoresSafeArea()
+                    .contentShape(.rect)
+                    .onTapGesture(perform: close)
+                    .accessibilityHidden(true)
+                VStack(spacing: 0) {
+                    field(items)
+                    if !items.isEmpty || !trimmed.isEmpty {
+                        Divider()
+                        list(items, maxHeight: listMaxHeight)
+                        Divider()
+                        footer
+                    }
                 }
+                .frame(width: panelWidth)
+                .glassPanel(radius: 22)
+                .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
+                .padding(.top, topPadding)
             }
-            .frame(width: 640)
-            .glassPanel(radius: 22)
-            .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
-            .padding(.top, 72)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .defaultFocus($focused, true)
+        .onKeyPress(.downArrow) {
+            move(1, in: items)
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            move(-1, in: items)
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            if query.isEmpty { close() } else { query = ""; focused = true }
+            return .handled
+        }
+        .onExitCommand(perform: close)
         .task {
             focused = true
             try? await Task.sleep(for: .milliseconds(60))
@@ -97,6 +118,9 @@ struct PaletteView: View {
         }
         .task(id: trimmed) { await search() }
         .onChange(of: trimmed) { selection = 0 }
+        .onChange(of: items.count) { _, count in
+            if selection >= count { selection = max(0, count - 1) }
+        }
         .accessibilityAddTraits(.isModal)
     }
 
@@ -124,18 +148,25 @@ struct PaletteView: View {
                     if query.isEmpty { close() } else { query = "" }
                     return .handled
                 }
+            if searching {
+                ProgressView()
+                    .controlSize(.small)
+            }
             if !query.isEmpty {
-                Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.tertiary)
+                Button("Clear", systemImage: "xmark.circle.fill") {
+                    query = ""
+                    focused = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .foregroundStyle(.tertiary)
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
     }
 
-    private func list(_ items: [PaletteItem]) -> some View {
+    private func list(_ items: [PaletteItem], maxHeight: CGFloat) -> some View {
         let selectedID = items.indices.contains(selection) ? items[selection].id : nil
         return ScrollViewReader { proxy in
             ScrollView {
@@ -151,7 +182,11 @@ struct PaletteView: View {
                             row(entry.item, selected: entry.item.id == selectedID)
                                 .id(entry.item.id)
                                 .onTapGesture { run(entry.item) }
-                                .onHover { if $0 { selection = entry.index } }
+                                .onContinuousHover { phase in
+                                    guard case .active(let location) = phase, location != lastPointer else { return }
+                                    lastPointer = location
+                                    if selection != entry.index { selection = entry.index }
+                                }
                         }
                     }
                     if items.isEmpty {
@@ -163,7 +198,7 @@ struct PaletteView: View {
                 }
                 .padding(.bottom, 8)
             }
-            .frame(maxHeight: 400)
+            .frame(maxHeight: maxHeight)
             .fixedSize(horizontal: false, vertical: true)
             .onChange(of: selectedID) { _, id in
                 if let id { proxy.scrollTo(id) }
@@ -193,8 +228,13 @@ struct PaletteView: View {
         return groups
     }
 
+    private var selectedForeground: Color {
+        colors["accent"].map { ThemeColors.scheme($0) == .light ? .black : .white } ?? .white
+    }
+
     private func row(_ item: PaletteItem, selected: Bool) -> some View {
-        HStack(spacing: 12) {
+        let onTint = selectedForeground
+        return HStack(spacing: 12) {
             Group {
                 if let artwork = item.artwork {
                     Artwork(ref: artwork, symbol: item.symbol)
@@ -202,7 +242,7 @@ struct PaletteView: View {
                 } else {
                     Image(systemName: item.symbol)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(selected ? AnyShapeStyle(onTint) : AnyShapeStyle(.secondary))
                         .frame(width: 30, height: 30)
                 }
             }
@@ -212,7 +252,7 @@ struct PaletteView: View {
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(selected ? AnyShapeStyle(onTint.opacity(0.78)) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 }
             }
@@ -220,10 +260,10 @@ struct PaletteView: View {
             if let shortcut = item.shortcut {
                 Text(shortcut)
                     .font(.callout.monospaced())
-                    .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(selected ? AnyShapeStyle(onTint.opacity(0.78)) : AnyShapeStyle(.tertiary))
             }
         }
-        .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+        .foregroundStyle(selected ? AnyShapeStyle(onTint) : AnyShapeStyle(.primary))
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background {
@@ -243,7 +283,7 @@ struct PaletteView: View {
             hint("\u{2191}\u{2193}", "Move")
             hint("esc", "Close")
             Spacer()
-            Text("\u{2318}K")
+            Text(Shortcuts.shared.label(.palette) ?? "\u{2318}K")
                 .foregroundStyle(.tertiary)
         }
         .font(.caption)
@@ -443,7 +483,7 @@ struct PaletteView: View {
             }
         }
         items += daemon.playlists.map { playlist in
-            PaletteItem(id: "go-playlist-\(playlist.id)", section: .places, title: playlist.name, subtitle: String(localized: "Playlist"), symbol: "music.note.list", artwork: playlist.hasArtwork ? playlist.artwork : nil, keywords: ["playlist"]) {
+            PaletteItem(id: "playlist-\(playlist.id)", section: .places, title: playlist.name, subtitle: String(localized: "Playlist"), symbol: "music.note.list", artwork: playlist.hasArtwork ? playlist.artwork : nil, keywords: ["playlist"]) {
                 shell.fullPlayer = false
                 shell.select(.playlist(playlist.id))
             }

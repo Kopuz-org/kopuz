@@ -34,6 +34,7 @@ struct DownloadsPage: View {
     @State private var query = ""
     @State private var candidates: [Kopuz_V1_DownloadCandidate]?
     @State private var searching = false
+    @State private var searchTask: Task<Void, Never>?
     @State private var active: [Kopuz_V1_DownloadItemStatus] = []
     @State private var activeTracks: [String: Track] = [:]
     @State private var kept: [Track] = []
@@ -75,7 +76,18 @@ struct DownloadsPage: View {
         }
         .sheet(isPresented: $options) { ServiceOptionsSheet(kind: .downloader) }
         .task(id: daemon.connected) { await loadFormats() }
-        .task(id: "\(daemon.jobs.count)-\(daemon.generation(.tracks))") { await load() }
+        .task(id: "\(daemon.jobs.values.map { "\($0.id):\($0.phase):\($0.current)" }.sorted().joined(separator: ","))-\(daemon.generation(.tracks))") {
+            await load()
+        }
+        .task(id: active.isEmpty) {
+            guard !active.isEmpty else { return }
+            while !Task.isCancelled && !active.isEmpty {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                await load()
+            }
+        }
+        .onDisappear { searchTask?.cancel() }
     }
 
     private var fetch: some View {
@@ -124,7 +136,7 @@ struct DownloadsPage: View {
             if candidates.isEmpty {
                 Text("No Results").foregroundStyle(.secondary).padding(.horizontal, 28)
             }
-            ForEach(candidates, id: \.url) { candidate in
+            ForEach(Array(candidates.enumerated()), id: \.offset) { _, candidate in
                 HStack(spacing: 12) {
                     AsyncImage(url: candidate.hasCoverURL ? URL(string: candidate.coverURL) : nil) { image in
                         image.resizable().scaledToFill()
@@ -136,10 +148,13 @@ struct DownloadsPage: View {
                     .clipShape(.rect(cornerRadius: 5, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(candidate.title).lineLimit(1)
-                        Text([candidate.artist, candidate.album].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        let subtitle = [candidate.artist, candidate.album].filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
                     Spacer()
                     if candidate.durationSecs > 0 {
@@ -147,10 +162,15 @@ struct DownloadsPage: View {
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    Button("Download", systemImage: "arrow.down.circle") { start(candidate.url) }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .help("Download")
+                    Button { start(candidate.url) } label: {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.title3)
+                            .frame(width: 28, height: 28)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Download")
+                    .help("Download")
                 }
                 .padding(.vertical, 6)
                 .padding(.horizontal, 28)
@@ -231,6 +251,7 @@ struct DownloadsPage: View {
             }) }) != nil {
                 if link == url { url = "" }
                 daemon.raise(Notice(level: .info, text: String(localized: "Download started")))
+                await load()
             }
         }
     }
@@ -238,9 +259,12 @@ struct DownloadsPage: View {
     private func search() {
         let query = query.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return }
+        searchTask?.cancel()
         searching = true
-        Task {
-            candidates = await daemon.perform { try await $0.searchDownloads(.with { $0.query = query }) }?.candidates
+        searchTask = Task {
+            let answer = await daemon.perform { try await $0.searchDownloads(.with { $0.query = query }) }
+            guard !Task.isCancelled else { return }
+            if let answer { candidates = answer.candidates }
             searching = false
         }
     }
@@ -277,28 +301,60 @@ struct ServiceOptionsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var fields: [FieldSpec] = []
     @State private var answers = FormAnswers()
+    @State private var loaded = false
     @State private var saving = false
+
+    private var title: LocalizedStringKey {
+        kind == .downloader ? "Downloader Options" : "Artwork Options"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            GroupedSettingsForm {
-                if let error { Text(error).foregroundStyle(.red) }
-                SchemaFields(fields: fields, answers: $answers)
-            }
-            .frame(minHeight: 320)
             HStack {
+                Text(title).font(.headline)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            Divider()
+            Group {
+                if !loaded && error == nil {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if fields.isEmpty && error == nil {
+                    ContentUnavailableView("No Options", systemImage: "slider.horizontal.3")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    GroupedSettingsForm {
+                        if let error {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        SchemaFields(fields: fields, answers: $answers)
+                    }
+                }
+            }
+            .frame(minHeight: 320, idealHeight: 420, maxHeight: 560)
+            Divider()
+            HStack {
+                if saving { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(saving || answers == FormAnswers(fields))
+                    .disabled(!loaded || saving || answers == FormAnswers(fields))
             }
             .padding(16)
         }
         .frame(width: 480)
         .task {
-            guard let api = daemon.api else { return }
+            guard let api = daemon.api else {
+                error = fluent("daemon_unreachable")
+                loaded = true
+                return
+            }
             do {
                 switch kind {
                 case .artwork: fields = try await api.getArtworkSettings(.init()).fields
@@ -306,6 +362,7 @@ struct ServiceOptionsSheet: View {
                 }
                 answers = FormAnswers(fields)
             } catch { self.error = Daemon.describe(error) }
+            loaded = true
         }
     }
 
@@ -314,7 +371,10 @@ struct ServiceOptionsSheet: View {
         let values = answers.fieldValues(fields, secrets: false) + answers.fieldValues(fields, secrets: true)
         Task {
             defer { saving = false }
-            guard let api = daemon.api else { return }
+            guard let api = daemon.api else {
+                error = fluent("daemon_unreachable")
+                return
+            }
             do {
                 switch kind {
                 case .artwork: _ = try await api.setArtworkSettings(.with { $0.values = values })

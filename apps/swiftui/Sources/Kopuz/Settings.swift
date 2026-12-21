@@ -96,20 +96,20 @@ struct SettingsView: View {
     @AppStorage("settings.tab") private var tab = "general"
 
     // Color the selected gear's strokes directly to avoid the toolbar's tint halo.
-    private static let selectedGear: Image = {
+    private func selectedGear() -> Image {
         guard let gear = NSImage(systemSymbolName: "gear", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(paletteColors: [.controlAccentColor])) else {
             return Image(systemName: "gear")
         }
         return Image(nsImage: gear)
-    }()
+    }
 
     var body: some View {
         TabView(selection: $tab) {
             Group {
                 Tab(value: "general") { GeneralSettings() } label: {
                     Label { Text(fluent("general")) } icon: {
-                        tab == "general" ? Self.selectedGear : Image(systemName: "gear")
+                        tab == "general" ? selectedGear() : Image(systemName: "gear")
                     }
                 }
                 Tab(fluent("appearance"), systemImage: "paintpalette", value: "appearance") { AppearanceSettings() }
@@ -124,7 +124,7 @@ struct SettingsView: View {
             Tab("Shortcuts", systemImage: "keyboard", value: "shortcuts") { ShortcutsSettings() }
             Tab("Advanced", systemImage: "wrench.and.screwdriver", value: "advanced") { AdvancedSettings() }
         }
-        .frame(width: 820)
+        .frame(minWidth: 820, idealWidth: 880)
         .overlay {
             if !daemon.connected {
                 ContentUnavailableView("Kopuz Isn't Running", systemImage: "bolt.horizontal.circle", description: Text("Settings appear once the app connects to its music service."))
@@ -144,12 +144,25 @@ private struct SettingsGlassButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
+            .modifier(DestructiveTint(destructive: configuration.role == .destructive))
             .padding(.horizontal, 14)
             .frame(minHeight: 32)
             .contentShape(.capsule)
             .glassEffect(.regular.interactive(enabled), in: .capsule)
             .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+private struct DestructiveTint: ViewModifier {
+    let destructive: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if destructive {
+            content.foregroundStyle(Color.red)
+        } else {
+            content
+        }
     }
 }
 
@@ -188,13 +201,15 @@ extension View {
 private struct SettingLockModifier: ViewModifier {
     let key: Kopuz_V1_SettingKey
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        let lock = Preferences.shared.lock(key)
-        VStack(alignment: .leading, spacing: 4) {
-            content.disabled(lock != nil)
-            if let lock {
+        if let lock = Preferences.shared.lock(key) {
+            VStack(alignment: .leading, spacing: 4) {
+                content.disabled(true)
                 LockNote(text: lock)
             }
+        } else {
+            content
         }
     }
 }
@@ -206,6 +221,7 @@ struct LockNote: View {
         Label(text, systemImage: "lock.fill")
             .font(.caption)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -237,16 +253,18 @@ private struct GeneralSettings: View {
                     }
                     .setting(.syncIntervalMinutes)
                 }
-                LabeledContent("Library") {
-                    HStack {
-                        if daemon.capabilities.scanFolders {
-                            Button("Rescan") { daemon.startJob(.scan) }
+                if daemon.capabilities.scanFolders || daemon.capabilities.sync {
+                    LabeledContent("Library") {
+                        HStack {
+                            if daemon.capabilities.scanFolders {
+                                Button("Rescan") { daemon.startJob(.scan) }
+                            }
+                            if daemon.capabilities.sync {
+                                Button("Sync Now") { daemon.startJob(.librarySync) }
+                            }
                         }
-                        if daemon.capabilities.sync {
-                            Button("Sync Now") { daemon.startJob(.librarySync) }
-                        }
+                        .disabled(daemon.jobs.values.contains { $0.kind == .scan || $0.kind == .librarySync })
                     }
-                    .disabled(daemon.jobs.values.contains { $0.kind == .scan || $0.kind == .librarySync })
                 }
             } header: {
                 Text("Library")
@@ -285,9 +303,10 @@ private struct OfflineSection: View {
 
     var body: some View {
         let config = preferences.config
+        let offlineEnabled = !config.hasOfflineCacheEnabled || config.offlineCacheEnabled
         Section {
             Toggle(isOn: Binding(
-                get: { !config.hasOfflineCacheEnabled || config.offlineCacheEnabled },
+                get: { offlineEnabled },
                 set: { value in preferences.edit(.offlineCacheEnabled(value)) { $0.offlineCacheEnabled = value } }
             )) {
                 Text("Keep recently played songs offline")
@@ -299,14 +318,15 @@ private struct OfflineSection: View {
                 set: { value in preferences.edit(.offlineCacheMaxBytes(value)) { $0.offlineCacheMaxBytes = value } }
             )) {
                 ForEach([1, 2, 5, 10, 20, 50] as [UInt64], id: \.self) { gigabytes in
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(gigabytes << 30), countStyle: .file))
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(gigabytes << 30), countStyle: .binary))
                         .tag(gigabytes << 30)
                 }
                 if ![1, 2, 5, 10, 20, 50].map({ UInt64($0) << 30 }).contains(config.offlineCacheMaxBytes) {
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(config.offlineCacheMaxBytes), countStyle: .file))
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(config.offlineCacheMaxBytes), countStyle: .binary))
                         .tag(config.offlineCacheMaxBytes)
                 }
             }
+            .disabled(!offlineEnabled)
             .setting(.offlineCacheMaxBytes)
             Picker("Quality", selection: preferences.binding(\.offlineQuality) { .offlineQuality($0) }) {
                 Text("128 kbps").tag(Kopuz_V1_OfflineQuality.kbps128)
@@ -316,6 +336,7 @@ private struct OfflineSection: View {
                 Text("320 kbps").tag(Kopuz_V1_OfflineQuality.kbps320)
                 Text("Original").tag(Kopuz_V1_OfflineQuality.original)
             }
+            .disabled(!offlineEnabled)
             .setting(.offlineQuality)
             if let status {
                 LabeledContent {
@@ -403,7 +424,9 @@ private struct UpdateRow: View {
             }
         } label: {
             Text(version.isEmpty ? "Kopuz" : "Kopuz \(version)")
-            Text(statusText)
+            if !statusText.isEmpty {
+                Text(statusText)
+            }
         }
         .task(id: daemon.connected) {
             guard daemon.connected else { return }
@@ -442,11 +465,15 @@ private struct PlaybackSettings: View {
         let config = preferences.config
         SettingsForm {
             Section("Output") {
+                let savedDevice = config.hasOutputDevice ? config.outputDevice : ""
                 Picker("Output device", selection: preferences.outputDeviceBinding) {
                     Text("System Default").tag("")
                     Divider()
                     ForEach(devices, id: \.id) { device in
                         Text(device.name).tag(device.id)
+                    }
+                    if !savedDevice.isEmpty, !devices.contains(where: { $0.id == savedDevice }) {
+                        Text("\(savedDevice) (Unavailable)").tag(savedDevice)
                     }
                 }
                 .setting(.outputDevice)
@@ -483,8 +510,8 @@ private struct PlaybackSettings: View {
                     Text("Smart crossfade")
                     Text("Skip the fade inside an album and over silence.")
                 }
-                .setting(.smartCrossfade)
                 .disabled(config.crossfadeSeconds == 0)
+                .setting(.smartCrossfade)
                 Picker("Previous button", selection: preferences.binding(\.backBehavior) { .backBehavior($0) }) {
                     Text("Rewind, then go back").tag(Kopuz_V1_BackBehavior.rewindThenPrev)
                     Text("Always go back").tag(Kopuz_V1_BackBehavior.alwaysPrev)
@@ -565,64 +592,77 @@ private struct SoundSettings: View {
         let equalizerLock = preferences.lock(.equalizer)
         SettingsForm {
             Section {
-                Picker("Use", selection: replayGain(\.mode)) {
-                    Text("Off").tag(Kopuz_V1_ReplayGainMode.off)
-                    Text("Track gain").tag(Kopuz_V1_ReplayGainMode.track)
-                    Text("Album gain").tag(Kopuz_V1_ReplayGainMode.album)
-                    Text("Album gain for albums, track gain otherwise").tag(Kopuz_V1_ReplayGainMode.auto)
-                }
-                Toggle("Prevent clipping", isOn: replayGain(\.preventClipping))
-                    .disabled(gain.mode == .off)
-                Toggle(isOn: Binding(
-                    get: { !gain.hasNormalizeLoudness || gain.normalizeLoudness },
-                    set: { value in
-                        var settings = gain
-                        settings.normalizeLoudness = value
-                        preferences.edit(.replayGain(settings)) { $0.replayGain = settings }
+                Group {
+                    Picker("Use", selection: replayGain(\.mode)) {
+                        Text("Off").tag(Kopuz_V1_ReplayGainMode.off)
+                        Text("Track gain").tag(Kopuz_V1_ReplayGainMode.track)
+                        Text("Album gain").tag(Kopuz_V1_ReplayGainMode.album)
+                        Text("Album gain for albums, track gain otherwise").tag(Kopuz_V1_ReplayGainMode.auto)
                     }
-                )) {
-                    Text("Normalize streamed music")
-                    Text("Level songs from streaming services by their loudness, even without tags.")
+                    Toggle("Prevent clipping", isOn: replayGain(\.preventClipping))
+                        .disabled(gain.mode == .off)
+                    Toggle(isOn: Binding(
+                        get: { !gain.hasNormalizeLoudness || gain.normalizeLoudness },
+                        set: { value in
+                            var settings = gain
+                            settings.normalizeLoudness = value
+                            preferences.edit(.replayGain(settings)) { $0.replayGain = settings }
+                        }
+                    )) {
+                        Text("Normalize streamed music")
+                        Text("Level songs from streaming services by their loudness, even without tags.")
+                    }
+                    DecibelSlider(title: "Pre-amp", value: gain.preampDb, range: -15...15, edit: { value in
+                        var settings = gain
+                        settings.preampDb = value
+                        return .replayGain(settings)
+                    }, apply: { config, value in
+                        config.replayGain.preampDb = value
+                    })
+                    .disabled(gain.mode == .off)
+                    DecibelSlider(title: "Gain for untagged songs", value: gain.fallbackGainDb, range: -15...15, edit: { value in
+                        var settings = gain
+                        settings.fallbackGainDb = value
+                        return .replayGain(settings)
+                    }, apply: { config, value in
+                        config.replayGain.fallbackGainDb = value
+                    })
+                    .disabled(gain.mode == .off)
                 }
-                DecibelSlider(title: "Pre-amp", value: gain.preampDb, range: -15...15) { value in
-                    var settings = gain
-                    settings.preampDb = value
-                    return .replayGain(settings)
-                }
-                .disabled(gain.mode == .off)
-                DecibelSlider(title: "Gain for untagged songs", value: gain.fallbackGainDb, range: -15...15) { value in
-                    var settings = gain
-                    settings.fallbackGainDb = value
-                    return .replayGain(settings)
-                }
-                .disabled(gain.mode == .off)
+                .disabled(gainLock != nil)
             } header: {
                 Text("Volume normalization")
             } footer: {
                 if let gainLock { LockNote(text: gainLock) }
             }
-            .disabled(gainLock != nil)
             Section {
-                Toggle("Equalizer", isOn: equalizerBinding(\.enabled))
-                Picker("Preset", selection: Binding(
-                    get: { equalizer.preset },
-                    set: { preset in
+                Group {
+                    Toggle("Equalizer", isOn: equalizerBinding(\.enabled))
+                    Picker("Preset", selection: Binding(
+                        get: { equalizer.preset },
+                        set: { preset in
+                            var settings = equalizer
+                            settings.preset = preset
+                            if let preamp = preset.preamp { settings.preampDb = preamp }
+                            preferences.edit(.equalizer(settings)) { $0.equalizer = settings }
+                        }
+                    )) {
+                        ForEach(Kopuz_V1_EqPreset.choices, id: \.self) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    .disabled(!equalizer.enabled)
+                    DecibelSlider(title: "Pre-amp", value: equalizer.preampDb, range: -12...6, edit: { value in
                         var settings = equalizer
-                        settings.preset = preset
-                        if let preamp = preset.preamp { settings.preampDb = preamp }
-                        preferences.edit(.equalizer(settings)) { $0.equalizer = settings }
-                    }
-                )) {
-                    ForEach(Kopuz_V1_EqPreset.choices, id: \.self) { preset in
-                        Text(preset.title).tag(preset)
-                    }
+                        settings.preampDb = value
+                        return .equalizer(settings)
+                    }, apply: { config, value in
+                        config.equalizer.preampDb = value
+                    })
+                    .disabled(!equalizer.enabled)
+                    EqualizerBands(settings: equalizer)
                 }
-                DecibelSlider(title: "Pre-amp", value: equalizer.preampDb, range: -12...6) { value in
-                    var settings = equalizer
-                    settings.preampDb = value
-                    return .equalizer(settings)
-                }
-                EqualizerBands(settings: equalizer)
+                .disabled(equalizerLock != nil)
             } header: {
                 Text("Equalizer")
             } footer: {
@@ -632,7 +672,6 @@ private struct SoundSettings: View {
                     if let equalizerLock { LockNote(text: equalizerLock) }
                 }
             }
-            .disabled(equalizerLock != nil)
         }
     }
 
@@ -665,6 +704,7 @@ private struct DecibelSlider: View {
     let value: Float
     let range: ClosedRange<Float>
     let edit: (Float) -> Kopuz_V1_ConfigEdit.OneOf_Edit
+    let apply: (inout Kopuz_V1_Config, Float) -> Void
     @State private var dragging: Float?
     @State private var preview: Task<Void, Never>?
 
@@ -675,7 +715,7 @@ private struct DecibelSlider: View {
                 Slider(value: Binding(get: { shown }, set: { dragging = ($0 * 2).rounded() / 2 }), in: range) { editing in
                     guard !editing, let final = dragging else { return }
                     preview?.cancel()
-                    Preferences.shared.edit(edit(final)) { _ in }
+                    Preferences.shared.edit(edit(final)) { apply(&$0, final) }
                     dragging = nil
                 }
                 .frame(width: 200)
@@ -707,6 +747,7 @@ func decibels(_ value: Float) -> String {
 private struct EqualizerBands: View {
     let settings: Kopuz_V1_EqualizerSettings
     @State private var dragging: [Float]?
+    @State private var previewTask: Task<Void, Never>?
     private static let frequencies = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
 
     var body: some View {
@@ -714,7 +755,7 @@ private struct EqualizerBands: View {
         HStack(alignment: .bottom, spacing: 0) {
             ForEach(Array(Self.frequencies.enumerated()), id: \.offset) { index, frequency in
                 VStack(spacing: 6) {
-                    Text(String(format: "%+.0f", bands[index]))
+                    Text(Self.bandLabel(bands[index]))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Slider(
@@ -730,6 +771,7 @@ private struct EqualizerBands: View {
                         in: -12...12
                     ) { editing in
                         guard !editing, let final = dragging else { return }
+                        previewTask?.cancel()
                         var saved = settings
                         saved.preset = .custom
                         saved.bands = final
@@ -749,16 +791,29 @@ private struct EqualizerBands: View {
         }
         .padding(.vertical, 6)
         .disabled(!settings.enabled)
+        .onDisappear { previewTask?.cancel() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Equalizer bands")
     }
 
+    private static func bandLabel(_ value: Float) -> String {
+        let normalized = abs(value) < 0.05 ? Float(0) : value
+        if normalized == 0 { return "0" }
+        return normalized.truncatingRemainder(dividingBy: 1) == 0
+            ? String(format: "%+.0f", normalized)
+            : String(format: "%+.1f", normalized)
+    }
+
     private func preview(_ bands: [Float]) {
+        previewTask?.cancel()
         var settings = settings
         settings.preset = .custom
         settings.bands = bands
         let preview = settings
-        Task { _ = await Daemon.shared.perform { try await $0.previewEqualizer(preview) } }
+        previewTask = Task {
+            do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+            _ = try? await Daemon.shared.api?.previewEqualizer(preview)
+        }
     }
 }
 
@@ -864,11 +919,13 @@ private struct LyricsSettings: View {
 }
 
 private struct AdvancedSettings: View {
+    private enum Field { case listen, hub }
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
     @State private var listen = ""
     @State private var hub = ""
     @State private var status: Kopuz_V1_DaemonStatus?
+    @FocusState private var focused: Field?
 
     var body: some View {
         let config = preferences.config
@@ -879,7 +936,8 @@ private struct AdvancedSettings: View {
                     TextField("Address", text: $listen, prompt: Text("Off"))
                         .labelsHidden()
                         .frame(width: 220)
-                        .onSubmit { preferences.edit(.listenAddress(listen)) { $0.listenAddress = listen } }
+                        .focused($focused, equals: .listen)
+                        .onSubmit(commitListen)
                 }
                 .setting(.listenAddress)
             } header: {
@@ -893,7 +951,8 @@ private struct AdvancedSettings: View {
                     TextField("Server", text: $hub, prompt: Text("https://public-sync.kopuz.moe"))
                         .labelsHidden()
                         .frame(width: 260)
-                        .onSubmit { preferences.edit(.hubURL(hub)) { $0.hubURL = hub } }
+                        .focused($focused, equals: .hub)
+                        .onSubmit(commitHub)
                 }
                 .setting(.hubURL)
                 HubControls()
@@ -916,10 +975,31 @@ private struct AdvancedSettings: View {
                 }
             }
         }
+        .onChange(of: focused) { old, _ in
+            if old == .listen { commitListen() }
+            if old == .hub { commitHub() }
+        }
+        .onDisappear {
+            commitListen()
+            commitHub()
+        }
         .task(id: preferences.view?.revision) {
-            listen = config.listenAddress
-            hub = config.hasHubURL ? config.hubURL : ""
+            if focused != .listen { listen = config.listenAddress }
+            if focused != .hub { hub = config.hasHubURL ? config.hubURL : "" }
             status = await daemon.perform { try await $0.getStatus(.init()) }
         }
+    }
+
+    private func commitListen() {
+        guard listen != preferences.config.listenAddress, preferences.lock(.listenAddress) == nil else { return }
+        let value = listen
+        preferences.edit(.listenAddress(value)) { $0.listenAddress = value }
+    }
+
+    private func commitHub() {
+        let current = preferences.config.hasHubURL ? preferences.config.hubURL : ""
+        guard hub != current, preferences.lock(.hubURL) == nil else { return }
+        let value = hub
+        preferences.edit(.hubURL(value)) { $0.hubURL = value }
     }
 }

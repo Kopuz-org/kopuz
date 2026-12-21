@@ -32,6 +32,10 @@ struct DraftTest: View {
             case nil: EmptyView()
             }
         }
+        .onChange(of: draft) {
+            response = nil
+            error = nil
+        }
     }
 
     private func test() {
@@ -40,7 +44,11 @@ struct DraftTest: View {
         error = nil
         Task {
             defer { testing = false }
-            do { response = try await Daemon.shared.api?.probeSourceDraft(draft) }
+            guard let api = Daemon.shared.api else {
+                error = fluent("daemon_unreachable")
+                return
+            }
+            do { response = try await api.probeSourceDraft(draft) }
             catch { self.error = Daemon.describe(error) }
         }
     }
@@ -75,9 +83,12 @@ struct SourceFolderBrowser: View {
                 }.buttonStyle(.plain)
             }
             .overlay {
-                if let error { Text(error) }
-                else if entries == nil { ProgressView() }
-                else if entries?.isEmpty == true { Text("No subfolders") }
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .padding()
+                } else if entries == nil { ProgressView() }
+                else if entries?.isEmpty == true { Text("No subfolders").foregroundStyle(.secondary) }
             }
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -93,10 +104,14 @@ struct SourceFolderBrowser: View {
         .task(id: path) {
             error = nil
             entries = nil
+            guard let api = Daemon.shared.api else {
+                error = fluent("daemon_unreachable")
+                return
+            }
             do {
-                let result = try await Daemon.shared.api?.browseSource(.with { $0.id = source; $0.path = path })
+                let result = try await api.browseSource(.with { $0.id = source; $0.path = path })
                 try Task.checkCancellation()
-                entries = result?.entries
+                entries = result.entries
             } catch {
                 if !Task.isCancelled { self.error = Daemon.describe(error) }
             }
@@ -128,11 +143,18 @@ struct RadioRegistries: View {
                         if !entry.isDefault {
                             Button("Remove", systemImage: "minus.circle", role: .destructive) { removing = entry }
                                 .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .help("Remove Registry")
                         }
                     }
                 }
                 HStack {
                     TextField("Registry URL", text: $address)
+                        .onSubmit {
+                            if !url.isEmpty, !entries.contains(where: { $0.url == url }) {
+                                validate(.with { $0.url = url; $0.enabled = true })
+                            }
+                        }
                     Button("Add") {
                         validate(.with { $0.url = url; $0.enabled = true })
                     }.disabled(url.isEmpty || entries.contains { $0.url == url })

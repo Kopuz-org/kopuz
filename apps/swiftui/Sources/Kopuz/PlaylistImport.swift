@@ -36,6 +36,7 @@ struct PlaylistImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var link = ""
     @State private var busy = false
+    @State private var importTask: Task<Void, Never>?
     @State private var error: String?
     private var daemon: Daemon { .shared }
 
@@ -43,30 +44,37 @@ struct PlaylistImportSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Import Playlist").font(.headline)
             Button("Choose M3U, M3U8, or CSV File…") { chooseFile() }
+                .disabled(busy)
             Divider()
             TextField("Public Spotify playlist or album link", text: $link)
                 .textFieldStyle(.roundedBorder)
+                .disabled(busy)
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             HStack {
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) {
+                    importTask?.cancel()
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
                 Button("Import Link") {
                     let url = trimmed
                     run { .external(.with { $0.link = url }) }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(trimmed.isEmpty)
+                .disabled(busy || trimmed.isEmpty)
             }
         }
         .padding(20)
         .frame(width: 420)
-        .disabled(busy)
         .interactiveDismissDisabled(busy)
+        .onDisappear { importTask?.cancel() }
     }
 
     private var trimmed: String { link.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -79,14 +87,20 @@ struct PlaylistImportSheet: View {
     }
 
     private func run(_ input: @escaping @Sendable () throws -> PlaylistInput) {
-        guard let api = daemon.api, !busy else { return }
+        guard !busy else { return }
+        guard let api = daemon.api else {
+            error = fluent("daemon_unreachable")
+            return
+        }
         busy = true
         error = nil
-        Task {
+        importTask = Task {
             defer { busy = false }
             do {
                 let request = try await Task.detached(priority: .userInitiated, operation: input).value
+                try Task.checkCancellation()
                 let result = try await request.send(to: api)
+                try Task.checkCancellation()
                 if daemon.capabilities.sync { daemon.startJob(.playlistSync) }
                 await daemon.loadPlaylists()
                 dismiss()
@@ -95,7 +109,7 @@ struct PlaylistImportSheet: View {
                     "matched": "\(result.matched)", "missing": "\(result.missing.count)",
                 ])))
             } catch {
-                self.error = Daemon.describe(error)
+                if !Task.isCancelled { self.error = Daemon.describe(error) }
             }
         }
     }

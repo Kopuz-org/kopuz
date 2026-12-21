@@ -10,38 +10,41 @@ struct SourcesSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            List(daemon.sources, id: \.id, selection: $selection) { source in
-                SourceRow(source: source)
-                    .tag(source.id)
-                    .contextMenu {
-                        if !source.active {
-                            Button("Use This Source") { daemon.selectSource(source.id) }
+            VStack(alignment: .leading, spacing: 0) {
+                List(daemon.sources, id: \.id, selection: $selection) { source in
+                    SourceRow(source: source)
+                        .tag(source.id)
+                        .contextMenu {
+                            if !source.active {
+                                Button("Use This Source") { daemon.selectSource(source.id) }
+                            }
                         }
+                }
+                .listStyle(.bordered)
+                .alternatingRowBackgrounds()
+                .frame(height: 180)
+                HStack(spacing: 0) {
+                    Button {
+                        adding = true
+                    } label: {
+                        Image(systemName: "plus").frame(width: 24, height: 20)
                     }
-            }
-            .listStyle(.bordered)
-            .alternatingRowBackgrounds()
-            .frame(height: 200)
-            HStack(spacing: 0) {
-                Button {
-                    adding = true
-                } label: {
-                    Image(systemName: "plus").frame(width: 24, height: 20)
+                    .help("Add a source")
+                    Button {
+                        if let source = selected { remove(source) }
+                    } label: {
+                        Image(systemName: "minus").frame(width: 24, height: 20)
+                    }
+                    .help("Remove the selected source")
+                    .disabled(selected?.permanent ?? true)
                 }
-                .help("Add a source")
-                Button {
-                    if let source = selected { remove(source) }
-                } label: {
-                    Image(systemName: "minus").frame(width: 24, height: 20)
-                }
-                .help("Remove the selected source")
-                .disabled(selected?.permanent ?? true)
+                .buttonStyle(.borderless)
+                .padding(4)
+                .glassCapsule()
+                .padding(.top, 6)
             }
-            .buttonStyle(.borderless)
-            .padding(4)
-            .glassCapsule()
-            .padding(.top, 4)
-            Divider().padding(.vertical, 10)
+            .padding([.top, .horizontal], 20)
+            Divider().padding(.top, 10)
             if let source = selected {
                 SourceDetail(source: source)
                     .id(source.id)
@@ -50,7 +53,6 @@ struct SourcesSettings: View {
                     .frame(maxHeight: .infinity)
             }
         }
-        .padding(20)
         .frame(minHeight: 560)
         .sheet(isPresented: $adding) {
             AddSourceSheet { id in selection = id }
@@ -82,11 +84,12 @@ struct SourcesSettings: View {
 
 private struct SourceRow: View {
     let source: Source
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 10) {
             ServiceIcon(icon: source.service.icon, size: 18)
-                .foregroundStyle(Color(hex: source.service.accent) ?? .accentColor)
+                .foregroundStyle(Color.legibleServiceAccent(source.service.accent, scheme: scheme))
             VStack(alignment: .leading, spacing: 1) {
                 Text(source.name)
                 Text(source.hasDetail ? source.detail : source.service.name.string)
@@ -196,13 +199,19 @@ private struct SourceDetail: View {
                         if source.authenticated && source.state != .authExpired {
                             Button("Sign Out") { signOut() }
                         } else {
-                            Button("Sign In…") { signIn() }
-                                .disabled(signInKind == .browser && !browserAvailable)
-                                .task(id: signInKind) {
-                                    guard signInKind == .browser else { return }
-                                    browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
+                            HStack(spacing: 8) {
+                                Button("Sign In…") { signIn() }
+                                    .disabled(signInKind == .browser && !browserAvailable)
+                                    .task(id: signInKind) {
+                                        guard signInKind == .browser else { return }
+                                        browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
+                                    }
+                                if signInKind == .browser && !browserAvailable {
+                                    Text("Browser unavailable")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                 }
-                            if signInKind == .browser && !browserAvailable { Text("Browser unavailable") }
+                            }
                         }
                     }
                 }
@@ -222,6 +231,7 @@ private struct SourceDetail: View {
                         Button("Revert") { answers = FormAnswers(source.settings) }
                             .disabled(answers == FormAnswers(source.settings))
                         Button("Save") { save() }
+                            .glassButton(prominent: true)
                             .keyboardShortcut(.defaultAction)
                             .disabled(saving || answers == FormAnswers(source.settings))
                     }
@@ -229,6 +239,9 @@ private struct SourceDetail: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .onChange(of: source.settings) { _, updated in
+            answers = FormAnswers(updated)
+        }
         .sheet(isPresented: $signingIn) {
             PasswordSignIn(source: source)
         }
@@ -237,12 +250,16 @@ private struct SourceDetail: View {
     private func save() {
         saving = true
         let values = answers.fieldValues(source.settings, secrets: false)
+            + answers.fieldValues(source.settings, secrets: true)
         Task {
-            _ = await daemon.perform { try await $0.setSourceSettings(.with {
+            let done = await daemon.perform { try await $0.setSourceSettings(.with {
                 $0.id = source.id
                 $0.values = values
             }) }
             await daemon.loadSources()
+            if done != nil, let refreshed = daemon.sources.first(where: { $0.id == source.id }) {
+                answers = FormAnswers(refreshed.settings)
+            }
             saving = false
         }
     }
@@ -321,16 +338,21 @@ private struct PasswordSignIn: View {
                     .textContentType(.username)
                 SecureField("Password", text: $password)
                     .textContentType(.password)
+                    .onSubmit { if !username.isEmpty, !password.isEmpty, !busy { submit() } }
             }
+            .disabled(busy)
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                if busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(busy)
                 Button("Sign In") { submit() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(username.isEmpty || password.isEmpty || busy)
@@ -338,6 +360,7 @@ private struct PasswordSignIn: View {
         }
         .padding(20)
         .frame(width: 360)
+        .interactiveDismissDisabled(busy)
         .onAppear {
             guard !initialized, let offer else { return }
             initialized = true
@@ -379,7 +402,9 @@ struct AddSourceSheet: View {
     @Environment(\.dismiss) private var dismiss
     var offer: SourceOffer? = nil
     var added: (String) -> Void
+    @Environment(\.colorScheme) private var scheme
     @State private var services: [Kopuz_V1_ServiceInfo] = []
+    @State private var loadedServices = false
     @State private var service: Kopuz_V1_ServiceInfo?
     @State private var name = ""
     @State private var answers = FormAnswers()
@@ -406,8 +431,19 @@ struct AddSourceSheet: View {
         VStack(spacing: 0) {
             if let service {
                 form(service)
+                    .disabled(busy)
             } else {
                 picker
+            }
+            if let error {
+                Divider()
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
             }
             Divider()
             HStack {
@@ -416,16 +452,13 @@ struct AddSourceSheet: View {
                         service = nil
                         error = nil
                     }
+                    .disabled(busy)
                 }
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                        .font(.callout)
-                        .lineLimit(2)
-                }
+                if busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(busy)
                 if service != nil {
                     let willSignIn = (signIn == .browser && browserAvailable) || (signIn == .password && linkedOffer != nil)
                     Button(willSignIn ? "Add and Sign In" : "Add") { submit() }
@@ -436,7 +469,9 @@ struct AddSourceSheet: View {
             .padding(16)
         }
         .frame(width: 520, height: 560)
+        .interactiveDismissDisabled(busy)
         .task {
+            defer { loadedServices = true }
             if let list = await daemon.perform({ try await $0.getServices(.init()) }) {
                 services = list.services
                 if let offer {
@@ -459,40 +494,45 @@ struct AddSourceSheet: View {
                 .font(.title2.bold())
             Text("Choose where your music comes from. You can add as many as you like and switch between them.")
                 .foregroundStyle(.secondary)
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                    ForEach(services, id: \.id) { service in
-                        Button {
-                            choose(service)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    ServiceIcon(icon: service.icon, size: 22)
-                                        .foregroundStyle(Color(hex: service.accent) ?? .accentColor)
-                                    Spacer()
-                                    if service.experimental {
-                                        Text("Beta")
-                                            .font(.caption2.bold())
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(.quaternary, in: .capsule)
+            if !loadedServices && services.isEmpty {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                        ForEach(services, id: \.id) { service in
+                            Button {
+                                choose(service)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        ServiceIcon(icon: service.icon, size: 22)
+                                            .foregroundStyle(Color.legibleServiceAccent(service.accent, scheme: scheme))
+                                        Spacer()
+                                        if service.experimental {
+                                            Text("Beta")
+                                                .font(.caption2.bold())
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(.quaternary, in: .capsule)
+                                        }
                                     }
+                                    Text(service.name.string)
+                                        .font(.headline)
+                                    Text(service.summary.string)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(3)
+                                        .multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
                                 }
-                                Text(service.name.string)
-                                    .font(.headline)
-                                Text(service.summary.string)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(3)
-                                    .multilineTextAlignment(.leading)
-                                Spacer(minLength: 0)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, minHeight: 110, maxHeight: .infinity, alignment: .topLeading)
+                                .background(.background.secondary, in: .rect(cornerRadius: 12))
+                                .contentShape(.rect)
                             }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, minHeight: 110, alignment: .topLeading)
-                            .background(.background.secondary, in: .rect(cornerRadius: 12))
-                            .contentShape(.rect)
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -514,9 +554,13 @@ struct AddSourceSheet: View {
             }
             SchemaFields(fields: service.fields, answers: $answers, problems: touched ? fieldProblems : [:])
             if signIn == .browser && !browserAvailable {
-                Text("The music service can’t open a browser to sign in.")
+                Section {
+                    Label("The music service can’t open a browser to sign in.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            DraftTest(draft: draft).id(draft).disabled(!problems.isEmpty)
+            DraftTest(draft: draft).disabled(!problems.isEmpty)
             let general = problems.filter { !$0.hasField }
             if touched, !general.isEmpty {
                 Section {
@@ -609,10 +653,10 @@ struct IntegrationsSettings: View {
         let config = preferences.config
         SettingsForm {
             Section {
-                optionalToggle("Show what's playing on Discord", config.hasDiscordPresence ? config.discordPresence : nil, key: .discordPresence) { .discordPresence($0) }
-                optionalToggle("Show the source", config.hasDiscordPresenceSource ? config.discordPresenceSource : nil, key: .discordPresenceSource) { .discordPresenceSource($0) }
-                optionalToggle("Upload local artwork", config.hasDiscordPresenceUploadCover ? config.discordPresenceUploadCover : nil, key: .discordPresenceUploadCover) { .discordPresenceUploadCover($0) }
-                optionalToggle("Add a Listen button", config.hasDiscordPresenceListenButton ? config.discordPresenceListenButton : nil, key: .discordPresenceListenButton) { .discordPresenceListenButton($0) }
+                optionalToggle("Show what's playing on Discord", config.hasDiscordPresence ? config.discordPresence : nil, key: .discordPresence, edit: { .discordPresence($0) }, apply: { $0.discordPresence = $1 })
+                optionalToggle("Show the source", config.hasDiscordPresenceSource ? config.discordPresenceSource : nil, key: .discordPresenceSource, edit: { .discordPresenceSource($0) }, apply: { $0.discordPresenceSource = $1 })
+                optionalToggle("Upload local artwork", config.hasDiscordPresenceUploadCover ? config.discordPresenceUploadCover : nil, key: .discordPresenceUploadCover, edit: { .discordPresenceUploadCover($0) }, apply: { $0.discordPresenceUploadCover = $1 })
+                optionalToggle("Add a Listen button", config.hasDiscordPresenceListenButton ? config.discordPresenceListenButton : nil, key: .discordPresenceListenButton, edit: { .discordPresenceListenButton($0) }, apply: { $0.discordPresenceListenButton = $1 })
             } header: {
                 Text("Discord")
             }
@@ -635,11 +679,12 @@ struct IntegrationsSettings: View {
         _ title: LocalizedStringKey,
         _ value: Bool?,
         key: Kopuz_V1_SettingKey,
-        edit: @escaping (Kopuz_V1_OptionalBool) -> Kopuz_V1_ConfigEdit.OneOf_Edit
+        edit: @escaping (Kopuz_V1_OptionalBool) -> Kopuz_V1_ConfigEdit.OneOf_Edit,
+        apply: @escaping (inout Kopuz_V1_Config, Bool) -> Void
     ) -> some View {
         Toggle(title, isOn: Binding(
             get: { value ?? true },
-            set: { on in Preferences.shared.edit(edit(.with { $0.value = on })) }
+            set: { on in Preferences.shared.edit(edit(.with { $0.value = on })) { apply(&$0, on) } }
         ))
         .setting(key)
     }
@@ -674,12 +719,16 @@ private struct IntegrationSection: View {
                         }
                     case .browserProfile:
                         Menu(integration.configured ? "Reconnect" : "Connect") {
-                            ForEach(profiles, id: \.id) { profile in
-                                Button("\(profile.browser): \(profile.name)") {
-                                    run { try await $0.connectIntegrationFromBrowser(.with {
-                                        $0.id = integration.id
-                                        $0.profile = profile.id
-                                    }) }
+                            if profiles.isEmpty {
+                                Text("No browser profiles found")
+                            } else {
+                                ForEach(profiles, id: \.id) { profile in
+                                    Button("\(profile.browser): \(profile.name)") {
+                                        run { try await $0.connectIntegrationFromBrowser(.with {
+                                            $0.id = integration.id
+                                            $0.profile = profile.id
+                                        }) }
+                                    }
                                 }
                             }
                         }
@@ -703,7 +752,7 @@ private struct IntegrationSection: View {
             }
             if !integration.fields.isEmpty {
                 ForEach(integration.fields.filter(answers.visible), id: \.key) { field in
-                    SchemaFields(fields: [field], answers: $answers)
+                    SchemaField(field: field, value: $answers[field.key], problem: nil, remote: nil)
                 }
                 if answers != FormAnswers(integration.fields) {
                     HStack {
@@ -715,9 +764,13 @@ private struct IntegrationSection: View {
                                 $0.values = values
                             }) }
                         }
+                        .glassButton(prominent: true)
                     }
                 }
             }
+        }
+        .onChange(of: integration.fields) { _, updated in
+            answers = FormAnswers(updated)
         }
     }
 
@@ -740,5 +793,14 @@ extension Color {
             green: Double((value >> 8) & 0xFF) / 255,
             blue: Double(value & 0xFF) / 255
         )
+    }
+
+    /// Keeps pure-white accents (like Apple Music) visible in Light Mode and pure-black in Dark Mode.
+    static func legibleServiceAccent(_ hex: String, scheme: ColorScheme) -> Color {
+        guard let color = Color(hex: hex) else { return .accentColor }
+        let level = ThemeColors.luminance(color)
+        if scheme == .light && level > 0.85 { return .primary }
+        if scheme == .dark && level < 0.06 { return .primary }
+        return color
     }
 }

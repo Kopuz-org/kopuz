@@ -38,6 +38,7 @@ final class Playback {
     private var pending: Request?
     /// The last plain list this app started, with its songs, so its page still knows it is playing.
     private var list: (target: PlayTarget, keys: Set<String>)?
+    @ObservationIgnored private var continuationTask: Task<Void, Never>?
     private var daemon: Daemon { .shared }
 
     func isCurrent(_ target: PlayTarget) -> Bool {
@@ -190,7 +191,9 @@ final class Playback {
 
     /// Play a source's album or playlist: its songs as the source lists them.
     func playCatalog(kind: Kopuz_V1_CatalogItemKind, id: String, shuffle: Bool = false) {
-        run(.catalog(kind, id), shuffle: shuffle) { [daemon] in
+        let target = PlayTarget.catalog(kind, id)
+        continuationTask?.cancel()
+        run(target, shuffle: shuffle) { [weak self, daemon] in
             guard let detail = await daemon.perform({ try await $0.getCatalogDetail(.with {
                 $0.kind = kind
                 $0.id = id
@@ -200,23 +203,33 @@ final class Playback {
                 return nil
             }
             guard await daemon.start(.tracks(detail.tracks), shuffle: shuffle ? true : nil) else { return nil }
-            var keys = detail.tracks.map(\.key)
-            // The rest of a long album or playlist follows page by page while the first plays.
-            var continuation = detail.hasContinuation ? detail.continuation : nil
-            while let token = continuation {
-                guard let next = await daemon.perform({ try await $0.getCatalogDetail(.with {
-                    $0.kind = kind
-                    $0.id = id
-                    $0.continuation = token
-                }) }) else { break }
-                if !next.tracks.isEmpty {
-                    _ = await daemon.perform { try await $0.setQueue(.with {
-                        $0.mode = .append
-                        $0.context = .tracks(next.tracks)
-                    }) }
-                    keys += next.tracks.map(\.key)
+            let keys = detail.tracks.map(\.key)
+            self?.list = (target, Set(keys))
+            // The rest of a long album or playlist follows in the background while page 1 plays.
+            if detail.hasContinuation, !detail.continuation.isEmpty {
+                let firstToken = detail.continuation
+                self?.continuationTask = Task { [weak self] in
+                    var continuation: String? = firstToken
+                    while let token = continuation, !Task.isCancelled {
+                        guard let self, self.list?.target == target else { return }
+                        guard let next = await daemon.perform({ try await $0.getCatalogDetail(.with {
+                            $0.kind = kind
+                            $0.id = id
+                            $0.continuation = token
+                        }) }), !Task.isCancelled else { break }
+                        guard self.list?.target == target else { return }
+                        if !next.tracks.isEmpty {
+                            _ = await daemon.perform { try await $0.setQueue(.with {
+                                $0.mode = .append
+                                $0.context = .tracks(next.tracks)
+                            }) }
+                            if self.list?.target == target {
+                                self.list?.keys.formUnion(next.tracks.map(\.key))
+                            }
+                        }
+                        continuation = next.hasContinuation && next.continuation != token ? next.continuation : nil
+                    }
                 }
-                continuation = next.hasContinuation && next.continuation != token ? next.continuation : nil
             }
             return keys
         }
@@ -225,6 +238,7 @@ final class Playback {
     /// Show `target` loading from the click until the daemon plays it, refuses it, or gives up.
     /// `start` answers the keys of a plain list it queued, or nil when the daemon refused.
     private func run(_ target: PlayTarget, shuffle: Bool, list: PlayTarget? = nil, _ start: @escaping @MainActor () async -> [String]?) {
+        continuationTask?.cancel()
         let request = Request(target: target, shuffle: shuffle)
         let revision = daemon.queueRevision
         pending = request
