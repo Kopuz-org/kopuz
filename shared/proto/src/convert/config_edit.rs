@@ -78,6 +78,15 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             IntegrationsKey::DiscordPresenceSource => SettingKey::DiscordPresenceSource,
             IntegrationsKey::DiscordPresenceUploadCover => SettingKey::DiscordPresenceUploadCover,
             IntegrationsKey::DiscordPresenceListenButton => SettingKey::DiscordPresenceListenButton,
+            IntegrationsKey::DiscordPresenceNameTemplate => SettingKey::DiscordPresenceNameTemplate,
+            IntegrationsKey::DiscordPresenceSmallBadge => SettingKey::DiscordPresenceSmallBadge,
+            IntegrationsKey::DiscordPresenceShowAlbum => SettingKey::DiscordPresenceShowAlbum,
+            IntegrationsKey::DiscordPresenceHideDetails => SettingKey::DiscordPresenceHideDetails,
+            IntegrationsKey::DiscordPresenceHideRemote => SettingKey::DiscordPresenceHideRemote,
+            IntegrationsKey::DiscordPresenceProviderLinks => {
+                SettingKey::DiscordPresenceProviderLinks
+            }
+            IntegrationsKey::DiscordPresenceCoverServer => SettingKey::DiscordPresenceCoverServer,
             IntegrationsKey::RadioRegistries => SettingKey::RadioRegistries,
             IntegrationsKey::ScrobbleThresholdPercent => SettingKey::ScrobbleThresholdPercent,
             IntegrationsKey::ScrobbleFourMinuteRule => SettingKey::ScrobbleFourMinuteRule,
@@ -171,6 +180,27 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         }
         SettingKey::DiscordPresenceUploadCover => {
             K::Integrations(IntegrationsKey::DiscordPresenceUploadCover)
+        }
+        SettingKey::DiscordPresenceNameTemplate => {
+            K::Integrations(IntegrationsKey::DiscordPresenceNameTemplate)
+        }
+        SettingKey::DiscordPresenceSmallBadge => {
+            K::Integrations(IntegrationsKey::DiscordPresenceSmallBadge)
+        }
+        SettingKey::DiscordPresenceShowAlbum => {
+            K::Integrations(IntegrationsKey::DiscordPresenceShowAlbum)
+        }
+        SettingKey::DiscordPresenceHideDetails => {
+            K::Integrations(IntegrationsKey::DiscordPresenceHideDetails)
+        }
+        SettingKey::DiscordPresenceHideRemote => {
+            K::Integrations(IntegrationsKey::DiscordPresenceHideRemote)
+        }
+        SettingKey::DiscordPresenceProviderLinks => {
+            K::Integrations(IntegrationsKey::DiscordPresenceProviderLinks)
+        }
+        SettingKey::DiscordPresenceCoverServer => {
+            K::Integrations(IntegrationsKey::DiscordPresenceCoverServer)
         }
         SettingKey::RadioRegistries => K::Integrations(IntegrationsKey::RadioRegistries),
         SettingKey::ScrobbleThresholdPercent => {
@@ -293,6 +323,17 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             In::DiscordPresenceUploadCover(value) => {
                 Edit::DiscordPresenceUploadCover(OptionalBool { value })
             }
+            In::DiscordPresenceNameTemplate(value) => {
+                Edit::DiscordPresenceNameTemplate(discord_name_template_to_proto(value) as i32)
+            }
+            In::DiscordPresenceSmallBadge(value) => {
+                Edit::DiscordPresenceSmallBadge(discord_small_badge_to_proto(value) as i32)
+            }
+            In::DiscordPresenceShowAlbum(value) => Edit::DiscordPresenceShowAlbum(value),
+            In::DiscordPresenceHideDetails(value) => Edit::DiscordPresenceHideDetails(value),
+            In::DiscordPresenceHideRemote(value) => Edit::DiscordPresenceHideRemote(value),
+            In::DiscordPresenceProviderLinks(value) => Edit::DiscordPresenceProviderLinks(value),
+            In::DiscordPresenceCoverServer(value) => Edit::DiscordPresenceCoverServer(value),
             In::RadioRegistries(op) => Edit::RadioRegistries(RadioRegistryOp {
                 op: Some(match op {
                     RegistryOp::Put(entry) => {
@@ -436,6 +477,27 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         }
         Edit::DiscordPresenceUploadCover(value) => {
             Se::Integrations(In::DiscordPresenceUploadCover(value.value))
+        }
+        Edit::DiscordPresenceNameTemplate(value) => Se::Integrations(
+            In::DiscordPresenceNameTemplate(discord_name_template_from_proto(value)),
+        ),
+        Edit::DiscordPresenceSmallBadge(value) => Se::Integrations(In::DiscordPresenceSmallBadge(
+            discord_small_badge_from_proto(value),
+        )),
+        Edit::DiscordPresenceShowAlbum(value) => {
+            Se::Integrations(In::DiscordPresenceShowAlbum(value))
+        }
+        Edit::DiscordPresenceHideDetails(value) => {
+            Se::Integrations(In::DiscordPresenceHideDetails(value))
+        }
+        Edit::DiscordPresenceHideRemote(value) => {
+            Se::Integrations(In::DiscordPresenceHideRemote(value))
+        }
+        Edit::DiscordPresenceProviderLinks(value) => {
+            Se::Integrations(In::DiscordPresenceProviderLinks(value))
+        }
+        Edit::DiscordPresenceCoverServer(value) => {
+            Se::Integrations(In::DiscordPresenceCoverServer(value))
         }
         Edit::RadioRegistries(value) => Se::Integrations(In::RadioRegistries(match value.op? {
             radio_registry_op::Op::Put(entry) => RegistryOp::Put(registry_entry_from_proto(&entry)),

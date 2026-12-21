@@ -21,6 +21,7 @@ image = { workspace = true }
 tokio = { workspace = true }
 utils = { workspace = true, features = ["http"] }
 serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 db = { workspace = true }
 reader.workspace = true

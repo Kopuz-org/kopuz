@@ -6,11 +6,11 @@ use garde::Validate;
 use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
-    BackBehavior, Background, ChannelMode, CustomTheme, DeviceChangeBehavior, DownloaderOptions,
-    Downloads, EqualizerSettings, FetchStrategy, Hub, Integrations, Library, Lyrics,
-    OfflineQuality, Playback, PlayerBarPosition, RegistryEntry, ReplayGainSettings,
-    RomanizeScripts, SampleRateMode, SavedLocalSource, Settings, SettingsLayout, Spotify,
-    StreamQuality, System, TitlebarMode, Ui, UiStyle,
+    BackBehavior, Background, ChannelMode, CustomTheme, DeviceChangeBehavior, DiscordNameTemplate,
+    DiscordSmallBadge, DownloaderOptions, Downloads, EqualizerSettings, FetchStrategy, Hub,
+    Integrations, Library, Lyrics, OfflineQuality, Playback, PlayerBarPosition, RegistryEntry,
+    ReplayGainSettings, RomanizeScripts, SampleRateMode, SavedLocalSource, Settings,
+    SettingsLayout, Spotify, StreamQuality, System, TitlebarMode, Ui, UiStyle,
 };
 
 #[derive(Debug, Clone, PartialEq, EnumDiscriminants)]
@@ -99,6 +99,13 @@ pub enum IntegrationsEdit {
     DiscordPresenceSource(Option<bool>),
     DiscordPresenceUploadCover(Option<bool>),
     DiscordPresenceListenButton(Option<bool>),
+    DiscordPresenceNameTemplate(DiscordNameTemplate),
+    DiscordPresenceSmallBadge(DiscordSmallBadge),
+    DiscordPresenceShowAlbum(bool),
+    DiscordPresenceHideDetails(bool),
+    DiscordPresenceHideRemote(bool),
+    DiscordPresenceProviderLinks(bool),
+    DiscordPresenceCoverServer(String),
     RadioRegistries(RadioRegistryOp),
     ScrobbleThresholdPercent(u8),
     ScrobbleFourMinuteRule(bool),
@@ -266,7 +273,14 @@ impl SettingKey {
                 IntegrationsKey::DiscordPresence
                 | IntegrationsKey::DiscordPresenceSource
                 | IntegrationsKey::DiscordPresenceUploadCover
-                | IntegrationsKey::DiscordPresenceListenButton => {
+                | IntegrationsKey::DiscordPresenceListenButton
+                | IntegrationsKey::DiscordPresenceNameTemplate
+                | IntegrationsKey::DiscordPresenceSmallBadge
+                | IntegrationsKey::DiscordPresenceShowAlbum
+                | IntegrationsKey::DiscordPresenceHideDetails
+                | IntegrationsKey::DiscordPresenceHideRemote
+                | IntegrationsKey::DiscordPresenceProviderLinks
+                | IntegrationsKey::DiscordPresenceCoverServer => {
                     Some("SourceApi::set_integration_settings")
                 }
                 IntegrationsKey::RadioRegistries
@@ -482,6 +496,27 @@ impl Integrations {
             IntegrationsEdit::DiscordPresenceUploadCover(value) => {
                 self.discord_presence_upload_cover = value
             }
+            IntegrationsEdit::DiscordPresenceNameTemplate(value) => {
+                self.discord_presence_name_template = value
+            }
+            IntegrationsEdit::DiscordPresenceSmallBadge(value) => {
+                self.discord_presence_small_badge = value
+            }
+            IntegrationsEdit::DiscordPresenceShowAlbum(value) => {
+                self.discord_presence_show_album = value
+            }
+            IntegrationsEdit::DiscordPresenceHideDetails(value) => {
+                self.discord_presence_hide_details = value
+            }
+            IntegrationsEdit::DiscordPresenceHideRemote(value) => {
+                self.discord_presence_hide_remote = value
+            }
+            IntegrationsEdit::DiscordPresenceProviderLinks(value) => {
+                self.discord_presence_provider_links = value
+            }
+            IntegrationsEdit::DiscordPresenceCoverServer(value) => {
+                self.discord_presence_cover_server = value
+            }
             IntegrationsEdit::RadioRegistries(RadioRegistryOp::Put(entry)) => match self
                 .radio_registries
                 .iter_mut()
@@ -656,6 +691,19 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceSource(None)),
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceUploadCover(Some(true))),
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceListenButton(Some(false))),
+        SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceNameTemplate(
+            DiscordNameTemplate::ArtistTitle,
+        )),
+        SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceSmallBadge(
+            DiscordSmallBadge::ProviderIcon,
+        )),
+        SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceShowAlbum(false)),
+        SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceHideDetails(true)),
+        SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceHideRemote(true)),
+        SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceProviderLinks(false)),
+        SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceCoverServer(
+            "https://covers.example.org/upload".into(),
+        )),
         SettingsEdit::Integrations(IntegrationsEdit::RadioRegistries(RadioRegistryOp::Put(
             registry,
         ))),
@@ -846,6 +894,9 @@ mod tests {
             SettingsEdit::Integrations(IntegrationsEdit::ScrobbleThresholdPercent(
                 crate::MAX_SCROBBLE_THRESHOLD_PERCENT + 1,
             )),
+            SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceCoverServer(
+                "not-a-url".into(),
+            )),
             SettingsEdit::Hub(HubEdit::HubUrl("not-a-url".into())),
             SettingsEdit::System(SystemEdit::ConnectivityCheckUrls(vec![
                 "cp.cloudflare.com".into(),
@@ -925,6 +976,13 @@ mod tests {
                 "discord_presence_source",
                 "discord_presence_upload_cover",
                 "discord_presence_listen_button",
+                "discord_presence_name_template",
+                "discord_presence_small_badge",
+                "discord_presence_show_album",
+                "discord_presence_hide_details",
+                "discord_presence_hide_remote",
+                "discord_presence_provider_links",
+                "discord_presence_cover_server",
                 "ytdlp_output_dir",
                 "ytdlp_options",
                 "spotify_browser",

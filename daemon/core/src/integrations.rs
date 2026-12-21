@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use api::{
     ApiError, ApiEvent, ConnectKind, ErrorReason, FieldKind, FieldSpec, FieldValue, Icon,
-    IntegrationInfo, Phase, PlayerState, Text, value_of,
+    IntegrationInfo, Phase, PlayerState, Text, schema::ChoiceOption, value_of,
 };
 use reader::Track;
 use tokio::sync::{broadcast, watch};
@@ -376,7 +376,9 @@ struct DiscordState {
     was_playing: bool,
     last_enabled: bool,
     last_source: Option<String>,
+    last_signature: String,
     cover: Option<String>,
+    artist_photo: Option<String>,
     cover_sent: bool,
     cover_song_key: String,
     cover_lookup_attempted: bool,
@@ -394,7 +396,10 @@ type Listen = (config::MusicService, Vec<String>);
 
 /// What a lookup for the playing song came back with.
 enum Found {
-    Cover(Option<String>),
+    Cover {
+        cover: Option<String>,
+        artist_photo: Option<String>,
+    },
     Listen(Option<Listen>),
 }
 
@@ -403,10 +408,6 @@ impl DiscordState {
         if let Some(task) = self.cover_task.take() {
             task.abort();
         }
-    }
-
-    fn wants_listen(&self, options: PresenceOptions) -> bool {
-        options.listen_button && self.listen.is_some()
     }
 }
 
@@ -417,6 +418,7 @@ async fn uploaded_server_cover(
     artwork: &crate::ArtworkService,
     sources: &server::sources::Sources,
     track: &reader::Track,
+    cover_server: Option<&str>,
 ) -> Option<String> {
     let cover = reader::CoverRef::for_track(track);
     if !needs_server_fetch(&cover) {
@@ -429,8 +431,12 @@ async fn uploaded_server_cover(
     );
     match artwork.fetch_cover(server, cover, false).await {
         Ok(payload) => {
-            discord_presence::cover_upload::uploaded_cover_url_for_bytes(&cover_key, payload.bytes)
-                .await
+            discord_presence::cover_upload::uploaded_cover_url_for_bytes_with_server(
+                &cover_key,
+                payload.bytes,
+                cover_server,
+            )
+            .await
         }
         Err(error) => {
             tracing::debug!(%error, "server cover unavailable for Discord");
@@ -504,7 +510,9 @@ pub fn spawn_discord_presence(
             was_playing: false,
             last_enabled: false,
             last_source: None,
+            last_signature: String::new(),
             cover: None,
+            artist_photo: None,
             cover_sent: false,
             cover_song_key: String::new(),
             cover_lookup_attempted: false,
@@ -538,9 +546,10 @@ pub fn spawn_discord_presence(
                     let Some((song_key, found)) = resolved else { break };
                     if song_key == discord.cover_song_key {
                         match found {
-                            Found::Cover(url) => {
+                            Found::Cover { cover, artist_photo } => {
                                 discord.cover_task.take();
-                                discord.cover = url;
+                                discord.cover = cover;
+                                discord.artist_photo = artist_photo;
                                 discord.cover_sent = false;
                             }
                             Found::Listen(listen) => discord.listen = listen,
@@ -574,11 +583,6 @@ pub fn spawn_discord_presence(
                         continue;
                     }
                     let options = PresenceOptions::of(&config.borrow(), &paused);
-                    if options.enabled == presence.is_some()
-                        && discord.wants_listen(options) == discord.listen_shown
-                    {
-                        continue;
-                    }
                     let kept = match &last_state {
                         Some((state, received)) => {
                             let service = sources.borrow().active_service();
@@ -646,7 +650,7 @@ fn present(
     }
     match slot.as_deref() {
         Some(presence) => project(
-            presence, options, service, state, received, discord, session, cover_tx,
+            presence, &options, service, state, received, discord, session, cover_tx,
         ),
         None => {
             discord.cancel_cover_lookup();
@@ -659,13 +663,20 @@ fn present(
 }
 
 /// What the presence card shows: its settings, and the pause toggle the daemon keeps beside them.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct PresenceOptions {
     enabled: bool,
     paused: bool,
     source: bool,
     upload_cover: bool,
     listen_button: bool,
+    name_template: config::DiscordNameTemplate,
+    small_badge: config::DiscordSmallBadge,
+    show_album: bool,
+    hide_details: bool,
+    hide_remote: bool,
+    provider_links: bool,
+    cover_server: String,
 }
 
 impl PresenceOptions {
@@ -682,13 +693,116 @@ impl PresenceOptions {
                 .integrations
                 .discord_presence_listen_button
                 .unwrap_or(true),
+            name_template: config.integrations.discord_presence_name_template,
+            small_badge: config.integrations.discord_presence_small_badge,
+            show_album: config.integrations.discord_presence_show_album,
+            hide_details: config.integrations.discord_presence_hide_details,
+            hide_remote: config.integrations.discord_presence_hide_remote,
+            provider_links: config.integrations.discord_presence_provider_links,
+            cover_server: config.integrations.discord_presence_cover_server.clone(),
         }
     }
 }
 
+const KOPUZ_ICON_URL: &str =
+    "https://raw.githubusercontent.com/Kopuz-org/kopuz/master/assets/logo.png";
+
+fn format_activity_name(
+    template: config::DiscordNameTemplate,
+    show_source: bool,
+    provider_name: &str,
+    title: &str,
+    artist: &str,
+    hide_details: bool,
+) -> Option<String> {
+    use config::DiscordNameTemplate as T;
+    if hide_details {
+        return Some(match template {
+            T::Music => "Music".to_string(),
+            T::Provider => provider_name.to_string(),
+            _ if show_source => format!("Kopuz - on {provider_name}"),
+            _ => "Kopuz".to_string(),
+        });
+    }
+    match template {
+        T::Kopuz => show_source.then(|| format!("Kopuz - on {provider_name}")),
+        T::Provider => Some(provider_name.to_string()),
+        T::Music => Some("Music".to_string()),
+        T::TrackTitle => (!title.trim().is_empty()).then(|| title.to_string()),
+        T::Artist | T::AlbumArtist => (!artist.trim().is_empty()).then(|| artist.to_string()),
+        T::ArtistTitle => match (artist.trim().is_empty(), title.trim().is_empty()) {
+            (false, false) => Some(format!("{artist} - {title}")),
+            (true, false) => Some(title.to_string()),
+            (false, true) => Some(artist.to_string()),
+            (true, true) => None,
+        },
+    }
+}
+
+fn provider_link(
+    track_uid: &str,
+    service: Option<config::MusicService>,
+) -> Option<(String, String)> {
+    let service = service?;
+    let (_, item_id) = track_uid.split_once(':')?;
+    let item_id = item_id.trim();
+    if item_id.is_empty() {
+        return None;
+    }
+    match service {
+        config::MusicService::Spotify => Some((
+            "Open on Spotify".to_string(),
+            format!("https://open.spotify.com/track/{item_id}"),
+        )),
+        config::MusicService::YtMusic => Some((
+            "Open on YouTube Music".to_string(),
+            format!("https://music.youtube.com/watch?v={item_id}"),
+        )),
+        config::MusicService::AppleMusic => Some((
+            "Open on Apple Music".to_string(),
+            format!("https://music.apple.com/song/{item_id}"),
+        )),
+        _ => None,
+    }
+}
+
+fn small_badge_asset(
+    badge: config::DiscordSmallBadge,
+    service: Option<config::MusicService>,
+    artist: &str,
+    artist_photo: Option<&str>,
+    hide_details: bool,
+) -> (Option<String>, Option<String>) {
+    use config::DiscordSmallBadge as B;
+    if hide_details {
+        return match badge {
+            B::KopuzIcon => (Some(KOPUZ_ICON_URL.to_string()), Some("Kopuz".to_string())),
+            _ => (None, None),
+        };
+    }
+    match badge {
+        B::Off => (None, None),
+        B::KopuzIcon => (Some(KOPUZ_ICON_URL.to_string()), Some("Kopuz".to_string())),
+        B::ProviderIcon => {
+            let label = service
+                .map_or("Local", |service| service.display_name())
+                .to_string();
+            (Some(KOPUZ_ICON_URL.to_string()), Some(label))
+        }
+        B::ArtistPhoto => match artist_photo {
+            Some(url) => (
+                Some(url.to_string()),
+                (!artist.trim().is_empty()).then(|| artist.to_string()),
+            ),
+            None => (None, None),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn project(
     presence: &discord_presence::Presence,
-    options: PresenceOptions,
+    options: &PresenceOptions,
     service: Option<config::MusicService>,
     state: &PlayerState,
     received: Instant,
@@ -696,29 +810,31 @@ fn project(
     session: &SessionHandle,
     cover_tx: &tokio::sync::mpsc::UnboundedSender<(String, Found)>,
 ) {
-    let enabled = options.enabled;
+    let suppressed_remote = options.hide_remote && state.external.is_some();
+    let enabled = options.enabled && !suppressed_remote;
     let paused_enabled = options.paused;
-    let source_name = options.source.then(|| {
-        service
-            .map_or("Local", |service| service.display_name())
-            .to_string()
-    });
-    let source_changed = discord.last_source != source_name;
+    let provider_name = service.map_or("Local", |service| service.display_name());
+    let source_name = options.source.then(|| provider_name.to_string());
     let playing = state.phase == Phase::Playing;
     let track = state.track.as_ref();
     let title = track.map(|t| t.title.clone()).unwrap_or_default();
     let artist = track.map(|t| t.artist.clone()).unwrap_or_default();
     let album = track.map(|t| t.album.clone()).unwrap_or_default();
+    let track_uid = track.map(|t| t.uid.as_str()).unwrap_or_default();
     // The source and the track's own key too, so a same-named song from another server, or a
     // source switch mid-lookup, looks its cover up again.
     let source_key = discord.sources.borrow().active.as_str().to_string();
     let track_key = track.map_or("", |t| t.key.as_str());
-    let song_key = format!("{source_key}|{track_key}|{title}|{artist}|{album}");
+    let song_key = format!(
+        "{source_key}|{track_key}|{title}|{artist}|{album}|{}",
+        options.cover_server
+    );
     if song_key != discord.cover_song_key {
         discord.cancel_cover_lookup();
         discord.cover_song_key = song_key.clone();
         discord.cover_lookup_attempted = false;
         discord.cover = None;
+        discord.artist_photo = None;
         discord.cover_sent = false;
         discord.listen = None;
     }
@@ -738,7 +854,7 @@ fn project(
     let listen_url = discord
         .listen
         .as_ref()
-        .filter(|_| options.listen_button)
+        .filter(|_| options.listen_button && !options.hide_details)
         .and_then(|(service, keys)| {
             crate::listen_link::ListenLink::url(
                 *service,
@@ -746,21 +862,70 @@ fn project(
                 keys.iter().map(String::as_str),
             )
         });
-    let listen_changed = listen_url.is_some() != discord.listen_shown;
+    let provider_button = (options.provider_links && !options.hide_details)
+        .then(|| provider_link(track_uid, service))
+        .flatten();
+
+    let activity_name = format_activity_name(
+        options.name_template,
+        options.source,
+        provider_name,
+        &title,
+        &artist,
+        options.hide_details,
+    );
+    let (small_image, small_text) = small_badge_asset(
+        options.small_badge,
+        service,
+        &artist,
+        discord.artist_photo.as_deref(),
+        options.hide_details,
+    );
+    let details = if options.hide_details {
+        "Listening to music".to_string()
+    } else {
+        title.clone()
+    };
+    let base_state = if options.hide_details {
+        "Kopuz".to_string()
+    } else {
+        artist.clone()
+    };
+    let large_image = (!options.hide_details)
+        .then_some(discord.cover.as_deref())
+        .flatten();
+    let large_text = (!options.hide_details && options.show_album && large_image.is_some())
+        .then_some(album.as_str());
+
+    let mut owned_buttons: Vec<(String, String)> = Vec::new();
+    if let Some(url) = listen_url.as_ref() {
+        owned_buttons.push(("Listen on Kopuz".to_string(), url.clone()));
+    }
+    if let Some((label, url)) = provider_button {
+        owned_buttons.push((label, url));
+    }
+
+    let signature = format!(
+        "{enabled}|{playing}|{details}|{base_state}|{activity_name:?}|{large_image:?}|{large_text:?}|{small_image:?}|{small_text:?}|{owned_buttons:?}"
+    );
+    let payload_changed = signature != discord.last_signature;
 
     if playing {
-        if enabled && !title.is_empty() && !discord.cover_lookup_attempted {
+        if enabled && !options.hide_details && !title.is_empty() && !discord.cover_lookup_attempted
+        {
             discord.cover_lookup_attempted = true;
             let tx = cover_tx.clone();
             let (artist_c, album_c) = (artist.clone(), album.clone());
             let session = session.clone();
             let key = track.map(|t| t.key.clone()).unwrap_or_default();
             let upload_cover = options.upload_cover;
+            let cover_server =
+                (!options.cover_server.trim().is_empty()).then(|| options.cover_server.clone());
             let (db, sources) = (discord.db.clone(), discord.sources.borrow().clone());
             let artwork = discord.artwork.clone();
             discord.cover_task = Some(tokio::spawn(async move {
                 let mirror = session.queue_mirror().await;
-                let listen = listen_queue(db, &sources, &mirror, &key);
+                let listen = listen_queue(db.clone(), &sources, &mirror, &key);
                 let _ = tx.send((song_key.clone(), Found::Listen(listen)));
                 let track = mirror
                     .tracks
@@ -789,11 +954,21 @@ fn project(
                         match (found, local_path) {
                             (Some(url), _) => Some(url),
                             (None, Some(path)) if upload_cover => {
-                                discord_presence::cover_upload::uploaded_cover_url(&path).await
+                                discord_presence::cover_upload::uploaded_cover_url_with_server(
+                                    &path,
+                                    cover_server.as_deref(),
+                                )
+                                .await
                             }
                             (None, None) if upload_cover => match track.as_ref() {
                                 Some(track) => {
-                                    uploaded_server_cover(&artwork, &sources, track).await
+                                    uploaded_server_cover(
+                                        &artwork,
+                                        &sources,
+                                        track,
+                                        cover_server.as_deref(),
+                                    )
+                                    .await
                                 }
                                 None => None,
                             },
@@ -801,7 +976,35 @@ fn project(
                         }
                     }
                 };
-                let _ = tx.send((song_key, Found::Cover(resolved)));
+                let artist_photo = db
+                    .artist_images()
+                    .await
+                    .ok()
+                    .and_then(|(_, source_images)| {
+                        let key = artist_c.trim().to_lowercase();
+                        source_images
+                            .into_iter()
+                            .find_map(|((_, name), image_ref)| {
+                                if name.trim().to_lowercase() != key {
+                                    return None;
+                                }
+                                match image_ref {
+                                    reader::ArtistImageRef::Remote(url)
+                                        if url.starts_with("https://") =>
+                                    {
+                                        Some(url)
+                                    }
+                                    _ => None,
+                                }
+                            })
+                    });
+                let _ = tx.send((
+                    song_key,
+                    Found::Cover {
+                        cover: resolved,
+                        artist_photo,
+                    },
+                ));
             }));
         }
         if enabled {
@@ -809,64 +1012,95 @@ fn project(
             let resumed = !discord.was_playing;
             let toggled_on = !discord.last_enabled;
             let cover_just_resolved = discord.cover.is_some() && !discord.cover_sent;
-            if song_changed
-                || resumed
-                || toggled_on
-                || cover_just_resolved
-                || source_changed
-                || listen_changed
-            {
+            if song_changed || resumed || toggled_on || cover_just_resolved || payload_changed {
                 discord.last_title = title.clone();
                 discord.last_source = source_name.clone();
                 discord.listen_shown = listen_url.is_some();
-                let _ = presence.set_now_playing(
-                    &title,
-                    &artist,
-                    &album,
-                    progress_secs,
-                    duration_secs,
-                    discord.cover.as_deref(),
-                    listen_url.as_deref(),
-                    source_name.as_deref(),
-                );
+                discord.last_signature = signature;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let start_time = now - progress_secs as i64;
+                let timestamps = if duration_secs == u64::MAX {
+                    (start_time, None)
+                } else {
+                    (start_time, Some(start_time + duration_secs as i64))
+                };
+                let buttons: Vec<(&str, &str)> = owned_buttons
+                    .iter()
+                    .map(|(l, u)| (l.as_str(), u.as_str()))
+                    .collect();
+                let _ = presence.set_activity(discord_presence::ActivityUpdate {
+                    details: &details,
+                    state: &base_state,
+                    name: activity_name.as_deref(),
+                    timestamps: Some(timestamps),
+                    large_image,
+                    large_text,
+                    small_image: small_image.as_deref(),
+                    small_text: small_text.as_deref(),
+                    buttons,
+                });
                 if discord.cover.is_some() {
                     discord.cover_sent = true;
                 }
             }
         } else if discord.last_enabled {
+            discord.last_signature.clear();
             let _ = presence.clear_activity();
         }
     } else if discord.was_playing {
         if enabled && paused_enabled {
             discord.last_source = source_name.clone();
             discord.listen_shown = listen_url.is_some();
-            let _ = presence.set_paused(
-                &title,
-                &artist,
-                &album,
-                discord.cover.as_deref(),
-                listen_url.as_deref(),
-                source_name.as_deref(),
-            );
+            discord.last_signature = signature;
+            let paused_state = format!("{base_state} • Paused");
+            let buttons: Vec<(&str, &str)> = owned_buttons
+                .iter()
+                .map(|(l, u)| (l.as_str(), u.as_str()))
+                .collect();
+            let _ = presence.set_activity(discord_presence::ActivityUpdate {
+                details: &details,
+                state: &paused_state,
+                name: activity_name.as_deref(),
+                timestamps: None,
+                large_image,
+                large_text,
+                small_image: small_image.as_deref(),
+                small_text: small_text.as_deref(),
+                buttons,
+            });
         } else if discord.last_enabled || !paused_enabled {
+            discord.last_signature.clear();
             let _ = presence.clear_activity();
         }
     } else if !enabled && discord.last_enabled {
+        discord.last_signature.clear();
         let _ = presence.clear_activity();
     } else if enabled
-        && (!discord.last_enabled || ((source_changed || listen_changed) && paused_enabled))
+        && (!discord.last_enabled || (payload_changed && paused_enabled))
         && !title.is_empty()
     {
         discord.last_source = source_name.clone();
         discord.listen_shown = listen_url.is_some();
-        let _ = presence.set_paused(
-            &title,
-            &artist,
-            &album,
-            discord.cover.as_deref(),
-            listen_url.as_deref(),
-            source_name.as_deref(),
-        );
+        discord.last_signature = signature;
+        let paused_state = format!("{base_state} • Paused");
+        let buttons: Vec<(&str, &str)> = owned_buttons
+            .iter()
+            .map(|(l, u)| (l.as_str(), u.as_str()))
+            .collect();
+        let _ = presence.set_activity(discord_presence::ActivityUpdate {
+            details: &details,
+            state: &paused_state,
+            name: activity_name.as_deref(),
+            timestamps: None,
+            large_image,
+            large_text,
+            small_image: small_image.as_deref(),
+            small_text: small_text.as_deref(),
+            buttons,
+        });
     }
 
     discord.was_playing = playing;
@@ -884,6 +1118,13 @@ const PAUSED: &str = "paused";
 const PRESENCE_SOURCE: &str = "source";
 const UPLOAD_COVER: &str = "upload_cover";
 const LISTEN_BUTTON: &str = "listen_button";
+const NAME_TEMPLATE: &str = "name_template";
+const SMALL_BADGE: &str = "small_badge";
+const SHOW_ALBUM: &str = "show_album";
+const HIDE_DETAILS: &str = "hide_details";
+const HIDE_REMOTE: &str = "hide_remote";
+const PROVIDER_LINKS: &str = "provider_links";
+const COVER_SERVER: &str = "cover_server";
 const TOKEN: &str = "token";
 
 fn toggle_field(key: &str, config_key: &str, value: bool) -> FieldSpec {
@@ -908,8 +1149,78 @@ fn secret_field(key: &str, label: Text, placeholder: &str) -> FieldSpec {
     }
 }
 
+fn choice_field(key: &str, config_key: &str, value: &str, options: Vec<ChoiceOption>) -> FieldSpec {
+    FieldSpec {
+        key: key.to_string(),
+        label: Text::key(config_key),
+        kind: FieldKind::Choice {
+            options,
+            custom: false,
+        },
+        value: Some(value.to_string()),
+        config_key: Some(config_key.to_string()),
+        ..Default::default()
+    }
+}
+
+fn choice_option(value: &str, key: &str) -> ChoiceOption {
+    ChoiceOption {
+        value: value.into(),
+        label: Text::key(key),
+        unavailable: None,
+    }
+}
+
 fn discord(config: &config::Settings, paused: bool) -> IntegrationInfo {
     let presence = config.integrations.discord_presence.unwrap_or(true);
+    let name_options = vec![
+        choice_option(
+            config::DiscordNameTemplate::Kopuz.value_str(),
+            "discord_name_kopuz",
+        ),
+        choice_option(
+            config::DiscordNameTemplate::Provider.value_str(),
+            "discord_name_provider",
+        ),
+        choice_option(
+            config::DiscordNameTemplate::Music.value_str(),
+            "discord_name_music",
+        ),
+        choice_option(
+            config::DiscordNameTemplate::TrackTitle.value_str(),
+            "discord_name_track_title",
+        ),
+        choice_option(
+            config::DiscordNameTemplate::Artist.value_str(),
+            "discord_name_artist",
+        ),
+        choice_option(
+            config::DiscordNameTemplate::AlbumArtist.value_str(),
+            "discord_name_album_artist",
+        ),
+        choice_option(
+            config::DiscordNameTemplate::ArtistTitle.value_str(),
+            "discord_name_artist_title",
+        ),
+    ];
+    let badge_options = vec![
+        choice_option(
+            config::DiscordSmallBadge::Off.value_str(),
+            "discord_badge_off",
+        ),
+        choice_option(
+            config::DiscordSmallBadge::ProviderIcon.value_str(),
+            "discord_badge_provider",
+        ),
+        choice_option(
+            config::DiscordSmallBadge::ArtistPhoto.value_str(),
+            "discord_badge_artist",
+        ),
+        choice_option(
+            config::DiscordSmallBadge::KopuzIcon.value_str(),
+            "discord_badge_kopuz",
+        ),
+    ];
     IntegrationInfo {
         id: DISCORD.to_string(),
         name: Text::key("discord_presence"),
@@ -923,10 +1234,56 @@ fn discord(config: &config::Settings, paused: bool) -> IntegrationInfo {
                 config_key: None,
                 ..toggle_field(PAUSED, "discord_presence_paused", paused)
             },
+            choice_field(
+                NAME_TEMPLATE,
+                "discord_presence_name_template",
+                config
+                    .integrations
+                    .discord_presence_name_template
+                    .value_str(),
+                name_options,
+            ),
+            choice_field(
+                SMALL_BADGE,
+                "discord_presence_small_badge",
+                config.integrations.discord_presence_small_badge.value_str(),
+                badge_options,
+            ),
             toggle_field(
                 PRESENCE_SOURCE,
                 "discord_presence_source",
                 config.integrations.discord_presence_source.unwrap_or(true),
+            ),
+            toggle_field(
+                SHOW_ALBUM,
+                "discord_presence_show_album",
+                config.integrations.discord_presence_show_album,
+            ),
+            toggle_field(
+                HIDE_DETAILS,
+                "discord_presence_hide_details",
+                config.integrations.discord_presence_hide_details,
+            ),
+            toggle_field(
+                HIDE_REMOTE,
+                "discord_presence_hide_remote",
+                config.integrations.discord_presence_hide_remote,
+            ),
+            FieldSpec {
+                help: Some(Text::key("discord_presence_listen_button_help")),
+                ..toggle_field(
+                    LISTEN_BUTTON,
+                    "discord_presence_listen_button",
+                    config
+                        .integrations
+                        .discord_presence_listen_button
+                        .unwrap_or(true),
+                )
+            },
+            toggle_field(
+                PROVIDER_LINKS,
+                "discord_presence_provider_links",
+                config.integrations.discord_presence_provider_links,
             ),
             FieldSpec {
                 help: Some(Text::key("discord_presence_upload_cover_help")),
@@ -940,14 +1297,14 @@ fn discord(config: &config::Settings, paused: bool) -> IntegrationInfo {
                 )
             },
             FieldSpec {
-                help: Some(Text::key("discord_presence_listen_button_help")),
-                ..toggle_field(
-                    LISTEN_BUTTON,
-                    "discord_presence_listen_button",
-                    config
-                        .integrations
-                        .discord_presence_listen_button
-                        .unwrap_or(true),
+                config_key: Some("discord_presence_cover_server".to_string()),
+                help: Some(Text::key("discord_presence_cover_server_help")),
+                ..text_field(
+                    COVER_SERVER,
+                    Text::key("discord_presence_cover_server"),
+                    "discord_presence_cover_server_placeholder",
+                    FieldKind::Url,
+                    &config.integrations.discord_presence_cover_server,
                 )
             },
         ],
@@ -1058,6 +1415,29 @@ fn apply_presence(values: &[FieldValue], config: &mut config::Settings) {
         LISTEN_BUTTON,
         &mut config.integrations.discord_presence_listen_button,
     );
+    if let Some(value) = value_of(values, NAME_TEMPLATE) {
+        config.integrations.discord_presence_name_template =
+            config::DiscordNameTemplate::from_value_str(value);
+    }
+    if let Some(value) = value_of(values, SMALL_BADGE) {
+        config.integrations.discord_presence_small_badge =
+            config::DiscordSmallBadge::from_value_str(value);
+    }
+    if let Some(value) = value_of(values, SHOW_ALBUM) {
+        config.integrations.discord_presence_show_album = value == "true";
+    }
+    if let Some(value) = value_of(values, HIDE_DETAILS) {
+        config.integrations.discord_presence_hide_details = value == "true";
+    }
+    if let Some(value) = value_of(values, HIDE_REMOTE) {
+        config.integrations.discord_presence_hide_remote = value == "true";
+    }
+    if let Some(value) = value_of(values, PROVIDER_LINKS) {
+        config.integrations.discord_presence_provider_links = value == "true";
+    }
+    if let Some(value) = value_of(values, COVER_SERVER) {
+        config.integrations.discord_presence_cover_server = value.trim().to_string();
+    }
 }
 
 fn apply_credentials(id: &str, values: &[FieldValue], credentials: &mut Credentials) {
@@ -1198,10 +1578,36 @@ impl IntegrationService {
                     .await
                     .map_err(database_error)?;
             }
-            if [PRESENCE, PRESENCE_SOURCE, UPLOAD_COVER, LISTEN_BUTTON]
-                .iter()
-                .any(|key| value_of(&values, key).is_some())
+            if [
+                PRESENCE,
+                PRESENCE_SOURCE,
+                UPLOAD_COVER,
+                LISTEN_BUTTON,
+                NAME_TEMPLATE,
+                SMALL_BADGE,
+                SHOW_ALBUM,
+                HIDE_DETAILS,
+                HIDE_REMOTE,
+                PROVIDER_LINKS,
+                COVER_SERVER,
+            ]
+            .iter()
+            .any(|key| value_of(&values, key).is_some())
             {
+                if let Some(url) = value_of(&values, COVER_SERVER).map(str::trim)
+                    && !url.is_empty()
+                    && reqwest::Url::parse(url)
+                        .ok()
+                        .filter(|parsed| {
+                            matches!(parsed.scheme(), "http" | "https")
+                                && parsed.host_str().is_some()
+                        })
+                        .is_none()
+                {
+                    return Err(ApiError::invalid_input(
+                        "cover server must be an http:// or https:// URL",
+                    ));
+                }
                 self.config
                     .mutate_state(&PRESENCE_KEYS, move |config| {
                         apply_presence(&values, config)
@@ -1361,11 +1767,18 @@ async fn listenbrainz_token_from(
 }
 
 /// What a presence write reports as changed, so the session republishes the config.
-const PRESENCE_KEYS: [config::SettingKey; 4] = [
+const PRESENCE_KEYS: [config::SettingKey; 11] = [
     config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresence),
     config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceSource),
     config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceUploadCover),
     config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceListenButton),
+    config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceNameTemplate),
+    config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceSmallBadge),
+    config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceShowAlbum),
+    config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceHideDetails),
+    config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceHideRemote),
+    config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceProviderLinks),
+    config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceCoverServer),
 ];
 
 /// Open the approval page, then poll for the session key. The person has to
@@ -1574,5 +1987,58 @@ mod tests {
             .await
             .expect_err("unknown integration");
         assert_eq!(unknown.code, api::ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn discord_activity_name_templates_and_provider_links_format_correctly() {
+        use config::DiscordNameTemplate as T;
+        assert_eq!(
+            format_activity_name(T::Kopuz, true, "Spotify", "Time", "Pink Floyd", false).as_deref(),
+            Some("Kopuz - on Spotify")
+        );
+        assert_eq!(
+            format_activity_name(T::Provider, true, "Spotify", "Time", "Pink Floyd", false)
+                .as_deref(),
+            Some("Spotify")
+        );
+        assert_eq!(
+            format_activity_name(T::Music, true, "Spotify", "Time", "Pink Floyd", false).as_deref(),
+            Some("Music")
+        );
+        assert_eq!(
+            format_activity_name(T::TrackTitle, true, "Spotify", "Time", "Pink Floyd", false)
+                .as_deref(),
+            Some("Time")
+        );
+        assert_eq!(
+            format_activity_name(T::Artist, true, "Spotify", "Time", "Pink Floyd", false)
+                .as_deref(),
+            Some("Pink Floyd")
+        );
+        assert_eq!(
+            format_activity_name(T::ArtistTitle, true, "Spotify", "Time", "Pink Floyd", false)
+                .as_deref(),
+            Some("Pink Floyd - Time")
+        );
+        assert_eq!(
+            format_activity_name(T::ArtistTitle, false, "Spotify", "Time", "Pink Floyd", true)
+                .as_deref(),
+            Some("Kopuz")
+        );
+
+        assert_eq!(
+            provider_link("spotify:abc123", Some(config::MusicService::Spotify)),
+            Some((
+                "Open on Spotify".into(),
+                "https://open.spotify.com/track/abc123".into()
+            ))
+        );
+        assert_eq!(
+            provider_link("ytmusic:dQw4w9WgXcQ", Some(config::MusicService::YtMusic)),
+            Some((
+                "Open on YouTube Music".into(),
+                "https://music.youtube.com/watch?v=dQw4w9WgXcQ".into()
+            ))
+        );
     }
 }

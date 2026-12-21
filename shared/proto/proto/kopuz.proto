@@ -2259,6 +2259,13 @@ message ConfigEdit {
     StringList scrobble_skip_providers = 102;
     StringList lyrics_providers = 103;
     RomanizeScripts romanize_scripts = 104;
+    DiscordNameTemplate discord_presence_name_template = 105;
+    DiscordSmallBadge discord_presence_small_badge = 106;
+    bool discord_presence_show_album = 107;
+    bool discord_presence_hide_details = 108;
+    bool discord_presence_hide_remote = 109;
+    bool discord_presence_provider_links = 110;
+    string discord_presence_cover_server = 111;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2401,6 +2408,13 @@ enum SettingKey {
   SETTING_KEY_SCROBBLE_SKIP_PROVIDERS = 102;
   SETTING_KEY_LYRICS_PROVIDERS = 103;
   SETTING_KEY_ROMANIZE_SCRIPTS = 104;
+  SETTING_KEY_DISCORD_PRESENCE_NAME_TEMPLATE = 105;
+  SETTING_KEY_DISCORD_PRESENCE_SMALL_BADGE = 106;
+  SETTING_KEY_DISCORD_PRESENCE_SHOW_ALBUM = 107;
+  SETTING_KEY_DISCORD_PRESENCE_HIDE_DETAILS = 108;
+  SETTING_KEY_DISCORD_PRESENCE_HIDE_REMOTE = 109;
+  SETTING_KEY_DISCORD_PRESENCE_PROVIDER_LINKS = 110;
+  SETTING_KEY_DISCORD_PRESENCE_COVER_SERVER = 111;
 }
 
 message GetFrontendPrefsRequest {
@@ -2747,6 +2761,31 @@ message Config {
   StringList scrobble_skip_providers = 102;
   StringList lyrics_providers = 103;
   RomanizeScripts romanize_scripts = 104;
+  DiscordNameTemplate discord_presence_name_template = 105;
+  DiscordSmallBadge discord_presence_small_badge = 106;
+  optional bool discord_presence_show_album = 107;
+  optional bool discord_presence_hide_details = 108;
+  optional bool discord_presence_hide_remote = 109;
+  optional bool discord_presence_provider_links = 110;
+  optional string discord_presence_cover_server = 111;
+}
+enum DiscordNameTemplate {
+  DISCORD_NAME_TEMPLATE_UNSPECIFIED = 0;
+  DISCORD_NAME_TEMPLATE_KOPUZ = 1;
+  DISCORD_NAME_TEMPLATE_PROVIDER = 2;
+  DISCORD_NAME_TEMPLATE_MUSIC = 3;
+  DISCORD_NAME_TEMPLATE_TRACK_TITLE = 4;
+  DISCORD_NAME_TEMPLATE_ARTIST = 5;
+  DISCORD_NAME_TEMPLATE_ALBUM_ARTIST = 6;
+  DISCORD_NAME_TEMPLATE_ARTIST_TITLE = 7;
+}
+
+enum DiscordSmallBadge {
+  DISCORD_SMALL_BADGE_UNSPECIFIED = 0;
+  DISCORD_SMALL_BADGE_OFF = 1;
+  DISCORD_SMALL_BADGE_PROVIDER_ICON = 2;
+  DISCORD_SMALL_BADGE_ARTIST_PHOTO = 3;
+  DISCORD_SMALL_BADGE_KOPUZ_ICON = 4;
 }
 
 message RomanizeScripts {
