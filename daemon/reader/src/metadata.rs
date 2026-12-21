@@ -275,6 +275,20 @@ pub fn extract_metadata(
     }
 }
 
+pub fn read_isrc(track_path: &Path) -> Option<String> {
+    let options = ParseOptions::new()
+        .read_cover_art(false)
+        .read_properties(false);
+    let tagged_file = Probe::open(track_path).ok()?.options(options).read().ok()?;
+    let tag = tagged_file
+        .primary_tag()
+        .or_else(|| tagged_file.first_tag())?;
+    tag.get_string(ItemKey::Isrc)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
 pub fn read_metadata(track_path: &Path) -> Option<ScannedTrack> {
     let options = ParseOptions::new().read_cover_art(false);
     let tagged_file = match Probe::open(track_path).ok()?.options(options).read() {
