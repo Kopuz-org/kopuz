@@ -427,8 +427,8 @@ TestCase {
             width: 400
             height: 300
             property int clicks: 0
-            MouseArea { anchors.fill: parent; onClicked: parent.clicks++ }
-            MouseHistory { id: history; objectName: "history" }
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: parent.clicks++ }
+            MouseHistory { id: history; objectName: "history"; z: 25 }
         }
     }
 
@@ -451,15 +451,20 @@ TestCase {
         mouseClick(view, 100, 100, Qt.ForwardButton)
         compare(Nav.section, "radio")
         verify(!Nav.canGoForward)
+        mouseClick(view, 100, 100, Qt.ExtraButton4)
+        compare(Nav.section, "library")
+        mouseClick(view, 100, 100, Qt.ExtraButton3)
+        compare(Nav.section, "radio")
         Nav.nowPlaying = true
         mouseClick(view, 100, 100, Qt.BackButton)
         verify(!Nav.nowPlaying)
         compare(Nav.section, "radio")
+        compare(view.clicks, 0)
+        mouseClick(view, 100, 100, Qt.LeftButton)
+        compare(view.clicks, 1)
         findChild(view, "history").enabled = false
         mouseClick(view, 100, 100, Qt.BackButton)
         compare(Nav.section, "radio")
-        mouseClick(view, 100, 100, Qt.LeftButton)
-        compare(view.clicks, 1)
         Nav.go("home")
         Nav.previousSections = []
     }

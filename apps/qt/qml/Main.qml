@@ -349,7 +349,8 @@ ApplicationWindow {
     }
 
     MouseHistory {
-        z: 11
+        parent: scene
+        z: 25
         enabled: Store.connected && !window.setupOpen && !window.popupOpen && !commandPalette.opened
     }
 
