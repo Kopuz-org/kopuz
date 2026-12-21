@@ -78,6 +78,9 @@ pub(crate) enum WorkerMsg {
     Ready {
         token: u64,
         source_sample_rate: Option<u32>,
+        source_codec: String,
+        source_bit_depth: Option<u32>,
+        source_channels: Option<u32>,
         seekable: bool,
         /// Read off the probed container, so a service that transcodes and
         /// drops the tags reports no gain rather than a stale one.
@@ -177,6 +180,15 @@ struct Scratch {
     interleaved: Vec<f32>,
     converted: Vec<f32>,
     resampled: Vec<f32>,
+    resampler: Option<crate::resampler::SincResampler>,
+}
+
+impl Scratch {
+    fn reset_resampler(&mut self) {
+        if let Some(resampler) = self.resampler.as_mut() {
+            resampler.reset();
+        }
+    }
 }
 
 enum FlowChange {
@@ -418,9 +430,16 @@ fn run(
         }
     };
 
+    let source_codec = codec_label(audio_params.codec);
+    let source_bit_depth = audio_params.bits_per_sample;
+    let source_channels = audio_params.channels.as_ref().map(|c| c.count() as u32);
+
     send(WorkerMsg::Ready {
         token,
         source_sample_rate,
+        source_codec,
+        source_bit_depth,
+        source_channels,
         seekable,
         replay_gain: replaygain::from_format(format.as_mut()),
     });
@@ -472,12 +491,14 @@ fn run(
         _ => return,
     };
 
+    let mut scratch = Scratch::default();
     macro_rules! reprobe_or_fail {
         ($target:expr) => {
             match reprobe_from_buffer(format, &hint, decoder.as_mut(), $target) {
                 Ok((f, tid)) => {
                     format = f;
                     track_id = tid;
+                    scratch.reset_resampler();
                     continue;
                 }
                 Err(e) => return fail(Failure::from(e)),
@@ -494,14 +515,16 @@ fn run(
                 track_id,
             );
             match outcome {
-                ParkOutcome::Resume => continue,
+                ParkOutcome::Resume => {
+                    scratch.reset_resampler();
+                    continue;
+                }
                 ParkOutcome::Reprobe(t) => reprobe_or_fail!(t),
                 ParkOutcome::Exit => return,
             }
         }};
     }
 
-    let mut scratch = Scratch::default();
     let mut lead = Vec::new();
     let mut mixed = Vec::new();
     loop {
@@ -514,7 +537,10 @@ fn run(
         );
         match change {
             None => {}
-            Some(FlowChange::Seeked) => continue,
+            Some(FlowChange::Seeked) => {
+                scratch.reset_resampler();
+                continue;
+            }
             Some(FlowChange::Reprobe(t)) => reprobe_or_fail!(t),
             Some(FlowChange::Exit) => return,
         }
@@ -619,7 +645,10 @@ fn run(
         });
         match change {
             None => {}
-            Some(FlowChange::Seeked) => continue,
+            Some(FlowChange::Seeked) => {
+                scratch.reset_resampler();
+                continue;
+            }
             Some(FlowChange::Reprobe(t)) => reprobe_or_fail!(t),
             Some(FlowChange::Exit) => return,
         }
@@ -1137,6 +1166,40 @@ pub(crate) fn audio_params_for_track(track: &Track) -> Option<AudioCodecParamete
     Some(audio_params)
 }
 
+fn codec_label(codec: symphonia::core::codecs::audio::AudioCodecId) -> String {
+    use symphonia::core::codecs::audio::well_known as wk;
+    if codec == wk::CODEC_ID_FLAC {
+        "FLAC".to_string()
+    } else if codec == wk::CODEC_ID_ALAC {
+        "ALAC".to_string()
+    } else if codec == wk::CODEC_ID_OPUS {
+        "Opus".to_string()
+    } else if codec == wk::CODEC_ID_AAC {
+        "AAC".to_string()
+    } else if codec == wk::CODEC_ID_MP3 {
+        "MP3".to_string()
+    } else if codec == wk::CODEC_ID_VORBIS {
+        "Vorbis".to_string()
+    } else if matches!(
+        codec,
+        wk::CODEC_ID_PCM_S16LE
+            | wk::CODEC_ID_PCM_S16BE
+            | wk::CODEC_ID_PCM_S24LE
+            | wk::CODEC_ID_PCM_S24BE
+            | wk::CODEC_ID_PCM_S32LE
+            | wk::CODEC_ID_PCM_S32BE
+            | wk::CODEC_ID_PCM_F32LE
+            | wk::CODEC_ID_PCM_F32BE
+            | wk::CODEC_ID_PCM_F64LE
+            | wk::CODEC_ID_PCM_F64BE
+            | wk::CODEC_ID_PCM_U8
+    ) {
+        "PCM".to_string()
+    } else {
+        "Audio".to_string()
+    }
+}
+
 fn audio_buf_to_f32_interleaved<'a>(
     buf: &GenericAudioBufferRef,
     target_channels: usize,
@@ -1167,18 +1230,28 @@ fn audio_buf_to_f32_interleaved<'a>(
         } else {
             &scratch.interleaved
         };
-        resample(
-            src,
-            target_channels,
-            source_sample_rate,
-            target_sample_rate,
-            &mut scratch.resampled,
-        );
+        let needs_new = scratch
+            .resampler
+            .as_ref()
+            .is_none_or(|r| !r.matches(target_channels, source_sample_rate, target_sample_rate));
+        if needs_new {
+            scratch.resampler = Some(crate::resampler::SincResampler::new(
+                target_channels,
+                source_sample_rate,
+                target_sample_rate,
+            ));
+        }
+        if let Some(resampler) = scratch.resampler.as_mut() {
+            resampler.process(src, &mut scratch.resampled);
+        }
         &mut scratch.resampled
-    } else if channels_converted {
-        &mut scratch.converted
     } else {
-        &mut scratch.interleaved
+        scratch.resampler = None;
+        if channels_converted {
+            &mut scratch.converted
+        } else {
+            &mut scratch.interleaved
+        }
     }
 }
 
@@ -1197,42 +1270,6 @@ fn convert_channels(samples: &[f32], src_channels: usize, dst_channels: usize, o
             } else {
                 out.push(0.0);
             }
-        }
-    }
-}
-
-fn resample(samples: &[f32], channels: usize, src_rate: u32, dst_rate: u32, out: &mut Vec<f32>) {
-    out.clear();
-    if channels == 0 || src_rate == 0 || dst_rate == 0 {
-        out.extend_from_slice(samples);
-        return;
-    }
-    let src_frames = samples.len() / channels;
-    let ratio = dst_rate as f64 / src_rate as f64;
-    if ratio.is_nan() || ratio.is_infinite() {
-        out.extend_from_slice(samples);
-        return;
-    }
-    let dst_frames = (src_frames as f64 * ratio).ceil() as usize;
-    out.reserve(dst_frames * channels);
-
-    for i in 0..dst_frames {
-        let src_pos = i as f64 / ratio;
-        let src_idx = src_pos.floor() as usize;
-        let frac = src_pos - src_idx as f64;
-
-        for ch in 0..channels {
-            let s0 = if src_idx < src_frames {
-                samples[src_idx * channels + ch]
-            } else {
-                0.0
-            };
-            let s1 = if src_idx + 1 < src_frames {
-                samples[(src_idx + 1) * channels + ch]
-            } else {
-                s0
-            };
-            out.push(s0 + (s1 - s0) * frac as f32);
         }
     }
 }

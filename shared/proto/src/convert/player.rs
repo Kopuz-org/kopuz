@@ -100,6 +100,70 @@ pub fn output_kind_from_proto(value: i32) -> api::OutputKind {
     }
 }
 
+pub fn output_mode_to_proto(value: api::OutputMode) -> OutputMode {
+    match value {
+        api::OutputMode::Shared => OutputMode::Shared,
+        api::OutputMode::WasapiExclusive => OutputMode::WasapiExclusive,
+        api::OutputMode::CoreAudioHog => OutputMode::CoreAudioHog,
+        api::OutputMode::AlsaHardware => OutputMode::AlsaHardware,
+        api::OutputMode::AndroidExclusive => OutputMode::AndroidExclusive,
+    }
+}
+
+pub fn output_mode_from_proto(value: i32) -> api::OutputMode {
+    match OutputMode::try_from(value).unwrap_or(OutputMode::Unspecified) {
+        OutputMode::Unspecified | OutputMode::Shared => api::OutputMode::Shared,
+        OutputMode::WasapiExclusive => api::OutputMode::WasapiExclusive,
+        OutputMode::CoreAudioHog => api::OutputMode::CoreAudioHog,
+        OutputMode::AlsaHardware => api::OutputMode::AlsaHardware,
+        OutputMode::AndroidExclusive => api::OutputMode::AndroidExclusive,
+    }
+}
+
+pub fn signal_path_to_proto(value: &api::SignalPath) -> SignalPath {
+    SignalPath {
+        source_codec: value.source_codec.clone(),
+        source_sample_rate: value.source_sample_rate,
+        source_bit_depth: value.source_bit_depth,
+        source_channels: value.source_channels,
+        resampled_to: value.resampled_to,
+        replay_gain_db: value.replay_gain_db,
+        eq_active: value.eq_active,
+        channel_mode: super::config::channel_mode_to_proto(value.channel_mode) as i32,
+        speed: value.speed,
+        volume: value.volume,
+        output_device: value.output_device.clone(),
+        output_mode: output_mode_to_proto(value.output_mode) as i32,
+        output_sample_rate: value.output_sample_rate,
+        output_bit_depth: value.output_bit_depth,
+        output_format: value.output_format.clone(),
+        buffer_frames: value.buffer_frames,
+        bit_perfect: value.bit_perfect,
+    }
+}
+
+pub fn signal_path_from_proto(value: &SignalPath) -> api::SignalPath {
+    api::SignalPath {
+        source_codec: value.source_codec.clone(),
+        source_sample_rate: value.source_sample_rate,
+        source_bit_depth: value.source_bit_depth,
+        source_channels: value.source_channels,
+        resampled_to: value.resampled_to,
+        replay_gain_db: value.replay_gain_db,
+        eq_active: value.eq_active,
+        channel_mode: super::config::channel_mode_from_proto(value.channel_mode),
+        speed: value.speed,
+        volume: value.volume,
+        output_device: value.output_device.clone(),
+        output_mode: output_mode_from_proto(value.output_mode),
+        output_sample_rate: value.output_sample_rate,
+        output_bit_depth: value.output_bit_depth,
+        output_format: value.output_format.clone(),
+        buffer_frames: value.buffer_frames,
+        bit_perfect: value.bit_perfect,
+    }
+}
+
 pub fn output_route_to_proto(value: &api::OutputRoute) -> OutputRoute {
     OutputRoute {
         id: value.id.clone(),
@@ -196,6 +260,7 @@ pub fn player_state_to_proto(value: &api::PlayerState) -> PlayerState {
         error: value.error.as_ref().map(error_body_to_proto),
         output_latency_ms: value.output_latency_ms,
         output: value.output.as_ref().map(output_route_to_proto),
+        signal_path: value.signal_path.as_ref().map(signal_path_to_proto),
         speed: value.speed,
     }
 }
@@ -229,6 +294,7 @@ pub fn player_state_from_proto(value: &PlayerState) -> api::PlayerState {
         error: value.error.as_ref().map(error_body_from_proto),
         output_latency_ms: value.output_latency_ms,
         output: value.output.as_ref().map(output_route_from_proto),
+        signal_path: value.signal_path.as_ref().map(signal_path_from_proto),
         speed: value.speed,
     }
 }

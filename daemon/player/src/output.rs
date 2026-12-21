@@ -4,6 +4,23 @@ use std::str::FromStr;
 
 use cpal::traits::{DeviceTrait, HostTrait};
 
+/// How the output sink accesses the audio hardware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputMode {
+    #[default]
+    Shared,
+    WasapiExclusive,
+    CoreAudioHog,
+    AlsaHardware,
+    AndroidExclusive,
+}
+
+impl OutputMode {
+    pub const fn is_exclusive(self) -> bool {
+        !matches!(self, Self::Shared)
+    }
+}
+
 /// An output the sink can open. `id` is a cpal [`cpal::DeviceId`] in its
 /// `host:device` form, which is what `Playback::output_device` stores.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,7 +29,8 @@ pub struct OutputDevice {
     pub name: String,
     pub kind: OutputKind,
     pub is_default: bool,
-    /// Its card's raw `hw:` device is listed, so exclusive output can hold it.
+    /// Exclusive hardware access is supported on this output (ALSA `hw:`,
+    /// Windows WASAPI Exclusive, macOS CoreAudio Hog Mode, or Android wired DAC).
     pub exclusive: bool,
 }
 
@@ -178,7 +196,8 @@ mod coreaudio {
 /// Every output the default host offers. On ALSA this includes the raw
 /// `hw:` and `plughw:` devices, so a card PipeWire has released (`pw-reserve`)
 /// can be opened directly.
-pub fn output_devices() -> Vec<OutputDevice> {
+/// `chosen` stays listed under its own id even when another alias of the same device would stand for it.
+pub fn output_devices(chosen: Option<&str>) -> Vec<OutputDevice> {
     let host = cpal::default_host();
     let default = host
         .default_output_device()
@@ -202,7 +221,7 @@ pub fn output_devices() -> Vec<OutputDevice> {
             })
         })
         .collect();
-    labelled(listed, default.as_deref())
+    labelled(listed, default.as_deref(), chosen)
 }
 
 struct Listed {
@@ -215,23 +234,139 @@ struct Listed {
 /// ALSA's `null` PCM, which throws every sample away; a stored choice of it still opens, it is just never offered.
 const SILENT: &str = "alsa:null";
 
-/// ALSA names a card's `hw:`, `plughw:` and `front:` paths alike, so a shared name gets its device path.
-fn labelled(mut listed: Vec<Listed>, default: Option<&str>) -> Vec<OutputDevice> {
+/// ALSA virtual plugin prefixes that only duplicate an already-listed hardware PCM.
+/// `iec958:` and `spdif:` are not among them: opening one also turns the card's digital switch on.
+const ALSA_NOISE_PREFIXES: &[&str] = &[
+    "front:",
+    "rear:",
+    "center_lfe:",
+    "side:",
+    "surround21:",
+    "surround40:",
+    "surround41:",
+    "surround50:",
+    "surround51:",
+    "surround71:",
+    "dmix:",
+    "dsnoop:",
+    "modem:",
+    "phoneline:",
+    "default:",
+];
+
+fn alsa_noise(id: &str) -> bool {
+    let Some(pcm) = id.strip_prefix("alsa:") else {
+        return false;
+    };
+    ALSA_NOISE_PREFIXES
+        .iter()
+        .any(|prefix| pcm.starts_with(prefix))
+}
+
+/// Canonical `(card, dev)` key for collapsing duplicate ALSA entries (`hw:`, `plughw:`, `sysdefault:`)
+/// that point to the exact same physical playback endpoint.
+fn alsa_endpoint_key(id: &str) -> Option<(String, String)> {
+    let (card, dev) = parse_alsa_card_dev(id)?;
+    #[cfg(target_os = "linux")]
+    let canonical_card = if card.parse::<u32>().is_err()
+        && let Ok(contents) = std::fs::read_to_string("/proc/asound/cards")
+        && let Some(index) = parse_alsa_card_index(&contents, card)
+    {
+        index.to_string()
+    } else {
+        card.to_string()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let canonical_card = card.to_string();
+    Some((canonical_card, dev.to_string()))
+}
+
+/// Preference rank when collapsing multiple ALSA entries for the same hardware endpoint:
+/// prefer `plughw:` (works in shared mode and upgrades to `hw:` when Exclusive is on),
+/// then `hw:`, then `sysdefault:` / others.
+fn alsa_endpoint_rank(id: &str) -> u8 {
+    let Some(pcm) = id.strip_prefix("alsa:") else {
+        return 3;
+    };
+    if pcm.starts_with("plughw:") {
+        0
+    } else if pcm.starts_with("hw:") {
+        1
+    } else if pcm.starts_with("sysdefault:") {
+        2
+    } else {
+        3
+    }
+}
+
+/// Collapse noisy ALSA aliases and duplicate `hw:`/`plughw:`/`sysdefault:` entries for the same hardware endpoint,
+/// then disambiguate any devices that still share a display name.
+fn labelled(
+    mut listed: Vec<Listed>,
+    default: Option<&str>,
+    chosen: Option<&str>,
+) -> Vec<OutputDevice> {
     listed.retain(|device| device.id != SILENT);
-    let ids: std::collections::HashSet<String> =
+    // Keep the full pre-filter ID set so `supports_exclusive` knows every `hw:` endpoint exists.
+    let all_ids: std::collections::HashSet<String> =
         listed.iter().map(|device| device.id.clone()).collect();
+
+    let has_sound_server = all_ids.contains("alsa:pipewire") || all_ids.contains("alsa:pulse");
+    listed.retain(|device| {
+        if chosen == Some(device.id.as_str()) {
+            return true;
+        }
+        if alsa_noise(&device.id) {
+            return false;
+        }
+        // `System default` already targets `alsa:default`; drop the redundant ALSA default entry
+        // whenever PipeWire/PulseAudio is already listed alongside it.
+        if has_sound_server && device.id == "alsa:default" {
+            return false;
+        }
+        true
+    });
+
+    // Keep only the best representative per physical ALSA `(card, dev)` endpoint.
+    let mut best_rank: std::collections::HashMap<(String, String), (u8, usize)> =
+        std::collections::HashMap::new();
+    for (idx, device) in listed.iter().enumerate() {
+        if let Some(key) = alsa_endpoint_key(&device.id) {
+            let rank = match chosen == Some(device.id.as_str()) {
+                true => 0,
+                false => 1 + alsa_endpoint_rank(&device.id),
+            };
+            best_rank
+                .entry(key)
+                .and_modify(|best| {
+                    if rank < best.0 {
+                        *best = (rank, idx);
+                    }
+                })
+                .or_insert((rank, idx));
+        }
+    }
+    let kept_indices: std::collections::HashSet<usize> =
+        best_rank.values().map(|&(_, idx)| idx).collect();
+    let mut deduped = Vec::with_capacity(listed.len());
+    for (idx, device) in listed.into_iter().enumerate() {
+        if alsa_endpoint_key(&device.id).is_none() || kept_indices.contains(&idx) {
+            deduped.push(device);
+        }
+    }
+
     let mut seen = std::collections::HashSet::new();
-    let shared: std::collections::HashSet<String> = listed
+    let shared: std::collections::HashSet<String> = deduped
         .iter()
         .filter(|device| !seen.insert(device.name.as_str()))
         .map(|device| device.name.clone())
         .collect();
-    listed
+    deduped
         .into_iter()
         .map(|device| OutputDevice {
             is_default: default == Some(device.id.as_str()),
             kind: device.kind,
-            exclusive: exclusive_target(&device.id).is_some_and(|target| ids.contains(&target)),
+            exclusive: supports_exclusive(&device.id, device.kind, &all_ids),
             name: if shared.contains(&device.name) {
                 format!("{} ({})", device.name, device.backend_id)
             } else {
@@ -240,6 +375,49 @@ fn labelled(mut listed: Vec<Listed>, default: Option<&str>) -> Vec<OutputDevice>
             id: device.id,
         })
         .collect()
+}
+
+/// Whether this device supports bit-perfect exclusive hardware access.
+pub(crate) fn supports_exclusive(
+    id: &str,
+    kind: OutputKind,
+    listed_ids: &std::collections::HashSet<String>,
+) -> bool {
+    if id.starts_with("alsa:") {
+        return exclusive_target_candidates(id)
+            .into_iter()
+            .any(|target| listed_ids.contains(&target));
+    }
+    if id.starts_with("wasapi:") {
+        return kind != OutputKind::Virtual;
+    }
+    if id.starts_with("coreaudio:") {
+        return !matches!(
+            kind,
+            OutputKind::AirPlay
+                | OutputKind::Bluetooth
+                | OutputKind::Virtual
+                | OutputKind::Aggregate
+                | OutputKind::Network
+                | OutputKind::Cast
+        );
+    }
+    if id.starts_with("aaudio:") || id.starts_with("oboe:") {
+        // cpal's AAudio backend opens AAUDIO_SHARING_MODE_SHARED; do not advertise
+        // an exclusive toggle until native AAudio exclusive mode is implemented.
+        return false;
+    }
+    false
+}
+
+/// Whether a preferred device ID (or the system default on Windows/macOS) can open exclusively.
+pub(crate) fn can_open_exclusive(preferred: Option<&str>) -> bool {
+    match preferred {
+        Some(id) if id.starts_with("alsa:") => exclusive_target(id).is_some(),
+        Some(id) if id.starts_with("wasapi:") || id.starts_with("coreaudio:") => true,
+        Some(_) => false,
+        None => cfg!(any(target_os = "windows", target_os = "macos")),
+    }
 }
 
 /// How the sink came by the device it opens.
@@ -263,7 +441,13 @@ impl Pick {
 }
 
 /// The ALSA `hw:` device id behind a card-level id (`plughw:`, `front:`, `sysdefault:`, `dmix:`), which no other client can share.
+/// `hdmi:` has none: its `DEV` counts HDMI ports, not PCM devices, so the same number can be the analog output.
 pub(crate) fn exclusive_target(id: &str) -> Option<String> {
+    let (card, dev) = parse_alsa_card_dev(id)?;
+    Some(format!("alsa:hw:CARD={card},DEV={dev}"))
+}
+
+fn parse_alsa_card_dev(id: &str) -> Option<(&str, &str)> {
     let pcm = id.strip_prefix("alsa:")?;
     let (prefix, args) = pcm.split_once(':')?;
     if !matches!(prefix, "hw" | "plughw" | "front" | "sysdefault" | "dmix") {
@@ -282,7 +466,44 @@ pub(crate) fn exclusive_target(id: &str) -> Option<String> {
     let card = card.filter(|card| !card.is_empty())?;
     let dev = dev.unwrap_or("0");
     dev.parse::<u32>().ok()?;
-    Some(format!("alsa:hw:CARD={card},DEV={dev}"))
+    Some((card, dev))
+}
+
+/// Candidate `alsa:hw:` device IDs for an ALSA PCM: both the named form
+/// (`CARD=sofhdadsp`) and, when Linux `/proc/asound/cards` maps that card name
+/// to its numeric index (`CARD=0`), the numeric form that `cpal` synthesizes.
+pub(crate) fn exclusive_target_candidates(id: &str) -> Vec<String> {
+    let Some((card, dev)) = parse_alsa_card_dev(id) else {
+        return Vec::new();
+    };
+    let named = format!("alsa:hw:CARD={card},DEV={dev}");
+    #[cfg(target_os = "linux")]
+    if card.parse::<u32>().is_err()
+        && let Ok(contents) = std::fs::read_to_string("/proc/asound/cards")
+        && let Some(index) = parse_alsa_card_index(&contents, card)
+    {
+        return vec![named, format!("alsa:hw:CARD={index},DEV={dev}")];
+    }
+    vec![named]
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_alsa_card_index(proc_cards: &str, card_name: &str) -> Option<u32> {
+    for line in proc_cards.lines() {
+        let trimmed = line.trim_start();
+        let Some((idx_str, rest)) = trimmed.split_once('[') else {
+            continue;
+        };
+        let Some((name_part, _)) = rest.split_once(']') else {
+            continue;
+        };
+        if name_part.trim() == card_name
+            && let Ok(index) = idx_str.trim().parse::<u32>()
+        {
+            return Some(index);
+        }
+    }
+    None
 }
 
 /// The device to open for `preferred`, falling back to the default when it cannot be found.
@@ -322,35 +543,52 @@ pub(crate) fn rerouted<D>(opened: Pick, default: impl FnOnce() -> Option<D>) -> 
     default().map(|device| (device, opened))
 }
 
+/// Work around `cpal` 0.18 ALSA `device_by_id` canonicalizing `CARD=foo` to
+/// `CARD=foo,DEV=0` while enumerated hints like `sysdefault:CARD=Q3` omit `,DEV=0`.
+fn find_output_device(host: &cpal::Host, id: &cpal::DeviceId) -> Option<cpal::Device> {
+    host.device_by_id(id).or_else(|| {
+        host.output_devices()
+            .ok()?
+            .find(|device| device.id().ok().as_ref() == Some(id))
+    })
+}
+
 /// The device the setting names on the default host, with how it was picked; `exclusive` swaps in its raw hardware device.
 pub(crate) fn pick_device(
     preferred: Option<&str>,
     exclusive: bool,
 ) -> Option<(cpal::Device, Pick)> {
     let host = cpal::default_host();
+    #[cfg(target_os = "linux")]
     if exclusive {
-        match preferred.and_then(exclusive_target) {
-            Some(target) => {
-                let found = cpal::DeviceId::from_str(&target)
-                    .ok()
-                    .and_then(|id| host.device_by_id(&id));
-                match found {
-                    Some(device) => return Some((device, Pick::Exclusive)),
-                    None => tracing::warn!(
-                        device = target,
-                        "hardware device for exclusive output is not available; sharing the chosen one"
-                    ),
-                }
-            }
-            None => tracing::warn!(
+        let candidates = preferred
+            .map(exclusive_target_candidates)
+            .unwrap_or_default();
+        if candidates.is_empty() {
+            tracing::warn!(
                 device = ?preferred,
                 "exclusive output needs an ALSA hardware device; sharing the chosen one"
-            ),
+            );
+        } else {
+            for target in &candidates {
+                let found = cpal::DeviceId::from_str(target)
+                    .ok()
+                    .and_then(|id| find_output_device(&host, &id));
+                if let Some(device) = found {
+                    return Some((device, Pick::Exclusive));
+                }
+            }
+            tracing::warn!(
+                device = ?candidates,
+                "hardware device for exclusive output is not available; sharing the chosen one"
+            );
         }
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = exclusive;
     resolve(
         preferred,
-        |id| host.device_by_id(id),
+        |id| find_output_device(&host, id),
         || host.default_output_device(),
     )
 }
@@ -445,22 +683,93 @@ mod tests {
                 listed("default", "Default ALSA Output"),
                 listed("hw:CARD=PCH,DEV=0", "HDA Intel PCH, ALC892 Analog"),
                 listed("plughw:CARD=PCH,DEV=0", "HDA Intel PCH, ALC892 Analog"),
+                listed("hw:CARD=PCH,DEV=31", "HDA Intel PCH, ALC892 Analog"),
+                listed("plughw:CARD=PCH,DEV=31", "HDA Intel PCH, ALC892 Analog"),
             ],
             Some("alsa:default"),
+            None,
         );
         let names: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
         assert_eq!(
             names,
             vec![
                 "Default ALSA Output",
-                "HDA Intel PCH, ALC892 Analog (hw:CARD=PCH,DEV=0)",
                 "HDA Intel PCH, ALC892 Analog (plughw:CARD=PCH,DEV=0)",
+                "HDA Intel PCH, ALC892 Analog (plughw:CARD=PCH,DEV=31)",
             ]
         );
         let defaults: Vec<bool> = devices.iter().map(|device| device.is_default).collect();
         assert_eq!(defaults, vec![true, false, false]);
         let exclusive: Vec<bool> = devices.iter().map(|device| device.exclusive).collect();
         assert_eq!(exclusive, vec![false, true, true]);
+    }
+
+    #[test]
+    fn alsa_surround_and_duplicate_aliases_are_collapsed() {
+        let listed = |id: &str, name: &str| Listed {
+            id: format!("alsa:{id}"),
+            backend_id: id.to_string(),
+            name: name.to_string(),
+            kind: OutputKind::Unknown,
+        };
+        let devices = labelled(
+            vec![
+                listed("pipewire", "PipeWire Sound Server"),
+                listed("default", "Default ALSA Output"),
+                listed("front:CARD=1,DEV=0", "FiiO Q3, USB Audio"),
+                listed("surround51:CARD=1,DEV=0", "FiiO Q3, USB Audio"),
+                listed("surround71:CARD=1,DEV=0", "FiiO Q3, USB Audio"),
+                listed("iec958:CARD=1,DEV=0", "FiiO Q3, USB Audio"),
+                listed("hw:CARD=1,DEV=0", "FiiO Q3, USB Audio"),
+                listed("plughw:CARD=1,DEV=0", "FiiO Q3, USB Audio"),
+            ],
+            Some("alsa:default"),
+            None,
+        );
+        let summary: Vec<(&str, &str, bool)> = devices
+            .iter()
+            .map(|d| (d.id.as_str(), d.name.as_str(), d.exclusive))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("alsa:pipewire", "PipeWire Sound Server", false),
+                (
+                    "alsa:iec958:CARD=1,DEV=0",
+                    "FiiO Q3, USB Audio (iec958:CARD=1,DEV=0)",
+                    false
+                ),
+                (
+                    "alsa:plughw:CARD=1,DEV=0",
+                    "FiiO Q3, USB Audio (plughw:CARD=1,DEV=0)",
+                    true
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_chosen_alias_stays_listed_in_place_of_the_preferred_one() {
+        let listed = |id: &str| Listed {
+            id: format!("alsa:{id}"),
+            backend_id: id.to_string(),
+            name: "Analog".into(),
+            kind: OutputKind::Unknown,
+        };
+        for chosen in ["alsa:hw:CARD=9,DEV=0", "alsa:front:CARD=9,DEV=0"] {
+            let devices = labelled(
+                vec![
+                    listed("front:CARD=9,DEV=0"),
+                    listed("hw:CARD=9,DEV=0"),
+                    listed("plughw:CARD=9,DEV=0"),
+                ],
+                None,
+                Some(chosen),
+            );
+            let ids: Vec<&str> = devices.iter().map(|device| device.id.as_str()).collect();
+            assert_eq!(ids, [chosen]);
+            assert!(devices[0].exclusive);
+        }
     }
 
     #[test]
@@ -482,6 +791,7 @@ mod tests {
                 },
             ],
             Some("alsa:pipewire"),
+            None,
         );
         let ids: Vec<&str> = devices.iter().map(|device| device.id.as_str()).collect();
         assert_eq!(ids, ["alsa:pipewire"]);
@@ -531,5 +841,78 @@ mod tests {
         assert_eq!(kind(b"grup"), OutputKind::Aggregate);
         assert_eq!(kind(b"eavb"), OutputKind::Network);
         assert_eq!(transport_kind(0), OutputKind::Unknown);
+    }
+
+    #[test]
+    fn exclusive_support_covers_windows_macos_linux_and_android_dacs() {
+        let alsa_ids: std::collections::HashSet<String> =
+            ["alsa:hw:CARD=DAC,DEV=0".to_string()].into_iter().collect();
+        assert!(supports_exclusive(
+            "alsa:plughw:CARD=DAC,DEV=0",
+            OutputKind::Wired,
+            &alsa_ids
+        ));
+        assert!(!supports_exclusive(
+            "alsa:hdmi:CARD=DAC,DEV=0",
+            OutputKind::Display,
+            &alsa_ids
+        ));
+        assert!(!supports_exclusive(
+            "alsa:pipewire",
+            OutputKind::Virtual,
+            &alsa_ids
+        ));
+
+        let empty = std::collections::HashSet::new();
+        assert!(supports_exclusive(
+            "wasapi:{0.0.0.00000000}.{guid}",
+            OutputKind::Wired,
+            &empty
+        ));
+        assert!(!supports_exclusive(
+            "wasapi:{0.0.0.00000000}.{virtual}",
+            OutputKind::Virtual,
+            &empty
+        ));
+
+        assert!(supports_exclusive(
+            "coreaudio:AppleUSBAudioEngine:DAC",
+            OutputKind::Wired,
+            &empty
+        ));
+        assert!(supports_exclusive(
+            "coreaudio:BuiltInSpeakerDevice",
+            OutputKind::BuiltIn,
+            &empty
+        ));
+        assert!(!supports_exclusive(
+            "coreaudio:AirPlayDevice",
+            OutputKind::AirPlay,
+            &empty
+        ));
+        assert!(!supports_exclusive(
+            "coreaudio:BluetoothHeadphones",
+            OutputKind::Bluetooth,
+            &empty
+        ));
+
+        assert!(!supports_exclusive(
+            "aaudio:usb-dac-1",
+            OutputKind::Wired,
+            &empty
+        ));
+        assert!(!supports_exclusive(
+            "aaudio:speaker",
+            OutputKind::BuiltIn,
+            &empty
+        ));
+    }
+
+    #[test]
+    fn parses_linux_proc_asound_card_names_to_indices() {
+        let sample = " 0 [sofhdadsp      ]: sof-hda-dsp - sof-hda-dsp\n                      LENOVO-ThinkPad\n 1 [DAC            ]: USB-Audio - Topping E30\n";
+        assert_eq!(parse_alsa_card_index(sample, "sofhdadsp"), Some(0));
+        assert_eq!(parse_alsa_card_index(sample, "DAC"), Some(1));
+        assert_eq!(parse_alsa_card_index(sample, "missing"), None);
     }
 }

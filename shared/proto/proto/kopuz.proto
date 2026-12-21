@@ -486,6 +486,8 @@ message PlayerState {
   float speed = 16;
   // Where this daemon's player sends audio; absent while it has no device or `external` plays.
   optional OutputRoute output = 18;
+  // Active audio pipeline stages for the currently loaded track.
+  optional SignalPath signal_path = 19;
 }
 
 // phase is engine truth; intent is what the daemon is trying to do.
@@ -587,6 +589,35 @@ message OutputRoute {
   OutputKind kind = 3;
   // The system default output, which the player follows, rather than one output_device names.
   bool system_default = 4;
+}
+
+enum OutputMode {
+  OUTPUT_MODE_UNSPECIFIED = 0;
+  OUTPUT_MODE_SHARED = 1;
+  OUTPUT_MODE_WASAPI_EXCLUSIVE = 2;
+  OUTPUT_MODE_CORE_AUDIO_HOG = 3;
+  OUTPUT_MODE_ALSA_HARDWARE = 4;
+  OUTPUT_MODE_ANDROID_EXCLUSIVE = 5;
+}
+
+message SignalPath {
+  string source_codec = 1;
+  uint32 source_sample_rate = 2;
+  optional uint32 source_bit_depth = 3;
+  uint32 source_channels = 4;
+  optional uint32 resampled_to = 5;
+  optional float replay_gain_db = 6;
+  bool eq_active = 7;
+  ChannelMode channel_mode = 8;
+  float speed = 9;
+  float volume = 10;
+  string output_device = 11;
+  OutputMode output_mode = 12;
+  uint32 output_sample_rate = 13;
+  optional uint32 output_bit_depth = 14;
+  string output_format = 15;
+  uint32 buffer_frames = 16;
+  bool bit_perfect = 17;
 }
 
 message OutputDeviceList {
@@ -2269,6 +2300,8 @@ message ConfigEdit {
     bool discord_presence_own_cover_only = 112;
     bool stay_awake = 113;
     bool launch_at_login = 114;
+    uint32 fixed_sample_rate = 115;
+    uint32 audio_buffer_frames = 116;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2421,6 +2454,8 @@ enum SettingKey {
   SETTING_KEY_DISCORD_PRESENCE_OWN_COVER_ONLY = 112;
   SETTING_KEY_STAY_AWAKE = 113;
   SETTING_KEY_LAUNCH_AT_LOGIN = 114;
+  SETTING_KEY_FIXED_SAMPLE_RATE = 115;
+  SETTING_KEY_AUDIO_BUFFER_FRAMES = 116;
 }
 
 message GetFrontendPrefsRequest {
@@ -2777,6 +2812,8 @@ message Config {
   optional bool discord_presence_own_cover_only = 112;
   bool stay_awake = 113;
   bool launch_at_login = 114;
+  optional uint32 fixed_sample_rate = 115;
+  optional uint32 audio_buffer_frames = 116;
 }
 enum DiscordNameTemplate {
   DISCORD_NAME_TEMPLATE_UNSPECIFIED = 0;
@@ -2870,6 +2907,7 @@ enum SampleRateMode {
   SAMPLE_RATE_MODE_UNSPECIFIED = 0;
   SAMPLE_RATE_MODE_SYSTEM = 1;
   SAMPLE_RATE_MODE_SOURCE = 2;
+  SAMPLE_RATE_MODE_FIXED = 3;
 }
 
 enum SettingsLayout {

@@ -129,6 +129,45 @@ pub enum OutputKind {
     Cast,
 }
 
+/// How the daemon's audio sink accesses the output hardware.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OutputMode {
+    #[default]
+    Shared,
+    WasapiExclusive,
+    CoreAudioHog,
+    AlsaHardware,
+    AndroidExclusive,
+}
+
+impl OutputMode {
+    pub const fn is_exclusive(self) -> bool {
+        !matches!(self, Self::Shared)
+    }
+}
+
+/// Live audio pipeline snapshot for the currently playing track.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SignalPath {
+    pub source_codec: String,
+    pub source_sample_rate: u32,
+    pub source_bit_depth: Option<u32>,
+    pub source_channels: u32,
+    pub resampled_to: Option<u32>,
+    pub replay_gain_db: Option<f32>,
+    pub eq_active: bool,
+    pub channel_mode: config::ChannelMode,
+    pub speed: f32,
+    pub volume: f32,
+    pub output_device: String,
+    pub output_mode: OutputMode,
+    pub output_sample_rate: u32,
+    pub output_bit_depth: Option<u32>,
+    pub output_format: String,
+    pub buffer_frames: u32,
+    pub bit_perfect: bool,
+}
+
 /// The device the daemon's own player sends audio to now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OutputRoute {
@@ -175,6 +214,8 @@ pub struct PlayerState {
     pub output_latency_ms: Option<u64>,
     /// Where this daemon's player sends audio; absent while it has no device or plays elsewhere through `external`.
     pub output: Option<OutputRoute>,
+    /// Live audio chain from decoded source through DSP to hardware output.
+    pub signal_path: Option<SignalPath>,
     pub speed: f32,
 }
 

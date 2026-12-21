@@ -4,10 +4,7 @@ use std::time::{Duration, Instant};
 use super::sink::{AudioSink, DataCallback, DataCallbackFactory, SinkConfig};
 use super::*;
 
-const TEST_CONFIG: SinkConfig = SinkConfig {
-    channels: 2,
-    sample_rate: 44_100,
-};
+const TEST_CONFIG: SinkConfig = SinkConfig::basic(2, 44_100);
 
 struct FakeShared {
     callback: Option<DataCallback>,
@@ -98,10 +95,10 @@ struct FakeSink(FakeSinkHandle);
 
 impl AudioSink for FakeSink {
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
-        Ok(SinkConfig {
-            channels: TEST_CONFIG.channels,
-            sample_rate: desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
-        })
+        Ok(SinkConfig::basic(
+            TEST_CONFIG.channels,
+            desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
+        ))
     }
 
     fn open(
@@ -1837,10 +1834,10 @@ fn device_rebuild_to_new_rate_retargets_the_decode() {
     let position_before = engine.status().position();
     let opens_before = sink.open_calls();
 
-    sink.set_device_config(SinkConfig {
-        channels: TEST_CONFIG.channels,
-        sample_rate: TEST_CONFIG.sample_rate / 2,
-    });
+    sink.set_device_config(SinkConfig::basic(
+        TEST_CONFIG.channels,
+        TEST_CONFIG.sample_rate / 2,
+    ));
     let _ = actor_tx.send(super::actor::ActorMsg::DeviceError { device_lost: true });
     wait_until("stream rebuilt", || sink.open_calls() > opens_before);
 
@@ -3605,6 +3602,41 @@ fn moving_a_live_stream_asks_for_a_reload_instead_of_failing() {
             .iter()
             .any(|event| matches!(event, Event::Error { .. })),
         "a deliberate move is no playback error: {seen:?}"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn a_buffer_size_change_reloads_a_live_stream_instead_of_failing() {
+    let (_local, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let frames = TEST_CONFIG.sample_rate as usize * 10;
+    let bytes = wav_bytes(frames, TEST_CONFIG.sample_rate, TEST_CONFIG.channels as u16);
+    let factory: SourceFactory = Box::new(move || {
+        Ok(crate::decoder::from_stream_with_hint(
+            std::io::Cursor::new(bytes),
+            "wav",
+        ))
+    });
+    load(&engine, 1, factory, Duration::from_secs(u64::MAX / 2));
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    // The second lands inside the rebuild window and runs from the tick.
+    engine.send(Command::SetAudioBufferFrames(256));
+    engine.send(Command::SetAudioBufferFrames(512));
+    let mut seen = Vec::new();
+    wait_until("the reload is asked for", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Interrupted {
+            token: 1,
+            resume: true,
+        })
+    });
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. })),
+        "a changed setting is no playback error: {seen:?}"
     );
     engine.shutdown();
 }

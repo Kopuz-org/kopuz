@@ -137,6 +137,27 @@ impl Session {
     }
 
     pub(super) fn should_play_gapless(&self, next: Option<&reader::Track>) -> bool {
+        if self.settings.playback.exclusive_output
+            || self.settings.playback.sample_rate_mode == config::SampleRateMode::Source
+        {
+            // When matching per-track native sample rates, let the DAC reopen at
+            // the incoming track's rate instead of resampling it onto the outgoing rate.
+            if let (Some(current), Some(next)) = (self.model.current_track(), next)
+                && current.khz > 0
+                && next.khz > 0
+                && current.khz != next.khz
+            {
+                return false;
+            }
+            // An exclusive stream opened for 16-bit samples would cut a deeper track's low bits.
+            if self.settings.playback.exclusive_output
+                && let (Some(current), Some(next)) = (self.model.current_track(), next)
+                && current.bit_depth > 0
+                && next.bit_depth > current.bit_depth
+            {
+                return false;
+            }
+        }
         (self.settings.playback.crossfade_seconds == 0 || self.joins_album(next))
             && self.phase == ApiPhase::Playing
             && self.player.can_resume()
@@ -191,6 +212,10 @@ impl Session {
             output: match self.external {
                 Some(_) => None,
                 None => self.player.output_route().map(crate::wire::output_route),
+            },
+            signal_path: match self.external {
+                Some(_) => None,
+                None => self.player.signal_path().map(crate::wire::signal_path),
             },
             buffered: self.buffered.clone(),
             fading,

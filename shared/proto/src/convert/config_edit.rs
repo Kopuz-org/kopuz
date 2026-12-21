@@ -24,6 +24,8 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             PlaybackKey::ReplayGain => SettingKey::ReplayGain,
             PlaybackKey::DeviceChangeBehavior => SettingKey::DeviceChangeBehavior,
             PlaybackKey::SampleRateMode => SettingKey::SampleRateMode,
+            PlaybackKey::FixedSampleRate => SettingKey::FixedSampleRate,
+            PlaybackKey::AudioBufferFrames => SettingKey::AudioBufferFrames,
             PlaybackKey::OutputDevice => SettingKey::OutputDevice,
             PlaybackKey::ExclusiveOutput => SettingKey::ExclusiveOutput,
             PlaybackKey::StreamQuality => SettingKey::StreamQuality,
@@ -134,6 +136,8 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::ReplayGain => K::Playback(PlaybackKey::ReplayGain),
         SettingKey::DeviceChangeBehavior => K::Playback(PlaybackKey::DeviceChangeBehavior),
         SettingKey::SampleRateMode => K::Playback(PlaybackKey::SampleRateMode),
+        SettingKey::FixedSampleRate => K::Playback(PlaybackKey::FixedSampleRate),
+        SettingKey::AudioBufferFrames => K::Playback(PlaybackKey::AudioBufferFrames),
         SettingKey::OutputDevice => K::Playback(PlaybackKey::OutputDevice),
         SettingKey::ExclusiveOutput => K::Playback(PlaybackKey::ExclusiveOutput),
         SettingKey::StreamQuality => K::Playback(PlaybackKey::StreamQuality),
@@ -253,6 +257,8 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             Pb::SampleRateMode(value) => {
                 Edit::SampleRateMode(sample_rate_mode_to_proto(value) as i32)
             }
+            Pb::FixedSampleRate(value) => Edit::FixedSampleRate(value),
+            Pb::AudioBufferFrames(value) => Edit::AudioBufferFrames(value),
             Pb::OutputDevice(value) => Edit::OutputDevice(OptionalString { value }),
             Pb::ExclusiveOutput(value) => Edit::ExclusiveOutput(value),
             Pb::StreamQuality(value) => Edit::StreamQuality(stream_quality_to_proto(value) as i32),
@@ -413,6 +419,8 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         Edit::SampleRateMode(value) => {
             Se::Playback(Pb::SampleRateMode(sample_rate_mode_from_proto(value)))
         }
+        Edit::FixedSampleRate(value) => Se::Playback(Pb::FixedSampleRate(value)),
+        Edit::AudioBufferFrames(value) => Se::Playback(Pb::AudioBufferFrames(value)),
         Edit::OutputDevice(value) => Se::Playback(Pb::OutputDevice(value.value)),
         Edit::ExclusiveOutput(value) => Se::Playback(Pb::ExclusiveOutput(value)),
         Edit::StreamQuality(value) => {
