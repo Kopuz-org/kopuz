@@ -76,9 +76,7 @@ ColumnLayout {
         SettingChoice {
             visible: Theme.supportsBackdrop
             title: Api.t("cover_art_background")
-            lockKey: "coverArtBackground"
-            subtitle: Store.lockFor("coverArtBlur")
-            disabled: !!subtitle
+            lockKey: Store.lockFor("coverArtBackground") ? "coverArtBackground" : "coverArtBlur"
             value: !Store.config.coverArtBackground ? "off" : Store.config.coverArtBlur ? "blurred" : "cover"
             options: ["off","cover","blurred"].map(key => ({value:key, label:Api.t("cover_art_background_" + key)}))
             onChosen: choice => look.backdrop(choice)

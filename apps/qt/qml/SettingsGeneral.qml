@@ -229,7 +229,11 @@ SettingsPane {
         footer: pane.job ? Api.t("qt_status", { label: pane.jobTitle(pane.job.kind), value: pane.job.message || (pane.job.total ? Api.t("first_run_progress", { current: pane.job.current || 0, total: pane.job.total }) : pane.job.phase) }) : ""
         SettingSwitch {
             title: Api.t("mac_fetch_missing_artwork_automatically")
-            setting: "autoFetchCovers"
+            lockKey: "autoFetchCovers"
+            value: ArtworkSettings.answers.auto_fetch_covers !== undefined
+                ? ArtworkSettings.answers.auto_fetch_covers === "true"
+                : !!Store.config.autoFetchCovers
+            onToggled: value => ArtworkSettings.save("auto_fetch_covers", value ? "true" : "false")
         }
         SettingChoice {
             objectName: "syncInterval"

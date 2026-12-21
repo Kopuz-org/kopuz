@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Dialogs as Native
 
 SettingsPane {
     id: pane
@@ -20,7 +21,7 @@ SettingsPane {
             if (group.resettable) Object.assign(changes, group.defaults())
         }
         UiPrefs.save(changes)
-        Nav.setPosition(UiPrefs.defaults.navPosition || (Theme.material ? "left" : "top"))
+        Nav.resetPosition()
         Store.setMaterialTopBar(UiPrefs.defaults.controlsUpTop)
     }
 
@@ -41,7 +42,7 @@ SettingsPane {
         onReset: {
             UiPrefs.save(defaults())
             if (group === navigation) {
-                Nav.setPosition(UiPrefs.defaults.navPosition || (Theme.material ? "left" : "top"))
+                Nav.resetPosition()
                 Store.setMaterialTopBar(UiPrefs.defaults.controlsUpTop)
             }
         }
@@ -78,7 +79,7 @@ SettingsPane {
 
     Group {
         title: Api.t("interface_general")
-        extraKeys: ["font", "automaticFrame"]
+        extraKeys: ["font", "automaticFrame", "accentColor"]
         SettingRow {
             title: Api.t("qt_interface_file")
             subtitle: [UiPrefs.config.path, UiPrefs.config.error].filter(Boolean).join("\n")
@@ -109,6 +110,50 @@ SettingsPane {
                 { value: "sheet", label: Api.t("interface_accent_sheet") },
                 { value: "off", label: Api.t("interface_accent_off") }
             ]
+        }
+        SettingRow {
+            title: Api.t("accent")
+            preference: "accentColor"
+            Rectangle {
+                implicitWidth: Theme.toolbarButton
+                implicitHeight: Theme.toolbarButton
+                radius: Theme.rounding.small
+                color: UiPrefs.values.accentColor || Theme.primary
+                border.width: 1
+                border.color: Theme.outline
+                StateLayer {
+                    label: Api.t("accent")
+                    radius: parent.radius
+                    onActivated: {
+                        accentPicker.selectedColor = UiPrefs.values.accentColor || Theme.primary
+                        accentPicker.open()
+                    }
+                }
+            }
+            TextInputField {
+                id: accentInput
+                objectName: "accentColorInput"
+                Layout.preferredWidth: 120
+                placeholder: "#RRGGBB"
+                text: UiPrefs.values.accentColor
+                onCommitted: value => {
+                    const cleaned = value.trim()
+                    if (!cleaned || /^#[0-9a-fA-F]{6}$/.test(cleaned))
+                        UiPrefs.set("accentColor", cleaned)
+                    text = Qt.binding(() => UiPrefs.values.accentColor)
+                }
+            }
+            TextButton {
+                visible: !!UiPrefs.values.accentColor
+                kind: "text"
+                text: Api.t("clear")
+                onClicked: UiPrefs.set("accentColor", "")
+            }
+            Native.ColorDialog {
+                id: accentPicker
+                title: Api.t("accent")
+                onAccepted: UiPrefs.set("accentColor", selectedColor.toString())
+            }
         }
         SettingChoice {
             visible: Theme.accentMode === "on"
@@ -158,14 +203,16 @@ SettingsPane {
                 Layout.preferredWidth: 200
                 placeholder: Api.t("interface_font_placeholder")
                 text: UiPrefs.values.font
-                onCommitted: value => UiPrefs.set("font", value.trim())
+                onCommitted: value => {
+                    UiPrefs.set("font", value.trim())
+                    text = Qt.binding(() => UiPrefs.values.font)
+                }
             }
         }
         SettingSwitch { title: Api.t("interface_similar_artists"); preference: "similarArtists" }
         SettingSwitch { title: Api.t("show_source_toggle"); setting: "showSourceToggle"; fallback: true }
         SettingSwitch { title: Api.t("show_row_images"); setting: "showRowImages"; fallback: true }
         SettingChoice {
-            visible: !Theme.material
             title: Api.t("settings_layout")
             setting: "settingsLayout"
             options: [
@@ -225,7 +272,7 @@ SettingsPane {
     Group {
         section: "sidebar"
         title: Api.t("interface_sidebar")
-        extraKeys: ["navOrder", "hiddenNav"]
+        extraKeys: ["navOrder", "hiddenNav", "railExpanded"]
         footer: Array.from(new Set(extraKeys.map(key => UiPrefs.lockFor(key)).filter(Boolean))).join("\n")
         OrderRows { model: Theme.sectioned ? [] : Nav.destinations; orderKey: "navOrder"; hiddenKey: "hiddenNav" }
         SettingChoice {
@@ -331,6 +378,7 @@ SettingsPane {
     Group {
         section: "home"
         title: Api.t("interface_library")
+        extraKeys: ["facets"]
         SettingChoice {
             title: Api.t("library_density")
             preference: "density"
@@ -339,13 +387,20 @@ SettingsPane {
                 { value: "comfortable", label: Api.t("library_density_comfortable") },
                 { value: "compact", label: Api.t("library_density_compact") }
             ]
+            onChosen: UiPrefs.clearFacetKey("density")
         }
         SettingChoice {
             title: Api.t("library_default_view")
             preference: "view"
             options: [{ value: "grid", label: Api.t("view_grid") }, { value: "table", label: Api.t("view_list") }]
+            onChosen: UiPrefs.clearFacetKey("view")
         }
-        SettingChoice { title: Api.t("library_tile_size"); preference: "tileSize"; options: pane.sizes }
+        SettingChoice {
+            title: Api.t("library_tile_size")
+            preference: "tileSize"
+            options: pane.sizes
+            onChosen: UiPrefs.clearFacetKey("tileSize")
+        }
     }
 
     Group {
@@ -398,6 +453,7 @@ SettingsPane {
     Group {
         section: "player"
         title: Api.t("interface_player")
+        extraKeys: ["wheelVolumeOff"]
         SettingChoice {
             title: Api.t("player_bar_position")
             setting: "playerBarPosition"

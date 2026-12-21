@@ -64,6 +64,7 @@ SettingsCard {
             Layout.fillWidth: true
             spacing: 2
             AppText {
+                visible: !card.title
                 Layout.fillWidth: true
                 text: Api.text(card.integration.name)
                 color: Theme.m3onSurface
