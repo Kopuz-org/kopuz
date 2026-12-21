@@ -5,6 +5,7 @@ import Kopuz
 
 Item {
     id: hero
+    clip: true
     required property var album
     property bool editing: false
     property var tracks: []
@@ -52,14 +53,16 @@ Item {
             if (request && request === hero.request) hero.seed = value
         }
     }
-    // Give very dark covers enough lightness to retain their hue under the gradient.
+    // Keep cover tints in a mid-lightness band so dark covers stay vivid and bright covers keep contrast.
     readonly property color tint: {
         const color = seed ? Qt.color(seed) : Theme.primary
-        if (color.hslLightness >= 0.5) return color
-        return Qt.hsla(Math.max(0, color.hslHue), color.hslSaturation, 0.5, 1)
+        const l = Math.max(0.45, Math.min(0.55, color.hslLightness))
+        if (Math.abs(color.hslLightness - l) < 0.001) return color
+        return Qt.hsla(Math.max(0, color.hslHue), color.hslSaturation, l, 1)
     }
+    readonly property color leadingGround: Theme.mix(Theme.scrim, tint, 0.55)
     readonly property color ground: Theme.mix(Theme.scrim, tint, 0.36)
-    readonly property color ink: Theme.readable(Theme.m3onSurface, ground, 7)
+    readonly property color ink: Theme.readable(Theme.m3onSurface, leadingGround, 7)
     readonly property color playFill: Theme.readable(tint, ground, 4.5)
     readonly property color playInk: Theme.readable(Theme.scrim, playFill)
     implicitHeight: grip.pressed ? grip.preview : UiPrefs.values.homeHeroHeight
@@ -91,7 +94,7 @@ Item {
         radius: Theme.rounding.large
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: Theme.mix(Theme.scrim, hero.tint, 0.68) }
+            GradientStop { position: 0; color: hero.leadingGround }
             GradientStop { position: 0.35; color: hero.ground }
             GradientStop { position: 1; color: Theme.mix(Theme.scrim, hero.tint, 0.22) }
         }
@@ -144,7 +147,7 @@ Item {
         }
         AppText {
             Layout.fillWidth: true
-            visible: !!hero.album?.artist && hero.height > title.implicitHeight + actions.implicitHeight + implicitHeight + Theme.spacing.large * 4
+            visible: !!hero.album?.artist && hero.height > title.height + actions.implicitHeight + implicitHeight + Theme.spacing.large * 4
             text: Api.t("by_artist_full", { artist: hero.album?.artist || "" })
             horizontalAlignment: Text.AlignLeft
             color: Theme.alpha(hero.ink, 0.88)

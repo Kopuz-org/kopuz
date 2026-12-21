@@ -47,6 +47,7 @@ TestCase {
         last("GetTracks").done({ items: tracks })
         last("GetStats").done({ listenCounts: { u: 7, v: 5, w: 10 } })
         last("GetArtists").done({ artists: [] })
+        if (last("GetQuickDial")) last("GetQuickDial").done({ items: [] })
     }
     Component { id: hero; HomeHero { width: 720; height: 300; album: test.albums[0] } }
     function test_heroUsesCurrentImageColors() {
@@ -182,7 +183,7 @@ TestCase {
         verify(!page.editing)
         Store.capabilities = { discover: true, pages: [{ id: "feed" }] }
         compare(UiPrefs.home[0].id, "hero")
-        verify(!UiPrefs.hidden.includes("mix"))
+        verify(!UiPrefs.hidden.includes("dial"))
         UiPrefs.show(UiPrefs.homeHiddenKey, "catalog", false)
         UiPrefs.resetHome()
         compare(prompt.count, 1)
@@ -232,7 +233,7 @@ TestCase {
         verify(!last("GetForYou"))
         const chip = { id: "jazz", label: "Jazz" }
         last("GetCatalogDetail").done({ chips: [chip], shelves: [{ items: [{ id: "a", title: "Album" }] }] })
-        compare(page.chipsAt, "catalog")
+        compare(page.chipsAt, "dial")
         page.library.feed(chip)
         compare(last("GetCatalogDetail").request.id, "jazz")
         last("GetCatalogDetail").done({ shelves: [] })

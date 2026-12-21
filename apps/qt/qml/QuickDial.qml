@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-ColumnLayout {
+Item {
     id: dial
     property var items: []
     property bool showHistory: true
@@ -14,14 +14,21 @@ ColumnLayout {
     readonly property int currentPage: Math.min(pageCount - 1, shelf.currentPage)
 
     Layout.fillWidth: true
-    spacing: Theme.spacing.normal
+    implicitHeight: dialLayout.implicitHeight
+
+    ColumnLayout {
+        id: dialLayout
+        anchors.left: parent.left
+        anchors.right: parent.right
+        spacing: Theme.spacing.normal
 
     Shelf {
         id: shelf
         Layout.fillWidth: true
         title: Api.t("qt_dial")
+        fadeEdges: false
         rowHeight: tileWidth * dial.rows + Theme.spacing.normal * (dial.rows - 1)
-        tileWidth: Math.max(0, Math.floor((pageWidth - Theme.spacing.normal * (dial.columns - 1)) / dial.columns))
+        tileWidth: Math.max(0, Math.floor((dial.innerWidth - Theme.spacing.normal * (dial.columns - 1)) / dial.columns))
         actions: TextButton {
             visible: dial.showHistory
             kind: "outlined"
@@ -115,7 +122,7 @@ ColumnLayout {
                         artwork: tile.modelData.artwork || null
                         icon: tile.modelData.icon || "album"
                         radius: tile.radius
-                        scale: !Theme.material ? 1 : area.pressed ? 0.97 : tile.hovered ? 1.02 : 1
+                        scale: !Theme.material || !Theme.spatial ? 1 : area.pressed ? 0.97 : tile.hovered ? 1.02 : 1
                         Behavior on scale {
                             NumberAnimation {
                                 duration: Theme.anim.defaultSpatial
@@ -176,7 +183,7 @@ ColumnLayout {
                         radius: playArea.pressed ? 10 : 17
                         color: Theme.primaryContainer
                         opacity: tile.hovered ? 1 : 0
-                        scale: tile.hovered ? 1 : 0.7
+                        scale: tile.hovered || !Theme.spatial ? 1 : 0.7
                         Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
                         Behavior on scale {
                             NumberAnimation {
@@ -253,5 +260,6 @@ ColumnLayout {
                 }
             }
         }
+    }
     }
 }

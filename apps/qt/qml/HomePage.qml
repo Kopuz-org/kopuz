@@ -14,7 +14,20 @@ ScrollPage {
     readonly property string chipsAt: {
         if (!UiPrefs.catalog || (!editing && UiPrefs.hidden.includes("catalog"))) return ""
         return UiPrefs.home.find(entry => (editing || !UiPrefs.hidden.includes(entry.id))
-            && (entry.id === "catalog" || (entry.id === "mix" && library.showMix)))?.id || ""
+            && ((entry.id === "dial" && library.dialItems.length > 0) || entry.id === "catalog"
+                || (entry.id === "mix" && library.showMix)))?.id || ""
+    }
+    readonly property bool allHidden: {
+        if (!library.loaded) return false
+        let anyPopulated = false
+        for (let i = 0; i < sections.count; ++i) {
+            const row = sections.itemAt(i) as HomeSection
+            if (row && row.populated) {
+                anyPopulated = true
+                if (row.shown) return false
+            }
+        }
+        return anyPopulated
     }
     readonly property bool empty: {
         if (editing || !library.loaded || (resume && !Store.offlineReads)) return false
@@ -59,6 +72,9 @@ ScrollPage {
         }
         TextButton {
             visible: homePage.editing
+            disabled: UiPrefs.locked(UiPrefs.homeOrderKey) && UiPrefs.locked(UiPrefs.homeHiddenKey)
+                && UiPrefs.locked("homeHeroHeight") && UiPrefs.locked("heroImage")
+                && UiPrefs.locked("dialRows") && UiPrefs.locked("listenLayout")
             kind: "text"
             text: Api.t("reset_home")
             onClicked: UiPrefs.resetHome()
@@ -156,13 +172,16 @@ ScrollPage {
     EmptyState {
         Layout.alignment: Qt.AlignHCenter
         visible: homePage.empty
-        icon: Store.offlineReads ? "download" : "album"
-        error: !Store.offlineReads && !!homePage.library.failure
-        title: Api.t(Store.offlineReads ? "library_empty_offline" : error ? "library_read_failed" : "no_albums_found")
-        detail: Store.offlineReads ? Api.t("library_empty_offline_detail") : homePage.library.failure || Api.t("add_music_to_get_started")
-        actionLabel: Store.offlineReads ? "" : Api.t(error ? "retry" : "add_source")
+        icon: homePage.allHidden ? "tune" : Store.offlineReads ? "download" : "album"
+        error: !homePage.allHidden && !Store.offlineReads && !!homePage.library.failure
+        title: Api.t(homePage.allHidden ? "customize_home" : Store.offlineReads ? "library_empty_offline" : error ? "library_read_failed" : "no_albums_found")
+        detail: homePage.allHidden ? "" : Store.offlineReads ? Api.t("library_empty_offline_detail") : homePage.library.failure || Api.t("add_music_to_get_started")
+        actionLabel: homePage.allHidden ? Api.t("customize_home") : Store.offlineReads ? "" : Api.t(error ? "retry" : "add_source")
         onAction: {
-            if (error) homePage.library.read()
+            if (homePage.allHidden) {
+                homePage.editing = true
+                homePage.forceActiveFocus()
+            } else if (error) homePage.library.read()
             else Nav.setupRequested()
         }
     }

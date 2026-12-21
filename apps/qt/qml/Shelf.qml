@@ -8,6 +8,7 @@ ColumnLayout {
     property bool waiting: false
     property bool lead: false
     property bool alwaysArrows: false
+    property bool fadeEdges: true
     property var positions: null
     property string positionKey
     function restorePosition() {
@@ -50,6 +51,7 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true
+        Layout.minimumHeight: Theme.toolbarButton
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: shelf.title.length > 0 || !!shelf.more || back.visible
@@ -111,7 +113,7 @@ ColumnLayout {
             Behavior on opacity { NumberAnimation { duration: Theme.anim.effects } }
             anchors.fill: parent
             orientation: ListView.Horizontal
-            Controls.ScrollBar.horizontal: ThemedScrollBar {}
+            Controls.ScrollBar.horizontal: ThemedScrollBar { fadeEdges: shelf.fadeEdges }
             spacing: 18
             leftMargin: Theme.spacing.extraLarge
             rightMargin: Theme.spacing.extraLarge

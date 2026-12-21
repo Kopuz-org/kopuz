@@ -8,7 +8,9 @@ Controls.ScrollBar {
     property real sideInset: 0
     property real headerInset: 0
     property real controlInset: 0
+    property bool fadeEdges: true
     readonly property ScrollEdges edges: ScrollEdges {
+        visible: bar.fadeEdges
         viewport: bar.viewport
         horizontal: bar.horizontal
         surface: bar.surface

@@ -18,8 +18,8 @@ QtObject {
         libraryView: {}, facets: {}, density: "system", view: "grid", tileSize: "medium", similarArtists: true,
         shortcuts: {}, queueWidth: 360, lyricsWidth: 416, history: true, recentActions: [], recents: 5, currentTrackFirst: false, errors: true, trackToast: "off",
         hyprRounding: false, hyprAccent: false, hyprLyrics: false, hyprLyricsEdge: "bottom", hyprShortcuts: true, hyprExport: false,
-        navOrder: [], hiddenNav: ["playlists", "downloads", "stats"], homeOrder: [], hiddenHome: ["dial"],
-        feedOrder: [], hiddenFeed: ["jump", "added", "genre", "artists", "recent", "dial"],
+        navOrder: [], hiddenNav: ["playlists", "downloads", "stats"], homeOrder: [], hiddenHome: [],
+        feedOrder: [], hiddenFeed: ["jump", "added", "genre", "artists", "recent"],
         homeHeroHeight: 300, listenLayout: "cards", mutedJobs: []
     })
     // Keep saved values separate so dropping a file immediately reveals the user's choices.
@@ -50,8 +50,8 @@ QtObject {
             genre: Api.t("made_for_you"), artists: Api.t("top_artists"), lists: Api.t("home_section_playlists"),
             recent: Api.t("recently_played"), catalog: Api.t("home_section_catalog"), dial: Api.t("qt_dial")
         }
-        const ids = catalog ? ["hero", "mix", "catalog", "lists", "jump", "added", "genre", "artists", "recent", "dial"]
-            : ["hero", "mix", "jump", "listen", "added", "releases", "genre", "artists", "lists", "recent", "dial"]
+        const ids = catalog ? ["hero", "dial", "mix", "catalog", "lists", "jump", "added", "genre", "artists", "recent"]
+            : ["hero", "dial", "mix", "jump", "listen", "added", "releases", "genre", "artists", "lists", "recent"]
         return ordered(ids.map(id => ({ id, label: labels[id] })), values[homeOrderKey])
     }
     function heroHeight(value) { return Math.min(800, Math.max(220, Math.round(value))) }
@@ -60,7 +60,14 @@ QtObject {
         const hidden = homeHiddenKey
         Nav.prompt({
             title: Api.t("customize_home"), text: Api.t("reset_home_confirm"), icon: "refresh", confirm: Api.t("reset_home"),
-            done: () => prefs.save({ [order]: prefs.defaults[order], [hidden]: prefs.defaults[hidden] })
+            done: () => prefs.save({
+                [order]: prefs.defaults[order],
+                [hidden]: prefs.defaults[hidden],
+                homeHeroHeight: prefs.defaults.homeHeroHeight,
+                heroImage: prefs.defaults.heroImage,
+                dialRows: prefs.defaults.dialRows,
+                listenLayout: prefs.defaults.listenLayout
+            })
         })
     }
 
@@ -77,7 +84,7 @@ QtObject {
     readonly property bool table: values.view === "table"
     readonly property int tileWidth: values.tileSize === "small" ? 156 : values.tileSize === "large" ? 256 : 196
     readonly property real barScale: values.playerSize === "small" ? 0.85 : values.playerSize === "large" ? 1.2 : 1
-    readonly property int barHeight: Math.ceil(Math.max(Theme.playerHeight, Theme.font.normal * (Theme.sectioned ? 3 : 5) + Theme.spacing.small) * barScale)
+    readonly property int barHeight: Math.ceil(Math.max(Theme.playerHeight, Theme.font.normal * (Theme.sectioned ? (values.quality ? 4.5 : 3) : 5) + Theme.spacing.small) * barScale)
     readonly property int coverSize: Math.round((Theme.sectioned ? Theme.trackHeight : values.playerCover === "small" ? 40 : values.playerCover === "large" ? 72 : 56) * barScale)
     function stackedPlayer(width) {
         return width < (Theme.sectioned ? 980 * barScale : 820)
@@ -165,6 +172,21 @@ QtObject {
         const updated = Object.assign({}, values.facets)
         updated[facet] = Object.assign({}, updated[facet] || {}, patch)
         set("facets", updated)
+    }
+
+    function clearFacetKey(key) {
+        const current = values.facets || {}
+        let changed = false
+        const updated = {}
+        for (const facet of Object.keys(current)) {
+            const entry = Object.assign({}, current[facet])
+            if (key in entry) {
+                delete entry[key]
+                changed = true
+            }
+            if (Object.keys(entry).length) updated[facet] = entry
+        }
+        if (changed) set("facets", updated)
     }
 
     function set(key, value) {

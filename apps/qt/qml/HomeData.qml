@@ -150,6 +150,14 @@ QtObject {
             request("GetQuickDial", { limit: 36 }, reply => data.daemonDial = reply.items || [])
     }
 
+    readonly property bool dialVisible: !UiPrefs.hidden.includes("dial")
+    onDialVisibleChanged: if (dialVisible && daemonDial === null && serial > 0 && Store.activeSource) {
+        const token = serial
+        Api.call("GetQuickDial", { limit: 36 }, reply => {
+            if (data && token === data.serial) data.daemonDial = reply.items || []
+        })
+    }
+
     property int mixSerial: 0
     property var mix: []
     property string mixError
@@ -224,8 +232,11 @@ QtObject {
                 const pl = (Store.playlists || []).find(item => item.id === pin.id)
                 artwork = pl ? pl.artwork || null : null
             } else if (pin.kind === "album") {
-                const al = jump.find(item => item.id === pin.id) || added.find(item => item.id === pin.id)
+                const al = byId.get(pin.id) || jump.find(item => item.id === pin.id) || added.find(item => item.id === pin.id)
                 artwork = al ? al.artwork || null : null
+            } else if (pin.kind === "artist") {
+                const ar = artists.find(item => item.key === pin.id)
+                artwork = ar ? ar.artwork || null : null
             }
             add("p:" + pin.kind + ":" + pin.id, {
                 kind: "pin",
