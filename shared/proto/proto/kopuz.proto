@@ -2302,6 +2302,7 @@ message ConfigEdit {
     bool launch_at_login = 114;
     uint32 fixed_sample_rate = 115;
     uint32 audio_buffer_frames = 116;
+    bool spatialize_stereo = 117;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2456,6 +2457,7 @@ enum SettingKey {
   SETTING_KEY_LAUNCH_AT_LOGIN = 114;
   SETTING_KEY_FIXED_SAMPLE_RATE = 115;
   SETTING_KEY_AUDIO_BUFFER_FRAMES = 116;
+  SETTING_KEY_SPATIALIZE_STEREO = 117;
 }
 
 message GetFrontendPrefsRequest {
@@ -2849,6 +2851,7 @@ message Config {
   bool launch_at_login = 114;
   optional uint32 fixed_sample_rate = 115;
   optional uint32 audio_buffer_frames = 116;
+  optional bool spatialize_stereo = 117;
 }
 enum DiscordNameTemplate {
   DISCORD_NAME_TEMPLATE_UNSPECIFIED = 0;

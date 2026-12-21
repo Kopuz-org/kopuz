@@ -301,6 +301,7 @@ struct Actor {
     events: Vec<tokio::sync::mpsc::UnboundedSender<Event>>,
 
     volume: Arc<AtomicU32>,
+    raw_volume: f32,
     speed: Arc<AtomicU32>,
     paused: Arc<AtomicBool>,
     meter: Arc<crate::meter::AudioMeter>,
@@ -311,6 +312,7 @@ struct Actor {
     sample_rate_mode: config::SampleRateMode,
     fixed_sample_rate: u32,
     audio_buffer_frames: u32,
+    spatialize_stereo: bool,
 
     rt_tx: Option<Sender<RtCmd>>,
     retire_rx: Option<Receiver<Retired>>,
@@ -333,6 +335,7 @@ struct Actor {
     last_phase: Phase,
     /// The route last published, so a device change is announced once.
     output: Option<Arc<crate::output::OutputRoute>>,
+    last_signal_path: Option<Arc<super::SignalPath>>,
     last_token: u64,
     last_position_emitted: Option<(u64, u64)>,
     last_output_rebuild: Option<Instant>,
@@ -370,6 +373,7 @@ impl Actor {
             status,
             events: Vec::new(),
             volume: Arc::new(AtomicU32::new(super::rt::volume_bits(1.0))),
+            raw_volume: 1.0,
             speed: Arc::new(AtomicU32::new(super::SPEED_NORMAL)),
             paused: Arc::new(AtomicBool::new(false)),
             eq_settings: EqualizerSettings::default(),
@@ -379,6 +383,7 @@ impl Actor {
             sample_rate_mode: config::SampleRateMode::System,
             fixed_sample_rate: config::DEFAULT_FIXED_SAMPLE_RATE,
             audio_buffer_frames: 0,
+            spatialize_stereo: false,
             rt_tx: None,
             retire_rx: None,
             current: None,
@@ -389,6 +394,7 @@ impl Actor {
             graveyard: Vec::new(),
             last_phase: Phase::Idle,
             output: None,
+            last_signal_path: None,
             last_token: 0,
             last_position_emitted: None,
             last_output_rebuild: None,
@@ -512,6 +518,7 @@ impl Actor {
             }
             Command::Stop { pause_device } => self.handle_stop(pause_device),
             Command::SetVolume(volume) => {
+                self.raw_volume = volume.clamp(0.0, 1.0);
                 let gain = volume_gain(volume);
                 self.volume
                     .store(super::rt::volume_bits(gain), Ordering::Relaxed);
@@ -594,9 +601,22 @@ impl Actor {
                 self.device_change_behavior = behavior;
             }
             Command::SetSampleRateMode(mode) => {
-                // Takes effect on the next track start or stream rebuild; the
-                // live stream keeps its rate to avoid an audible glitch now.
+                let changed = self.sample_rate_mode != mode;
                 self.sample_rate_mode = mode;
+                if changed
+                    && self.parked.is_none()
+                    && !self.sink.exclusive()
+                    && let Some(open) = self.sink.config()
+                {
+                    let source_rate = self
+                        .current
+                        .as_ref()
+                        .and_then(|current| current.source_sample_rate);
+                    let desired = self.desired_output_rate(source_rate);
+                    if desired.is_none_or(|rate| rate != open.sample_rate) {
+                        self.handle_device_error(false, false);
+                    }
+                }
             }
             Command::SetFixedSampleRate(rate) => {
                 let changed = self.fixed_sample_rate != rate;
@@ -640,6 +660,19 @@ impl Actor {
                     self.handle_device_error(false, false);
                 }
             },
+            Command::SetSpatializeStereo(enabled) => {
+                let changed = self.spatialize_stereo != enabled;
+                self.spatialize_stereo = enabled;
+                match &mut self.parked {
+                    Some(parked) => parked.set_spatialize_stereo(enabled),
+                    None => {
+                        self.sink.set_spatialize_stereo(enabled);
+                        if changed && cfg!(target_os = "macos") && self.sink.config().is_some() {
+                            self.reopen_for_settings();
+                        }
+                    }
+                }
+            }
             Command::PlayOn { target, sink } => self.play_on(target, sink),
             Command::PlayHere => self.play_here(),
             Command::SetDuration(duration) => {
@@ -1896,7 +1929,6 @@ impl Actor {
                 let linear_rg = f32::from_bits(current.gain.load(Ordering::Relaxed));
                 let replay_gain_db = (linear_rg > 0.0 && (linear_rg - 1.0).abs() >= 1e-4)
                     .then(|| 20.0 * linear_rg.log10());
-                let linear_vol = f32::from_bits(self.volume.load(Ordering::Relaxed));
                 let mut signal = super::SignalPath {
                     source_codec: current.source_codec.clone(),
                     source_sample_rate: source_rate,
@@ -1911,7 +1943,7 @@ impl Actor {
                     .modifies_audio(),
                     channel_mode: self.channel_mode,
                     speed: speed_permille as f32 / 1000.0,
-                    volume: linear_vol,
+                    volume: self.raw_volume,
                     output_device: output
                         .as_ref()
                         .map(|route| route.name.clone())
@@ -1964,10 +1996,16 @@ impl Actor {
                 signal_path: None,
             },
         };
+        let next_signal = status.signal_path.clone();
+        let signal_changed =
+            next_signal.is_some() && next_signal.as_deref() != self.last_signal_path.as_deref();
+        self.last_signal_path = next_signal;
         self.status.store(Arc::new(status));
 
         if output_changed {
             self.emit(Event::OutputChanged);
+        } else if signal_changed {
+            self.emit(Event::SignalPathChanged);
         }
         if phase != self.last_phase {
             self.last_phase = phase;

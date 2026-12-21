@@ -73,6 +73,7 @@ pub static ROWS: &[Entry] = &[
     entry("device_change_behavior", "player"),
     entry("output_device", "player"),
     entry("exclusive_output", "player"),
+    entry("spatialize_stereo", "player"),
     entry("sample_rate_mode", "player"),
     entry("fixed_sample_rate", "player"),
     entry("audio_buffer_frames", "player"),

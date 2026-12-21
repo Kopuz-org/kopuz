@@ -61,6 +61,8 @@ pub trait AudioSink: Send {
     fn set_device(&mut self, _device: Option<String>) {}
     /// Whether the next `open` should hold its device alone.
     fn set_exclusive(&mut self, _exclusive: bool) {}
+    /// Whether macOS shared output should use AVAudioEngine for Spatialize Stereo.
+    fn set_spatialize_stereo(&mut self, _enabled: bool) {}
     /// Preferred output buffer size in frames (`0` = backend default).
     fn set_buffer_frames(&mut self, _frames: u32) {}
     /// Bit depth hint of the next track so exclusive hardware sinks can pick a
@@ -177,6 +179,8 @@ pub struct CpalSink {
     preferred: Option<String>,
     /// Hold the preferred device's raw hardware path alone instead of sharing it.
     exclusive: bool,
+    /// Route macOS shared playback through AVAudioEngine so Control Center Spatialize Stereo works.
+    spatialize_stereo: bool,
     /// User-configured output buffer size in frames (`0` = automatic).
     buffer_frames: u32,
     /// Bit depth hint of the track being opened, used to prefer lossless integer PCM.
@@ -187,6 +191,8 @@ pub struct CpalSink {
     wasapi_exclusive: Option<super::wasapi_exclusive::WasapiExclusiveStream>,
     #[cfg(target_os = "macos")]
     coreaudio_hog: Option<super::coreaudio_exclusive::CoreAudioExclusiveHold>,
+    #[cfg(target_os = "macos")]
+    macos_spatial: Option<super::macos_spatial::MacOsSpatialStream>,
     /// Whether the stream was last started, so a second start does not reach AAudio, which refuses it.
     running: bool,
     config: Option<SinkConfig>,
@@ -225,6 +231,7 @@ impl CpalSink {
             device,
             preferred,
             exclusive,
+            spatialize_stereo: false,
             buffer_frames: 0,
             source_bit_depth: None,
             caps: None,
@@ -233,6 +240,8 @@ impl CpalSink {
             wasapi_exclusive: None,
             #[cfg(target_os = "macos")]
             coreaudio_hog: None,
+            #[cfg(target_os = "macos")]
+            macos_spatial: None,
             running: false,
             config: None,
             on_event,
@@ -264,7 +273,7 @@ impl CpalSink {
             }
             cpal::SupportedBufferSize::Unknown => {
                 stream_config.buffer_size = cpal::BufferSize::Default;
-                requested_buffer_frames
+                0
             }
         };
         (stream_config, chosen_frames)
@@ -597,6 +606,38 @@ impl AudioSink for CpalSink {
     }
 
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
+        #[cfg(target_os = "macos")]
+        if super::macos_spatial::should_use_spatial_engine(
+            self.spatialize_stereo,
+            self.exclusive(),
+            self.preferred.as_deref(),
+        ) {
+            if let Some(config) = self.config.filter(|_| self.macos_spatial.is_some()) {
+                return Ok(config);
+            }
+            let sample_rate = desired_sample_rate.unwrap_or(48_000);
+            return Ok(SinkConfig {
+                channels: 2,
+                sample_rate,
+                bit_depth: Some(32),
+                sample_format: "AVAudioEngine F32",
+                buffer_frames: 0,
+                mode: OutputMode::Shared,
+            });
+        }
+        #[cfg(target_os = "windows")]
+        if self.exclusive()
+            && self.wasapi_exclusive.is_some()
+            && let Some(config) = self.config
+        {
+            let rate_matches = desired_sample_rate.is_none_or(|rate| rate == config.sample_rate);
+            let depth_matches = self
+                .source_bit_depth
+                .is_none_or(|depth| config.bit_depth.is_some_and(|open| open >= depth));
+            if rate_matches && depth_matches {
+                return Ok(config);
+            }
+        }
         let caps = self.caps()?;
         let supported = choose_config(
             &caps,
@@ -665,12 +706,7 @@ impl AudioSink for CpalSink {
                 let (device, pick) = crate::output::pick_device(self.preferred.as_deref(), false)
                     .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
                 let endpoint = (!pick.follows_default())
-                    .then(|| {
-                        device
-                            .id()
-                            .ok()
-                            .and_then(|id| id.id().strip_prefix("wasapi:").map(str::to_string))
-                    })
+                    .then(|| device.id().ok().map(|id| id.id().to_string()))
                     .flatten();
                 self.device = device;
                 self.latency_micros
@@ -705,6 +741,42 @@ impl AudioSink for CpalSink {
         {
             self.stream = None;
             self.coreaudio_hog = None;
+            self.macos_spatial = None;
+            self.config = None;
+            self.running = false;
+            if super::macos_spatial::should_use_spatial_engine(
+                self.spatialize_stereo,
+                self.exclusive(),
+                self.preferred.as_deref(),
+            ) {
+                let (device, pick) = crate::output::pick_device(None, false)
+                    .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
+                self.device = device;
+                self.caps = None;
+                self.follow_default
+                    .store(pick.follows_default(), std::sync::atomic::Ordering::Relaxed);
+                self.latency_micros
+                    .store(0, std::sync::atomic::Ordering::Relaxed);
+                match super::macos_spatial::MacOsSpatialStream::open(
+                    desired_sample_rate,
+                    make_cb,
+                    self.on_event.clone(),
+                ) {
+                    Ok((stream, config)) => {
+                        self.macos_spatial = Some(stream);
+                        self.running = true;
+                        self.config = Some(config);
+                        self.route = crate::output::OutputRoute::of(&self.device, pick);
+                        self.pick = pick;
+                        return Ok(config);
+                    }
+                    Err(error) => {
+                        return Err(format!(
+                            "macOS Spatialize Stereo (AVAudioEngine) open failed ({error}); disable Spatialize Stereo to use CoreAudio directly"
+                        ));
+                    }
+                }
+            }
             if self.exclusive()
                 && let Some((device, _)) =
                     crate::output::pick_device(self.preferred.as_deref(), false)
@@ -886,6 +958,14 @@ impl AudioSink for CpalSink {
             }
             return Ok(());
         }
+        #[cfg(target_os = "macos")]
+        if let Some(stream) = &self.macos_spatial {
+            if !self.running {
+                stream.play()?;
+                self.running = true;
+            }
+            return Ok(());
+        }
         match &self.stream {
             Some(_) if self.running => Ok(()),
             Some(stream) => {
@@ -900,6 +980,12 @@ impl AudioSink for CpalSink {
     fn pause(&mut self) {
         #[cfg(target_os = "windows")]
         if let Some(stream) = &self.wasapi_exclusive {
+            stream.pause();
+            self.running = false;
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(stream) = &self.macos_spatial {
             stream.pause();
             self.running = false;
             return;
@@ -919,6 +1005,7 @@ impl AudioSink for CpalSink {
         #[cfg(target_os = "macos")]
         {
             self.coreaudio_hog = None;
+            self.macos_spatial = None;
         }
         self.running = false;
         self.config = None;
@@ -930,6 +1017,10 @@ impl AudioSink for CpalSink {
 
     fn set_exclusive(&mut self, exclusive: bool) {
         self.exclusive = exclusive;
+    }
+
+    fn set_spatialize_stereo(&mut self, enabled: bool) {
+        self.spatialize_stereo = enabled;
     }
 
     fn set_buffer_frames(&mut self, frames: u32) {
