@@ -86,6 +86,7 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             IntegrationsKey::DiscordPresenceProviderLinks => {
                 SettingKey::DiscordPresenceProviderLinks
             }
+            IntegrationsKey::DiscordPresenceOwnCoverOnly => SettingKey::DiscordPresenceOwnCoverOnly,
             IntegrationsKey::DiscordPresenceCoverServer => SettingKey::DiscordPresenceCoverServer,
             IntegrationsKey::RadioRegistries => SettingKey::RadioRegistries,
             IntegrationsKey::ScrobbleThresholdPercent => SettingKey::ScrobbleThresholdPercent,
@@ -198,6 +199,9 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         }
         SettingKey::DiscordPresenceProviderLinks => {
             K::Integrations(IntegrationsKey::DiscordPresenceProviderLinks)
+        }
+        SettingKey::DiscordPresenceOwnCoverOnly => {
+            K::Integrations(IntegrationsKey::DiscordPresenceOwnCoverOnly)
         }
         SettingKey::DiscordPresenceCoverServer => {
             K::Integrations(IntegrationsKey::DiscordPresenceCoverServer)
@@ -333,6 +337,7 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             In::DiscordPresenceHideDetails(value) => Edit::DiscordPresenceHideDetails(value),
             In::DiscordPresenceHideRemote(value) => Edit::DiscordPresenceHideRemote(value),
             In::DiscordPresenceProviderLinks(value) => Edit::DiscordPresenceProviderLinks(value),
+            In::DiscordPresenceOwnCoverOnly(value) => Edit::DiscordPresenceOwnCoverOnly(value),
             In::DiscordPresenceCoverServer(value) => Edit::DiscordPresenceCoverServer(value),
             In::RadioRegistries(op) => Edit::RadioRegistries(RadioRegistryOp {
                 op: Some(match op {
@@ -495,6 +500,9 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         }
         Edit::DiscordPresenceProviderLinks(value) => {
             Se::Integrations(In::DiscordPresenceProviderLinks(value))
+        }
+        Edit::DiscordPresenceOwnCoverOnly(value) => {
+            Se::Integrations(In::DiscordPresenceOwnCoverOnly(value))
         }
         Edit::DiscordPresenceCoverServer(value) => {
             Se::Integrations(In::DiscordPresenceCoverServer(value))

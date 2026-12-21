@@ -42,6 +42,10 @@ fn write_settings(
     window
         .spawn(cx, async move |cx| match call.await {
             Ok(_) => {
+                form.update_in(cx, |form, window, cx| {
+                    form.clear_secret(&key, window, cx);
+                })
+                .ok();
                 cx.update(|_, cx| query.update(cx, |query, cx| query.refresh(cx)))
                     .ok();
             }
@@ -54,6 +58,19 @@ fn write_settings(
             }
         })
         .detach();
+}
+
+fn clear_integration(id: String, query: Entity<Query<Vec<IntegrationInfo>>>, cx: &mut App) {
+    let call = Link::global(cx).call(move |api| async move { api.clear_integration(id).await });
+    cx.spawn(async move |cx| match call.await {
+        Ok(_) => {
+            cx.update(|cx| query.update(cx, |query, cx| query.refresh(cx)));
+        }
+        Err(error) => {
+            cx.update(|cx| Notices::failed(&error, cx));
+        }
+    })
+    .detach();
 }
 
 struct IntegrationForm {
@@ -85,6 +102,8 @@ pub struct Integrations {
 impl Integrations {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let config = ConfigModel::global(cx);
+        let player = PlayerModel::global(cx);
+        let sources = store::SourcesModel::global(cx);
         let query = cx.new(|cx| {
             Query::new(
                 &[Table::Servers],
@@ -102,8 +121,11 @@ impl Integrations {
                 this.sync_forms(window, cx)
             }),
             cx.observe_in(&config, window, |this, _, window, cx| {
-                this.sync_forms(window, cx)
+                this.query.update(cx, |query, cx| query.refresh(cx));
+                this.sync_forms(window, cx);
             }),
+            cx.observe(&player, |_, _, cx| cx.notify()),
+            cx.observe(&sources, |_, _, cx| cx.notify()),
         ];
         // The listing may already be cached, in which case no observer would ever fire.
         cx.defer_in(window, |this, window, cx| this.sync_forms(window, cx));
@@ -427,16 +449,53 @@ impl Integrations {
         let busy = self.connecting.contains(&id);
         let collapsed = self.collapsed;
         let opened = self.opened.contains(&id);
+        let show_paused = integration
+            .fields
+            .iter()
+            .find(|field| field.key == "paused")
+            .and_then(|field| field.value.as_deref())
+            .is_some_and(|value| value == "true");
+        let can_clear = configured
+            && id != "discord"
+            && !id.starts_with(PLUGIN_PREFIX)
+            && integration.connect != ConnectKind::BrowserProfile;
+        let clear_none = {
+            let id = id.clone();
+            let query = self.query.clone();
+            cx.listener(move |_, _, _, cx| clear_integration(id.clone(), query.clone(), cx))
+        };
+        let clear_web = {
+            let id = id.clone();
+            let query = self.query.clone();
+            cx.listener(move |_, _, _, cx| clear_integration(id.clone(), query.clone(), cx))
+        };
         let body = v_flex()
             .w_full()
             .gap_2()
-            .when(id == "discord", |row| row.child(discord_preview(cx)))
+            .when(id == "discord", |row| {
+                row.child(discord_preview(show_paused, cx))
+            })
             .children(self.forms.get(&id).map(|held| held.form.clone()))
             .children(
                 self.views
                     .get(&id)
                     .filter(|_| configured && id.starts_with(PLUGIN_PREFIX))
                     .cloned(),
+            )
+            .when(
+                can_clear && integration.connect == ConnectKind::None,
+                |row| {
+                    row.child(
+                        h_flex().child(components::phone::touch_height(
+                            Button::new(SharedString::from(format!("clear-{id}")))
+                                .ghost()
+                                .small()
+                                .label(t("remove"))
+                                .on_click(clear_none),
+                            cx,
+                        )),
+                    )
+                },
             )
             .when(integration.connect == ConnectKind::WebSignIn, |row| {
                 let connect = {
@@ -466,7 +525,17 @@ impl Integrations {
                                     .disabled(busy)
                                     .on_click(connect),
                                 cx,
-                            )),
+                            ))
+                            .when(can_clear, |row| {
+                                row.child(components::phone::touch_height(
+                                    Button::new(SharedString::from(format!("clear-{id}")))
+                                        .ghost()
+                                        .small()
+                                        .label(t("remove"))
+                                        .on_click(clear_web),
+                                    cx,
+                                ))
+                            }),
                     )
                 } else {
                     row.child(
@@ -545,7 +614,7 @@ impl Render for Integrations {
 }
 
 /// Live preview of how the Discord Rich Presence card renders with the current settings.
-fn discord_preview(cx: &App) -> impl IntoElement {
+fn discord_preview(show_paused: bool, cx: &App) -> impl IntoElement {
     let cfg = ConfigModel::global(cx)
         .read(cx)
         .config()
@@ -554,7 +623,9 @@ fn discord_preview(cx: &App) -> impl IntoElement {
     let player = PlayerModel::global(cx).read(cx);
     let track = player.track();
     let playing = player.is_playing();
-    let enabled = cfg.discord_presence.unwrap_or(true);
+    let suppressed_remote = cfg.discord_presence_hide_remote && player.state().external.is_some();
+    let enabled =
+        cfg.discord_presence.unwrap_or(true) && !suppressed_remote && (playing || show_paused);
     let show_source = cfg.discord_presence_source.unwrap_or(true);
     let listen_button = cfg.discord_presence_listen_button.unwrap_or(true);
 
@@ -570,38 +641,37 @@ fn discord_preview(cx: &App) -> impl IntoElement {
         .map(|t| t.album.as_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("The Dark Side of the Moon");
-    let source_name = "Kopuz";
+    let sources = store::SourcesModel::global(cx).read(cx);
+    let source_name_owned = sources
+        .active()
+        .map(|src| components::format::text(&src.service.name).to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| t("music").to_string());
+    let source_name = source_name_owned.as_str();
 
-    let header = match cfg.discord_presence_name_template {
-        config::DiscordNameTemplate::Kopuz => {
-            if show_source {
-                format!("Listening to Kopuz - on {source_name}")
-            } else {
-                "Listening to Kopuz".to_string()
-            }
+    let header = if cfg.discord_presence_hide_details {
+        match cfg.discord_presence_name_template {
+            config::DiscordNameTemplate::Music => "Listening to Music".to_string(),
+            config::DiscordNameTemplate::Provider => format!("Listening to {source_name}"),
+            _ if show_source => format!("Listening to Kopuz - on {source_name}"),
+            _ => "Listening to Kopuz".to_string(),
         }
-        config::DiscordNameTemplate::Provider => format!("Listening to {source_name}"),
-        config::DiscordNameTemplate::Music => "Listening to Music".to_string(),
-        config::DiscordNameTemplate::TrackTitle => {
-            if cfg.discord_presence_hide_details {
-                "Listening to Kopuz".to_string()
-            } else {
-                format!("Listening to {title}")
+    } else {
+        match cfg.discord_presence_name_template {
+            config::DiscordNameTemplate::Kopuz => {
+                if show_source {
+                    format!("Listening to Kopuz - on {source_name}")
+                } else {
+                    "Listening to Kopuz".to_string()
+                }
             }
-        }
-        config::DiscordNameTemplate::Artist | config::DiscordNameTemplate::AlbumArtist => {
-            if cfg.discord_presence_hide_details {
-                "Listening to Kopuz".to_string()
-            } else {
+            config::DiscordNameTemplate::Provider => format!("Listening to {source_name}"),
+            config::DiscordNameTemplate::Music => "Listening to Music".to_string(),
+            config::DiscordNameTemplate::TrackTitle => format!("Listening to {title}"),
+            config::DiscordNameTemplate::Artist | config::DiscordNameTemplate::AlbumArtist => {
                 format!("Listening to {artist}")
             }
-        }
-        config::DiscordNameTemplate::ArtistTitle => {
-            if cfg.discord_presence_hide_details {
-                "Listening to Kopuz".to_string()
-            } else {
-                format!("Listening to {artist} - {title}")
-            }
+            config::DiscordNameTemplate::ArtistTitle => format!("Listening to {artist} - {title}"),
         }
     };
 
@@ -611,7 +681,11 @@ fn discord_preview(cx: &App) -> impl IntoElement {
         title.to_string()
     };
     let line2 = if cfg.discord_presence_hide_details {
-        "Kopuz".to_string()
+        if playing {
+            "Kopuz".to_string()
+        } else {
+            "Kopuz • Paused".to_string()
+        }
     } else if playing {
         artist.to_string()
     } else {
@@ -619,11 +693,19 @@ fn discord_preview(cx: &App) -> impl IntoElement {
     };
     let line3 = (!cfg.discord_presence_hide_details && cfg.discord_presence_show_album)
         .then(|| album.to_string());
-    let badge_label = match cfg.discord_presence_small_badge {
-        config::DiscordSmallBadge::Off => None,
-        config::DiscordSmallBadge::ProviderIcon => Some(t("discord_badge_provider")),
-        config::DiscordSmallBadge::ArtistPhoto => Some(t("discord_badge_artist")),
-        config::DiscordSmallBadge::KopuzIcon => Some(t("discord_badge_kopuz")),
+    let badge_label = if cfg.discord_presence_hide_details {
+        matches!(
+            cfg.discord_presence_small_badge,
+            config::DiscordSmallBadge::KopuzIcon
+        )
+        .then(|| t("discord_badge_kopuz"))
+    } else {
+        match cfg.discord_presence_small_badge {
+            config::DiscordSmallBadge::Off => None,
+            config::DiscordSmallBadge::ProviderIcon => Some(t("discord_badge_provider")),
+            config::DiscordSmallBadge::ArtistPhoto => Some(t("discord_badge_artist")),
+            config::DiscordSmallBadge::KopuzIcon => Some(t("discord_badge_kopuz")),
+        }
     };
 
     let surface = cx.theme().muted;

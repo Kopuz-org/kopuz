@@ -105,6 +105,7 @@ pub enum IntegrationsEdit {
     DiscordPresenceHideDetails(bool),
     DiscordPresenceHideRemote(bool),
     DiscordPresenceProviderLinks(bool),
+    DiscordPresenceOwnCoverOnly(bool),
     DiscordPresenceCoverServer(String),
     RadioRegistries(RadioRegistryOp),
     ScrobbleThresholdPercent(u8),
@@ -280,6 +281,7 @@ impl SettingKey {
                 | IntegrationsKey::DiscordPresenceHideDetails
                 | IntegrationsKey::DiscordPresenceHideRemote
                 | IntegrationsKey::DiscordPresenceProviderLinks
+                | IntegrationsKey::DiscordPresenceOwnCoverOnly
                 | IntegrationsKey::DiscordPresenceCoverServer => {
                     Some("SourceApi::set_integration_settings")
                 }
@@ -514,6 +516,9 @@ impl Integrations {
             IntegrationsEdit::DiscordPresenceProviderLinks(value) => {
                 self.discord_presence_provider_links = value
             }
+            IntegrationsEdit::DiscordPresenceOwnCoverOnly(value) => {
+                self.discord_presence_own_cover_only = value
+            }
             IntegrationsEdit::DiscordPresenceCoverServer(value) => {
                 self.discord_presence_cover_server = value
             }
@@ -701,8 +706,9 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceHideDetails(true)),
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceHideRemote(true)),
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceProviderLinks(false)),
+        SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceOwnCoverOnly(true)),
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceCoverServer(
-            "https://covers.example.org/upload".into(),
+            "https://covers.example.org/upload, https://backup.example.org/upload".into(),
         )),
         SettingsEdit::Integrations(IntegrationsEdit::RadioRegistries(RadioRegistryOp::Put(
             registry,
@@ -982,6 +988,7 @@ mod tests {
                 "discord_presence_hide_details",
                 "discord_presence_hide_remote",
                 "discord_presence_provider_links",
+                "discord_presence_own_cover_only",
                 "discord_presence_cover_server",
                 "ytdlp_output_dir",
                 "ytdlp_options",
