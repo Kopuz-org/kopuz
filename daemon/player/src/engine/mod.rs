@@ -145,6 +145,8 @@ pub struct LoadOutcome {
     /// The load's `IncomingMix` plays against the outgoing session's planned
     /// mix. `crossfaded` is set too: the outgoing session fades out the same way.
     pub mixed: bool,
+    /// The decoder's length for a load that came without one.
+    pub probed_duration: Option<Duration>,
 }
 
 /// Resolved once the source is playing (`Ok`) or failed to load (`Err`).

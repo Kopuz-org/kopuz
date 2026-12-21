@@ -268,6 +268,7 @@ struct Pending {
 struct Probed {
     source_sample_rate: Option<u32>,
     seekable: bool,
+    duration: Option<Duration>,
     replay_gain: ReplayGainInfo,
     at: Instant,
 }
@@ -758,6 +759,7 @@ impl Actor {
                 token,
                 source_sample_rate,
                 seekable,
+                duration,
                 replay_gain,
             } => {
                 if self.pending.as_ref().is_none_or(|p| p.plan.token != token) {
@@ -771,6 +773,7 @@ impl Actor {
                 pending.probed = Some(Probed {
                     source_sample_rate,
                     seekable,
+                    duration,
                     replay_gain,
                     at: Instant::now(),
                 });
@@ -895,10 +898,18 @@ impl Actor {
         let Probed {
             source_sample_rate,
             seekable,
+            duration,
             replay_gain,
             ..
         } = probed;
-        let Pending { plan, reply, .. } = pending;
+        let Pending {
+            mut plan, reply, ..
+        } = pending;
+        // A listing without a length takes the one the container declares.
+        let probed_duration = duration.filter(|_| plan.duration.is_zero());
+        if let Some(duration) = probed_duration {
+            plan.duration = duration;
+        }
         if let Some(mix) = plan.mix.as_ref()
             && self.mix_ready(mix).is_none()
         {
@@ -908,7 +919,12 @@ impl Actor {
         }
         let token = plan.token;
 
-        match self.try_start_session(plan, source_sample_rate, seekable, replay_gain) {
+        match self
+            .try_start_session(plan, source_sample_rate, seekable, replay_gain)
+            .map(|outcome| LoadOutcome {
+                probed_duration,
+                ..outcome
+            }) {
             Ok(outcome) => {
                 // Publish before resolving the reply so a caller that reads
                 // status right after awaiting sees the new session.
@@ -1147,6 +1163,7 @@ impl Actor {
             crossfaded,
             gapless,
             mixed,
+            probed_duration: None,
         })
     }
 

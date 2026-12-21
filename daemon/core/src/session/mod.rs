@@ -3015,14 +3015,7 @@ impl Session {
         duration_secs: Option<u64>,
         bitrate: Option<u32>,
     ) {
-        // A queue edit may have shifted a crossfade candidate since its load
-        // started, so probe results follow the remapped position.
-        let idx = self
-            .pending_transition
-            .as_ref()
-            .filter(|pending| pending.to_token == token)
-            .map_or(idx, |pending| pending.to_position);
-        if let Some(track) = self.model.track_at_mut(idx) {
+        if let Some(track) = self.model.track_at_mut(self.probed_position(token, idx)) {
             if let Some(duration) = duration_secs.filter(|duration| *duration > 0) {
                 track.duration = duration;
             }
@@ -3030,6 +3023,27 @@ impl Session {
                 track.bitrate = (bitrate / 1000) as u16;
             }
         }
+    }
+
+    /// A track whose listing has no length takes the decoder's; a known one,
+    /// or radio's endless sentinel, stays.
+    fn stamp_decoded_duration(&mut self, token: u64, duration: Duration) {
+        let position = self.probed_position(token, self.model.current_position());
+        let secs = duration.as_secs_f64().round() as u64;
+        if let Some(track) = self.model.track_at_mut(position)
+            && track.duration == 0
+        {
+            track.duration = secs;
+        }
+    }
+
+    /// A queue edit may have shifted a crossfade candidate since its load
+    /// started, so probe results follow the remapped position.
+    fn probed_position(&self, token: u64, idx: usize) -> usize {
+        self.pending_transition
+            .as_ref()
+            .filter(|pending| pending.to_token == token)
+            .map_or(idx, |pending| pending.to_position)
     }
 
     fn handle_buffer_progress(

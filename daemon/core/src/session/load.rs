@@ -428,6 +428,9 @@ impl Session {
         self.load_task = None;
         match finished.result {
             Some(Ok(outcome)) => {
+                if let Some(duration) = outcome.probed_duration {
+                    self.stamp_decoded_duration(finished.token, duration);
+                }
                 self.mixes.settle(finished.token);
                 self.set_intent(PlaybackIntent::Committed {
                     token: finished.token,

@@ -79,6 +79,8 @@ pub(crate) enum WorkerMsg {
         token: u64,
         source_sample_rate: Option<u32>,
         seekable: bool,
+        /// The length the container declares, for a track whose listing had none.
+        duration: Option<Duration>,
         /// Read off the probed container, so a service that transcodes and
         /// drops the tags reports no gain rather than a stale one.
         replay_gain: config::ReplayGainInfo,
@@ -263,6 +265,7 @@ struct OpenedPipeline {
     time_base: Option<TimeBase>,
     audio_params: AudioCodecParameters,
     source_sample_rate: Option<u32>,
+    duration: Option<Duration>,
     decoder: Box<dyn AudioDecoder>,
     kind: crate::decoder::DecoderKind,
 }
@@ -305,6 +308,7 @@ fn probe_and_open(
         });
     };
     let source_sample_rate = audio_params.sample_rate;
+    let duration = track_duration(track, source_sample_rate);
 
     let (decoder, kind) =
         crate::decoder::audio_decoder(&audio_params, &AudioDecoderOptions::default()).map_err(
@@ -320,9 +324,22 @@ fn probe_and_open(
         time_base,
         audio_params,
         source_sample_rate,
+        duration,
         decoder,
         kind,
     })
+}
+
+/// The container's declared length: its duration in time-base ticks, else its
+/// playable frame count at the sample rate.
+fn track_duration(track: &Track, sample_rate: Option<u32>) -> Option<Duration> {
+    let seconds = match (track.duration, track.time_base) {
+        (Some(ticks), Some(time_base)) => {
+            ticks.get() as f64 * f64::from(time_base.numer.get()) / f64::from(time_base.denom.get())
+        }
+        _ => track.num_frames? as f64 / f64::from(sample_rate.filter(|rate| *rate > 0)?),
+    };
+    (seconds.is_finite() && seconds > 0.0).then(|| Duration::from_secs_f64(seconds))
 }
 
 fn run(
@@ -408,6 +425,7 @@ fn run(
         time_base,
         audio_params,
         source_sample_rate,
+        duration,
         mut decoder,
         kind,
     } = opened;
@@ -422,6 +440,7 @@ fn run(
         token,
         source_sample_rate,
         seekable,
+        duration,
         replay_gain: replaygain::from_format(format.as_mut()),
     });
 

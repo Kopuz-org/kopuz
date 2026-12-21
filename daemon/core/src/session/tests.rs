@@ -178,6 +178,8 @@ fn test_track(key: &String) -> Track {
         1
     } else if key.contains("long") {
         60
+    } else if key.contains("unlisted") {
+        0
     } else {
         6
     };
@@ -1912,6 +1914,19 @@ fn an_unknown_duration_goes_out_as_none() {
     let now = track_info(&track, &crate::offline::OfflineIndex::default());
     assert_eq!(now.duration_ms, None);
     assert_eq!(now.duration_secs(), None);
+}
+
+#[tokio::test]
+async fn a_track_listed_without_a_length_plays_with_the_decoded_one() {
+    let harness = harness_with_provider(|_| {}, Arc::new(|_| Some(wav_factory(6))));
+    harness
+        .api
+        .set_queue(replace(&["unlisted-0"]))
+        .await
+        .expect("set queue");
+    let state = wait_committed(&harness.api).await;
+    let track = state.track.expect("track");
+    assert_eq!(track.duration_ms, Some(6_000));
 }
 
 /// A server track's key and uid are different strings, and a consumer that
