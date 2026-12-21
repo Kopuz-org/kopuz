@@ -140,8 +140,16 @@ pub async fn drain(db: &Db, creds: &Credentials) {
 enum Outcome {
     Sent,
     Transient,
-    Permanent(reqwest::Error),
+    Permanent(String),
     NoCredentials,
+}
+
+fn parsed_listen_info(
+    item: &QueuedScrobbleRow,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    item.listen_info
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
 }
 
 async fn submit_one(
@@ -150,16 +158,25 @@ async fn submit_one(
     creds: &Credentials,
 ) -> Outcome {
     let album = item.album.as_deref();
-    let result = match service {
+    match service {
         ScrobbleService::LibreFm => {
             let Some(session) = &creds.librefm_session_key else {
                 return Outcome::NoCredentials;
             };
             let scrobble =
                 librefm::make_scrobble_at(&item.artist, &item.title, album, item.listened_at);
-            librefm::submit_scrobble(librefm::API_KEY, librefm::API_SECRET, session, &scrobble)
-                .await
-                .map(|_| ())
+            match librefm::submit_scrobble(
+                librefm::API_KEY,
+                librefm::API_SECRET,
+                session,
+                &scrobble,
+            )
+            .await
+            {
+                Ok(_) => Outcome::Sent,
+                Err(e) if is_transient(&e) => Outcome::Transient,
+                Err(e) => Outcome::Permanent(e.to_string()),
+            }
         }
         ScrobbleService::ListenBrainz => {
             let Some(token) = &creds.listenbrainz_token else {
@@ -170,25 +187,18 @@ async fn submit_one(
             } else {
                 format!("Token {token}")
             };
-            let parsed: Option<serde_json::Map<String, serde_json::Value>> = item
-                .listen_info
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok());
+            let parsed = parsed_listen_info(item);
             let info: Option<HashMap<&str, serde_json::Value>> = parsed
                 .as_ref()
                 .map(|m| m.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
             let listen =
                 musicbrainz::make_listen(&item.artist, &item.title, album, info, item.listened_at);
-            musicbrainz::submit_listens(&auth, vec![listen], "import")
-                .await
-                .map(|_| ())
+            match musicbrainz::submit_listens(&auth, vec![listen], "import").await {
+                Ok(()) => Outcome::Sent,
+                Err(e) if is_transient(&e) => Outcome::Transient,
+                Err(e) => Outcome::Permanent(e.to_string()),
+            }
         }
-    };
-
-    match result {
-        Ok(()) => Outcome::Sent,
-        Err(e) if is_transient(&e) => Outcome::Transient,
-        Err(e) => Outcome::Permanent(e),
     }
 }
 

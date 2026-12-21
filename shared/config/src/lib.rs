@@ -1143,6 +1143,14 @@ impl Library {
     }
 }
 
+pub const DEFAULT_SCROBBLE_THRESHOLD_PERCENT: u8 = 50;
+pub const MIN_SCROBBLE_THRESHOLD_PERCENT: u8 = 50;
+pub const MAX_SCROBBLE_THRESHOLD_PERCENT: u8 = 100;
+
+fn default_scrobble_threshold_percent() -> u8 {
+    DEFAULT_SCROBBLE_THRESHOLD_PERCENT
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, garde::Validate)]
 #[serde(default)]
 pub struct Integrations {
@@ -1163,6 +1171,21 @@ pub struct Integrations {
     #[serde(default = "default_radio_registries")]
     #[garde(skip)]
     pub radio_registries: Vec<RegistryEntry>,
+    /// Percentage of a track's duration that must play before external scrobblers submit it (50-100).
+    #[serde(default = "default_scrobble_threshold_percent")]
+    #[garde(range(
+        min = MIN_SCROBBLE_THRESHOLD_PERCENT,
+        max = MAX_SCROBBLE_THRESHOLD_PERCENT
+    ))]
+    pub scrobble_threshold_percent: u8,
+    /// Cap the scrobble threshold at 4 minutes (240 seconds) for long tracks.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub scrobble_four_minute_rule: bool,
+    /// Source ids or service slugs (e.g. `"subsonic"`, `"jellyfin"`) excluded from external scrobbling to prevent double-scrobbling.
+    #[serde(default)]
+    #[garde(skip)]
+    pub scrobble_skip_providers: Vec<String>,
 }
 
 impl Default for Integrations {
@@ -1173,6 +1196,9 @@ impl Default for Integrations {
             discord_presence_upload_cover: Some(false),
             discord_presence_listen_button: Some(true),
             radio_registries: default_radio_registries(),
+            scrobble_threshold_percent: default_scrobble_threshold_percent(),
+            scrobble_four_minute_rule: true,
+            scrobble_skip_providers: Vec::new(),
         }
     }
 }
