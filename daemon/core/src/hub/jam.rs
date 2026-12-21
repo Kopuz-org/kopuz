@@ -785,6 +785,7 @@ impl HubJamService {
                     .session
                     .player_command(PlayerCommand::Seek {
                         position_ms: target_ms,
+                        expected_token: None,
                     })
                     .await;
             }
@@ -794,6 +795,7 @@ impl HubJamService {
                 .session
                 .player_command(PlayerCommand::Seek {
                     position_ms: playback.anchor_position_ms,
+                    expected_token: None,
                 })
                 .await;
         }
@@ -912,6 +914,7 @@ impl HubJamService {
                         .session
                         .player_command(PlayerCommand::Seek {
                             position_ms: pos_ms,
+                            expected_token: None,
                         })
                         .await;
                 }

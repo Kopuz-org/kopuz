@@ -1406,7 +1406,10 @@ async fn seek_during_crossfade_is_guarded_to_the_visible_token() {
 
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 1_500 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 1_500,
+            expected_token: None,
+        })
         .await
         .expect("seek visible track");
     let state = wait_state(&harness.api, "outgoing session restored", |state| {
@@ -1521,7 +1524,10 @@ async fn a_seek_into_what_has_not_arrived_holds_the_anchor_at_the_target() {
 
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 4_000 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 4_000,
+            expected_token: None,
+        })
         .await
         .expect("seek");
     let held = drive_until(&harness, "the seek waits on the stream", |state| {
@@ -1551,7 +1557,10 @@ async fn radio_tracks_reject_seek_commands() {
     wait_committed(&harness.api).await;
     let error = harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 1_000 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 1_000,
+            expected_token: None,
+        })
         .await
         .expect_err("radio seek rejected");
     assert_eq!(error.code, ErrorCode::InvalidInput);
@@ -2509,7 +2518,10 @@ async fn transport_commands_reach_the_integration_that_owns_playback() {
     for command in [
         PlayerCommand::Next,
         PlayerCommand::Previous,
-        PlayerCommand::Seek { position_ms: 4200 },
+        PlayerCommand::Seek {
+            position_ms: 4200,
+            expected_token: None,
+        },
         PlayerCommand::Toggle,
     ] {
         harness
@@ -3417,7 +3429,10 @@ async fn late_successful_gapless_preload_commits_history_and_seek_duration() {
     assert_eq!(attempts.load(Ordering::Relaxed), 1);
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 3_000 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 3_000,
+            expected_token: None,
+        })
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -6083,7 +6098,10 @@ async fn a_missed_mix_is_not_armed_again() {
     // A seek drops the engine's plan and reverts the transition.
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 200 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 200,
+            expected_token: None,
+        })
         .await
         .expect("seek");
     wait_state(&harness.api, "outgoing session restored", |state| {
@@ -6350,9 +6368,12 @@ async fn undo_puts_back_the_replaced_queue_where_it_was() {
             && matches!(state.intent, Intent::Committed { .. })
     })
     .await;
-    api.player_command(PlayerCommand::Seek { position_ms: 3_000 })
-        .await
-        .expect("seek");
+    api.player_command(PlayerCommand::Seek {
+        position_ms: 3_000,
+        expected_token: None,
+    })
+    .await
+    .expect("seek");
     tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(event) = harness.engine_events.recv().await {
             if matches!(event, EngineEvent::Position { position, .. } if position >= Duration::from_secs(3)) {
@@ -6752,9 +6773,12 @@ async fn a_seek_back_into_the_outgoing_track_while_a_target_opens_plays_it() {
         tokio::task::spawn_blocking(move || waiting.wait_for_open())
             .await
             .expect("open wait");
-        api.player_command(PlayerCommand::Seek { position_ms: 1_500 })
-            .await
-            .expect("seek the visible track");
+        api.player_command(PlayerCommand::Seek {
+            position_ms: 1_500,
+            expected_token: None,
+        })
+        .await
+        .expect("seek the visible track");
         let state = api.player_state().await.expect("player state");
         gate.finish_open();
         state
