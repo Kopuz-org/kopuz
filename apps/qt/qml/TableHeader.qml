@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 
 Row {
     id: header
@@ -6,6 +7,7 @@ Row {
     property bool sortable: true
     readonly property var selection: table.selection
     height: visible ? table.end : 0
+    Layout.preferredHeight: height
     spacing: table.gap
     visible: !table.stacked
     property string target: ""
@@ -27,15 +29,15 @@ Row {
 
     Repeater {
         id: cells
-        model: header.table.columns
+        model: header.table.columnIds
         delegate: Item {
             id: cell
-            required property var modelData
-            readonly property string field: modelData.id
+            required property string modelData
+            readonly property string field: modelData
             readonly property bool aligned: field === "durationMs" || field === "plays"
             readonly property bool sorts: header.sortable && header.table.sortable(field)
             readonly property bool sorted: header.table.order === field
-            width: modelData.width
+            width: header.table.columnWidths[field] || 0
             height: header.height
 
             StateLayer {

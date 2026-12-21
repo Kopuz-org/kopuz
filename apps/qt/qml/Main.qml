@@ -28,19 +28,19 @@ ApplicationWindow {
     visible: true
     // Keep the alpha surface across maximize, or Mutter occludes the wallpaper on restore.
     color: transparentFrame ? "transparent" : Theme.chrome
-    palette.window: Theme.chrome
-    palette.windowText: Theme.m3onSurface
-    palette.base: Theme.surface
-    palette.alternateBase: Theme.surfaceContainerLow
-    palette.text: Theme.m3onSurface
-    palette.placeholderText: Theme.m3onSurfaceVariant
-    palette.button: Theme.surfaceContainer
-    palette.buttonText: Theme.m3onSurface
-    palette.highlight: Theme.primary
-    palette.highlightedText: Theme.m3onPrimary
-    palette.link: Theme.primaryText
-    palette.toolTipBase: Theme.inverseSurface
-    palette.toolTipText: Theme.inverseOnSurface
+    palette.window: Theme.material ? (Theme.settledScheme.surfaceContainer || "#211f26") : (Theme.settledScheme.surface || "#141218")
+    palette.windowText: Theme.settledScheme.onSurface || "#e6e0e9"
+    palette.base: Theme.settledScheme.surface || "#141218"
+    palette.alternateBase: Theme.settledScheme.surfaceContainerLow || "#1d1b20"
+    palette.text: Theme.settledScheme.onSurface || "#e6e0e9"
+    palette.placeholderText: Theme.settledScheme.onSurfaceVariant || "#cac4d0"
+    palette.button: Theme.settledScheme.surfaceContainer || "#211f26"
+    palette.buttonText: Theme.settledScheme.onSurface || "#e6e0e9"
+    palette.highlight: Theme.settledScheme.primary || "#d0bcff"
+    palette.highlightedText: Theme.settledScheme.onPrimary || "#381e72"
+    palette.link: Theme.settledScheme.primary || "#d0bcff"
+    palette.toolTipBase: Theme.settledScheme.inverseSurface || "#e6e0e9"
+    palette.toolTipText: Theme.settledScheme.inverseOnSurface || "#322f35"
     title: Application.displayName
 
     readonly property bool customTitle: Desktop.titlebar === "custom" && visibility !== Window.FullScreen

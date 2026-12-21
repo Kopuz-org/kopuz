@@ -1,10 +1,12 @@
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
+use bytes::Bytes;
 use futures_util::StreamExt as _;
 use prost_reflect::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::broadcast;
 
 use crate::link::{Failure, Link};
 use crate::palette;
@@ -19,6 +21,7 @@ pub async fn start(link: &'static Link) -> std::io::Result<String> {
         loop {
             match listener.accept().await {
                 Ok((stream, _)) => {
+                    let _ = stream.set_nodelay(true);
                     let prefix = prefix.clone();
                     tokio::spawn(async move {
                         if let Err(error) = serve(link, stream, &prefix).await {
@@ -56,7 +59,7 @@ struct Request {
 struct Response {
     status: u16,
     kind: &'static str,
-    body: Vec<u8>,
+    body: Bytes,
     cache: bool,
     headers: String,
 }
@@ -66,7 +69,7 @@ impl Response {
         Self {
             status,
             kind: "application/json; charset=utf-8",
-            body: body.into_bytes(),
+            body: Bytes::from(body),
             cache: false,
             headers: String::new(),
         }
@@ -115,8 +118,10 @@ async fn handle(link: &'static Link, request: &Request, route: &str) -> Response
         };
     }
     let artwork = request.query.get("q").map(String::as_str).unwrap_or("{}");
+    let version = request.query.get("v").map(String::as_str).unwrap_or("0");
+    let cache_key = format!("{version}:{artwork}");
     match route {
-        "art" => match cover(link, artwork).await {
+        "art" => match cover(link, artwork, &cache_key).await {
             Ok(bytes) if !bytes.is_empty() => Response {
                 status: 200,
                 kind: sniff(&bytes),
@@ -126,15 +131,32 @@ async fn handle(link: &'static Link, request: &Request, route: &str) -> Response
             },
             _ => Response::missing(),
         },
-        "palette" => match cover(link, artwork).await {
-            Ok(bytes) if !bytes.is_empty() => {
-                match tokio::task::spawn_blocking(move || palette::from_image(&bytes)).await {
-                    Ok(Some(json)) => Response::json(200, json),
-                    _ => Response::missing(),
-                }
+        "palette" => {
+            static PALETTES: Mutex<VecDeque<(String, String)>> = Mutex::new(VecDeque::new());
+            if let Ok(cache) = PALETTES.lock()
+                && let Some((_, json)) = cache.iter().find(|(key, _)| key == &cache_key)
+            {
+                return Response::json(200, json.clone());
             }
-            _ => Response::missing(),
-        },
+            match cover(link, artwork, &cache_key).await {
+                Ok(bytes) if !bytes.is_empty() => {
+                    match tokio::task::spawn_blocking(move || palette::from_image(&bytes)).await {
+                        Ok(Some(json)) => {
+                            if let Ok(mut cache) = PALETTES.lock() {
+                                cache.retain(|(key, _)| key != &cache_key);
+                                cache.push_back((cache_key, json.clone()));
+                                if cache.len() > 64 {
+                                    cache.pop_front();
+                                }
+                            }
+                            Response::json(200, json)
+                        }
+                        _ => Response::missing(),
+                    }
+                }
+                _ => Response::missing(),
+            }
+        }
         "video" => match video(link, request).await {
             Ok(response) => response,
             Err(failure) => Response::json(500, failure.json()),
@@ -175,7 +197,7 @@ async fn video(link: &'static Link, request: &Request) -> Result<Response, Failu
         return Ok(Response {
             status: 416,
             kind: "text/plain",
-            body: Vec::new(),
+            body: Bytes::new(),
             cache: false,
             headers: "Content-Range: bytes */*\r\n".to_owned(),
         });
@@ -198,7 +220,7 @@ async fn video(link: &'static Link, request: &Request) -> Result<Response, Failu
         return Ok(Response {
             status: 416,
             kind: "text/plain",
-            body: Vec::new(),
+            body: Bytes::new(),
             cache: false,
             headers: format!("Content-Range: bytes */{total}\r\n"),
         });
@@ -212,7 +234,7 @@ async fn video(link: &'static Link, request: &Request) -> Result<Response, Failu
     Ok(Response {
         status: 206,
         kind,
-        body: chunk.bytes,
+        body: Bytes::from(chunk.bytes),
         cache: false,
         headers: format!(
             "Accept-Ranges: bytes\r\nContent-Range: bytes {}-{last}/{total}\r\n",
@@ -221,33 +243,114 @@ async fn video(link: &'static Link, request: &Request) -> Result<Response, Failu
     })
 }
 
-async fn cover(link: &'static Link, request: &str) -> Result<Vec<u8>, Failure> {
-    static RECENT: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
-    if let Ok(recent) = RECENT.lock()
-        && let Some((_, bytes)) = recent.iter().find(|(key, _)| key == request)
-    {
-        return Ok(bytes.clone());
+struct CoverCache {
+    entries: VecDeque<(String, Bytes)>,
+    total_bytes: usize,
+}
+
+impl CoverCache {
+    const MAX_ENTRIES: usize = 32;
+    const MAX_BYTES: usize = 24 * 1024 * 1024;
+
+    const fn new() -> Self {
+        Self {
+            entries: VecDeque::new(),
+            total_bytes: 0,
+        }
     }
-    let mut chunks = link.stream("GetArtwork", request).await?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk?;
-        if let Some(value) = chunk.get_field_by_name("data")
-            && let Value::Bytes(data) = value.as_ref()
+
+    fn get(&self, key: &str) -> Option<Bytes> {
+        self.entries
+            .iter()
+            .find(|(existing, _)| existing == key)
+            .map(|(_, bytes)| bytes.clone())
+    }
+
+    fn insert(&mut self, key: String, bytes: Bytes) {
+        if bytes.len() > Self::MAX_BYTES {
+            return;
+        }
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|(existing, _)| existing == &key)
+            && let Some((_, old)) = self.entries.remove(pos)
         {
-            bytes.extend_from_slice(data);
+            self.total_bytes = self.total_bytes.saturating_sub(old.len());
+        }
+        self.total_bytes += bytes.len();
+        self.entries.push_back((key, bytes));
+        while self.entries.len() > Self::MAX_ENTRIES || self.total_bytes > Self::MAX_BYTES {
+            if let Some((_, evicted)) = self.entries.pop_front() {
+                self.total_bytes = self.total_bytes.saturating_sub(evicted.len());
+            } else {
+                break;
+            }
         }
     }
-    if !bytes.is_empty()
-        && let Ok(mut recent) = RECENT.lock()
+}
+
+type CoverFlightResult = Result<Bytes, Arc<str>>;
+type CoverFlightMap = Mutex<HashMap<String, broadcast::Sender<CoverFlightResult>>>;
+
+async fn cover(link: &'static Link, request: &str, cache_key: &str) -> Result<Bytes, Failure> {
+    static RECENT: Mutex<CoverCache> = Mutex::new(CoverCache::new());
+    static IN_FLIGHT: std::sync::OnceLock<CoverFlightMap> = std::sync::OnceLock::new();
+    if let Ok(recent) = RECENT.lock()
+        && let Some(bytes) = recent.get(cache_key)
     {
-        recent.retain(|(key, _)| key != request);
-        recent.push((request.to_owned(), bytes.clone()));
-        if recent.len() > 24 {
-            recent.remove(0);
-        }
+        return Ok(bytes);
     }
-    Ok(bytes)
+    let flights = IN_FLIGHT.get_or_init(|| Mutex::new(HashMap::new()));
+    let (leader_tx, mut follower_rx) = {
+        let mut map = flights
+            .lock()
+            .map_err(|_| Failure::invalid("cover flight lock poisoned"))?;
+        if let Some(existing) = map.get(cache_key) {
+            (None, Some(existing.subscribe()))
+        } else {
+            let (tx, _) = broadcast::channel(1);
+            map.insert(cache_key.to_owned(), tx.clone());
+            (Some(tx), None)
+        }
+    };
+    if let Some(rx) = follower_rx.as_mut() {
+        return match rx.recv().await {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(message)) => Err(Failure::invalid(message.as_ref())),
+            Err(_) => Err(Failure::invalid("cover fetch canceled")),
+        };
+    }
+    let result = async {
+        let mut chunks = link.stream("GetArtwork", request).await?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk?;
+            if let Some(value) = chunk.get_field_by_name("data")
+                && let Value::Bytes(data) = value.as_ref()
+            {
+                bytes.extend_from_slice(data);
+            }
+        }
+        let bytes = Bytes::from(bytes);
+        if !bytes.is_empty()
+            && let Ok(mut recent) = RECENT.lock()
+        {
+            recent.insert(cache_key.to_owned(), bytes.clone());
+        }
+        Ok::<Bytes, Failure>(bytes)
+    }
+    .await;
+    if let Ok(mut map) = flights.lock() {
+        map.remove(cache_key);
+    }
+    if let Some(tx) = leader_tx {
+        let _ = tx.send(match &result {
+            Ok(bytes) => Ok(bytes.clone()),
+            Err(failure) => Err(Arc::<str>::from(failure.message.as_str())),
+        });
+    }
+    result
 }
 
 fn sniff(bytes: &[u8]) -> &'static str {
@@ -341,8 +444,15 @@ async fn write(stream: &mut TcpStream, response: Response, head_only: bool) -> s
         response.body.len(),
         response.headers
     );
-    stream.write_all(head.as_bytes()).await?;
-    if !head_only {
+    if head_only {
+        stream.write_all(head.as_bytes()).await?;
+    } else if response.body.len() <= 64 * 1024 {
+        let mut combined = Vec::with_capacity(head.len() + response.body.len());
+        combined.extend_from_slice(head.as_bytes());
+        combined.extend_from_slice(&response.body);
+        stream.write_all(&combined).await?;
+    } else {
+        stream.write_all(head.as_bytes()).await?;
         stream.write_all(&response.body).await?;
     }
     stream.flush().await

@@ -204,7 +204,7 @@ public:
             {"kdeAccent", kdeAccent},
             {"kdeButtons", kdeButtons},
             {"windowIcons", windowIcons()},
-            {"dpi", QApplication::primaryScreen()->logicalDotsPerInch()},
+            {"dpi", QApplication::primaryScreen() ? QApplication::primaryScreen()->logicalDotsPerInch() : 96.0},
 #endif
             {"session", session}
         };
@@ -216,7 +216,6 @@ public:
 #ifdef KOPUZ_WAYLAND_FRAME
         case QEvent::Expose:
         case QEvent::Resize:
-        case QEvent::UpdateRequest:
         case QEvent::WindowStateChange:
             if (auto *platform = waylandWindow(static_cast<QWindow *>(window))) {
                 const bool tiled = !!platform->toplevelWindowTilingStates();

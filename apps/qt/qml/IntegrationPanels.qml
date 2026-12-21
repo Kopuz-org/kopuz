@@ -17,6 +17,12 @@ ColumnLayout {
     spacing: 20
 
     Component.onCompleted: load()
+    onVisibleChanged: if (visible) load()
+    Connections {
+        target: Store
+        function onConnectedChanged() { if (Store.connected) panels.load() }
+        function onConfigSaved() { panels.load() }
+    }
     function load() {
         if (reading || !Store.connected) return
         reading = true
@@ -28,9 +34,9 @@ ColumnLayout {
         }, () => panels.reading = false)
     }
     Timer {
-        interval: panels.quick ? (panels.visible ? 200 : 2000) : panels.live ? 200 : 5000
+        interval: panels.quick ? 200 : panels.live ? 200 : 5000
         repeat: true
-        running: Store.connected && (panels.quick || (panels.visible && panels.enabled))
+        running: Store.connected && panels.visible && panels.enabled
         onTriggered: panels.load()
     }
 

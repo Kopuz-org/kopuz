@@ -147,9 +147,19 @@ GridView {
         }
     }
 
+    property bool dirty: false
     onRequestChanged: reset()
     onLocalRowsChanged: reset(true)
-    onStampChanged: reset(true)
+    onStampChanged: {
+        if (visible) reset(true)
+        else dirty = true
+    }
+    onVisibleChanged: {
+        if (visible && dirty) {
+            dirty = false
+            reset(true)
+        }
+    }
     Component.onCompleted: reset()
 
     function reset(refresh = false) {
@@ -196,7 +206,7 @@ GridView {
             const at = grid.contentY
             grid.rows = grid.done ? grid.rows.concat(got) : got
             if (grid.done)
-                grid.contentY = at
+                grid.contentY = grid.wheel.clamp(at)
             else
                 grid.positionViewAtBeginning()
             grid.loading = false
@@ -224,7 +234,7 @@ GridView {
     }
 
     onContentYChanged: {
-        if (!loading && contentY + height > contentHeight - 1200)
+        if (!loading && contentY + height > originY + contentHeight - 1200)
             more()
     }
 

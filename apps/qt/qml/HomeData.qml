@@ -3,9 +3,13 @@ import QtQuick
 
 QtObject {
     id: data
+    property bool active: true
     readonly property string source: JSON.stringify([Store.sourceId, Store.offlineReads, UiPrefs.catalog, firstPage])
     readonly property string firstPage: Store.capabilities.pages?.[0]?.id || ""
-    readonly property int generation: Store.generation("TABLE_RECENTS") + Store.generation("TABLE_ALBUMS")
+    readonly property int albumsGeneration: Store.generation("TABLE_ALBUMS")
+    readonly property int recentsGeneration: Store.generation("TABLE_RECENTS")
+    property bool dirtyFull: false
+    property bool dirtyRecents: false
     property int serial: 0
     property int pending: 0
     property string failure
@@ -83,12 +87,34 @@ QtObject {
         return ranked.map(artist => Object.assign(artist, { artwork: pictures.find(row => row.key === artist.key)?.artwork || null }))
     }
 
-    property Timer refresh: Timer { interval: 800; onTriggered: data.read() }
-    onGenerationChanged: refresh.restart()
+    property Timer refresh: Timer { interval: 800; onTriggered: data.flushDirty() }
+    onAlbumsGenerationChanged: {
+        dirtyFull = true
+        if (active) refresh.restart()
+    }
+    onRecentsGenerationChanged: {
+        dirtyRecents = true
+        if (active) refresh.restart()
+    }
+    onActiveChanged: {
+        if (active && (dirtyFull || dirtyRecents))
+            Qt.callLater(flushDirty)
+    }
+    function flushDirty() {
+        refresh.stop()
+        const full = dirtyFull
+        const recentsOnly = dirtyRecents && !full
+        dirtyFull = false
+        dirtyRecents = false
+        if (full) read()
+        else if (recentsOnly) readRecents()
+    }
     onSourceChanged: Qt.callLater(start)
     Component.onCompleted: Qt.callLater(start)
     function start() {
         refresh.stop()
+        dirtyFull = false
+        dirtyRecents = false
         samples = new Map()
         albums = recent = artists = added = []
         daemonDial = null
@@ -102,6 +128,22 @@ QtObject {
         if (UiPrefs.catalog && !Store.offlineReads)
             feed()
         read()
+    }
+
+    function readRecents() {
+        if (!Store.activeSource || serial === 0) return
+        const token = serial
+        Api.call("GetRecentTracks", { limit: 50 }, reply => {
+            if (data && token === data.serial) data.recent = reply.items || []
+        }, Api.diagnostic("GetRecentTracks"))
+        Api.call("GetTopGenre", {}, reply => {
+            if (data && token === data.serial) data.genre = reply.genre || ""
+        }, Api.diagnostic("GetTopGenre"))
+        if (!UiPrefs.hidden.includes("dial")) {
+            Api.call("GetQuickDial", { limit: 36 }, reply => {
+                if (data && token === data.serial) data.daemonDial = reply.items || []
+            }, Api.diagnostic("GetQuickDial"))
+        }
     }
 
     function read() {

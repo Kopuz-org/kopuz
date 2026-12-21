@@ -52,7 +52,7 @@ Item {
                     // Use the laid-out glyph positions so wrapped and RTL text keep their shaping.
                     readonly property rect edge: { width; height; return words.positionToRectangle(Math.min(words.length, Math.floor(cursor))) }
                     readonly property rect next: words.positionToRectangle(Math.min(words.length, Math.ceil(cursor)))
-                    readonly property bool rtl: words.isRightToLeft(0, words.length)
+                    readonly property bool rtl: { words.text; return words.isRightToLeft(0, words.length) }
                     readonly property real stop: edge.x + (cursor % 1) * ((edge.y === next.y ? next.x : rtl ? 0 : width) - edge.x)
                     Item {
                         width: parent.width

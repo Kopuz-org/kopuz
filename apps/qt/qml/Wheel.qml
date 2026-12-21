@@ -19,8 +19,21 @@ MouseArea {
         : flick.originY + flick.contentHeight + flick.bottomMargin - flick.height)
 
     onHighestChanged: {
-        if (!horizontal && !glide.running && !flick.moving && flick.contentY > highest + 0.5)
+        if (horizontal)
+            return
+        if (glide.running) {
+            if (glide.to > highest) {
+                glide.stop()
+                if (flick.contentY > highest)
+                    flick.contentY = highest
+                else if (highest > flick.contentY) {
+                    glide.to = highest
+                    glide.start()
+                }
+            }
+        } else if (!flick.moving && flick.contentY > highest + 0.5) {
             flick.contentY = highest
+        }
     }
 
     anchors.fill: parent
@@ -47,6 +60,10 @@ MouseArea {
         property: wheel.horizontal ? "contentX" : "contentY"
         duration: Theme.spatial ? Theme.anim.normal : 0
         easing.type: Easing.OutCubic
+        onStopped: {
+            if (!wheel.horizontal && !wheel.flick.moving && wheel.flick.contentY > wheel.highest + 0.5)
+                wheel.flick.contentY = wheel.highest
+        }
     }
 
     function move(delta, smooth) {

@@ -11,14 +11,14 @@ Item {
     implicitWidth: size
     implicitHeight: size
 
-    property real morph: 0
+    property real pulse: 1
     property real turn: 0
 
-    SequentialAnimation on morph {
+    SequentialAnimation on pulse {
         running: loading.visible && Theme.spatial
         loops: Animation.Infinite
-        NumberAnimation { to: 1; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
-        NumberAnimation { to: 0; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
+        NumberAnimation { to: 0.9; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
+        NumberAnimation { to: 1.0; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
     }
     NumberAnimation on turn {
         running: loading.visible && Theme.spatial
@@ -33,6 +33,7 @@ Item {
         width: loading.size
         height: loading.size
         rotation: loading.turn
+        scale: loading.pulse
         preferredRendererType: Shape.CurveRenderer
 
         ShapePath {
@@ -42,9 +43,9 @@ Item {
                 path: {
                     const points = []
                     const lobes = 7
-                    const steps = 84
+                    const steps = 56
                     const radius = loading.size * 0.42
-                    const depth = 0.16 * (1 - loading.morph)
+                    const depth = 0.12
                     for (let step = 0; step <= steps; step++) {
                         const angle = step / steps * Math.PI * 2
                         const r = radius * (1 - depth + depth * Math.cos(angle * lobes))

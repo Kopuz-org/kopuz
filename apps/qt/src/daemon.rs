@@ -302,7 +302,44 @@ async fn follow(link: &'static Link, thread: Thread) {
                 attempt = 0;
                 report(&thread, "connected", "", attempt);
                 let mut reason = i18n::t("daemon_unreachable");
-                while let Some(envelope) = events.next().await {
+                let mut pending_buffered: Option<prost_reflect::DynamicMessage> = None;
+                let mut last_buffered = tokio::time::Instant::now() - Duration::from_secs(1);
+                let buffer_interval = Duration::from_millis(120);
+                let flush_buffered = |pending: &mut Option<prost_reflect::DynamicMessage>,
+                                      last: &mut tokio::time::Instant|
+                 -> Result<(), String> {
+                    if let Some(event) = pending.take() {
+                        *last = tokio::time::Instant::now();
+                        let json = to_json(&event).map_err(|error| error.message)?;
+                        let json = QString::from(json);
+                        queue(&thread, move |mut daemon| daemon.as_mut().received(json));
+                    }
+                    Ok(())
+                };
+                loop {
+                    let flush_deadline = pending_buffered
+                        .as_ref()
+                        .map(|_| last_buffered + buffer_interval);
+                    let next = tokio::select! {
+                        biased;
+                        () = async {
+                            if let Some(at) = flush_deadline {
+                                tokio::time::sleep_until(at).await;
+                            } else {
+                                std::future::pending::<()>().await;
+                            }
+                        }, if flush_deadline.is_some() => {
+                            if let Err(error) = flush_buffered(&mut pending_buffered, &mut last_buffered) {
+                                reason = error;
+                                break;
+                            }
+                            continue;
+                        }
+                        item = events.next() => item,
+                    };
+                    let Some(envelope) = next else {
+                        break;
+                    };
                     let envelope = match envelope {
                         Ok(envelope) => envelope,
                         Err(status) => {
@@ -316,6 +353,28 @@ async fn follow(link: &'static Link, thread: Thread) {
                     let prost_reflect::Value::Message(event) = event.as_ref() else {
                         continue;
                     };
+                    if event.has_field_by_name("buffered") {
+                        let now = tokio::time::Instant::now();
+                        if now.duration_since(last_buffered) >= buffer_interval {
+                            last_buffered = now;
+                            pending_buffered = None;
+                            let json = match to_json(event) {
+                                Ok(json) => QString::from(json),
+                                Err(error) => {
+                                    reason = error.message;
+                                    break;
+                                }
+                            };
+                            queue(&thread, move |mut daemon| daemon.as_mut().received(json));
+                        } else {
+                            pending_buffered = Some(event.clone());
+                        }
+                        continue;
+                    }
+                    if let Err(error) = flush_buffered(&mut pending_buffered, &mut last_buffered) {
+                        reason = error;
+                        break;
+                    }
                     let json = match to_json(event) {
                         Ok(json) => QString::from(json),
                         Err(error) => {
@@ -325,6 +384,7 @@ async fn follow(link: &'static Link, thread: Thread) {
                     };
                     queue(&thread, move |mut daemon| daemon.as_mut().received(json));
                 }
+                let _ = flush_buffered(&mut pending_buffered, &mut last_buffered);
                 OWNED.store(false, Ordering::Release);
                 report(&thread, "failed", &reason, attempt);
             }
@@ -416,7 +476,8 @@ impl qobject::Daemon {
     }
 
     fn copper_palette(&self) -> QString {
-        QString::from(crate::palette::copper())
+        static COPPER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        QString::from(COPPER.get_or_init(crate::palette::copper).as_str())
     }
 
     fn theme_palette(&self, seed: &QString, dark: bool, artwork: bool) -> QString {
@@ -531,6 +592,9 @@ impl qobject::Daemon {
 
     fn t(&self, key: &QString, args: &QString) -> QString {
         let key = key.to_string();
+        if args.is_empty() {
+            return QString::from(i18n::t(&key));
+        }
         let args = args.to_string();
         let parsed = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&args)
             .unwrap_or_default();

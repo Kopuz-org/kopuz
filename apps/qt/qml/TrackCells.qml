@@ -39,21 +39,21 @@ Row {
         }
     }
     function thumbnail() {
-        const at = table.columns.findIndex(column => column.id === "title")
+        const at = table.columnIds.indexOf("title")
         return at >= 0 ? columns.itemAt(at)?.art : null
     }
     Repeater {
         id: columns
-        model: cells.table.columns
+        model: cells.table.columnIds
         delegate: RowLayout {
             id: cell
             readonly property alias art: cover
-            required property var modelData
-            readonly property string field: modelData.id
+            required property string modelData
+            readonly property string field: modelData
             readonly property bool title: field === "title"
             readonly property bool link: (field === "artist" && (cells.track.credits || []).some(item => !!item.key))
                 || (field === "album" && !!cells.track.albumId)
-            width: modelData.width
+            width: cells.table.columnWidths[field] || 0
             height: cells.height
             spacing: Theme.spacing.small
             Item {

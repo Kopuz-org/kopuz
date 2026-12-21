@@ -179,6 +179,8 @@ Popup {
     }
 
     readonly property var rows: {
+        if (!box.visible)
+            return []
         const out = []
         const add = (title, items, limit, loading = false) => {
             if (!items.length && !loading)
@@ -200,7 +202,7 @@ Popup {
         const all = !mode
         const commands = Commands.list.filter(command => command.palette !== false && Commands.applies(command))
             .sort((a, b) => Commands.groupIndex(a) - Commands.groupIndex(b))
-            .map(command => ({ label: command.label, detail: command.group, icon: command.icon,
+            .map(command => ({ label: command.dynamicLabel ? command.dynamicLabel() : command.label, detail: command.group, icon: command.icon,
                 hint: command.keys.length ? Commands.keyLabel(command.keys[0]) : "", run: command.run, key: "c:" + command.id }))
         for (const source of Commands.switchable)
             commands.push({ label: Api.t("switch_to_source", { source: source.name || source.id }), icon: "cloud",

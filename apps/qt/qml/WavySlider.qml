@@ -27,7 +27,8 @@ Item {
     Accessible.role: Accessible.Slider
     Accessible.name: label
     Accessible.focusable: !disabled
-    Accessible.description: Math.round(shown * 100) + "%"
+    readonly property int shownPercent: Math.round(shown * 100)
+    Accessible.description: shownPercent + "%"
     Accessible.onIncreaseAction: adjust(value + keyStep)
     Accessible.onDecreaseAction: adjust(value - keyStep)
 
@@ -96,9 +97,10 @@ Item {
     }
 
     Timer {
+        id: waveTimer
         interval: 33
         repeat: true
-        running: slider.visible && slider.amplitude > 0.01
+        running: slider.visible && !slider.scanning && slider.amplitude > 0.01
         onTriggered: {
             slider.phase = (slider.phase + interval / 1000 * Math.PI * 2 / 1.6) % (Math.PI * 2)
             wave.requestPaint()
@@ -150,9 +152,9 @@ Item {
         }
     }
 
-    onShownChanged: if (wave.visible) wave.requestPaint()
+    onShownChanged: if (wave.visible && !waveTimer.running) wave.requestPaint()
     onWidthChanged: if (wave.visible) wave.requestPaint()
-    onActiveChanged: if (wave.visible) wave.requestPaint()
+    onActiveChanged: if (wave.visible && !waveTimer.running) wave.requestPaint()
 
     Rectangle {
         visible: width > 1

@@ -115,8 +115,18 @@ ListView {
         }
     }
 
+    property bool dirty: false
     onRequestChanged: reset()
-    onStampChanged: reset(true)
+    onStampChanged: {
+        if (visible) reset(true)
+        else dirty = true
+    }
+    onVisibleChanged: {
+        if (visible && dirty) {
+            dirty = false
+            reset(true)
+        }
+    }
     Component.onCompleted: reset()
 
     function reset(refresh = false) {
@@ -167,7 +177,7 @@ ListView {
             const at = list.contentY
             list.loadedRows = list.done ? list.loadedRows.concat(got) : got
             if (list.done)
-                list.contentY = at
+                list.contentY = list.wheel.clamp(at)
             else
                 list.positionViewAtBeginning()
             list.loading = false
@@ -193,7 +203,7 @@ ListView {
     }
 
     onContentYChanged: {
-        if (!loading && contentY + height > contentHeight - 1200)
+        if (!loading && contentY + height > originY + contentHeight - 1200)
             more()
     }
 

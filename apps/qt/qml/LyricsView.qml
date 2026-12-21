@@ -95,7 +95,7 @@ Item {
             onPressedChanged: if (pressed) view.browse()
             controlInset: sync.visible ? sync.height + Theme.spacing.large : 0
         }
-        property Wheel input: Wheel {
+        property Wheel wheel: Wheel {
             id: wheel
             flick: list
             onWheel: if (view.synced && timedBar.overflow) view.browse()
@@ -125,7 +125,7 @@ Item {
             enabled: y + height > list.contentY + edge && y < list.contentY + list.height - edge
             line: modelData
             size: view.scaledSize
-            now: view.position
+            now: index === view.active || modelData.background ? view.position : -1
             distance: view.active >= 0 ? Math.abs(index - view.active) : 0
             accent: view.accent
             paired: LyricTimeline.paired

@@ -14,46 +14,57 @@ DragHandler {
     cursorShape: active ? Qt.ClosedHandCursor : Qt.ArrowCursor
 
     function updatePosition() {
-        const at = parent.mapToItem(token.parent, centroid.position.x, centroid.position.y)
-        token.x = at.x
-        token.y = at.y
+        if (!tokenLoader.item || !tokenLoader.item.parent)
+            return
+        const at = parent.mapToItem(tokenLoader.item.parent, centroid.position.x, centroid.position.y)
+        tokenLoader.item.x = at.x
+        tokenLoader.item.y = at.y
     }
 
     onCanceled: {
         canceled = true
-        token.Drag.cancel()
+        if (tokenLoader.item)
+            tokenLoader.item.Drag.cancel()
+        tokenLoader.active = false
     }
     onActiveTranslationChanged: if (active) updatePosition()
     onActiveChanged: {
         if (active) {
             canceled = false
+            tokenLoader.active = true
             updatePosition()
-            token.Drag.active = true
-        } else if (!canceled && token.Drag.active) {
-            token.Drag.drop()
+            if (tokenLoader.item)
+                tokenLoader.item.Drag.active = true
+        } else {
+            if (!canceled && tokenLoader.item && tokenLoader.item.Drag.active)
+                tokenLoader.item.Drag.drop()
+            tokenLoader.active = false
         }
     }
 
-    property Item token: Item {
-        parent: drag.parent.Window.window?.contentItem || null
-        z: 1000
-        visible: drag.active
-        Drag.source: drag
-        Drag.keys: [drag.kind]
-        Rectangle {
-            x: Theme.spacing.normal
-            y: Theme.spacing.normal
-            width: title.width + Theme.spacing.large
-            height: title.height + Theme.spacing.normal
-            radius: Theme.rounding.small
-            color: Theme.inverseSurface
-            AppText {
-                id: title
-                anchors.centerIn: parent
-                text: drag.label
-                width: Math.min(implicitWidth, UiPrefs.tileWidth * 2)
-                elide: Text.ElideRight
-                color: Theme.inverseOnSurface
+    property Loader tokenLoader: Loader {
+        active: false
+        sourceComponent: Item {
+            parent: drag.parent.Window.window?.contentItem || null
+            z: 1000
+            visible: drag.active
+            Drag.source: drag
+            Drag.keys: [drag.kind]
+            Rectangle {
+                x: Theme.spacing.normal
+                y: Theme.spacing.normal
+                width: title.width + Theme.spacing.large
+                height: title.height + Theme.spacing.normal
+                radius: Theme.rounding.small
+                color: Theme.inverseSurface
+                AppText {
+                    id: title
+                    anchors.centerIn: parent
+                    text: drag.label
+                    width: Math.min(implicitWidth, UiPrefs.tileWidth * 2)
+                    elide: Text.ElideRight
+                    color: Theme.inverseOnSurface
+                }
             }
         }
     }

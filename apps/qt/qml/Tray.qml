@@ -49,6 +49,12 @@ QtObject {
     }
     function trigger(action) {
         switch (action) {
+        case "ready":
+            if (wanted) {
+                nativeReady = true
+                retry.stop()
+            }
+            break
         case "lost":
             nativeReady = false
             if (wanted) retry.restart()

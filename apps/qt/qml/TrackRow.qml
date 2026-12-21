@@ -9,7 +9,7 @@ Item {
     property bool last: ListView.view ? position === ListView.view.count - 1 : false
     property TrackTable table: null
     readonly property bool hovered: area.containsMouse || keyed || activeFocus
-    readonly property bool showPlay: hovered || playArea.containsMouse
+    readonly property bool showPlay: hovered || (simple.item?.playHovered ?? false)
     property bool numbered: false
     property bool showsAlbum: true
     property bool indexed: !Theme.material && !numbered
@@ -52,7 +52,7 @@ Item {
         }
         if (selection && !selected)
             selection.clear()
-        menuCover = cells.item ? cells.item.thumbnail() : thumbnail
+        menuCover = cells.item ? cells.item.thumbnail() : (simple.item?.cover ?? null)
         menu(x, y)
         menuCover = null
     }
@@ -126,163 +126,169 @@ Item {
         property var owner: row
     }
 
-    RowLayout {
-        visible: !row.table
+    Loader {
+        id: simple
         anchors.fill: parent
-        anchors.leftMargin: 8
-        anchors.rightMargin: 12
-        spacing: 14
+        active: !row.table
+        sourceComponent: RowLayout {
+            readonly property bool playHovered: playArea.containsMouse
+            readonly property Item cover: thumbnail
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 12
+            spacing: 14
 
-        IconButton {
-            visible: row.picking
-            icon: row.selected ? "check" : "add"
-            toggle: true
-            checked: row.selected
-            focusable: false
-            size: Theme.spacing.extraLarge
-            tip: row.track.title || ""
-            onClicked: row.selection.click(row.position, Qt.ControlModifier)
-        }
-        AppText {
-            visible: row.indexed && !row.picking
-            Layout.preferredWidth: 24
-            horizontalAlignment: Text.AlignRight
-            text: row.position + 1
-            color: row.current ? Theme.primaryText : row.detail
-            font.pixelSize: Theme.font.normal
-            font.features: { "tnum": 1 }
-        }
-
-        Item {
-            Layout.preferredWidth: row.numbered ? 28 : Theme.trackImage
-            Layout.preferredHeight: Theme.trackImage
-
-            Cover {
-                id: thumbnail
-                objectName: "rowThumbnail"
-                anchors.fill: parent
-                visible: !row.numbered && Store.config.showRowImages !== false
-                artwork: row.track.artwork || null
-                radius: Math.max(0, Theme.rounding.small - 2)
+            IconButton {
+                visible: row.picking
+                icon: row.selected ? "check" : "add"
+                toggle: true
+                checked: row.selected
+                focusable: false
+                size: Theme.spacing.extraLarge
+                tip: row.track.title || ""
+                onClicked: row.selection.click(row.position, Qt.ControlModifier)
             }
-
             AppText {
-                anchors.centerIn: parent
-                visible: row.numbered && !row.showPlay && !row.current
-                text: row.track.trackNumber || row.position + 1
-                color: row.detail
+                visible: row.indexed && !row.picking
+                Layout.preferredWidth: 24
+                horizontalAlignment: Text.AlignRight
+                text: row.position + 1
+                color: row.current ? Theme.primaryText : row.detail
                 font.pixelSize: Theme.font.normal
                 font.features: { "tnum": 1 }
             }
 
-            Rectangle {
-                anchors.fill: parent
-                radius: row.numbered ? width / 2 : Math.max(0, Theme.rounding.small - 2)
-                color: row.numbered ? "transparent" : Theme.alpha(Theme.scrim, 0.45)
-                objectName: "playOverlay"
-                visible: row.showPlay || row.current
+            Item {
+                Layout.preferredWidth: row.numbered ? 28 : Theme.trackImage
+                Layout.preferredHeight: Theme.trackImage
 
-                Equalizer {
-                    anchors.centerIn: parent
-                    visible: row.current && Store.playing && !row.showPlay
-                    color: row.numbered ? Theme.primaryText : "white"
+                Cover {
+                    id: thumbnail
+                    objectName: "rowThumbnail"
+                    anchors.fill: parent
+                    visible: !row.numbered && Store.config.showRowImages !== false
+                    artwork: row.track.artwork || null
+                    radius: Math.max(0, Theme.rounding.small - 2)
                 }
-                Icon {
-                    anchors.centerIn: parent
-                    visible: row.showPlay || !Store.playing
-                    name: "play"
-                    size: 20
-                    color: row.numbered ? Theme.primaryText : "white"
-                }
-            }
-            Rectangle {
-                objectName: "offlineMark"
-                visible: !!row.track.offline || Store.downloads.has(row.track.key)
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                width: Theme.font.normal
-                height: width
-                radius: width / 2
-                color: Theme.primary
-                Accessible.role: Accessible.Indicator
-                Accessible.name: Api.t("offline_mark")
-                Icon {
-                    anchors.centerIn: parent
-                    name: "check"
-                    size: Theme.font.small
-                    color: Theme.m3onPrimary
-                }
-            }
-            MouseArea {
-                id: playArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: row.play()
-            }
-        }
 
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.preferredWidth: 3
-            spacing: 2
+                AppText {
+                    anchors.centerIn: parent
+                    visible: row.numbered && !row.showPlay && !row.current
+                    text: row.track.trackNumber || row.position + 1
+                    color: row.detail
+                    font.pixelSize: Theme.font.normal
+                    font.features: { "tnum": 1 }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: row.numbered ? width / 2 : Math.max(0, Theme.rounding.small - 2)
+                    color: row.numbered ? "transparent" : Theme.alpha(Theme.scrim, 0.45)
+                    objectName: "playOverlay"
+                    visible: row.showPlay || row.current
+
+                    Equalizer {
+                        anchors.centerIn: parent
+                        visible: row.current && Store.playing && !row.showPlay
+                        color: row.numbered ? Theme.primaryText : "white"
+                    }
+                    Icon {
+                        anchors.centerIn: parent
+                        visible: row.showPlay || !Store.playing
+                        name: "play"
+                        size: 20
+                        color: row.numbered ? Theme.primaryText : "white"
+                    }
+                }
+                Rectangle {
+                    objectName: "offlineMark"
+                    visible: !!row.track.offline || Store.downloads.has(row.track.key)
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    width: Theme.font.normal
+                    height: width
+                    radius: width / 2
+                    color: Theme.primary
+                    Accessible.role: Accessible.Indicator
+                    Accessible.name: Api.t("offline_mark")
+                    Icon {
+                        anchors.centerIn: parent
+                        name: "check"
+                        size: Theme.font.small
+                        color: Theme.m3onPrimary
+                    }
+                }
+                MouseArea {
+                    id: playArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: row.play()
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 3
+                spacing: 2
+
+                AppText {
+                    Layout.fillWidth: true
+                    text: row.track.title || ""
+                    color: row.current && !Theme.material ? Theme.primaryText : row.ink
+                    font.pixelSize: Theme.font.larger
+                    font.weight: row.current ? Font.DemiBold : Font.Normal
+                    elide: Text.ElideRight
+                }
+                AppText {
+                    Layout.fillWidth: true
+                    text: row.track.artist || ""
+                    color: row.detail
+                    font.pixelSize: Theme.font.normal
+                    elide: Text.ElideRight
+                }
+            }
 
             AppText {
                 Layout.fillWidth: true
-                text: row.track.title || ""
-                color: row.current && !Theme.material ? Theme.primaryText : row.ink
-                font.pixelSize: Theme.font.larger
-                font.weight: row.current ? Font.DemiBold : Font.Normal
-                elide: Text.ElideRight
-            }
-            AppText {
-                Layout.fillWidth: true
-                text: row.track.artist || ""
+                Layout.preferredWidth: 2
+                visible: row.showsAlbum && row.width > 640
+                text: row.track.album || ""
                 color: row.detail
                 font.pixelSize: Theme.font.normal
                 elide: Text.ElideRight
             }
-        }
 
-        AppText {
-            Layout.fillWidth: true
-            Layout.preferredWidth: 2
-            visible: row.showsAlbum && row.width > 640
-            text: row.track.album || ""
-            color: row.detail
-            font.pixelSize: Theme.font.normal
-            elide: Text.ElideRight
-        }
-
-        IconButton {
-            icon: row.favorite ? "favorite" : "favorite_border"
-            size: 32
-            iconColor: row.favorite ? (Theme.material ? Theme.readable(Theme.tertiary, row.rowFill, 3) : Theme.primaryIndicator) : row.detail
-            tip: row.favorite ? Api.t("remove_from_favorites") : Api.t("add_to_favorites")
-            focusable: true
-            opacity: row.favorite || area.containsMouse || containsMouse || focused ? 1 : 0
-            onClicked: Store.setFavorite(row.track.key, !row.favorite)
-        }
-
-        IconButton {
-            objectName: "trackActions"
-            icon: "more"
-            iconColor: row.detail
-            size: Theme.spacing.extraLarge
-            tip: Api.t("palette_hint_actions")
-            opacity: row.hovered || containsMouse || focused ? 1 : 0
-            onClicked: {
-                const at = mapToItem(row, 0, height)
-                row.showMenu(at.x, at.y)
+            IconButton {
+                icon: row.favorite ? "favorite" : "favorite_border"
+                size: 32
+                iconColor: row.favorite ? (Theme.material ? Theme.readable(Theme.tertiary, row.rowFill, 3) : Theme.primaryIndicator) : row.detail
+                tip: row.favorite ? Api.t("remove_from_favorites") : Api.t("add_to_favorites")
+                focusable: true
+                opacity: row.favorite || area.containsMouse || containsMouse || focused ? 1 : 0
+                onClicked: Store.setFavorite(row.track.key, !row.favorite)
             }
-        }
-        AppText {
-            Layout.preferredWidth: 48
-            horizontalAlignment: Text.AlignRight
-            text: row.track.durationMs ? Api.clock(row.track.durationMs) : ""
-            color: row.detail
-            font.pixelSize: Theme.font.normal
-            font.features: { "tnum": 1 }
+
+            IconButton {
+                objectName: "trackActions"
+                icon: "more"
+                iconColor: row.detail
+                size: Theme.spacing.extraLarge
+                tip: Api.t("palette_hint_actions")
+                opacity: row.hovered || containsMouse || focused ? 1 : 0
+                onClicked: {
+                    const at = mapToItem(row, 0, height)
+                    row.showMenu(at.x, at.y)
+                }
+            }
+            AppText {
+                Layout.preferredWidth: 48
+                horizontalAlignment: Text.AlignRight
+                text: row.track.durationMs ? Api.clock(row.track.durationMs) : ""
+                color: row.detail
+                font.pixelSize: Theme.font.normal
+                font.features: { "tnum": 1 }
+            }
         }
     }
 }

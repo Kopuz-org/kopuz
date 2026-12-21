@@ -11,11 +11,12 @@ RowLayout {
     property real factor: 1
     property real hit: Theme.spacing.large * factor
     readonly property real reading: playhead.shown
+    readonly property int readingSec: Math.floor(reading / 1000)
     readonly property string trailing: remaining && Store.durationMs > 0
-        ? "-" + Api.clock(Store.durationMs - reading) : Api.clock(Store.durationMs)
+        ? "-" + Api.clock(Math.max(0, Store.durationMs - readingSec * 1000)) : Api.clock(Store.durationMs)
     Layout.fillWidth: true
     spacing: Theme.spacing.small * factor
-    Playhead { id: playhead }
+    Playhead { id: playhead; active: row.visible }
     TextMetrics {
         id: metrics
         font: elapsed.font
@@ -38,13 +39,29 @@ RowLayout {
         if (next && next.start > played) next.start = played
         return merged
     }
+    property var cachedRanges: []
+    readonly property int rangeBucket: Math.floor(seek.shown * 100)
+    function updateRanges() {
+        const next = visualRanges(Store.buffered, seek.shown)
+        if (next.length === cachedRanges.length && next.every((item, index) =>
+                Math.abs(item.start - cachedRanges[index].start) < 0.001
+                && Math.abs(item.end - cachedRanges[index].end) < 0.001))
+            return
+        cachedRanges = next
+    }
+    onRangeBucketChanged: updateRanges()
+    Connections {
+        target: Store
+        function onBufferedChanged() { row.updateRanges() }
+    }
+    Component.onCompleted: updateRanges()
 
     AppText {
         id: elapsed
         visible: row.clocks
         Layout.preferredWidth: Math.ceil(metrics.advanceWidth)
         horizontalAlignment: Text.AlignRight
-        text: Api.clock(row.reading)
+        text: Api.clock(row.readingSec * 1000)
         color: Theme.m3onSurfaceVariant
         font.pixelSize: Math.round(Theme.font.small * row.factor)
         font.features: { "tnum": 1 }
@@ -62,7 +79,7 @@ RowLayout {
         disabled: !Store.canSeek
         scanning: Store.opening
         keyStep: Store.durationMs > 0 ? Math.min(1, 5000 / Store.durationMs) : 0
-        ranges: row.visualRanges(Store.buffered, shown)
+        ranges: row.cachedRanges
         onMoved: value => playhead.scrub = value * Store.durationMs
         onCommitted: value => {
             Store.seek(value * Store.durationMs)

@@ -11,7 +11,7 @@ Item {
 
     readonly property real pixels: Math.max(width, height) * Screen.devicePixelRatio
     readonly property int bucket: pixels <= 0 ? 0 : pixels <= 64 ? 64 : pixels <= 128 ? 128 : pixels <= 256 ? 256 : pixels <= 512 ? 512 : Math.pow(2, Math.ceil(Math.log(pixels) / Math.LN2))
-    property string source: bucket > 0 ? Api.art(artwork, hq || bucket > 256) : ""
+    property string source: cover.visible && bucket > 0 ? Api.art(artwork, hq || bucket > 256) : ""
     readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
     readonly property bool ready: image.status === Image.Ready
     readonly property bool failed: image.status === Image.Error
@@ -43,8 +43,8 @@ Item {
         asynchronous: true
         cache: true
         smooth: true
-        mipmap: true
-        visible: cover.software && !cover.clipSoftware
+        mipmap: cover.bucket > 128
+        visible: (cover.software && !cover.clipSoftware) || (!cover.software && cover.radius <= 0)
         clip: cover.software
         opacity: status === Image.Ready ? 1 : 0
 
@@ -66,14 +66,22 @@ Item {
             antialiasing: true
             opacity: image.opacity
             readonly property real radius: Math.min(width / 2, height / 2, cover.radius)
+            property string loadedUrl: ""
+            function reloadImage() {
+                if (loadedUrl)
+                    canvas.unloadImage(loadedUrl)
+                loadedUrl = image.source.toString()
+                if (loadedUrl)
+                    canvas.loadImage(loadedUrl, image.sourceSize)
+            }
             onRadiusChanged: requestPaint()
-            Component.onCompleted: loadImage(image.source, image.sourceSize)
+            Component.onCompleted: reloadImage()
+            Component.onDestruction: if (loadedUrl) canvas.unloadImage(loadedUrl)
             Connections {
                 target: image
-                function onSourceChanged() { canvas.loadImage(image.source, image.sourceSize) }
+                function onSourceChanged() { canvas.reloadImage() }
                 function onSourceSizeChanged() {
-                    canvas.unloadImage(image.source)
-                    canvas.loadImage(image.source, image.sourceSize)
+                    canvas.reloadImage()
                     canvas.requestPaint()
                 }
             }
@@ -94,7 +102,7 @@ Item {
         anchors.fill: parent
         source: image
         opacity: image.opacity
-        visible: cover.ready && !cover.software
+        visible: cover.ready && !cover.software && cover.radius > 0
         maskEnabled: true
         maskSource: mask
         maskThresholdMin: 0.5
@@ -104,7 +112,7 @@ Item {
     RoundedMask {
         id: mask
         radius: cover.radius
-        layer.enabled: !cover.software
+        layer.enabled: !cover.software && cover.ready && cover.visible && cover.radius > 0
     }
 
     Rectangle {

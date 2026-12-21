@@ -22,9 +22,14 @@ Item {
         const current = Store.queueContext.filter
         if (!current)
             return false
-        const normalized = value => Object.fromEntries(Object.keys(value).sort()
-            .filter(key => value[key] && value[key] !== "TRACK_SORT_UNSPECIFIED")
-            .map(key => [key, value[key]]))
+        const normalized = value => {
+            const out = {}
+            for (const key of Object.keys(value).sort()) {
+                if (value[key] && value[key] !== "TRACK_SORT_UNSPECIFIED")
+                    out[key] = value[key]
+            }
+            return out
+        }
         return JSON.stringify(normalized(current)) === JSON.stringify(normalized(songFilter))
     }
 

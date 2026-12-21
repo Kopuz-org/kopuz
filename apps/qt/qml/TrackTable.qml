@@ -39,15 +39,34 @@ QtObject {
     readonly property real end: Theme.spacing.extraLarge + Theme.spacing.smaller
     readonly property real rowHeight: Math.max(Theme.font.normal * (stacked ? 3 : 2), Theme.sectioned && !compact ? Theme.trackHeight : Theme.spacing.extraLarge * (compact ? 1.6 : 2))
     readonly property var columns: arrange()
+    property var columnIds: []
+    property var columnWidths: ({})
+    function syncColumns() {
+        const arranged = columns
+        const nextIds = arranged.map(col => col.id)
+        if (nextIds.length !== columnIds.length || nextIds.some((id, index) => id !== columnIds[index]))
+            columnIds = nextIds
+        const widths = {}
+        for (const col of arranged)
+            widths[col.id] = col.width
+        columnWidths = widths
+    }
+    onColumnsChanged: syncColumns()
+    Component.onCompleted: syncColumns()
     readonly property bool metadata: group === "year" || visibleFields.includes("genre")
     readonly property bool counts: visibleFields.includes("plays") || visibleFields.includes("rating")
     readonly property int stamp: Store.generation("TABLE_TRACKS") + Store.generation("TABLE_ALBUMS") + Store.generation("TABLE_RECENTS")
     onStampChanged: {
+        if (!metadata && !counts)
+            return
         ++epoch
-        requested = new Set()
-        albums = {}
-        refreshStats()
-        readAlbums()
+        if (metadata) {
+            requested = new Set()
+            albums = {}
+            readAlbums()
+        }
+        if (counts)
+            refreshStats()
     }
     onCountsChanged: refreshStats()
     onMetadataChanged: readAlbums()

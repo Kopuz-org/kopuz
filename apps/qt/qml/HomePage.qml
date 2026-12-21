@@ -6,7 +6,7 @@ ScrollPage {
     id: homePage
     scrollEdges.sideInset: Theme.spacing.extraLarge
     property bool editing: false
-    readonly property HomeData library: HomeData {}
+    readonly property HomeData library: HomeData { active: homePage.visible }
     property var positions: new Map()
     readonly property int upcoming: Math.max(0, Store.queueLength - Store.queueIndex - 1)
     readonly property bool featured: !!library.lead && !UiPrefs.hidden.includes("hero")

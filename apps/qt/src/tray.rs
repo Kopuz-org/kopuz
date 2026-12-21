@@ -1,4 +1,5 @@
 // QSystemTrayIcon has no title, and only X11 delivers its wheel events.
+#[cfg(target_os = "macos")]
 use std::cell::RefCell;
 
 #[derive(Clone, serde::Deserialize)]
@@ -18,15 +19,15 @@ struct Entry {
 
 type Callback = Box<dyn Fn(String) + Send + Sync>;
 
-#[cfg(target_os = "linux")]
-use linux::Icon;
 #[cfg(target_os = "macos")]
 use macos::Icon;
 
+#[cfg(target_os = "macos")]
 thread_local! {
     static TRAY: RefCell<Option<Icon>> = const { RefCell::new(None) };
 }
 
+#[cfg(target_os = "macos")]
 pub fn update(json: &str, action: impl Fn(String) + Send + Sync + 'static) -> bool {
     TRAY.with_borrow_mut(|icon| {
         if json.is_empty() {
@@ -45,6 +46,11 @@ pub fn update(json: &str, action: impl Fn(String) + Send + Sync + 'static) -> bo
         *icon = Icon::new(menu, Box::new(action));
         icon.is_some()
     })
+}
+
+#[cfg(target_os = "linux")]
+pub fn update(json: &str, action: impl Fn(String) + Send + Sync + 'static) -> bool {
+    linux::enqueue(json, Box::new(action))
 }
 
 fn logo() -> Option<image::RgbaImage> {
@@ -227,6 +233,95 @@ mod linux {
 
     #[cfg(target_os = "linux")]
     pub(super) struct Icon(ksni::blocking::Handle<Item>);
+
+    #[cfg(target_os = "linux")]
+    struct Worker {
+        pending: std::sync::Mutex<Option<(Option<Menu>, Callback)>>,
+        wake: std::sync::Condvar,
+        ready: std::sync::atomic::AtomicBool,
+    }
+
+    #[cfg(target_os = "linux")]
+    static WORKER: std::sync::OnceLock<std::sync::Arc<Worker>> = std::sync::OnceLock::new();
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn enqueue(json: &str, action: Callback) -> bool {
+        use std::sync::atomic::Ordering;
+        let menu = if json.is_empty() {
+            None
+        } else {
+            match serde_json::from_str::<Menu>(json) {
+                Ok(menu) => Some(menu),
+                Err(_) => {
+                    tracing::warn!("invalid tray menu");
+                    return false;
+                }
+            }
+        };
+        let worker = WORKER.get_or_init(|| {
+            let worker = std::sync::Arc::new(Worker {
+                pending: std::sync::Mutex::new(None),
+                wake: std::sync::Condvar::new(),
+                ready: std::sync::atomic::AtomicBool::new(false),
+            });
+            let bg = worker.clone();
+            let _ = std::thread::Builder::new()
+                .name("kopuz-tray".into())
+                .spawn(move || run_worker(bg));
+            worker
+        });
+        let clearing = menu.is_none();
+        if clearing {
+            worker.ready.store(false, Ordering::Release);
+        }
+        if let Ok(mut pending) = worker.pending.lock() {
+            *pending = Some((menu, action));
+            worker.wake.notify_one();
+        }
+        !clearing && worker.ready.load(Ordering::Acquire)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn run_worker(worker: std::sync::Arc<Worker>) {
+        use std::sync::atomic::Ordering;
+        let mut icon: Option<Icon> = None;
+        loop {
+            let task = {
+                let Ok(mut pending) = worker.pending.lock() else {
+                    return;
+                };
+                while pending.is_none() {
+                    pending = match worker.wake.wait(pending) {
+                        Ok(guard) => guard,
+                        Err(_) => return,
+                    };
+                }
+                pending.take()
+            };
+            let Some((menu, action)) = task else {
+                continue;
+            };
+            let Some(menu) = menu else {
+                icon = None;
+                worker.ready.store(false, Ordering::Release);
+                continue;
+            };
+            if let Some(current) = &icon
+                && current.update(&menu)
+            {
+                if !worker.ready.swap(true, Ordering::AcqRel) {
+                    action("ready".into());
+                }
+                continue;
+            }
+            let notify = std::sync::Arc::new(action);
+            let cb_ref = notify.clone();
+            icon = Icon::new(menu, Box::new(move |event| cb_ref(event)));
+            let is_ready = icon.is_some();
+            worker.ready.store(is_ready, Ordering::Release);
+            notify((if is_ready { "ready" } else { "lost" }).into());
+        }
+    }
 
     #[cfg(target_os = "linux")]
     impl Icon {

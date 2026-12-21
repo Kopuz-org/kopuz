@@ -159,10 +159,17 @@ impl qobject::Hyprland {
         if let Ok(mut overlay) = OVERLAY.lock() {
             *overlay = None;
         }
-        eval(&format!(
+        let rule = format!(
             "hl.window_rule({{ name = {}, enabled = false }})",
             lua_string(OVERLAY_RULE)
-        ));
+        );
+        if let Some(link) = crate::link::link() {
+            link.runtime.spawn_blocking(move || {
+                eval(&rule);
+            });
+        } else {
+            eval(&rule);
+        }
     }
 }
 
@@ -222,6 +229,14 @@ impl qobject::Hyprland {
             .filter(|(_, value)| is_hex(value))
             .map(|(role, value)| (snake(&role), value.to_ascii_lowercase()))
             .collect();
+        if let Some(link) = crate::link::link() {
+            link.runtime.spawn_blocking(move || {
+                if let Err(error) = write_colors(&dir, &colors) {
+                    tracing::warn!(%error, "could not export colors");
+                }
+            });
+            return QString::default();
+        }
         match write_colors(&dir, &colors) {
             Ok(()) => QString::default(),
             Err(error) => QString::from(error.to_string()),

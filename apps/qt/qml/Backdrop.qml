@@ -17,13 +17,15 @@ Item {
         id: picture
         anchors.fill: parent
         source: backdrop.image
-        sourceSize: backdrop.blurPixels > 0 && GraphicsInfo.api === GraphicsInfo.Software
-            ? Qt.size(Math.max(4, Math.round(width / backdrop.blurPixels)), Math.max(4, Math.round(height / backdrop.blurPixels)))
+        sourceSize: backdrop.blurPixels > 0
+            ? (GraphicsInfo.api === GraphicsInfo.Software
+                ? Qt.size(Math.max(4, Math.round(width / backdrop.blurPixels)), Math.max(4, Math.round(height / backdrop.blurPixels)))
+                : backdrop.blurPixels >= 24 ? Qt.size(128, 128) : Qt.size(256, 256))
             : Qt.size(1440, 1440)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         smooth: true
-        cache: true
+        cache: backdrop.blurPixels === 0
         visible: backdrop.blurPixels === 0 || GraphicsInfo.api === GraphicsInfo.Software
         opacity: status === Image.Ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.anim.large } }

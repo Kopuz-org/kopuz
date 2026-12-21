@@ -81,13 +81,15 @@ ColumnLayout {
         const top = row.mapToItem(view.contentItem, 0, 0).y
         const head = view.scrollEdges?.anchors.topMargin || 0
         const foot = view.bottomMargin
+        const clampY = y => view.wheel ? view.wheel.clamp(y) : Math.max(view.originY - view.topMargin, Math.min(view.originY + view.contentHeight + view.bottomMargin - view.height, y))
         if (top < view.contentY + head)
-            view.contentY = Math.max(0, top - head - Theme.spacing.larger)
+            view.contentY = clampY(top - head - Theme.spacing.larger)
         else if (top + row.height > view.contentY + view.height - foot)
-            view.contentY = Math.min(view.contentHeight - view.height, top + row.height - view.height + Theme.spacing.larger) + foot
+            view.contentY = clampY(top + row.height - view.height + Theme.spacing.larger + foot)
     }
 
     Layout.fillWidth: true
+    Layout.fillHeight: false
     Layout.leftMargin: Theme.spacing.large
     Layout.rightMargin: Theme.spacing.large
     spacing: 0
@@ -112,6 +114,7 @@ ColumnLayout {
             required property int index
             property alias trackRow: row
             Layout.fillWidth: true
+            Layout.fillHeight: false
             spacing: 0
             RowLayout {
                 visible: column.multiDisc && (!entry.index || (column.tracks[entry.index - 1]?.discNumber || 1) !== (entry.modelData.discNumber || 1))

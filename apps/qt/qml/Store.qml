@@ -381,8 +381,10 @@ Item {
             external = state.external !== undefined
         opening = !!state.intent?.loading
         playbackToken = token
-        buffered = state.buffered || []
-        if (JSON.stringify(row) !== JSON.stringify(track))
+        const nextBuffered = state.buffered || []
+        if (nextBuffered.length !== buffered.length || (nextBuffered.length > 0 && JSON.stringify(nextBuffered) !== JSON.stringify(buffered)))
+            buffered = nextBuffered
+        if (row?.key !== track?.key || row?.title !== track?.title || row?.artwork?.version !== track?.artwork?.version || JSON.stringify(row) !== JSON.stringify(track))
             track = row
         const now = state.phase === "PHASE_PLAYING" || opening
         if (now !== playing)
@@ -465,7 +467,10 @@ Item {
         Api.retryRead("GetSources", {}, reply => {
             sources = reply.sources || []
             const active = sources.find(source => source.active) || null
-            if (activeSource && activeSource.id !== active?.id) showError(null)
+            if (activeSource && activeSource.id !== active?.id) {
+                showError(null)
+                askedArtwork = {}
+            }
             activeSource = active
             capabilities = active ? active.capabilities || {} : {}
         })

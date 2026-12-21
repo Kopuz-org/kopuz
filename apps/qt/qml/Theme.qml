@@ -154,12 +154,17 @@ Item {
     property var coverFrom: null
     property var coverTo: null
     property real coverProgress: 1
+    readonly property int coverStep: coverFade.running ? Math.round(coverProgress * 8) : 8
     readonly property var displayedCover: {
         if (!coverFade.running)
             return coverTo
+        const t = coverStep / 8
         const colors = {}
-        for (const role in coverTo)
-            colors[role] = coverFrom[role] ? mix(coverFrom[role], coverTo[role], coverProgress) : coverTo[role]
+        for (const role in coverTo) {
+            const from = coverFrom[role]
+            const to = coverTo[role]
+            colors[role] = from && from !== to ? mix(from, to, t) : to
+        }
         return colors
     }
     onAnimateCoverChanged: if (!animateCover) coverFade.stop()
@@ -168,8 +173,10 @@ Item {
         coverFade.stop()
         coverTo = legible(coverScheme) ? coverScheme : null
         if (animateCover && previous && coverTo
-            && (Qt.color(previous.surface).hslLightness < 0.5) === (Qt.color(coverTo.surface).hslLightness < 0.5)) {
+            && (Qt.color(previous.surface).hslLightness < 0.5) === (Qt.color(coverTo.surface).hslLightness < 0.5)
+            && Object.keys(coverTo).some(role => previous[role] !== coverTo[role])) {
             coverFrom = previous
+            coverProgress = 0
             coverFade.start()
         }
     }
@@ -179,18 +186,18 @@ Item {
         property: "coverProgress"
         from: 0
         to: 1
-        duration: 600
+        duration: 240
         easing.type: Easing.BezierSpline
         easing.bezierCurve: theme.curve.standard
     }
 
     readonly property var copper: JSON.parse(Daemon.copperPalette())
     property var preview: null
-    readonly property var scheme: {
+    function resolveScheme(cover) {
         if (preview) return kopuzScheme(preview)
         if (source === "cover") {
-            if (displayedCover)
-                return displayedCover
+            if (cover)
+                return cover
             if (themeName === "system" || UiPrefs.values.themeSource === "cover")
                 return dark ? copper.dark : copper.light
             return dark ? ({}) : Palettes.materialLight
@@ -212,6 +219,9 @@ Item {
         const base = Palettes.named[dark ? "default" : "default-light"]
         return kopuzScheme(Object.assign({}, base, { accent: palette.accent, highlight: palette.highlight }))
     }
+    readonly property var scheme: resolveScheme(displayedCover)
+    // Target scheme without per-frame animation steps, for ApplicationWindow.palette.
+    readonly property var settledScheme: resolveScheme(coverTo)
     onArtworkChanged: {
         if (artwork)
             paletteDelay.restart()

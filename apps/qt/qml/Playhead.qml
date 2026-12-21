@@ -2,12 +2,14 @@ import QtQuick
 
 QtObject {
     id: playhead
+    property bool active: true
     property real ms: 0
     property real scrub: -1
     readonly property real shown: scrub >= 0 ? scrub : ms
     readonly property real fraction: Store.durationMs > 0 ? shown / Store.durationMs : 0
 
     Component.onCompleted: snap()
+    onActiveChanged: if (active) snap()
 
     function release() {
         if (scrub >= 0)
@@ -19,7 +21,7 @@ QtObject {
     }
 
     property FrameAnimation frames: FrameAnimation {
-        running: Store.playing
+        running: playhead.active && Store.playing && !Store.opening
         onTriggered: {
             const target = Store.positionMs()
             const error = target - playhead.ms

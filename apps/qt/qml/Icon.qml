@@ -38,10 +38,4 @@ Item {
             }
         }
     }
-
-    Behavior on color {
-        ColorAnimation {
-            duration: Theme.anim.small
-        }
-    }
 }

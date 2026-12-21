@@ -40,13 +40,22 @@ ScrollPage {
     }
 
     property int serial: 0
-    onPlaylistChanged: load()
+    property bool dirty: false
+    function scheduleLoad() {
+        if (page.visible) {
+            dirty = false
+            load()
+        } else {
+            dirty = true
+        }
+    }
+    onPlaylistChanged: scheduleLoad()
     Connections {
         target: Store
-        function onPlaylistsLoadedChanged() { page.load() }
-        function onDownloadsChanged() { page.load() }
+        function onPlaylistsLoadedChanged() { page.scheduleLoad() }
+        function onDownloadsChanged() { page.scheduleLoad() }
         function onSourceIdChanged() {
-            page.load()
+            page.scheduleLoad()
             page.refreshed = false
             if (page.visible && page.canRefresh) page.refresh()
         }
@@ -56,8 +65,14 @@ ScrollPage {
     onVisibleChanged: {
         if (!visible)
             refreshed = false
-        else if (canRefresh && !refreshed)
-            refresh()
+        else {
+            if (dirty) {
+                dirty = false
+                load()
+            }
+            if (canRefresh && !refreshed)
+                refresh()
+        }
     }
     onCanRefreshChanged: if (visible && canRefresh && !refreshed) refresh()
     function refresh() {

@@ -35,6 +35,7 @@ public:
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonDblClick:
         case QEvent::TabletPress:
+        case QEvent::Wheel:
             setMode(Pointer);
             break;
         default:
