@@ -55,15 +55,15 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         visible: card.expanded
-        implicitHeight: body.implicitHeight + Theme.spacing.small
-        radius: Theme.rounding.large
-        color: Theme.surfaceContainerLow
+        implicitHeight: body.implicitHeight + (Theme.material ? 0 : Theme.spacing.small)
+        radius: Theme.material ? 0 : Theme.rounding.large
+        color: Theme.material ? "transparent" : Theme.surfaceContainerLow
         ColumnLayout {
             id: body
             x: 0
-            y: 4
+            y: Theme.material ? 0 : 4
             width: parent.width
-            spacing: 0
+            spacing: Theme.material ? 2 : 0
         }
     }
     AppText {

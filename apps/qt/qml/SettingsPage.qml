@@ -8,11 +8,15 @@ Item {
     readonly property ScrollEdges scrollEdges: pages.itemAt(categories.indexOf(current))?.item?.scrollEdges ?? null
     readonly property bool available: !!Store.configView.config
     readonly property var locks: Store.configView.locks || []
+    readonly property var qtLocks: Object.values(UiPrefs.config.locks || {})
+    readonly property int lockCount: locks.length + qtLocks.length
     readonly property var lockNotices: {
         const notices = []
         if (locks.some(lock => lock.managedFile)) notices.push(Api.t("settings_managed_notice"))
         if (locks.some(lock => lock.dropIn)) notices.push(Api.t("settings_dropin_notice"))
         if (locks.some(lock => lock.envVar)) notices.push(Api.t("settings_env_notice"))
+        for (const path of new Set(qtLocks))
+            notices.push(Api.t("setting_locked_by_file", { path }))
         return notices
     }
     Component.onDestruction: Store.flushConfig()
@@ -59,7 +63,7 @@ Item {
         if (entry) choose(entry)
     }
 
-    readonly property bool compact: width < 800 || Theme.material || Store.config.settingsLayout === "SETTINGS_LAYOUT_TOP_BAR"
+    readonly property bool compact: width < 800 || Store.config.settingsLayout === "SETTINGS_LAYOUT_TOP_BAR"
     readonly property var current: categories.find(item => item.id === category) || categories[0]
     readonly property string query: search.text.trim().toLowerCase()
     readonly property var entries: {
@@ -101,8 +105,9 @@ Item {
     GridLayout {
         visible: page.available
         anchors.fill: parent
-        anchors.leftMargin: page.compact ? 12 : Math.max(16, (page.width - 1100) / 2)
-        anchors.rightMargin: page.compact ? 12 : Math.max(16, (page.width - 1100) / 2)
+        readonly property real compactLimit: Theme.material ? 840 : 760
+        anchors.leftMargin: page.compact ? Math.max(12, (page.width - compactLimit) / 2) : Math.max(16, (page.width - 1100) / 2)
+        anchors.rightMargin: anchors.leftMargin
         columns: page.compact ? 1 : 2
         columnSpacing: 12
         rowSpacing: 0
@@ -127,10 +132,10 @@ Item {
             TextButton {
                 objectName: "settingsLocks"
                 Layout.fillWidth: true
-                visible: page.locks.length > 0
+                visible: page.lockCount > 0
                 kind: "tonal"
                 icon: "lock"
-                text: Api.t("settings_locked_count", { count:page.locks.length })
+                text: Api.t("settings_locked_count", { count:page.lockCount })
                 onClicked: Nav.prompt({title:text, icon:"lock", text:page.lockNotices.join("\n\n"), confirm:Api.t("done_editing")})
             }
             Repeater {

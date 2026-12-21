@@ -16,7 +16,11 @@ Item {
     readonly property bool inactive: disabled || lock.length > 0
 
     readonly property bool stacked: width < Theme.font.normal * 40
-    readonly property bool striped: !!parent && Array.from(parent.visibleChildren).indexOf(row) % 2 === 1
+    readonly property var siblings: parent ? Array.from(parent.visibleChildren) : []
+    readonly property int siblingIndex: siblings.indexOf(row)
+    readonly property bool firstRow: siblingIndex <= 0
+    readonly property bool lastRow: siblingIndex < 0 || siblingIndex === siblings.length - 1
+    readonly property bool striped: siblingIndex % 2 === 1
     readonly property bool saved: indicator.running
     property Timer indicator: Timer { interval: 2000 }
     property Connections writes: Connections {
@@ -31,8 +35,16 @@ Item {
     HoverHandler { id: hover }
     Rectangle {
         anchors.fill: parent
-        radius: Theme.rounding.normal
-        color: Theme.alpha(Theme.m3onSurface, hover.hovered ? 0.07 : row.striped ? 0.026 : 0)
+        readonly property real outer: Theme.rounding.large
+        readonly property real inner: 4
+        radius: Theme.material ? inner : Theme.rounding.normal
+        topLeftRadius: Theme.material ? (row.firstRow ? outer : inner) : radius
+        topRightRadius: topLeftRadius
+        bottomLeftRadius: Theme.material ? (row.lastRow ? outer : inner) : radius
+        bottomRightRadius: bottomLeftRadius
+        color: Theme.material
+            ? (hover.hovered ? Theme.surfaceContainer : Theme.surfaceContainerLow)
+            : Theme.alpha(Theme.m3onSurface, hover.hovered ? 0.07 : row.striped ? 0.026 : 0)
         Behavior on color { ColorAnimation { duration: Theme.anim.small } }
     }
     GridLayout {

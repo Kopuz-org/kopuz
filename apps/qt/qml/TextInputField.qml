@@ -16,10 +16,13 @@ Rectangle {
     function focusInput() { input.forceActiveFocus() }
 
     implicitWidth: 240
-    implicitHeight: 44
+    implicitHeight: Math.max(44, Theme.font.normal + 20)
     radius: Theme.material ? 4 : Theme.rounding.small
     topLeftRadius: Theme.material ? Theme.rounding.small : Theme.rounding.normal
     topRightRadius: topLeftRadius
+    bottomLeftRadius: 0
+    bottomRightRadius: 0
+    opacity: enabled ? 1 : 0.38
     color: Theme.surfaceContainerHighest
 
     TextField {
@@ -34,6 +37,7 @@ Rectangle {
         placeholderTextColor: Theme.m3onSurfaceVariant
         selectionColor: Theme.alpha(Theme.primary, 0.4)
         selectedTextColor: Theme.m3onSurface
+        font.family: Theme.interfaceFont
         font.pixelSize: Theme.font.normal
         echoMode: field.secret ? TextInput.Password : TextInput.Normal
         leftPadding: 0

@@ -34,7 +34,7 @@ Item {
 
     implicitWidth: size
     implicitHeight: size
-    opacity: disabled ? 0.38 : 1
+    opacity: enabled && !disabled ? 1 : 0.38
 
     readonly property real squared: Math.min(width, height) * 0.3
     readonly property real round: Math.min(width, height) / 2
@@ -78,7 +78,7 @@ Item {
             id: area
             radius: shape.radius
             color: button.iconColor
-            disabled: button.disabled
+            disabled: button.disabled || !button.enabled
             label: button.tip
             focusable: button.focusable
             Accessible.checkable: button.toggle

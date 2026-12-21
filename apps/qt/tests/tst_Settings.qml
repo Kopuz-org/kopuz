@@ -68,22 +68,17 @@ TestCase {
         Theme.forced = data.tag
         const view = createTemporaryObject(settings,test)
         const rail = findChild(view,"settingsRail")
-        if (Theme.material) {
-            verify(!rail && findChild(view, "settingsCategories").visible)
-            view.choose(view.entries.find(item => item.section.id === "playback"))
-        } else {
-            tryVerify(() => rail.count > 2 && rail.height > 0)
-            waitForRendering(rail)
-            rail.forceActiveFocus()
-            tryCompare(rail, "currentIndex", 1)
-            const selected = rail.currentItem.background
-            verify(selected.radius > 0)
-            compare(selected.topLeftRadius, selected.bottomRightRadius)
-            if (Theme.kopuz) compare(selected.topLeftRadius, Theme.rounding.normal)
-            keyClick(Qt.Key_Down)
-            compare(rail.currentIndex, 2)
-            keyClick(Qt.Key_Return)
-        }
+        tryVerify(() => rail.count > 2 && rail.height > 0)
+        waitForRendering(rail)
+        rail.forceActiveFocus()
+        tryCompare(rail, "currentIndex", 1)
+        const selected = rail.currentItem.background
+        verify(selected.radius > 0)
+        compare(selected.topLeftRadius, selected.bottomRightRadius)
+        if (Theme.kopuz) compare(selected.topLeftRadius, Theme.rounding.normal)
+        keyClick(Qt.Key_Down)
+        compare(rail.currentIndex, 2)
+        keyClick(Qt.Key_Return)
         compare(view.category,"playback")
         view.category = "interface"
         const group = findChild(view,"interfaceGroup.interface_player")

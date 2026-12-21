@@ -113,7 +113,7 @@ Popup {
         ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainer }
         focus: true
         Accessible.role: Accessible.PopupMenu
-        Keys.onShortcutOverride: event => event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Home, Qt.Key_End, Qt.Key_Right].indexOf(event.key) >= 0
+        Keys.onShortcutOverride: event => event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Home, Qt.Key_End, Qt.Key_Left, Qt.Key_Right].indexOf(event.key) >= 0
         Keys.onDownPressed: menu.step(1)
         Keys.onUpPressed: menu.step(-1)
         Keys.onTabPressed: menu.step(1)
@@ -121,7 +121,8 @@ Popup {
         Keys.onReturnPressed: menu.run(menu.current)
         Keys.onEnterPressed: menu.run(menu.current)
         Keys.onSpacePressed: menu.run(menu.current)
-        Keys.onRightPressed: if (menu.current >= 0 && menu.entries[menu.current].submenu) menu.run(menu.current)
+        Keys.onRightPressed: if (!Api.rtl && menu.current >= 0 && menu.entries[menu.current].submenu) menu.run(menu.current)
+        Keys.onLeftPressed: if (Api.rtl && menu.current >= 0 && menu.entries[menu.current].submenu) menu.run(menu.current)
         Keys.onPressed: event => {
             if (event.key === Qt.Key_Home) {
                 menu.current = -1

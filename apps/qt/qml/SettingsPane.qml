@@ -10,17 +10,29 @@ ScrollPage {
 
     function matches(query, section) {
         const found = []
-        for (const card of column.children) {
-            if (!card.visible || !card.rows)
-                continue
-            for (const target of [card, ...Array.from(card.rows)]) {
-                if (!target || !target.visible || !target.title)
+        const scanCard = card => {
+            if (!card || !card.visible) return
+            if (!card.rows) {
+                for (const child of card.children)
+                    scanCard(child)
+                return
+            }
+            const cardLabel = card.title || (card.integration ? Api.text(card.integration.name) : "")
+            if (cardLabel && cardLabel.toLowerCase().includes(query))
+                found.push({ section, label: cardLabel, target: card, card })
+            for (const target of Array.from(card.rows)) {
+                if (!target || !target.visible)
                     continue
-                const labels = (target.options || []).map(option => option.label)
-                if ([target.title, target.subtitle, ...labels].some(label => label && label.toLowerCase().includes(query)))
-                    found.push({ section, label: target.title, target, card })
+                const label = target.title || target.label || ""
+                if (!label) continue
+                const subtitle = target.subtitle || target.help || ""
+                const labels = (target.options || []).map(option => option.label ? (typeof option.label === "string" ? option.label : Api.text(option.label)) : "")
+                if ([label, subtitle, ...labels].some(text => text && text.toLowerCase().includes(query)))
+                    found.push({ section, label, target, card })
             }
         }
+        for (const child of column.children)
+            scanCard(child)
         return found
     }
 
@@ -60,10 +72,10 @@ ScrollPage {
         id: column
         readonly property bool searching: pane.searching
         Layout.fillWidth: true
-        Layout.maximumWidth: Theme.material ? 1280 : 760
+        Layout.maximumWidth: Theme.material ? 840 : 760
         Layout.leftMargin: Theme.spacing.normal
         Layout.rightMargin: Theme.spacing.normal
-        Layout.preferredWidth: 760
+        Layout.preferredWidth: Theme.material ? 840 : 760
         Layout.alignment: Qt.AlignHCenter
         Layout.topMargin: 8
         spacing: Theme.spacing.large

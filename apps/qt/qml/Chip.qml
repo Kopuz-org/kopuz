@@ -10,6 +10,7 @@ Item {
 
     implicitHeight: Math.max(34, Theme.font.normal + 16)
     implicitWidth: row.implicitWidth + 28
+    opacity: enabled ? 1 : 0.38
 
     Rectangle {
         anchors.fill: parent
@@ -29,6 +30,7 @@ Item {
 
         StateLayer {
             radius: parent.radius
+            disabled: !chip.enabled
             color: chip.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
             label: chip.text
             Accessible.checkable: true

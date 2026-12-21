@@ -7,6 +7,7 @@ Dialog {
     property bool invalid: false
     required property var spec
     function show() {
+        invalid = false
         promptField.text = spec.value || ""
         open()
         if (spec.input) promptField.focusInput()
@@ -65,6 +66,8 @@ Dialog {
         TextButton { kind: "text"; text: Api.t("cancel"); onClicked: prompt.close() },
         TextButton {
             text: prompt.spec.confirm || Api.t("qt_ok")
+            filledColor: prompt.spec.destructive ? Theme.errorFill : (Theme.material || Theme.system ? Theme.primary : Theme.m3onSurface)
+            textColor: prompt.spec.destructive ? Theme.m3onError : "transparent"
             disabled: !!prompt.spec.input && !prompt.spec.requiredMessage && promptField.text.trim().length === 0
             onClicked: prompt.accept()
         }

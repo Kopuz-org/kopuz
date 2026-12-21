@@ -59,7 +59,7 @@ Popup {
     }
 
     background: Rectangle {
-        radius: Theme.corner(28)
+        radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
         color: Theme.surfaceContainerHigh
     }
 
@@ -86,7 +86,7 @@ Popup {
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.title
                 font.weight: Font.DemiBold
-                horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : Text.AlignLeft
+                horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : (Api.rtl ? Text.AlignRight : Text.AlignLeft)
                 wrapMode: Text.Wrap
             }
         }
@@ -106,9 +106,10 @@ Popup {
                 spacing: 12
             }
         }
-        RowLayout {
+        Flow {
             id: buttons
             Layout.alignment: Qt.AlignRight
+            Layout.maximumWidth: parent.width
             spacing: 8
         }
     }

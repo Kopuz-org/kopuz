@@ -22,7 +22,7 @@ Item {
 
     implicitHeight: Math.max(height_, Theme.font.normal + 14)
     implicitWidth: row.implicitWidth + (icon ? 40 : 48)
-    opacity: disabled ? 0.38 : 1
+    opacity: enabled && !disabled ? 1 : 0.38
 
     Rectangle {
         id: shape
@@ -49,7 +49,7 @@ Item {
             id: area
             radius: shape.radius
             color: button.content
-            disabled: button.disabled
+            disabled: button.disabled || !button.enabled
             label: button.text
             onActivated: button.clicked()
         }

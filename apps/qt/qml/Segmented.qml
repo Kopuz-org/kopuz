@@ -7,8 +7,9 @@ Rectangle {
     property var value
     signal chosen(var value)
 
-    implicitHeight: 40
-    implicitWidth: 320
+    implicitHeight: Math.max(40, Theme.font.normal + 20)
+    implicitWidth: Math.max(180, Math.min(360, options.length * Math.max(96, Theme.font.normal * 7)))
+    opacity: enabled ? 1 : 0.38
     radius: Theme.corner(Math.max(0, height / 2))
     color: "transparent"
     border.width: 1
@@ -74,6 +75,7 @@ Rectangle {
                 }
                 RowLayout {
                     anchors.centerIn: parent
+                    width: Math.min(implicitWidth, Math.max(0, segment.width - 12))
                     spacing: 6
                     Icon {
                         name: "check"
@@ -83,9 +85,13 @@ Rectangle {
                         Behavior on size { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
                     }
                     AppText {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignHCenter
                         text: segment.modelData.label
                         color: segment.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
-                        font.pixelSize: 14
+                        font.pixelSize: Theme.font.normal
                         font.weight: Font.Medium
                     }
                 }
