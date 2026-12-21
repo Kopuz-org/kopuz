@@ -46,6 +46,8 @@
   "discord_presence_source": true,
   "discord_presence_upload_cover": false,
   "equalizer": {
+    "active_profile": null,
+    "auto_preamp": true,
     "bands": [
       -6.0,
       -3.5,
@@ -58,9 +60,16 @@
       -2.0,
       12.0
     ],
+    "bass_db": 0.0,
+    "device_profiles": {},
     "enabled": true,
+    "limiter": true,
+    "parametric_bands": [],
+    "parametric_mode": false,
     "preamp_db": -4.5,
-    "preset": "Custom"
+    "preset": "Custom",
+    "profiles": [],
+    "treble_db": 0.0
   },
   "exclusive_output": false,
   "fixed_sample_rate": 48000,

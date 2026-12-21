@@ -286,12 +286,91 @@ pub fn custom_theme_from_proto(value: &CustomTheme) -> config::CustomTheme {
         vars: value.vars.clone().into_iter().collect(),
     }
 }
+pub fn eq_filter_kind_to_proto(value: config::EqFilterKind) -> EqFilterKind {
+    match value {
+        config::EqFilterKind::Peak => EqFilterKind::Peak,
+        config::EqFilterKind::LowShelf => EqFilterKind::LowShelf,
+        config::EqFilterKind::HighShelf => EqFilterKind::HighShelf,
+        config::EqFilterKind::LowPass => EqFilterKind::LowPass,
+        config::EqFilterKind::HighPass => EqFilterKind::HighPass,
+        config::EqFilterKind::Notch => EqFilterKind::Notch,
+        config::EqFilterKind::BandPass => EqFilterKind::BandPass,
+        config::EqFilterKind::AllPass => EqFilterKind::AllPass,
+    }
+}
+
+pub fn eq_filter_kind_from_proto(value: i32) -> config::EqFilterKind {
+    match EqFilterKind::try_from(value).unwrap_or(EqFilterKind::Unspecified) {
+        EqFilterKind::Unspecified | EqFilterKind::Peak => config::EqFilterKind::Peak,
+        EqFilterKind::LowShelf => config::EqFilterKind::LowShelf,
+        EqFilterKind::HighShelf => config::EqFilterKind::HighShelf,
+        EqFilterKind::LowPass => config::EqFilterKind::LowPass,
+        EqFilterKind::HighPass => config::EqFilterKind::HighPass,
+        EqFilterKind::Notch => config::EqFilterKind::Notch,
+        EqFilterKind::BandPass => config::EqFilterKind::BandPass,
+        EqFilterKind::AllPass => config::EqFilterKind::AllPass,
+    }
+}
+
+pub fn parametric_band_to_proto(value: &config::ParametricBand) -> ParametricBand {
+    ParametricBand {
+        enabled: value.enabled,
+        kind: eq_filter_kind_to_proto(value.kind) as i32,
+        frequency: value.frequency,
+        gain_db: value.gain_db,
+        q: value.q,
+    }
+}
+
+pub fn parametric_band_from_proto(value: &ParametricBand) -> config::ParametricBand {
+    config::ParametricBand {
+        enabled: value.enabled,
+        kind: eq_filter_kind_from_proto(value.kind),
+        frequency: value.frequency,
+        gain_db: value.gain_db,
+        q: value.q,
+    }
+}
+
+pub fn eq_profile_to_proto(value: &config::EqProfile) -> EqProfile {
+    EqProfile {
+        name: value.name.clone(),
+        preamp_db: value.preamp_db,
+        bands: value.bands.iter().map(parametric_band_to_proto).collect(),
+    }
+}
+
+pub fn eq_profile_from_proto(value: &EqProfile) -> config::EqProfile {
+    config::EqProfile {
+        name: value.name.clone(),
+        preamp_db: value.preamp_db,
+        bands: value.bands.iter().map(parametric_band_from_proto).collect(),
+    }
+}
+
 pub fn equalizer_to_proto(value: &config::EqualizerSettings) -> EqualizerSettings {
     EqualizerSettings {
         enabled: value.enabled,
         preset: eq_preset_to_proto(value.preset) as i32,
         bands: value.bands.to_vec(),
         preamp_db: value.preamp_db,
+        parametric_mode: value.parametric_mode,
+        parametric_bands: value
+            .parametric_bands
+            .iter()
+            .map(parametric_band_to_proto)
+            .collect(),
+        auto_preamp: Some(value.auto_preamp),
+        limiter: Some(value.limiter),
+        bass_db: value.bass_db,
+        treble_db: value.treble_db,
+        profiles: value.profiles.iter().map(eq_profile_to_proto).collect(),
+        active_profile: value.active_profile.clone(),
+        device_profiles: value
+            .device_profiles
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
     }
 }
 
@@ -308,6 +387,23 @@ pub fn equalizer_from_proto(value: Option<&EqualizerSettings>) -> config::Equali
         preset: eq_preset_from_proto(value.preset),
         bands,
         preamp_db: value.preamp_db,
+        parametric_mode: value.parametric_mode,
+        parametric_bands: value
+            .parametric_bands
+            .iter()
+            .map(parametric_band_from_proto)
+            .collect(),
+        auto_preamp: value.auto_preamp.unwrap_or(true),
+        limiter: value.limiter.unwrap_or(true),
+        bass_db: value.bass_db,
+        treble_db: value.treble_db,
+        profiles: value.profiles.iter().map(eq_profile_from_proto).collect(),
+        active_profile: value.active_profile.clone(),
+        device_profiles: value
+            .device_profiles
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
     }
 }
 

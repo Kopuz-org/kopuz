@@ -2698,12 +2698,47 @@ message CustomTheme {
   map<string, string> vars = 2;
 }
 
+enum EqFilterKind {
+  EQ_FILTER_KIND_UNSPECIFIED = 0;
+  EQ_FILTER_KIND_PEAK = 1;
+  EQ_FILTER_KIND_LOW_SHELF = 2;
+  EQ_FILTER_KIND_HIGH_SHELF = 3;
+  EQ_FILTER_KIND_LOW_PASS = 4;
+  EQ_FILTER_KIND_HIGH_PASS = 5;
+  EQ_FILTER_KIND_NOTCH = 6;
+  EQ_FILTER_KIND_BAND_PASS = 7;
+  EQ_FILTER_KIND_ALL_PASS = 8;
+}
+
+message ParametricBand {
+  bool enabled = 1;
+  EqFilterKind kind = 2;
+  float frequency = 3;
+  float gain_db = 4;
+  float q = 5;
+}
+
+message EqProfile {
+  string name = 1;
+  float preamp_db = 2;
+  repeated ParametricBand bands = 3;
+}
+
 message EqualizerSettings {
   bool enabled = 1;
   EqPreset preset = 2;
   // Exactly ten bands; a different length is rejected at the boundary.
   repeated float bands = 3;
   float preamp_db = 4;
+  bool parametric_mode = 5;
+  repeated ParametricBand parametric_bands = 6;
+  optional bool auto_preamp = 7;
+  optional bool limiter = 8;
+  float bass_db = 9;
+  float treble_db = 10;
+  repeated EqProfile profiles = 11;
+  optional string active_profile = 12;
+  map<string, string> device_profiles = 13;
 }
 
 message ReplayGainSettings {
