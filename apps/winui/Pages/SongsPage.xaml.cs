@@ -87,7 +87,7 @@ public sealed partial class SongsPage : KopuzPage
             if (feed.Count == 0)
                 State.Content = Message("", "Couldn't load your songs", error.Status.Detail, ("Try again", Reload, false));
             else
-                Session.Error(error);
+                Session.Error(error, "Try again", () => _ = feed.RetryAsync());
         };
         State.Content = LoadingView(Favorites ? "Loading favorites…" : "Loading songs…");
         List.ItemsSource = feed;

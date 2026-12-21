@@ -31,7 +31,7 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
     private CancellationToken _token;
     private int _generation;
     private Task<uint>? _inFlight;
-    /// <summary>A read was cancelled by leaving the page, not ended by the daemon, so a resumed feed may read on.</summary>
+    /// <summary>A read was cancelled by leaving the page or failed transiently, so a resumed feed may read on.</summary>
     private bool _cutShort;
 
     internal Feed(Func<uint, CancellationToken, Task<(IReadOnlyList<T> Items, bool More)>> read, CancellationToken token)
@@ -78,6 +78,20 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
         return task;
     }
 
+    /// <summary>Reopens a feed whose last read failed and asks for the next page again.</summary>
+    public Task<uint> RetryAsync()
+    {
+        if (_inFlight is { } pending) return pending;
+        if (_token.IsCancellationRequested)
+        {
+            _cutShort = true;
+            return Task.FromResult(0u);
+        }
+        _cutShort = false;
+        HasMoreItems = true;
+        return LoadNextAsync();
+    }
+
     private async Task<uint> LoadPageAsync()
     {
         var token = _token;
@@ -122,7 +136,7 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
             {
                 if (generation != _generation) return 0u;
                 HasMoreItems = false;
-                _cutShort = token.IsCancellationRequested;
+                _cutShort = true;
                 _inFlight = null;
                 if (!token.IsCancellationRequested) Failed?.Invoke(error);
                 return 0u;

@@ -734,9 +734,22 @@ public sealed partial class MainWindow : Window
         if (!_closed && !_languageRead) RevealRoot();
     }
 
-    internal void ShowNotice(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
+    internal void ShowNotice(string message, InfoBarSeverity severity = InfoBarSeverity.Informational, string? actionLabel = null, Action? action = null)
     {
-        Notice.ActionButton = null;
+        if (actionLabel is not null && action is not null)
+        {
+            var button = new Button { Content = WireText.T(actionLabel) };
+            button.Click += (_, _) =>
+            {
+                Notice.IsOpen = false;
+                action();
+            };
+            Notice.ActionButton = button;
+        }
+        else
+        {
+            Notice.ActionButton = null;
+        }
         Notice.Severity = severity;
         Notice.Title = "";
         Notice.Message = WireText.T(message);

@@ -193,7 +193,7 @@ public class GridPage : KopuzPage
             if (feed.Count == 0)
                 _state.Content = Message("", "Something went wrong", error.Status.Detail, ("Try again", Reload, false));
             else
-                Session.Error(error);
+                Session.Error(error, "Try again", () => _ = feed.RetryAsync());
         };
     }
 

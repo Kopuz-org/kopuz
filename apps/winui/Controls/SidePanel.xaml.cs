@@ -160,26 +160,37 @@ public sealed partial class SidePanel : UserControl
         _load = request;
         try
         {
-            var state = Session.Daemon.State
-                ?? await Session.Daemon.Api.GetPlayerStateAsync(new GetPlayerStateRequest(), cancellationToken: request.Token);
-            if (request.IsCancellationRequested) return;
-            var position = state.Queue is { HasIndex: true } summary ? summary.Index : (uint?)null;
-            var offset = WindowOffset(position, state.Queue?.Length);
-            var window = await Session.Daemon.Api.GetQueueAsync(
-                new Page { Offset = offset, Limit = QueueWindowSize },
-                cancellationToken: request.Token);
-            if (request.IsCancellationRequested) return;
-            if (window.Rev != state.Queue?.Rev || (window.Total > 0 && window.Items.Count == 0))
+            const int maxAttempts = 3;
+            var state = Session.Daemon.State;
+            QueueWindow? window = null;
+            uint? position = null;
+            for (var attempt = 0; attempt < maxAttempts; attempt++)
             {
-                state = await Session.Daemon.Api.GetPlayerStateAsync(new GetPlayerStateRequest(), cancellationToken: request.Token);
-                if (request.IsCancellationRequested) return;
-                position = state.Queue is { HasIndex: true } latest ? latest.Index : (uint?)null;
-                offset = WindowOffset(position, window.Total);
-                window = await Session.Daemon.Api.GetQueueAsync(
+                if (state is null || attempt > 0)
+                {
+                    state = await Session.Daemon.Api.GetPlayerStateAsync(
+                        new GetPlayerStateRequest(),
+                        cancellationToken: request.Token);
+                    if (request.IsCancellationRequested) return;
+                }
+                position = state.Queue is { HasIndex: true } summary ? summary.Index : (uint?)null;
+                var offset = WindowOffset(position, state.Queue?.Length);
+                var fetched = await Session.Daemon.Api.GetQueueAsync(
                     new Page { Offset = offset, Limit = QueueWindowSize },
                     cancellationToken: request.Token);
                 if (request.IsCancellationRequested) return;
+                var latest = Session.Daemon.State?.Queue;
+                uint? latestPos = latest is { HasIndex: true } ? latest.Index : null;
+                var revMatched = (state.Queue?.Rev ?? 0) == fetched.Rev;
+                var emptyMismatch = fetched.Total > 0 && fetched.Items.Count == 0;
+                var liveAdvanced = latest is not null && (latest.Rev > fetched.Rev || (latest.Rev == fetched.Rev && latestPos != position));
+                if (revMatched && !emptyMismatch && !liveAdvanced)
+                {
+                    window = fetched;
+                    break;
+                }
             }
+            if (window is null) return;
             var set = new TrackSet(TrackColumns.Queue)
             {
                 OnPlay = item =>
@@ -361,26 +372,55 @@ public sealed partial class SidePanel : UserControl
 
     private async Task SaveQueueAsync()
     {
-        if (_totalCount == 0) return;
-        if (_windowOffset == 0 && _queue.Items.Count >= _totalCount)
+        var expectedRev = _revision;
+        var expectedTotal = _totalCount;
+        if (expectedTotal == 0) return;
+        if (_windowOffset == 0 && _queue.Items.Count == expectedTotal)
         {
             await Actions.CreatePlaylistAsync(_queue.Items.Select(item => item.Key));
             return;
         }
-        var keys = new List<string>((int)Math.Min(_totalCount, 100_000));
+        const int maxAttempts = 3;
+        List<string>? complete = null;
         try
         {
-            uint offset = 0;
-            var expectedRev = _revision;
-            while (offset < _totalCount)
+            for (var attempt = 0; attempt < maxAttempts; attempt++)
             {
-                var page = await Session.Daemon.Api.GetQueueAsync(
-                    new Page { Offset = offset, Limit = QueueSavePageSize },
-                    cancellationToken: Session.Lifetime);
-                if (page.Rev != expectedRev || page.Items.Count == 0) break;
-                foreach (var entry in page.Items) keys.Add(entry.Track.Key);
-                offset += (uint)page.Items.Count;
-                if (offset >= page.Total) break;
+                if (expectedTotal == 0) return;
+                var keys = new List<string>((int)Math.Min(expectedTotal, 100_000));
+                uint offset = 0;
+                var changed = false;
+                while (offset < expectedTotal)
+                {
+                    var page = await Session.Daemon.Api.GetQueueAsync(
+                        new Page { Offset = offset, Limit = QueueSavePageSize },
+                        cancellationToken: Session.Lifetime);
+                    if (offset == 0)
+                    {
+                        expectedRev = page.Rev;
+                        expectedTotal = page.Total;
+                        if (expectedTotal == 0) return;
+                    }
+                    else if (page.Rev != expectedRev || page.Total != expectedTotal)
+                    {
+                        expectedRev = page.Rev;
+                        expectedTotal = page.Total;
+                        changed = true;
+                        break;
+                    }
+                    if (page.Items.Count == 0)
+                    {
+                        changed = true;
+                        break;
+                    }
+                    foreach (var entry in page.Items) keys.Add(entry.Track.Key);
+                    offset += (uint)page.Items.Count;
+                }
+                if (!changed && keys.Count == expectedTotal)
+                {
+                    complete = keys;
+                    break;
+                }
             }
         }
         catch (RpcException error) when (!Session.Lifetime.IsCancellationRequested)
@@ -392,6 +432,11 @@ public sealed partial class SidePanel : UserControl
         {
             return;
         }
-        if (keys.Count > 0) await Actions.CreatePlaylistAsync(keys);
+        if (complete is null)
+        {
+            Session.Notify("The queue changed while saving. Try again.", InfoBarSeverity.Warning);
+            return;
+        }
+        await Actions.CreatePlaylistAsync(complete);
     }
 }
