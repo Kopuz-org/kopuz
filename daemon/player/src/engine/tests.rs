@@ -4,10 +4,7 @@ use std::time::{Duration, Instant};
 use super::sink::{AudioSink, DataCallback, DataCallbackFactory, SinkConfig};
 use super::*;
 
-const TEST_CONFIG: SinkConfig = SinkConfig {
-    channels: 2,
-    sample_rate: 44_100,
-};
+const TEST_CONFIG: SinkConfig = SinkConfig::basic(2, 44_100);
 
 struct FakeShared {
     callback: Option<DataCallback>,
@@ -98,10 +95,10 @@ struct FakeSink(FakeSinkHandle);
 
 impl AudioSink for FakeSink {
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
-        Ok(SinkConfig {
-            channels: TEST_CONFIG.channels,
-            sample_rate: desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
-        })
+        Ok(SinkConfig::basic(
+            TEST_CONFIG.channels,
+            desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
+        ))
     }
 
     fn open(
@@ -1837,10 +1834,10 @@ fn device_rebuild_to_new_rate_retargets_the_decode() {
     let position_before = engine.status().position();
     let opens_before = sink.open_calls();
 
-    sink.set_device_config(SinkConfig {
-        channels: TEST_CONFIG.channels,
-        sample_rate: TEST_CONFIG.sample_rate / 2,
-    });
+    sink.set_device_config(SinkConfig::basic(
+        TEST_CONFIG.channels,
+        TEST_CONFIG.sample_rate / 2,
+    ));
     let _ = actor_tx.send(super::actor::ActorMsg::DeviceError { device_lost: true });
     wait_until("stream rebuilt", || sink.open_calls() > opens_before);
 

@@ -134,6 +134,38 @@ pub(crate) fn output_kind(kind: player::OutputKind) -> api::OutputKind {
     }
 }
 
+pub(crate) fn output_mode(mode: player::OutputMode) -> api::OutputMode {
+    match mode {
+        player::OutputMode::Shared => api::OutputMode::Shared,
+        player::OutputMode::WasapiExclusive => api::OutputMode::WasapiExclusive,
+        player::OutputMode::CoreAudioHog => api::OutputMode::CoreAudioHog,
+        player::OutputMode::AlsaHardware => api::OutputMode::AlsaHardware,
+        player::OutputMode::AndroidExclusive => api::OutputMode::AndroidExclusive,
+    }
+}
+
+pub(crate) fn signal_path(path: player::SignalPath) -> api::SignalPath {
+    api::SignalPath {
+        source_codec: path.source_codec,
+        source_sample_rate: path.source_sample_rate,
+        source_bit_depth: path.source_bit_depth,
+        source_channels: path.source_channels,
+        resampled_to: path.resampled_to,
+        replay_gain_db: path.replay_gain_db,
+        eq_active: path.eq_active,
+        channel_mode: path.channel_mode,
+        speed: path.speed,
+        volume: path.volume,
+        output_device: path.output_device,
+        output_mode: output_mode(path.output_mode),
+        output_sample_rate: path.output_sample_rate,
+        output_bit_depth: path.output_bit_depth,
+        output_format: path.output_format,
+        buffer_frames: path.buffer_frames,
+        bit_perfect: path.bit_perfect,
+    }
+}
+
 pub(crate) fn output_route(route: player::OutputRoute) -> api::OutputRoute {
     api::OutputRoute {
         id: route.id,

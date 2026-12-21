@@ -1,11 +1,12 @@
 //! Where this app's audio goes: the daemon's current output route and the outputs it can switch to.
 
-use api::{OutputDevice, OutputKind, OutputRoute};
+use api::{OutputDevice, OutputKind, OutputMode, OutputRoute, SignalPath};
 use components::format::{t, t_with};
 use components::{DeviceRow, Loading, icons};
 use config::{PlaybackEdit, SettingsEdit};
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -79,6 +80,7 @@ impl NowPlaying {
     ) -> impl IntoElement + use<> {
         let player = PlayerModel::global(cx).read(cx);
         let route = player.state().output.clone();
+        let signal_path = player.state().signal_path.clone();
         let elsewhere = player
             .external()
             .and_then(|external| external.device.clone());
@@ -120,6 +122,9 @@ impl NowPlaying {
                             .max_h(window.viewport_size().height * PANEL_SHARE)
                             .overflow_y_scroll()
                             .gap_3()
+                            .when_some(signal_path.clone(), |list, path| {
+                                list.child(signal_path_badge(&path, cx))
+                            })
                             .child(output_list(
                                 route.as_ref(),
                                 chosen.clone(),
@@ -195,6 +200,105 @@ fn route_off_this_machine(route: Option<&OutputRoute>, outputs: &[OutputDevice])
 /// An unchanged setting reaches no one, so a target is left by name instead.
 fn leaves_by_name(changed: bool, elsewhere: bool) -> bool {
     elsewhere && !changed
+}
+
+fn is_lossless_codec(codec: &str) -> bool {
+    matches!(
+        codec.to_ascii_uppercase().as_str(),
+        "FLAC" | "ALAC" | "PCM" | "WAV" | "AIFF" | "DSD" | "WAVPACK" | "APE"
+    )
+}
+
+fn signal_path_badge(path: &SignalPath, cx: &App) -> impl IntoElement {
+    let fg = cx.theme().foreground;
+    let muted = cx.theme().muted_foreground;
+    let border = cx.theme().border;
+    let surface = cx.theme().muted;
+    let lossless = is_lossless_codec(&path.source_codec)
+        && path.resampled_to.is_none()
+        && !path.eq_active
+        && path.replay_gain_db.is_none()
+        && path.channel_mode == config::ChannelMode::Stereo
+        && (path.speed - 1.0).abs() < 1e-3;
+    let badge_color = if path.bit_perfect {
+        cx.theme().success
+    } else if lossless {
+        cx.theme().primary
+    } else {
+        muted
+    };
+    let badge = if path.bit_perfect {
+        t("signal_path_bit_perfect")
+    } else if lossless {
+        t("signal_path_lossless")
+    } else {
+        t("signal_path_processed")
+    };
+    let mode = t(match path.output_mode {
+        OutputMode::Shared => "output_mode_shared",
+        OutputMode::WasapiExclusive => "output_mode_wasapi_exclusive",
+        OutputMode::CoreAudioHog => "output_mode_coreaudio_hog",
+        OutputMode::AlsaHardware => "output_mode_alsa_hardware",
+        OutputMode::AndroidExclusive => "output_mode_android_exclusive",
+    });
+    let fmt_rate = |rate: u32| {
+        if rate.is_multiple_of(1_000) {
+            format!("{} kHz", rate / 1_000)
+        } else {
+            format!("{:.1} kHz", f64::from(rate) / 1_000.0)
+        }
+    };
+    let src = match path.source_bit_depth {
+        Some(bits) => format!(
+            "{} {bits}-bit/{}",
+            path.source_codec,
+            fmt_rate(path.source_sample_rate)
+        ),
+        None => format!(
+            "{} {}",
+            path.source_codec,
+            fmt_rate(path.source_sample_rate)
+        ),
+    };
+    let dst = format!(
+        "{mode} · {} · {}",
+        path.output_format,
+        fmt_rate(path.output_sample_rate)
+    );
+
+    v_flex()
+        .w(PANEL_WIDTH)
+        .gap_1()
+        .p_2p5()
+        .rounded_md()
+        .bg(surface.opacity(0.45))
+        .border_1()
+        .border_color(border)
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(fg)
+                        .child(t("signal_path")),
+                )
+                .child(
+                    div()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .bg(badge_color.opacity(0.16))
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(badge_color)
+                        .child(badge),
+                ),
+        )
+        .child(div().text_xs().text_color(fg).truncate().child(src))
+        .child(div().text_xs().text_color(muted).truncate().child(dst))
 }
 
 #[allow(clippy::too_many_arguments)]

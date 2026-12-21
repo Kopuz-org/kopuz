@@ -260,23 +260,59 @@ pub enum SampleRateMode {
     /// Reopen the device at each track's native rate (switches the DAC per
     /// track when rates differ).
     Source,
+    /// Lock the output stream to `Playback::fixed_sample_rate`.
+    Fixed,
 }
 
 impl SampleRateMode {
-    pub const ALL: &'static [Self] = &[Self::System, Self::Source];
+    pub const ALL: &'static [Self] = &[Self::System, Self::Source, Self::Fixed];
 
     pub const fn value_str(self) -> &'static str {
         match self {
             Self::System => "system",
             Self::Source => "source",
+            Self::Fixed => "fixed",
         }
     }
 
     pub fn from_value_str(value: &str) -> Self {
         match value {
             "source" => Self::Source,
+            "fixed" => Self::Fixed,
             _ => Self::System,
         }
+    }
+}
+
+pub const FIXED_SAMPLE_RATES: &[u32] = &[
+    44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
+];
+pub const DEFAULT_FIXED_SAMPLE_RATE: u32 = 48_000;
+pub const AUDIO_BUFFER_FRAMES_OPTIONS: &[u32] = &[0, 128, 256, 512, 1024, 2048, 4096];
+pub const MIN_AUDIO_BUFFER_FRAMES: u32 = 128;
+pub const MAX_AUDIO_BUFFER_FRAMES: u32 = 4096;
+
+fn default_fixed_sample_rate() -> u32 {
+    DEFAULT_FIXED_SAMPLE_RATE
+}
+
+fn valid_fixed_sample_rate(value: &u32, _: &()) -> garde::Result {
+    if FIXED_SAMPLE_RATES.contains(value) {
+        Ok(())
+    } else {
+        Err(garde::Error::new(
+            "fixed_sample_rate must be a standard rate (44.1 kHz to 384 kHz)",
+        ))
+    }
+}
+
+fn valid_audio_buffer_frames(value: &u32, _: &()) -> garde::Result {
+    if *value == 0 || (*value >= MIN_AUDIO_BUFFER_FRAMES && *value <= MAX_AUDIO_BUFFER_FRAMES) {
+        Ok(())
+    } else {
+        Err(garde::Error::new(
+            "audio_buffer_frames must be 0 (auto) or between 128 and 4096",
+        ))
     }
 }
 
@@ -890,11 +926,19 @@ pub struct Playback {
     #[serde(default)]
     #[garde(skip)]
     pub sample_rate_mode: SampleRateMode,
+    /// Output sample rate in Hz used when `sample_rate_mode` is `Fixed`.
+    #[serde(default = "default_fixed_sample_rate")]
+    #[garde(custom(valid_fixed_sample_rate))]
+    pub fixed_sample_rate: u32,
+    /// Preferred output buffer size in frames (`0` = automatic backend default, or 128..=4096).
+    #[serde(default)]
+    #[garde(custom(valid_audio_buffer_frames))]
+    pub audio_buffer_frames: u32,
     /// A cpal device id (`host:device`, e.g. `alsa:hw:CARD=0,DEV=0`); `None` follows the system default.
     #[serde(default)]
     #[garde(skip)]
     pub output_device: Option<String>,
-    /// Hold `output_device` alone, at each track's rate; only ALSA hardware devices can.
+    /// Hold `output_device` exclusively (WASAPI Exclusive, CoreAudio Hog, ALSA hardware, or wired Android DAC).
     #[serde(default)]
     #[garde(skip)]
     pub exclusive_output: bool,
@@ -925,6 +969,8 @@ impl Default for Playback {
             replay_gain: ReplayGainSettings::default(),
             device_change_behavior: DeviceChangeBehavior::Pause,
             sample_rate_mode: SampleRateMode::System,
+            fixed_sample_rate: DEFAULT_FIXED_SAMPLE_RATE,
+            audio_buffer_frames: 0,
             output_device: None,
             exclusive_output: false,
             stream_quality: StreamQuality::High,

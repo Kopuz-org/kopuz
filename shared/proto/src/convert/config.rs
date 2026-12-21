@@ -127,6 +127,7 @@ pub fn sample_rate_mode_to_proto(value: config::SampleRateMode) -> SampleRateMod
     match value {
         config::SampleRateMode::System => SampleRateMode::System,
         config::SampleRateMode::Source => SampleRateMode::Source,
+        config::SampleRateMode::Fixed => SampleRateMode::Fixed,
     }
 }
 
@@ -134,6 +135,7 @@ pub fn sample_rate_mode_from_proto(value: i32) -> config::SampleRateMode {
     match SampleRateMode::try_from(value).unwrap_or(SampleRateMode::Unspecified) {
         SampleRateMode::System => config::SampleRateMode::System,
         SampleRateMode::Source => config::SampleRateMode::Source,
+        SampleRateMode::Fixed => config::SampleRateMode::Fixed,
         SampleRateMode::Unspecified => config::SampleRateMode::default(),
     }
 }
@@ -501,6 +503,8 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         device_change_behavior: device_change_behavior_to_proto(playback.device_change_behavior)
             as i32,
         sample_rate_mode: sample_rate_mode_to_proto(playback.sample_rate_mode) as i32,
+        fixed_sample_rate: Some(playback.fixed_sample_rate),
+        audio_buffer_frames: Some(playback.audio_buffer_frames),
         output_device: playback.output_device.clone(),
         exclusive_output: playback.exclusive_output,
         titlebar_mode: titlebar_mode_to_proto(ui.titlebar_mode) as i32,
@@ -579,6 +583,10 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
             replay_gain: replay_gain_from_proto(value.replay_gain.as_ref()),
             device_change_behavior: device_change_behavior_from_proto(value.device_change_behavior),
             sample_rate_mode: sample_rate_mode_from_proto(value.sample_rate_mode),
+            fixed_sample_rate: value
+                .fixed_sample_rate
+                .unwrap_or(config::DEFAULT_FIXED_SAMPLE_RATE),
+            audio_buffer_frames: value.audio_buffer_frames.unwrap_or(0),
             output_device: value.output_device.clone(),
             exclusive_output: value.exclusive_output,
             stream_quality: stream_quality_from_proto(value.stream_quality),
