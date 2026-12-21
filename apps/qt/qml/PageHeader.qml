@@ -10,9 +10,10 @@ RowLayout {
 
     AppText {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         text: header.title
         color: Theme.m3onSurface
-        font.pixelSize: width < 180 ? Theme.font.title : Theme.material && header.width >= 880 ? Theme.font.display : Theme.font.headline
+        font.pixelSize: header.width - end.implicitWidth - header.spacing < 180 ? Theme.font.title : Theme.material && header.width >= 880 ? Theme.font.display : Theme.font.headline
         font.weight: Font.Bold
         elide: Text.ElideRight
     }

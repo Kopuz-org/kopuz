@@ -8,6 +8,6 @@ IconButton {
     icon: "playlist"
     toggle: true
     checked: !!Window.window?.libraryVisible
-    tip: Api.t("toggle_playlists_panel") + "  Ctrl+B"
+    tip: Api.t("toggle_playlists_panel") + "  " + Commands.keyLabel("Ctrl+B")
     onClicked: Window.window.toggleLibrary()
 }

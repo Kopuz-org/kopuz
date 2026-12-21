@@ -6,12 +6,14 @@ Rectangle {
     id: bar
     color: Theme.surface
     property bool dragWindow: false
+    property bool interactive: true
     readonly property bool integrated: Desktop.gnome && Desktop.titlebar === "custom"
     implicitHeight: integrated ? Math.max(47, Theme.font.larger + 24) : 64
 
     WindowDrag { visible: bar.dragWindow }
 
     RowLayout {
+        enabled: bar.interactive
         anchors.fill: parent
         anchors.leftMargin: 20
         anchors.rightMargin: 20
@@ -47,6 +49,8 @@ Rectangle {
         IconButton {
             visible: !bar.integrated
             icon: "settings"
+            toggle: true
+            checked: Nav.section === "settings"
             tip: Commands.tip("app.settings", Api.t("settings"))
             onClicked: Nav.go("settings")
         }

@@ -5,6 +5,8 @@ import Kopuz
 
 Rectangle {
     id: state
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     property bool waitingForSetup: false
     property bool onlineBefore: false
     property bool stalled: false
@@ -111,11 +113,18 @@ Rectangle {
             }
             TextButton {
                 objectName: "reconnectRetry"
-                visible: !state.starting
+                visible: !state.starting && !state.fatal
                 text: Api.t("retry_now")
                 kind: "text"
                 textColor: Theme.m3onSecondaryContainer
                 onClicked: Daemon.retry()
+            }
+            TextButton {
+                visible: state.fatal
+                text: Api.t("quit")
+                kind: "text"
+                textColor: Theme.m3onSecondaryContainer
+                onClicked: Qt.quit()
             }
         }
     }

@@ -8,24 +8,34 @@ Controls.Popup {
     objectName: "activityPopup"
     parent: Controls.Overlay.overlay
     focus: true
-    margins: Theme.spacing.normal
+    margins: Theme.spacing.normal + (parent?.Window.window?.shadowMargin || 0)
     padding: Theme.spacing.larger
-    width: Math.min(Theme.minimumPageWidth * 0.8, (parent?.width || 0) - 2 * margins)
-    height: Math.min(implicitHeight, (parent?.height || 0) - 2 * margins)
+    width: Math.min(Theme.minimumPageWidth * 0.8, Math.max(0, (parent?.width || 0) - 2 * margins))
+    height: Math.min(implicitHeight, Math.max(0, (parent?.height || 0) - 2 * margins))
+    property Item anchorItem: null
     readonly property var running: Object.values(Store.jobs)
     readonly property var entries: running.concat(Store.recentJobs)
     readonly property bool scanning: running.some(job => job.kind === "JOB_KIND_SCAN")
-    function show(anchor) {
-        const point = anchor.mapToItem(parent, anchor.width, anchor.height)
+    function reposition() {
+        if (!anchorItem || !parent) return
+        const point = anchorItem.mapToItem(parent, anchorItem.width, anchorItem.height)
         x = Math.max(margins, Math.min(point.x - width, parent.width - width - margins))
         y = Math.max(margins, Math.min(point.y + Theme.unit, parent.height - height - margins))
-        open()
     }
+    function show(anchor) {
+        anchorItem = anchor
+        reposition()
+        open()
+        Qt.callLater(reposition)
+    }
+    onHeightChanged: if (visible) reposition()
     onAboutToShow: Nav.openPopups += 1
     onClosed: Nav.openPopups = Math.max(0, Nav.openPopups - 1)
     Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
     background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
     contentItem: ColumnLayout {
+        LayoutMirroring.enabled: Api.rtl
+        LayoutMirroring.childrenInherit: true
         spacing: Theme.spacing.normal
         ScrollHeader {
             Layout.fillWidth: true

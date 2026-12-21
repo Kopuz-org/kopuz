@@ -4,6 +4,8 @@ import QtQuick.Layouts
 
 Item {
     id: banners
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     property real room: Infinity
     readonly property var active: [updateRow, networkRow, scanRow, playbackRow].filter(row => row.offered)
     readonly property bool compact: active.length > 1 && active.length * (Theme.toolbarButton + Theme.spacing.larger) > room

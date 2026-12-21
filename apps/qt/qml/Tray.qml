@@ -54,7 +54,7 @@ QtObject {
             if (wanted) retry.restart()
             break
         case "window":
-            if (window.visible && !Nav.mini) window.hide()
+            if (window.visible && window.visibility !== Window.Minimized && !Nav.mini) window.hide()
             else showWindow()
             break
         case "play": if (Store.track) Store.toggle(); break
@@ -72,7 +72,8 @@ QtObject {
             Nav.mini = false
             return
         }
-        window.show()
+        if (window.visibility === Window.Minimized) window.showNormal()
+        else window.show()
         window.raise()
         window.requestActivate()
     }

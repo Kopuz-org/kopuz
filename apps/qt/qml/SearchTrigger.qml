@@ -15,7 +15,7 @@ Item {
         anchors.centerIn: parent
         visible: trigger.compact
         icon: "search"
-        size: trigger.implicitHeight
+        size: Math.min(trigger.width > 0 ? trigger.width : trigger.implicitHeight, trigger.height > 0 ? trigger.height : trigger.implicitHeight)
         tip: Commands.tip("app.palette", trigger.label)
         onClicked: Nav.paletteRequested("")
     }

@@ -4,6 +4,8 @@ import QtQuick.Layouts
 
 Rectangle {
     id: tips
+    LayoutMirroring.enabled: Api.rtl
+    LayoutMirroring.childrenInherit: true
     readonly property string shortcut: Commands.keyLabel(Commands.get("app.palette")?.keys[0] || "")
     implicitWidth: Theme.minimumPageWidth * 0.65
     implicitHeight: body.implicitHeight + 2 * Theme.spacing.larger

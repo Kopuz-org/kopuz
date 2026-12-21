@@ -12,13 +12,14 @@ FocusScope {
     Component.onCompleted: source = Store.sourceId
     property bool frozen: false
     property bool awaiting: false
+    property bool readsActive: false
     property int generation: 0
     readonly property bool snapshot: cover.status === Image.Ready
     property bool settled: false
     readonly property bool waiting: awaiting || !settled || Api.initialReads > 0
     onWaitingChanged: if (!waiting && frozen) Qt.callLater(whenReady)
     function whenReady() { if (frozen && !waiting) reveal() }
-    Component.onDestruction: if (frozen) Api.endPageReads()
+    Component.onDestruction: if (readsActive) { readsActive = false; Api.endPageReads() }
     Binding { target: Nav; property: "depth"; value: host.depth }
 
     Component {
@@ -62,7 +63,7 @@ FocusScope {
         if (!frozen && changed && Theme.spatial) {
             fade.target = target
             slide.target = target.shift
-            slide.from = direction * Theme.spacing.large
+            slide.from = direction * (Api.rtl ? -1 : 1) * Theme.spacing.large
             enter.start()
         }
     }
@@ -109,12 +110,16 @@ FocusScope {
         freeze(false)
         const old = recent.filter(loader => !loader.survives)
         recent = recent.filter(loader => loader.survives)
+        if (selected && !selected.survives) selected = null
         if (frozen) {
             settled = false
             awaiting = false
             patience.restart()
             settle.restart()
-            Api.beginPageReads()
+            if (!readsActive) {
+                readsActive = true
+                Api.beginPageReads()
+            }
             Qt.callLater(host.show)
         }
         for (const loader of old) loader.destroy()
@@ -125,7 +130,10 @@ FocusScope {
         settle.stop()
         settled = false
         awaiting = false
-        Api.endPageReads()
+        if (readsActive) {
+            readsActive = false
+            Api.endPageReads()
+        }
         if (snapshot && Theme.spatial) leave.start()
         else release()
     }

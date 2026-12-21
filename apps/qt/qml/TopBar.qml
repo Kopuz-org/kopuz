@@ -5,6 +5,7 @@ import QtQuick.Layouts
 Rectangle {
     id: bar
     property bool dragWindow: false
+    property bool interactive: true
     readonly property bool integrated: Desktop.gnome && Desktop.titlebar === "custom"
     implicitHeight: integrated ? Math.max(47, Theme.font.larger + 24) : Theme.toolbarButton + Theme.spacing.larger
     color: Theme.surface
@@ -22,17 +23,8 @@ Rectangle {
     readonly property var browse: (Store.capabilities.pages || [])
         .filter(page => !(page.label && page.label.value === "home"))
 
-    Rectangle {
-        visible: !Theme.material && !(Desktop.gnome && bar.dragWindow)
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.rightMargin: bar.parent ? bar.width - bar.parent.width : 0
-        anchors.bottom: parent.bottom
-        height: 1
-        color: Theme.outlineVariant
-    }
-
     RowLayout {
+        enabled: bar.interactive
         anchors.fill: parent
         anchors.leftMargin: 10
         anchors.rightMargin: 10
@@ -41,7 +33,7 @@ Rectangle {
         IconButton {
             visible: bar.sidebar
             icon: "menu"
-            size: 30
+            size: Theme.toolbarButton
             toggle: true
             checked: !Nav.sidebarHidden
             tip: Api.t("toggle_sidebar")
@@ -88,7 +80,7 @@ Rectangle {
         Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
 
         DockToggle { visible: bar.sidebar }
-        StatusCluster { compact: bar.integrated || (bar.sections.length > 6 && bar.width < 940) }
+        StatusCluster { id: statusCluster; compact: bar.integrated || bar.width < 940 }
         OfflineChip { compact: bar.width < 1160 }
         SourceButton {
             id: source
@@ -98,9 +90,9 @@ Rectangle {
             Layout.leftMargin: 4
         }
         IconButton {
-            visible: !bar.integrated
+            visible: !bar.integrated && !statusCluster.compact
             icon: "settings"
-            size: 32
+            size: Theme.toolbarButton
             toggle: true
             checked: Nav.section === "settings"
             tip: Commands.tip("app.settings", Api.t("settings"))
@@ -128,6 +120,7 @@ Rectangle {
             StateLayer {
                 id: tabArea
                 radius: parent.radius
+                color: tab.selected && (Theme.material || Theme.system) ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 label: tab.label
                 focusable: tab.chevron
                 role: focusable ? Accessible.Button : Accessible.PageTab
@@ -155,12 +148,12 @@ Rectangle {
             Icon {
                 name: tab.icon
                 size: 16
-                color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+                color: tab.selected ? (Theme.material || Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.m3onSurfaceVariant
             }
             AppText {
                 visible: bar.labels
                 text: tab.label
-                color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+                color: tab.selected ? (Theme.material || Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.normal
                 font.weight: tab.selected ? Font.DemiBold : Font.Normal
             }

@@ -4,10 +4,11 @@ import QtQuick.Layouts
 
 Rectangle {
     id: sidebar
+    property bool onRight: false
     LayoutMirroring.enabled: Api.rtl
     LayoutMirroring.childrenInherit: true
-    implicitWidth: UiPrefs.tileWidth
-    implicitHeight: scroller.contentHeight
+    implicitWidth: Math.max(196, Math.min(260, UiPrefs.defaults.panelWidth))
+    implicitHeight: scroller.contentHeight + (panelButton.visible ? panelButton.height + 2 * Theme.unit : 0)
     color: Theme.surface
 
     readonly property var entries: {
@@ -28,7 +29,7 @@ Rectangle {
         .filter(page => !(page.label && page.label.value === "home"))
 
     Rectangle {
-        anchors.right: parent.right
+        x: sidebar.onRight ? 0 : sidebar.width - 1
         width: 1
         height: parent.height
         color: Theme.outlineVariant
@@ -45,7 +46,8 @@ Rectangle {
         id: scroller
         anchors.fill: parent
         anchors.bottomMargin: panelButton.visible ? panelButton.height + 2 * Theme.unit : 0
-        anchors.rightMargin: 1
+        anchors.leftMargin: sidebar.onRight ? 1 : 0
+        anchors.rightMargin: sidebar.onRight ? 0 : 1
         contentHeight: column.implicitHeight + column.y * 2
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -115,7 +117,7 @@ Rectangle {
                 visible: !Nav.hasBar
                 Layout.alignment: Qt.AlignHCenter
             }
-            OfflineChip { visible: !Nav.hasBar && Store.offline; Layout.alignment: Qt.AlignHCenter }
+            OfflineChip { visible: !Nav.hasBar && Store.offline; compact: sidebar.width < 180; Layout.alignment: Qt.AlignHCenter }
             SourceButton {
                 visible: !Nav.hasBar && Store.config.showSourceToggle !== false
                 Layout.fillWidth: true
@@ -162,6 +164,7 @@ Rectangle {
                 focusable: !row.roving
                 role: focusable ? Accessible.Button : Accessible.PageTab
                 radius: parent.radius
+                color: row.selected && Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 label: row.label
                 onClicked: mouse => {
@@ -181,12 +184,12 @@ Rectangle {
                 visible: row.icon.length > 0
                 name: row.icon
                 size: Theme.navIcon
-                color: row.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+                color: row.selected ? (Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.m3onSurfaceVariant
             }
             AppText {
                 Layout.fillWidth: true
                 text: row.label
-                color: row.selected ? Theme.m3onSurface : Theme.alpha(Theme.m3onSurface, 0.85)
+                color: row.selected ? (Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.alpha(Theme.m3onSurface, 0.85)
                 font.pixelSize: Theme.font.normal
                 font.weight: row.selected ? Font.DemiBold : Font.Medium
                 elide: Text.ElideRight

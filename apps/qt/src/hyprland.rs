@@ -208,7 +208,7 @@ impl qobject::Hyprland {
     }
 
     fn shortcut_app(&self) -> QString {
-        QString::from(APP_ID)
+        QString::from(&app_id())
     }
 
     fn export_colors(&self, colors: &QString) -> QString {
@@ -323,7 +323,7 @@ mod portal {
     ) -> ashpd::Result<()> {
         // Outside a sandbox the portal only knows the app by the id registered here;
         // Hyprland lists the shortcuts under it. A second registration is refused, which is fine.
-        if let Ok(app) = ashpd::AppID::try_from(super::APP_ID)
+        if let Ok(app) = ashpd::AppID::try_from(super::app_id().as_str())
             && let Err(error) = ashpd::register_host_app(app).await
         {
             tracing::debug!(%error, "the portal did not register the app id");
@@ -429,7 +429,9 @@ fn queue(
 
 // Its own id beside the GPUI app's moe.kopuz.kopuz, so both can be installed: the desktop file,
 // the Wayland app id and the owner of its portal shortcuts.
-const APP_ID: &str = "moe.kopuz.kopuz.qt";
+fn app_id() -> String {
+    format!("{}.qt", config::flavor::Flavor::current().app_id())
+}
 
 fn reloaded(thread: &CxxQtThread<qobject::Hyprland>) {
     let overlay = OVERLAY.lock().ok().and_then(|overlay| overlay.clone());
