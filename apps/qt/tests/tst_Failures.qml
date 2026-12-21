@@ -224,7 +224,7 @@ TestCase {
         const page = createTemporaryObject(settings, test, {width:799,height:600})
         verify(page.compact)
         page.width = 800
-        compare(page.compact, data.tag === "material")
+        verify(!page.compact)
         const pane = createTemporaryObject(playback, test)
         const smart = findChild(pane, "smartCrossfade")
         verify(!smart.visible)

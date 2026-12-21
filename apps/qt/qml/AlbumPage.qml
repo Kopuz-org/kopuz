@@ -103,10 +103,11 @@ ScrollPage {
     }
 
     readonly property string barTitle: hero.title
+    LoadingHero { visible: !page.broken && !hero.visible }
     Hero {
         id: hero
         viewportHeight: page.height - page.controls
-        visible: !page.broken
+        visible: !page.broken && (page.loaded || !!page.album || page.tracks.length > 0)
         artwork: page.album ? page.album.artwork || null : page.tracks.length > 0 ? page.tracks[0].artwork || null : null
         kicker: Api.t("album")
         openSubtitle: page.album?.artistKey ? () => Nav.openArtist(page.album.artistKey, page.album.artist) : null

@@ -22,8 +22,10 @@ ScrollPage {
 
     function nudge(by) {
         const at = column.current
-        if (at >= 0 && at + by >= 0 && at + by < page.tracks.length)
+        if (at >= 0 && at + by >= 0 && at + by < page.tracks.length) {
             page.move(at, at + by)
+            column.current = at + by
+        }
     }
     Shortcut { sequence: "Alt+Up"; enabled: page.reorderable && column.activeFocus && column.selection.count <= 1; onActivated: page.nudge(-1) }
     Shortcut { sequence: "Alt+Down"; enabled: page.reorderable && column.activeFocus && column.selection.count <= 1; onActivated: page.nudge(1) }

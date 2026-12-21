@@ -8,26 +8,36 @@ Controls.Popup {
     objectName: "sourcePopup"
     parent: Controls.Overlay.overlay
     focus: true
-    margins: Theme.spacing.normal
+    margins: Theme.spacing.normal + (parent?.Window.window?.shadowMargin || 0)
     padding: Theme.spacing.normal
-    width: Math.min(Theme.minimumPageWidth * 0.65, (parent?.width || 0) - 2 * margins)
-    height: Math.min(implicitHeight, (parent?.height || 0) - 2 * margins)
+    width: Math.min(Theme.minimumPageWidth * 0.65, Math.max(0, (parent?.width || 0) - 2 * margins))
+    height: Math.min(implicitHeight, Math.max(0, (parent?.height || 0) - 2 * margins))
+    property Item anchorItem: null
     readonly property var active: Store.activeSource
     readonly property bool waiting: !!active && Store.browserSource === active.id
     readonly property bool checking: !!Store.switchingTo || active?.state === "SOURCE_STATE_CHECKING"
     readonly property bool disconnected: ["SOURCE_STATE_AUTH_EXPIRED", "SOURCE_STATE_OFFLINE"].includes(active?.state)
-    function show(anchor) {
-        const point = anchor.mapToItem(parent, anchor.width, anchor.height)
+    function reposition() {
+        if (!anchorItem || !parent) return
+        const point = anchorItem.mapToItem(parent, anchorItem.width, anchorItem.height)
         x = Math.max(margins, Math.min(point.x - width, parent.width - width - margins))
         y = Math.max(margins, Math.min(point.y + Theme.unit, parent.height - height - margins))
+    }
+    function show(anchor) {
+        anchorItem = anchor
+        reposition()
         scroller.contentY = 0
         open()
+        Qt.callLater(reposition)
     }
+    onHeightChanged: if (visible) reposition()
     onAboutToShow: Nav.openPopups += 1
     onClosed: Nav.openPopups = Math.max(0, Nav.openPopups - 1)
     Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
     background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
     contentItem: ColumnLayout {
+        LayoutMirroring.enabled: Api.rtl
+        LayoutMirroring.childrenInherit: true
         spacing: Theme.unit
         ScrollHeader {
             Layout.fillWidth: true

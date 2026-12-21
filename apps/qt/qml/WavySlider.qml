@@ -2,6 +2,8 @@ import QtQuick
 
 Item {
     id: slider
+    LayoutMirroring.enabled: false
+    LayoutMirroring.childrenInherit: true
     readonly property bool classic: !Theme.material
     property real value: 0
     property bool wavy: false
@@ -103,12 +105,12 @@ Item {
         }
     }
 
-    readonly property real activeEnd: classic ? handleX : Math.max(0, handleX - 2 - gap)
-    readonly property real restStart: classic ? 0 : Math.min(width, handleX + 2 + gap)
+    readonly property real activeEnd: scanning ? 0 : (classic ? handleX : Math.max(0, handleX - 2 - gap))
+    readonly property real restStart: scanning ? 0 : (classic ? 0 : Math.min(width, handleX + 2 + gap))
 
     Rectangle {
         id: flat
-        visible: slider.amplitude <= 0.01 && width > 1
+        visible: !slider.scanning && slider.amplitude <= 0.01 && width > 1
         anchors.verticalCenter: parent.verticalCenter
         width: slider.activeEnd
         height: slider.track
@@ -122,7 +124,7 @@ Item {
     Canvas {
         id: wave
         anchors.fill: parent
-        visible: slider.amplitude > 0.01
+        visible: !slider.scanning && slider.amplitude > 0.01
         renderStrategy: Canvas.Cooperative
         onPaint: {
             const context = getContext("2d")
@@ -130,7 +132,7 @@ Item {
             const end = slider.activeEnd
             const mix = slider.amplitude / slider.waveAmplitude
             const thickness = slider.track + (slider.waveThickness - slider.track) * Math.min(1, mix)
-            if (end <= thickness / 2)
+            if (end <= thickness)
                 return
             const middle = height / 2
             const k = Math.PI * 2 / slider.wavelength

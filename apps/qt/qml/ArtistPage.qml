@@ -231,7 +231,7 @@ ScrollPage {
         }
     }
 
-    RowLayout {
+    Flow {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.large
         Layout.rightMargin: Theme.spacing.large
@@ -244,7 +244,6 @@ ScrollPage {
             value: page.section
             onChosen: value => page.choose(value)
         }
-        Item { Layout.fillWidth: true }
         TextButton {
             visible: page.albumView
             kind: "outlined"

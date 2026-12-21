@@ -53,7 +53,7 @@ Rectangle {
             tip: Api.t("clear")
             visible: input.text.length > 0
             icon: "close"
-            size: field.size - 12
+            size: Math.max(20, field.height - 8)
             onClicked: input.text = ""
         }
     }

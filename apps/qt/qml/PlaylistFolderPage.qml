@@ -4,6 +4,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: page
     required property string folderId
+    readonly property string barTitle: contents.folder ? contents.folder.name : ""
     readonly property alias scrollEdges: contents.scrollEdges
     spacing: Theme.spacing.normal
     RowLayout {
@@ -17,6 +18,7 @@ ColumnLayout {
         AppText {
             Layout.fillWidth: true
             text: contents.folder ? contents.folder.name : ""
+            color: Theme.m3onSurface
             font.pixelSize: Theme.font.title
             font.weight: Font.DemiBold
             elide: Text.ElideRight

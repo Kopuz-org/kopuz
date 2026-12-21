@@ -70,7 +70,7 @@ Item {
             }, error => {
                 if (!page || mine !== page.serial)
                     return
-                if (type === "CATALOG_ITEM_PLAYLIST") {
+                if (type === "CATALOG_ITEM_PLAYLIST" && error.code !== 16 && error.code !== 9) {
                     ask("CATALOG_ITEM_ALBUM")
                     return
                 }
@@ -384,7 +384,7 @@ Item {
         RowLayout {
             anchors.fill: parent
             anchors.margins: Theme.spacing.small
-            anchors.leftMargin: Theme.spacing.extraLarge
+            anchors.leftMargin: Theme.spacing.extraLarge + (Theme.material && !Store.materialTopBar && Nav.depth > 1 ? Theme.spacing.extraLarge * 2 : 0)
             anchors.rightMargin: Theme.spacing.extraLarge
             spacing: Theme.spacing.normal
             Cover {

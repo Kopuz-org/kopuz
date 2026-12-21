@@ -55,9 +55,10 @@ QtObject {
             Api.t("qt_corner_radius"), Api.t("qt_spacing"), Api.t("qt_hero_image"),
             Api.t("qt_hero_height"), Api.t("qt_dial_rows"),
             Api.t("interface_general"), Api.t("qt_interface_file"), Api.t("interface_motion"), Api.t("interface_accent"),
+            Api.t("accent"),
             (Theme.accentMode === "on") && Api.t("interface_ambient"), Api.t("interface_scale"),
             Api.t("interface_page_width"), Api.t("interface_font"), Api.t("interface_similar_artists"),
-            Api.t("show_source_toggle"), Api.t("show_row_images"), (!Theme.material) && Api.t("settings_layout"),
+            Api.t("show_source_toggle"), Api.t("show_row_images"), Api.t("settings_layout"),
             !Desktop.mac && Api.t("titlebar_mode"), !Desktop.touchNavigation && Api.t("keyboard_shortcuts"),
             !Desktop.touchNavigation && Api.t("shortcuts_editor_hint"),
             Api.t("interface_nav"), !Theme.sectioned && Api.t("interface_nav_position"),
@@ -75,7 +76,7 @@ QtObject {
             Api.t("interface_sheet"), Api.t("fullscreen_use_player_bar"), Api.t("interface_sheet_tab"),
             Api.t("interface_sheet_side"), Api.t("interface_queue_side"), Api.t("qt_queue_width"),
             Api.t("qt_lyrics_width"), Api.t("interface_queue_style"), Api.t("interface_lyrics_size"),
-            Api.t("interface_sheet_backdrop"), Api.t("interface_player_cover"), Api.t("interface_library"),
+            Api.t("interface_sheet_backdrop"), Api.t("interface_library"),
             Api.t("library_density"), Api.t("library_default_view"), Api.t("library_tile_size"), Api.t("home"),
             Api.t("interface_palette"), Api.t("palette_history"), Api.t("palette_recents"),
             Api.t("palette_current_track_first"), Api.t("interface_notifications"),
@@ -124,7 +125,8 @@ QtObject {
             !Store.activeSource.permanent && Api.t("mac_remove_the_selected_source")] : [],
         account: [Api.t("hub_account"), Api.t("hub_server_url"), Api.t("hub_sync_enabled"),
             Api.t("hub_remote_control_enabled"), Hub.signedIn && !Hub.isPublic && Api.t("hub_passkeys"),
-            Hub.signedIn && Api.t("hub_key_title"), Hub.signedIn && Api.t("hub_devices")]
+            Hub.signedIn && Api.t("hub_key_title"), Hub.signedIn && Api.t("hub_devices")],
+        integrations: [Api.t("mac_integrations"), Api.t("radio_registries")]
     })
 
     readonly property var entries: {

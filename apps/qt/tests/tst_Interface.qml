@@ -143,14 +143,15 @@ TestCase {
         const view = createTemporaryObject(settings, test)
         const pane = findChild(view, "settingsPane")
         const menu = findChild(view, "settingsCategories")
+        const rail = findChild(view, "settingsRail")
         tryVerify(() => pane.item && pane.item.contentHeight > 2000)
-        verify(view.compact && menu.visible)
+        verify(!view.compact && rail && rail.visible && !menu.visible)
         verify(pane.width > 500 && pane.height > 400)
         view.width = 480
         tryVerify(() => view.compact && menu.visible && pane.width <= 480)
         view.width = 980
         Store.configView = { config: { settingsLayout: "SETTINGS_LAYOUT_TOP_BAR" } }
-        tryVerify(() => view.compact && pane.width > 900)
+        tryVerify(() => view.compact && menu.visible && pane.width > 500)
     }
 
     Component {

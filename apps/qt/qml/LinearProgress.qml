@@ -8,17 +8,19 @@ Item {
     Accessible.name: indeterminate ? Api.t("mac_loading") : Math.round(value * 100) + "%"
     implicitHeight: 4
 
+    readonly property real fraction: Math.max(0, Math.min(1, bar.value))
+    readonly property real gap: fraction > 0 && fraction < 1 ? 4 : 0
     Rectangle {
-        visible: !bar.indeterminate
-        width: Math.max(0, Math.min(1, bar.value)) * (bar.width - 4)
+        visible: !bar.indeterminate && width > 0
+        width: bar.fraction * Math.max(0, bar.width - bar.gap)
         height: parent.height
         radius: height / 2
         color: Theme.primaryIndicator
         Behavior on width { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
     }
     Rectangle {
-        visible: !bar.indeterminate
-        x: Math.max(0, Math.min(1, bar.value)) * (bar.width - 4) + 4
+        visible: !bar.indeterminate && width > 0
+        x: bar.fraction * Math.max(0, bar.width - bar.gap) + bar.gap
         width: Math.max(0, bar.width - x)
         height: parent.height
         radius: height / 2

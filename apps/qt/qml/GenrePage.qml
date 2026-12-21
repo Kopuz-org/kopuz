@@ -67,6 +67,7 @@ ScrollPage {
             Math.min(180, page.height - page.controls - page.topPadding - page.gap - actions.implicitHeight - Theme.spacing.extraLarge))
         radius: Theme.rounding.extraLarge
         color: GenreColors.of(page.genre)
+        readonly property color ink: Theme.readable("white", color)
         ColumnLayout {
             id: summary
             anchors.left: parent.left
@@ -76,14 +77,14 @@ ScrollPage {
             spacing: 4
             AppText {
                 text: Api.t("genre")
-                color: Qt.rgba(1, 1, 1, 0.8)
+                color: Theme.alpha(parent.parent.ink, 0.85)
                 font.pixelSize: Theme.font.normal
                 font.weight: Font.DemiBold
             }
             AppText {
                 Layout.fillWidth: true
                 text: page.genre
-                color: "white"
+                color: parent.parent.ink
                 font.pixelSize: Theme.font.display
                 font.weight: Font.Bold
                 elide: Text.ElideRight
@@ -91,7 +92,7 @@ ScrollPage {
             AppText {
                 visible: page.loaded
                 text: Api.t("track_count", { count: page.tracks.length })
-                color: Qt.rgba(1, 1, 1, 0.8)
+                color: Theme.alpha(parent.parent.ink, 0.85)
                 font.pixelSize: Theme.font.normal
             }
         }

@@ -110,7 +110,7 @@ Rectangle {
 
     IconButton {
         id: closeButton
-        x: Api.rtl ? player.width - width - player.inset : player.inset + player.leadingInset
+        x: Api.rtl ? player.width - width - player.inset - player.leadingInset : player.inset + player.leadingInset
         y: player.inset
         icon: "expand_more"
         kind: "tonal"
@@ -131,9 +131,10 @@ Rectangle {
         ColumnLayout {
             id: column
             objectName: "sheetStage"
-            readonly property real available: layout.width - (player.stacked ? 0 : layout.extent)
+            readonly property real revealReserve: player.folded && !player.stacked ? revealButton.width + Theme.spacing.normal : 0
+            readonly property real available: Math.max(0, layout.width - (player.stacked ? 0 : layout.extent + revealReserve))
             width: Math.min(available, Theme.font.normal * 44 * Math.min(1.4, player.zoom))
-            x: (available - width) / 2 + (player.onLeft && !player.stacked ? layout.extent : 0)
+            x: (available - width) / 2 + (player.onLeft && !player.stacked ? layout.extent + revealReserve : 0)
             height: layout.height - (player.stacked ? layout.extent + (player.folded ? revealButton.height : 0) : 0)
             spacing: player.tight ? Theme.unit / 2 : Theme.spacing.small
 
@@ -249,8 +250,9 @@ Rectangle {
                 }
                 Link {
                     objectName: "sheetAlbum"
+                    clickable: !!player.song?.albumId
                     text: player.song?.album || ""
-                    onOpen: Nav.openAlbum(player.song.albumId, player.song.album)
+                    onOpen: if (player.song?.albumId) Nav.openAlbum(player.song.albumId, player.song.album)
                 }
             }
             Link {
@@ -375,15 +377,17 @@ Rectangle {
     }
     component Link: AppText {
         id: link
+        property bool clickable: true
         signal open()
         visible: !!text
         Layout.minimumWidth: 0
-        color: hit.containsMouse ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+        color: link.clickable && hit.containsMouse ? Theme.m3onSurface : Theme.m3onSurfaceVariant
         font.pixelSize: player.tight ? Theme.font.normal : Theme.font.larger
-        font.underline: hit.containsMouse
+        font.underline: link.clickable && hit.containsMouse
         elide: Text.ElideRight
         StateLayer {
             id: hit
+            disabled: !link.clickable
             label: link.text
             onActivated: {
                 player.close()

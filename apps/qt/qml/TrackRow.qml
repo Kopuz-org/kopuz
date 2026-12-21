@@ -62,6 +62,7 @@ Item {
     readonly property color ink: Theme.material && selected ? Theme.m3onPrimaryContainer
         : Theme.material && current ? (Theme.useArtworkAccent ? Theme.m3onPrimaryContainer : Theme.m3onSecondaryContainer) : Theme.m3onSurface
     readonly property color detail: Theme.material && (current || selected) ? ink : Theme.m3onSurfaceVariant
+    readonly property color rowFill: Theme.material ? (selected || (current && Theme.useArtworkAccent) ? Theme.primaryContainer : current ? Theme.secondaryContainer : Theme.surfaceContainerLow) : Theme.textGround
     readonly property bool favorite: Store.isFavorite(track.key)
 
     implicitHeight: table ? table.rowHeight : Math.max(Theme.trackHeight, Theme.font.normal * 2.5 + 10)
@@ -256,7 +257,7 @@ Item {
         IconButton {
             icon: row.favorite ? "favorite" : "favorite_border"
             size: 32
-            iconColor: row.favorite ? (Theme.material ? Theme.readable(Theme.tertiary, Theme.textGround, 3) : Theme.primaryIndicator) : Theme.m3onSurfaceVariant
+            iconColor: row.favorite ? (Theme.material ? Theme.readable(Theme.tertiary, row.rowFill, 3) : Theme.primaryIndicator) : row.detail
             tip: row.favorite ? Api.t("remove_from_favorites") : Api.t("add_to_favorites")
             focusable: true
             opacity: row.favorite || area.containsMouse || containsMouse || focused ? 1 : 0
@@ -266,6 +267,7 @@ Item {
         IconButton {
             objectName: "trackActions"
             icon: "more"
+            iconColor: row.detail
             size: Theme.spacing.extraLarge
             tip: Api.t("palette_hint_actions")
             opacity: row.hovered || containsMouse || focused ? 1 : 0

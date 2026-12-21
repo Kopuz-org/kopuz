@@ -13,12 +13,13 @@ QtObject {
     property bool selectable: true
     property bool active: false
     property var keys: ({})
+    property var excluded: ({})
     property var rangeBase: null
     property int anchor: -1
     property bool everything: false
     property bool resolving: false
     property int revision: 0
-    readonly property int count: everything ? total : Object.keys(keys).length
+    readonly property int count: everything ? Math.max(0, total - Object.keys(excluded).length) : Object.keys(keys).length
     readonly property bool complete: rows.length === total
     signal cursor(int index)
 
@@ -37,7 +38,7 @@ QtObject {
     }
 
     function has(key) {
-        return everything || keys[key] === true
+        return everything ? excluded[key] !== true : keys[key] === true
     }
 
     function clear() {
@@ -45,6 +46,7 @@ QtObject {
         resolving = false
         everything = false
         keys = {}
+        excluded = {}
         rangeBase = null
         anchor = -1
         if (Nav.selection === selection)
@@ -56,6 +58,7 @@ QtObject {
         resolving = false
         everything = false
         keys = next
+        excluded = {}
         if (count > 0)
             Nav.take(selection)
         else
@@ -104,10 +107,30 @@ QtObject {
             return true
         }
         if (count || (modifiers & Qt.ControlModifier)) {
+            if (everything && !complete) {
+                const nextExcluded = Object.assign({}, excluded)
+                const id = idFor(row)
+                if (nextExcluded[id] === true) {
+                    delete nextExcluded[id]
+                    anchor = index
+                } else {
+                    nextExcluded[id] = true
+                }
+                revision++
+                resolving = false
+                rangeBase = null
+                excluded = nextExcluded
+                if (count > 0)
+                    Nav.take(selection)
+                else
+                    clear()
+                return true
+            }
             const next = Object.assign({}, keys)
             if (everything && complete)
                 for (const item of rows)
-                    next[idFor(item)] = true
+                    if (excluded[idFor(item)] !== true)
+                        next[idFor(item)] = true
             if (next[idFor(row)] === true)
                 delete next[idFor(row)]
             else {

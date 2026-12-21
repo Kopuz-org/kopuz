@@ -17,7 +17,7 @@ Rectangle {
     readonly property real edge: Theme.spacing.larger * factor
     readonly property real gap: Theme.unit * factor
     readonly property real stride: buttonSize + gap
-    readonly property real level: Theme.font.normal * 7 * factor
+    readonly property real level: Theme.font.normal * 6.5 * factor
     readonly property bool wantsQueue: UiPrefs.values.queue || Nav.playerPaneOpen("queue")
     readonly property bool wantsLyrics: UiPrefs.values.lyrics || Nav.playerPaneOpen("lyrics")
     readonly property bool plugins: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length > 0
@@ -25,7 +25,7 @@ Rectangle {
     readonly property int fixed: 2 + Number(output.visible) + Number(playOn.visible) + Number(plugins) + Number(quick) + Number(UiPrefs.values.volume)
     readonly property real sideRoom: stacked ? width - 2 * edge - infoMin : (width - centerWidth) / 2 - 2 * edge
     readonly property real infoMin: UiPrefs.coverSize + buttonSize + Theme.font.normal * 8 * factor
-    readonly property real centerWidth: Theme.sectioned ? Math.max(transport.implicitWidth + edge + Theme.font.normal * 12, width * 0.42) : Math.max(transport.implicitWidth, Math.min(width * 0.36, Theme.font.normal * 44))
+    readonly property real centerWidth: Theme.sectioned ? Math.max(transport.implicitWidth + edge + Theme.font.normal * 12, width * 0.42) : Math.max(transport.implicitWidth, Math.min(width * 0.32, Theme.font.normal * 36))
     readonly property real spare: sideRoom - fixed * stride
     readonly property bool showLyrics: wantsLyrics && spare >= (1 + Number(wantsQueue)) * stride + (UiPrefs.values.volume ? level + gap : 0)
     readonly property bool showLevel: UiPrefs.values.volume && spare >= Number(wantsQueue) * stride + level + gap
@@ -103,7 +103,7 @@ Rectangle {
             iconColor: picker.wireless ? Theme.primaryText : Theme.m3onSurfaceVariant
             size: bar.buttonSize
             tip: Api.t("output_route_playing_on", { device: picker.route?.name || "" })
-            onClicked: picker.show(output, false)
+            onClicked: picker.visible && !picker.remote ? picker.close() : picker.show(output, false)
         }
         IconButton {
             id: playOn
@@ -113,7 +113,7 @@ Rectangle {
             iconColor: Store.externalDevice ? Theme.primaryText : Theme.m3onSurfaceVariant
             size: bar.buttonSize
             tip: Api.t("external_play_on")
-            onClicked: picker.show(playOn, true)
+            onClicked: picker.visible && picker.remote ? picker.close() : picker.show(playOn, true)
         }
         IconButton {
             visible: bar.plugins
@@ -133,7 +133,7 @@ Rectangle {
             toggle: true
             checked: popover.visible
             tip: Api.t("integration_controls")
-            onClicked: popover.open()
+            onClicked: popover.visible ? popover.close() : popover.open()
         }
         IconButton {
             visible: bar.showLyrics
@@ -191,7 +191,8 @@ Rectangle {
         id: popover
         objectName: "quickControls"
         parent: quickButton
-        x: quickButton.width - width
+        closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
+        x: Api.rtl ? 0 : quickButton.width - width
         y: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP" ? quickButton.height + bar.edge : -height - bar.edge
         focus: true
         width: Math.min(bar.width - bar.edge * 2, Theme.font.normal * 34)

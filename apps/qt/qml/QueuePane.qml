@@ -218,8 +218,10 @@ Item {
                     queuePane.play(at)
                 else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)
                     QueueState.remove(at)
-                else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))
-                    Nav.menu(queuePane.options(at), currentItem, 0, currentItem.height)
+                else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                    if (currentItem)
+                        Nav.menu(queuePane.options(at), currentItem, 0, currentItem.height)
+                }
                 else
                     return
                 event.accepted = true

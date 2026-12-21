@@ -14,6 +14,7 @@ Dialog {
     readonly property bool busy: starting || jobId !== ""
     icon: "album"
     title: Api.t("cd_rip_flac")
+    onOpened: if (!busy) { outcome = ""; failed = false }
 
     function start() {
         if (busy || !output.trim() || !tracks.length)

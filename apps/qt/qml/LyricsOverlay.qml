@@ -10,12 +10,12 @@ Window {
     readonly property var lines: tracker.lines
     readonly property int activeIndex: tracker.active
     readonly property string current: activeIndex >= 0 && activeIndex < lines.length ? lines[activeIndex].text : ""
-    readonly property string upcoming: activeIndex + 1 >= 0 && activeIndex + 1 < lines.length ? lines[activeIndex + 1].text : ""
+    readonly property string upcoming: activeIndex >= 0 && activeIndex + 1 < lines.length ? lines[activeIndex + 1].text : ""
 
     title: Application.displayName + " · " + Api.t("qt_lyrics")
     onTitleChanged: if (visible) place()
     width: Math.min(1100, Math.round(Screen.width * 0.7))
-    height: 150
+    height: Math.max(150, textColumn.implicitHeight + 24)
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
     visible: false
@@ -39,6 +39,7 @@ Window {
     }
 
     Column {
+        id: textColumn
         anchors.centerIn: parent
         width: parent.width - 48
         spacing: 6

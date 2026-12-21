@@ -7,7 +7,23 @@ Flow {
     readonly property bool tracks: ["songs", "favorites"].includes(Nav.libraryTab)
     readonly property bool albums: tracks || Nav.libraryTab === "albums"
     readonly property string search: filters.search || ""
-    readonly property bool narrowed: Object.keys(filters).length > 0
+    function forTab(tab, source = filters) {
+        const tracksTab = ["songs", "favorites"].includes(tab)
+        const albumsTab = tracksTab || tab === "albums"
+        const kept = {}
+        if (source.search) kept.search = source.search
+        if (albumsTab) {
+            if (source.genre) kept.genre = source.genre
+            if (source.decade !== undefined) kept.decade = source.decade
+        }
+        if (tracksTab) {
+            if (tab === "songs" && source.favorite) kept.favorite = source.favorite
+            if (source.downloaded) kept.downloaded = source.downloaded
+            if (source.folder) kept.folder = source.folder
+        }
+        return kept
+    }
+    readonly property bool narrowed: Object.keys(forTab(Nav.libraryTab)).length > 0
     readonly property var common: {
         const query = search ? { search } : {}
         if (filters.genre)

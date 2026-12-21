@@ -32,7 +32,8 @@ Item {
             context.lineWidth = 2
             context.beginPath()
             for (let i = 0; i < 10; i++) {
-                const x = step * (i + 0.5)
+                const slot = bands.LayoutMirroring.enabled ? 9 - i : i
+                const x = step * (slot + 0.5)
                 const y = height / 2 - bands.shown[i] / 12 * (height / 2 - 12)
                 if (i === 0)
                     context.moveTo(x, y)
@@ -157,6 +158,7 @@ Item {
                         }
                         onCanceled: bands.held = null
                         onDoubleClicked: {
+                            bands.held = null
                             const next = bands.gains.slice()
                             next[band.index] = 0
                             bands.committed(next)

@@ -23,7 +23,11 @@ MouseArea {
     z: -1
     Component.onCompleted: {
         parent = flick
-        flick.interactive = false
+        flick.interactive = Qt.binding(() => Desktop.touchNavigation)
+    }
+    Connections {
+        target: wheel.flick
+        function onMovingChanged() { if (wheel.flick.moving) glide.stop() }
     }
 
     FontMetrics { id: metrics; font: Application.font }

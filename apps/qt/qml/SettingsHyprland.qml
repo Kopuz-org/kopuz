@@ -9,7 +9,9 @@ SettingsPane {
 
         SettingSwitch {
             title: Api.t("qt_rounding")
-            subtitle: Api.t("qt_radius", { radius: Hyprland.rounding })
+            readonly property bool overridden: Theme.material || UiPrefs.values.cornerRadius >= 0
+            subtitle: overridden ? Api.t("qt_corner_radius") : Api.t("qt_radius", { radius: Hyprland.rounding })
+            disabled: overridden
             preference: "hyprRounding"
         }
         SettingSwitch {

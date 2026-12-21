@@ -16,10 +16,11 @@ Item {
     property string coverTip: Api.t("choose_image")
     property bool round: false
     property bool stacked: false
+    readonly property bool narrow: stacked || (width > 0 && width < Theme.minimumPageWidth)
     property real viewportHeight: Infinity
     readonly property real implicitCoverSize: Theme.heroSize
     property real coverSize: implicitCoverSize
-    readonly property real pictureSize: stacked ? coverSize
+    readonly property real pictureSize: narrow ? Math.min(coverSize, Math.max(Theme.spacing.extraLarge * 4, width - 2 * Theme.spacing.extraLarge))
         : Math.min(coverSize, Math.max(Theme.spacing.extraLarge * 4, viewportHeight - 3 * Theme.spacing.extraLarge))
     property string icon: "album"
     default property alias actions: buttons.data
@@ -47,6 +48,7 @@ Item {
             radius: Theme.material ? Theme.rounding.large : 0
         }
         MultiEffect {
+            visible: GraphicsInfo.api !== GraphicsInfo.Software
             anchors.fill: parent
             source: washCover
             autoPaddingEnabled: false
@@ -70,7 +72,7 @@ Item {
 
     GridLayout {
         id: heroRow
-        columns: hero.stacked ? 1 : 2
+        columns: hero.narrow ? 1 : 2
         anchors.fill: parent
         anchors.margins: Theme.spacing.extraLarge
         anchors.topMargin: 40
@@ -147,7 +149,7 @@ Item {
                 Layout.fillWidth: true
                 text: hero.title
                 color: Theme.m3onSurface
-                font.pixelSize: hero.stacked || Theme.sectioned || hero.pictureSize < hero.coverSize ? Theme.font.headline : Theme.font.display
+                font.pixelSize: hero.narrow || Theme.sectioned || hero.pictureSize < hero.coverSize ? Theme.font.headline : Theme.font.display
                 font.weight: Font.Black
                 wrapMode: Text.Wrap
                 maximumLineCount: 2

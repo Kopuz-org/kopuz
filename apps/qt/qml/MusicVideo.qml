@@ -25,6 +25,7 @@ Rectangle {
     MediaPlayer {
         id: player
         source: picture.key && Daemon.base ? Daemon.base + "/video?key=" + encodeURIComponent(picture.key) : ""
+        playbackRate: Store.speed > 0 ? Store.speed : 1
         videoOutput: output
         audioOutput: null
         onMediaStatusChanged: {

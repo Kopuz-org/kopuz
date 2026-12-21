@@ -6,12 +6,13 @@ import QtQuick.Controls.Basic as Controls
 Controls.Popup {
     id: popup
     focus: true
+    closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
     margins: Theme.spacing.normal
     padding: Theme.spacing.normal
-    width: Math.min(Theme.font.normal * 24, (Controls.Overlay.overlay?.width || 0) - 2 * margins)
-    height: Math.min((Controls.Overlay.overlay?.height || 0) * 0.6, list.bodyHeight + 2 * padding)
-    x: parent ? parent.width - width : 0
-    y: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP" ? parent.height + margins : -height - margins
+    width: Math.min(Theme.font.normal * 24, Controls.Overlay.overlay?.width > 0 ? Math.max(0, Controls.Overlay.overlay.width - 2 * margins) : Theme.font.normal * 24)
+    height: Math.min(Controls.Overlay.overlay?.height > 0 ? Controls.Overlay.overlay.height * 0.6 : 480, list.bodyHeight + 2 * padding)
+    x: parent ? (Api.rtl ? 0 : parent.width - width) : 0
+    y: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP" ? (parent ? parent.height : 0) + margins : -height - margins
     background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
 
     property bool remote: false
@@ -145,6 +146,8 @@ Controls.Popup {
     }
     contentItem: ScrollPage {
         id: list
+        LayoutMirroring.enabled: Api.rtl
+        LayoutMirroring.childrenInherit: true
         gap: Theme.unit
         topPadding: 0
         scrollEdges.surface: Theme.surfaceContainerHigh

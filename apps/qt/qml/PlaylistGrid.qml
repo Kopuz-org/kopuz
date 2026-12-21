@@ -74,9 +74,13 @@ PagedGrid {
             onMenu: (x, y) => Nav.menu(grid.selection.singleMenu(cell.modelData), tile, x, y)
         }
         DownloadToggle {
-            anchors.top: tile.top
-            anchors.left: tile.left
-            anchors.margins: Theme.spacing.small
+            anchors.top: tile.asRow ? undefined : tile.top
+            anchors.verticalCenter: tile.asRow ? tile.verticalCenter : undefined
+            anchors.left: tile.asRow ? undefined : tile.left
+            anchors.right: tile.asRow ? tile.right : undefined
+            anchors.topMargin: tile.asRow ? 0 : (tile.selected || tile.playing ? Theme.spacing.extraLarge + Theme.spacing.small * 2 : Theme.spacing.small)
+            anchors.leftMargin: tile.asRow ? 0 : Theme.spacing.small
+            anchors.rightMargin: tile.asRow ? (tile.playable ? 88 : 48) : 0
             trackKeys: cell.modelData.folder ? [] : cell.modelData.trackKeys || []
             kind: "tonal"
             size: Theme.spacing.extraLarge

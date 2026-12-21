@@ -213,6 +213,7 @@ ScrollPage {
             onTextChanged: {
                 ++page.serial
                 page.suggestions = []
+                if (!page.query) page.results = null
                 page.loading = !!page.query
                 delay.restart()
                 suggestDelay.restart()

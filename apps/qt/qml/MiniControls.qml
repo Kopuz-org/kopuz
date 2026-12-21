@@ -34,8 +34,8 @@ Rectangle {
             Layout.fillHeight: true
             spacing: Theme.spacing.normal
             Cover {
-                Layout.preferredHeight: parent.height
-                Layout.preferredWidth: parent.height
+                Layout.fillHeight: true
+                Layout.preferredWidth: height
                 artwork: mini.song?.artwork || null
                 radius: Theme.rounding.small
             }

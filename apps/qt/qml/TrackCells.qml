@@ -20,13 +20,19 @@ Row {
             color: cells.row.detail
             font.features: { "tnum": 1 }
         }
+        Equalizer {
+            anchors.centerIn: parent
+            visible: cells.row.current && Store.playing && !cells.row.picking && !cells.hovered
+            color: cells.row.ink
+        }
         IconButton {
             anchors.centerIn: parent
-            visible: cells.row.picking || cells.hovered || cells.row.current
+            visible: cells.row.picking || cells.hovered || (cells.row.current && !Store.playing)
             size: Theme.spacing.extraLarge
             toggle: cells.row.picking
             checked: cells.row.selected
             icon: cells.row.picking ? (checked ? "check" : "add") : "play"
+            iconColor: cells.row.ink
             tip: cells.row.picking ? cells.track.title || "" : Api.t("play")
             focusable: false
             onClicked: cells.row.picking ? cells.row.selection.click(cells.row.position, Qt.ControlModifier) : cells.row.play()
@@ -61,7 +67,8 @@ Row {
                     artwork: cells.track.artwork || null
                 }
                 Rectangle {
-                    visible: !!cells.track.offline || !!cells.track.cached
+                    readonly property bool downloaded: !!cells.track.offline || Store.downloads.has(cells.track.key)
+                    visible: downloaded || !!cells.track.cached
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     radius: width / 2
@@ -70,15 +77,15 @@ Row {
                     color: Theme.surfaceContainerHighest
                     Icon {
                         anchors.centerIn: parent
-                        name: cells.track.offline ? "check" : "save"
+                        name: parent.downloaded ? "check" : "save"
                         size: Theme.font.smaller
                     }
                     HoverHandler { id: mark }
-                    Tooltip { shown: mark.hovered; text: Api.t(cells.track.offline ? "offline_mark" : "cached_mark") }
+                    Tooltip { shown: mark.hovered; text: Api.t(parent.downloaded ? "offline_mark" : "cached_mark") }
                 }
             }
             AppText {
-                visible: cell.field === "plays" && !!cells.table.stats.listenCounts?.[cells.track.key]
+                visible: cell.field === "plays" && !!cells.table.stats.listenCounts?.[cells.track.uid]
                 text: "🔥"
                 color: cells.row.ink
                 font.pixelSize: Theme.font.smaller
@@ -131,8 +138,9 @@ Row {
         objectName: "trackActions"
         size: cells.table.end
         icon: "more"
+        iconColor: cells.row.detail
         opacity: cells.hovered || focused || containsMouse ? 1 : 0
         tip: Api.t("palette_hint_actions")
-        onClicked: cells.row.menu(x, y + height)
+        onClicked: cells.row.showMenu(x, y + height)
     }
 }

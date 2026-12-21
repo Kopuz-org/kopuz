@@ -78,7 +78,7 @@ ColumnLayout {
                 strapline: section.modelData.strapline || ""
                 more: section.more
                 tileWidth: section.picks ? Math.min(shelves.width * 0.85, Theme.font.normal * 26) : UiPrefs.tileWidth
-                rowHeight: section.picks ? Theme.spacing.extraLarge * 10 : tileWidth + Theme.spacing.extraLarge * 2
+                rowHeight: section.picks ? (UiPrefs.compact ? 48 : 64) * Math.min(4, Math.max(1, section.items.length)) : tileWidth + Theme.spacing.extraLarge * 2
                 model: visible ? (section.picks ? Math.ceil(section.items.length / 4) : section.items) : []
                 delegate: section.picks ? picksColumn : card
                 Component {
@@ -139,8 +139,9 @@ ColumnLayout {
                         onClicked: Nav.openItem(modelData)
                         Rectangle {
                             anchors.left: parent.left
+                            anchors.leftMargin: Theme.spacing.small
                             anchors.verticalCenter: parent.verticalCenter
-                            height: parent.height / 2
+                            height: Theme.unit
                             width: Theme.unit
                             radius: width / 2
                             color: modelData.accent || Theme.primaryIndicator

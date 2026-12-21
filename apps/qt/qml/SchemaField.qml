@@ -143,6 +143,14 @@ ColumnLayout {
                 onEdited: value => row.drafted(value)
                 onCommitted: value => {
                     if (value !== row.value) row.changed(value)
+                    text = Qt.binding(() => row.value)
+                }
+                Connections {
+                    target: row
+                    function onValueChanged() {
+                        if (!input.activeFocus && input.text !== row.value)
+                            input.text = row.value
+                    }
                 }
             }
             AppText {

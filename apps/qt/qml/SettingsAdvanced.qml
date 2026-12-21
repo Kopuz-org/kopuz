@@ -18,7 +18,10 @@ SettingsPane {
                 Layout.preferredWidth: 220
                 text: Store.config.listenAddress || ""
                 placeholder: Api.t("qt_local")
-                onCommitted: value => Store.setConfig("listenAddress", value)
+                onCommitted: value => {
+                    Store.setConfig("listenAddress", value)
+                    text = Qt.binding(() => Store.config.listenAddress || "")
+                }
             }
         }
     }

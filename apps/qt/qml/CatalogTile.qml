@@ -48,10 +48,11 @@ Tile {
         size: Theme.spacing.extraLarge
     }
     Rectangle {
-        visible: !!tile.modelData.explicit
+        visible: !!tile.modelData.explicit && !tile.asRow
         anchors.left: parent.left
         anchors.top: parent.top
-        anchors.margins: Theme.spacing.small
+        anchors.topMargin: tile.selected || tile.playing ? Theme.spacing.extraLarge + Theme.spacing.small * 2 : Theme.spacing.small
+        anchors.leftMargin: Theme.spacing.small
         radius: Theme.rounding.small
         color: Theme.surfaceContainerHighest
         implicitWidth: badge.implicitWidth + Theme.spacing.small

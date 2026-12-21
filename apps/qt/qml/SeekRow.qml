@@ -68,7 +68,7 @@ RowLayout {
             Store.seek(value * Store.durationMs)
             playhead.release()
         }
-        onCanceled: playhead.release()
+        onCanceled: playhead.scrub = -1
         Tooltip {
             delay: 0
             x: Math.round(seek.hoverFraction * seek.width - width / 2)

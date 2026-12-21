@@ -43,15 +43,14 @@ Item {
     implicitWidth: 168
     implicitHeight: asRow ? (UiPrefs.compact ? 48 : 64) : width + 54
 
-    readonly property bool hovered: area.containsMouse || rowArea.containsMouse || playArea.containsMouse || moreButton.containsMouse
+    readonly property bool hovered: rowArea.containsMouse || playArea.containsMouse || rowPlay.containsMouse || moreButton.containsMouse
     Accessible.selected: selected
     Accessible.role: Accessible.ListItem
     Accessible.name: subtitle ? title + ", " + subtitle : title
 
     StateLayer {
         id: rowArea
-        visible: tile.asRow
-        radius: Theme.rounding.small
+        radius: tile.asRow ? Theme.rounding.small : (tile.round ? Theme.rounding.normal : Theme.material ? Theme.rounding.large : Theme.rounding.normal)
         label: tile.subtitle ? tile.title + ", " + tile.subtitle : tile.title
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         property int heldModifiers: Qt.NoModifier
@@ -62,8 +61,12 @@ Item {
         }
         onMenuRequested: (x, y) => tile.menu(x, y)
         onClicked: mouse => {
-            if (mouse.button === Qt.RightButton)
+            if (mouse.button === Qt.RightButton) {
+                const overArt = cover.visible && cover.contains(rowArea.mapToItem(cover, mouse.x, mouse.y))
+                tile.menuCover = overArt ? cover : null
                 tile.menu(mouse.x, mouse.y)
+                tile.menuCover = null
+            }
         }
     }
 
@@ -81,36 +84,20 @@ Item {
         id: cover
         objectName: "tileThumbnail"
         visible: tile.showArt
+        x: tile.asRow && statusBadge.visible ? statusBadge.width + Theme.spacing.normal : 0
         y: tile.asRow ? 6 : 0
         width: tile.asRow ? tile.height - 12 : tile.width
         height: width
         artwork: tile.artwork
         icon: tile.icon
         radius: tile.round ? width / 2 : Theme.material ? Theme.rounding.large : Theme.rounding.normal
-        scale: !Theme.material || !Theme.spatial ? 1 : area.pressed ? 0.98 : tile.hovered ? 1.015 : 1
+        scale: !Theme.material || !Theme.spatial ? 1 : rowArea.pressed ? 0.98 : tile.hovered ? 1.015 : 1
 
         Behavior on scale {
             NumberAnimation {
                 duration: Theme.anim.defaultSpatial
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.curve.defaultSpatial
-            }
-        }
-
-        MouseArea {
-            id: area
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
-                    const point = area.mapToItem(tile, mouse.x, mouse.y)
-                    tile.menuCover = cover
-                    tile.menu(point.x, point.y)
-                    tile.menuCover = null
-                } else
-                    tile.activate(mouse.modifiers)
             }
         }
 
@@ -181,9 +168,12 @@ Item {
     }
 
     IconButton {
+        id: statusBadge
         anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.margins: Theme.spacing.small
+        anchors.top: tile.asRow ? undefined : parent.top
+        anchors.verticalCenter: tile.asRow ? parent.verticalCenter : undefined
+        anchors.margins: tile.asRow ? 0 : Theme.spacing.small
+        anchors.leftMargin: tile.asRow ? Theme.unit : Theme.spacing.small
         visible: tile.selected || tile.playing
         icon: tile.selected ? "check" : "volume"
         size: Theme.spacing.extraLarge
@@ -197,7 +187,7 @@ Item {
         anchors.top: tile.asRow ? undefined : cover.bottom
         anchors.verticalCenter: tile.asRow ? parent.verticalCenter : undefined
         anchors.topMargin: tile.asRow ? 0 : 10
-        anchors.leftMargin: tile.asRow && tile.showArt ? cover.width + 12 : 0
+        anchors.leftMargin: tile.asRow ? ((statusBadge.visible ? statusBadge.width + Theme.spacing.normal : 0) + (tile.showArt ? cover.width + 12 : 0)) : 0
         anchors.rightMargin: tile.asRow ? (rowPlay.visible ? 84 : 44) : 0
         anchors.left: parent.left
         anchors.right: parent.right

@@ -33,7 +33,7 @@ ScrollPage {
     function loadHistory() {
         const mine = ++historyRead
         Api.call("GetDownloaderHistory", {}, reply => {
-            if (mine === historyRead) history = (reply.entries || []).slice().reverse()
+            if (page && mine === page.historyRead) page.history = (reply.entries || []).slice()
         })
     }
     function loadTracks() {
@@ -44,10 +44,10 @@ ScrollPage {
             return
         }
         Api.call("GetTracksByKeys", { keys }, reply => {
-            if (mine !== trackRead) return
+            if (!page || mine !== page.trackRead) return
             const map = {}
             for (const track of reply.items || []) map[track.key] = track
-            byKey = map
+            page.byKey = map
         })
     }
 

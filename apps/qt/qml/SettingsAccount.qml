@@ -178,7 +178,10 @@ SettingsPane {
             TextButton {
                 text: Api.t("save")
                 disabled: !address.text.trim() || address.text.trim() === Store.config.hubUrl || pane.working
-                onClicked: Store.setConfig("hubUrl",address.text.trim())
+                onClicked: {
+                    Store.setConfig("hubUrl",address.text.trim())
+                    address.text = Qt.binding(() => Store.config.hubUrl || Hub.status?.hubUrl || "")
+                }
             }
         }
         ColumnLayout {

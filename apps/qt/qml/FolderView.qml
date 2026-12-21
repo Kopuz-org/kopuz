@@ -9,15 +9,18 @@ ScrollPage {
     property string path: ""
     property var tracks: []
     property bool loaded: false
+    property string failure: ""
 
     readonly property var roots: Store.scanRoots
     readonly property var trail: {
         if (!path)
             return []
-        const root = roots.find(item => path.startsWith(item)) || path
+        const clean = s => s.replace(/\/+$/, "") || "/"
+        const target = clean(path)
+        const root = roots.map(clean).find(item => target === item || target.startsWith(item === "/" ? "/" : item + "/")) || target
         const steps = [root]
-        let current = root
-        for (const part of path.slice(root.length).split("/").filter(part => part.length > 0)) {
+        let current = root === "/" ? "" : root
+        for (const part of target.slice(root.length).split("/").filter(part => part.length > 0)) {
             current = current + "/" + part
             steps.push(current)
         }
@@ -40,13 +43,19 @@ ScrollPage {
     function load() {
         tracks = []
         loaded = false
+        failure = ""
         if (!path)
             return
         const asked = path
         Api.all("GetFolderTracks", { prefix: asked }, reply => ({ items: reply.items || [], total: reply.total || 0 }), items => {
-            if (asked !== page.path)
+            if (!page || asked !== page.path)
                 return
             page.tracks = items
+            page.loaded = true
+        }, error => {
+            if (!page || asked !== page.path)
+                return
+            page.failure = error.message || Api.t("library_read_failed")
             page.loaded = true
         })
     }
@@ -214,5 +223,15 @@ ScrollPage {
     Loading {
         Layout.alignment: Qt.AlignHCenter
         visible: page.path.length > 0 && !page.loaded
+    }
+    EmptyState {
+        Layout.alignment: Qt.AlignHCenter
+        visible: page.path.length > 0 && page.loaded && (!!page.failure || (folders.list.length === 0 && page.tracks.length === 0))
+        error: !!page.failure
+        icon: "folder"
+        title: page.failure ? Api.t("library_read_failed") : Api.t("no_tracks_found")
+        detail: page.failure
+        actionLabel: page.failure ? Api.t("retry") : ""
+        onAction: page.load()
     }
 }
