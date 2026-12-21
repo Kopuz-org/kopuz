@@ -1035,6 +1035,50 @@ impl Default for Background {
     }
 }
 
+/// Default ordered external lyrics providers.
+pub const DEFAULT_LYRICS_PROVIDERS: [&str; 6] =
+    ["paxsenix", "unison", "netease", "kugou", "lrclib", "genius"];
+
+pub fn default_lyrics_providers() -> Vec<String> {
+    DEFAULT_LYRICS_PROVIDERS
+        .iter()
+        .map(|id| (*id).to_string())
+        .collect()
+}
+
+/// Which non-Latin scripts get a Latin reading when `romanize_lyrics` is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RomanizeScripts {
+    pub japanese: bool,
+    pub chinese: bool,
+    pub korean: bool,
+    pub cyrillic: bool,
+    pub greek: bool,
+    pub arabic: bool,
+    pub other: bool,
+}
+
+impl RomanizeScripts {
+    pub const fn all() -> Self {
+        Self {
+            japanese: true,
+            chinese: true,
+            korean: true,
+            cyrillic: true,
+            greek: true,
+            arabic: true,
+            other: true,
+        }
+    }
+}
+
+impl Default for RomanizeScripts {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, garde::Validate)]
 #[serde(default)]
 pub struct Lyrics {
@@ -1045,10 +1089,18 @@ pub struct Lyrics {
     #[serde(default)]
     #[garde(skip)]
     pub romanize_lyrics: bool,
+    /// Which scripts receive romanization when `romanize_lyrics` is enabled.
+    #[serde(default)]
+    #[garde(skip)]
+    pub romanize_scripts: RomanizeScripts,
     /// Keep looking for word-timed lyrics past a line-timed answer, and look again at stored lyrics that have none.
     #[serde(default)]
     #[garde(skip)]
     pub prefer_word_synced_lyrics: bool,
+    /// Ordered list of enabled external lyrics providers (e.g. `paxsenix`, `unison`, `netease`, `kugou`, `lrclib`, `genius`).
+    #[serde(default = "default_lyrics_providers")]
+    #[garde(skip)]
+    pub lyrics_providers: Vec<String>,
     /// Milliseconds to hold the lyrics behind the playback clock.
     #[serde(default, deserialize_with = "deserialize_lyrics_offset_ms")]
     #[garde(range(min = -LYRICS_OFFSET_LIMIT_MS, max = LYRICS_OFFSET_LIMIT_MS))]
@@ -1072,7 +1124,9 @@ impl Default for Lyrics {
         Self {
             prefer_local_lyrics: false,
             romanize_lyrics: false,
+            romanize_scripts: RomanizeScripts::default(),
             prefer_word_synced_lyrics: false,
+            lyrics_providers: default_lyrics_providers(),
             lyrics_offset_ms: 0,
             lyrics_offset_auto: true,
             lyrics_depth_blur: true,

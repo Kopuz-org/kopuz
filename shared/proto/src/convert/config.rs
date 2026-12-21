@@ -376,6 +376,33 @@ pub fn downloader_options_from_proto(
     }
 }
 
+pub fn romanize_scripts_to_proto(value: config::RomanizeScripts) -> RomanizeScripts {
+    RomanizeScripts {
+        japanese: value.japanese,
+        chinese: value.chinese,
+        korean: value.korean,
+        cyrillic: value.cyrillic,
+        greek: value.greek,
+        arabic: value.arabic,
+        other: value.other,
+    }
+}
+
+pub fn romanize_scripts_from_proto(value: Option<&RomanizeScripts>) -> config::RomanizeScripts {
+    let Some(value) = value else {
+        return config::RomanizeScripts::default();
+    };
+    config::RomanizeScripts {
+        japanese: value.japanese,
+        chinese: value.chinese,
+        korean: value.korean,
+        cyrillic: value.cyrillic,
+        greek: value.greek,
+        arabic: value.arabic,
+        other: value.other,
+    }
+}
+
 pub fn config_to_proto(value: &config::Settings) -> Config {
     let config::Settings {
         playback,
@@ -476,6 +503,10 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         scrobble_skip_providers: Some(StringList {
             values: integrations.scrobble_skip_providers.clone(),
         }),
+        lyrics_providers: Some(StringList {
+            values: lyrics.lyrics_providers.clone(),
+        }),
+        romanize_scripts: Some(romanize_scripts_to_proto(lyrics.romanize_scripts)),
     }
 }
 
@@ -526,7 +557,12 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
         lyrics: config::Lyrics {
             prefer_local_lyrics: value.prefer_local_lyrics,
             romanize_lyrics: value.romanize_lyrics,
+            romanize_scripts: romanize_scripts_from_proto(value.romanize_scripts.as_ref()),
             prefer_word_synced_lyrics: value.prefer_word_synced_lyrics,
+            lyrics_providers: match &value.lyrics_providers {
+                Some(list) => list.values.clone(),
+                None => config::default_lyrics_providers(),
+            },
             lyrics_offset_ms: value.lyrics_offset_ms,
             lyrics_offset_auto: value.lyrics_offset_auto,
             lyrics_depth_blur: value.lyrics_depth_blur,

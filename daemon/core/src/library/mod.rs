@@ -144,10 +144,14 @@ fn artist_query(
 }
 
 /// The wire's lyrics, with a Latin reading per line when `romanize` asks for one.
-fn lyrics_view(lyrics: server::lyrics::Lyrics, romanize: bool) -> api::LyricsView {
+fn lyrics_view(
+    lyrics: server::lyrics::Lyrics,
+    romanize: bool,
+    scripts: config::RomanizeScripts,
+) -> api::LyricsView {
     let to_ms = |seconds: f64| (seconds.max(0.0) * 1000.0) as u64;
     let readings = |lines: &[String]| {
-        let readings = server::lyrics::romanize::romanize_lines(lines);
+        let readings = server::lyrics::romanize::romanize_lines_with_scripts(lines, scripts);
         if readings.iter().any(Option::is_some) {
             readings
         } else {
@@ -589,7 +593,8 @@ impl LibraryService {
             track.id.uid(),
         )
         .prefer_local(config.lyrics.prefer_local_lyrics)
-        .prefer_word_sync(config.lyrics.prefer_word_synced_lyrics);
+        .prefer_word_sync(config.lyrics.prefer_word_synced_lyrics)
+        .providers(config.lyrics.lyrics_providers.clone());
         if let Some(server) = &sources.server {
             request = request.with_server(
                 Some(&server.url),
@@ -656,7 +661,13 @@ impl LibraryService {
             (lyrics, _) => lyrics,
         };
         lyrics
-            .map(|lyrics| lyrics_view(lyrics, config.lyrics.romanize_lyrics))
+            .map(|lyrics| {
+                lyrics_view(
+                    lyrics,
+                    config.lyrics.romanize_lyrics,
+                    config.lyrics.romanize_scripts,
+                )
+            })
             .ok_or_else(|| ApiError::not_found("no lyrics found"))
     }
 
@@ -1223,8 +1234,9 @@ mod tests {
     #[test]
     fn lyrics_carry_a_reading_only_while_romanization_is_on() {
         let lyrics = server::lyrics::Lyrics::Synced(vec![synced("사랑해"), synced("love")]);
+        let all = config::RomanizeScripts::all();
 
-        let on = lyrics_view(lyrics.clone(), true);
+        let on = lyrics_view(lyrics.clone(), true, all);
         let readings: Vec<_> = on
             .synced
             .iter()
@@ -1232,21 +1244,22 @@ mod tests {
             .collect();
         assert_eq!(readings, vec![Some("saranghae".to_string()), None]);
 
-        let off = lyrics_view(lyrics, false);
+        let off = lyrics_view(lyrics, false, all);
         assert!(off.synced.iter().all(|line| line.romanized.is_none()));
     }
 
     #[test]
     fn plain_lyrics_carry_one_reading_per_line() {
         let plain = server::lyrics::Lyrics::Plain("Привет\nhello".into());
+        let all = config::RomanizeScripts::all();
         assert_eq!(
-            lyrics_view(plain.clone(), true).plain_romanized,
+            lyrics_view(plain.clone(), true, all).plain_romanized,
             vec![Some("Privet".to_string()), None]
         );
-        assert!(lyrics_view(plain, false).plain_romanized.is_empty());
+        assert!(lyrics_view(plain, false, all).plain_romanized.is_empty());
 
         let latin = server::lyrics::Lyrics::Plain("hello\nworld".into());
-        assert!(lyrics_view(latin, true).plain_romanized.is_empty());
+        assert!(lyrics_view(latin, true, all).plain_romanized.is_empty());
     }
 
     fn track(n: usize, artist: &str) -> Track {

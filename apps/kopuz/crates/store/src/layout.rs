@@ -537,6 +537,7 @@ pub struct Sheet {
     pub cover: HeroSize,
     pub queue: QueueStyle,
     pub lyrics: LyricsScale,
+    pub panel_lyrics: LyricsScale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

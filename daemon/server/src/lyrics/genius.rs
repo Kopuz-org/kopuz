@@ -1,0 +1,326 @@
+//! Genius plain lyrics lookup via Genius's public search endpoint and song page
+//! `data-lyrics-container` extraction.
+
+use serde::Deserialize;
+use std::time::{Duration, Instant};
+
+use super::{Lyrics, ProviderReach, lyrics_match_score};
+
+const SEARCH_URL: &str = "https://genius.com/api/search/multi";
+const GENIUS_TIMEOUT: Duration = Duration::from_secs(6);
+const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
+
+#[derive(Debug, Deserialize)]
+struct GeniusSearchResponse {
+    response: Option<GeniusResponseBody>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeniusResponseBody {
+    #[serde(default)]
+    sections: Vec<GeniusSection>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeniusSection {
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    hits: Vec<GeniusHit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeniusHit {
+    result: Option<GeniusSong>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeniusSong {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist_names: String,
+    #[serde(default)]
+    url: String,
+}
+
+pub(super) async fn fetch_from_genius(
+    artist: &str,
+    title: &str,
+    reach: &ProviderReach,
+) -> Option<Lyrics> {
+    let query = format!("{title} {artist}");
+    let query = query.trim();
+    if query.is_empty() {
+        return None;
+    }
+    let started = Instant::now();
+    let client = utils::http::client();
+    let search_resp = client
+        .get(SEARCH_URL)
+        .query(&[("per_page", "5"), ("q", query)])
+        .header("User-Agent", USER_AGENT)
+        .timeout(GENIUS_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::warn!(
+                target: "kopuz::lyrics",
+                "genius search failed={}",
+                error.without_url()
+            );
+            reach.unreachable();
+        })
+        .ok()?;
+    if !search_resp.status().is_success() {
+        return None;
+    }
+    let search: GeniusSearchResponse = search_resp.json().await.ok()?;
+
+    let url = best_song_url(&search, query)?;
+    let page_resp = client
+        .get(&url)
+        .header("User-Agent", USER_AGENT)
+        .timeout(GENIUS_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::warn!(
+                target: "kopuz::lyrics",
+                "genius page failed={}",
+                error.without_url()
+            );
+            reach.unreachable();
+        })
+        .ok()?;
+    if !page_resp.status().is_success() {
+        return None;
+    }
+    let html = page_resp.text().await.ok()?;
+
+    tracing::info!(
+        target: "kopuz::lyrics",
+        "genius request elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
+    let plain = extract_lyrics_from_html(&html)?;
+    Some(Lyrics::Plain(plain))
+}
+
+fn best_song_url(search: &GeniusSearchResponse, query: &str) -> Option<String> {
+    let sections = &search.response.as_ref()?.sections;
+    sections
+        .iter()
+        .filter(|section| section.kind == "song" || section.kind == "top_hit")
+        .flat_map(|section| section.hits.iter())
+        .filter_map(|hit| hit.result.as_ref())
+        .filter(|song| {
+            song.url.starts_with("https://genius.com/")
+                && (song.url.ends_with("-lyrics") || !song.artist_names.trim().is_empty())
+        })
+        .filter_map(|song| {
+            let candidate = format!("{} {}", song.title, song.artist_names);
+            let score = lyrics_match_score(&candidate, query);
+            (score >= 60.0).then_some((score, song.url.clone()))
+        })
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, url)| url)
+}
+
+/// Extract plain lyrics from Genius HTML `data-lyrics-container="true"` div blocks.
+pub(super) fn extract_lyrics_from_html(html: &str) -> Option<String> {
+    const MARKER: &str = "data-lyrics-container=\"true\"";
+    let mut blocks = Vec::new();
+    let mut rest = html;
+
+    while let Some(pos) = rest.find(MARKER) {
+        let after_marker = &rest[pos + MARKER.len()..];
+        let Some(open_end) = after_marker.find('>') else {
+            break;
+        };
+        let content_start = &after_marker[open_end + 1..];
+        let mut depth: usize = 1;
+        let mut idx = 0;
+        let bytes = content_start.as_bytes();
+        let mut block_end = content_start.len();
+
+        while idx < bytes.len() {
+            if bytes[idx] == b'<' {
+                let tail = &content_start[idx..];
+                if tail.starts_with("<div")
+                    && tail
+                        .as_bytes()
+                        .get(4)
+                        .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+                {
+                    depth += 1;
+                } else if tail.starts_with("</div>") {
+                    depth -= 1;
+                    if depth == 0 {
+                        block_end = idx;
+                        break;
+                    }
+                }
+            }
+            idx += 1;
+        }
+
+        let fragment = &content_start[..block_end];
+        let text = strip_html_fragment(fragment);
+        if !text.is_empty() {
+            blocks.push(text);
+        }
+        rest = &content_start[block_end..];
+    }
+
+    let joined = blocks.join("\n").trim().to_string();
+    (!joined.is_empty()).then_some(joined)
+}
+
+fn strip_html_fragment(fragment: &str) -> String {
+    let mut out = String::with_capacity(fragment.len());
+    let mut chars = fragment.chars().peekable();
+    let mut skip_until: Option<&'static str> = None;
+    while let Some(ch) = chars.next() {
+        if ch == '<' {
+            let mut tag = String::new();
+            let mut quote: Option<char> = None;
+            for next in chars.by_ref() {
+                if let Some(q) = quote {
+                    if next == q {
+                        quote = None;
+                    }
+                    tag.push(next);
+                    continue;
+                }
+                if next == '"' || next == '\'' {
+                    quote = Some(next);
+                    tag.push(next);
+                    continue;
+                }
+                if next == '>' {
+                    break;
+                }
+                tag.push(next);
+            }
+            let lower = tag.trim().to_ascii_lowercase();
+            if let Some(closing) = skip_until {
+                if lower.starts_with(closing) {
+                    skip_until = None;
+                }
+                continue;
+            }
+            if lower == "script" || lower.starts_with("script ") {
+                skip_until = Some("/script");
+                continue;
+            }
+            if lower == "style" || lower.starts_with("style ") {
+                skip_until = Some("/style");
+                continue;
+            }
+            if lower == "br"
+                || lower.starts_with("br ")
+                || lower.starts_with("br/")
+                || lower == "/p"
+                || lower == "/div"
+            {
+                out.push('\n');
+            }
+            continue;
+        }
+        if skip_until.is_none() {
+            out.push(ch);
+        }
+    }
+
+    let decoded = decode_html_entities(&out);
+    let mut lines = Vec::new();
+    let mut prev_blank = true;
+    for line in decoded.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !prev_blank {
+                lines.push(String::new());
+                prev_blank = true;
+            }
+        } else {
+            lines.push(trimmed.to_string());
+            prev_blank = false;
+        }
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+fn decode_html_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        let Some(semi) = after.find(';').filter(|&pos| pos <= 10) else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        let entity = &after[..semi];
+        if let Some(ch) = decode_entity(entity) {
+            out.push(ch);
+        } else {
+            out.push('&');
+            out.push_str(entity);
+            out.push(';');
+        }
+        rest = &after[semi + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_entity(entity: &str) -> Option<char> {
+    match entity {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        "rsquo" => Some('\u{2019}'),
+        "lsquo" => Some('\u{2018}'),
+        "ldquo" => Some('\u{201C}'),
+        "rdquo" => Some('\u{201D}'),
+        "hellip" => Some('\u{2026}'),
+        "mdash" => Some('\u{2014}'),
+        "ndash" => Some('\u{2013}'),
+        _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+            u32::from_str_radix(&entity[2..], 16)
+                .ok()
+                .and_then(char::from_u32)
+        }
+        _ if entity.starts_with('#') => entity[1..].parse::<u32>().ok().and_then(char::from_u32),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_and_decodes_lyrics_containers() {
+        let html = r#"
+        <html><body>
+          <div data-lyrics-container="true">[Verse 1]<br/>Hello &amp; welcome<br>It&#x27;s a &quot;test&quot;</div>
+          <div>unrelated</div>
+          <div data-lyrics-container="true">[Chorus]<br/><span>Sing &#39;loud&#39;</span></div>
+        </body></html>
+        "#;
+        let extracted = extract_lyrics_from_html(html).expect("lyrics extracted");
+        assert_eq!(
+            extracted,
+            "[Verse 1]\nHello & welcome\nIt's a \"test\"\n[Chorus]\nSing 'loud'"
+        );
+    }
+}

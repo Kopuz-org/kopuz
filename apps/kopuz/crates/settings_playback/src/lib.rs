@@ -7,16 +7,17 @@ mod replay_gain;
 use api::schema::FieldSpec;
 use components::format::{t, t_with};
 use components::settings::{
-    Choice, SettingRow, SliderRow, on_slider_change, section, set_slider, slider_state, toggle_row,
+    Choice, SettingRow, SliderRow, Toggle, on_slider_change, section, set_slider, slider_state,
+    toggle_row,
 };
 use components::{
     Callout, CalloutTone, EmptyState, FieldChanged, Loading, Lockable as _, SchemaForm, icons,
-    style,
+    phone, style,
 };
 use config::{
-    ChannelMode, DeviceChangeBehavior, LYRICS_OFFSET_LIMIT_MS, LibraryEdit, LyricsEdit,
-    OfflineQuality, PlaybackEdit, ReplayGainMode, SampleRateMode, SettingsEdit, StreamQuality,
-    SystemEdit,
+    ChannelMode, DEFAULT_LYRICS_PROVIDERS, DeviceChangeBehavior, LYRICS_OFFSET_LIMIT_MS,
+    LibraryEdit, LyricsEdit, OfflineQuality, PlaybackEdit, ReplayGainMode, RomanizeScripts,
+    SampleRateMode, SettingsEdit, StreamQuality, SystemEdit,
 };
 use equalizer::Equalizer;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -285,7 +286,9 @@ impl PlaybackSettings {
         let config = model.read(cx).config();
         let prefer_local = config.lyrics.prefer_local_lyrics;
         let romanize = config.lyrics.romanize_lyrics;
+        let scripts = config.lyrics.romanize_scripts;
         let word_synced = config.lyrics.prefer_word_synced_lyrics;
+        let providers = config.lyrics.lyrics_providers.clone();
         let auto = config.lyrics.lyrics_offset_auto;
         let latency_ms = PlayerModel::global(cx)
             .read(cx)
@@ -335,6 +338,94 @@ impl PlaybackSettings {
                 .description(t("romanize_lyrics_description"))
                 .shown(cx),
             )
+            .when(romanize, |section| {
+                let script_rows = [
+                    (
+                        "japanese",
+                        t("romanize_script_japanese"),
+                        scripts.japanese,
+                        (|mut s: RomanizeScripts, on| {
+                            s.japanese = on;
+                            s
+                        }) as fn(RomanizeScripts, bool) -> RomanizeScripts,
+                    ),
+                    (
+                        "chinese",
+                        t("romanize_script_chinese"),
+                        scripts.chinese,
+                        |mut s, on| {
+                            s.chinese = on;
+                            s
+                        },
+                    ),
+                    (
+                        "korean",
+                        t("romanize_script_korean"),
+                        scripts.korean,
+                        |mut s, on| {
+                            s.korean = on;
+                            s
+                        },
+                    ),
+                    (
+                        "cyrillic",
+                        t("romanize_script_cyrillic"),
+                        scripts.cyrillic,
+                        |mut s, on| {
+                            s.cyrillic = on;
+                            s
+                        },
+                    ),
+                    (
+                        "greek",
+                        t("romanize_script_greek"),
+                        scripts.greek,
+                        |mut s, on| {
+                            s.greek = on;
+                            s
+                        },
+                    ),
+                    (
+                        "arabic",
+                        t("romanize_script_arabic"),
+                        scripts.arabic,
+                        |mut s, on| {
+                            s.arabic = on;
+                            s
+                        },
+                    ),
+                    (
+                        "other",
+                        t("romanize_script_other"),
+                        scripts.other,
+                        |mut s, on| {
+                            s.other = on;
+                            s
+                        },
+                    ),
+                ];
+                section.children(
+                    script_rows
+                        .into_iter()
+                        .filter_map(|(id, label, on, update)| {
+                            toggle_row(
+                                SharedString::from(format!("romanize-script-{id}")),
+                                label,
+                                on,
+                                move |next_on, cx| {
+                                    ConfigModel::edit(
+                                        cx,
+                                        SettingsEdit::Lyrics(LyricsEdit::RomanizeScripts(update(
+                                            scripts, next_on,
+                                        ))),
+                                    );
+                                },
+                            )
+                            .bind("romanize_scripts", cx)
+                            .shown(cx)
+                        }),
+                )
+            })
             .children(
                 toggle_row(
                     "prefer_word_synced_lyrics",
@@ -348,6 +439,7 @@ impl PlaybackSettings {
                 .description(t("prefer_word_synced_lyrics_description"))
                 .shown(cx),
             )
+            .children(lyrics_provider_rows(&providers, cx))
             .children(
                 toggle_row(
                     "lyrics_offset_auto",
@@ -872,4 +964,127 @@ fn sample_rate_label(mode: SampleRateMode) -> SharedString {
         SampleRateMode::System => "sample_rate_mode_system",
         SampleRateMode::Source => "sample_rate_mode_source",
     })
+}
+
+fn lyrics_provider_label(id: &str) -> SharedString {
+    match id {
+        "paxsenix" => t("lyrics_provider_paxsenix"),
+        "unison" => t("lyrics_provider_unison"),
+        "netease" => t("lyrics_provider_netease"),
+        "kugou" => t("lyrics_provider_kugou"),
+        "lrclib" => t("lyrics_provider_lrclib"),
+        "genius" => t("lyrics_provider_genius"),
+        other => SharedString::from(other.to_string()),
+    }
+}
+
+fn lyrics_provider_rows(enabled: &[String], cx: &App) -> Vec<gpui_kit::AnyElement> {
+    use gpui_kit::IntoElement as _;
+
+    let locked = ConfigModel::global(cx)
+        .read(cx)
+        .locked_names()
+        .iter()
+        .any(|key| key == "lyrics_providers");
+    let mut normalized_enabled: Vec<String> = Vec::new();
+    for entry in enabled {
+        let id = entry.trim().to_ascii_lowercase();
+        if DEFAULT_LYRICS_PROVIDERS.contains(&id.as_str()) && !normalized_enabled.contains(&id) {
+            normalized_enabled.push(id);
+        }
+    }
+    let mut ordered: Vec<&str> = normalized_enabled
+        .iter()
+        .filter_map(|id| {
+            DEFAULT_LYRICS_PROVIDERS
+                .iter()
+                .copied()
+                .find(|&known| known == id)
+        })
+        .collect();
+    for &known in &DEFAULT_LYRICS_PROVIDERS {
+        if !ordered.contains(&known) {
+            ordered.push(known);
+        }
+    }
+    let enabled = &normalized_enabled;
+
+    let mut rows: Vec<gpui_kit::AnyElement> = Vec::with_capacity(ordered.len() + 1);
+    if let Some(heading) = group(t("lyrics_providers_heading"), cx) {
+        rows.push(heading.into_any_element());
+    }
+
+    for id in ordered {
+        let is_on = enabled.iter().any(|entry| entry == id);
+        let at = enabled.iter().position(|entry| entry == id);
+        let can_up = !locked && is_on && at.is_some_and(|i| i > 0);
+        let can_down = !locked && is_on && at.is_some_and(|i| i + 1 < enabled.len());
+
+        let enabled_up = enabled.to_vec();
+        let enabled_down = enabled.to_vec();
+        let enabled_toggle = enabled.to_vec();
+        let id_str = id.to_string();
+
+        let step = |delta: isize, glyph: &'static str, allow: bool, list: Vec<String>| {
+            let id_move = id_str.clone();
+            phone::touch_height(
+                Button::new(SharedString::from(format!(
+                    "lyrics-provider-move-{id}-{delta}"
+                )))
+                .small()
+                .custom(style::quiet_button(style::slate_400(cx), cx))
+                .icon(icons::icon(glyph))
+                .disabled(!allow)
+                .on_click(move |_, _, cx| {
+                    let mut next = list.clone();
+                    if let Some(pos) = next.iter().position(|entry| entry == &id_move)
+                        && let Some(target) = pos.checked_add_signed(delta)
+                        && target < next.len()
+                    {
+                        next.swap(pos, target);
+                        ConfigModel::edit(
+                            cx,
+                            SettingsEdit::Lyrics(LyricsEdit::LyricsProviders(next)),
+                        );
+                    }
+                }),
+                cx,
+            )
+        };
+
+        let id_toggle = id_str.clone();
+        let row = SettingRow::new(lyrics_provider_label(id))
+            .bind("lyrics_providers", cx)
+            .control(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(step(-1, icons::CHEVRON_UP, can_up, enabled_up))
+                    .child(step(1, icons::CHEVRON_DOWN, can_down, enabled_down))
+                    .child(
+                        Toggle::new(SharedString::from(format!("lyrics-provider-on-{id}")))
+                            .enabled(is_on)
+                            .lock(locked)
+                            .on_change(move |on, _, cx| {
+                                let mut next = enabled_toggle.clone();
+                                if *on {
+                                    if !next.iter().any(|entry| entry == &id_toggle) {
+                                        next.push(id_toggle.clone());
+                                    }
+                                } else {
+                                    next.retain(|entry| entry != &id_toggle);
+                                }
+                                ConfigModel::edit(
+                                    cx,
+                                    SettingsEdit::Lyrics(LyricsEdit::LyricsProviders(next)),
+                                );
+                            }),
+                    ),
+            )
+            .shown(cx);
+        if let Some(row) = row {
+            rows.push(row.into_any_element());
+        }
+    }
+    rows
 }
