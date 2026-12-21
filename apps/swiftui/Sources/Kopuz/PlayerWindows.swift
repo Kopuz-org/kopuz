@@ -155,22 +155,37 @@ private struct OtherDisplay: NSViewRepresentable {
 /// show the native window buttons over the top row, depending on its window state.
 struct WindowButtonInset: NSViewRepresentable {
     @Binding var inset: CGFloat
+    var fullScreen = false
 
     func makeNSView(context: Context) -> Reader { Reader() }
 
     func updateNSView(_ view: Reader, context: Context) {
         view.inset = $inset
+        view.fullScreen = fullScreen
         view.needsLayout = true
+        DispatchQueue.main.async { [weak view] in view?.measure() }
     }
 
     final class Reader: NSView {
         var inset: Binding<CGFloat>?
+        var fullScreen = false
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            if let window {
+                for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+                    center.addObserver(self, selector: #selector(refresh(_:)), name: name, object: window)
+                }
+            }
             needsLayout = true
+        }
+
+        @objc private func refresh(_ notification: Notification?) {
+            DispatchQueue.main.async { [weak self] in self?.measure() }
         }
 
         override func layout() {
@@ -178,8 +193,12 @@ struct WindowButtonInset: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.measure() }
         }
 
-        private func measure() {
+        func measure() {
             guard let window, let inset else { return }
+            if fullScreen || window.styleMask.contains(.fullScreen) {
+                if inset.wrappedValue != 0 { inset.wrappedValue = 0 }
+                return
+            }
             var clearance: CGFloat = 0
             for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 guard let button = window.standardWindowButton(kind),
@@ -190,6 +209,93 @@ struct WindowButtonInset: NSViewRepresentable {
                 }
             }
             if inset.wrappedValue != clearance { inset.wrappedValue = clearance }
+        }
+    }
+}
+
+/// In full screen, AppKit floats an empty child toolbar window over the top 52pt of the screen
+/// even when the toolbar is hidden, swallowing clicks on Now Playing's top controls. Let mouse
+/// events pass through that child window while Now Playing is active in full screen, and restore
+/// it the moment Now Playing closes or exits full screen.
+struct FullScreenToolbarPassThrough: NSViewRepresentable {
+    let active: Bool
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.active = active
+        probe.apply()
+    }
+
+    static func dismantleNSView(_ probe: Probe, coordinator: ()) {
+        probe.teardown()
+    }
+
+    final class Probe: NSView {
+        var active = false
+        private var restorations: [() -> Void] = []
+        private var observer: NSObjectProtocol?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            teardown()
+            guard let window else { return }
+            observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.apply() }
+            }
+            apply()
+        }
+
+        func teardown() {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            restore()
+        }
+
+        func apply(retry: Bool = true) {
+            restore()
+            guard active, let window, window.styleMask.contains(.fullScreen) else { return }
+            var targets: [NSWindow] = []
+            if let toolbar = window.standardWindowButton(.closeButton)?.window, toolbar.parent === window {
+                targets.append(toolbar)
+            }
+            for child in window.childWindows ?? [] where !targets.contains(where: { $0 === child }) {
+                let name = String(describing: type(of: child))
+                if name.contains("ToolbarFullScreen") || name.contains("FullScreenToolbar") {
+                    targets.append(child)
+                }
+            }
+            if targets.isEmpty {
+                if retry {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.active, self.restorations.isEmpty else { return }
+                        self.apply(retry: false)
+                    }
+                }
+                return
+            }
+            for toolbar in targets {
+                let previous = toolbar.ignoresMouseEvents
+                toolbar.ignoresMouseEvents = true
+                let observation = toolbar.observe(\.ignoresMouseEvents) { win, _ in
+                    MainActor.assumeIsolated {
+                        if !win.ignoresMouseEvents { win.ignoresMouseEvents = true }
+                    }
+                }
+                restorations.append { [weak toolbar] in
+                    observation.invalidate()
+                    toolbar?.ignoresMouseEvents = previous
+                }
+            }
+        }
+
+        func restore() {
+            for undo in restorations { undo() }
+            restorations.removeAll()
         }
     }
 }

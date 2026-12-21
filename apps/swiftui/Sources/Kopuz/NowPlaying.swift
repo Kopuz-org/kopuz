@@ -17,7 +17,8 @@ struct NowPlayingView: View {
 
     var body: some View {
         @Bindable var shell = Shell.shared
-        let side = shell.nowPlayingSide
+        let side = shell.nowPlayingSide == .panels && Plugins.shared.panels(for: .nowPlaying).isEmpty
+            ? nil : shell.nowPlayingSide
         let track = daemon.track
         let artwork = track?.hasArtwork == true ? track?.artwork : nil
         GeometryReader { proxy in
@@ -35,7 +36,7 @@ struct NowPlayingView: View {
                     ZStack {
                         switch side {
                         case .lyrics: LyricsPane(large: true).transition(.opacity)
-                        case .queue: QueuePane().transition(.opacity)
+                        case .queue: QueuePane(floating: true).transition(.opacity)
                         case .panels: panels(track).transition(.opacity)
                         }
                     }
@@ -57,15 +58,17 @@ struct NowPlayingView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, Metrics.controlInset)
         }
-        // The full-screen title bar slides over the content when the pointer reaches the top.
-        .padding(.top, fullScreen ? 52 : 0)
+        .environment(\.colorScheme, .dark)
         .background {
+            FullScreenToolbarPassThrough(active: fullScreen && (separateWindow || shell.fullPlayer))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .ignoresSafeArea(edges: fullScreen ? [] : .all)
+        .ignoresSafeArea(.all)
         .animation(Self.motion(reduced: reduceMotion), value: side)
     }
 
@@ -94,10 +97,10 @@ private struct Metrics {
     /// Keeps the artwork clear of the window controls and volume slider.
     static let controlInset: CGFloat = 10
     static let controlHeight: CGFloat = 36
-    static let top: CGFloat = 64
+    static let top: CGFloat = 58
     static let bottom: CGFloat = 54
-    /// Everything stacked under the cover: info, seek bar, transport and the gaps between them.
-    static let chrome: CGFloat = 24 + 48 + 16 + 32 + 12 + 64
+    /// Everything stacked under the cover: info (up to 4 lines), seek bar, transport and the gaps between them.
+    static let chrome: CGFloat = 24 + 76 + 16 + 32 + 12 + 64
 
     let margin: CGFloat
     let gap: CGFloat
@@ -149,7 +152,8 @@ private struct PlayerColumn: View {
             .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
             .padding(.bottom, 24)
             info
-                .frame(height: 48)
+                .frame(minHeight: 48)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 16)
             LargeSeekBar()
                 .environment(\.colorScheme, .dark)
@@ -195,10 +199,8 @@ private struct PlayerColumn: View {
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading)
             if let track {
-                FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key), size: 30, circle: true)
                     .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 30, height: 30)
-                    .glassCircle()
                 Menu {
                     TrackMenu(track: track, play: nil)
                     Divider()
@@ -231,6 +233,7 @@ private struct NowPlayingControls: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openWindow) private var openWindow
     @State private var windowButtonInset: CGFloat = 0
+    @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
@@ -262,7 +265,7 @@ private struct NowPlayingControls: View {
             }
             .padding(direction == .leftToRight ? .leading : .trailing, windowButtonInset)
             .background {
-                WindowButtonInset(inset: $windowButtonInset)
+                WindowButtonInset(inset: $windowButtonInset, fullScreen: fullScreen)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -695,7 +698,11 @@ struct MetadataEditor: View {
         }
         Task {
             do {
-                guard let api = daemon.api else { return }
+                guard let api = daemon.api else {
+                    self.error = fluent("daemon_unreachable")
+                    saving = false
+                    return
+                }
                 _ = try await api.updateTrackMetadata(patch)
                 dismiss()
             } catch {
