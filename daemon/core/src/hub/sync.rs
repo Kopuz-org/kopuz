@@ -368,17 +368,28 @@ impl HubSyncService {
             if pending.is_empty() {
                 return Ok(());
             }
+            let mismatched = pending
+                .iter()
+                .take_while(|op| op.key_fingerprint != fingerprint)
+                .count();
+            if mismatched > 0 {
+                let stale_seq = pending[mismatched - 1].client_seq;
+                tracing::warn!(
+                    count = mismatched,
+                    stale_seq,
+                    "discarding pending sync outbox entries queued under a replaced encryption key"
+                );
+                self.db
+                    .hub_sync_ack_outbox(&user_id, &hub_url, stale_seq)
+                    .await
+                    .map_err(|e| ApiError::internal(format!("clearing stale sync outbox: {e}")))?;
+                continue;
+            }
             let matching = pending
                 .iter()
                 .take_while(|op| op.key_fingerprint == fingerprint)
                 .count();
             pending.truncate(matching);
-            if pending.is_empty() {
-                return Err(ApiError::new(
-                    ErrorCode::Conflict,
-                    "pending sync changes were queued with a different encryption key; restore the original recovery code before syncing",
-                ));
-            }
 
             let max_client_seq = pending.last().map(|op| op.client_seq).unwrap_or_default();
             let mut incoming = Vec::with_capacity(pending.len());
@@ -502,19 +513,19 @@ impl HubSyncService {
         op: &EncryptedOp,
     ) -> Result<(), ApiError> {
         let aad = op_aad(user_id, &op.namespace, &op.device_id, op.client_seq);
-        let payload: SyncOpPayload = match crypto::decrypt_json(
-            key,
-            &aad,
-            &op.ciphertext,
-            &op.nonce,
-        ) {
+        let plaintext = match crypto::decrypt_bytes(key, &aad, &op.ciphertext, &op.nonce) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                // Skip undecryptable ops so a mixed-key op never wedges the sync cursor for compatible ops.
+                tracing::warn!(%error, seq = op.server_seq, "skipping sync op that did not decrypt with this key");
+                return Ok(());
+            }
+        };
+        let payload: SyncOpPayload = match serde_json::from_slice(&plaintext) {
             Ok(payload) => payload,
             Err(error) => {
-                tracing::debug!(%error, seq = op.server_seq, "sync op did not decrypt with this key");
-                return Err(ApiError::new(
-                    ErrorCode::Conflict,
-                    "a synced change could not be decrypted with this device's encryption key",
-                ));
+                tracing::debug!(%error, seq = op.server_seq, "skipping undecodable sync op payload");
+                return Ok(());
             }
         };
         match payload {

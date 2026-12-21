@@ -46,6 +46,8 @@ internal static class Extras
         private int _generation;
 
         public string Path { get; private set; } = "";
+        public bool Loading { get; private set; }
+        public event Action? StateChanged;
         public FrameworkElement View { get; }
 
         public SourceFolderBrowser(SourceInfo source, string start = "")
@@ -74,6 +76,8 @@ internal static class Extras
         private async Task Open(string target)
         {
             var mine = ++_generation;
+            Loading = true;
+            StateChanged?.Invoke();
             _status.Text = "Loading…";
             _list.ItemsSource = null;
             try
@@ -81,14 +85,21 @@ internal static class Extras
                 var folders = await Session.Daemon.Api.BrowseSourceAsync(new BrowseSourceRequest { Id = _source.Id, Path = target }, cancellationToken: Session.Lifetime);
                 if (mine != _generation) return;
                 Path = target;
+                Loading = false;
                 _where.Text = Path.Length == 0 ? _source.Name : Path;
                 _list.ItemsSource = folders.Entries.Select(entry => new Choice<SourceFolderEntry>(entry.Name, entry)).ToList();
                 _status.Text = folders.Entries.Count == 0 ? "No folders inside." : "";
                 _up.IsEnabled = Path.Length > 0;
+                StateChanged?.Invoke();
             }
             catch (RpcException error)
             {
-                if (mine == _generation) _status.Text = error.Status.Detail;
+                if (mine == _generation)
+                {
+                    Loading = false;
+                    _status.Text = error.Status.Detail;
+                    StateChanged?.Invoke();
+                }
             }
         }
     }
@@ -97,7 +108,17 @@ internal static class Extras
     {
         var browser = new SourceFolderBrowser(source, start);
         var dialog = Dialogs.Create($"Choose a folder on {source.Name}", browser.View, "Use this folder");
-        return await dialog.ShowAsync() == ContentDialogResult.Primary && browser.Path.Length > 0 ? browser.Path : null;
+        void SyncAccept() => dialog.IsPrimaryButtonEnabled = !browser.Loading && browser.Path.Length > 0;
+        browser.StateChanged += SyncAccept;
+        SyncAccept();
+        try
+        {
+            return await dialog.ShowAsync() == ContentDialogResult.Primary && !browser.Loading && browser.Path.Length > 0 ? browser.Path : null;
+        }
+        finally
+        {
+            browser.StateChanged -= SyncAccept;
+        }
     }
 
     // ---- Community themes ----
@@ -135,12 +156,12 @@ internal static class Extras
                     });
             row.Children.Add(swatches);
             var text = new StackPanel { Spacing = 1 };
-            text.Children.Add(new TextBlock { Text = theme.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            text.Children.Add(new TextBlock
+            text.Children.Add(UiText.Skip(new TextBlock { Text = theme.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold }));
+            text.Children.Add(UiText.Skip(new TextBlock
             {
                 Text = Format.Join(theme.Author.Length > 0 ? WireText.F("by { $author }", theme.Author) : null, theme.Description), TextWrapping = TextWrapping.Wrap,
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
-            });
+            }));
             Grid.SetColumn(text, 1);
             row.Children.Add(text);
             var use = new Button { Content = "Use", VerticalAlignment = VerticalAlignment.Center };
@@ -318,18 +339,36 @@ internal static class Extras
                 link = PendingLinks.Peek();
             }
             if (!Session.Daemon.Connected) return;
-            var opened = await Session.Try(token => Session.Daemon.Api.OpenListenLinkAsync(new OpenListenLinkRequest { Link = link }, cancellationToken: token).ResponseAsync);
-            lock (LinksLock)
+            try
             {
-                if (PendingLinks.Count > 0 && PendingLinks.Peek() == link) PendingLinks.Dequeue();
+                await Session.Daemon.Api.OpenListenLinkAsync(new OpenListenLinkRequest { Link = link }, cancellationToken: Session.Lifetime);
+                lock (LinksLock)
+                {
+                    if (PendingLinks.Count > 0 && PendingLinks.Peek() == link) PendingLinks.Dequeue();
+                }
             }
-            if (!opened && Session.Daemon.Connected) return;
+            catch (RpcException error) when (error.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded or StatusCode.Cancelled || !Session.Daemon.Connected)
+            {
+                // Transient transport error: keep the link queued so reconnect retries it.
+                return;
+            }
+            catch (RpcException error)
+            {
+                Session.Error(error);
+                lock (LinksLock)
+                {
+                    if (PendingLinks.Count > 0 && PendingLinks.Peek() == link) PendingLinks.Dequeue();
+                }
+                return;
+            }
         }
     }
 
     public static bool IsListenLink(string? text) =>
         text is not null && (text.StartsWith("kopuz://", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("kopuz.moe/l/", StringComparison.OrdinalIgnoreCase) || text.Contains("/listen/", StringComparison.OrdinalIgnoreCase));
+            || text.Contains("kopuz.moe/j#", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("kopuz.moe/l/", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("/listen/", StringComparison.OrdinalIgnoreCase));
 
     public static async Task OpenListenLinkAsync(string link)
     {

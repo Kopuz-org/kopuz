@@ -46,6 +46,7 @@ internal static partial class Actions
     /// <summary>Your own 1 to 5 stars for a song, kept by kopuzd whatever the source.</summary>
     public static void AddRating(MenuFlyout menu, string key)
     {
+        if (!Session.Capabilities.Ratings) return;
         var sub = new MenuFlyoutSubItem { Icon = new FontIcon { Glyph = "" } };
         var items = new List<(uint Value, RadioMenuFlyoutItem Item)>();
         for (uint stars = 0; stars <= 5; stars++)
@@ -65,7 +66,7 @@ internal static partial class Actions
         void Update()
         {
             var now = Session.Rating(key);
-            sub.Text = !Session.RatingsKnown ? "Rate · loading…" : now > 0 ? $"{WireText.T("Rating")} · {new string('★', (int)now)}" : "Rate";
+            sub.Text = !Session.RatingsKnown ? WireText.T("Rate · loading…") : now > 0 ? $"{WireText.T("Rating")} · {new string('★', (int)now)}" : WireText.T("Rate");
             foreach (var (value, item) in items) item.IsChecked = Session.RatingsKnown && now == value;
         }
         Update();

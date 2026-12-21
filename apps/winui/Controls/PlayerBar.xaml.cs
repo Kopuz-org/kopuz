@@ -10,31 +10,62 @@ public enum SidePane { None, Queue, Lyrics }
 /// <summary>The bar under every page: what plays, the transport, volume, and the side pane and player toggles.</summary>
 public sealed partial class PlayerBar : UserControl
 {
+    private bool _kopuz;
+    private bool _subscribed;
+
     public PlayerBar()
     {
         InitializeComponent();
         Loaded += (_, _) =>
         {
-            Session.Daemon.TrackChanged += Update;
-            Session.Daemon.PropertyChanged += (_, args) =>
+            if (!_subscribed)
             {
-                if (args.PropertyName == nameof(Daemon.Connected)) Update();
-            };
-            Session.FavoritesChanged += UpdateFavorite;
-            Session.SourceChanged += UpdateDevices;
-            Session.Daemon.StateChanged += UpdateDevices;
+                _subscribed = true;
+                Session.Daemon.TrackChanged += Update;
+                Session.Daemon.PropertyChanged += OnDaemonPropertyChanged;
+                Session.FavoritesChanged += UpdateFavorite;
+                Session.SourceChanged += UpdateDevices;
+                Session.Daemon.StateChanged += OnStateChanged;
+                global::Kopuz.Theme.Changed += OnThemeChanged;
+            }
+            ApplyLook(_kopuz);
             Update();
             UpdateDevices();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (!_subscribed) return;
+            _subscribed = false;
+            Session.Daemon.TrackChanged -= Update;
+            Session.Daemon.PropertyChanged -= OnDaemonPropertyChanged;
+            Session.FavoritesChanged -= UpdateFavorite;
+            Session.SourceChanged -= UpdateDevices;
+            Session.Daemon.StateChanged -= OnStateChanged;
+            global::Kopuz.Theme.Changed -= OnThemeChanged;
         };
         SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
         CoverButton.PointerEntered += (_, _) => ExpandHint.Opacity = Session.Daemon.Track is null ? 0 : 1;
         CoverButton.PointerExited += (_, _) => ExpandHint.Opacity = 0;
     }
 
+    private void OnDaemonPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(Daemon.Connected)) Update();
+    }
+
+    private void OnStateChanged()
+    {
+        Update();
+        UpdateDevices();
+    }
+
+    private void OnThemeChanged() => ApplyLook(_kopuz);
+
     /// <summary>The divider faces the page: on top when the bar sits at the bottom, below when it sits at the top.</summary>
     /// <summary>The Kopuz look draws the bar flat on the page with an outlined play button, as the GPUI app does.</summary>
     public void ApplyLook(bool kopuz)
     {
+        _kopuz = kopuz;
         Root.Background = kopuz ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) : global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush");
         TransportBar.ApplyLook(kopuz);
         UpdateDevices();

@@ -185,8 +185,11 @@ internal static class PluginPanels
         }
     }
 
-    private static bool HasFocusWithin(DependencyObject host, XamlRoot root)
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Panel, HashSet<ComboBox>> OpenPickers = new();
+
+    private static bool HasFocusWithin(Panel host, XamlRoot root)
     {
+        if (OpenPickers.TryGetValue(host, out var open) && open.Count > 0) return true;
         for (var node = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as DependencyObject; node is not null;
              node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
             if (ReferenceEquals(node, host)) return true;
@@ -227,7 +230,7 @@ internal static class PluginPanels
                     }
                     foreach (var ctrl in section.Controls)
                     {
-                        panelBody.Children.Add(RenderIntegrationControl(panel.Id, section.Key, ctrl, Refresh));
+                        panelBody.Children.Add(RenderIntegrationControl(host, panel.Id, section.Key, ctrl, Refresh));
                     }
                 }
                 cards.Add(new Border
@@ -245,7 +248,7 @@ internal static class PluginPanels
         }
     }
 
-    private static UIElement RenderIntegrationControl(string panelId, string sectionKey, PanelControl ctrl, Action refresh)
+    private static UIElement RenderIntegrationControl(Panel host, string panelId, string sectionKey, PanelControl ctrl, Action refresh)
     {
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition());
@@ -271,7 +274,7 @@ internal static class PluginPanels
             PanelControlTag.Button => MakeIntegrationButton(panelId, sectionKey, ctrl, refresh),
             PanelControlTag.Toggle => MakeIntegrationToggle(panelId, sectionKey, ctrl, refresh),
             PanelControlTag.Slider => MakeIntegrationSlider(panelId, sectionKey, ctrl, refresh),
-            PanelControlTag.Choice => MakeIntegrationChoice(panelId, sectionKey, ctrl, refresh),
+            PanelControlTag.Choice => MakeIntegrationChoice(host, panelId, sectionKey, ctrl, refresh),
             _ => null,
         };
         if (input is not null)
@@ -327,10 +330,14 @@ internal static class PluginPanels
         return slider;
     }
 
-    private static ComboBox MakeIntegrationChoice(string panelId, string sectionKey, PanelControl ctrl, Action refresh)
+    private static ComboBox MakeIntegrationChoice(Panel host, string panelId, string sectionKey, PanelControl ctrl, Action refresh)
     {
         var box = new ComboBox { MinWidth = 160 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, ctrl.Label);
+        var open = OpenPickers.GetOrCreateValue(host);
+        box.DropDownOpened += (_, _) => open.Add(box);
+        box.DropDownClosed += (_, _) => open.Remove(box);
+        box.Unloaded += (_, _) => open.Remove(box);
         foreach (var opt in ctrl.Kind.Options)
             box.Items.Add(new ComboBoxItem { Content = WireText.Render(opt.Label, opt.Value), Tag = opt.Value });
         box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == ctrl.Text);

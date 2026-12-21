@@ -211,9 +211,26 @@ public sealed partial class DetailPage : KopuzPage
         var set = new TrackSet(TrackColumns.AlbumTracks with { Artist = tracks.Items.Select(track => track.Artist).Distinct().Count() > 1 }, _context);
         foreach (var track in tracks.Items) set.Add(track);
         ShowTracks(set);
+        var total = tracks.Total;
+        MoreRowsButton.Visibility = set.Items.Count < total ? Visibility.Visible : Visibility.Collapsed;
+        _loadMore = async () =>
+        {
+            if (set.Items.Count >= total) return;
+            var page = await Session.Daemon.Api.GetAlbumTracksAsync(new AlbumTracksRequest
+            {
+                Id = target.Id, Page = new Page { Offset = (uint)set.Items.Count, Limit = 1000 },
+            }, cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+            total = page.Total;
+            foreach (var track in page.Items) set.Add(track);
+            MoreRowsButton.Visibility = page.Items.Count > 0 && set.Items.Count < total ? Visibility.Visible : Visibility.Collapsed;
+        };
+        Func<Task<TrackInfo[]>>? allAlbum = () => set.Items.Count >= total
+            ? Task.FromResult(set.Items.Select(item => item.Track).ToArray())
+            : AllAlbumTracksAsync(target.Id);
         _menu = menu =>
         {
-            if (Session.CanEditPlaylists) Actions.AddPlaylistSubmenu(menu, tracks.Items.ToArray());
+            if (Session.CanEditPlaylists) Actions.AddPlaylistSubmenu(menu, allAlbum);
             if (Session.Capabilities.AlbumRadio)
                 Actions.Add(menu, "Start album radio", "", () => Session.Daemon.Play(new QueueContext
                 {
@@ -223,15 +240,23 @@ public sealed partial class DetailPage : KopuzPage
                 Actions.Add(menu, "Go to artist", "", () => Session.Navigate(typeof(ArtistPage), new ArtistInfo { Key = key, Name = artist ?? "" }));
             Actions.Separate(menu);
             Actions.Add(menu, "Share", "", () => _ = Actions.ShareAlbumAsync(target.Id, tracks.Items.FirstOrDefault()));
-            AddDownloads(menu, tracks.Items.ToArray());
+            AddDownloads(menu, set.Items.Select(item => item.Track).ToArray(), set.Items.Count >= total ? null : allAlbum);
             if (Session.Capabilities.RipAudio)
                 Actions.Add(menu, "Rip to FLAC…", "\uE958", async () =>
                 {
                     if (await Dialogs.PickFolderAsync() is not { } folder) return;
-                    var rip = new RipAudioRequest { OutputDir = folder.Path };
-                    rip.Keys.AddRange(tracks.Items.Select(track => track.Key));
-                    if (await Session.Try(cancel => Session.Daemon.Api.RipAudioAsync(rip, cancellationToken: cancel).ResponseAsync))
-                        Session.Notify($"Ripping {Format.Count(rip.Keys.Count, "track")} to {folder.Name}…");
+                    try
+                    {
+                        var all = await allAlbum();
+                        var rip = new RipAudioRequest { OutputDir = folder.Path };
+                        rip.Keys.AddRange(all.Select(track => track.Key));
+                        if (await Session.Try(cancel => Session.Daemon.Api.RipAudioAsync(rip, cancellationToken: cancel).ResponseAsync))
+                            Session.Notify($"Ripping {Format.Count(rip.Keys.Count, "track")} to {folder.Name}…");
+                    }
+                    catch (RpcException error)
+                    {
+                        Session.Error(error);
+                    }
                 });
             if (Session.Capabilities.EditTags)
             {
@@ -355,6 +380,21 @@ public sealed partial class DetailPage : KopuzPage
         catch (RpcException)
         {
         }
+    }
+
+    private static async Task<TrackInfo[]> AllAlbumTracksAsync(string id)
+    {
+        var tracks = new List<TrackInfo>();
+        for (var guard = 0; guard < 1000; guard++)
+        {
+            var page = await Session.Daemon.Api.GetAlbumTracksAsync(new AlbumTracksRequest
+            {
+                Id = id, Page = new Page { Offset = (uint)tracks.Count, Limit = 1000 },
+            }, cancellationToken: Session.Lifetime);
+            tracks.AddRange(page.Items);
+            if (page.Items.Count == 0 || tracks.Count >= page.Total) break;
+        }
+        return tracks.ToArray();
     }
 
     private static async Task<TrackInfo[]> AllTracksAsync(string[] keys)
@@ -584,6 +624,11 @@ public sealed partial class DetailPage : KopuzPage
         try
         {
             for (var page = 0; page < 50 && _continuation is not null && _loadMore is { } more; page++) await more();
+            if (_continuation is not null)
+            {
+                Session.Notify("This collection is too large to load completely at once.", InfoBarSeverity.Warning);
+                return false;
+            }
             return true;
         }
         catch (RpcException error)

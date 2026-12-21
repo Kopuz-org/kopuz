@@ -13,6 +13,7 @@ internal static partial class Session
     private static CancellationTokenSource? _load;
     private static CancellationTokenSource? _playlistsLoad;
     private static int _playlistsGeneration;
+    private static readonly Dictionary<string, int> FavoriteEdits = new(StringComparer.Ordinal);
 
     public static Daemon Daemon { get; private set; } = null!;
     public static MainWindow Window { get; private set; } = null!;
@@ -75,9 +76,13 @@ internal static partial class Session
             _configRevision = null;
             Source = null;
             Sources = [];
+            Playlists = new();
+            PlaylistsGeneration++;
             FavoritesKnown = false;
+            FavoriteEdits.Clear();
             InvalidateRatings();
             SourceChanged?.Invoke();
+            PlaylistsChanged?.Invoke();
         };
     }
 
@@ -94,12 +99,20 @@ internal static partial class Session
             if (token.IsCancellationRequested) return;
             Sources = sources.Sources;
             var active = sources.Sources.FirstOrDefault(source => source.Active);
-            if (active?.Id != Source?.Id) InvalidateRatings();
+            var sourceChanged = active?.Id != Source?.Id;
+            if (sourceChanged)
+            {
+                InvalidateRatings();
+                Playlists = new();
+                PlaylistsGeneration++;
+                PlaylistsChanged?.Invoke();
+            }
             Source = active;
             SourceChanged?.Invoke();
             // Pages read playlists and favorites as they load, so announce the library once those are in.
             await Task.WhenAll(RefreshFavoritesAsync(token), RefreshPlaylistsAsync(token), RefreshNetworkAsync(token), RefreshGenresAsync(token), RefreshConfigAsync());
             if (token.IsCancellationRequested) return;
+            if (!sourceChanged) RefreshRatingsOnLibrary();
             LibraryGeneration++;
             LibraryChanged?.Invoke();
         }
@@ -153,6 +166,7 @@ internal static partial class Session
         {
             var favorites = await Daemon.Api.GetFavoritesAsync(new GetFavoritesRequest(), cancellationToken: token);
             if (token.IsCancellationRequested) return;
+            FavoriteEdits.Clear();
             Favorites = new HashSet<string>(favorites.Refs, StringComparer.Ordinal);
             FavoritesKnown = true;
         }
@@ -214,10 +228,23 @@ internal static partial class Session
 
     public static void SetFavorite(string key, bool favorite)
     {
+        var previous = Favorites.Contains(key);
+        var edit = FavoriteEdits.GetValueOrDefault(key) + 1;
+        FavoriteEdits[key] = edit;
         if (favorite) Favorites.Add(key);
         else Favorites.Remove(key);
         FavoritesChanged?.Invoke();
-        Daemon.SetFavorite(key, favorite);
+        _ = CommitFavoriteAsync(key, favorite, previous, edit);
+    }
+
+    private static async Task CommitFavoriteAsync(string key, bool favorite, bool previous, int edit)
+    {
+        if (await Daemon.TrySetFavoriteAsync(key, favorite)) return;
+        // A newer edit or a fresh server snapshot superseded this optimistic change.
+        if (!FavoriteEdits.TryGetValue(key, out var current) || current != edit) return;
+        if (previous) Favorites.Add(key);
+        else Favorites.Remove(key);
+        FavoritesChanged?.Invoke();
     }
 
     public static void Navigate(Type page, object? parameter = null) => Window.Navigate(page, parameter);

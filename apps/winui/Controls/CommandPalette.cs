@@ -33,7 +33,9 @@ internal sealed class CommandPalette : Grid
     private readonly ProgressBar _busy;
     private readonly StackPanel _list;
     private readonly ScrollViewer _scroll;
+    private readonly Rectangle _scrim;
     private readonly Border _panel;
+    private readonly Border _divider;
     private readonly List<(PaletteItem Item, Border Row)> _rows = [];
     private readonly DispatcherQueueTimer _debounce;
     private CancellationTokenSource? _search;
@@ -45,9 +47,9 @@ internal sealed class CommandPalette : Grid
         Visibility = Visibility.Collapsed;
         Canvas.SetZIndex(this, 20);
 
-        var scrim = new Rectangle { Fill = global::Kopuz.Theme.Brush("SmokeFillColorDefaultBrush") };
-        scrim.Tapped += (_, _) => Close();
-        Children.Add(scrim);
+        _scrim = new Rectangle { Fill = global::Kopuz.Theme.Brush("SmokeFillColorDefaultBrush") };
+        _scrim.Tapped += (_, _) => Close();
+        Children.Add(_scrim);
 
         _input = new TextBox
         {
@@ -76,18 +78,18 @@ internal sealed class CommandPalette : Grid
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var divider = new Border { BorderThickness = new Thickness(0, 1, 0, 0) };
+        _divider = new Border { BorderThickness = new Thickness(0, 1, 0, 0) };
         SetRow(_busy, 1);
         SetRow(_scroll, 2);
-        SetRow(divider, 3);
-        divider.Child = footer;
+        SetRow(_divider, 3);
+        _divider.Child = footer;
         layout.Children.Add(_input);
         layout.Children.Add(_busy);
         layout.Children.Add(_scroll);
-        layout.Children.Add(divider);
+        layout.Children.Add(_divider);
 
         var shadow = new ThemeShadow();
-        shadow.Receivers.Add(scrim);
+        shadow.Receivers.Add(_scrim);
         _panel = new Border
         {
             Child = layout, Width = PanelWidth, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
@@ -101,6 +103,16 @@ internal sealed class CommandPalette : Grid
         _debounce.IsRepeating = false;
         _debounce.Tick += (_, _) => _ = SearchAsync();
         SizeChanged += (_, _) => Place();
+        Loaded += (_, _) => global::Kopuz.Theme.Changed += ApplyThemeBrushes;
+        Unloaded += (_, _) => global::Kopuz.Theme.Changed -= ApplyThemeBrushes;
+    }
+
+    private void ApplyThemeBrushes()
+    {
+        _scrim.Fill = global::Kopuz.Theme.Brush("SmokeFillColorDefaultBrush");
+        _panel.Background = global::Kopuz.Theme.Brush("SolidBackgroundFillColorTertiaryBrush");
+        _panel.BorderBrush = global::Kopuz.Theme.Brush("SurfaceStrokeColorDefaultBrush");
+        _divider.BorderBrush = global::Kopuz.Theme.Brush("DividerStrokeColorDefaultBrush");
     }
 
     /// <summary>What shows at once for the typed text.</summary>
@@ -122,9 +134,7 @@ internal sealed class CommandPalette : Grid
             return;
         }
         _focusBefore = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as UIElement;
-        _panel.Background = global::Kopuz.Theme.Brush("SolidBackgroundFillColorTertiaryBrush");
-        _panel.BorderBrush = global::Kopuz.Theme.Brush("SurfaceStrokeColorDefaultBrush");
-        ((Border)((Grid)_panel.Child).Children[3]).BorderBrush = global::Kopuz.Theme.Brush("DividerStrokeColorDefaultBrush");
+        ApplyThemeBrushes();
         Visibility = Visibility.Visible;
         Place();
         if (_input.Text.Length > 0) _input.Text = "";

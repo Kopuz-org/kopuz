@@ -207,8 +207,9 @@ internal sealed class SchemaForm
                         {
                             var picked = PickFolder is { } pick ? await pick() : (await Dialogs.PickFolderAsync())?.Path;
                             if (picked is null) return;
+                            var comparer = PickFolder is not null ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
                             if (!directories) text.Text = picked;
-                            else if (!Dialogs.FolderLines(text.Text).Contains(picked, StringComparer.OrdinalIgnoreCase))
+                            else if (!Dialogs.FolderLines(text.Text).Contains(picked, comparer))
                                 text.Text = string.Join(Environment.NewLine, Dialogs.FolderLines(text.Text).Append(picked));
                         }
                         catch (System.Runtime.InteropServices.COMException error)

@@ -32,6 +32,14 @@ internal static partial class Session
         _ratingEdits = new Dictionary<string, uint>();
     }
 
+    /// <summary>Refreshes cached ratings after library invalidation so external edits appear without losing in-flight writes.</summary>
+    private static void RefreshRatingsOnLibrary()
+    {
+        if (!_ratingsLoaded && !_ratingsLoading) return;
+        _ratingsGeneration++;
+        _ = LoadRatingsAsync();
+    }
+
     private static async Task LoadRatingsAsync()
     {
         var generation = _ratingsGeneration;

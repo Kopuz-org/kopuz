@@ -14,8 +14,9 @@ public sealed partial class Transport : UserControl
     private readonly DispatcherQueueTimer _clock;
     private readonly DispatcherQueueTimer _seek;
     private bool _updating;
-    /// <summary>The track a pending seek was dragged on; the seek is dropped if another one is playing by then.</summary>
+    /// <summary>The track and playback token a pending seek was dragged on; dropped if playback changes by then.</summary>
     private string? _seekTrack;
+    private ulong? _seekToken;
 
     public Transport()
     {
@@ -29,7 +30,8 @@ public sealed partial class Transport : UserControl
         _seek.Tick += (_, _) =>
         {
             var daemon = Session.Daemon;
-            if (daemon.Connected && daemon.Track?.Key == _seekTrack && SeekBar.IsEnabled) daemon.Seek((ulong)SeekBar.Value);
+            if (daemon.Connected && daemon.Track?.Key == _seekTrack && daemon.PositionToken == _seekToken && SeekBar.IsEnabled)
+                _ = daemon.TrySeekAsync((ulong)SeekBar.Value, _seekToken);
         };
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -118,6 +120,7 @@ public sealed partial class Transport : UserControl
         if (_updating || !SeekBar.IsEnabled) return;
         Elapsed.Text = Format.Duration((ulong)args.NewValue);
         _seekTrack = Session.Daemon.Track?.Key;
+        _seekToken = Session.Daemon.PositionToken;
         _seek.Stop();
         _seek.Start();
     }

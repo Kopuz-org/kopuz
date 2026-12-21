@@ -153,6 +153,16 @@ internal sealed partial class UiText : DependencyObject
     private static readonly DependencyProperty OriginalsProperty = DependencyProperty.RegisterAttached(
         "Originals", typeof(object), typeof(UiText), new PropertyMetadata(null));
 
+    private static readonly DependencyProperty SkipProperty = DependencyProperty.RegisterAttached(
+        "Skip", typeof(bool), typeof(UiText), new PropertyMetadata(false));
+
+    /// <summary>Marks a control as user/media metadata so automatic UI translation leaves its text untouched.</summary>
+    public static T Skip<T>(T element) where T : DependencyObject
+    {
+        element.SetValue(SkipProperty, true);
+        return element;
+    }
+
     internal static string Localize(DependencyObject owner, string property, string value)
     {
         var entries = (owner.GetValue(OriginalsProperty) as Originals)?.Values;
@@ -184,6 +194,7 @@ internal sealed partial class UiText : DependencyObject
 
     private static void Walk(DependencyObject element)
     {
+        if (element.GetValue(SkipProperty) is true) return;
         if (element is SelectorItem) return;
         if (element is FrameworkElement { Name: { Length: > 0 } name } && DataNames.Contains(name)) return;
         if (element is NavigationViewItem { Tag: string tag } && tag.StartsWith("playlist:", StringComparison.Ordinal)) return;

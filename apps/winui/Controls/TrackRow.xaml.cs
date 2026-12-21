@@ -20,13 +20,19 @@ public sealed partial class TrackRow : UserControl
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
-        // Row images can be turned on or off while a cached page keeps these rows.
+        // Row images and theme palettes can change while a cached page keeps these rows.
         Loaded += (_, _) =>
         {
             Session.ConfigChanged += OnConfigChanged;
+            global::Kopuz.Theme.Changed += UpdateState;
             ApplyWidth(ActualWidth);
+            UpdateState();
         };
-        Unloaded += (_, _) => Session.ConfigChanged -= OnConfigChanged;
+        Unloaded += (_, _) =>
+        {
+            Session.ConfigChanged -= OnConfigChanged;
+            global::Kopuz.Theme.Changed -= UpdateState;
+        };
     }
 
     private void OnConfigChanged() => ApplyWidth(ActualWidth);

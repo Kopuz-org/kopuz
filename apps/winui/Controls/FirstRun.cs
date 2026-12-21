@@ -30,27 +30,50 @@ public sealed class FirstRun : Grid
     private readonly Button _back = new() { Content = "Back", MinWidth = 96 };
     private readonly Button _next = new() { Content = "Continue", MinWidth = 120, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
     private readonly HyperlinkButton _skip = new() { Content = "Skip setup" };
+    private readonly Border _railBorder;
+    private readonly Grid _footer;
     private readonly Action _closed;
     private int _step;
 
-    /// <summary>Shows setup when kopuzd has no record of it being done for this app.</summary>
-    public static async Task<bool> NeededAsync()
+    /// <summary>Shows setup when kopuzd has no record of it being done for this app; null when the check failed transiently.</summary>
+    public static async Task<bool?> NeededAsync()
     {
         try
         {
             var prefs = await Session.Daemon.Api.GetFrontendPrefsAsync(new GetFrontendPrefsRequest { Frontend = Frontend }, cancellationToken: Session.Lifetime);
             return prefs.Prefs.FirstOrDefault(pref => pref.Key == Key)?.Value.Trim() != "true";
         }
-        catch (RpcException)
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unimplemented)
         {
             // An older daemon without preferences: never trap someone in setup.
             return false;
         }
+        catch (RpcException)
+        {
+            return null;
+        }
     }
 
-    public static Task StoreAsync(bool complete) => Session.Try(token => Session.Daemon.Api.SetFrontendPrefsAsync(
-        new SetFrontendPrefsRequest { Frontend = Frontend, Entries = { new PrefEntry { Key = Key, Value = complete ? "true" : "false" } } },
-        cancellationToken: token).ResponseAsync);
+    public static async Task<bool> StoreAsync(bool complete)
+    {
+        try
+        {
+            await Session.Daemon.Api.SetFrontendPrefsAsync(
+                new SetFrontendPrefsRequest { Frontend = Frontend, Entries = { new PrefEntry { Key = Key, Value = complete ? "true" : "false" } } },
+                cancellationToken: Session.Lifetime).ResponseAsync;
+            return true;
+        }
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unimplemented)
+        {
+            // Older daemon without frontend prefs: allow dismissing setup.
+            return true;
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+            return false;
+        }
+    }
 
     public FirstRun(Action closed)
     {
@@ -83,12 +106,12 @@ public sealed class FirstRun : Grid
         rail.Children.Add(_steps);
         SetRow(_skip, 2);
         rail.Children.Add(_skip);
-        Children.Add(new Border
+        _railBorder = new Border
         {
-            Background = global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush"),
-            BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(0, 0, 1, 0),
+            BorderThickness = new Thickness(0, 0, 1, 0),
             Child = rail,
-        });
+        };
+        Children.Add(_railBorder);
 
         // The page: the step filling the width, and a footer that stays put.
         var page = new Grid();
@@ -100,28 +123,50 @@ public sealed class FirstRun : Grid
             HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
         page.Children.Add(_scroller);
-        var footer = new Grid
+        _footer = new Grid
         {
             Padding = new Thickness(64, 16, 64, 16), ColumnSpacing = 8,
-            Background = global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush"),
-            BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(0, 1, 0, 0),
+            BorderThickness = new Thickness(0, 1, 0, 0),
         };
-        footer.ColumnDefinitions.Add(new ColumnDefinition());
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _footer.ColumnDefinitions.Add(new ColumnDefinition());
+        _footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         SetColumn(_back, 1);
         SetColumn(_next, 2);
-        footer.Children.Add(_back);
-        footer.Children.Add(_next);
-        SetRow(footer, 1);
-        page.Children.Add(footer);
+        _footer.Children.Add(_back);
+        _footer.Children.Add(_next);
+        SetRow(_footer, 1);
+        page.Children.Add(_footer);
         SetColumn(page, 1);
         Children.Add(page);
 
+        ApplyThemeBrushes();
         _back.Click += (_, _) => Go(_step - 1);
         _next.Click += (_, _) => { if (_step == Steps.Length - 1) _ = FinishAsync(); else Go(_step + 1); };
         _skip.Click += (_, _) => _ = FinishAsync();
-        Loaded += (_, _) => Go(0);
+        Loaded += (_, _) =>
+        {
+            global::Kopuz.Theme.Changed += OnThemeChanged;
+            ApplyThemeBrushes();
+            Go(0);
+        };
+        Unloaded += (_, _) => global::Kopuz.Theme.Changed -= OnThemeChanged;
+    }
+
+    private void ApplyThemeBrushes()
+    {
+        Background = global::Kopuz.Theme.Brush("SolidBackgroundFillColorBaseBrush");
+        _progress.Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush");
+        _railBorder.Background = global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush");
+        _railBorder.BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush");
+        _footer.Background = global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush");
+        _footer.BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush");
+    }
+
+    private void OnThemeChanged()
+    {
+        ApplyThemeBrushes();
+        Go(_step);
     }
 
     internal void RefreshLanguage() => Go(_step);
@@ -183,8 +228,15 @@ public sealed class FirstRun : Grid
 
     private async Task FinishAsync()
     {
-        await StoreAsync(true);
-        _closed();
+        _next.IsEnabled = _skip.IsEnabled = false;
+        try
+        {
+            if (await StoreAsync(true)) _closed();
+        }
+        finally
+        {
+            _next.IsEnabled = _skip.IsEnabled = true;
+        }
     }
 
     // ---- Steps ----

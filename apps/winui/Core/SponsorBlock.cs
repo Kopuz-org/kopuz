@@ -74,7 +74,11 @@ internal static class SponsorBlock
             if (!cts.IsCancellationRequested && Enabled && _trackKey == track.Key)
             {
                 Interlocked.Increment(ref _generation);
-                _segments = result.Items.OrderBy(s => s.StartMs).ToList();
+                _segments = result.Items
+                    .GroupBy(s => s.StartMs)
+                    .Select(group => group.OrderByDescending(s => s.EndMs).First())
+                    .OrderBy(s => s.StartMs)
+                    .ToList();
             }
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException)

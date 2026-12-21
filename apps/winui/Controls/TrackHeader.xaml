@@ -7,7 +7,6 @@
         <!-- Where the list can't be sorted the headers are disabled buttons; keep them plain text rather than grey boxes. -->
         <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent" />
         <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent" />
-        <ThemeResource x:Key="ButtonForegroundDisabled" ResourceKey="TextFillColorSecondaryBrush" />
         <Style x:Key="HeaderButton" TargetType="Button" BasedOn="{StaticResource SubtleButton}">
             <Setter Property="Padding" Value="0,4" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />

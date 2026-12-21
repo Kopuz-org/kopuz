@@ -14,12 +14,28 @@ public sealed partial class SidePanel : UserControl
     private bool _choosing;
     private bool _active;
     private bool _moving;
+    private bool _hasSnapshot;
 
     public SidePanel()
     {
         InitializeComponent();
         Session.Daemon.QueueChanged += () => _ = RefreshQueueAsync();
         Session.Daemon.TrackChanged += () => _ = RefreshQueueAsync();
+        Session.SourceChanged += UpdateSaveEnabled;
+    }
+
+    private void UpdateSaveEnabled() =>
+        SaveQueueItem.IsEnabled = _hasSnapshot && Session.CanEditPlaylists && _queue.Items.Count > 0;
+
+    private void ClearQueueState()
+    {
+        _hasSnapshot = false;
+        _queue = new TrackSet(TrackColumns.Queue);
+        _current = null;
+        QueueList.ItemsSource = null;
+        Summary.Visibility = Visibility.Collapsed;
+        JumpButton.Visibility = Visibility.Collapsed;
+        SaveQueueItem.IsEnabled = false;
     }
 
     public SidePane Pane { get; private set; } = SidePane.Queue;
@@ -67,7 +83,7 @@ public sealed partial class SidePanel : UserControl
         if (!_active || Pane != SidePane.Queue) return;
         if (!Session.Daemon.Connected)
         {
-            QueueList.ItemsSource = null;
+            ClearQueueState();
             QueueEmpty.Visibility = Visibility.Visible;
             QueueEmptyText.Text = "Connect to Kopuz to see what's playing next.";
             return;
@@ -79,9 +95,6 @@ public sealed partial class SidePanel : UserControl
             var queue = await Session.Daemon.Api.GetQueueSnapshotAsync(new GetQueueSnapshotRequest(), cancellationToken: request.Token);
             if (request.IsCancellationRequested) return;
             _revision = queue.Rev;
-            var order = queue.Shuffle && queue.ShuffleOrder.Count > 0
-                ? queue.ShuffleOrder.ToList()
-                : Enumerable.Range(0, queue.Items.Count).Select(index => (uint)index).ToList();
             var set = new TrackSet(TrackColumns.Queue)
             {
                 OnPlay = item =>
@@ -103,25 +116,26 @@ public sealed partial class SidePanel : UserControl
                 },
             };
             TrackItem? current = null;
-            for (var position = 0; position < order.Count; position++)
+            // QueueSnapshot.Items is already in play order; each row's index is its QueuePosition.
+            for (var position = 0; position < queue.Items.Count; position++)
             {
-                if (order[position] >= queue.Items.Count) continue;
-                var item = new TrackItem(queue.Items[(int)order[position]], set, set.Items.Count) { QueuePosition = (uint)position };
+                var item = new TrackItem(queue.Items[position], set, set.Items.Count) { QueuePosition = (uint)position };
                 item.Playing = queue.HasPosition && position == queue.Position;
                 if (item.Playing) current = item;
                 set.Items.Add(item);
             }
             _queue = set;
+            _hasSnapshot = true;
             QueueList.ItemsSource = set.Items;
             QueueEmpty.Visibility = set.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             QueueEmptyText.Text = "Nothing's queued yet. Play an album or a playlist, or add songs from their menus.";
-            SaveQueueItem.IsEnabled = Session.CanEditPlaylists && set.Items.Count > 0;
+            UpdateSaveEnabled();
             UpdateSummary(current);
             if (scroll && current is not null) QueueList.ScrollIntoView(current, ScrollIntoViewAlignment.Leading);
         }
         catch (RpcException error) when (!request.IsCancellationRequested)
         {
-            QueueList.ItemsSource = null;
+            ClearQueueState();
             QueueEmpty.Visibility = Visibility.Visible;
             QueueEmptyText.Text = error.Status.Detail;
         }

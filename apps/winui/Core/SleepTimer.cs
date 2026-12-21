@@ -14,6 +14,7 @@ internal static class SleepTimer
     private static DispatcherQueueTimer? _timer;
     private static DateTime? _deadline;
     private static bool _endOfTrack;
+    private static bool _endedPending;
     private static string? _track;
     private static ulong? _token;
     private static bool _following;
@@ -62,6 +63,7 @@ internal static class SleepTimer
         _timer?.Stop();
         _deadline = null;
         _endOfTrack = false;
+        _endedPending = false;
         _track = null;
         _token = null;
         if (notify) Changed?.Invoke();
@@ -91,7 +93,16 @@ internal static class SleepTimer
         }
         _token ??= token;
         var newPlayback = token is not null && token != _token;
-        if (now != _track || newPlayback || state?.Phase == Phase.Ended) Fire();
+        var ended = state?.Phase == Phase.Ended;
+        if (now != _track || newPlayback || (ended && Session.Daemon.Playing) || (_endedPending && Session.Daemon.Playing))
+        {
+            Fire();
+        }
+        else if (ended)
+        {
+            // Queue ended with playback already stopped; keep the guard armed in case pending autoplay starts another track.
+            _endedPending = true;
+        }
     }
 
     private static void Fire()

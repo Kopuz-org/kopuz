@@ -150,17 +150,42 @@ internal static partial class Actions
         return menu;
     }
 
-    public static void AddPlaylistSubmenu(MenuFlyout menu, TrackInfo[] tracks)
+    public static void AddPlaylistSubmenu(MenuFlyout menu, TrackInfo[] tracks) =>
+        AddPlaylistSubmenu(menu, () => Task.FromResult(tracks));
+
+    public static void AddPlaylistSubmenu(MenuFlyout menu, Func<Task<TrackInfo[]>> loadTracks)
     {
         var submenu = new MenuFlyoutSubItem { Text = "Add to playlist", Icon = new FontIcon { Glyph = "" } };
         var create = new MenuFlyoutItem { Text = "New playlist…", Icon = new FontIcon { Glyph = "" } };
-        create.Click += (_, _) => _ = CreatePlaylistAsync(tracks.Select(track => track.Key));
+        create.Click += async (_, _) =>
+        {
+            try
+            {
+                var tracks = await loadTracks();
+                if (tracks.Length > 0) await CreatePlaylistAsync(tracks.Select(track => track.Key));
+            }
+            catch (RpcException error)
+            {
+                Session.Error(error);
+            }
+        };
         submenu.Items.Add(create);
         if (Session.Playlists.Playlists.Count > 0) submenu.Items.Add(new MenuFlyoutSeparator());
         foreach (var playlist in Session.Playlists.Playlists.Take(30))
         {
             var entry = new MenuFlyoutItem { Text = playlist.Name, Tag = "data" };
-            entry.Click += (_, _) => _ = AddToPlaylistAsync(playlist, tracks);
+            entry.Click += async (_, _) =>
+            {
+                try
+                {
+                    var tracks = await loadTracks();
+                    if (tracks.Length > 0) await AddToPlaylistAsync(playlist, tracks);
+                }
+                catch (RpcException error)
+                {
+                    Session.Error(error);
+                }
+            };
             submenu.Items.Add(entry);
         }
         menu.Items.Add(submenu);
@@ -289,13 +314,35 @@ internal static partial class Actions
             });
     }
 
+    private static int SeamOverlap(IReadOnlyList<string> previous, IReadOnlyList<string> next)
+    {
+        var max = Math.Min(previous.Count, next.Count);
+        for (var overlap = max; overlap > 0; overlap--)
+        {
+            var match = true;
+            for (var i = 0; i < overlap; i++)
+            {
+                if (!string.Equals(previous[previous.Count - overlap + i], next[i], StringComparison.Ordinal))
+                {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return overlap;
+        }
+        return 0;
+    }
+
+    private static bool IsCatalogPageRefusal(StatusCode? status) =>
+        status is StatusCode.FailedPrecondition or StatusCode.InvalidArgument or StatusCode.NotFound;
+
     /// <summary>Plays a source's album or playlist whole: its first page replaces the queue and later pages follow it.</summary>
     public static async Task PlayCatalogAsync(CatalogItemKind kind, string id)
     {
         try
         {
             var continuation = "";
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var tail = new List<string>();
             var first = true;
             var daemon = Session.Daemon;
             // Reserve a generation up front so overlapping PlayCatalogAsync calls supersede each other even before page 1 returns.
@@ -307,24 +354,40 @@ internal static partial class Actions
                 var detail = await daemon.Api.GetCatalogDetailAsync(request, cancellationToken: Session.Lifetime);
                 // Another Play replaced the queue meanwhile; the rest of this catalog is not wanted there.
                 if (daemon.QueueGeneration != expected) return;
+                var pageKeys = detail.Tracks.Select(track => track.Key).ToList();
+                var skip = SeamOverlap(tail, pageKeys);
                 var keys = new QueueContext.Types.TrackKeys();
-                keys.Keys.AddRange(detail.Tracks.Select(track => track.Key).Where(seen.Add));
+                for (var i = skip; i < pageKeys.Count; i++) keys.Keys.Add(pageKeys[i]);
                 if (keys.Keys.Count > 0)
                 {
                     if (first)
                     {
                         // A refused replacement (all explicit, say) keeps the old queue, so the next page tries again
-                        // as long as no other Play superseded this invocation during the await.
-                        var (ok, claimed) = await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Replace);
+                        // as long as no other Play superseded this invocation during the await; transport errors stop immediately.
+                        var (ok, status, claimed) = await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Replace);
                         if (daemon.QueueGeneration != claimed) return;
                         expected = claimed;
-                        if (ok) first = false;
+                        if (ok)
+                        {
+                            first = false;
+                            tail = pageKeys;
+                        }
+                        else if (!IsCatalogPageRefusal(status))
+                        {
+                            return;
+                        }
                     }
                     else
                     {
-                        await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Append);
+                        var (ok, status, _) = await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Append);
                         if (daemon.QueueGeneration != expected) return;
+                        if (ok) tail = pageKeys;
+                        else if (!IsCatalogPageRefusal(status)) return;
                     }
+                }
+                else if (pageKeys.Count > 0)
+                {
+                    tail = pageKeys;
                 }
                 var next = detail.HasContinuation ? detail.Continuation : "";
                 if (next.Length == 0 || next == continuation) break;

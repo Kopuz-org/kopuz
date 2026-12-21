@@ -196,12 +196,12 @@ public sealed partial class HomePage : KopuzPage
         start.Click += (_, _) => Session.Daemon.Play(new QueueContext { Album = new QueueContext.Types.Id { Id_ = track.AlbumId } });
         var open = new Button { Content = "Open album" };
         open.Click += (_, _) => Session.Navigate(typeof(DetailPage), new Detail.Album(track.AlbumId));
-        var heading = new TextBlock
+        var heading = UiText.Skip(new TextBlock
         {
             Text = track.Album.Length > 0 ? track.Album : track.Title,
             Style = (Style)Application.Current.Resources["TitleLargeTextBlockStyle"],
             FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis,
-        };
+        });
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHeadingLevel(heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
         var text = new StackPanel
         {
@@ -210,7 +210,7 @@ public sealed partial class HomePage : KopuzPage
             {
                 new TextBlock { Text = WireText.T("Featured album"), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = HeroSecondary },
                 heading,
-                new TextBlock { Text = WireText.F("by { $author }", track.Artist), Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = HeroSecondary },
+                UiText.Skip(new TextBlock { Text = WireText.F("by { $author }", track.Artist), Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = HeroSecondary }),
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), Children = { start, open } },
             },
         };
@@ -290,9 +290,9 @@ public sealed partial class HomePage : KopuzPage
             {
                 new TextBlock { Text = WireText.T("Continue"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     Foreground = global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush") },
-                new TextBlock { Text = track.Title, Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                    TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap },
-                new TextBlock { Text = track.Artist, Style = (Style)Application.Current.Resources["Secondary"] },
+                UiText.Skip(new TextBlock { Text = track.Title, Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap }),
+                UiText.Skip(new TextBlock { Text = track.Artist, Style = (Style)Application.Current.Resources["Secondary"] }),
             },
         };
         var play = new Button

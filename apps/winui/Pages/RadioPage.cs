@@ -99,6 +99,8 @@ public sealed partial class DiscoverPage : KopuzPage
 
     public override string? Section => "Discover";
 
+    protected override void OnResumed(CancellationToken token) => _loadToken = token;
+
     protected override void ShowDisconnected()
     {
         _shelves.Children.Clear();

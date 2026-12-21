@@ -34,6 +34,7 @@ internal static class SongToasts
             {
             }
             if (value) Register();
+            else _generation++;
         }
     }
 
@@ -76,8 +77,8 @@ internal static class SongToasts
         try
         {
             await Task.WhenAny(AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask(), Task.Delay(500));
-            // A newer track's call may have shown while this one waited; it must not be replaced by an older one.
-            if (generation != _generation) return;
+            // A newer track's call may have shown, or notifications may have been turned off, while waiting.
+            if (generation != _generation || !Enabled) return;
             AppNotificationManager.Default.Show(builder.BuildNotification());
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException or AggregateException)

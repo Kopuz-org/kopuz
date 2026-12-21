@@ -209,8 +209,11 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         Send(token => _client.SetQueueAsync(request, cancellationToken: token).ResponseAsync);
     }
 
+    private const uint WireRevision = 3;
+    private ulong? _stateRev;
+
     /// <summary><see cref="ChangeQueue"/> for a caller that needs to know whether the daemon took it and which generation it claimed.</summary>
-    internal async Task<(bool Ok, int Generation)> TryChangeQueueAsync(QueueContext context, QueueMode mode)
+    internal async Task<(bool Ok, StatusCode? Status, int Generation)> TryChangeQueueAsync(QueueContext context, QueueMode mode)
     {
         var generation = mode == QueueMode.Replace ? ++QueueGeneration : QueueGeneration;
         var token = _lifetime;
@@ -218,16 +221,16 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         {
             await _client.SetQueueAsync(new SetQueueRequest { Mode = mode, Context = context }, cancellationToken: token).ResponseAsync;
             CommandError = "";
-            return (true, generation);
+            return (true, null, generation);
         }
         catch (RpcException error) when (!token.IsCancellationRequested)
         {
             CommandError = error.Status.Detail;
-            return (false, generation);
+            return (false, error.StatusCode, generation);
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException)
         {
-            return (false, generation);
+            return (false, StatusCode.Cancelled, generation);
         }
     }
 
@@ -255,9 +258,26 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         }
     }
 
-    internal void SetFavorite(string key, bool favorite) => Send(token =>
-        _client.SetFavoriteAsync(new FavoriteRequest { Key = key, Favorite = favorite },
-            cancellationToken: token).ResponseAsync);
+    internal async Task<bool> TrySetFavoriteAsync(string key, bool favorite)
+    {
+        var token = _lifetime;
+        try
+        {
+            await _client.SetFavoriteAsync(new FavoriteRequest { Key = key, Favorite = favorite },
+                cancellationToken: token).ResponseAsync;
+            CommandError = "";
+            return true;
+        }
+        catch (RpcException error) when (!token.IsCancellationRequested)
+        {
+            CommandError = error.Status.Detail;
+            return false;
+        }
+        catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException)
+        {
+            return false;
+        }
+    }
 
     internal ulong PositionMs
     {
@@ -294,6 +314,14 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         {
             try
             {
+                var status = await _client.GetStatusAsync(new GetStatusRequest(), cancellationToken: token);
+                if (status.ProtoRevision != WireRevision)
+                {
+                    Report(false, $"kopuzd protocol revision {status.ProtoRevision} does not match this app ({WireRevision}).");
+                    await Task.Delay(TimeSpan.FromSeconds(5), token);
+                    continue;
+                }
+                Dispatch(() => _stateRev = null);
                 Show(await _client.GetPlayerStateAsync(new GetPlayerStateRequest(), cancellationToken: token));
                 Report(true, "");
                 NotifyCatalogAndQueue();
@@ -399,6 +427,8 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         var row = state.Fading?.Row ?? state.Row;
         Dispatch(() =>
         {
+            if (_stateRev is { } seen && state.Rev < seen) return;
+            _stateRev = state.Rev;
             State = state;
             PositionToken = state.Fading?.FromToken ?? state.Intent?.Committed?.Token ?? state.Intent?.Loading?.Token;
             var anchor = state.Position;
@@ -436,6 +466,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
             Status = connected ? "" : "Waiting for kopuzd…";
             if (!connected)
             {
+                _stateRev = null;
                 Debug.WriteLine(status);
                 _positionPlaying = false;
                 if (Track is not null)

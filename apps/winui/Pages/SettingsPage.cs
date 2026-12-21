@@ -53,7 +53,9 @@ public sealed partial class SettingsPage : KopuzPage
         switch (_category)
         {
             case "Playback":
-                AddPlayback(config, await OutputDevicesAsync(token));
+                var devices = await OutputDevicesAsync(token);
+                token.ThrowIfCancellationRequested();
+                AddPlayback(config, devices);
                 AddEqualizer(config);
                 break;
             case "Lyrics":
@@ -194,9 +196,12 @@ public sealed partial class SettingsPage : KopuzPage
     // so changing one control never reverts another.
     private ReplayGainSettings _gain = new();
     private readonly SemaphoreSlim _gainSaves = new(1, 1);
+    private Action? _restoreGainControls;
+    private bool _restoringGain;
 
     private ConfigEdit? Gain(Action<ReplayGainSettings> change)
     {
+        if (_restoringGain) return null;
         _ = SaveGainAsync();
         return null;
         async Task SaveGainAsync()
@@ -217,6 +222,9 @@ public sealed partial class SettingsPage : KopuzPage
                 {
                     try { await Session.Daemon.Api.PreviewReplayGainAsync(_gain, cancellationToken: Session.Lifetime); }
                     catch (RpcException) { }
+                    _restoringGain = true;
+                    try { _restoreGainControls?.Invoke(); }
+                    finally { _restoringGain = false; }
                 }
             }
             finally
@@ -363,9 +371,10 @@ public sealed partial class SettingsPage : KopuzPage
             value => new ConfigEdit { ChannelMode = value }), SettingKey.ChannelMode);
 
         _gain = config.ReplayGain?.Clone() ?? new ReplayGainSettings();
-        Card("", "Volume leveling (ReplayGain)", "Evens out loudness between songs.", Picker(_gain.Mode,
+        var gainModePicker = Picker(_gain.Mode,
             [new("Off", ReplayGainMode.Off), new("By song", ReplayGainMode.Track), new("By album", ReplayGainMode.Album), new("Automatic", ReplayGainMode.Auto)],
-            value => Gain(settings => settings.Mode = value)), SettingKey.ReplayGain);
+            value => Gain(settings => settings.Mode = value));
+        Card("", "Volume leveling (ReplayGain)", "Evens out loudness between songs.", gainModePicker, SettingKey.ReplayGain);
 
         var crossfade = new Slider { Minimum = 0, Maximum = 12, StepFrequency = 1, Value = config.CrossfadeSeconds, Width = 200, TickFrequency = 1 };
         var crossfadeLabel = new TextBlock { Text = $"{config.CrossfadeSeconds} s", VerticalAlignment = VerticalAlignment.Center, MinWidth = 32 };
@@ -390,7 +399,7 @@ public sealed partial class SettingsPage : KopuzPage
         var sponsorBlock = new ToggleSwitch { IsOn = SponsorBlock.Enabled, OnContent = WireText.T("On"), OffContent = WireText.T("Off"), MinWidth = 0 };
         sponsorBlock.Toggled += (_, _) => SponsorBlock.Enabled = sponsorBlock.IsOn;
         Card("", "Skip non-music segments (SponsorBlock)", "Skip intros, outros, and sponsor segments on supported sources.", sponsorBlock);
-        AddPlaybackMore(config);
+        AddPlaybackMore(config, gainModePicker);
     }
 
     private void AddLibrary()
@@ -489,7 +498,7 @@ public sealed partial class SettingsPage : KopuzPage
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { path, choose, remove } }, SettingKey.CustomBackgroundPath);
     }
 
-    private void AddPlaybackMore(Config config)
+    private void AddPlaybackMore(Config config, ComboBox gainModePicker)
     {
         Card("", "Previous button", null, Picker(config.BackBehavior == BackBehavior.AlwaysPrev ? BackBehavior.AlwaysPrev : BackBehavior.RewindThenPrev,
             [new("Restart the song first", BackBehavior.RewindThenPrev), new("Always go to the previous song", BackBehavior.AlwaysPrev)],
@@ -507,12 +516,24 @@ public sealed partial class SettingsPage : KopuzPage
             Card("", "Pause watch history", "Stop the source recording what you play.",
                 Toggle(config.PauseWatchHistory, value => new ConfigEdit { PauseWatchHistory = value }), SettingKey.PauseWatchHistory);
         var gain = _gain;
-        Card("", "Prevent clipping", "Lower the gain where leveling would push a song past full scale.",
-            Toggle(gain.PreventClipping, value => Gain(settings => settings.PreventClipping = value)), SettingKey.ReplayGain);
-        Card("", "Leveling pre-amp", null,
-            Slide(-15, 15, 0.5, gain.PreampDb, value => $"{value:+0.0;-0.0;0} dB", value => Gain(settings => settings.PreampDb = (float)value)), SettingKey.ReplayGain);
-        Card("", "Normalize streaming loudness", "Even out songs from streaming services that carry no ReplayGain tags.",
-            Toggle(!gain.HasNormalizeLoudness || gain.NormalizeLoudness, value => Gain(settings => settings.NormalizeLoudness = value)), SettingKey.ReplayGain);
+        var preventClipping = Toggle(gain.PreventClipping, value => Gain(settings => settings.PreventClipping = value));
+        var preampRow = Slide(-15, 15, 0.5, gain.PreampDb, value => $"{value:+0.0;-0.0;0} dB", value => Gain(settings => settings.PreampDb = (float)value));
+        var normalize = Toggle(!gain.HasNormalizeLoudness || gain.NormalizeLoudness, value => Gain(settings => settings.NormalizeLoudness = value));
+        _restoreGainControls = () =>
+        {
+            if (gainModePicker.ItemsSource is Choice<ReplayGainMode>[] modes)
+                gainModePicker.SelectedItem = modes.FirstOrDefault(choice => choice.Value == _gain.Mode) ?? modes.FirstOrDefault();
+            preventClipping.IsOn = _gain.PreventClipping;
+            if (preampRow is StackPanel row)
+            {
+                if (row.Children.OfType<Slider>().FirstOrDefault() is { } slider) slider.Value = _gain.PreampDb;
+                if (row.Children.OfType<TextBlock>().FirstOrDefault() is { } label) label.Text = $"{_gain.PreampDb:+0.0;-0.0;0} dB";
+            }
+            normalize.IsOn = !_gain.HasNormalizeLoudness || _gain.NormalizeLoudness;
+        };
+        Card("", "Prevent clipping", "Lower the gain where leveling would push a song past full scale.", preventClipping, SettingKey.ReplayGain);
+        Card("", "Leveling pre-amp", null, preampRow, SettingKey.ReplayGain);
+        Card("", "Normalize streaming loudness", "Even out songs from streaming services that carry no ReplayGain tags.", normalize, SettingKey.ReplayGain);
     }
 
     private static readonly string[] Bands = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
@@ -532,21 +553,59 @@ public sealed partial class SettingsPage : KopuzPage
         Header("Equalizer");
         var eq = config.Equalizer?.Clone() ?? new EqualizerSettings();
         while (eq.Bands.Count < 10) eq.Bands.Add(0);
+        var accepted = eq.Clone();
+        var eqSaves = new SemaphoreSlim(1, 1);
+        var eqVersion = 0;
         var preview = DispatcherQueue.CreateTimer();
         preview.Interval = TimeSpan.FromMilliseconds(80);
         preview.IsRepeating = false;
         // A managed equalizer cannot be saved, so it must not be heard either: a preview changes the live player.
         var eqLocked = Locked(SettingKey.Equalizer);
-        preview.Tick += (_, _) =>
+        preview.Tick += async (_, _) =>
         {
-            if (!eqLocked) _ = Session.Try(token => Session.Daemon.Api.PreviewEqualizerAsync(eq, cancellationToken: token).ResponseAsync);
+            if (eqLocked) return;
+            var snapshot = eq.Clone();
+            var version = eqVersion;
+            await eqSaves.WaitAsync();
+            try
+            {
+                if (version != eqVersion) return;
+                try { await Session.Daemon.Api.PreviewEqualizerAsync(snapshot, cancellationToken: Session.Lifetime); }
+                catch (RpcException) { }
+            }
+            finally
+            {
+                eqSaves.Release();
+            }
         };
         var commit = DispatcherQueue.CreateTimer();
         commit.Interval = TimeSpan.FromMilliseconds(600);
         commit.IsRepeating = false;
-        commit.Tick += (_, _) => Apply(new ConfigEdit { Equalizer = eq.Clone() });
+        commit.Tick += async (_, _) =>
+        {
+            var snapshot = eq.Clone();
+            var version = eqVersion;
+            await eqSaves.WaitAsync();
+            try
+            {
+                if (await ApplyAsync(new ConfigEdit { Equalizer = snapshot }))
+                {
+                    accepted = snapshot;
+                }
+                else if (version == eqVersion && !eqLocked)
+                {
+                    try { await Session.Daemon.Api.PreviewEqualizerAsync(accepted, cancellationToken: Session.Lifetime); }
+                    catch (RpcException) { }
+                }
+            }
+            finally
+            {
+                eqSaves.Release();
+            }
+        };
         void Changed()
         {
+            eqVersion++;
             preview.Stop();
             preview.Start();
             commit.Stop();
@@ -699,6 +758,7 @@ public sealed partial class SettingsPage : KopuzPage
         try
         {
             var cache = await Session.Daemon.Api.GetOfflineCacheStatusAsync(new GetOfflineCacheStatusRequest(), cancellationToken: token);
+            token.ThrowIfCancellationRequested();
             const double gb = 1024d * 1024 * 1024;
             Card("", "Cache size", null, Slide(1, 100, 1, Math.Max(1, cache.MaxBytes / gb), value => $"{value:0} GB",
                 value => new ConfigEdit { OfflineCacheMaxBytes = (ulong)(value * gb) }), SettingKey.OfflineCacheMaxBytes);
@@ -774,6 +834,7 @@ public sealed partial class SettingsPage : KopuzPage
         try
         {
             var artwork = await Session.Daemon.Api.GetArtworkSettingsAsync(new GetArtworkSettingsRequest(), cancellationToken: token);
+            token.ThrowIfCancellationRequested();
             if (artwork.Fields.Count > 0)
             {
                 var edit = new Button { Content = WireText.T("Settings…") };

@@ -82,6 +82,7 @@ public class KopuzPage : Page
             var resumed = CancellationTokenSource.CreateLinkedTokenSource(_visit.Token);
             _load = resumed;
             foreach (var feed in _feeds) feed.Resume(resumed.Token);
+            OnResumed(resumed.Token);
             RefreshRows();
             return;
         }
@@ -105,8 +106,17 @@ public class KopuzPage : Page
     private void OnDaemonChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName != nameof(Daemon.Connected)) return;
-        if (!Session.Daemon.Connected) ShowDisconnected();
+        if (!Session.Daemon.Connected)
+        {
+            DropLoad();
+            _loaded = -1;
+            ShowDisconnected();
+        }
         else if (ReloadsOnReconnect) Reload();
+    }
+
+    protected virtual void OnResumed(CancellationToken token)
+    {
     }
 
     /// <summary>A page that ignores library refreshes still reloads when the daemon comes back.</summary>

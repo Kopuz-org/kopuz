@@ -7,16 +7,27 @@ namespace Kopuz;
 public sealed partial class MainWindow
 {
     private bool _firstRunChecked;
+    private bool _firstRunChecking;
     private FirstRun? _firstRun;
 
     /// <summary>Once per launch, after kopuzd answers: setup over the window if it was never done for this app.</summary>
     private async Task CheckFirstRunAsync()
     {
-        if (_firstRunChecked) return;
-        _firstRunChecked = true;
-        _ = Extras.DrainListenLinksAsync();
-        await Session.RefreshAsync();
-        if (await FirstRun.NeededAsync()) ShowFirstRun();
+        if (_firstRunChecked || _firstRunChecking) return;
+        _firstRunChecking = true;
+        try
+        {
+            _ = Extras.DrainListenLinksAsync();
+            await Session.RefreshAsync();
+            var needed = await FirstRun.NeededAsync();
+            if (needed is null) return;
+            _firstRunChecked = true;
+            if (needed.Value) ShowFirstRun();
+        }
+        finally
+        {
+            _firstRunChecking = false;
+        }
     }
 
     /// <summary>Shows the window from the tray or the taskbar and puts it in front, for a second launch.</summary>

@@ -82,8 +82,13 @@ public sealed partial class NowPlayingView : UserControl
         }
     }
 
+    private bool _active;
+    private int _activationGeneration;
+
     public void Activate()
     {
+        _active = true;
+        _activationGeneration++;
         ApplySide();
         Lyrics.Active = _side == "Lyrics";
         if (_visualizer) _vizTimer.Start();
@@ -94,6 +99,8 @@ public sealed partial class NowPlayingView : UserControl
 
     public void Deactivate()
     {
+        _active = false;
+        _activationGeneration++;
         _vizTimer.Stop();
         Lyrics.Active = false;
         Queue.Show(SidePane.None);
@@ -116,15 +123,17 @@ public sealed partial class NowPlayingView : UserControl
         Art.SetKey(Cover, key);
         ApplyBackground(key);
         UpdateFavorite();
-        if (Visibility == Visibility.Visible) _ = LoadPluginPanelsAsync();
+        if (_active) _ = LoadPluginPanelsAsync();
     }
 
     private async Task LoadPluginPanelsAsync()
     {
+        if (!_active) return;
+        var generation = _activationGeneration;
         var key = Session.Daemon.Track?.Key;
         var count = await PluginPanels.PopulateAsync(PluginsHost, PanelPlace.NowPlaying, key is not null ? new RenderPluginPanelRequest { TrackKey = key } : null);
-        // A newer track's load owns the host and the tab now.
-        if (count == PluginPanels.Superseded) return;
+        // A newer track's load or a deactivation superseded this visit.
+        if (!_active || generation != _activationGeneration || count == PluginPanels.Superseded) return;
         PluginsTab.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (count == 0 && _side == "Plugins")
         {
@@ -199,8 +208,8 @@ public sealed partial class NowPlayingView : UserControl
         Lyrics.Visibility = _side == "Lyrics" ? Visibility.Visible : Visibility.Collapsed;
         Queue.Visibility = _side == "Queue" ? Visibility.Visible : Visibility.Collapsed;
         PluginsScroll.Visibility = _side == "Plugins" ? Visibility.Visible : Visibility.Collapsed;
-        Lyrics.Active = _side == "Lyrics" && Visibility == Visibility.Visible;
-        Queue.Show(_side == "Queue" ? SidePane.Queue : SidePane.None);
+        Lyrics.Active = _active && _side == "Lyrics";
+        Queue.Show(_active && _side == "Queue" ? SidePane.Queue : SidePane.None);
         ApplySize(new Windows.Foundation.Size(ActualWidth, ActualHeight));
     }
 

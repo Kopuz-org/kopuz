@@ -81,6 +81,7 @@ public sealed partial class DownloaderPage : KopuzPage
     public override string? Section => "Downloader";
 
     protected override bool ReloadsOnLibrary => false;
+    protected override bool ReloadsOnReconnect => true;
 
     protected override void ShowDisconnected()
     {
@@ -152,16 +153,17 @@ public sealed partial class DownloaderPage : KopuzPage
         _download.IsEnabled = false;
         try
         {
-            await Session.Daemon.Api.DownloadUrlAsync(new DownloadUrlRequest { Url = url, Format = (_format.SelectedItem as Choice<string>)?.Value ?? "" },
-                cancellationToken: Session.Lifetime);
-            _url.Text = "";
             _active.IsOpen = true;
             _active.Message = "Starting…";
             _progress.IsIndeterminate = true;
+            await Session.Daemon.Api.DownloadUrlAsync(new DownloadUrlRequest { Url = url, Format = (_format.SelectedItem as Choice<string>)?.Value ?? "" },
+                cancellationToken: Session.Lifetime);
+            _url.Text = "";
             return true;
         }
         catch (RpcException error)
         {
+            Reload();
             _refusal.Title = "Couldn't download that";
             _refusal.Message = error.Status.Detail;
             _refusal.IsOpen = true;

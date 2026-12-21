@@ -44,7 +44,7 @@ beside it.
 First-launch setup offers a Music step before Appearance. **Windows native** is selected by
 default and uses the WinUI navigation rail and Mica. **Kopuz (GPUI)** uses top navigation,
 a black background, and the original Kopuz accent. To switch from Windows native, open
-**Settings → Change Kopuz layout**. The GPUI-style layout has an Appearance button.
+**Settings → Appearance → Look**. The GPUI-style layout has an Appearance button.
 
 Windows native follows the Windows app theme and accent by default. Use
 **Settings → App theme** for a light or dark override. The mini-player button opens a

@@ -204,6 +204,10 @@ pub(crate) async fn play(
         if switched
             && let Some(previous) = previous.as_deref()
             && previous != source.id
+            && sources
+                .sources()
+                .await
+                .is_ok_and(|list| list.iter().any(|s| s.active && s.id == source.id))
         {
             let _ = sources.switch_source(previous).await;
         }
@@ -226,9 +230,14 @@ pub(crate) async fn play(
         .await
         .map_err(|error| Refusal::new("listen_link_failed", error))?;
     if link.at.position_ms(utils::unix_now() as u64) > 0 {
-        let expected = match session.state().intent {
-            Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
-            Intent::Stopped => None,
+        let state = session.state();
+        let expected = if state.track.as_ref().is_some_and(|track| track.key == first) {
+            match state.intent {
+                Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
+                Intent::Stopped => None,
+            }
+        } else {
+            None
         };
         catch_up(session, &mut events, &first, link.at, expected).await;
     }

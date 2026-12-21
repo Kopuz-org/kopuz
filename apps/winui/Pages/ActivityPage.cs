@@ -66,13 +66,15 @@ public sealed partial class ActivityPage : KopuzPage
         _choosing = true;
         _tabs.SelectedItem = _tabs.Items.First(item => (string)item.Tag == _tab);
         _choosing = false;
-        _body.Content = _tab switch
+        var content = _tab switch
         {
             "Downloads" => await DownloadsAsync(token),
             "Listening" => await ListeningAsync(token),
             "Recap" => await RecapAsync(token),
             _ => await TasksAsync(token),
         };
+        token.ThrowIfCancellationRequested();
+        _body.Content = content;
     }
 
     private async Task<UIElement> TasksAsync(CancellationToken token)
@@ -232,16 +234,29 @@ public sealed partial class ActivityPage : KopuzPage
 
         if (stats.Days.Count > 0)
         {
-            var byDay = stats.Days.GroupBy(d => d.Day).ToDictionary(group => group.Key, group => group.Sum(d => d.Plays));
-            var today = (uint)Math.Floor((DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalDays);
-            var window = Enumerable.Range(0, 30).Select(offset => today - 29 + (uint)offset).ToList();
-            var maxPlays = Math.Max(1u, window.Max(day => byDay.TryGetValue(day, out var plays) ? plays : 0));
+            var byDay = stats.Days.GroupBy(d => (long)d.Day).ToDictionary(group => group.Key, group => (uint)group.Sum(d => (long)d.Plays));
+            var today = (long)Math.Floor((DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalDays);
+            var firstDay = shownDays is { } span ? today - span + 1 : byDay.Keys.Min();
+            var lastDay = Math.Max(today, byDay.Keys.Max());
+            var totalDays = (int)Math.Max(1, lastDay - firstDay + 1);
+            var bucketCount = Math.Min(totalDays, 30);
+            var buckets = new List<(long Start, long End, uint Plays)>(bucketCount);
+            for (var i = 0; i < bucketCount; i++)
+            {
+                var start = firstDay + (long)i * totalDays / bucketCount;
+                var end = firstDay + (long)(i + 1) * totalDays / bucketCount - 1;
+                if (end < start) end = start;
+                uint plays = 0;
+                for (var d = start; d <= end; d++)
+                    if (byDay.TryGetValue(d, out var count)) plays += count;
+                buckets.Add((start, end, plays));
+            }
+            var maxPlays = Math.Max(1u, buckets.Max(bucket => bucket.Plays));
             var chart = new Grid { Height = 96, ColumnSpacing = 4 };
-            for (var i = 0; i < window.Count; i++)
+            for (var i = 0; i < buckets.Count; i++)
             {
                 chart.ColumnDefinitions.Add(new ColumnDefinition());
-                var dayNumber = window[i];
-                var plays = byDay.TryGetValue(dayNumber, out var count) ? count : 0u;
+                var (start, end, plays) = buckets[i];
                 var bar = new Microsoft.UI.Xaml.Shapes.Rectangle
                 {
                     Height = Math.Max(4, 84.0 * plays / maxPlays),
@@ -251,7 +266,8 @@ public sealed partial class ActivityPage : KopuzPage
                     Fill = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush"),
                 };
                 // The daemon buckets plays by UTC day number, not Unix seconds.
-                var date = DateTimeOffset.UnixEpoch.AddDays(dayNumber).ToString("MMM d");
+                var startLabel = DateTimeOffset.UnixEpoch.AddDays(start).ToString("MMM d");
+                var date = start == end ? startLabel : $"{startLabel}–{DateTimeOffset.UnixEpoch.AddDays(end):MMM d}";
                 ToolTipService.SetToolTip(bar, $"{date}: {Format.Count(plays, "play")}");
                 Grid.SetColumn(bar, i);
                 chart.Children.Add(bar);
@@ -298,15 +314,15 @@ public sealed partial class ActivityPage : KopuzPage
                 var playable = track is not null || item.Title.Length > 0;
                 if (title.Length == 0)
                 {
-                    title = "Unavailable track";
-                    artist = artist.Length > 0 ? artist : "This song is no longer in your library.";
+                    title = WireText.T("Unavailable track");
+                    artist = artist.Length > 0 ? artist : WireText.T("This song is no longer in your library.");
                 }
                 var row = new Grid { ColumnSpacing = 12 };
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var info = new StackPanel { Spacing = 2 };
-                info.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
-                info.Children.Add(new TextBlock { Text = artist, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
+                info.Children.Add(UiText.Skip(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis }));
+                info.Children.Add(UiText.Skip(new TextBlock { Text = artist, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis }));
                 var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
                 right.Children.Add(new TextBlock { Text = Format.Count(item.Plays, "play"), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center });
                 if (playable)

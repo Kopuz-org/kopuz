@@ -285,12 +285,22 @@ public sealed partial class SourcesPage : KopuzPage
             dialog.Title = title;
             dialog.PrimaryButtonText = WireText.T("Save");
             dialog.CloseButtonText = WireText.T("Cancel");
+            dialog.IsPrimaryButtonEnabled = true;
+        }
+        void SyncBrowserAccept()
+        {
+            if (pending is not null && browser is not null)
+                dialog.IsPrimaryButtonEnabled = !browser.Loading && browser.Path.Length > 0;
         }
         if (source.Capabilities?.BrowseFolders == true)
         {
             form.PickFolder = () =>
             {
-                browser ??= new Extras.SourceFolderBrowser(source);
+                if (browser is null)
+                {
+                    browser = new Extras.SourceFolderBrowser(source);
+                    browser.StateChanged += SyncBrowserAccept;
+                }
                 browserHost.Content = browser.View;
                 formView.Visibility = Visibility.Collapsed;
                 browserHost.Visibility = Visibility.Visible;
@@ -298,6 +308,7 @@ public sealed partial class SourcesPage : KopuzPage
                 dialog.PrimaryButtonText = WireText.T("Use this folder");
                 dialog.CloseButtonText = WireText.T("Back");
                 pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                SyncBrowserAccept();
                 return pending.Task;
             };
         }
@@ -306,9 +317,10 @@ public sealed partial class SourcesPage : KopuzPage
             if (pending is not null)
             {
                 args.Cancel = true;
+                if (browser is null || browser.Loading) return;
                 var waiting = pending;
                 pending = null;
-                var chosen = browser?.Path ?? "";
+                var chosen = browser.Path;
                 ShowForm();
                 waiting.TrySetResult(chosen.Length > 0 ? chosen : null);
                 return;

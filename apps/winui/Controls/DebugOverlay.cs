@@ -62,6 +62,14 @@ public sealed class DebugOverlay : Grid
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(500);
         _timer.Tick += (_, _) => Refresh();
+        Loaded += (_, _) => { global::Kopuz.Theme.Changed += ApplyThemeBrushes; ApplyThemeBrushes(); };
+        Unloaded += (_, _) => global::Kopuz.Theme.Changed -= ApplyThemeBrushes;
+    }
+
+    private void ApplyThemeBrushes()
+    {
+        _card.Background = global::Kopuz.Theme.Brush("SolidBackgroundFillColorTertiaryBrush");
+        _card.BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush");
     }
 
     public void Toggle()
