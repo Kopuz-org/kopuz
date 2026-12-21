@@ -235,6 +235,7 @@ struct AudioOutputMenu: View {
     @State private var outputs: [Kopuz_V1_OutputDevice] = []
     @State private var receivers: [Kopuz_V1_ExternalDevice] = []
     @State private var open = false
+    @State private var discovering = false
     @State private var outputError: String?
 
     private struct Discovery: Equatable {
@@ -247,7 +248,6 @@ struct AudioOutputMenu: View {
     var body: some View {
         let discovery = discovery
         Button {
-            if !open { receivers = [] }
             open.toggle()
         } label: {
             label
@@ -270,9 +270,15 @@ struct AudioOutputMenu: View {
 
     private var outputList: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Audio Output")
-                .font(.subheadline.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Text("Audio Output")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if discovering && outputs.isEmpty {
+                    ProgressView().controlSize(.mini)
+                }
+            }
             VStack(alignment: .leading, spacing: 2) {
                 let route = outputs.first(where: \.isDefault)
                 let current = daemon.output.flatMap { $0.systemDefault ? $0 : nil }
@@ -287,10 +293,17 @@ struct AudioOutputMenu: View {
                 }
             }
             .disabled(!daemon.connected || daemon.external != nil || preferences.lock(.outputDevice) != nil)
+            if let lock = preferences.lock(.outputDevice) {
+                Text(lock)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if daemon.external != nil {
                 Text("Local outputs apply when Kopuz plays audio directly.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let outputError {
                 Text(outputError)
@@ -394,17 +407,20 @@ struct AudioOutputMenu: View {
 
     private func discover(_ request: Discovery) async {
         guard isCurrent(request) else { return }
-        receivers = []
         guard request.connected, let api = daemon.api else {
             outputs = []
+            receivers = []
             outputError = String(localized: "Connecting to Kopuz…")
             return
         }
+        discovering = true
+        defer { discovering = false }
         // New receivers can arrive after opening. The popover cancels both reads on dismissal.
         while isCurrent(request) {
             async let local: Void = loadOutputs(api, request: request)
             async let remote: Void = loadReceivers(api, request: request)
             _ = await (local, remote)
+            discovering = false
             try? await Task.sleep(for: .seconds(5))
         }
     }
@@ -480,6 +496,7 @@ private struct AudioOutputRow: View {
             .padding(.horizontal, 6)
             .frame(minHeight: 28)
             .contentShape(.rect)
+            .opacity(enabled ? 1 : 0.45)
             .background(hovered && enabled ? Color.primary.opacity(0.08) : Color.clear, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
