@@ -19,6 +19,7 @@ link = { workspace = true }
 store = { workspace = true }
 theme = { workspace = true }
 components = { path = "../components" }
+futures = { workspace = true }
 gpui-kit = { workspace = true }
 tracing = { workspace = true }
 
@@ -27,7 +28,6 @@ block2 = { workspace = true }
 core-foundation = { workspace = true }
 core-video = { workspace = true }
 dispatch2 = { workspace = true }
-futures = { workspace = true }
 objc2 = { workspace = true }
 objc2-av-foundation = { workspace = true, features = ["objc2-core-media"] }
 objc2-core-media = { workspace = true }

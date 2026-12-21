@@ -17,6 +17,7 @@ use config::{
     EqFilterKind, EqPreset, EqProfile, EqualizerSettings, ParametricBand, PlaybackEdit,
     SettingsEdit,
 };
+use futures::StreamExt as _;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -25,7 +26,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, Styled, Subscription,
-    Window, div, px, rems,
+    Task, Window, div, px, relative, rems,
 };
 use link::Link;
 use store::{ConfigModel, Notices, PlayerModel};
@@ -60,12 +61,42 @@ const PREAMP_STACK_BELOW: Pixels = px(560.);
 
 /// Log-spaced sample points (20 Hz..20 kHz) for the live frequency-response graph.
 const RESPONSE_POINTS: usize = 48;
+const SPECTRUM_FPS: u32 = 24;
+const CLIP_HOLD_FRAMES: u8 = 36;
 
 fn response_frequencies() -> [f32; RESPONSE_POINTS] {
     std::array::from_fn(|i| {
         let t = i as f32 / (RESPONSE_POINTS - 1) as f32;
         20.0 * (20_000.0_f32 / 20.0).powf(t)
     })
+}
+
+fn linear_to_meter_fraction(level: f32) -> f32 {
+    if level <= 1e-4 {
+        return 0.0;
+    }
+    let db = 20.0 * level.log10();
+    ((db + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+struct LiveMeter {
+    bands: Vec<f32>,
+    level: f32,
+    peak: f32,
+    clip_hold: u8,
+    active: bool,
+}
+
+impl Default for LiveMeter {
+    fn default() -> Self {
+        Self {
+            bands: vec![0.0; RESPONSE_POINTS],
+            level: 0.0,
+            peak: 0.0,
+            clip_hold: 0,
+            active: false,
+        }
+    }
 }
 
 pub struct Equalizer {
@@ -76,6 +107,9 @@ pub struct Equalizer {
     touched: Option<usize>,
     undo_stack: VecDeque<EqualizerSettings>,
     redo_stack: Vec<EqualizerSettings>,
+    spectrum_running: bool,
+    live: LiveMeter,
+    _spectrum: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -95,9 +129,20 @@ impl Equalizer {
 
         let config = ConfigModel::global(cx);
         let player = PlayerModel::global(cx);
+        let nav = store::Navigator::global(cx);
         let mut subscriptions = vec![
             cx.observe_in(&config, window, |this, _, window, cx| this.sync(window, cx)),
             cx.observe(&player, |_, _, cx| cx.notify()),
+            cx.observe(&nav, |this, _, cx| {
+                this.sync_spectrum(current(cx).enabled, cx);
+            }),
+            cx.observe(&Link::connection(cx), |this, connection, cx| {
+                let connected = connection.read(cx).is_connected();
+                this.sync_spectrum(current(cx).enabled && connected, cx);
+                if connected && this.spectrum_running {
+                    this.start_spectrum(cx);
+                }
+            }),
             cx.subscribe(&preamp, |this, _, event: &SliderEvent, cx| {
                 let (value, settled) = match event {
                     SliderEvent::Change(value) => (value, false),
@@ -150,7 +195,7 @@ impl Equalizer {
             }));
         }
 
-        Self {
+        let mut this = Self {
             preamp,
             bass,
             treble,
@@ -158,8 +203,82 @@ impl Equalizer {
             touched: None,
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
+            spectrum_running: false,
+            live: LiveMeter::default(),
+            _spectrum: None,
             _subscriptions: subscriptions,
+        };
+        this.sync_spectrum(settings.enabled, cx);
+        this
+    }
+
+    fn sync_spectrum(&mut self, eq_enabled: bool, cx: &mut Context<Self>) {
+        let on_settings = matches!(
+            store::Navigator::global(cx).read(cx).current(),
+            store::Route::Settings { .. }
+        );
+        let connected = Link::connection(cx).read(cx).is_connected();
+        let want = eq_enabled && on_settings && connected;
+        if self.spectrum_running == want {
+            return;
         }
+        self.spectrum_running = want;
+        if want {
+            self.start_spectrum(cx);
+        } else {
+            self._spectrum = None;
+            self.live = LiveMeter::default();
+            cx.notify();
+        }
+    }
+
+    fn start_spectrum(&mut self, cx: &mut Context<Self>) {
+        let mut rx = Link::global(cx).watch_spectrum(RESPONSE_POINTS as u32, SPECTRUM_FPS);
+        self._spectrum = Some(cx.spawn(async move |this, cx| {
+            while let Some(frame) = rx.next().await {
+                let keep = this
+                    .update(cx, |this, cx| {
+                        let was_idle = !this.live.active
+                            && this.live.level < 0.002
+                            && this.live.peak < 0.002
+                            && this.live.clip_hold == 0;
+                        this.live.active = frame.active;
+                        if this.live.bands.len() != frame.bands.len() && !frame.bands.is_empty() {
+                            this.live.bands.resize(frame.bands.len(), 0.0);
+                        }
+                        for (dst, &src) in this.live.bands.iter_mut().zip(frame.bands.iter()) {
+                            let target = src.clamp(0.0, 1.0);
+                            let alpha = if target >= *dst { 0.55 } else { 0.25 };
+                            *dst += (target - *dst) * alpha;
+                        }
+                        let level = frame.level.clamp(0.0, 1.0);
+                        let alpha = if level >= this.live.level { 0.6 } else { 0.25 };
+                        this.live.level += (level - this.live.level) * alpha;
+                        let peak = frame.peak.clamp(0.0, 1.5);
+                        if peak >= this.live.peak {
+                            this.live.peak = peak.min(1.0);
+                        } else {
+                            this.live.peak = (this.live.peak * 0.94).max(this.live.level);
+                        }
+                        if peak >= 0.99 {
+                            this.live.clip_hold = CLIP_HOLD_FRAMES;
+                        } else if this.live.clip_hold > 0 {
+                            this.live.clip_hold -= 1;
+                        }
+                        let now_idle = !this.live.active
+                            && this.live.level < 0.002
+                            && this.live.peak < 0.002
+                            && this.live.clip_hold == 0;
+                        if !(was_idle && now_idle) {
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !keep {
+                    break;
+                }
+            }
+        }));
     }
 
     fn record_undo(&mut self, snapshot: &EqualizerSettings) {
@@ -312,6 +431,7 @@ impl Equalizer {
                 set_slider(band, gain, window, cx);
             }
         }
+        self.sync_spectrum(settings.enabled, cx);
         cx.notify();
     }
 
@@ -670,12 +790,12 @@ impl Render for Equalizer {
                             ),
                     ),
             )
-            // Live frequency-response curve graph + headroom / clip warning
+            // Live frequency-response curve graph + spectrum underlay + output level meter
             .child(
                 div()
                     .w_full()
                     .when(!enabled, |graph| graph.opacity(DIMMED))
-                    .child(response_graph(&settings, cx)),
+                    .child(response_graph(&settings, &self.live, cx)),
             )
             // Graphic or Parametric band controls
             .when(!parametric, |root| {
@@ -747,7 +867,7 @@ impl Render for Equalizer {
     }
 }
 
-fn response_graph(settings: &EqualizerSettings, cx: &App) -> impl IntoElement {
+fn response_graph(settings: &EqualizerSettings, live: &LiveMeter, cx: &App) -> impl IntoElement {
     let sample_rate = PlayerModel::global(cx)
         .read(cx)
         .state()
@@ -766,12 +886,17 @@ fn response_graph(settings: &EqualizerSettings, cx: &App) -> impl IntoElement {
         peak + settings.preamp_db
     };
     let clip_risk = !settings.limiter && effective_peak > 0.2;
+    let live_clipping = live.clip_hold > 0;
+    let show_live = settings.enabled && (live.active || live.level > 0.002);
+    let meter_frac = linear_to_meter_fraction(live.level);
+    let peak_frac = linear_to_meter_fraction(live.peak);
 
     let accent = cx.theme().primary;
     let muted = cx.theme().muted_foreground;
     let danger = cx.theme().danger;
     let border = cx.theme().border;
     let half_h = 34.0_f32;
+    let total_h = half_h * 2.0;
     let scale_db = 18.0_f32;
 
     v_flex()
@@ -812,7 +937,27 @@ fn response_graph(settings: &EqualizerSettings, cx: &App) -> impl IntoElement {
             div()
                 .relative()
                 .w_full()
-                .h(px(half_h * 2.0))
+                .h(px(total_h))
+                // Live FFT spectrum underlay behind the EQ response curve.
+                .when(show_live, |graph| {
+                    graph.child(
+                        h_flex()
+                            .absolute()
+                            .inset_0()
+                            .items_end()
+                            .gap(px(1.0))
+                            .children(live.bands.iter().take(RESPONSE_POINTS).map(|&energy| {
+                                let bar_h = (energy.clamp(0.0, 1.0) * (total_h - 4.0)).max(0.0);
+                                div().flex_1().h_full().flex().items_end().child(
+                                    div()
+                                        .w_full()
+                                        .h(px(bar_h))
+                                        .rounded_xs()
+                                        .bg(accent.opacity(0.18)),
+                                )
+                            })),
+                    )
+                })
                 .child(
                     div()
                         .absolute()
@@ -862,6 +1007,65 @@ fn response_graph(settings: &EqualizerSettings, cx: &App) -> impl IntoElement {
                 .child("1 kHz")
                 .child("5 kHz")
                 .child("20 kHz"),
+        )
+        // Real-time output level meter + peak hold + clip indicator.
+        .child(
+            h_flex()
+                .w_full()
+                .pt_1()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .text_size(style::text_11())
+                        .text_color(muted)
+                        .child(t("eq_output_meter")),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .h(px(6.0))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(style::white(0.08, cx))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(meter_frac))
+                                .rounded_full()
+                                .bg(if live_clipping { danger } else { accent }),
+                        )
+                        .when(peak_frac > 0.01, |bar| {
+                            bar.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(relative(peak_frac.min(0.99)))
+                                    .w(px(2.0))
+                                    .bg(if live_clipping {
+                                        danger
+                                    } else {
+                                        cx.theme().foreground.opacity(0.75)
+                                    }),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(style::text_11())
+                        .font_semibold()
+                        .text_color(if live_clipping { danger } else { muted })
+                        .child(if live_clipping {
+                            t("eq_output_clip")
+                        } else if show_live && live.peak > 1e-4 {
+                            let db = 20.0 * live.peak.log10();
+                            SharedString::from(format!("{db:+.1} dBFS"))
+                        } else {
+                            SharedString::from("−∞ dBFS")
+                        }),
+                ),
         )
 }
 

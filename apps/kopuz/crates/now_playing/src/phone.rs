@@ -551,6 +551,7 @@ impl NowPlaying {
                         true => Some(tab),
                         false => (this.phone_tab != Some(tab)).then_some(tab),
                     };
+                    this.sync_visualizer(cx);
                     cx.notify();
                 }))
         };

@@ -17,6 +17,7 @@ mod stage;
 mod swap;
 mod transport;
 mod video;
+mod visualizer;
 mod volume;
 mod window;
 
@@ -135,6 +136,7 @@ pub struct NowPlaying {
     /// The cut asked for and the track it was asked on, shown pressed until the swap lands.
     requested_version: Option<(String, api::TrackVersion)>,
     video: Option<(Entity<video::MusicVideo>, Subscription)>,
+    visualizer: Option<(Entity<visualizer::AudioVisualizer>, Subscription)>,
     queue: Option<Entity<QueueView>>,
     lyrics: Option<Entity<LyricsView>>,
     /// The plugin tab last picked, kept while another tab shows.
@@ -174,6 +176,7 @@ impl NowPlaying {
         // No main sheet opens this one, so it starts open and stays open until its window goes.
         this.sheet_focus.set_open(true, window, cx);
         this.sync_video(cx);
+        this.sync_visualizer(cx);
         this
     }
 
@@ -220,6 +223,7 @@ impl NowPlaying {
                     }
                     this.sheet_focus.set_open(open, window, cx);
                     this.sync_video(cx);
+                    this.sync_visualizer(cx);
                 }
                 cx.notify();
             }),
@@ -240,15 +244,23 @@ impl NowPlaying {
             }),
             cx.observe(&store::LayoutModel::global(cx), |this, _, cx| {
                 this.tab = store::layout(cx).sheet.tab;
+                this.sync_visualizer(cx);
                 cx.notify();
             }),
             cx.observe(&SourcesModel::global(cx), |this, _, cx| {
                 this.forget_devices(cx);
                 this.sync_video(cx);
+                this.sync_visualizer(cx);
                 cx.notify();
             }),
-            cx.observe(&link::Link::connection(cx), |this, _, cx| {
-                this.sync_video(cx)
+            cx.observe(&link::Link::connection(cx), |this, connection, cx| {
+                this.sync_video(cx);
+                this.sync_visualizer(cx);
+                if connection.read(cx).is_connected()
+                    && let Some((vis, _)) = &this.visualizer
+                {
+                    vis.update(cx, |vis, cx| vis.reconnect(cx));
+                }
             }),
         ];
 
@@ -294,6 +306,11 @@ impl NowPlaying {
             outputs_error: None,
             requested_version: None,
             video: None,
+            visualizer: (presentation == Presentation::Sheet).then(|| {
+                let vis = cx.new(|_| visualizer::AudioVisualizer::new());
+                let subscription = cx.observe(&vis, |_, _, cx| cx.notify());
+                (vis, subscription)
+            }),
             queue: holds_tabs.then(|| cx.new(|cx| QueueView::new(window, cx))),
             lyrics: holds_tabs.then(|| {
                 let sheet = presentation == Presentation::Sheet;
@@ -318,6 +335,7 @@ impl NowPlaying {
         let playing = PlayerModel::global(cx).read(cx).track().cloned();
         self.swap.follow(playing.as_ref());
         self.sync_video(cx);
+        self.sync_visualizer(cx);
         if let Some((key, cut)) = &self.requested_version
             && playing
                 .as_ref()
@@ -336,6 +354,66 @@ impl NowPlaying {
     /// Whether the sheet is still on screen, opening, open or folding away.
     pub fn sheet_visible(&self) -> bool {
         self.sheet_fade.is_visible()
+    }
+
+    pub(crate) fn sync_visualizer(&mut self, cx: &mut Context<Self>) {
+        if self.presentation != Presentation::Sheet {
+            return;
+        }
+        let Some((vis, _)) = self.visualizer.as_ref().map(|(e, _)| (e.clone(), ())) else {
+            return;
+        };
+        let chrome = Chrome::global(cx).read(cx);
+        let open = self.detached || (chrome.is_sheet_open() && !chrome.is_compact());
+        let connected = link::Link::connection(cx).read(cx).is_connected();
+        let layout = store::layout(cx);
+        let prefs = &layout.sheet.visualizer;
+        let motion_ok = layout.motion != store::layout::Motion::Off;
+        let screen_active = if theme::mobile::is_compact(cx) {
+            let wide = theme::mobile::is_wide(cx);
+            let tab = match wide {
+                true => Some(self.phone_tab.unwrap_or_default()),
+                false => self.phone_tab,
+            };
+            let cover = (wide || tab.is_none()) && prefs.on_cover;
+            let lyrics = tab == Some(SheetTab::Lyrics) && prefs.on_lyrics;
+            let queue = tab == Some(SheetTab::Queue) && prefs.on_queue;
+            cover || lyrics || queue
+        } else {
+            let stage_wants = prefs.on_cover && self.video().is_none();
+            let collapsed = layout.ui.fullscreen_tabs_collapsed;
+            let tab = match self.tab {
+                SheetTab::Related => SheetTab::Queue,
+                other => other,
+            };
+            let panel_wants = !collapsed
+                && ((tab == SheetTab::Lyrics && prefs.on_lyrics)
+                    || (tab == SheetTab::Queue && prefs.on_queue));
+            stage_wants || panel_wants
+        };
+        let active = open && connected && prefs.enabled && motion_ok && screen_active;
+        vis.update(cx, |vis, cx| vis.set_active(active, cx));
+    }
+
+    pub(crate) fn visualizer_layer(&self, cx: &App) -> Option<gpui_kit::AnyElement> {
+        let (vis, _) = self.visualizer.as_ref()?;
+        let layout = store::layout(cx);
+        let prefs = &layout.sheet.visualizer;
+        if !prefs.enabled || layout.motion == store::layout::Motion::Off {
+            return None;
+        }
+        let player = PlayerModel::global(cx).read(cx);
+        let scale = if prefs.volume_scaled {
+            if player.is_muted() {
+                0.0
+            } else {
+                player.volume()
+            }
+        } else {
+            1.0
+        };
+        let accent = gpui_kit::component::ActiveTheme::theme(cx).primary;
+        vis.read(cx).render_layer(prefs.style, scale, accent)
     }
 
     fn track(&self, cx: &App) -> Option<api::TrackInfo> {

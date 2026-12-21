@@ -200,6 +200,7 @@ impl NowPlaying {
             Chrome::global(cx).update(cx, |chrome, cx| chrome.set_panel(Some(panel), cx));
         }
         store::LayoutModel::edit(cx, move |layout| layout.sheet.tab = tab);
+        self.sync_visualizer(cx);
         cx.notify();
     }
 

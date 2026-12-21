@@ -146,6 +146,17 @@ impl OutputMode {
     }
 }
 
+/// Real-time spectrum bands, waveform and level frame for optional visualizers and meters.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpectrumFrame {
+    pub bands: Vec<f32>,
+    pub waveform: Vec<f32>,
+    pub level: f32,
+    pub bass: f32,
+    pub peak: f32,
+    pub active: bool,
+}
+
 /// Live audio pipeline snapshot for the currently playing track.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SignalPath {

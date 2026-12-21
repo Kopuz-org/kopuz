@@ -172,6 +172,7 @@ impl EventSubscription {
 #[tonic::async_trait]
 impl Kopuz for KopuzGrpc {
     type SubscribeStream = ServerStream<proto::EventEnvelope>;
+    type WatchSpectrumStream = ServerStream<proto::SpectrumFrame>;
     type GetArtworkStream = ServerStream<proto::ArtworkChunk>;
 
     async fn subscribe(
@@ -185,6 +186,39 @@ impl Kopuz for KopuzGrpc {
             _client: self.0.clients.join(),
         };
         let stream = futures_util::stream::unfold(subscription, |subscription| subscription.next());
+        Ok(Response::new(Box::pin(stream)))
+    }
+
+    async fn watch_spectrum(
+        &self,
+        request: Request<proto::WatchSpectrumRequest>,
+    ) -> Result<Response<Self::WatchSpectrumStream>, Status> {
+        let req = request.into_inner();
+        let spectrum = self.0.session.audio_spectrum();
+        let guard = spectrum.watch();
+        let analyzer =
+            player::spectrum::SpectrumAnalyzer::new(if req.bands == 0 { 32 } else { req.bands });
+        let fps = if req.fps == 0 { 45 } else { req.fps }.clamp(10, 60);
+        let mut interval =
+            tokio::time::interval(std::time::Duration::from_millis(1_000 / u64::from(fps)));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let client = self.0.clients.join();
+        let stream = futures_util::stream::unfold(
+            (spectrum, guard, analyzer, interval, client),
+            |(spectrum, guard, mut analyzer, mut interval, client)| async move {
+                interval.tick().await;
+                let frame = analyzer.sample(&spectrum);
+                let msg = proto::SpectrumFrame {
+                    bands: frame.bands,
+                    waveform: frame.waveform,
+                    level: frame.level,
+                    bass: frame.bass,
+                    active: frame.active,
+                    peak: frame.peak,
+                };
+                Some((Ok(msg), (spectrum, guard, analyzer, interval, client)))
+            },
+        );
         Ok(Response::new(Box::pin(stream)))
     }
 

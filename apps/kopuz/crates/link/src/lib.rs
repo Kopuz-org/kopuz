@@ -146,6 +146,25 @@ impl Link {
         }))
     }
 
+    /// Open an opt-in live spectrum stream; dropping the returned receiver cancels the gRPC stream.
+    pub fn watch_spectrum(
+        &self,
+        bands: u32,
+        fps: u32,
+    ) -> futures::channel::mpsc::UnboundedReceiver<api::SpectrumFrame> {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        let api = self.api.clone();
+        self.runtime.spawn(async move {
+            let mut stream = api.watch_spectrum(bands, fps);
+            while let Some(frame) = stream.next().await {
+                if tx.unbounded_send(frame).is_err() {
+                    break;
+                }
+            }
+        });
+        rx
+    }
+
     /// Fire a command whose effect arrives on the event stream; failure is only logged.
     pub fn fire<T, Fut>(
         &self,

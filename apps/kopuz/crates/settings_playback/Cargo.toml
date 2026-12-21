@@ -17,6 +17,7 @@ link = { workspace = true }
 store = { workspace = true }
 theme = { workspace = true }
 components = { path = "../components" }
+futures = { workspace = true }
 gpui-kit = { workspace = true }
 tracing = { workspace = true }
 utils = { workspace = true }

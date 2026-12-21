@@ -63,7 +63,7 @@ pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
 pub use player::{
     BufferedRange, ExternalDevice, ExternalPlayback, FadingState, Intent, LoopMode, OutputDevice,
     OutputKind, OutputMode, OutputRoute, Phase, PlayerCommand, PlayerState, PositionAnchor,
-    QueueSummary, SignalPath, TrackKind, VideoChunk, VideoRequest,
+    QueueSummary, SignalPath, SpectrumFrame, TrackKind, VideoChunk, VideoRequest,
 };
 pub use playlists::{
     ExternalPlaylist, PlaylistCatalog, PlaylistEdit, PlaylistFolderInfo, PlaylistImport,
@@ -158,6 +158,7 @@ pub struct SponsorSegment {
 }
 
 pub type EventStream = futures_util::stream::BoxStream<'static, ApiEvent>;
+pub type SpectrumStream = futures_util::stream::BoxStream<'static, SpectrumFrame>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobRef {
@@ -942,6 +943,11 @@ pub trait HubApi: Send + Sync {
 /// synchronization story.
 pub trait EventApi: Send + Sync {
     fn events(&self) -> EventStream;
+
+    /// Opt-in live FFT spectrum and waveform stream for visualizers and EQ meters.
+    fn watch_spectrum(&self, _bands: u32, _fps: u32) -> SpectrumStream {
+        Box::pin(futures_util::stream::empty())
+    }
 }
 
 /// Everything a frontend can ask of a daemon.

@@ -527,6 +527,41 @@ impl Default for Player {
     }
 }
 
+/// How the fullscreen audio visualizer renders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerStyle {
+    #[default]
+    Wave,
+    Bars,
+    Both,
+}
+
+/// Opt-in live audio visualizer preferences for the fullscreen Now Playing sheet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VisualizerPrefs {
+    pub enabled: bool,
+    pub style: VisualizerStyle,
+    pub on_cover: bool,
+    pub on_lyrics: bool,
+    pub on_queue: bool,
+    pub volume_scaled: bool,
+}
+
+impl Default for VisualizerPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            style: VisualizerStyle::Wave,
+            on_cover: true,
+            on_lyrics: false,
+            on_queue: false,
+            volume_scaled: true,
+        }
+    }
+}
+
 /// The expanded now-playing surface.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -538,6 +573,7 @@ pub struct Sheet {
     pub queue: QueueStyle,
     pub lyrics: LyricsScale,
     pub panel_lyrics: LyricsScale,
+    pub visualizer: VisualizerPrefs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

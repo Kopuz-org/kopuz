@@ -10,6 +10,7 @@ pub mod output;
 pub mod player;
 pub(crate) mod replaygain;
 pub(crate) mod resampler;
+pub mod spectrum;
 pub mod systemint;
 
 pub use engine::SignalPath;

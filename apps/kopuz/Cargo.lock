@@ -7710,6 +7710,7 @@ version = "0.1.0"
 dependencies = [
  "components",
  "directories",
+ "futures",
  "gpui-kit",
  "kopuz-api",
  "kopuz-config",

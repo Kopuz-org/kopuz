@@ -1402,6 +1402,47 @@ impl api::EventApi for GrpcApi {
         })
         .boxed()
     }
+
+    fn watch_spectrum(&self, bands: u32, fps: u32) -> api::SpectrumStream {
+        use futures_util::StreamExt;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut client = self.client.clone();
+        tokio::spawn(async move {
+            let Ok(response) = client
+                .watch_spectrum(Request::new(proto::WatchSpectrumRequest { bands, fps }))
+                .await
+            else {
+                return;
+            };
+            let mut inbound = response.into_inner();
+            loop {
+                let message = tokio::select! {
+                    message = inbound.message() => message,
+                    () = tx.closed() => return,
+                };
+                match message {
+                    Ok(Some(frame)) => {
+                        let out = api::SpectrumFrame {
+                            bands: frame.bands,
+                            waveform: frame.waveform,
+                            level: frame.level,
+                            bass: frame.bass,
+                            peak: frame.peak,
+                            active: frame.active,
+                        };
+                        if tx.send(out).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(None) | Err(_) => return,
+                }
+            }
+        });
+        futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|frame| (frame, rx))
+        })
+        .boxed()
+    }
 }
 
 async fn run_event_loop(client: Client, tx: tokio::sync::mpsc::UnboundedSender<api::ApiEvent>) {

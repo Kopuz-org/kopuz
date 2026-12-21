@@ -118,6 +118,16 @@ impl NowPlaying {
         if theme::mobile::is_compact(cx) {
             let drag = self.sheet_drag(open);
             let body = self.render_phone_sheet(&swap, window, cx);
+            let prefs = &layout.visualizer;
+            let wide = theme::mobile::is_wide(cx);
+            let phone_tab = match wide {
+                true => Some(self.phone_tab.unwrap_or_default()),
+                false => self.phone_tab,
+            };
+            let show_vis = ((wide || phone_tab.is_none()) && prefs.on_cover)
+                || (phone_tab == Some(SheetTab::Lyrics) && prefs.on_lyrics)
+                || (phone_tab == Some(SheetTab::Queue) && prefs.on_queue);
+            let vis_layer = show_vis.then(|| self.visualizer_layer(cx)).flatten();
             let sheet = surface()
                 .top(drag)
                 .key_context("NowPlaying")
@@ -137,6 +147,7 @@ impl NowPlaying {
                 .bg(cx.theme().background)
                 .text_color(cx.theme().foreground)
                 .children(self.backdrop(layout.backdrop, artwork.as_ref(), window, cx))
+                .children(vis_layer)
                 .child(body);
             return div()
                 .size_full()
@@ -259,8 +270,14 @@ impl NowPlaying {
         .tooltip(t("hide_side_panel"))
         .on_click(|_, _, cx| set_collapsed(true, cx));
         let balance = div().size(TOGGLE).flex_shrink_0();
+        let vis_prefs = &store::layout(cx).sheet.visualizer;
+        let show_vis = (showing == SheetTab::Lyrics && vis_prefs.on_lyrics)
+            || (showing == SheetTab::Queue && vis_prefs.on_queue);
+        let vis_layer = show_vis.then(|| self.visualizer_layer(cx)).flatten();
 
         v_flex()
+            .relative()
+            .overflow_hidden()
             .flex_shrink_0()
             .map(|panel| match (stacked, side) {
                 (true, _) => panel.w_full().h(relative(PANEL_STACKED)).border_t_1(),
@@ -269,6 +286,7 @@ impl NowPlaying {
             })
             .border_color(style::white(style::BORDER_SOFT, cx))
             .bg(style::black(0.45, cx))
+            .children(vis_layer)
             .child(
                 h_flex()
                     .w_full()
@@ -309,13 +327,18 @@ impl NowPlaying {
         } else {
             px(20.)
         };
+        let vis_layer = (store::layout(cx).sheet.visualizer.on_cover && video.is_none())
+            .then(|| self.visualizer_layer(cx))
+            .flatten();
 
         v_flex()
             .relative()
+            .overflow_hidden()
             .h_full()
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .children(vis_layer)
             .child(
                 h_flex()
                     .w_full()

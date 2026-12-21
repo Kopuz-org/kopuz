@@ -1408,6 +1408,33 @@ impl api::EventApi for LocalApi {
         });
         greeting.chain(live).boxed()
     }
+
+    fn watch_spectrum(&self, bands: u32, fps: u32) -> api::SpectrumStream {
+        use futures_util::StreamExt;
+        let spectrum = self.session.audio_spectrum();
+        let guard = spectrum.watch();
+        let analyzer = player::spectrum::SpectrumAnalyzer::new(if bands == 0 { 32 } else { bands });
+        let fps = if fps == 0 { 45 } else { fps }.clamp(10, 60);
+        let interval =
+            tokio::time::interval(std::time::Duration::from_millis(1_000 / u64::from(fps)));
+        futures_util::stream::unfold(
+            (spectrum, guard, analyzer, interval),
+            |(spectrum, guard, mut analyzer, mut interval)| async move {
+                interval.tick().await;
+                let frame = analyzer.sample(&spectrum);
+                let out = api::SpectrumFrame {
+                    bands: frame.bands,
+                    waveform: frame.waveform,
+                    level: frame.level,
+                    bass: frame.bass,
+                    peak: frame.peak,
+                    active: frame.active,
+                };
+                Some((out, (spectrum, guard, analyzer, interval)))
+            },
+        )
+        .boxed()
+    }
 }
 
 #[async_trait::async_trait]

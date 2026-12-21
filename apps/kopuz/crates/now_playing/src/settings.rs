@@ -13,7 +13,7 @@ use gpui_kit::{
 use store::LayoutModel;
 use store::layout::{
     Backdrop, HeroSize, LyricsScale, PlayerSize, QueueStyle, Section as Group, SheetTab, Side,
-    TileSize,
+    TileSize, VisualizerStyle,
 };
 
 /// Contribute both sections; call once at startup, after `settings_interface::init`.
@@ -372,6 +372,129 @@ impl Render for SheetSettings {
                                 },
                             ))
                             .shown(cx),
+                    )
+                    .children(
+                        toggle_row(
+                            "sheet-visualizer",
+                            t("interface_visualizer"),
+                            sheet.visualizer.enabled,
+                            |on, cx| {
+                                LayoutModel::edit(cx, |layout| layout.sheet.visualizer.enabled = on)
+                            },
+                        )
+                        .description(t("interface_visualizer_description"))
+                        .shown(cx),
+                    )
+                    .children(
+                        sheet
+                            .visualizer
+                            .enabled
+                            .then(|| {
+                                SettingRow::new(t("interface_visualizer_style"))
+                                    .description(t("interface_visualizer_style_description"))
+                                    .control(choice(
+                                        "sheet-visualizer-style",
+                                        &sheet.visualizer.style,
+                                        vec![
+                                            (
+                                                VisualizerStyle::Wave,
+                                                t("interface_visualizer_style_wave"),
+                                            ),
+                                            (
+                                                VisualizerStyle::Bars,
+                                                t("interface_visualizer_style_bars"),
+                                            ),
+                                            (
+                                                VisualizerStyle::Both,
+                                                t("interface_visualizer_style_both"),
+                                            ),
+                                        ],
+                                        |value, cx| {
+                                            LayoutModel::edit(cx, |layout| {
+                                                layout.sheet.visualizer.style = value
+                                            })
+                                        },
+                                    ))
+                                    .shown(cx)
+                            })
+                            .flatten(),
+                    )
+                    .children(
+                        sheet
+                            .visualizer
+                            .enabled
+                            .then(|| {
+                                toggle_row(
+                                    "sheet-visualizer-volume-scaled",
+                                    t("interface_visualizer_volume_scaled"),
+                                    sheet.visualizer.volume_scaled,
+                                    |on, cx| {
+                                        LayoutModel::edit(cx, |layout| {
+                                            layout.sheet.visualizer.volume_scaled = on
+                                        })
+                                    },
+                                )
+                                .description(t("interface_visualizer_volume_scaled_description"))
+                                .shown(cx)
+                            })
+                            .flatten(),
+                    )
+                    .children(
+                        sheet
+                            .visualizer
+                            .enabled
+                            .then(|| {
+                                toggle_row(
+                                    "sheet-visualizer-cover",
+                                    t("interface_visualizer_cover"),
+                                    sheet.visualizer.on_cover,
+                                    |on, cx| {
+                                        LayoutModel::edit(cx, |layout| {
+                                            layout.sheet.visualizer.on_cover = on
+                                        })
+                                    },
+                                )
+                                .shown(cx)
+                            })
+                            .flatten(),
+                    )
+                    .children(
+                        sheet
+                            .visualizer
+                            .enabled
+                            .then(|| {
+                                toggle_row(
+                                    "sheet-visualizer-lyrics",
+                                    t("interface_visualizer_lyrics"),
+                                    sheet.visualizer.on_lyrics,
+                                    |on, cx| {
+                                        LayoutModel::edit(cx, |layout| {
+                                            layout.sheet.visualizer.on_lyrics = on
+                                        })
+                                    },
+                                )
+                                .shown(cx)
+                            })
+                            .flatten(),
+                    )
+                    .children(
+                        sheet
+                            .visualizer
+                            .enabled
+                            .then(|| {
+                                toggle_row(
+                                    "sheet-visualizer-queue",
+                                    t("interface_visualizer_queue"),
+                                    sheet.visualizer.on_queue,
+                                    |on, cx| {
+                                        LayoutModel::edit(cx, |layout| {
+                                            layout.sheet.visualizer.on_queue = on
+                                        })
+                                    },
+                                )
+                                .shown(cx)
+                            })
+                            .flatten(),
                     ),
             )
             .into_any_element()

@@ -18,6 +18,11 @@ service Kopuz {
   // fetch the snapshots again when you see it.
   rpc Subscribe(SubscribeRequest) returns (stream EventEnvelope);
 
+  // Streams real-time audio spectrum bands and waveform samples for optional
+  // visualizers. The player captures PCM only while at least one client holds
+  // this stream open.
+  rpc WatchSpectrum(WatchSpectrumRequest) returns (stream SpectrumFrame);
+
   rpc Play(PlayRequest) returns (MutationResult);
   rpc Pause(PauseRequest) returns (MutationResult);
   rpc Toggle(ToggleRequest) returns (MutationResult);
@@ -263,6 +268,28 @@ message SubscribeRequest {
 message EventEnvelope {
   reserved 1; // was sequence, from the replay-cursor design
   Event event = 2;
+}
+
+message WatchSpectrumRequest {
+  // Requested frequency band count (clamped to 8..64, defaults to 32).
+  uint32 bands = 1;
+  // Requested frame rate in Hz (clamped to 10..60, defaults to 45).
+  uint32 fps = 2;
+}
+
+message SpectrumFrame {
+  // Normalized 0..1 logarithmic spectrum band magnitudes.
+  repeated float bands = 1;
+  // Normalized -1..1 downsampled time-domain waveform points.
+  repeated float waveform = 2;
+  // Overall RMS level in 0..1.
+  float level = 3;
+  // Low-frequency energy in 0..1.
+  float bass = 4;
+  // True while audio energy is flowing or decaying.
+  bool active = 5;
+  // Instantaneous sample peak in 0..1 for output level / clip metering.
+  float peak = 6;
 }
 
 message Seek {
