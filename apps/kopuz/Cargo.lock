@@ -4281,6 +4281,7 @@ dependencies = [
  "palette",
  "playlists_panel",
  "profile",
+ "raw-window-handle",
  "settings_interface",
  "settings_sources",
  "shortcuts",
@@ -4293,7 +4294,9 @@ dependencies = [
  "tracing-subscriber",
  "tray-icon",
  "url",
+ "windows 0.61.3",
  "winres",
+ "zbus",
 ]
 
 [[package]]

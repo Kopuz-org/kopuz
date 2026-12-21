@@ -97,6 +97,20 @@ tray-icon = { version = "0.21", default-features = false }
 # appindicator needs a GTK main loop, and GPUI runs none. async-io: zbus/tokio would also flip the zbus GPUI's portals use.
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "0.6"
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_Power",
+  "Win32_System_Registry",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 # Only main.rs (the desktop binary) installs it.
 [target.'cfg(not(any(target_env = "msvc", target_os = "android")))'.dependencies]

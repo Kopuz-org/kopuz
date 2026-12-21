@@ -135,18 +135,65 @@ fn raise_open_file_limit() {
     }
 }
 
+/// Format a PipeWire `PIPEWIRE_PROPS` SPA dictionary naming the daemon's audio stream.
+#[cfg(any(target_os = "linux", test))]
+fn pipewire_stream_props(app_name: &str, icon_name: &str) -> String {
+    let escape = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "{{ application.name = \"{}\" application.icon-name = \"{}\" media.role = \"Music\" }}",
+        escape(app_name),
+        escape(icon_name)
+    )
+}
+
+/// Name the PulseAudio / PipeWire audio stream ("Kopuz" + app icon + music role)
+/// instead of cpal's generic ALSA client label. Runs once while single-threaded,
+/// before Tokio starts any worker threads.
+#[cfg(target_os = "linux")]
+fn apply_linux_audio_stream_props(identity: Option<&AppIdentity>) {
+    let flavor = Flavor::current();
+    let app_name = identity
+        .and_then(|id| id.name.as_deref())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| flavor.display_name());
+    let icon_name = identity
+        .map(|id| id.id.as_str())
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| flavor.app_id());
+    let pw_props = pipewire_stream_props(app_name, icon_name);
+    let defaults = [
+        ("PULSE_PROP_application.name", app_name),
+        ("PULSE_PROP_application.icon_name", icon_name),
+        ("PULSE_PROP_media.role", "music"),
+        ("PULSE_PROP_media.name", app_name),
+        ("PIPEWIRE_PROPS", pw_props.as_str()),
+    ];
+    for (key, value) in defaults {
+        if std::env::var_os(key).is_none() {
+            // SAFETY: called once at process startup before spawning any threads.
+            unsafe {
+                std::env::set_var(key, value);
+            }
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let _log_guard = kopuzd::init_logging();
     #[cfg(target_os = "macos")]
     raise_open_file_limit();
 
     let args = match parse_args(std::env::args().skip(1), std::env::var("KOPUZ_APP_ID").ok()) {
         Ok(args) => args,
         Err(message) => {
+            let _log_guard = kopuzd::init_logging();
             tracing::error!("{message}");
             return ExitCode::FAILURE;
         }
     };
+    // Must run before init_logging() spawns its non-blocking writer thread.
+    #[cfg(target_os = "linux")]
+    apply_linux_audio_stream_props(args.identity.as_ref());
+    let _log_guard = kopuzd::init_logging();
     match kopuzd::block_on_run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -180,6 +227,18 @@ mod tests {
         let nightly = flavor_identity(Flavor::Nightly).unwrap();
         assert_eq!(nightly.id, "moe.kopuz.kopuz.nightly");
         assert_eq!(nightly.name.as_deref(), Some("Kopuz Nightly"));
+    }
+
+    #[test]
+    fn pipewire_stream_props_escapes_quotes() {
+        assert_eq!(
+            pipewire_stream_props("Kopuz", "moe.kopuz.kopuz"),
+            r#"{ application.name = "Kopuz" application.icon-name = "moe.kopuz.kopuz" media.role = "Music" }"#
+        );
+        assert_eq!(
+            pipewire_stream_props("My \"Player\"", "app.id"),
+            r#"{ application.name = "My \"Player\"" application.icon-name = "app.id" media.role = "Music" }"#
+        );
     }
 
     #[test]
