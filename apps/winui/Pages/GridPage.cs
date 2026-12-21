@@ -82,6 +82,7 @@ public class GridPage : KopuzPage
             _filterTimer.Start();
         };
         Cards.ItemClick += (_, args) => (args.ClickedItem as Tile)?.Open?.Invoke();
+        FeedScroll.Attach(Cards);
         _sort.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, _sortLabel } };
         _sort.Flyout = _sortMenu;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_filter, UiText.Localize(_filter, "Name", "Filter"));
@@ -187,7 +188,13 @@ public class GridPage : KopuzPage
             _count.Text = feed.Total is { } total ? Format.Count(total, one) : feed.HasMoreItems ? "" : Format.Count(feed.Count, one);
             _state.Content = feed.Count > 0 ? null : empty();
         };
-        feed.Failed += error => _state.Content = Message("", "Something went wrong", error.Status.Detail, ("Try again", Reload, false));
+        feed.Failed += error =>
+        {
+            if (feed.Count == 0)
+                _state.Content = Message("", "Something went wrong", error.Status.Detail, ("Try again", Reload, false));
+            else
+                Session.Error(error);
+        };
     }
 
     protected void ShowTiles(IReadOnlyList<Tile> tiles, string one, Func<UIElement> empty)

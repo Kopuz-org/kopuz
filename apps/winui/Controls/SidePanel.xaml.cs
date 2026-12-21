@@ -2,15 +2,23 @@ using Grpc.Core;
 using Kopuz.V1;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Page = Kopuz.V1.Page;
 
 namespace Kopuz.Controls;
 
-/// <summary>The pane beside the page: the queue in play order, reorderable by drag, or the lyrics.</summary>
+/// <summary>The pane beside the page: a windowed view of the queue in play order, reorderable by drag, or the lyrics.</summary>
 public sealed partial class SidePanel : UserControl
 {
+    private const uint QueueWindowSize = 200;
+    private const uint QueueHistoryContext = 25;
+    private const uint QueueSavePageSize = 500;
+
     private CancellationTokenSource? _load;
     private TrackSet _queue = new(TrackColumns.Queue);
     private ulong _revision;
+    private uint _totalCount;
+    private uint _windowOffset;
+    private uint? _currentPosition;
     private bool _choosing;
     private bool _active;
     private bool _moving;
@@ -19,23 +27,71 @@ public sealed partial class SidePanel : UserControl
     public SidePanel()
     {
         InitializeComponent();
-        Session.Daemon.QueueChanged += () => _ = RefreshQueueAsync();
+        Session.Daemon.QueueChanged += () => _ = RefreshQueueAsync(force: true);
         Session.Daemon.TrackChanged += () => _ = RefreshQueueAsync();
+        Session.Daemon.StateChanged += OnDaemonStateChanged;
         Session.SourceChanged += UpdateSaveEnabled;
     }
 
+    private void OnDaemonStateChanged()
+    {
+        if (!_active || Pane != SidePane.Queue || _moving || !_hasSnapshot) return;
+        var queue = Session.Daemon.State?.Queue;
+        if (queue is null) return;
+        uint? position = queue.HasIndex ? queue.Index : null;
+        if (queue.Rev != _revision || position != _currentPosition)
+            _ = RefreshQueueAsync();
+    }
+
     private void UpdateSaveEnabled() =>
-        SaveQueueItem.IsEnabled = _hasSnapshot && Session.CanEditPlaylists && _queue.Items.Count > 0;
+        SaveQueueItem.IsEnabled = _hasSnapshot && Session.CanEditPlaylists && _totalCount > 0;
 
     private void ClearQueueState()
     {
         _hasSnapshot = false;
+        _revision = 0;
+        _totalCount = 0;
+        _windowOffset = 0;
+        _currentPosition = null;
         _queue = new TrackSet(TrackColumns.Queue);
         _current = null;
         QueueList.ItemsSource = null;
         Summary.Visibility = Visibility.Collapsed;
         JumpButton.Visibility = Visibility.Collapsed;
         SaveQueueItem.IsEnabled = false;
+    }
+
+    private static uint WindowOffset(uint? position, uint? total = null)
+    {
+        if (position is not { } pos) return 0;
+        if (total is <= QueueWindowSize) return 0;
+        var start = pos > QueueHistoryContext ? pos - QueueHistoryContext : 0;
+        if (total is { } count && count > QueueWindowSize)
+            start = Math.Min(start, count - QueueWindowSize);
+        return start;
+    }
+
+    private bool CoversPosition(uint? position)
+    {
+        if (position is not { } pos) return _windowOffset == 0;
+        var end = _windowOffset + (uint)_queue.Items.Count;
+        if (pos < _windowOffset || pos >= end) return false;
+        if (_windowOffset + (uint)_queue.Items.Count >= _totalCount) return true;
+        return pos - _windowOffset <= QueueHistoryContext + 25 && end - pos >= QueueWindowSize / 2;
+    }
+
+    private void ApplyCurrentPosition(uint? position, bool scroll)
+    {
+        _currentPosition = position;
+        TrackItem? current = null;
+        foreach (var item in _queue.Items)
+        {
+            var playing = position is { } pos && item.QueuePosition == pos;
+            item.Playing = playing;
+            if (playing) current = item;
+        }
+        UpdateSummary(current);
+        if (scroll && current is not null) QueueList.ScrollIntoView(current, ScrollIntoViewAlignment.Leading);
     }
 
     public SidePane Pane { get; private set; } = SidePane.Queue;
@@ -77,24 +133,53 @@ public sealed partial class SidePanel : UserControl
 
     private void OnClose(object sender, RoutedEventArgs args) => Session.Window.SetPane(SidePane.None);
 
-    private async Task RefreshQueueAsync(bool scroll = false)
+    private async Task RefreshQueueAsync(bool scroll = false, bool force = false)
     {
-        _load?.Cancel();
         if (!_active || Pane != SidePane.Queue) return;
         if (!Session.Daemon.Connected)
         {
+            _load?.Cancel();
             ClearQueueState();
             QueueEmpty.Visibility = Visibility.Visible;
             QueueEmptyText.Text = "Connect to Kopuz to see what's playing next.";
             return;
         }
+        var cachedQueue = Session.Daemon.State?.Queue;
+        if (!force && _hasSnapshot && _load is null && cachedQueue is not null && cachedQueue.Rev == _revision)
+        {
+            uint? cachedPos = cachedQueue.HasIndex ? cachedQueue.Index : null;
+            if (CoversPosition(cachedPos))
+            {
+                if (cachedPos != _currentPosition || scroll)
+                    ApplyCurrentPosition(cachedPos, scroll);
+                return;
+            }
+        }
+        _load?.Cancel();
         using var request = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
         _load = request;
         try
         {
-            var queue = await Session.Daemon.Api.GetQueueSnapshotAsync(new GetQueueSnapshotRequest(), cancellationToken: request.Token);
+            var state = Session.Daemon.State
+                ?? await Session.Daemon.Api.GetPlayerStateAsync(new GetPlayerStateRequest(), cancellationToken: request.Token);
             if (request.IsCancellationRequested) return;
-            _revision = queue.Rev;
+            var position = state.Queue is { HasIndex: true } summary ? summary.Index : (uint?)null;
+            var offset = WindowOffset(position, state.Queue?.Length);
+            var window = await Session.Daemon.Api.GetQueueAsync(
+                new Page { Offset = offset, Limit = QueueWindowSize },
+                cancellationToken: request.Token);
+            if (request.IsCancellationRequested) return;
+            if (window.Rev != state.Queue?.Rev || (window.Total > 0 && window.Items.Count == 0))
+            {
+                state = await Session.Daemon.Api.GetPlayerStateAsync(new GetPlayerStateRequest(), cancellationToken: request.Token);
+                if (request.IsCancellationRequested) return;
+                position = state.Queue is { HasIndex: true } latest ? latest.Index : (uint?)null;
+                offset = WindowOffset(position, window.Total);
+                window = await Session.Daemon.Api.GetQueueAsync(
+                    new Page { Offset = offset, Limit = QueueWindowSize },
+                    cancellationToken: request.Token);
+                if (request.IsCancellationRequested) return;
+            }
             var set = new TrackSet(TrackColumns.Queue)
             {
                 OnPlay = item =>
@@ -116,18 +201,22 @@ public sealed partial class SidePanel : UserControl
                 },
             };
             TrackItem? current = null;
-            // QueueSnapshot.Items is already in play order; each row's index is its QueuePosition.
-            for (var position = 0; position < queue.Items.Count; position++)
+            // QueueWindow.Items is in play order; each entry carries its play-order QueuePosition.
+            foreach (var entry in window.Items)
             {
-                var item = new TrackItem(queue.Items[position], set, set.Items.Count) { QueuePosition = (uint)position };
-                item.Playing = queue.HasPosition && position == queue.Position;
+                var item = new TrackItem(entry.Track, set, (int)entry.Index) { QueuePosition = entry.Index };
+                item.Playing = position is { } currentIndex && entry.Index == currentIndex;
                 if (item.Playing) current = item;
                 set.Items.Add(item);
             }
             _queue = set;
+            _revision = window.Rev;
+            _totalCount = window.Total;
+            _windowOffset = window.Offset;
+            _currentPosition = position;
             _hasSnapshot = true;
             QueueList.ItemsSource = set.Items;
-            QueueEmpty.Visibility = set.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            QueueEmpty.Visibility = window.Total == 0 ? Visibility.Visible : Visibility.Collapsed;
             QueueEmptyText.Text = "Nothing's queued yet. Play an album or a playlist, or add songs from their menus.";
             UpdateSaveEnabled();
             UpdateSummary(current);
@@ -154,12 +243,22 @@ public sealed partial class SidePanel : UserControl
     {
         _current = current;
         var items = _queue.Items;
-        Summary.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var remaining = current is null ? items : items.Skip(items.IndexOf(current));
-        var left = (ulong)remaining.Where(item => item.Track.HasDurationMs).Sum(item => (decimal)item.Track.DurationMs);
-        SummaryText.Text = current is null
-            ? Format.Join(Format.Count(items.Count, "song"), Format.Length(left))
-            : Format.Join($"{items.IndexOf(current) + 1} of {items.Count}", left > 0 ? $"{Format.Length(left)} left" : null);
+        Summary.Visibility = _totalCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var complete = _windowOffset + (uint)items.Count >= _totalCount;
+        var currentIndex = current is null ? -1 : items.IndexOf(current);
+        ulong left = 0;
+        if (complete)
+        {
+            var remaining = currentIndex < 0 ? items : items.Skip(currentIndex);
+            left = (ulong)remaining.Where(item => item.Track.HasDurationMs).Sum(item => (decimal)item.Track.DurationMs);
+        }
+        var place = current is { QueuePosition: uint pos }
+            ? $"{pos + 1:N0} of {_totalCount:N0}"
+            : Format.Count(_totalCount, "song");
+        var detail = complete
+            ? (left > 0 ? (current is null ? Format.Length(left) : $"{Format.Length(left)} left") : null)
+            : $"Showing {items.Count:N0}";
+        SummaryText.Text = Format.Join(place, detail);
         JumpButton.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -181,14 +280,16 @@ public sealed partial class SidePanel : UserControl
         if (!TrackDrag.Active || _moving) return;
         var keys = TrackDrag.Items.Select(item => item.Key).ToList();
         var y = args.GetPosition(QueueList).Y;
-        var index = (uint)_queue.Items.Count;
+        var index = _queue.Items.Count > 0
+            ? (_queue.Items[^1].QueuePosition ?? _windowOffset + (uint)_queue.Items.Count - 1) + 1
+            : _totalCount;
         for (var at = 0; at < _queue.Items.Count; at++)
         {
             if (QueueList.ContainerFromIndex(at) is not FrameworkElement container) continue;
             var top = container.TransformToVisual(QueueList).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
             if (y < top + container.ActualHeight / 2)
             {
-                index = (uint)at;
+                index = _queue.Items[at].QueuePosition ?? _windowOffset + (uint)at;
                 break;
             }
         }
@@ -234,7 +335,7 @@ public sealed partial class SidePanel : UserControl
             }
             else
             {
-                await RefreshQueueAsync();
+                await RefreshQueueAsync(force: true);
             }
         }
         finally
@@ -256,6 +357,41 @@ public sealed partial class SidePanel : UserControl
     private void OnRestoreQueue(object sender, RoutedEventArgs args) =>
         Edit(new QueueEditRequest { UndoReplace = new QueueEditRequest.Types.UndoReplace() });
 
-    private void OnSaveQueue(object sender, RoutedEventArgs args) =>
-        _ = Actions.CreatePlaylistAsync(_queue.Items.Select(item => item.Key));
+    private void OnSaveQueue(object sender, RoutedEventArgs args) => _ = SaveQueueAsync();
+
+    private async Task SaveQueueAsync()
+    {
+        if (_totalCount == 0) return;
+        if (_windowOffset == 0 && _queue.Items.Count >= _totalCount)
+        {
+            await Actions.CreatePlaylistAsync(_queue.Items.Select(item => item.Key));
+            return;
+        }
+        var keys = new List<string>((int)Math.Min(_totalCount, 100_000));
+        try
+        {
+            uint offset = 0;
+            var expectedRev = _revision;
+            while (offset < _totalCount)
+            {
+                var page = await Session.Daemon.Api.GetQueueAsync(
+                    new Page { Offset = offset, Limit = QueueSavePageSize },
+                    cancellationToken: Session.Lifetime);
+                if (page.Rev != expectedRev || page.Items.Count == 0) break;
+                foreach (var entry in page.Items) keys.Add(entry.Track.Key);
+                offset += (uint)page.Items.Count;
+                if (offset >= page.Total) break;
+            }
+        }
+        catch (RpcException error) when (!Session.Lifetime.IsCancellationRequested)
+        {
+            Session.Error(error);
+            return;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (keys.Count > 0) await Actions.CreatePlaylistAsync(keys);
+    }
 }

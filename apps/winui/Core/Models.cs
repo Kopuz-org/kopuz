@@ -110,7 +110,10 @@ public class TrackSet
         if (shuffle)
         {
             Session.Daemon.SetMode(new SetMode { Shuffle = true });
-            if (index == 0 && Items.Count > 1) index = Random.Shared.Next(Items.Count);
+            var total = Context is not null && Items is Feed<TrackItem> { Total: > 0 } feed
+                ? (int)Math.Min(feed.Total.Value, int.MaxValue)
+                : Items.Count;
+            if (index == 0 && total > 1) index = Random.Shared.Next(total);
         }
         if (Context is not null)
         {
