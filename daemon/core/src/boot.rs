@@ -405,6 +405,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_targets(crate::targets::local(credentials)),
     );
     api.watch_plugins();
+    api.start_profile_sync();
     plugin_integrations.attach_bridge(Arc::new(crate::plugin_bridge::ApiBridge::new(
         Arc::downgrade(&api),
         library.clone(),

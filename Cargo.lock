@@ -3484,7 +3484,7 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
 name = "kopuz-airplay"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "if-addrs",
  "kopuz-player",
@@ -3500,7 +3500,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-api"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -3512,7 +3512,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-bundled-plugins"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "kopuz-plugin-host",
  "serde",
@@ -3521,7 +3521,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-cast"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "kopuz-player",
  "mdns-sd",
@@ -3540,7 +3540,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-client"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -3559,7 +3559,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-config"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "directories",
  "garde",
@@ -3576,7 +3576,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-ctl"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "clap",
  "kopuz-api",
@@ -3590,7 +3590,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-daemon"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "aes-gcm 0.11.0",
  "async-trait",
@@ -3631,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-db"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -3654,7 +3654,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-discord-presence"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "discord-rich-presence",
  "image",
@@ -3670,7 +3670,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-hub-proto"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "prost",
  "protox",
@@ -3680,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-i18n"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "fluent-bundle",
  "kopuz-utils",
@@ -3689,7 +3689,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-kopuzd"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-player"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "arc-swap",
  "base64 0.22.1",
@@ -3757,7 +3757,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-plugin-clippsly"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "kopuz-plugin-sdk",
  "lofty",
@@ -3768,7 +3768,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-plugin-host"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "kopuz-utils",
  "libc",
@@ -3810,7 +3810,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-plugin-sdk"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3821,7 +3821,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-plugin-soundcloud"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "kopuz-plugin-sdk",
  "serde",
@@ -3838,7 +3838,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-proto"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "directories",
  "futures-util",
@@ -3854,7 +3854,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-radio"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "futures-util",
  "kopuz-utils",
@@ -3870,7 +3870,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-reader"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "kopuz-config",
  "kopuz-utils",
@@ -3885,7 +3885,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-scrobble"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "kopuz-config",
  "kopuz-db",
@@ -3900,7 +3900,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-server"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.11.0",
@@ -3962,7 +3962,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-utils"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "base64 0.22.1",
  "color-thief",

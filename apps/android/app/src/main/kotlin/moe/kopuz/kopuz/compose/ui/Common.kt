@@ -235,7 +235,7 @@ fun TrackRow(
                             actions.openAlbum.invoke(track)
                         }
                     }
-                    if (actions.openArtist != null && track.creditsCount > 0) {
+                    if (actions.openArtist != null && track.creditsList.any { it.hasKey() }) {
                         MenuEntry(t("go_to_artist"), Icons.Rounded.Person) {
                             menu = false
                             actions.openArtist.invoke(track)

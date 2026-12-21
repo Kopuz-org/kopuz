@@ -325,6 +325,18 @@ suspend fun Daemon.hubSyncStatus(): K.HubSyncStatus = stub.getHubSyncStatus(K.Ge
 
 suspend fun Daemon.hubSyncNow(): K.HubSyncStatus = stub.hubSyncNow(K.HubSyncNowRequest.getDefaultInstance())
 
+suspend fun Daemon.hubAccountKeyStatus(): K.HubAccountKeyStatus =
+    stub.getHubAccountKeyStatus(K.GetHubAccountKeyStatusRequest.getDefaultInstance())
+
+suspend fun Daemon.hubCreateAccountKey(): K.HubAccountKeyStatus =
+    stub.createHubAccountKey(K.CreateHubAccountKeyRequest.getDefaultInstance())
+
+suspend fun Daemon.hubImportAccountKey(code: String): K.HubAccountKeyStatus =
+    stub.importHubAccountKey(K.ImportHubAccountKeyRequest.newBuilder().setRecoveryCode(code).build())
+
+suspend fun Daemon.hubExportAccountKey(): String =
+    stub.exportHubAccountKey(K.ExportHubAccountKeyRequest.getDefaultInstance()).recoveryCode
+
 suspend fun Daemon.jamStatus(): K.JamStatus = stub.getJamStatus(K.GetJamStatusRequest.getDefaultInstance())
 
 suspend fun Daemon.jamCreate(name: String, policy: K.JamControlPolicy, seed: Boolean): K.JamRoomState =

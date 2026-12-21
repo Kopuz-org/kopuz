@@ -1171,6 +1171,64 @@ mod tests {
         assert_eq!(server.store.lock().await.snapshot.nonce, nonce);
     }
 
+    #[tokio::test]
+    async fn a_plugin_that_fails_to_restore_stays_in_the_shared_profile() {
+        let server = MockSyncServer::default();
+        let url = serve_sync(server.clone()).await;
+        let (_dir, _db, phone) = build_device(&url, "phone").await;
+        let (user, key) = phone.hub.e2ee_key("gpui-profile-v1").unwrap();
+        let aad = format!("gpui-profile-v1:{user}");
+        let shared = serde_json::json!({
+            "settings": {}, "themes": {}, "layout": {}, "providers": [],
+            "plugins": { "missing.plugin": ["example.org"] },
+        });
+        let (ciphertext, nonce) = crypto::encrypt_json(&key, aad.as_bytes(), &shared).unwrap();
+        server.store.lock().await.snapshot = SnapshotResponse {
+            found: true,
+            meta: Some(SnapshotMeta {
+                kind: "gpui-profile-v1".into(),
+                device_id: "desktop".into(),
+                key_version: 1,
+                ..Default::default()
+            }),
+            ciphertext,
+            nonce,
+        };
+        let sources = crate::SourceService::new(
+            phone.db.clone(),
+            phone.session.clone(),
+            phone.hub.config.clone(),
+            phone.session.sources(),
+        );
+        let prefs = crate::PrefsService::new(phone.db.clone(), phone.session.clone());
+        // An index that does not exist, so the install fails without the network.
+        let plugins = crate::PluginService::new("file:///nonexistent/kopuz-index.json".into());
+        phone.attach_profile(crate::hub::profile::ProfileSync::new(
+            prefs,
+            sources,
+            Arc::new(plugins),
+        ));
+        let profile = phone.profile.get().unwrap();
+        profile.sync(&phone.hub).await.unwrap();
+
+        phone
+            .hub
+            .config
+            .edit(vec![config::SettingsEdit::Ui(config::UiEdit::Theme(
+                "ocean".into(),
+            ))])
+            .await
+            .unwrap();
+        profile.sync(&phone.hub).await.unwrap();
+
+        let uploaded = server.store.lock().await.snapshot.clone();
+        assert_eq!(uploaded.meta.unwrap().device_id, "phone");
+        let value: serde_json::Value =
+            crypto::decrypt_json(&key, aad.as_bytes(), &uploaded.ciphertext, &uploaded.nonce)
+                .unwrap();
+        assert_eq!(value["plugins"]["missing.plugin"][0], "example.org");
+    }
+
     async fn serve_sync(server: MockSyncServer) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");

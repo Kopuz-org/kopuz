@@ -2480,7 +2480,7 @@ impl Session {
     /// never reaches for the system integration itself.
     fn push_external_now_playing(&self) {
         let Some(track) = self.external.as_ref().and_then(|it| it.track.as_ref()) else {
-            player::systemint::update_now_playing("", "", "", 0.0, 0.0, false, None);
+            player::systemint::update_now_playing("", "", "", 0.0, 0.0, false, 1.0, None);
             return;
         };
         let artwork = self.external.as_ref().and_then(|it| it.artwork.clone());
@@ -2493,6 +2493,7 @@ impl Session {
                 .map(|anchor| anchor.ms as f64 / 1000.0)
                 .unwrap_or_default(),
             self.phase == ApiPhase::Playing,
+            1.0,
             artwork.as_deref(),
         );
     }

@@ -74,6 +74,9 @@ pub struct Player {
     now_playing: Option<NowPlayingMeta>,
     metadata_token: Option<u64>,
     incoming: Option<(u64, NowPlayingMeta)>,
+    /// The rate last asked for, as f32 bits: the engine applies it asynchronously, so the
+    /// status snapshot can still hold the old one when the OS display is told.
+    speed: std::sync::atomic::AtomicU32,
 }
 
 impl Player {
@@ -83,6 +86,7 @@ impl Player {
             now_playing: None,
             metadata_token: None,
             incoming: None,
+            speed: std::sync::atomic::AtomicU32::new(1.0_f32.to_bits()),
         }
     }
 
@@ -269,6 +273,9 @@ impl Player {
 
     pub fn set_speed(&self, speed: f32) {
         self.engine.send(Command::SetSpeed(speed));
+        self.speed
+            .store(speed.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        self.update_now_playing_system();
     }
 
     pub fn set_channel_mode(&self, mode: ChannelMode) {
@@ -444,6 +451,7 @@ impl Player {
             target_os = "android"
         ))]
         if let Some(meta) = &self.now_playing {
+            let speed = f32::from_bits(self.speed.load(std::sync::atomic::Ordering::Relaxed));
             systemint::update_now_playing(
                 &meta.title,
                 &meta.artist,
@@ -451,6 +459,7 @@ impl Player {
                 meta.duration.as_secs_f64(),
                 position.as_secs_f64(),
                 playing,
+                speed,
                 meta.artwork.as_deref(),
             );
         }

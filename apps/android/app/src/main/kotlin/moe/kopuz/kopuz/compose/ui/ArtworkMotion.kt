@@ -44,7 +44,8 @@ internal fun ArtworkMenu(track: K.TrackInfo, model: KopuzViewModel, close: () ->
     val enabled by model.motionArtwork.enabled.collectAsStateWithLifecycle()
     if (!enabled || LocalReduceMotion.current || kopuzLook() || track.isVideo) return
     val prefs = context.getSharedPreferences("canvas", 0)
-    val existing = prefs.getString(track.artKey, null)
+    val clipRevision = model.clipRevision.intValue
+    val existing = remember(track.artKey, clipRevision) { prefs.getString(track.artKey, null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && uri.scheme == "content") {
             try {

@@ -19,8 +19,8 @@ use gpui_kit::{
 };
 use link::Link;
 use store::{
-    DownloadsModel, Offline, Pictured, PlaylistsModel, Query, QueueModel, SourcesModel, Target,
-    actions,
+    DownloadsModel, Navigator, Offline, Pictured, PlaylistsModel, Query, QueueModel, Route,
+    SourcesModel, Target, actions,
 };
 
 /// The cover on a phone, where the header stacks into a column above the tracks.
@@ -72,9 +72,19 @@ impl PlaylistDetail {
         });
         commands::bind_track_list(&list, cx);
         let sources = SourcesModel::global(cx);
+        let navigator = Navigator::global(cx);
         let subscriptions = vec![
             cx.observe(&tracks, |this, _, cx| this.adopt_rows(cx)),
             cx.subscribe(&list, Self::on_list_event),
+            cx.observe(&navigator, |this, navigator, cx| {
+                if matches!(
+                    navigator.read(cx).current(),
+                    Route::Playlist(id) if id == &this.id.to_string()
+                ) {
+                    this.refreshed = false;
+                    this.request_refresh(cx);
+                }
+            }),
             cx.observe(&list, |this, list, cx| {
                 let list = list.read(cx);
                 let (collapsed, stacked) = (
