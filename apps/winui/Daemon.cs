@@ -75,7 +75,13 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 }
             },
         };
-        _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = handler, DisposeHttpClient = true });
+        _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
+        {
+            HttpHandler = handler,
+            DisposeHttpClient = true,
+            MaxReceiveMessageSize = 64 * 1024 * 1024,
+            MaxSendMessageSize = 32 * 1024 * 1024,
+        });
         _client = new V1.Kopuz.KopuzClient(_channel);
     }
 

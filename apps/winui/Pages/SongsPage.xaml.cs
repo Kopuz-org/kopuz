@@ -21,6 +21,7 @@ public sealed partial class SongsPage : KopuzPage
     {
         InitializeComponent();
         TrackDrag.Enable(List);
+        FeedScroll.Attach(List);
         _filter = DispatcherQueue.CreateTimer();
         _filter.Interval = TimeSpan.FromMilliseconds(250);
         _filter.IsRepeating = false;
@@ -81,7 +82,13 @@ public sealed partial class SongsPage : KopuzPage
             State.Content = feed.Count > 0 ? null : Empty();
             PlayAllButton.IsEnabled = ShuffleAllButton.IsEnabled = SortButton.IsEnabled = feed.Count > 0;
         };
-        feed.Failed += error => State.Content = Message("", "Couldn't load your songs", error.Status.Detail, ("Try again", Reload, false));
+        feed.Failed += error =>
+        {
+            if (feed.Count == 0)
+                State.Content = Message("", "Couldn't load your songs", error.Status.Detail, ("Try again", Reload, false));
+            else
+                Session.Error(error, "Try again", () => _ = feed.RetryAsync());
+        };
         State.Content = LoadingView(Favorites ? "Loading favorites…" : "Loading songs…");
         List.ItemsSource = feed;
         return feed.LoadNextAsync();

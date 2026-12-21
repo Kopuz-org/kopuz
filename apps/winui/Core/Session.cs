@@ -263,9 +263,10 @@ internal static partial class Session
     public static void Notify(string message, InfoBarSeverity severity = InfoBarSeverity.Informational) =>
         Window.ShowNotice(message, severity);
 
-    public static void Error(RpcException error)
+    public static void Error(RpcException error, string? actionLabel = null, Action? action = null)
     {
-        if (error.StatusCode != StatusCode.Cancelled) Notify(error.Status.Detail, InfoBarSeverity.Error);
+        if (error.StatusCode != StatusCode.Cancelled)
+            Window.ShowNotice(error.Status.Detail, InfoBarSeverity.Error, actionLabel, action);
     }
 
     /// <summary>Applies one config edit, reporting a refusal (a pinned or invalid setting) or a failure as a notice;
