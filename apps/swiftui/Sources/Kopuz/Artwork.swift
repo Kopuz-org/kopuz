@@ -190,8 +190,9 @@ struct Artwork: View {
     var body: some View {
         GeometryReader { proxy in
             let needed = max(proxy.size.width, proxy.size.height) * scale
+            let targetPixels = max(needed, pixels)
             let drawn = (shown == ref ? image : nil) ?? ref.flatMap {
-                ArtworkStore.shared.cached(for: $0, hq: hq, pixels: max(needed, pixels), scale: scale)
+                ArtworkStore.shared.cached(for: $0, hq: hq, pixels: targetPixels, scale: scale)
             }
             ZStack {
                 // Dropped once the cover covers it, so a list of loaded covers does not keep
@@ -205,29 +206,34 @@ struct Artwork: View {
                 if let drawn {
                     Image(nsImage: drawn)
                         .resizable()
-                        .interpolation(.high)
-                        .antialiased(true)
+                        .interpolation(.medium)
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .transition(.opacity)
                 }
             }
-            .preference(key: ArtworkDrawn.self, value: drawn != nil)
             .onChange(of: proxy.size, initial: true) { _, size in
                 let needed = max(size.width, size.height) * scale
+                if let ref, ArtworkStore.shared.cached(for: ref, hq: hq, pixels: needed, scale: scale) != nil {
+                    return
+                }
                 if needed > pixels { pixels = needed }
             }
         }
         .clipped()
         .task(id: Load(ref: ref, bucket: Int(pixels / 32), scale: scale)) {
             guard let ref else {
-                image = nil
-                shown = nil
+                if image != nil || shown != nil {
+                    image = nil
+                    shown = nil
+                }
                 return
             }
             guard pixels > 0 else { return }
+            if ArtworkStore.shared.cached(for: ref, hq: hq, pixels: pixels, scale: scale) != nil {
+                return
+            }
             let wasDrawn = shown == ref && image != nil
-                || ArtworkStore.shared.cached(for: ref, hq: hq, pixels: pixels, scale: scale) != nil
             let loaded = await ArtworkStore.shared.image(for: ref, hq: hq, pixels: pixels, scale: scale, api: daemon.api)
             guard !Task.isCancelled else { return }
             if loaded != nil || shown != ref {
@@ -262,14 +268,25 @@ struct Artwork: View {
 
 extension View {
     /// A square cover with the continuous corners and hairline edge macOS uses for album art.
+    @ViewBuilder
     func cover(_ size: CGFloat? = nil, radius: CGFloat = 8) -> some View {
-        self
-            .aspectRatio(1, contentMode: .fit)
-            .frame(width: size, height: size)
-            .clipShape(.rect(cornerRadius: radius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
-            }
+        if radius >= 500 {
+            self
+                .aspectRatio(1, contentMode: .fit)
+                .frame(width: size, height: size)
+                .clipShape(.circle)
+                .overlay {
+                    Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                }
+        } else {
+            self
+                .aspectRatio(1, contentMode: .fit)
+                .frame(width: size, height: size)
+                .clipShape(.rect(cornerRadius: radius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                }
+        }
     }
 }

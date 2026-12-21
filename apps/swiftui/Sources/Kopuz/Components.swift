@@ -175,7 +175,12 @@ struct TrackRow: View {
         .onDisappear { hovering = false }
         .onTapGesture(count: oneClick ? 1 : 2, perform: play)
         .draggable(track.key)
-        .contextMenu { TrackMenu(track: track, play: play, edits: edits, catalog: catalog) }
+        .contextMenu {
+            TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
+            if track.hasArtwork {
+                PictureItems(ref: track.artwork, name: "\(track.artist) - \(track.title)")
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Play", play)
     }
@@ -231,9 +236,6 @@ struct TrackRow: View {
                 }
                 .cover(Self.leadingWidth, radius: 5)
                 .overlay { indicator(onCover: true) }
-                .pictureMenu(track.hasArtwork ? track.artwork : nil, name: "\(track.artist) - \(track.title)") {
-                    TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
-                }
         }
     }
 }
@@ -246,6 +248,8 @@ struct FavoriteButton: View {
     private var daemon: Daemon { .shared }
     let key: String
     let favorite: Bool
+    var size: CGFloat = 22
+    var circle = false
 
     var body: some View {
         Button {
@@ -254,12 +258,24 @@ struct FavoriteButton: View {
             Image(systemName: favorite ? "heart.fill" : "heart")
                 .foregroundStyle(favorite ? AnyShapeStyle(colors["highlight"] ?? .pink) : AnyShapeStyle(.secondary))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(minWidth: 22, minHeight: 22)
-                .contentShape(.rect)
+                .frame(minWidth: size, minHeight: size)
+                .modifier(FavoriteButtonBacking(circle: circle))
         }
         .buttonStyle(.plain)
         .help(favorite ? "Remove from Favorites" : "Add to Favorites")
         .disabled(key.isEmpty)
+    }
+}
+
+private struct FavoriteButtonBacking: ViewModifier {
+    let circle: Bool
+
+    func body(content: Content) -> some View {
+        if circle {
+            content.glassCircle().contentShape(.circle)
+        } else {
+            content.contentShape(.rect)
+        }
     }
 }
 
@@ -296,7 +312,7 @@ struct Tile: View {
         .overlay(alignment: .top) { controls }
         .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
         .onDisappear { hovering = false }
-        .modifier(TileMenu(menu: menu))
+        .modifier(TileMenu(menu: menu, artwork: artwork, name: title))
         .help(title)
     }
 
@@ -305,9 +321,10 @@ struct Tile: View {
     private var card: some View {
         VStack(alignment: round ? .center : .leading, spacing: 2) {
             Artwork(ref: artwork, symbol: symbol)
-                .overlay { Color.black.opacity(hovering ? 0.18 : 0) }
+                .overlay {
+                    if hovering { Color.black.opacity(0.18) }
+                }
                 .cover(radius: round ? 1000 : 8)
-                .pictureMenu(artwork, name: title) { menu }
                 .padding(.bottom, 6)
             Text(title)
                 .font(.system(size: 13))
@@ -553,10 +570,15 @@ private struct CoverGlyphStyle: ButtonStyle {
 
 private struct TileMenu: ViewModifier {
     let menu: AnyView?
+    var artwork: Kopuz_V1_ArtworkRef?
+    var name = ""
 
     func body(content: Content) -> some View {
-        if let menu {
-            content.contextMenu { menu }
+        if menu != nil || artwork != nil {
+            content.contextMenu {
+                if let menu { menu }
+                if let artwork { PictureItems(ref: artwork, name: name) }
+            }
         } else {
             content
         }
@@ -695,15 +717,26 @@ func shelfSpacing(width: CGFloat, tile: CGFloat) -> CGFloat {
 
 /// A page title with optional trailing controls, for pages without a header image.
 struct PageHeader<Trailing: View>: View {
-    let title: LocalizedStringKey
+    let title: Text
     @ViewBuilder var trailing: Trailing
 
+    init(title: LocalizedStringKey, @ViewBuilder trailing: () -> Trailing) {
+        self.title = Text(title)
+        self.trailing = trailing()
+    }
+
+    init(verbatim title: String, @ViewBuilder trailing: () -> Trailing) {
+        self.title = Text(verbatim: title)
+        self.trailing = trailing()
+    }
+
     var body: some View {
-        HStack(alignment: .center) {
-            Text(title)
+        HStack(alignment: .center, spacing: 12) {
+            title
                 .font(.system(size: 24, weight: .bold))
+                .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
-            Spacer()
+            Spacer(minLength: 0)
             trailing
         }
         .padding(.horizontal, 28)
@@ -714,6 +747,10 @@ struct PageHeader<Trailing: View>: View {
 extension PageHeader where Trailing == EmptyView {
     init(_ title: LocalizedStringKey) {
         self.init(title: title) { EmptyView() }
+    }
+
+    init(verbatim title: String) {
+        self.init(verbatim: title) { EmptyView() }
     }
 }
 

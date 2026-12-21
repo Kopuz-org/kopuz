@@ -18,6 +18,7 @@ struct SongsTable: View {
     private static let pageSize: UInt32 = 200
     @State private var page: Kopuz_V1_TrackPage?
     @State private var offset: UInt32 = 0
+    @State private var loading = false
     @State private var error: String?
     @State private var selection: Set<String> = []
     private struct Song: Identifiable {
@@ -140,91 +141,30 @@ struct SongsTable: View {
         let request = Request(filter: filter, offset: offset, generation: daemon.generation(.tracks),
                               recents: ratingOrder != nil || filter.sort == .playCount ? daemon.generation(.recents) : 0,
                               ratingOrder: ratingOrder)
-        Loadable(value: page?.items, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { items in
-            let rows = items.map { Song(track: $0, plays: stats.listenCounts[$0.key] ?? 0, rating: stats.ratings[$0.key] ?? 0) }
-            Table(of: Song.self, selection: $selection, sortOrder: $order) {
-                TableColumn("Title", value: \.title) { song in
-                    let track = song.track
-                    HStack(spacing: 10) {
-                        Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                            .overlay {
-                                if starting == track.key {
-                                    Color.black.opacity(0.35)
-                                    PlayGlyph(state: .loading)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                }
-                            }
-                            .cover(28, radius: 4)
-                        Text(track.title)
-                            .lineLimit(1)
-                            .foregroundStyle(playing == track.key ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                    }
-                }
-                .width(min: 96, ideal: 300)
-                TableColumn("Artist", value: \.artist)
-                    .width(min: 60, ideal: 180)
-                TableColumn("Album", value: \.album)
-                    .width(min: 60, ideal: 200)
-                TableColumn("Plays", value: \.plays) { song in
-                    Text(song.plays.formatted()).monospacedDigit()
-                }.width(min: 44, ideal: 54)
-                TableColumn("Rating", value: \.rating) { song in
-                    if song.rating > 0 {
-                        Label(String(song.rating), systemImage: "star.fill").monospacedDigit()
-                    }
-                }.width(min: 50, ideal: 62)
-                TableColumn("") { song in
-                    let track = song.track
-                    FavoriteButton(key: track.key, favorite: favorites.contains(track.key))
-                        .opacity(favorites.contains(track.key) ? 1 : 0.3)
-                }
-                .width(24)
-                TableColumn("Time", value: \.durationMs) { song in
-                    Text(song.track.durationText)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                .width(44)
-            } rows: {
-                ForEach(rows) { track in
-                    TableRow(track).draggable(track.id)
-                }
-            }
-            .contextMenu(forSelectionType: String.self) { keys in
-                if keys.count == 1, let key = keys.first, let index = rows.firstIndex(where: { $0.id == key }) {
-                    TrackMenu(track: rows[index].track, play: { playRow(index) }, edits: RowEdits(delete: true))
-                } else if keys.count > 1 {
-                    let picked = rows.filter { keys.contains($0.id) }.map(\.track)
-                    TrackMenu(tracks: picked, play: {
-                        Playback.shared.play(.songs("library-selection"), tracks: picked)
-                    }, edits: RowEdits(delete: true))
-                }
-            } primaryAction: { keys in
-                if let key = keys.first, let index = rows.firstIndex(where: { $0.id == key }) {
-                    playRow(index)
-                }
-            }
-            .alternatingRowBackgrounds()
-            .scrollContentBackground(.hidden)
-        }
-        .onChange(of: order) { offset = 0 }
-        .safeAreaInset(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
             if let page, !page.items.isEmpty {
-                HStack {
-                    Text(counted(page.total, "song")).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text(counted(page.total, "song"))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
                     if page.total > Self.pageSize {
                         let end = page.offset + UInt32(page.items.count)
                         Button("Previous Page", systemImage: "chevron.left") {
                             offset = page.offset - min(Self.pageSize, page.offset)
-                        }.labelStyle(.iconOnly).disabled(page.offset == 0)
-                        Text("\(page.offset + 1)–\(end)").monospacedDigit()
+                        }.labelStyle(.iconOnly).disabled(page.offset == 0 || loading)
+                        Text("\(page.offset + 1)–\(end)")
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
                         Button("Next Page", systemImage: "chevron.right") {
                             offset = end
-                        }.labelStyle(.iconOnly).disabled(end >= page.total)
+                        }.labelStyle(.iconOnly).disabled(end >= page.total || loading)
                     }
-                    Spacer()
+                    if loading {
+                        ProgressView().controlSize(.small)
+                    }
+                    Spacer(minLength: 4)
                     PlayButtons(
                         target: target,
                         play: { Playback.shared.play(target, context) },
@@ -234,7 +174,77 @@ struct SongsTable: View {
                 .padding(.horizontal, 28)
                 .padding(.vertical, 8)
             }
+            Loadable(value: page?.items, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { items in
+                let rows = items.map { Song(track: $0, plays: stats.listenCounts[$0.key] ?? 0, rating: stats.ratings[$0.key] ?? 0) }
+                Table(of: Song.self, selection: $selection, sortOrder: $order) {
+                    TableColumn("Title", value: \.title) { song in
+                        let track = song.track
+                        HStack(spacing: 10) {
+                            Artwork(ref: track.hasArtwork ? track.artwork : nil)
+                                .overlay {
+                                    if starting == track.key {
+                                        Color.black.opacity(0.35)
+                                        PlayGlyph(state: .loading)
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .cover(28, radius: 4)
+                            Text(track.title)
+                                .lineLimit(1)
+                                .foregroundStyle(playing == track.key ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                        }
+                    }
+                    .width(min: 80, ideal: 300)
+                    TableColumn("Artist", value: \.artist)
+                        .width(min: 56, ideal: 180)
+                    TableColumn("Album", value: \.album)
+                        .width(min: 56, ideal: 200)
+                    TableColumn("Plays", value: \.plays) { song in
+                        Text(song.plays.formatted()).monospacedDigit()
+                    }.width(min: 40, ideal: 54)
+                    TableColumn("Rating", value: \.rating) { song in
+                        if song.rating > 0 {
+                            Label(String(song.rating), systemImage: "star.fill").monospacedDigit()
+                        }
+                    }.width(min: 44, ideal: 62)
+                    TableColumn("") { song in
+                        let track = song.track
+                        FavoriteButton(key: track.key, favorite: favorites.contains(track.key))
+                            .opacity(favorites.contains(track.key) ? 1 : 0.3)
+                    }
+                    .width(28)
+                    TableColumn("Time", value: \.durationMs) { song in
+                        Text(song.track.durationText)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .width(min: 54, ideal: 60)
+                } rows: {
+                    ForEach(rows) { track in
+                        TableRow(track).draggable(track.id)
+                    }
+                }
+                .contextMenu(forSelectionType: String.self) { keys in
+                    if keys.count == 1, let key = keys.first, let index = rows.firstIndex(where: { $0.id == key }) {
+                        TrackMenu(track: rows[index].track, play: { playRow(index) }, edits: RowEdits(delete: true))
+                    } else if keys.count > 1 {
+                        let picked = rows.filter { keys.contains($0.id) }.map(\.track)
+                        TrackMenu(tracks: picked, play: {
+                            Playback.shared.play(.songs("library-selection"), tracks: picked)
+                        }, edits: RowEdits(delete: true))
+                    }
+                } primaryAction: { keys in
+                    if let key = keys.first, let index = rows.firstIndex(where: { $0.id == key }) {
+                        playRow(index)
+                    }
+                }
+                .alternatingRowBackgrounds()
+                .scrollContentBackground(.hidden)
+            }
         }
+        .onChange(of: order) { offset = 0 }
         .task(id: [daemon.generation(.tracks), daemon.generation(.recents)]) {
             guard let api = daemon.api else { return }
             let updated = try? await api.getStats(.init())
@@ -244,8 +254,9 @@ struct SongsTable: View {
         .task(id: request) {
             guard let api = daemon.api else { return }
             selection = []
-            page = nil
+            loading = true
             error = nil
+            defer { loading = false }
             do {
                 let answer: Kopuz_V1_TrackPage
                 if let order = request.ratingOrder {
@@ -265,7 +276,10 @@ struct SongsTable: View {
                     page = answer
                 }
             } catch {
-                if !Task.isCancelled { self.error = Daemon.describe(error) }
+                if !Task.isCancelled, !Daemon.cancelled(error) {
+                    if page == nil { self.error = Daemon.describe(error) }
+                    else { daemon.raise(Notice(level: .error, text: Daemon.describe(error))) }
+                }
             }
         }
     }
@@ -281,7 +295,6 @@ struct AlbumsPage: View {
     @State private var albums: [Album]?
     @State private var error: String?
     @State private var letters: [Kopuz_V1_LetterOffset] = []
-    @State private var position = ScrollPosition(idType: String.self)
     @SceneStorage("albums.sort") private var sort: AlbumSort = .artist
 
     enum AlbumSort: String, CaseIterable, Identifiable {
@@ -317,46 +330,50 @@ struct AlbumsPage: View {
     static let columns = [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 18, alignment: .top)]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                PageHeader("Albums")
-                GridStrip(count: albums.map { counted($0.count, "album") }) {
-                    LetterMenu(letters: letters) { index in
-                        if let albums, albums.indices.contains(index) {
-                            position.scrollTo(id: albums[index].id, anchor: .top)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    PageHeader("Albums")
+                    if let albums, !albums.isEmpty {
+                        GridStrip(count: counted(albums.count, "album")) {
+                            LetterMenu(letters: letters) { index in
+                                if albums.indices.contains(index) {
+                                    proxy.scrollTo(albums[index].id, anchor: .top)
+                                }
+                            }
+                            Picker("Sort By", selection: $sort) {
+                                ForEach(AlbumSort.allCases) { sort in
+                                    Text(sort.label).tag(sort)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
+                            .help("Sort By")
                         }
                     }
-                    Picker("Sort By", selection: $sort) {
-                        ForEach(AlbumSort.allCases) { sort in
-                            Text(sort.label).tag(sort)
+                    Loadable(value: albums, error: error, isEmpty: \.isEmpty, empty: ("No Albums", "square.stack")) { albums in
+                        LazyVGrid(columns: Self.columns, spacing: 24) {
+                            ForEach(albums, id: \.id) { album in
+                                Tile(
+                                    title: album.title,
+                                    subtitle: album.artist,
+                                    artwork: album.hasArtwork ? album.artwork : nil,
+                                    target: .album(album.id),
+                                    play: { Playback.shared.play(.album(album.id), .album(album.id), at: 0) },
+                                    open: { shell.open(.album(id: album.id, title: album.title)) },
+                                    menu: AnyView(AlbumMenu(id: album.id, title: album.title))
+                                )
+                                .id(album.id)
+                            }
                         }
+                        .padding(.horizontal, 28)
+                        .padding(.top, 4)
                     }
-                    .pickerStyle(.menu)
-                    .fixedSize()
                 }
-                Loadable(value: albums, error: error, isEmpty: \.isEmpty, empty: ("No Albums", "square.stack")) { albums in
-                    LazyVGrid(columns: Self.columns, spacing: 24) {
-                        ForEach(albums, id: \.id) { album in
-                            Tile(
-                                title: album.title,
-                                subtitle: album.artist,
-                                artwork: album.hasArtwork ? album.artwork : nil,
-                                target: .album(album.id),
-                                play: { Playback.shared.play(.album(album.id), .album(album.id), at: 0) },
-                                open: { shell.open(.album(id: album.id, title: album.title)) },
-                                menu: AnyView(AlbumMenu(id: album.id, title: album.title))
-                            )
-                            .id(album.id)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    .padding(.horizontal, 28)
-                    .padding(.top, 4)
-                }
+                .padding(.bottom, 24)
             }
-            .padding(.bottom, 24)
         }
-        .scrollPosition($position)
         .navigationTitle(fluent("albums"))
         .task(id: "\(daemon.generation(.albums))-\(sort.rawValue)") {
             guard let api = daemon.api else { return }
@@ -376,7 +393,9 @@ struct AlbumsPage: View {
                 guard !Task.isCancelled else { return }
                 letters = index?.letters ?? []
             } catch {
-                if albums == nil { self.error = String(describing: error) }
+                if !Task.isCancelled, !Daemon.cancelled(error), albums == nil {
+                    self.error = Daemon.describe(error)
+                }
             }
         }
     }
@@ -388,7 +407,6 @@ struct ArtistsPage: View {
     @State private var artists: [Artist]?
     @State private var error: String?
     @State private var letters: [Kopuz_V1_LetterOffset] = []
-    @State private var position = ScrollPosition(idType: String.self)
     @SceneStorage("artists.sort") private var sort: ArtistSort = .name
 
     enum ArtistSort: String, CaseIterable, Identifiable {
@@ -420,46 +438,50 @@ struct ArtistsPage: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                PageHeader("Artists")
-                GridStrip(count: artists.map { counted($0.count, "artist") }) {
-                    LetterMenu(letters: letters) { index in
-                        if let artists, artists.indices.contains(index) {
-                            position.scrollTo(id: artists[index].key, anchor: .top)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    PageHeader("Artists")
+                    if let artists, !artists.isEmpty {
+                        GridStrip(count: counted(artists.count, "artist")) {
+                            LetterMenu(letters: letters) { index in
+                                if artists.indices.contains(index) {
+                                    proxy.scrollTo(artists[index].key, anchor: .top)
+                                }
+                            }
+                            Picker("Sort By", selection: $sort) {
+                                ForEach(ArtistSort.allCases) { sort in
+                                    Text(sort.label).tag(sort)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
+                            .help("Sort By")
                         }
                     }
-                    Picker("Sort By", selection: $sort) {
-                        ForEach(ArtistSort.allCases) { sort in
-                            Text(sort.label).tag(sort)
+                    Loadable(value: artists, error: error, isEmpty: \.isEmpty, empty: ("No Artists", "music.microphone")) { artists in
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 180), spacing: 18, alignment: .top)], spacing: 24) {
+                            ForEach(artists, id: \.key) { artist in
+                                Tile(
+                                    title: artist.name,
+                                    subtitle: counted(artist.trackCount, "song"),
+                                    artwork: artist.hasArtwork ? artist.artwork : nil,
+                                    symbol: "music.microphone",
+                                    round: true,
+                                    open: { shell.open(.artist(key: artist.key, name: artist.name)) },
+                                    menu: AnyView(ArtistMenu(key: artist.key, name: artist.name))
+                                )
+                                .id(artist.key)
+                            }
                         }
+                        .padding(.horizontal, 28)
+                        .padding(.top, 4)
                     }
-                    .pickerStyle(.menu)
-                    .fixedSize()
                 }
-                Loadable(value: artists, error: error, isEmpty: \.isEmpty, empty: ("No Artists", "music.microphone")) { artists in
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 180), spacing: 18, alignment: .top)], spacing: 24) {
-                        ForEach(artists, id: \.key) { artist in
-                            Tile(
-                                title: artist.name,
-                                subtitle: counted(artist.trackCount, "song"),
-                                artwork: artist.hasArtwork ? artist.artwork : nil,
-                                symbol: "music.microphone",
-                                round: true,
-                                open: { shell.open(.artist(key: artist.key, name: artist.name)) },
-                                menu: AnyView(ArtistMenu(key: artist.key, name: artist.name))
-                            )
-                            .id(artist.key)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    .padding(.horizontal, 28)
-                    .padding(.top, 4)
-                }
+                .padding(.bottom, 24)
             }
-            .padding(.bottom, 24)
         }
-        .scrollPosition($position)
         .navigationTitle(fluent("artists"))
         .task(id: "\(daemon.generation(.artists))-\(sort.rawValue)") {
             guard let api = daemon.api else { return }
@@ -479,7 +501,9 @@ struct ArtistsPage: View {
                 guard !Task.isCancelled else { return }
                 letters = index?.letters ?? []
             } catch {
-                if artists == nil { self.error = String(describing: error) }
+                if !Task.isCancelled, !Daemon.cancelled(error), artists == nil {
+                    self.error = Daemon.describe(error)
+                }
             }
         }
     }
@@ -495,32 +519,47 @@ struct PlaylistsPage: View {
         let folder = daemon.folders.first { $0.id == folderID }
         let members = Set(folder?.playlistIds ?? [])
         let playlists = daemon.playlists.filter { folderID == nil || members.contains($0.id) }
-        let title: LocalizedStringKey = folderID == nil ? "Playlists" : "\(folder?.name ?? "Folder")"
+        let title = folderID == nil ? String(localized: "Playlists") : (folder?.name ?? String(localized: "Folder"))
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                PageHeader(title: title) {
+                PageHeader(verbatim: title) {
                     if let folder {
                         MoreActionsMenu { FolderMenu(folder: folder) }
-                    } else if folderID == nil, daemon.capabilities.folders {
-                        Button("New Folder…", systemImage: "folder.badge.plus") { daemon.newFolder() }
-                    }
-                    if folderID == nil, daemon.capabilities.playlists != .none {
-                        Button("New Playlist…", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
-                        Button("Import Playlist…", systemImage: "square.and.arrow.down") { shell.importingPlaylist = true }
+                    } else if folderID == nil {
+                        ViewThatFits(in: .horizontal) {
+                            headerActions(iconOnly: false)
+                            headerActions(iconOnly: true)
+                        }
                     }
                 }
                 if folderID == nil, !daemon.folders.isEmpty {
-                    LazyVGrid(columns: AlbumsPage.columns, alignment: .leading, spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 12)], alignment: .leading, spacing: 12) {
                         ForEach(daemon.folders, id: \.id) { folder in
-                            Button(folder.name, systemImage: "folder") { shell.open(.playlistFolder(folder.id)) }
+                            Button {
+                                shell.open(.playlistFolder(folder.id))
+                            } label: {
+                                Label {
+                                    Text(folder.name)
+                                } icon: {
+                                    Image(systemName: "folder.fill").foregroundStyle(.tint)
+                                }
                                 .lineLimit(1)
-                                .contextMenu { FolderMenu(folder: folder) }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .contentShape(.rect(cornerRadius: 12))
+                                .glassCard(radius: 12)
+                            }
+                            .buttonStyle(.plain)
+                            .help(folder.name)
+                            .contextMenu { FolderMenu(folder: folder) }
                         }
                     }
                     .padding(.horizontal, 28)
                     .padding(.vertical, 16)
                 }
-                GridStrip(count: counted(playlists.count, "playlist")) { EmptyView() }
+                if !playlists.isEmpty {
+                    GridStrip(count: counted(playlists.count, "playlist")) { EmptyView() }
+                }
                 Loadable(value: playlists, error: nil, isEmpty: \.isEmpty, empty: ("No Playlists", "music.note.list")) { playlists in
                     LazyVGrid(columns: AlbumsPage.columns, spacing: 24) {
                         ForEach(playlists, id: \.id) { playlist in
@@ -543,6 +582,35 @@ struct PlaylistsPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(title)
+    }
+
+    @ViewBuilder
+    private func headerActions(iconOnly: Bool) -> some View {
+        HStack(spacing: 8) {
+            if daemon.capabilities.folders {
+                Button("New Folder…", systemImage: "folder.badge.plus") { daemon.newFolder() }
+                    .help("New Folder…")
+            }
+            if daemon.capabilities.playlists != .none {
+                Button("New Playlist…", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
+                    .help("New Playlist…")
+                Button("Import Playlist…", systemImage: "square.and.arrow.down") { shell.importingPlaylist = true }
+                    .help("Import Playlist…")
+            }
+        }
+        .labelStyle(iconOnly ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
+    }
+}
+
+private struct AnyLabelStyle: LabelStyle {
+    private let render: (Configuration) -> AnyView
+
+    init<S: LabelStyle>(_ style: S) {
+        render = { AnyView(style.makeBody(configuration: $0)) }
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        render(configuration)
     }
 }
 
@@ -584,7 +652,9 @@ struct FavoritesPage: View {
                 }
                 error = nil
             } catch {
-                if tracks == nil { self.error = String(describing: error) }
+                if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
+                    self.error = Daemon.describe(error)
+                }
             }
         }
     }
@@ -645,10 +715,11 @@ private struct GridStrip<Controls: View>: View {
     @ViewBuilder var controls: Controls
 
     var body: some View {
-        HStack {
+        HStack(spacing: 8) {
             Text(count ?? " ")
                 .foregroundStyle(.secondary)
-            Spacer()
+                .lineLimit(1)
+            Spacer(minLength: 4)
             controls
         }
         .padding(.horizontal, 28)
@@ -662,11 +733,27 @@ private struct LetterMenu: View {
 
     var body: some View {
         if !letters.isEmpty {
-            Menu("Jump to Letter", systemImage: "textformat.abc") {
-                ForEach(letters, id: \.letter) { item in
-                    Button(item.letter) { jump(Int(item.offset)) }
-                }
-            }.fixedSize()
+            ViewThatFits(in: .horizontal) {
+                menu(iconOnly: false)
+                menu(iconOnly: true)
+            }
         }
+    }
+
+    private func menu(iconOnly: Bool) -> some View {
+        Menu {
+            ForEach(letters, id: \.letter) { item in
+                Button(item.letter) { jump(Int(item.offset)) }
+            }
+        } label: {
+            if iconOnly {
+                Image(systemName: "textformat.abc")
+            } else {
+                Label("Jump to Letter", systemImage: "textformat.abc")
+            }
+        }
+        .fixedSize()
+        .help("Jump to Letter")
+        .accessibilityLabel("Jump to Letter")
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import KopuzProto
 import SwiftUI
 
@@ -30,43 +31,162 @@ struct HeaderCover: View {
 }
 
 /// A blurred wash of a cover's own colors that runs up under the toolbar and the floating sidebar.
+/// Pre-rendered once off the main thread into a tiny bitmap with its blur, color lift and fade-out
+/// baked in, so scrolling never runs live blur or mask passes over a full-width header.
 private struct HeaderWash: View {
     let artwork: Kopuz_V1_ArtworkRef?
     var mosaic: [Kopuz_V1_ArtworkRef] = []
     var symbol = "square.stack"
     @Environment(\.colorScheme) private var scheme
-    @State private var drawn = false
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    @State private var wash: NSImage?
+
+    private struct Key: Hashable {
+        let refs: [Kopuz_V1_ArtworkRef]
+        let light: Bool
+    }
+
+    private var refs: [Kopuz_V1_ArtworkRef] {
+        if let artwork { return [artwork] }
+        if mosaic.count >= 4 { return Array(mosaic.prefix(4)) }
+        if let first = mosaic.first { return [first] }
+        return []
+    }
+
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+    }
 
     var body: some View {
         let light = scheme == .light
-        HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, showsPlaceholder: false)
-            .onPreferenceChange(ArtworkDrawn.self) { drawn = $0 }
-            .frame(height: 440 + Self.rise)
-            .frame(maxWidth: .infinity)
-            .blur(radius: 90, opaque: true)
-            // Over white the blurred mix of a cover's hues turns grey-brown; lifting saturation and
-            // brightness keeps it a tint of the cover instead.
-            .saturation(light ? 1.5 : 1.15)
-            .brightness(light ? 0.12 : -0.04)
-            // Flattened once into a bitmap; left as live filters, the 90 pt blur is recomputed on
-            // every frame of a scroll.
-            .drawingGroup()
-            // A blurred placeholder is a grey blob on a dark square, so the wash waits for a cover.
-            .opacity(drawn ? (light ? 0.42 : 0.6) : 0)
-            .animation(.easeOut(duration: 0.3), value: drawn)
-            .mask(LinearGradient(stops: [
-                .init(color: .black, location: 0),
-                .init(color: .black.opacity(0.7), location: 0.45),
-                .init(color: .clear, location: 1),
-            ], startPoint: .top, endPoint: .bottom))
-            .extendedBehindChrome()
-            // The scroll view hands the toolbar's height to its content as an inset rather than a
-            // safe area, so ignoring the safe area alone leaves a flat band under the toolbar.
-            .offset(y: -Self.rise)
-            .allowsHitTesting(false)
+        let key = Key(refs: refs, light: light)
+        let shown = wash ?? Self.cached(for: key)
+        Group {
+            if let shown {
+                Image(nsImage: shown)
+                    .resizable()
+                    .interpolation(.high)
+                    .opacity(light ? 0.36 : 0.42)
+                    .transition(.opacity)
+            }
+        }
+        .frame(height: 440 + Self.rise)
+        .frame(maxWidth: .infinity)
+        .extendedBehindChrome()
+        .offset(y: -Self.rise)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: key) {
+            if let hit = Self.cached(for: key) {
+                wash = hit
+                return
+            }
+            guard !key.refs.isEmpty else {
+                wash = nil
+                return
+            }
+            var images: [NSImage] = []
+            for ref in key.refs {
+                if let img = await ArtworkStore.shared.image(for: ref, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api) {
+                    images.append(img)
+                }
+                if Task.isCancelled { return }
+            }
+            guard !images.isEmpty else { return }
+            let cgImages = images.compactMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+            guard !cgImages.isEmpty else { return }
+            let rendered = await Task.detached(priority: .userInitiated) {
+                Self.render(cgImages, light: key.light)
+            }.value
+            guard !Task.isCancelled, let rendered else { return }
+            let result = NSImage(cgImage: rendered, size: NSSize(width: rendered.width, height: rendered.height))
+            Self.store(result, for: key)
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) {
+                wash = result
+            }
+        }
     }
 
     static let rise: CGFloat = 140
+
+    @MainActor private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    @MainActor private static func cacheKey(_ key: Key) -> NSString {
+        let parts = key.refs.map { "\($0.target.entity.debugDescription)|\($0.version)" }.joined(separator: ",")
+        return "\(key.light ? "L" : "D")|\(parts)" as NSString
+    }
+
+    @MainActor private static func cached(for key: Key) -> NSImage? {
+        guard !key.refs.isEmpty else { return nil }
+        return cache.object(forKey: cacheKey(key))
+    }
+
+    @MainActor private static func store(_ image: NSImage, for key: Key) {
+        cache.setObject(image, forKey: cacheKey(key))
+    }
+
+    private nonisolated static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    private nonisolated static let fadeMask: CGImage? = {
+        let height = 96
+        guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
+              let ctx = CGContext(data: nil, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 1,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let gradient = CGGradient(
+                  colorsSpace: space,
+                  colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 0.7, alpha: 1), CGColor(gray: 0, alpha: 1)] as CFArray,
+                  locations: [0, 0.45, 1]
+              )
+        else { return nil }
+        ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: CGFloat(height)), end: .zero, options: [])
+        return ctx.makeImage()
+    }()
+
+    private nonisolated static func render(_ sources: [CGImage], light: Bool) -> CGImage? {
+        let size = 96
+        let rect = CGRect(x: 0, y: 0, width: size, height: size)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let base = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        base.interpolationQuality = .high
+        if sources.count >= 4 {
+            let half = CGFloat(size) / 2
+            base.draw(sources[0], in: CGRect(x: 0, y: half, width: half, height: half))
+            base.draw(sources[1], in: CGRect(x: half, y: half, width: half, height: half))
+            base.draw(sources[2], in: CGRect(x: 0, y: 0, width: half, height: half))
+            base.draw(sources[3], in: CGRect(x: half, y: 0, width: half, height: half))
+        } else if let first = sources.first {
+            base.draw(first, in: rect)
+        }
+        guard let raw = base.makeImage() else { return nil }
+        var ci = CIImage(cgImage: raw).clampedToExtent()
+        if let blur = CIFilter(name: "CIGaussianBlur") {
+            blur.setValue(ci, forKey: kCIInputImageKey)
+            blur.setValue(16.0, forKey: kCIInputRadiusKey)
+            if let out = blur.outputImage { ci = out }
+        }
+        ci = ci.cropped(to: rect)
+        if let controls = CIFilter(name: "CIColorControls") {
+            controls.setValue(ci, forKey: kCIInputImageKey)
+            controls.setValue(light ? 1.5 : 1.15, forKey: kCIInputSaturationKey)
+            controls.setValue(light ? 0.12 : -0.20, forKey: kCIInputBrightnessKey)
+            if let out = controls.outputImage { ci = out.cropped(to: rect) }
+        }
+        guard let blurred = ciContext.createCGImage(ci, from: rect),
+              let out = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        if let mask = fadeMask {
+            out.clip(to: rect, mask: mask)
+        }
+        out.draw(blurred, in: rect)
+        return out.makeImage()
+    }
 }
 
 /// Leave room for four icon buttons beside the cover when the inspector is open.
@@ -85,7 +205,7 @@ struct DetailHeader<Byline: View, Actions: View>: View {
     var summary = ""
     @ViewBuilder var byline: Byline
     @ViewBuilder var actions: Actions
-    @State private var width: CGFloat = 900
+    @State private var width: CGFloat = 440
 
     var body: some View {
         let size = headerCoverSize(width)
@@ -93,7 +213,11 @@ struct DetailHeader<Byline: View, Actions: View>: View {
         HStack(alignment: .bottom, spacing: size >= 230 ? 30 : 22) {
             HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, hq: true)
                 .cover(size, radius: 10)
-                .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+                .background {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(.background)
+                        .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+                }
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .font(.system(size: titleSize, weight: .bold))
@@ -141,14 +265,18 @@ struct ArtistHeader<Actions: View>: View {
     var facts = ""
     var summary = ""
     @ViewBuilder var actions: Actions
-    @State private var width: CGFloat = 900
+    @State private var width: CGFloat = 440
 
     var body: some View {
         let size = headerCoverSize(width) * 0.85
         HStack(alignment: .center, spacing: size >= 200 ? 34 : 24) {
             Artwork(ref: artwork, symbol: "music.microphone", hq: true)
                 .cover(size, radius: size / 2)
-                .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+                .background {
+                    Circle()
+                        .fill(.background)
+                        .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+                }
             VStack(alignment: .leading, spacing: 0) {
                 Text(name)
                     .font(.system(size: size >= 200 ? 44 : 34, weight: .bold))
@@ -242,10 +370,15 @@ struct AlbumPage: View {
     @State private var catalog = false
 
     var body: some View {
-        if catalog {
-            CatalogDetailPage(kind: .album, id: id, title: title)
-        } else {
-            libraryAlbum
+        Group {
+            if catalog {
+                CatalogDetailPage(kind: .album, id: id, title: title)
+            } else {
+                libraryAlbum
+            }
+        }
+        .onChange(of: daemon.network.offlineMode) {
+            if daemon.network.offlineMode != .off { catalog = false }
         }
     }
 
@@ -315,7 +448,9 @@ struct AlbumPage: View {
                 tracks = loaded
                 error = nil
             } catch {
-                if tracks == nil { self.error = String(describing: error) }
+                if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
+                    self.error = Daemon.describe(error)
+                }
             }
         }
     }
@@ -461,12 +596,17 @@ struct ArtistPage: View {
                     })
                     return (answer.items, answer.total)
                 }
-                artist = try await detail.info
-                albums = (try? await discography.albums) ?? []
+                let loadedArtist = try await detail.info
+                let loadedAlbums = (try? await discography.albums) ?? []
+                guard !Task.isCancelled else { return }
+                artist = loadedArtist
+                albums = loadedAlbums
                 tracks = loaded
                 error = nil
             } catch {
-                if tracks == nil { self.error = String(describing: error) }
+                if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
+                    self.error = Daemon.describe(error)
+                }
             }
         }
     }
@@ -493,7 +633,7 @@ struct ArtistPage: View {
                 ForEach(0..<columns, id: \.self) { column in
                     let start = column * perColumn
                     let slice = Array(shown.dropFirst(start).prefix(perColumn))
-                    TrackRows(tracks: slice, showsAlbum: columns == 1, deletable: true) {
+                    TrackRows(tracks: slice, showsAlbum: columns == 1 && width >= 620, deletable: true) {
                         Playback.shared.play(row: start + $0, of: tracks, from: .artist(key))
                     }
                     .frame(maxWidth: .infinity, alignment: .top)
@@ -604,8 +744,19 @@ struct PlaylistPage: View {
             guard daemon.capabilities.sync else { return }
             _ = await daemon.perform { [id] in try await $0.refreshPlaylist(.with { $0.id = id }) }
         }
+        .onChange(of: id) {
+            tracks = nil
+            positions = []
+            error = nil
+        }
         .task(id: playlist) {
-            guard let api = daemon.api, let playlist else { return }
+            guard let api = daemon.api else { return }
+            guard let playlist else {
+                tracks = []
+                positions = []
+                error = nil
+                return
+            }
             do {
                 let resolved = try await api.getTracksByKeys(.with { $0.keys = playlist.trackKeys }).items
                 guard !Task.isCancelled else { return }
@@ -617,7 +768,9 @@ struct PlaylistPage: View {
                 tracks = found.map(\.1)
                 error = nil
             } catch {
-                if tracks == nil { self.error = String(describing: error) }
+                if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
+                    self.error = Daemon.describe(error)
+                }
             }
         }
     }

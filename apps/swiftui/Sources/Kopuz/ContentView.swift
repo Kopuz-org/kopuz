@@ -71,7 +71,7 @@ struct ContentView: View {
             }
         }
         .overlayScrollers()
-        .allowsHitTesting(!shell.fullPlayer)
+        .allowsHitTesting(!shell.fullPlayer && !Palette.shared.isOpen)
         .overlay {
             if shell.fullPlayer {
                 NowPlayingView()
@@ -116,6 +116,7 @@ struct ContentView: View {
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") {
             await Preferences.shared.load()
             await Plugins.shared.load()
+            Shell.shared.validatePanels(available: !Plugins.shared.panels(for: .nowPlaying).isEmpty)
             await Hub.shared.load()
         }
     }
@@ -142,7 +143,7 @@ struct ContentView: View {
             case .stats: StatsPage()
             case .downloads: DownloadsPage()
             case .folders: FoldersPage()
-            case .playlist(let id): PlaylistPage(id: id)
+            case .playlist(let id): PlaylistPage(id: id).id(id)
             }
         }
     }
@@ -745,7 +746,7 @@ extension View {
 
 private struct OverlayScrollers: NSViewRepresentable {
     func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ probe: Probe, context: Context) { probe.schedule() }
+    func updateNSView(_ probe: Probe, context: Context) {}
 
     final class Probe: NSView {
         private var observer: NSObjectProtocol?
