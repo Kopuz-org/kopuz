@@ -1,11 +1,13 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
 
 Dialog {
     id: sheet
     icon: "key"
     title: Api.t("keyboard_shortcuts")
     width: Math.min(760, (parent ? parent.width : 800) - 48)
+    closePolicy: recording ? Controls.Popup.NoAutoClose : Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
 
     property string recording: ""
     property var conflict: null
@@ -54,6 +56,7 @@ Dialog {
         recorder.forceActiveFocus()
     }
     function clearBinding() {
+        if (UiPrefs.locked("shortcuts")) return
         Commands.bindShortcut(current, "")
         focusRow(cursor)
     }
@@ -98,6 +101,19 @@ Dialog {
         color: Theme.m3onSurfaceVariant
         wrapMode: Text.Wrap
     }
+    RowLayout {
+        visible: UiPrefs.locked("shortcuts")
+        Layout.fillWidth: true
+        spacing: 6
+        Icon { name: "lock"; size: 16; color: Theme.m3onSurfaceVariant }
+        AppText {
+            Layout.fillWidth: true
+            text: UiPrefs.lockFor("shortcuts")
+            color: Theme.m3onSurfaceVariant
+            font.pixelSize: Theme.font.smaller
+            wrapMode: Text.Wrap
+        }
+    }
 
     ColumnLayout {
         Layout.fillWidth: true
@@ -136,11 +152,12 @@ Dialog {
                             id: target
                             objectName: "command." + line.modelData.id
                             focusable: line.selected || activeFocus
+                            disabled: UiPrefs.locked("shortcuts") || !!line.modelData.fixed
                             label: line.modelData.label + " " + line.keys.map(Commands.keyLabel).join(" ")
                             onActivated: sheet.record(line.index)
                             Keys.onDownPressed: sheet.focusRow(line.index + 1)
                             Keys.onUpPressed: sheet.focusRow(line.index - 1)
-                            Keys.onDeletePressed: sheet.clearBinding()
+                            Keys.onDeletePressed: if (!UiPrefs.locked("shortcuts")) sheet.clearBinding()
                         }
                         RowLayout {
                             id: content

@@ -17,6 +17,7 @@ enum Kind {
     Image,
     Zoom,
     Number(i64, i64),
+    PanelWidth(i64, i64, i64),
     Choice(&'static str),
     List(&'static str),
 }
@@ -59,7 +60,7 @@ const OPTIONS: &[(&str, &str, Kind)] = &[
     ("navigation.hidden", "hiddenNav", List(DESTINATIONS)),
     ("sidebar.expanded", "railExpanded", Flag),
     ("sidebar.side", "panelSide", SIDES),
-    ("sidebar.width", "panelWidth", Number(150, 420)),
+    ("sidebar.width", "panelWidth", PanelWidth(150, 420, 72)),
     ("sidebar.always_visible", "panelAlwaysVisible", Flag),
     ("sidebar.pins", "pins", Flag),
     ("sidebar.playlists", "playlists", Flag),
@@ -152,6 +153,9 @@ impl Kind {
                 .is_some_and(|s| s.is_empty() || Path::new(s).is_absolute()),
             Zoom => v.as_f64().is_some_and(|n| (0.7..=1.8).contains(&n)),
             Number(min, max) => v.as_i64().is_some_and(|n| (min..=max).contains(&n)),
+            PanelWidth(min, max, rail) => v
+                .as_i64()
+                .is_some_and(|n| n == rail || (min..=max).contains(&n)),
             Choice(names) => names.split_whitespace().any(|name| v == name),
             List(names) => v.as_array().is_some_and(|items| {
                 items.len() <= names.split_whitespace().count()
@@ -171,6 +175,7 @@ impl Kind {
             Image => "absolute path".into(),
             Zoom => "0.7..1.8".into(),
             Number(min, max) => format!("{min}..{max}"),
+            PanelWidth(min, max, rail) => format!("{rail} | {min}..{max}"),
             Choice(names) => names.replace(' ', " | "),
             List(names) => format!("[{names}]"),
         }
@@ -395,7 +400,7 @@ mod tests {
                 Text => json!("A \"quoted\" font"),
                 Image => json!(""),
                 Color => json!("#33aaff"),
-                Number(_, max) => json!(max),
+                Number(_, max) | PanelWidth(_, max, _) => json!(max),
                 Zoom => json!(1.25),
                 Choice(options) => json!(options.split_whitespace().next().unwrap()),
                 List(options) => json!(options.split_whitespace().collect::<Vec<_>>()),
@@ -413,6 +418,10 @@ mod tests {
         let exported = export(&Value::Object(current.clone()), &Value::Null);
         let parsed = parse(&exported).unwrap();
         assert_eq!(parsed.values, current);
+        let rail = parse("sidebar.width = 72").unwrap();
+        assert_eq!(rail.values["panelWidth"], 72);
+        let rail_toml = export(&json!({"panelWidth": 72}), &Value::Null);
+        assert_eq!(parse(&rail_toml).unwrap().values["panelWidth"], 72);
     }
 
     #[test]

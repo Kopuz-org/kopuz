@@ -73,6 +73,7 @@ SettingsCard {
             subtitle: [modelData.author ? Api.t("plugin_by", {author:modelData.author}) : "", modelData.description || ""].filter(Boolean).join(" · ")
             disabled: ThemeLibrary.busy
             lockKey: Store.lockFor("customThemes") ? "customThemes" : "theme"
+            preferenceLock: Theme.source === "palette" ? "" : "themeSource"
 
             Row {
                 spacing: -Theme.unit

@@ -171,6 +171,7 @@ PaneSurface {
             footer: AppText {
                 width: list.width
                 leftPadding: Theme.unit
+                rightPadding: Theme.unit
                 visible: !panel.collapsed && UiPrefs.values.playlists && !Store.panelEntries.length
                 text: Api.t("no_playlists_yet")
                 color: Theme.m3onSurfaceVariant
@@ -197,10 +198,12 @@ PaneSurface {
                 onCoversChanged: if (covers) panel.fetchArt(pin)
 
                 AppText {
+                    width: parent.width
                     visible: !panel.collapsed && panel.pinCount && UiPrefs.values.playlists
                         && (row.index === 0 || row.index === panel.pinCount)
                     text: Api.t(row.pin ? "pinned" : "playlists")
                     leftPadding: Theme.material ? Theme.navInset : Theme.unit
+                    rightPadding: leftPadding
                     topPadding: Theme.spacing.smaller
                     bottomPadding: Theme.unit
                     font.weight: Font.DemiBold
@@ -211,16 +214,17 @@ PaneSurface {
                     id: cell
                     objectName: "panelRow." + row.index
                     width: parent.width
-                    height: Math.max(Theme.navRowHeight, labels.implicitHeight + Theme.unit)
-                    radius: Theme.material ? height / 2 : Theme.rounding.normal
+                    height: Math.max(Theme.navRowHeight, rowContent.implicitHeight + Theme.unit)
+                    radius: Theme.material ? (panel.compactRail ? Theme.rounding.large : height / 2) : Theme.rounding.normal
                     readonly property color ink: row.selected && Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     readonly property color detail: row.selected ? ink : Theme.m3onSurfaceVariant
                     color: row.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : Theme.alpha(Theme.surface, 0)
                     border.width: Desktop.keyboardNavigation && list.activeFocus && list.currentIndex === row.index ? Theme.unit / 3 : 0
                     border.color: Theme.primaryIndicator
                     GridLayout {
+                        id: rowContent
                         anchors.fill: parent
-                        anchors.leftMargin: panel.collapsed ? 0 : Theme.navInset
+                        anchors.leftMargin: panel.compactRail ? Theme.unit : panel.collapsed ? 0 : Theme.navInset
                         anchors.rightMargin: anchors.leftMargin
                         columns: panel.compactRail ? 1 : 3
                         columnSpacing: Theme.material ? Theme.spacing.normal : Theme.spacing.smaller
@@ -332,16 +336,23 @@ PaneSurface {
         cursorShape: Qt.SplitHCursor
         property real start
         property real preview
-        function offset(x) { return mapToItem(null, x, 0).x * (panel.onRight ? -1 : 1) }
+        property bool dragged: false
+        function offset(x) { return mapToItem(panel.parent, x, 0).x * (panel.onRight ? -1 : 1) }
         onPressed: mouse => {
+            dragged = false
             preview = panel.width
             start = preview - offset(mouse.x)
         }
         onPositionChanged: mouse => {
-            if (pressed)
+            if (pressed) {
+                dragged = true
                 preview = UiPrefs.panelSize(preview, start + offset(mouse.x))
+            }
         }
-        onReleased: UiPrefs.set("panelWidth", panel.desired)
-        onDoubleClicked: UiPrefs.set("panelWidth", UiPrefs.defaults.panelWidth)
+        onReleased: if (dragged) UiPrefs.set("panelWidth", panel.desired)
+        onDoubleClicked: {
+            dragged = false
+            UiPrefs.set("panelWidth", UiPrefs.defaults.panelWidth)
+        }
     }
 }

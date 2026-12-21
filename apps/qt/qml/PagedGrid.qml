@@ -6,8 +6,8 @@ GridView {
     property string call
     property string facet
     readonly property var layout: UiPrefs.values.facets[facet] || ({})
-    readonly property bool asRow: (layout.view || UiPrefs.values.view) === "table"
-    readonly property string tileSize: layout.tileSize || UiPrefs.values.tileSize
+    readonly property bool asRow: ((!UiPrefs.locked("view") && layout.view) || UiPrefs.values.view) === "table"
+    readonly property string tileSize: (!UiPrefs.locked("tileSize") && layout.tileSize) || UiPrefs.values.tileSize
     readonly property real tileWidth: (tileSize === "small" ? 140 : tileSize === "large" ? 240 : 180) + Theme.spacing.large
     readonly property bool stale: !done && loading && rows.length > 0
     enabled: !stale
@@ -91,7 +91,7 @@ GridView {
     readonly property real controls: Nav.floatingInset
     readonly property alias scrollEdges: edgeBar.edges
     bottomMargin: (contentHeight > height ? Theme.spacing.large : 0) + controls
-    cellWidth: asRow ? width - leftMargin - rightMargin : Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / grid.tileWidth)))
+    cellWidth: Math.max(1, asRow ? width - leftMargin - rightMargin : Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / grid.tileWidth))))
     cellHeight: asRow ? (UiPrefs.compact ? 48 : 64) : cellWidth + 54
     boundsBehavior: Flickable.StopAtBounds
     property Wheel wheel: Wheel { flick: grid }

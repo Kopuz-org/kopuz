@@ -9,6 +9,7 @@ Item {
 
     readonly property bool material: forced ? forced === "material" : Store.config.uiStyle === "UI_STYLE_MATERIAL3"
     readonly property bool sectioned: forced ? forced === "vaxry" : Store.config.uiStyle === "UI_STYLE_VAXRY"
+    readonly property bool kopuz: !material && !sectioned
     readonly property real trackHeight: sectioned || UiPrefs.compact ? 44 : 56
     readonly property real trackImage: sectioned ? 32 : UiPrefs.compact ? 34 : 40
     readonly property real heroSize: sectioned ? 176 : 232
@@ -98,7 +99,10 @@ Item {
     readonly property bool still: !!Store.config.reduceAnimations || UiPrefs.values.motion === "off"
     readonly property bool reduced: Desktop.reducedMotion || UiPrefs.values.motion === "reduced"
     readonly property bool spatial: !still && !reduced
-    Component.onCompleted: settle.start()
+    Component.onCompleted: {
+        settle.start()
+        if (live) schedulePalette()
+    }
     Timer {
         id: settle
         interval: 1500
@@ -288,7 +292,7 @@ Item {
             primary: c.accent, onPrimary: inkOn(c.accent, c),
             primaryContainer: c["accent-deep"], onPrimaryContainer: c["accent-soft"],
             secondary: c["text-muted"], onSecondary: bg,
-            secondaryContainer: mix(raised, text, 0.1), onSecondaryContainer: text,
+            secondaryContainer: material ? mix(raised, c.accent, Qt.color(bg).hslLightness < 0.5 ? 0.24 : 0.16) : mix(raised, text, 0.1), onSecondaryContainer: text,
             tertiary: c.highlight, onTertiary: inkOn(c.highlight, c),
             tertiaryContainer: c["highlight-dark"], onTertiaryContainer: text,
             error: c.danger, onError: inkOn(c.danger, c),
@@ -317,7 +321,7 @@ Item {
     readonly property color primaryIndicator: readable(primary, textGround, 3)
     property color m3onPrimary: contrast(scheme.onPrimary || "#381e72", primary) >= 4.5
         ? scheme.onPrimary || "#381e72" : inkOn(primary, { bg: "black" })
-    property color primaryContainer: useArtworkAccent || (!preview && UiPrefs.values.accentColor) ? mix(surface, primary, 0.26) : scheme.primaryContainer || "#4f378b"
+    property color primaryContainer: useArtworkAccent || (!preview && (UiPrefs.values.accentColor || hyprAccent)) ? mix(surface, primary, 0.26) : scheme.primaryContainer || "#4f378b"
     property color m3onPrimaryContainer: readable(scheme.onPrimaryContainer || "#eaddff", primaryContainer)
     property color secondary: scheme.secondary || "#ccc2dc"
     property color m3onSecondary: readable(scheme.onSecondary || "#332d41", secondary)
@@ -349,7 +353,7 @@ Item {
     property color outlineVariant: scheme.outlineVariant || "#49454f"
     property color inverseSurface: scheme.inverseSurface || "#e6e0e9"
     property color inverseOnSurface: readable(scheme.inverseOnSurface || "#322f35", inverseSurface)
-    property color inversePrimary: scheme.inversePrimary || "#6750a4"
+    property color inversePrimary: readable(scheme.inversePrimary || "#6750a4", inverseSurface)
     property color scrim: scheme.scrim || "#000000"
     property color shadow: scheme.shadow || "#000000"
 

@@ -5,10 +5,12 @@ import QtQuick.Layouts
 Rectangle {
     color: Theme.chrome
     id: rail
+    clip: true
+    property bool onRight: false
     LayoutMirroring.enabled: Api.rtl
     LayoutMirroring.childrenInherit: true
     readonly property bool compactHeight: height > 0 && height < 420
-    readonly property bool iconsOnly: compactHeight || (scroller.height > 0 && scroller.height < 52 * Math.max(1, Nav.visibleDestinations.length))
+    readonly property bool iconsOnly: compactHeight || (scroller.height > 0 && scroller.height < 52 * Math.max(1, strip.count))
     readonly property bool expanded: UiPrefs.values.railExpanded
     readonly property real minimumExpandedWidth: 24 + 44 + 4 + Theme.unit + history.implicitWidth
     FontMetrics {
@@ -48,7 +50,7 @@ Rectangle {
             objectName: visible ? "toggleRail" : ""
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: rail.expanded ? 4 : 0
-            icon: Nav.hasBar ? (rail.expanded ? "back" : "chevron_right") : "menu"
+            icon: Nav.hasBar ? ((rail.expanded !== rail.onRight) ? "back" : "chevron_right") : "menu"
             tip: rail.expanded ? Api.t("qt_collapse") : Api.t("qt_expand")
             size: rail.compactHeight && !rail.expanded ? 36 : 44
             onClicked: UiPrefs.set("railExpanded", !rail.expanded)
@@ -135,7 +137,7 @@ Rectangle {
                             anchors.leftMargin: Theme.navInset
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: 6
-                            text: parent.parent.entryData.heading
+                            text: parent?.parent?.entryData?.heading || ""
                             color: Theme.m3onSurfaceVariant
                             font.pixelSize: Theme.font.smaller
                             font.weight: Font.DemiBold
@@ -146,27 +148,28 @@ Rectangle {
                 Component {
                     id: drawerEntry
                     DrawerItem {
-                        readonly property var modelData: parent.entryData
+                        readonly property var modelData: parent?.entryData || ({})
                         small: true
-                        icon: modelData.icon
-                        label: modelData.label
+                        icon: modelData.icon || ""
+                        label: modelData.label || ""
                         selected: Nav.section === modelData.id
                         onClicked: modelData.page ? Nav.goPage(modelData.page.id, modelData.label) : Nav.go(modelData.id)
                     }
                 }
-                LayoutItemProxy {
+                Item {
+                    id: inlineFooterSlot
                     visible: rail.compactHeight && !Nav.hasBar
-                    target: footer
                     width: more.width
-                    height: footer.implicitHeight
+                    height: visible ? footer.implicitHeight : 0
                 }
             }
         }
 
-        LayoutItemProxy {
+        Item {
+            id: pinnedFooterSlot
             visible: !rail.compactHeight && !Nav.hasBar
-            target: footer
             Layout.fillWidth: true
+            Layout.preferredHeight: visible ? footer.implicitHeight : 0
         }
         RailToggle { visible: rail.headerToggle }
         PanelToggle { Layout.alignment: Qt.AlignHCenter }
@@ -176,6 +179,9 @@ Rectangle {
     // the playlist toggle reachable directly above the list.
     ColumnLayout {
         id: footer
+        parent: rail.compactHeight ? inlineFooterSlot : pinnedFooterSlot
+        visible: !Nav.hasBar
+        width: parent ? parent.width : 0
         spacing: 2
         Rectangle {
             visible: rail.expanded
@@ -200,6 +206,7 @@ Rectangle {
             railOnly: !rail.expanded
             Layout.alignment: Qt.AlignHCenter
             Layout.fillWidth: rail.expanded
+            Layout.preferredWidth: rail.expanded ? implicitWidth : (rail.compactHeight ? 36 : implicitWidth)
             Layout.preferredHeight: !rail.expanded && rail.compactHeight ? 36 : implicitHeight
             Layout.topMargin: rail.compactHeight ? 0 : 2
             Layout.bottomMargin: rail.compactHeight ? 0 : 2
@@ -230,8 +237,7 @@ Rectangle {
         onMenu: (x,y) => Nav.menu(Nav.customizeMenu(), item, x, y)
 
         readonly property bool stacked: !rail.expanded && !small
-        implicitHeight: !stacked ? (small ? 44 : Theme.navRowHeight) : rail.iconsOnly ? 44
-            : Math.max(48, Math.min(60, scroller.height > 0 ? scroller.height / Math.max(1, Nav.visibleDestinations.length) : 56))
+        implicitHeight: !stacked ? (small ? 44 : Theme.navRowHeight) : rail.iconsOnly ? 44 : 56
 
         Column {
             anchors.centerIn: parent
@@ -311,7 +317,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: item.label
                 color: item.selected ? Theme.m3onSecondaryContainer : item.small ? Theme.m3onSurfaceVariant : Theme.m3onSurface
-                font.pixelSize: item.small ? Theme.font.normal : 14
+                font.pixelSize: item.small ? Theme.font.smaller : Theme.font.normal
                 font.weight: item.selected ? Font.Bold : Font.Medium
                 elide: Text.ElideRight
             }

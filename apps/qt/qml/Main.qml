@@ -280,7 +280,7 @@ ApplicationWindow {
             onActivated: Commands.run(modelData.id)
         }
     }
-    readonly property bool popupOpen: Nav.openPopups > 0 || menu.opened || editor.opened || ask.opened || shortcutsSheet.opened || uploader.opened || playlistDetails.opened
+    readonly property bool popupOpen: Nav.openPopups > 0 || libraryPopup.opened || menu.opened || editor.opened || ask.opened || shortcutsSheet.opened || uploader.opened || playlistDetails.opened
 
     Shortcut {
         sequence: "Ctrl+B"
@@ -314,6 +314,7 @@ ApplicationWindow {
         modal: true
         focus: true
         padding: 0
+        Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, 0.45) }
         x: scene.x + (contentArea.rightPanel ? scene.width - width - Theme.paneGap : Theme.paneGap)
         y: scene.y + contentArea.y * window.uiScale + Theme.paneGap
         width: Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth)
@@ -453,12 +454,19 @@ ApplicationWindow {
         height: toolbar.height * window.uiScale
         color: Theme.material ? stack.currentItem?.scrollEdges?.headerTone ?? Theme.surface : Theme.surface
         Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+        Rectangle {
+            visible: !Theme.material && !(Desktop.gnome && window.customTitle)
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: Theme.outlineVariant
+        }
     }
 
     GridLayout {
         id: frame
         z: 1
-        enabled: Store.connected && !window.setupOpen
         parent: scene
         width: parent.width / window.uiScale
         height: parent.height / window.uiScale
@@ -483,6 +491,7 @@ ApplicationWindow {
             WindowButtons { id: leftButtons; side: 0; host: window }
             TopBar {
                 objectName: "kopuzToolbar"
+                interactive: Store.connected && !window.setupOpen
                 color: headerBackground.color
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -493,6 +502,7 @@ ApplicationWindow {
             }
             MaterialTopBar {
                 objectName: "materialToolbar"
+                interactive: Store.connected && !window.setupOpen
                 color: headerBackground.color
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -509,7 +519,9 @@ ApplicationWindow {
                 AppText {
                     anchors.verticalCenter: parent.verticalCenter
                     readonly property real balance: ((rightButtons.visible ? rightButtons.width + 12 : 0)
-                        + (controls.visible ? controls.width + 8 : 0) - (leftButtons.visible ? leftButtons.width + 12 : 0))
+                        + (controls.visible ? controls.width + 8 : 0)
+                        - (leftButtons.visible ? leftButtons.width + 12 : 0)
+                        - window.trafficLights / window.uiScale)
                         * (toolbar.LayoutMirroring.enabled ? -1 : 1)
                     x: Math.max(0, balance) + 12
                     width: Math.max(0, parent.width - Math.abs(balance) - 24)
@@ -549,6 +561,7 @@ ApplicationWindow {
 
         StatusBanner {
             id: status
+            enabled: Store.connected && !window.setupOpen
             room: Math.max(Theme.toolbarButton, frame.height - window.playerHeight - Theme.minimumPageWidth * 0.7)
             Layout.row: window.topPlayer ? 2 : 1
             Layout.column: 0
@@ -558,6 +571,7 @@ ApplicationWindow {
 
         GridLayout {
             id: contentArea
+            enabled: Store.connected && !window.setupOpen
             Layout.row: window.topPlayer ? 3 : 2
             Layout.column: 0
             Layout.fillWidth: true
@@ -572,10 +586,12 @@ ApplicationWindow {
             readonly property bool compactRail: rail.visible && !rail.expanded
             readonly property real inset: Theme.material ? Theme.paneGap : 0
             readonly property bool railRight: UiPrefs.panelEnabled ? rightPanel : rtl
-            readonly property real dockSize: !Nav.pane ? 0 : Nav.pane === "lyrics" ? UiPrefs.values.lyricsWidth : UiPrefs.values.queueWidth
+            readonly property real dockSize: !Nav.pane ? 0
+                : Nav.paired && Nav.canPair ? UiPrefs.values.queueWidth + UiPrefs.values.lyricsWidth + Theme.paneGap
+                : Nav.pane === "lyrics" ? UiPrefs.values.lyricsWidth : UiPrefs.values.queueWidth
             readonly property real room: frame.width - (dockSize ? dockSize + Theme.paneGap : 0) - Theme.minimumPageWidth - inset * 2
             readonly property bool fitsLibrary: compactRail || playlists.desired + (merged ? 0 : Theme.paneGap) <= room
-            onFitsLibraryChanged: if (fitsLibrary && window.hasLibraryRows && libraryPopup.visible) libraryPopup.close()
+            onFitsLibraryChanged: if (fitsLibrary && window.hasLibraryRows && UiPrefs.panelOpen && libraryPopup.visible) libraryPopup.close()
             readonly property real navWidth: {
                 const preferred = librarySlot.open && !compactRail ? playlists.desired
                     : Theme.material ? rail.implicitWidth : sidebar.implicitWidth
@@ -589,10 +605,10 @@ ApplicationWindow {
             NavRail {
                 id: rail
                 objectName: "navigationRail"
+                onRight: contentArea.railRight
                 Layout.row: 0
                 Layout.column: contentArea.railRight ? 2 : 0
                 Layout.fillHeight: !librarySlot.visible
-                Layout.preferredHeight: contentArea.height * 0.6
                 Layout.maximumHeight: Layout.fillHeight ? contentArea.height : contentArea.height * 0.6
                 Layout.preferredWidth: contentArea.navWidth
                 visible: Theme.material && Nav.railVisible
@@ -600,6 +616,7 @@ ApplicationWindow {
             KopuzSidebar {
                 id: sidebar
                 objectName: "navigationSidebar"
+                onRight: contentArea.railRight
                 Layout.row: 0
                 Layout.column: contentArea.railRight ? 2 : 0
                 Layout.fillHeight: !librarySlot.visible
@@ -625,6 +642,8 @@ ApplicationWindow {
                 span: contentArea.merged ? contentArea.navWidth : playlists.width + Theme.paneGap
                 Layout.row: contentArea.merged ? 1 : 0
                 Layout.column: contentArea.rightPanel ? 2 : 0
+                Layout.leftMargin: contentArea.merged && !contentArea.rightPanel ? contentArea.inset : 0
+                Layout.rightMargin: contentArea.merged && contentArea.rightPanel ? contentArea.inset : 0
                 Layout.topMargin: contentArea.inset
                 Layout.bottomMargin: contentArea.inset
 
@@ -800,6 +819,7 @@ ApplicationWindow {
         Loader {
             Layout.fillWidth: true
             id: barLoader
+            enabled: Store.connected && !window.setupOpen
             objectName: "playerLoader"
             z: 1
             Layout.preferredHeight: window.playerHeight
@@ -821,7 +841,7 @@ ApplicationWindow {
         active: Nav.nowPlaying || opacity > 0
         opacity: Nav.nowPlaying ? 1 : 0
         sourceComponent: NowPlaying {
-            leadingInset: window.trafficLights
+            leadingInset: Store.config.fullscreenUsePlayerBar && window.topPlayer ? 0 : window.trafficLights
             flightLayer: scene
             barCover: barLoader.item?.coverSlot ?? null
             progress: full.opacity
@@ -994,6 +1014,7 @@ ApplicationWindow {
     }
     Loader {
         anchors.fill: parent
+        anchors.topMargin: toolbar.visible && (window.customTitle || window.trafficLights > 0) ? toolbar.height * window.uiScale : 0
         z: 30
         parent: scene
         active: window.setupOpen
@@ -1209,7 +1230,7 @@ ApplicationWindow {
         id: toasts
         parent: scene
         anchors.top: Nav.nowPlaying ? parent.top : undefined
-        anchors.topMargin: Theme.spacing.larger + (window.topPlayer && Store.config.fullscreenUsePlayerBar ? window.playerHeight * window.uiScale : 0)
+        anchors.topMargin: Theme.spacing.larger + (window.topPlayer && Store.config.fullscreenUsePlayerBar ? full.anchors.topMargin : 0)
         anchors.bottom: Nav.nowPlaying ? undefined : parent.bottom
         anchors.bottomMargin: window.bottomInset + Theme.spacing.larger + window.floatingInset * window.uiScale
         anchors.horizontalCenter: parent.horizontalCenter
@@ -1301,6 +1322,7 @@ ApplicationWindow {
         waitingForSetup: Store.connected && !window.setupSkipped && !openRequests.ready
         parent: scene
         anchors.fill: parent
+        anchors.topMargin: toolbar.visible && (window.customTitle || window.trafficLights > 0) ? toolbar.height * window.uiScale : 0
         z: 40
     }
 }

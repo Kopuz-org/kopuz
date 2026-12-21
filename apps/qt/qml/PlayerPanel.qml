@@ -57,6 +57,7 @@ Item {
             Segmented {
                 objectName: "dockSegments"
                 visible: Theme.material
+                enabled: !panel.sheet || !UiPrefs.locked("sheetTab")
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 options: tabs.options
@@ -65,6 +66,7 @@ Item {
             }
             Flow {
                 visible: !Theme.material
+                enabled: !panel.sheet || !UiPrefs.locked("sheetTab")
                 Layout.fillWidth: true
                 spacing: Theme.unit
                 Repeater {

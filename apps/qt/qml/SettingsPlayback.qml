@@ -88,6 +88,7 @@ SettingsPane {
             title: Api.t("volume_scroll_step")
             subtitle: Api.t("volume_scroll_step_description")
             setting: "volumeScrollStep"
+            preferenceLock: "wheelVolumeOff"
             from: 0
             to: 0.5
             step: 0.01

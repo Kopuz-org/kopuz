@@ -41,7 +41,7 @@ QtObject {
             ahead = []
         libraryFilters = filters
         libraryTab = tab
-        if (tab !== "favorites") {
+        if (tab !== "favorites" && !(tab === "playlists" && !UiPrefs.values.hiddenNav.includes("playlists"))) {
             lastLibrary = { tab, filters }
             UiPrefs.set("libraryView", lastLibrary)
         }
@@ -96,7 +96,8 @@ QtObject {
 
     function selected(id) {
         const current = trail[trail.length - 1]
-        if (Theme.sectioned && section === "library") {
+        if (Theme.sectioned) {
+            if (section !== "library") return id === section
             const facet = { AlbumPage:"albums", ArtistPage:"artists", PlaylistPage:"playlists", PlaylistFolderPage:"playlists" }[current?.page]
             return id === (facet || (["albums","artists","playlists","favorites"].includes(libraryTab) ? libraryTab : "library"))
         }
@@ -151,6 +152,13 @@ QtObject {
         ++positionRevision
         position = value
         UiPrefs.write([{ key: "nav_position", value: value }])
+    }
+
+    function resetPosition() {
+        if (UiPrefs.locked("navPosition")) return
+        ++positionRevision
+        position = Qt.binding(() => UiPrefs.defaults.navPosition || (Theme.material ? "left" : "top"))
+        UiPrefs.write([{ key: "nav_position" }])
     }
 
     property int depth: 1
@@ -1018,9 +1026,12 @@ QtObject {
     function go(name, page = null) {
         if (name !== section || trail.length)
             rememberSection()
-        if (name === "library" && libraryTab === "favorites") {
-            libraryFilters = lastLibrary.filters
-            libraryTab = lastLibrary.tab
+        if (name === "library" && (libraryTab === "favorites"
+                || (libraryTab === "playlists" && !UiPrefs.values.hiddenNav.includes("playlists")))) {
+            const nextTab = lastLibrary.tab === "playlists" && !UiPrefs.values.hiddenNav.includes("playlists")
+                ? "songs" : lastLibrary.tab
+            libraryFilters = nextTab === lastLibrary.tab ? lastLibrary.filters : ({})
+            libraryTab = nextTab
         }
         sourcePage = page
         nowPlaying = false

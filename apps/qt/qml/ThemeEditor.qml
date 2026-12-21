@@ -30,10 +30,18 @@ Dialog {
         picker.selectedColor = token === "seed" ? draft.seed : draft.vars[token]
         picker.open()
     }
+    property bool publishing: false
     function publish() {
-        if (!author.text.trim() || !draft.name.trim()) return
+        if (publishing || !author.text.trim() || !draft.name.trim()) return
+        publishing = true
         Api.call("SubmitCommunityTheme",{name:draft.name.trim(),author:author.text.trim(),
-            description:about.text.trim(),vars:draft.vars}, () => Store.raise(Api.t("theme_share_published")))
+            description:about.text.trim(),vars:draft.vars}, () => {
+                publishing = false
+                Store.raise(Api.t("theme_share_published"))
+            }, error => {
+                publishing = false
+                Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+            })
     }
     ThemeDraft { id: draft; opened: editor.opened }
     Binding {
@@ -98,6 +106,21 @@ Dialog {
             Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignTop
             spacing: Theme.spacing.normal
+
+            RowLayout {
+                readonly property string lockText: Store.lockFor("customThemes") || Store.lockFor("theme") || (Theme.source !== "palette" ? UiPrefs.lockFor("themeSource") : "")
+                visible: !!lockText
+                Layout.fillWidth: true
+                spacing: 6
+                Icon { name: "lock"; size: 16; color: Theme.m3onSurfaceVariant }
+                AppText {
+                    Layout.fillWidth: true
+                    text: parent.lockText
+                    color: Theme.m3onSurfaceVariant
+                    font.pixelSize: Theme.font.smaller
+                    wrapMode: Text.Wrap
+                }
+            }
 
             Heading { text: Api.t("theme_name") + (draft.dirty ? " •" : "") }
             TextInputField {
@@ -256,7 +279,7 @@ Dialog {
             TextInputField { id: about; Layout.fillWidth: true; placeholder: Api.t("theme_share_description_placeholder") }
             TextButton {
                 text: Api.t("theme_share_publish")
-                disabled: !draft.name.trim() || !author.text.trim()
+                disabled: editor.publishing || !draft.name.trim() || !author.text.trim()
                 onClicked: editor.publish()
             }
         }

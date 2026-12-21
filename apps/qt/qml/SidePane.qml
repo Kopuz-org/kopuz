@@ -25,6 +25,7 @@ PaneSlot {
 
     PaneSurface {
         parent: side.floatingLayer ?? side
+        floating: side.standalone
         visible: side.standalone ? side.open : side.visible
         z: side.standalone ? 5 : 0
         width: side.paneWidth
@@ -60,16 +61,23 @@ PaneSlot {
         cursorShape: Qt.SplitHCursor
         property real start
         property real preview
+        property bool dragged: false
         onPressed: mouse => {
+            dragged = false
             preview = side.width - width
             start = preview - mapToItem(side.parent, mouse.x, 0).x * (side.onLeft ? 1 : -1)
         }
         onPositionChanged: mouse => {
-            if (pressed)
+            if (pressed) {
+                dragged = true
                 preview = Math.max(280, Math.min(side.limit, start + mapToItem(side.parent, mouse.x, 0).x * (side.onLeft ? 1 : -1)))
+            }
         }
-        onReleased: UiPrefs.set(side.preference, Math.round(preview))
-        onDoubleClicked: UiPrefs.set(side.preference, UiPrefs.defaults[side.preference])
+        onReleased: if (dragged) UiPrefs.set(side.preference, Math.round(preview))
+        onDoubleClicked: {
+            dragged = false
+            UiPrefs.set(side.preference, UiPrefs.defaults[side.preference])
+        }
 
         Rectangle {
             visible: !side.standalone && (drag.containsMouse || drag.pressed)

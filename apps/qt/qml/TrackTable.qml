@@ -23,7 +23,7 @@ QtObject {
     readonly property var fields: ({ title: "TRACK_SORT_TITLE", artist: "TRACK_SORT_ARTIST", album: "TRACK_SORT_ALBUM",
         plays: "TRACK_SORT_PLAY_COUNT", durationMs: "TRACK_SORT_FIELDS" })
     readonly property var layout: fixed ? ({}) : UiPrefs.values.facets[facet] || ({})
-    readonly property bool compact: layout.density ? layout.density === "compact" : UiPrefs.compact
+    readonly property bool compact: !UiPrefs.locked("density") && layout.density ? layout.density === "compact" : UiPrefs.compact
     readonly property string order: sort.local || Object.keys(fields).find(key => fields[key] === sort.sort) || ""
     readonly property bool descending: order === "plays" ? !sort.reverse : !!sort.reverse
     readonly property string group: layout.group && order === layout.group ? layout.group : ""
@@ -109,9 +109,19 @@ QtObject {
         const weight = id => layout.widths?.[id] ? 0 : id === "title" ? 2 : ["artist", "album", "genre"].includes(id) ? 1 : 0
         const total = shown.reduce((sum, id) => sum + weight(id), 0)
         const extra = room()
-        return shown.map(id => ({
-            id, width: Math.max(0, size(id) + (extra < 0 || !total ? (id === "title" ? extra : 0) : extra * weight(id) / total))
+        const arranged = shown.map(id => ({
+            id, width: Math.max(id === "title" ? 120 : 0, size(id) + (extra < 0 || !total ? (id === "title" ? extra : 0) : extra * weight(id) / total))
         }))
+        const overflow = arranged.reduce((sum, col) => sum + col.width, 0) - Math.max(0, available - lead - end - (shown.length + 1) * gap)
+        if (overflow > 0) {
+            const shrinkable = arranged.filter(col => col.id !== "title" && col.width > 60)
+            const pool = shrinkable.reduce((sum, col) => sum + (col.width - 60), 0)
+            if (pool > 0) {
+                for (const col of shrinkable)
+                    col.width = Math.max(60, col.width - overflow * ((col.width - 60) / pool))
+            }
+        }
+        return arranged
     }
 
     function change(next) {
@@ -152,8 +162,8 @@ QtObject {
             { label: Api.t("library_group_by"), submenu: true, action: () => Nav.submenu(["", "album", "artist", "year"].map(id => ({
                 label: id ? Api.t("sort_field_" + id) : Api.t("library_group_none"), checked: id === group, action: () => table.groupBy(id)
             }))) },
-            { label: Api.t("library_density"), submenu: true, action: () => Nav.submenu(["comfortable", "compact"].map(id => ({
-                label: Api.t("library_density_" + id), checked: compact === (id === "compact"), action: () => table.change({ density: id })
+            { label: Api.t("library_density"), disabled: UiPrefs.locked("density"), submenu: true, action: () => Nav.submenu(["comfortable", "compact"].map(id => ({
+                label: Api.t("library_density_" + id), disabled: UiPrefs.locked("density"), checked: compact === (id === "compact"), action: () => table.change({ density: id })
             }))) },
             { label: Api.t("library_columns"), submenu: true, action: () => Nav.submenu(table.columnMenu("")) }
         ]
@@ -213,7 +223,7 @@ QtObject {
         switch (field) {
         case "durationMs": return track.durationMs ? Api.clock(track.durationMs) : ""
         case "genre": return albums[track.albumId]?.genre || "-"
-        case "plays": return String(stats.listenCounts?.[track.key] || 0)
+        case "plays": return String(stats.listenCounts?.[track.uid] || 0)
         case "rating": return "★".repeat(Math.min(5, stats.ratings?.[track.key] || 0))
         case "khz": return track.khz ? Api.t("sample_rate_khz", { khz: track.khz / 1000 }) : ""
         case "bitDepth": return track.bitDepth ? Api.t("bit_depth_bits", { bits: track.bitDepth }) : ""

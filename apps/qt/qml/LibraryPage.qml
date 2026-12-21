@@ -42,13 +42,17 @@ Item {
         if (filters.tracks)
             return table.menu()
         const entries = ["grid", "table"].map(value => ({
-            label: Api.t(value === "grid" ? "view_grid" : "view_list"), checked: (value === "table") === !!view.asRow,
+            label: Api.t(value === "grid" ? "view_grid" : "view_list"),
+            disabled: UiPrefs.locked("view"),
+            checked: (value === "table") === !!view.asRow,
             action: () => UiPrefs.setFacet(page.tab, { view: value })
         }))
         if (!view.asRow) {
             entries.push({ divider: true })
             for (const size of ["small", "medium", "large"])
-                entries.push({ label: Api.t("library_tile_" + size), checked: size === view.tileSize,
+                entries.push({ label: Api.t("library_tile_" + size),
+                    disabled: UiPrefs.locked("tileSize"),
+                    checked: size === view.tileSize,
                     action: () => UiPrefs.setFacet(page.tab, { tileSize: size }) })
         }
         return entries
@@ -69,7 +73,8 @@ Item {
     readonly property bool canCycle: visible && !liked && !Nav.nowPlaying && !Nav.openPopups
     function cycle(direction) {
         const index = facets.findIndex(f => f.id === tab)
-        Nav.libraryView(facets[(index + direction + facets.length) % facets.length].id, filters.filters)
+        const nextTab = facets[(index + direction + facets.length) % facets.length].id
+        Nav.libraryView(nextTab, filters.forTab(nextTab))
     }
     Shortcut { sequence: "Ctrl+Tab"; enabled: page.canCycle; onActivated: page.cycle(1) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: page.canCycle; onActivated: page.cycle(-1) }
@@ -276,7 +281,7 @@ Item {
                 text: page.tabLabel(choices.find(item => item.id === page.tab) || page.facets[0])
                 onClicked: Nav.menu(choices.map(item => ({
                     label: page.tabLabel(item), checked: item.id === page.tab,
-                    action: () => Nav.libraryView(item.id, ["folders", "genres"].includes(item.id) ? {} : filters.filters)
+                    action: () => Nav.libraryView(item.id, ["folders", "genres"].includes(item.id) ? {} : filters.forTab(item.id))
                 })), picker, 0, height)
             }
             Repeater {
@@ -286,7 +291,7 @@ Item {
                     text: page.tabLabel(modelData)
                     icon: tabs.width > Theme.font.normal * 48 ? modelData.icon : ""
                     selected: page.tab === modelData.id
-                    onClicked: if (!selected) Nav.libraryView(modelData.id, filters.filters)
+                    onClicked: if (!selected) Nav.libraryView(modelData.id, filters.forTab(modelData.id))
                 }
             }
             IconButton {
