@@ -16,6 +16,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>0.0.0</Version>
+    <DefineConstants Condition="'$(KopuzFlavor)' == 'nightly'">$(DefineConstants);KOPUZ_NIGHTLY</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(KopuzFlavor)' == 'nightly'">
@@ -23,7 +24,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\common\i18n\locales\en.ftl" LogicalName="Kopuz.en.ftl" />
+    <EmbeddedResource Include="..\common\i18n\locales\*.ftl" LogicalName="Kopuz.locales.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="locales\*.ftl" LogicalName="Kopuz.winui.%(Filename)%(Extension)" />
     <None Include="$(ApplicationIcon)" Link="Kopuz.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\kopuz\assets\logo-128.png" Link="Kopuz.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(KopuzDaemonPath)" Link="kopuzd.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(KopuzDaemonPath)' != ''" />

@@ -26,8 +26,8 @@ RequestExecutionLevel user
 
 ; Nightly installs beside stable, under its own name, folder, shortcuts and uninstall entry.
 !ifdef NIGHTLY
-  !define NAME "Kopuz Nightly WinUI"
-  !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzNightlyWinUI"
+  !define NAME "Kopuz WinUI Nightly"
+  !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUINightly"
 !else
   !define NAME "Kopuz WinUI"
   !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
@@ -35,6 +35,15 @@ RequestExecutionLevel user
 
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "StrFunc.nsh"
+${Using:StrFunc} StrStr
+${Using:StrFunc} UnStrStr
+
+!ifdef NIGHTLY
+  !define OTHER_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
+!else
+  !define OTHER_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUINightly"
+!endif
 
 Name "${NAME}"
 OutFile "${OUTFILE}"
@@ -110,10 +119,31 @@ Section "Install"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "temidaradev"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Kopuz.ico"
+  ReadRegStr $1 HKCU "${UNINSTALL_KEY}" "InstallLocation"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+
+  ; kopuz:// listen links open here only when nothing else, such as the main Kopuz app, already handles them.
+  ReadRegStr $0 HKCR "kopuz\shell\open\command" ""
+  ${If} $0 == ""
+    Goto register_protocol
+  ${EndIf}
+  ${If} $1 != ""
+    ${StrStr} $2 $0 '$1\Kopuz.exe'
+    ${If} $2 != ""
+      Goto register_protocol
+    ${EndIf}
+  ${EndIf}
+  Goto protocol_done
+  register_protocol:
+  WriteRegStr HKCU "Software\Classes\kopuz" "" "URL:Kopuz link"
+  WriteRegStr HKCU "Software\Classes\kopuz" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\kopuz\DefaultIcon" "" "$INSTDIR\Kopuz.exe,0"
+  WriteRegStr HKCU "Software\Classes\kopuz\shell\open\command" "" '"$INSTDIR\Kopuz.exe" "%1"'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "OwnsProtocol" 1
+  protocol_done:
 SectionEnd
 
 Section "Uninstall"
@@ -121,5 +151,23 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
   !include "${UNINSTALL_LIST}"
+  ReadRegDWORD $0 HKCU "${UNINSTALL_KEY}" "OwnsProtocol"
+  ${If} $0 == 1
+    ReadRegStr $1 HKCR "kopuz\shell\open\command" ""
+    ${UnStrStr} $2 $1 '$INSTDIR\Kopuz.exe'
+    ${If} $2 != ""
+      ReadRegStr $3 HKCU "${OTHER_UNINSTALL_KEY}" "InstallLocation"
+      ${If} $3 != ""
+        IfFileExists "$3\Kopuz.exe" 0 delete_protocol
+        WriteRegStr HKCU "Software\Classes\kopuz\DefaultIcon" "" "$3\Kopuz.exe,0"
+        WriteRegStr HKCU "Software\Classes\kopuz\shell\open\command" "" '"$3\Kopuz.exe" "%1"'
+        WriteRegDWORD HKCU "${OTHER_UNINSTALL_KEY}" "OwnsProtocol" 1
+        Goto uninstall_protocol_done
+      ${EndIf}
+      delete_protocol:
+      DeleteRegKey HKCU "Software\Classes\kopuz"
+      uninstall_protocol_done:
+    ${EndIf}
+  ${EndIf}
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

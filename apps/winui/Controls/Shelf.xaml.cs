@@ -17,10 +17,10 @@ public sealed partial class Shelf : UserControl
 
     public Shelf(string title, IReadOnlyList<Tile> tiles, Action? seeAll = null, string? strapline = null) : this()
     {
-        HeaderText.Text = title;
+        HeaderText.Text = WireText.T(title);
         if (strapline is { Length: > 0 })
         {
-            StraplineText.Text = strapline;
+            StraplineText.Text = WireText.T(strapline);
             StraplineText.Visibility = Visibility.Visible;
         }
         Items.ItemsSource = tiles;
@@ -29,6 +29,21 @@ public sealed partial class Shelf : UserControl
     }
 
     private void OnItemClick(object sender, ItemClickEventArgs args) => (args.ClickedItem as Tile)?.Open?.Invoke();
+
+    /// <summary>A small button beside the row's title, such as Refresh on a mix.</summary>
+    public void AddHeaderButton(string glyph, string name, Func<Task> run)
+    {
+        var button = new Button { Style = (Style)Application.Current.Resources["SubtleButton"], Content = new FontIcon { Glyph = glyph, FontSize = 14 } };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+        ToolTipService.SetToolTip(button, name);
+        button.Click += async (_, _) =>
+        {
+            button.IsEnabled = false;
+            try { await run(); }
+            finally { button.IsEnabled = true; }
+        };
+        HeaderActions.Children.Insert(0, button);
+    }
 
     private void OnSeeAll(object sender, RoutedEventArgs args) => _seeAll?.Invoke();
 

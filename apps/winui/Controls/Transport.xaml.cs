@@ -48,6 +48,7 @@ public sealed partial class Transport : UserControl
     private void OnLoaded(object sender, RoutedEventArgs args)
     {
         Session.Daemon.StateChanged += Update;
+        Session.ConfigChanged += Update;
         Session.Daemon.PropertyChanged += OnDaemonChanged;
         _clock.Start();
         Update();
@@ -56,6 +57,7 @@ public sealed partial class Transport : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
         Session.Daemon.StateChanged -= Update;
+        Session.ConfigChanged -= Update;
         Session.Daemon.PropertyChanged -= OnDaemonChanged;
         _clock.Stop();
         _seek.Stop();
@@ -70,23 +72,26 @@ public sealed partial class Transport : UserControl
         var connected = daemon.Connected;
         var row = connected ? daemon.Track : null;
         ToggleGlyph.Glyph = daemon.Playing ? "" : "";
-        AutomationProperties.SetName(ToggleButton, daemon.ToggleLabel);
-        ToolTipService.SetToolTip(ToggleButton, $"{daemon.ToggleLabel} (Ctrl+P)");
+        var toggleLabel = WireText.T(daemon.ToggleLabel);
+        AutomationProperties.SetName(ToggleButton, toggleLabel);
+        ToolTipService.SetToolTip(ToggleButton, $"{toggleLabel} (Ctrl+P)");
         ToggleButton.IsEnabled = PreviousButton.IsEnabled = NextButton.IsEnabled = daemon.CanTransport;
         ShuffleButton.IsEnabled = RepeatButton.IsEnabled = connected;
         var loop = state?.Queue?.Loop ?? LoopMode.None;
         ShuffleButton.IsChecked = state?.Queue?.Shuffle == true;
         RepeatButton.IsChecked = loop is LoopMode.Track or LoopMode.Queue;
         RepeatGlyph.Glyph = loop == LoopMode.Track ? "" : "";
-        var repeatLabel = loop switch
+        var repeatLabel = WireText.T(loop switch
         {
             LoopMode.Track => "Repeat one",
             LoopMode.Queue => "Repeat all",
-            _ => "Repeat off",
-        };
+            _ => "Repeat: off",
+        });
         AutomationProperties.SetName(RepeatButton, repeatLabel);
         ToolTipService.SetToolTip(RepeatButton, repeatLabel);
-        ToolTipService.SetToolTip(ShuffleButton, ShuffleButton.IsChecked == true ? "Shuffle on" : "Shuffle off");
+        var shuffleLabel = WireText.T(ShuffleButton.IsChecked == true ? "Shuffle: on" : "Shuffle: off");
+        AutomationProperties.SetName(ShuffleButton, shuffleLabel);
+        ToolTipService.SetToolTip(ShuffleButton, shuffleLabel);
 
         var duration = row is { HasDurationMs: true } ? row.DurationMs : 0;
         _updating = true;

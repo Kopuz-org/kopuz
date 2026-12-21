@@ -42,7 +42,7 @@
                         <TextBlock Text="Play all" />
                     </StackPanel>
                 </Button>
-                <Button Click="OnShuffleAll">
+                <Button x:Name="ShuffleAllButton" Click="OnShuffleAll">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE8B1;" FontSize="14" />
                         <TextBlock Text="Shuffle" />

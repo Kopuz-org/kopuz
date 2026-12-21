@@ -16,6 +16,7 @@ public class KopuzPage : Page
     private readonly List<TrackSet> _sets = [];
     private readonly List<IResumableFeed> _feeds = [];
     private long _loaded = -1;
+    private string? _loadedLocale;
     private bool _styled;
 
     /// <summary>The Kopuz look sets page titles heavy and large, as the GPUI app does; Windows keeps Segoe's title ramp.</summary>
@@ -49,17 +50,20 @@ public class KopuzPage : Page
         if (!_styled)
         {
             _styled = true;
-            Loaded += (_, _) => StyleTitles(this);
+            Loading += (_, _) => UiText.Apply(this);
+            Loaded += (_, _) => { StyleTitles(this); UiText.Apply(this); };
         }
         var revisit = args.NavigationMode == NavigationMode.Back && Parameter is not null && Equals(Parameter, args.Parameter);
         Parameter = args.Parameter;
+        _visit?.Cancel();
+        _visit?.Dispose();
         _visit = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
         Session.LibraryChanged += OnLibraryChanged;
         Session.PlaylistsChanged += OnPlaylistsChanged;
         Session.FavoritesChanged += RefreshRows;
         Session.Daemon.TrackChanged += RefreshRows;
         Session.Daemon.PropertyChanged += OnDaemonChanged;
-        if (revisit && NavigationCacheMode != NavigationCacheMode.Disabled && _loaded == Session.LibraryGeneration)
+        if (revisit && NavigationCacheMode != NavigationCacheMode.Disabled && _loaded == Session.LibraryGeneration && _loadedLocale == WireText.ActiveLocale)
         {
             // The kept feeds' token died with the last visit; give them this visit's so they can page on.
             var resumed = CancellationTokenSource.CreateLinkedTokenSource(_visit.Token);
@@ -80,7 +84,9 @@ public class KopuzPage : Page
         Session.Daemon.TrackChanged -= RefreshRows;
         Session.Daemon.PropertyChanged -= OnDaemonChanged;
         _visit?.Cancel();
-        _load?.Cancel();
+        _visit?.Dispose();
+        _visit = null;
+        DropLoad();
     }
 
     private void OnDaemonChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
@@ -106,9 +112,23 @@ public class KopuzPage : Page
         if (ReloadsOnPlaylists) Reload();
     }
 
-    protected void Reload()
+    /// <summary>Cancel and release the current load. Its feed may still be paging with its token, so this happens only
+    /// when the load is replaced or the page is left, never when the first page returns.</summary>
+    private void DropLoad()
     {
         _load?.Cancel();
+        _load?.Dispose();
+        _load = null;
+    }
+
+    internal void RefreshLanguage()
+    {
+        if (_visit is not null && !_visit.IsCancellationRequested) Reload();
+    }
+
+    protected void Reload()
+    {
+        DropLoad();
         // What shows is being replaced; until the new load finishes, a revisit must load again rather than keep it.
         _loaded = -1;
         if (!Session.Daemon.Connected)
@@ -130,7 +150,12 @@ public class KopuzPage : Page
             _feeds.Clear();
             var generation = Session.LibraryGeneration;
             await LoadAsync(load.Token);
-            if (!load.IsCancellationRequested) _loaded = generation;
+            if (!load.IsCancellationRequested)
+            {
+                UiText.Apply(this);
+                _loaded = generation;
+                _loadedLocale = WireText.ActiveLocale;
+            }
         }
         catch (RpcException error) when (!load.IsCancellationRequested)
         {
@@ -141,6 +166,10 @@ public class KopuzPage : Page
         }
         catch (OperationCanceledException)
         {
+        }
+        finally
+        {
+            if (load.IsCancellationRequested && ReferenceEquals(_load, load)) DropLoad();
         }
     }
 
@@ -178,15 +207,15 @@ public class KopuzPage : Page
     {
         var panel = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(24, 48, 24, 48) };
         panel.Children.Add(new FontIcon { Glyph = glyph, FontSize = 44, Margin = new Thickness(0, 0, 0, 8), Foreground = global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush") });
-        panel.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 });
+        panel.Children.Add(new TextBlock { Text = WireText.T(title), Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 });
         if (detail.Length > 0)
-            panel.Children.Add(new TextBlock { Text = detail, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 460, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") });
+            panel.Children.Add(new TextBlock { Text = WireText.T(detail), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 460, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") });
         if (actions.Length > 0)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
             foreach (var (label, run, accent) in actions)
             {
-                var button = new Button { Content = label };
+                var button = new Button { Content = WireText.T(label) };
                 if (accent) button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
                 button.Click += (_, _) => run();
                 row.Children.Add(button);
@@ -211,4 +240,24 @@ public class KopuzPage : Page
 
     protected static StackPanel Disconnected() =>
         Message("", "Connecting to Kopuz…", "Your music will appear as soon as the Kopuz service answers.");
+
+    /// <summary>A centered progress indicator with context text for screen readers and sighted users.</summary>
+    protected static StackPanel LoadingView(string text = "Loading…")
+    {
+        text = WireText.T(text);
+        var ring = new ProgressRing { IsActive = true };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ring, text);
+        return new StackPanel
+        {
+            Spacing = 12,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(24, 48, 24, 48),
+            Children =
+            {
+                ring,
+                new TextBlock { Text = text, Style = (Style)Application.Current.Resources["Secondary"], TextAlignment = TextAlignment.Center },
+            },
+        };
+    }
 }

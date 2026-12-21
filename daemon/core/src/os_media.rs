@@ -24,6 +24,7 @@ async fn command(session: &SessionHandle, command: PlayerCommand) {
 fn seek_command(seconds: f64) -> PlayerCommand {
     PlayerCommand::Seek {
         position_ms: (seconds.max(0.0) * 1000.0) as u64,
+        expected_token: None,
     }
 }
 

@@ -7,7 +7,7 @@
     RequestedTheme="Dark">
 
     <Grid x:Name="Root" Background="#FF0B0B0B">
-        <Image x:Name="Backdrop" Stretch="UniformToFill" local:Art.Size="96" Opacity="0.9" />
+        <Image x:Name="Backdrop" Stretch="UniformToFill" local:Art.Size="96" Opacity="0.9" AutomationProperties.AccessibilityView="Raw" />
         <Rectangle>
             <Rectangle.Fill>
                 <AcrylicBrush TintColor="#000000" TintOpacity="0.45" TintLuminosityOpacity="0.35" FallbackColor="#E0101010" />
@@ -31,15 +31,30 @@
             </Grid.RowDefinitions>
 
             <Grid>
-                <Button Style="{StaticResource SubtleButton}" Click="OnClose" Padding="10"
-                        AutomationProperties.Name="Close now playing" ToolTipService.ToolTip="Back (Esc)">
+                <Button Style="{StaticResource SubtleButton}" Click="OnClose" Padding="8"
+                        AutomationProperties.AutomationId="NowPlayingCloseButton" AutomationProperties.Name="Close now playing" ToolTipService.ToolTip="Back (Esc)">
                     <FontIcon Glyph="&#xE70D;" FontSize="16" />
                 </Button>
-                <SelectorBar x:Name="SideTabs" HorizontalAlignment="Right" SelectionChanged="OnSideChanged">
-                    <SelectorBarItem x:Name="LyricsTab" Text="Lyrics" Tag="Lyrics" />
-                    <SelectorBarItem x:Name="QueueTab" Text="Up next" Tag="Queue" />
-                    <SelectorBarItem x:Name="NoneTab" Text="Artwork" Tag="None" />
-                </SelectorBar>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" VerticalAlignment="Center">
+                    <ToggleButton x:Name="VisualizerToggle" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnToggleVisualizer"
+                                  AutomationProperties.AutomationId="NowPlayingVisualizerToggle" AutomationProperties.Name="Visualizer" ToolTipService.ToolTip="Visualizer">
+                        <FontIcon Glyph="&#xE9D9;" FontSize="16" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="AmbientToggle" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnToggleAmbient"
+                                  AutomationProperties.AutomationId="NowPlayingAmbientToggle" AutomationProperties.Name="Ambient mode" ToolTipService.ToolTip="Ambient mode">
+                        <FontIcon Glyph="&#xE708;" FontSize="16" />
+                    </ToggleButton>
+                    <Button x:Name="FullscreenButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnToggleFullscreen"
+                            AutomationProperties.AutomationId="NowPlayingFullscreenButton" AutomationProperties.Name="Toggle full screen" ToolTipService.ToolTip="Fullscreen (F11)">
+                        <FontIcon x:Name="FullscreenGlyph" Glyph="&#xE740;" FontSize="16" />
+                    </Button>
+                    <SelectorBar x:Name="SideTabs" SelectionChanged="OnSideChanged">
+                        <SelectorBarItem x:Name="LyricsTab" Text="Lyrics" Tag="Lyrics" />
+                        <SelectorBarItem x:Name="QueueTab" Text="Up next" Tag="Queue" />
+                        <SelectorBarItem x:Name="PluginsTab" Text="Plugins" Tag="Plugins" Visibility="Collapsed" />
+                        <SelectorBarItem x:Name="NoneTab" Text="Artwork" Tag="None" />
+                    </SelectorBar>
+                </StackPanel>
             </Grid>
 
             <Grid x:Name="Stage" Grid.Row="1" ColumnSpacing="48">
@@ -48,29 +63,34 @@
                     <ColumnDefinition x:Name="SideColumn" Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel x:Name="ArtStack" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="20" MaxWidth="520">
-                    <Border x:Name="CoverFrame" CornerRadius="8" Background="#22FFFFFF" HorizontalAlignment="Center"
+                    <Border x:Name="CoverFrame" CornerRadius="{StaticResource OverlayCornerRadius}" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" HorizontalAlignment="Center"
                             Width="420" Height="420">
                         <Grid>
-                            <FontIcon Glyph="&#xE8D6;" FontSize="96" Foreground="#55FFFFFF" />
-                            <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="840" />
+                            <FontIcon Glyph="&#xE8D6;" FontSize="96" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="840" AutomationProperties.AccessibilityView="Raw" />
                         </Grid>
                     </Border>
-                    <StackPanel Spacing="4">
+                    <StackPanel x:Name="MetaStack" Spacing="4">
                         <TextBlock x:Name="TitleText" Style="{StaticResource TitleTextBlockStyle}" FontWeight="SemiBold"
-                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                        <HyperlinkButton x:Name="ArtistLink" Padding="0" Click="OnArtist" Foreground="#CCFFFFFF">
+                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1" />
+                        <HyperlinkButton x:Name="ArtistLink" Padding="0" Click="OnArtist" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
                             <TextBlock x:Name="ArtistText" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="Normal"
                                        TextTrimming="CharacterEllipsis" />
                         </HyperlinkButton>
-                        <HyperlinkButton x:Name="AlbumLink" Padding="0" Click="OnAlbum" Foreground="#99FFFFFF">
+                        <HyperlinkButton x:Name="AlbumLink" Padding="0" Click="OnAlbum" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
                             <TextBlock x:Name="AlbumText" TextTrimming="CharacterEllipsis" />
                         </HyperlinkButton>
-                        <TextBlock x:Name="QualityText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="#80FFFFFF" />
+                        <TextBlock x:Name="QualityText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                     </StackPanel>
+                    <Grid x:Name="VisualizerHost" Height="36" Visibility="Collapsed" HorizontalAlignment="Stretch" />
                 </StackPanel>
                 <Grid x:Name="SideHost" Grid.Column="1" MaxWidth="640">
                     <controls:LyricsView x:Name="Lyrics" LineSize="26" />
                     <controls:SidePanel x:Name="Queue" Visibility="Collapsed" />
+                    <ScrollViewer x:Name="PluginsScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="PluginsHost" Spacing="16" Padding="0,8,12,24" />
+                    </ScrollViewer>
                 </Grid>
             </Grid>
 
@@ -80,17 +100,19 @@
                     <ColumnDefinition Width="3*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <ToggleButton x:Name="FavoriteButton" Style="{StaticResource SubtleToggle}" Padding="10" VerticalAlignment="Top"
-                              Margin="0,4,0,0" Click="OnFavorite" AutomationProperties.Name="Favorite" ToolTipService.ToolTip="Favorite">
-                    <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="18" />
-                </ToggleButton>
-                <Button Style="{StaticResource SubtleButton}" Padding="10" VerticalAlignment="Top" Margin="48,4,0,0"
-                        AutomationProperties.Name="More options for this song" ToolTipService.ToolTip="More options">
-                    <FontIcon Glyph="&#xE712;" FontSize="18" />
-                    <Button.Flyout>
-                        <MenuFlyout x:Name="MoreMenu" Placement="Top" Opening="OnMoreOpening" />
-                    </Button.Flyout>
-                </Button>
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Top" Margin="0,4,0,0">
+                    <ToggleButton x:Name="FavoriteButton" Style="{StaticResource SubtleToggle}" Padding="8"
+                                  Click="OnFavorite" AutomationProperties.Name="Add to favorites" ToolTipService.ToolTip="Add to favorites">
+                        <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="18" />
+                    </ToggleButton>
+                    <Button Style="{StaticResource SubtleButton}" Padding="8"
+                            AutomationProperties.Name="More options for this song" ToolTipService.ToolTip="More options">
+                        <FontIcon Glyph="&#xE712;" FontSize="18" />
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="MoreMenu" Placement="Top" Opening="OnMoreOpening" />
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
                 <controls:Transport Grid.Column="1" />
                 <controls:VolumeControl Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,0,0" />
             </Grid>

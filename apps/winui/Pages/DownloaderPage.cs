@@ -21,6 +21,8 @@ public sealed partial class DownloaderPage : KopuzPage
     public DownloaderPage()
     {
         _download.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_url, WireText.T("Media URL"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_format, WireText.T("Download format"));
         _download.Click += (_, _) => _ = StartAsync(_url.Text.Trim());
         _url.KeyDown += (_, args) =>
         {
@@ -35,6 +37,7 @@ public sealed partial class DownloaderPage : KopuzPage
         options.Click += (_, _) => _ = OptionsAsync();
         _clear.Click += async (_, _) =>
         {
+            if (!await Dialogs.ConfirmAsync("Clear download history?", "This removes all entries from your download history.", "Clear")) return;
             if (await Session.Try(token => Session.Daemon.Api.ClearDownloaderHistoryAsync(new ClearDownloaderHistoryRequest(), cancellationToken: token).ResponseAsync))
                 Reload();
         };
@@ -48,7 +51,7 @@ public sealed partial class DownloaderPage : KopuzPage
         input.Children.Add(_url);
         input.Children.Add(_format);
         input.Children.Add(_download);
-        var title = new TextBlock { Text = "Downloader", Style = (Style)Application.Current.Resources["PageTitle"] };
+        var title = new TextBlock { Text = WireText.T("Downloads"), Style = (Style)Application.Current.Resources["PageTitle"] };
         var subtitle = new TextBlock
         {
             Text = "Save music from the web into your library folder.", Style = (Style)Application.Current.Resources["Secondary"],
@@ -204,7 +207,7 @@ public sealed partial class DownloaderPage : KopuzPage
             searching?.Cancel();
             using var mine = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
             searching = mine;
-            status.Text = "Searching…";
+            status.Text = WireText.T("Searching…");
             results.Children.Clear();
             try
             {
@@ -227,7 +230,7 @@ public sealed partial class DownloaderPage : KopuzPage
                     });
                     var get = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(get, $"Download {candidate.Title}");
-                    ToolTipService.SetToolTip(get, "Download");
+                    ToolTipService.SetToolTip(get, WireText.T("Download"));
                     get.Click += async (_, _) =>
                     {
                         get.IsEnabled = false;

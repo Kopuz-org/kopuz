@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 namespace Kopuz;
 
 /// <summary>What every page can reach: the daemon, the active source, favorites, playlists, navigation and notices.</summary>
-internal static class Session
+internal static partial class Session
 {
     private static DispatcherQueueTimer? _refresh;
     private static CancellationTokenSource? _load;
@@ -74,6 +74,7 @@ internal static class Session
             Source = null;
             Sources = [];
             FavoritesKnown = false;
+            InvalidateRatings();
             SourceChanged?.Invoke();
         };
     }
@@ -90,7 +91,9 @@ internal static class Session
             var sources = await Daemon.Api.GetSourcesAsync(new GetSourcesRequest(), cancellationToken: token);
             if (token.IsCancellationRequested) return;
             Sources = sources.Sources;
-            Source = sources.Sources.FirstOrDefault(source => source.Active);
+            var active = sources.Sources.FirstOrDefault(source => source.Active);
+            if (active?.Id != Source?.Id) InvalidateRatings();
+            Source = active;
             SourceChanged?.Invoke();
             // Pages read playlists and favorites as they load, so announce the library once those are in.
             await Task.WhenAll(RefreshFavoritesAsync(token), RefreshPlaylistsAsync(token), RefreshNetworkAsync(token), RefreshGenresAsync(token), RefreshConfigAsync());
@@ -222,6 +225,25 @@ internal static class Session
     public static void Error(RpcException error)
     {
         if (error.StatusCode != StatusCode.Cancelled) Notify(error.Status.Detail, InfoBarSeverity.Error);
+    }
+
+    /// <summary>Applies one config edit, reporting a refusal (a pinned or invalid setting) or a failure as a notice;
+    /// true only when the daemon applied it. A successful RPC can still carry a refusal.</summary>
+    public static async Task<bool> Edit(ConfigEdit edit)
+    {
+        try
+        {
+            var report = await Daemon.Api.EditConfigAsync(new EditConfigRequest { Edits = { edit } }, cancellationToken: Lifetime);
+            var refused = report.Outcomes.FirstOrDefault(outcome => outcome.OutcomeCase != EditOutcome.OutcomeOneofCase.Applied);
+            if (refused is null) return true;
+            Notify(refused.Invalid?.Reason ?? "That setting is managed elsewhere and can't change here.", InfoBarSeverity.Warning);
+            return false;
+        }
+        catch (RpcException error)
+        {
+            Error(error);
+            return false;
+        }
     }
 
     /// <summary>Runs a daemon call, reporting its failure as a notice; false when it failed.</summary>

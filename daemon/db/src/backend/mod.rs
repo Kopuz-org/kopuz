@@ -86,22 +86,18 @@ pub(crate) struct ImmediateTx {
 }
 
 pub(crate) async fn begin_immediate(pool: &SqlitePool) -> Result<ImmediateTx, DbError> {
-    let mut conn = pool.acquire().await?;
-    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
-    Ok(ImmediateTx { conn: Some(conn) })
+    let mut tx = ImmediateTx {
+        conn: Some(pool.acquire().await?),
+    };
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *tx).await?;
+    Ok(tx)
 }
 
 impl ImmediateTx {
     pub(crate) async fn commit(mut self) -> Result<(), DbError> {
-        let mut conn = self.conn.take().expect("live until commit or drop");
-        match sqlx::query("COMMIT").execute(&mut *conn).await {
-            Ok(_) => Ok(()),
-            // A refused commit leaves the transaction open on the connection.
-            Err(error) => {
-                drop(conn.detach());
-                Err(error.into())
-            }
-        }
+        sqlx::query("COMMIT").execute(&mut *self).await?;
+        drop(self.conn.take());
+        Ok(())
     }
 }
 
@@ -524,6 +520,17 @@ impl Storage for Native {
         cfg_store::write_integration_credential(&mut conn, key, value).await
     }
 
+    async fn set_integration_credentials(
+        &self,
+        changes: &[(String, String)],
+    ) -> Result<(), DbError> {
+        let mut tx = begin_immediate(&self.pool()).await?;
+        for (key, value) in changes {
+            cfg_store::write_integration_credential(&mut tx, key, value).await?;
+        }
+        tx.commit().await
+    }
+
     async fn set_playback_state(&self, volume: f32, muted: bool) -> Result<(), DbError> {
         cfg_store::set_playback_state(&self.pool(), volume, muted).await
     }
@@ -838,6 +845,7 @@ impl Storage for Native {
         hlc_ms: i64,
         payload_json: &str,
         created_at: i64,
+        key_fingerprint: &str,
     ) -> Result<u64, DbError> {
         hub_sync::enqueue_op(
             &self.pool(),
@@ -847,20 +855,31 @@ impl Storage for Native {
             hlc_ms,
             payload_json,
             created_at,
+            key_fingerprint,
         )
         .await
     }
 
-    async fn hub_sync_pending_ops(&self, limit: u32) -> Result<Vec<crate::HubOutboxOp>, DbError> {
-        hub_sync::pending_ops(&self.pool(), limit).await
+    async fn hub_sync_pending_ops(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::HubOutboxOp>, DbError> {
+        hub_sync::pending_ops(&self.pool(), user_id, hub_url, limit).await
     }
 
-    async fn hub_sync_pending_count(&self) -> Result<u64, DbError> {
-        hub_sync::pending_count(&self.pool()).await
+    async fn hub_sync_pending_count(&self, user_id: &str, hub_url: &str) -> Result<u64, DbError> {
+        hub_sync::pending_count(&self.pool(), user_id, hub_url).await
     }
 
-    async fn hub_sync_ack_outbox(&self, max_client_seq: u64) -> Result<(), DbError> {
-        hub_sync::ack_outbox(&self.pool(), max_client_seq).await
+    async fn hub_sync_ack_outbox(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        max_client_seq: u64,
+    ) -> Result<(), DbError> {
+        hub_sync::ack_outbox(&self.pool(), user_id, hub_url, max_client_seq).await
     }
 
     async fn hub_sync_lww_wins(

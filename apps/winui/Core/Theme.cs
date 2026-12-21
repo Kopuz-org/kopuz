@@ -1,3 +1,4 @@
+using Grpc.Core;
 using Kopuz.V1;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -38,9 +39,39 @@ public sealed record Palette(string Name, bool Dark, string Bg, string Raised, s
         new("ayu-light", false, "#fafafa", "#f3f3f3", "#d8d8d8", "#5c6166", "#697079", "#399ee6", "#55b4d4", "#399ee6", "#f0f0f0", "#a37acc", "#9063b8", "#86b300", "#f07171"),
         new("one-light", false, "#fafafa", "#f0f0f0", "#d3d5db", "#383a42", "#696c77", "#4078f2", "#0184bc", "#4078f2", "#ecedf0", "#a626a4", "#9118a1", "#50a14f", "#e45649"),
         new("gruvbox-light", false, "#f2e5bc", "#f9f5d7", "#d5c4a1", "#3c3836", "#665c54", "#458588", "#076678", "#458588", "#ebdbb2", "#8f3f71", "#b16286", "#79740e", "#cc241d"),
+        new("flexoki", true, "#100f0f", "#1c1b1a", "#575653", "#cecdc3", "#878580", "#3aa99f", "#5abdac", "#4385be", "#100f0f", "#8b7ec8", "#5e409d", "#879a39", "#d14d41"),
+        new("flexoki-light", false, "#fffcf0", "#f2f0e5", "#cecdc3", "#100f0f", "#575653", "#24837b", "#3aa99f", "#205ea6", "#e6e4d9", "#5e409d", "#4f3685", "#66800b", "#af3029"),
     ];
 
     public static Palette Default => BuiltIn[0];
+
+    /// <summary>Live palette derived from the currently playing track's cover art.</summary>
+    public static Palette? Live { get; set; }
+
+    public static Palette FromAccent(string name, Color accent)
+    {
+        static string Hex(byte r, byte g, byte b) => $"#{r:x2}{g:x2}{b:x2}";
+        static byte Mix(byte a, byte b, double t) => (byte)Math.Clamp(Math.Round(a + (b - a) * t), 0, 255);
+        var softR = Mix(accent.R, 255, 0.25);
+        var softG = Mix(accent.G, 255, 0.25);
+        var softB = Mix(accent.B, 255, 0.25);
+        var altR = Mix(accent.R, 0, 0.22);
+        var altG = Mix(accent.G, 0, 0.22);
+        var altB = Mix(accent.B, 0, 0.22);
+        var deepR = Mix(accent.R, 0, 0.78);
+        var deepG = Mix(accent.G, 0, 0.78);
+        var deepB = Mix(accent.B, 0, 0.78);
+        var bgR = Mix(accent.R, 10, 0.92);
+        var bgG = Mix(accent.G, 10, 0.92);
+        var bgB = Mix(accent.B, 14, 0.92);
+        var raisedR = Mix(accent.R, 24, 0.86);
+        var raisedG = Mix(accent.G, 24, 0.86);
+        var raisedB = Mix(accent.B, 28, 0.86);
+        return new Palette(name, true, Hex(bgR, bgG, bgB), Hex(raisedR, raisedG, raisedB), "#64748b",
+            "#ffffff", "#a3b1c6", Hex(accent.R, accent.G, accent.B), Hex(softR, softG, softB),
+            Hex(altR, altG, altB), Hex(deepR, deepG, deepB), Hex(softR, softG, softB),
+            Hex(altR, altG, altB), "#22c55e", "#f87171");
+    }
 
     /// <summary>A custom theme's editor keys, falling back to the editor's defaults for any it leaves out.</summary>
     public static Palette FromCustom(string name, CustomTheme theme)
@@ -53,10 +84,11 @@ public sealed record Palette(string Name, bool Dark, string Bg, string Raised, s
             Get("highlight-dark", "#9d4edd"), Get("progress", "#5f8aff"), Get("danger", "#ff6b6b"));
     }
 
-    /// <summary>The palette a theme name resolves to; album-art and live start from the default, as in GPUI.</summary>
+    /// <summary>The palette a theme name resolves to; album-art and live use the extracted cover palette when available.</summary>
     public static Palette Resolve(string? name, Config? config)
     {
-        if (string.IsNullOrEmpty(name) || name is "album-art" or "live") return Default;
+        if (string.IsNullOrEmpty(name)) return Default;
+        if (name is "album-art" or "live") return Live ?? Default;
         if (BuiltIn.FirstOrDefault(palette => palette.Name == name) is { } builtIn) return builtIn;
         if (config?.CustomThemes is { } custom && custom.TryGetValue(name, out var theme)) return FromCustom(name, theme);
         return Default;
@@ -66,6 +98,9 @@ public sealed record Palette(string Name, bool Dark, string Bg, string Raised, s
     {
         "default" => "Kopuz",
         "album-art" => "Album art",
+        "live" => "Live",
+        "flexoki" => "Flexoki",
+        "flexoki-light" => "Flexoki Light",
         "default-light" => "Kopuz Light",
         "amoled" => "AMOLED",
         "onedarkpro" => "One Dark Pro",
@@ -127,8 +162,11 @@ internal static class Theme
 
     /// <summary>Fills <paramref name="resources"/> with the brushes for one look; the caller re-themes the tree after.</summary>
     private static ResourceDictionary? Overrides;
-
     private static bool _dark;
+    private static readonly Windows.UI.ViewManagement.AccessibilitySettings Accessibility = new();
+
+    /// <summary>Whether Windows High Contrast is on, in which case the system colours replace every palette.</summary>
+    public static bool HighContrast => Accessibility.HighContrast;
 
     /// <summary>Raised after <see cref="Fill"/> swaps the brushes, for views that hold resolved brushes.</summary>
     public static event Action? Changed;
@@ -138,16 +176,18 @@ internal static class Theme
     public static Brush Brush(string key, bool dark)
     {
         if (dark == _dark) return Brush(key);
+        if (Accessibility.HighContrast) return (Brush)Application.Current.Resources[key];
         var saved = _dark;
         _dark = dark;
         try { return Themed(Application.Current.Resources, key) as Brush ?? (Brush)Application.Current.Resources[key]; }
         finally { _dark = saved; }
     }
 
-    /// <summary>A theme brush as the window shows it: the look's override where it sets one, else the variant of the
-    /// window's theme, which can differ from the app's when Windows look picks Light or Dark explicitly.</summary>
+    /// <summary>A theme brush as the window shows it: system resources in High Contrast, else the look's override, else
+    /// the variant of the window's theme, which can differ from the app's when Windows look picks Light or Dark.</summary>
     public static Brush Brush(string key)
     {
+        if (Accessibility.HighContrast) return (Brush)Application.Current.Resources[key];
         if (Overrides is not null && Overrides.TryGetValue(key, out var value) && value is Brush brush) return brush;
         return Themed(Application.Current.Resources, key) as Brush ?? (Brush)Application.Current.Resources[key];
     }
@@ -169,6 +209,13 @@ internal static class Theme
     {
         _dark = dark;
         resources.ThemeDictionaries.Clear();
+        resources.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
+        if (Accessibility.HighContrast)
+        {
+            Overrides = null;
+            Changed?.Invoke();
+            return;
+        }
         var themed = new ResourceDictionary();
         Toggles(themed, palette, dark);
         if (palette is not null) Kopuz(themed, palette);
@@ -178,6 +225,22 @@ internal static class Theme
     }
 
     private static SolidColorBrush Brush(Color color) => new(color);
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Linear(byte channel)
+        {
+            var value = channel / 255.0;
+            return value <= 0.03928 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+    }
+
+    private static double Contrast(Color a, Color b)
+    {
+        var (light, dark) = (Math.Max(RelativeLuminance(a), RelativeLuminance(b)), Math.Min(RelativeLuminance(a), RelativeLuminance(b)));
+        return (light + 0.05) / (dark + 0.05);
+    }
 
     private static Color Alpha(Color color, double alpha) => Color.FromArgb((byte)Math.Round(255 * alpha), color.R, color.G, color.B);
 
@@ -195,14 +258,14 @@ internal static class Theme
         themed["ToggleButtonForegroundCheckedPressed"] = Brush(Alpha(lit, .8));
         foreach (var key in new[] { "ToggleButtonBorderBrushChecked", "ToggleButtonBorderBrushCheckedPointerOver", "ToggleButtonBorderBrushCheckedPressed" })
             themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
-        // No accent bar beside the selected sidebar item: the soft highlight behind it marks it.
-        // No underline under the selected tab either; a soft highlight marks it.
-        themed["SelectorBarItemPillFill"] = Brush(Color.FromArgb(0, 0, 0, 0));
+        // No accent bar beside a selected sidebar item, list row or tab: a soft highlight behind it marks it, as the
+        // user chose. Kept here, after any palette, so no theme brings the bars back.
+        foreach (var key in new[] { "NavigationViewSelectionIndicatorForeground", "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush",
+                     "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush", "SelectorBarItemPillFill" })
+            themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
         themed["SelectorBarItemBackgroundSelected"] = Brush(Alpha(ink, .06));
         themed["SelectorBarItemBackgroundPointerOver"] = Brush(Alpha(ink, .04));
         themed["SelectorBarItemBackgroundPressed"] = Brush(Alpha(ink, .03));
-        foreach (var key in new[] { "NavigationViewSelectionIndicatorForeground", "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush", "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush" })
-            themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
     }
 
     private static void Kopuz(ResourceDictionary themed, Palette palette)
@@ -213,7 +276,8 @@ internal static class Theme
         var muted = Palette.Parse(palette.TextMuted);
         var accent = Palette.Parse(palette.Accent);
         var soft = Palette.Parse(palette.AccentSoft);
-        var onAccent = Palette.Luminance(accent) > 0.55 ? Color.FromArgb(255, 0, 0, 0) : Color.FromArgb(255, 255, 255, 255);
+        var onAccent = Contrast(accent, Color.FromArgb(255, 0, 0, 0)) >= Contrast(accent, Color.FromArgb(255, 255, 255, 255))
+            ? Color.FromArgb(255, 0, 0, 0) : Color.FromArgb(255, 255, 255, 255);
         void Set(Color color, params string[] keys)
         {
             foreach (var key in keys) themed[key] = Brush(color);
@@ -267,6 +331,7 @@ internal static class Theme
         Set(Alpha(Palette.Parse(palette.Progress), .15), "SystemFillColorSuccessBackgroundBrush");
         Set(Alpha(accent, .12), "SystemFillColorAttentionBackgroundBrush");
         Set(accent, "SystemFillColorAttentionBrush");
+        themed["SolidBackgroundFillColorBase"] = bg;
         themed["SystemAccentColor"] = accent;
         themed["SystemAccentColorLight1"] = soft;
         themed["SystemAccentColorLight2"] = soft;
@@ -274,5 +339,56 @@ internal static class Theme
         themed["SystemAccentColorDark1"] = Palette.Parse(palette.AccentAlt);
         themed["SystemAccentColorDark2"] = Palette.Parse(palette.AccentAlt);
         themed["SystemAccentColorDark3"] = Palette.Parse(palette.AccentDeep);
+    }
+
+    /// <summary>Extracts a vivid accent color from the playing track's artwork for album-art / live themes.</summary>
+    public static async Task<Palette?> ExtractTrackPaletteAsync(TrackInfo? track, string mode, CancellationToken token)
+    {
+        if (track?.Artwork is null || !Session.Daemon.Connected) return null;
+        try
+        {
+            using var response = Session.Daemon.Api.GetArtwork(new ArtworkRequest { Track = track.Key, Hq = false }, cancellationToken: token);
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await foreach (var chunk in response.ResponseStream.ReadAllAsync(token))
+            {
+                if (stream.Size + (ulong)chunk.Data.Length > 4 * 1024 * 1024) return null;
+                await stream.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(chunk.Data.ToByteArray()));
+            }
+            if (stream.Size == 0) return null;
+            stream.Seek(0);
+            var decoder = await global::Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            var transform = new global::Windows.Graphics.Imaging.BitmapTransform { ScaledWidth = 24, ScaledHeight = 24 };
+            var pixels = (await decoder.GetPixelDataAsync(
+                global::Windows.Graphics.Imaging.BitmapPixelFormat.Rgba8,
+                global::Windows.Graphics.Imaging.BitmapAlphaMode.Ignore,
+                transform,
+                global::Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation,
+                global::Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage)).DetachPixelData();
+            Color best = Color.FromArgb(255, 217, 132, 47);
+            double bestScore = -1;
+            for (var i = 0; i + 3 < pixels.Length; i += 4)
+            {
+                var r = pixels[i];
+                var g = pixels[i + 1];
+                var b = pixels[i + 2];
+                var max = Math.Max(r, Math.Max(g, b));
+                var min = Math.Min(r, Math.Min(g, b));
+                if (max < 48) continue;
+                var sat = (max - min) / (double)max;
+                var lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+                if (lum < 0.15 || lum > 0.88) continue;
+                var score = sat * (1.0 - Math.Abs(lum - 0.55));
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = Color.FromArgb(255, r, g, b);
+                }
+            }
+            return Palette.FromAccent(mode, best);
+        }
+        catch (Exception error) when (error is Grpc.Core.RpcException or OperationCanceledException or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
     }
 }

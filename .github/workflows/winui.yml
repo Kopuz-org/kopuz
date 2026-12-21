@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - "apps/winui/**"
+      - "scripts/check_winui_locales.ps1"
       - "shared/proto/proto/**"
       - ".github/workflows/winui.yml"
   push:
     branches: [master]
     paths:
       - "apps/winui/**"
+      - "scripts/check_winui_locales.ps1"
       - "shared/proto/proto/**"
       - ".github/workflows/winui.yml"
 
@@ -33,6 +35,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - name: Check WinUI locales against en.ftl
+        shell: pwsh
+        run: ./scripts/check_winui_locales.ps1
       - name: Build
         run: dotnet build apps/winui/Kopuz.WinUI.csproj -c Release -p:Platform=${{ matrix.platform }}
       - uses: actions/upload-artifact@v4

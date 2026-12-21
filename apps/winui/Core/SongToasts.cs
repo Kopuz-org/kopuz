@@ -75,7 +75,9 @@ internal static class SongToasts
         if (generation != _generation) return;
         try
         {
-            AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask().Wait(500);
+            await Task.WhenAny(AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask(), Task.Delay(500));
+            // A newer track's call may have shown while this one waited; it must not be replaced by an older one.
+            if (generation != _generation) return;
             AppNotificationManager.Default.Show(builder.BuildNotification());
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException or AggregateException)

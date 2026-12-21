@@ -7,7 +7,7 @@
         <!-- Where the list can't be sorted the headers are disabled buttons; keep them plain text rather than grey boxes. -->
         <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent" />
         <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent" />
-        <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="TextFillColorSecondaryBrush" />
+        <ThemeResource x:Key="ButtonForegroundDisabled" ResourceKey="TextFillColorSecondaryBrush" />
         <Style x:Key="HeaderButton" TargetType="Button" BasedOn="{StaticResource SubtleButton}">
             <Setter Property="Padding" Value="0,4" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -48,7 +48,7 @@
                 </StackPanel>
             </Button>
             <FontIcon Grid.Column="6" Glyph="&#xE823;" FontSize="12" HorizontalAlignment="Right"
-                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.Name="Length" />
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.Name="Duration" />
         </Grid>
     </Grid>
 </UserControl>

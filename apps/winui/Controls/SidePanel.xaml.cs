@@ -233,8 +233,11 @@ public sealed partial class SidePanel : UserControl
     private void OnShuffleUpcoming(object sender, RoutedEventArgs args) =>
         Edit(new QueueEditRequest { ShuffleUpcoming = new QueueEditRequest.Types.ShuffleUpcoming() });
 
-    private void OnClearUpcoming(object sender, RoutedEventArgs args) =>
+    private async void OnClearUpcoming(object sender, RoutedEventArgs args)
+    {
+        if (!await Dialogs.ConfirmAsync("Clear upcoming queue?", "This removes all upcoming songs from the queue.", "Clear")) return;
         Edit(new QueueEditRequest { ClearUpcoming = new QueueEditRequest.Types.ClearUpcoming() });
+    }
 
     private void OnRestoreQueue(object sender, RoutedEventArgs args) =>
         Edit(new QueueEditRequest { UndoReplace = new QueueEditRequest.Types.UndoReplace() });
