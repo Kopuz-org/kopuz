@@ -839,6 +839,97 @@ impl MediaSource for YtSource {
         })
     }
 
+    async fn remote_listens(&self) -> Result<Vec<super::RemoteListen>, SourceError> {
+        if self.client.cookies().is_none() {
+            return Ok(Vec::new());
+        }
+        // Cap routine polling to recent pages and early-stop only after a streak
+        // of consecutive seen tracks so replaying an older track does not hide
+        // newer listens directly below it; full multi-year backfills come from
+        // Takeout import.
+        const MAX_HISTORY_PAGES: usize = 3;
+        const MAX_CONSECUTIVE_SEEN: usize = 10;
+        let seen: std::collections::HashSet<String> = self
+            .db
+            .meta_get(self.source.as_str(), super::REMOTE_LISTEN_SEEN_KIND)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+
+        let mut page = self.browse_page(browse::HISTORY, None).await?;
+        let mut out = Vec::new();
+        let mut pages = 0usize;
+        let mut consecutive_seen = 0usize;
+        let mut hit_seen = false;
+        for page_num in 0..MAX_HISTORY_PAGES {
+            pages += 1;
+            'shelves: for shelf in &page.shelves {
+                for item in &shelf.items {
+                    let track = match item {
+                        discover::DiscoverItem::Song(t, _)
+                        | discover::DiscoverItem::Video(t, _) => t,
+                        _ => continue,
+                    };
+                    let key = track.id.key().into_owned();
+                    if key.is_empty() || track.title.is_empty() {
+                        continue;
+                    }
+                    if seen.contains(&key) {
+                        consecutive_seen += 1;
+                        if consecutive_seen >= MAX_CONSECUTIVE_SEEN {
+                            hit_seen = true;
+                            break 'shelves;
+                        }
+                        continue;
+                    }
+                    consecutive_seen = 0;
+                    let duration_ms = track.duration.saturating_mul(1000);
+                    out.push(super::RemoteListen {
+                        track_key: key.clone(),
+                        title: track.title.clone(),
+                        artist: track.artist.clone(),
+                        artist_key: None,
+                        album: track.album.clone(),
+                        album_artist: String::new(),
+                        album_id: track.album_id.clone(),
+                        duration_ms,
+                        played_at: None,
+                        utc_offset: None,
+                        seen_key: key,
+                    });
+                }
+            }
+            if hit_seen {
+                break;
+            }
+            let next_token = page
+                .continuation
+                .take()
+                .or_else(|| page.shelves.iter_mut().find_map(|s| s.continuation.take()));
+            let Some(token) = next_token.filter(|_| page_num + 1 < MAX_HISTORY_PAGES) else {
+                break;
+            };
+            match self.browse_page(browse::HISTORY, Some(&token)).await {
+                Ok(next) => page = next,
+                Err(error) => {
+                    tracing::debug!(%error, page_num, "yt.history continuation stopped");
+                    break;
+                }
+            }
+        }
+        tracing::info!(
+            pages,
+            items = out.len(),
+            hit_seen,
+            "yt.history remote_listens fetched"
+        );
+        Ok(out)
+    }
+
     async fn validate(&self) -> AuthOutcome {
         match self.client.check_session().await {
             SessionCheck::Valid => AuthOutcome::Valid,
