@@ -260,7 +260,7 @@ output_path = "~/.config/kopuz/matugen.json"
 The Qt layout lives in the daemon's `qt` frontend preferences. Changing it leaves the
 GPUI layout intact. Home remembers separate shelf orders for library and catalog sources.
 Choose Customize Home to reorder or hide shelves, resize the featured album, or
-switch Listen now between cards and rows. Quick dial starts hidden.
+switch Listen now between cards and rows.
 
 Run `just qt test` from the repository root for the offscreen suite and Rust tests,
 including the HTTP bridge against an isolated daemon. It builds a release daemon

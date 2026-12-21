@@ -182,28 +182,40 @@ Rectangle {
             visible: setup.wide
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: Theme.spacing.extraLarge
+            Layout.preferredWidth: Theme.minimumPageWidth / 3
             Layout.maximumWidth: Theme.minimumPageWidth / 3
-            Layout.fillWidth: true
-            spacing: Theme.spacing.large
+            spacing: Theme.material ? Theme.spacing.small : Theme.spacing.large
             Repeater {
                 model: setup.steps
-                delegate: RowLayout {
+                delegate: Rectangle {
                     id: railStep
                     required property int index
                     required property string modelData
                     readonly property bool current: index === setup.stage
-                    spacing: Theme.spacing.larger
-                    AppText {
-                        text: railStep.index + 1
-                        color: parent.current ? Theme.primaryText : Theme.m3onSurfaceVariant
-                        font.weight: Font.DemiBold
-                    }
-                    AppText {
-                        Layout.fillWidth: true
-                        text: parent.modelData
-                        color: parent.current ? Theme.primaryText : Theme.m3onSurfaceVariant
-                        font.weight: parent.current ? Font.Bold : Font.Normal
-                        wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    implicitWidth: stepRow.implicitWidth + (Theme.material ? Theme.navInset * 2 : 0)
+                    implicitHeight: stepRow.implicitHeight + (Theme.material ? Theme.spacing.normal * 2 : 0)
+                    radius: Theme.material ? height / 2 : 0
+                    color: Theme.material && current ? Theme.secondaryContainer : "transparent"
+                    Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+                    RowLayout {
+                        id: stepRow
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.material ? Theme.navInset : 0
+                        anchors.rightMargin: Theme.material ? Theme.navInset : 0
+                        spacing: Theme.spacing.larger
+                        AppText {
+                            text: railStep.index + 1
+                            color: railStep.current ? (Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText) : Theme.m3onSurfaceVariant
+                            font.weight: Font.DemiBold
+                        }
+                        AppText {
+                            Layout.fillWidth: true
+                            text: railStep.modelData
+                            color: railStep.current ? (Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText) : Theme.m3onSurfaceVariant
+                            font.weight: railStep.current ? Font.Bold : Font.Normal
+                            wrapMode: Text.Wrap
+                        }
                     }
                 }
             }
