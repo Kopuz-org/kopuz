@@ -561,6 +561,7 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         discord_presence_hide_details: Some(integrations.discord_presence_hide_details),
         discord_presence_hide_remote: Some(integrations.discord_presence_hide_remote),
         discord_presence_provider_links: Some(integrations.discord_presence_provider_links),
+        discord_presence_own_cover_only: Some(integrations.discord_presence_own_cover_only),
         discord_presence_cover_server: Some(integrations.discord_presence_cover_server.clone()),
     }
 }
@@ -656,6 +657,7 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
             discord_presence_hide_details: value.discord_presence_hide_details.unwrap_or(false),
             discord_presence_hide_remote: value.discord_presence_hide_remote.unwrap_or(false),
             discord_presence_provider_links: value.discord_presence_provider_links.unwrap_or(true),
+            discord_presence_own_cover_only: value.discord_presence_own_cover_only.unwrap_or(false),
             discord_presence_cover_server: value
                 .discord_presence_cover_server
                 .clone()

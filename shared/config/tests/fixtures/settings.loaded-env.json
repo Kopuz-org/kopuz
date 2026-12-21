@@ -38,6 +38,7 @@
   "discord_presence_hide_remote": false,
   "discord_presence_listen_button": true,
   "discord_presence_name_template": "Kopuz",
+  "discord_presence_own_cover_only": false,
   "discord_presence_provider_links": true,
   "discord_presence_show_album": true,
   "discord_presence_small_badge": "Off",

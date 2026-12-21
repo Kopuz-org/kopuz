@@ -1291,11 +1291,15 @@ impl DiscordSmallBadge {
     }
 }
 
-fn optional_http_url(value: &str, ctx: &()) -> garde::Result {
-    if value.trim().is_empty() {
-        return Ok(());
+fn optional_http_urls(value: &str, ctx: &()) -> garde::Result {
+    for entry in value
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+    {
+        http_url(entry, ctx)?;
     }
-    http_url(value, ctx)
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, garde::Validate)]
@@ -1339,9 +1343,13 @@ pub struct Integrations {
     #[serde(default = "default_true")]
     #[garde(skip)]
     pub discord_presence_provider_links: bool,
-    /// Optional self-hosted image upload endpoint used before public temporary hosts for Discord cover uploads.
+    /// Skip MusicBrainz and iTunes lookup and upload only the track's own cover art when cover upload is enabled.
     #[serde(default)]
-    #[garde(custom(optional_http_url))]
+    #[garde(skip)]
+    pub discord_presence_own_cover_only: bool,
+    /// Optional comma- or whitespace-separated custom image upload URLs tried in order before built-in temporary hosts.
+    #[serde(default)]
+    #[garde(custom(optional_http_urls))]
     pub discord_presence_cover_server: String,
     #[serde(default = "default_radio_registries")]
     #[garde(skip)]
@@ -1376,6 +1384,7 @@ impl Default for Integrations {
             discord_presence_hide_details: false,
             discord_presence_hide_remote: false,
             discord_presence_provider_links: true,
+            discord_presence_own_cover_only: false,
             discord_presence_cover_server: String::new(),
             radio_registries: default_radio_registries(),
             scrobble_threshold_percent: default_scrobble_threshold_percent(),

@@ -67,12 +67,38 @@ fn clamp_asset_text(text: &str) -> Option<&str> {
 }
 
 #[cfg(not(target_os = "android"))]
+fn clamp_rpc_text<'a>(text: &'a str, fallback: &'a str) -> &'a str {
+    let trimmed = text.trim();
+    let count = trimmed.chars().count();
+    if count < 2 {
+        return fallback;
+    }
+    if count > 128 {
+        let end = trimmed
+            .char_indices()
+            .nth(128)
+            .map_or(trimmed.len(), |(idx, _)| idx);
+        &trimmed[..end]
+    } else {
+        trimmed
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 impl StoredActivity {
     fn as_activity(&self) -> activity::Activity<'_> {
+        let details = clamp_rpc_text(&self.details, "Listening to music");
+        let state = clamp_rpc_text(&self.state, "Kopuz");
+        let name = self.name.as_deref().and_then(clamp_asset_text);
+        let display_type = if name.is_some() {
+            activity::StatusDisplayType::Name
+        } else {
+            activity::StatusDisplayType::State
+        };
         let mut act = activity::Activity::new()
-            .details(&self.details)
-            .state(&self.state)
-            .status_display_type(activity::StatusDisplayType::State)
+            .details(details)
+            .state(state)
+            .status_display_type(display_type)
             .activity_type(activity::ActivityType::Listening);
 
         if let Some((start, end)) = self.timestamps {
@@ -83,7 +109,7 @@ impl StoredActivity {
             act = act.timestamps(timestamps);
         }
 
-        if let Some(ref name) = self.name {
+        if let Some(name) = name {
             act = act.name(name);
         }
 
@@ -198,6 +224,12 @@ impl Presence {
         inner.last_activity = Some(stored);
 
         if inner.client.is_none() {
+            if inner
+                .next_retry
+                .is_some_and(|retry_at| Instant::now() < retry_at)
+            {
+                return Err("Discord IPC reconnect cooling down".into());
+            }
             if !self.try_connect(&mut inner) {
                 return Err("Discord IPC unavailable".into());
             }
