@@ -88,7 +88,7 @@ QtObject {
             Api.t("settings_group_output"), Api.t("output_device"),
             (Store.config.outputDevice || Store.config.exclusiveOutput) && Api.t("mac_exclusive_access"),
             Api.t("sample_rate"), Api.t("mac_when_the_output_device_changes"), Api.t("mac_channels"), Api.t("mac_transitions"),
-            Api.t("crossfade"), Store.config.crossfadeSeconds > 0 && Api.t("smart_crossfade"), Api.t("mac_previous_button"),
+            Api.t("crossfade"), Store.config.crossfadeSeconds > 0 && Api.t("smart_crossfade"), Api.t("soft_switch"), Api.t("mac_previous_button"),
             !Desktop.touchNavigation && Api.t("volume_scroll_step"),
             Api.t("settings_group_streaming"),
             (Store.capabilities.streamQuality) && Api.t("library_column_quality"), Api.t("mac_autoplay"),

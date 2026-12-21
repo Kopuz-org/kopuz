@@ -75,6 +75,12 @@ SettingsPane {
             objectName: "smartCrossfade"
             visible: Store.config.crossfadeSeconds > 0
         }
+        SettingSwitch {
+            title: Api.t("soft_switch")
+            subtitle: Api.t("soft_switch_description")
+            setting: "softSwitch"
+            objectName: "softSwitch"
+        }
         SettingChoice {
             title: Api.t("mac_previous_button")
             setting: "backBehavior"

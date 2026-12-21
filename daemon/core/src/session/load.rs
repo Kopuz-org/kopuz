@@ -4,6 +4,8 @@
 use super::*;
 use server::source::Opened;
 
+const SOFT_SWITCH_FADE: Duration = Duration::from_millis(450);
+
 impl Session {
     /// Two-phase load pipeline. Classification is mutation-free except stale
     /// offline-cache eviction; only after every early bail do we cancel the
@@ -27,28 +29,34 @@ impl Session {
         }
         let track_key = track.id.uid();
         let (restore_seek, clear_pending_resume) = self.pending_resume_seek(&track);
-        let transition =
-            if !allow_crossfade || restore_seek.is_some_and(|position| !position.is_zero()) {
-                Transition::Immediate
-            } else if self.should_crossfade(Some(&track)) {
-                Transition::Crossfade(Duration::from_secs(
-                    self.settings.playback.crossfade_seconds as u64,
-                ))
-            } else if self.should_play_gapless(Some(&track)) {
-                Transition::Gapless
-            } else {
-                Transition::Immediate
-            };
+        let soft_switch = !allow_crossfade
+            && self.settings.playback.soft_switch
+            && self.phase == ApiPhase::Playing
+            && restore_seek.is_none_or(|position| position.is_zero())
+            && self.pending_transition.is_none();
+        let transition = if soft_switch {
+            Transition::Crossfade(SOFT_SWITCH_FADE)
+        } else if !allow_crossfade || restore_seek.is_some_and(|position| !position.is_zero()) {
+            Transition::Immediate
+        } else if self.should_crossfade(Some(&track)) {
+            Transition::Crossfade(Duration::from_secs(
+                self.settings.playback.crossfade_seconds as u64,
+            ))
+        } else if self.should_play_gapless(Some(&track)) {
+            Transition::Gapless
+        } else {
+            Transition::Immediate
+        };
         // A planned mix fades for its own length; the engine refuses it rather
         // than start it otherwise.
         let staged = self
             .mixes
             .take_staged(&track.id.key())
-            .filter(|_| matches!(transition, Transition::Crossfade(_)));
+            .filter(|_| allow_crossfade && matches!(transition, Transition::Crossfade(_)));
         let transition = staged
             .as_ref()
             .map_or(transition, |staged| Transition::Crossfade(staged.length));
-        let deferred = transition != Transition::Immediate;
+        let deferred = allow_crossfade && transition != Transition::Immediate;
         let item_ref = PlaybackItemRef::from_id(&track.id);
         let is_radio = item_ref.is_radio();
         let is_server = item_ref.is_server();
@@ -263,7 +271,7 @@ impl Session {
         };
 
         if !deferred {
-            if is_server || is_radio {
+            if (is_server || is_radio) && !soft_switch {
                 // Remote resolution deliberately silences the old session;
                 // local files switch seamlessly inside the engine.
                 self.player.stop_for_transition();
@@ -365,6 +373,7 @@ impl Session {
         let mix = self.mixes.take_incoming(prepared.token);
         let leading_silence = match mix {
             Some(_) => LeadingSilence::Keep,
+            None if self.pending_transition.is_none() => LeadingSilence::Keep,
             None => self.leading_silence_for(prepared.transition),
         };
         self.player.load(LoadArgs {
@@ -471,7 +480,7 @@ impl Session {
                     } else {
                         self.commit_transition(finished.token);
                     }
-                } else if !outcome.crossfaded && !outcome.gapless {
+                } else if !outcome.gapless {
                     self.player.commit_now_playing(finished.token);
                 }
                 self.maybe_record_recent();

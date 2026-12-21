@@ -265,8 +265,7 @@ impl HubService {
                     refused = Some("the signed-in account changed while saving the key");
                 } else if !replace
                     && !verified
-                    && Self::decode_account_key(&creds.hub)
-                        .is_some_and(|existing| existing != *key)
+                    && Self::decode_account_key(&creds.hub).is_some_and(|existing| existing != *key)
                 {
                     refused = Some("this device already has an encryption key for this account");
                 } else {

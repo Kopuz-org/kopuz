@@ -14,6 +14,7 @@
   "cover_fetch_strategy": "MusicBrainzOnly",
   "crossfade_seconds": 4,
   "smart_crossfade": true,
+  "soft_switch": false,
   "custom_background_path": "/home/me/Pictures/wall.png",
   "custom_font_path": "",
   "custom_themes": {

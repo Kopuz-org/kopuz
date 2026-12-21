@@ -404,6 +404,11 @@ Rectangle {
                     SetupAppearance { visible: setup.step === 4 }
                     SettingsCard {
                         visible: setup.step === 5
+                        SettingSwitch {
+                            title: Api.t("soft_switch")
+                            subtitle: Api.t("soft_switch_description")
+                            setting: "softSwitch"
+                        }
                         SettingChoice {
                             title: Api.t("back_behavior")
                             setting: "backBehavior"

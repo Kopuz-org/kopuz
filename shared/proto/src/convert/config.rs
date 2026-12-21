@@ -438,6 +438,7 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         skip_sponsors: playback.skip_sponsors,
         pause_watch_history: playback.pause_watch_history,
         smart_crossfade: Some(playback.smart_crossfade),
+        soft_switch: Some(playback.soft_switch),
         player_bar_position: player_bar_position_to_proto(ui.player_bar_position) as i32,
         ui_style: ui_style_to_proto(ui.ui_style) as i32,
         settings_layout: settings_layout_to_proto(ui.settings_layout) as i32,
@@ -492,6 +493,7 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
             skip_sponsors: value.skip_sponsors,
             pause_watch_history: value.pause_watch_history,
             smart_crossfade: value.smart_crossfade.unwrap_or(true),
+            soft_switch: value.soft_switch.unwrap_or(false),
         },
         ui: config::Ui {
             theme: value.theme.clone(),

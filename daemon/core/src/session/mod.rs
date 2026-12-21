@@ -2961,6 +2961,17 @@ impl Session {
                 self.set_intent(PlaybackIntent::Committed { token: from_token });
             }
             _ => {
+                if let PlaybackIntent::Loading {
+                    deferred: false,
+                    from_token,
+                    ..
+                } = intent
+                    && from_token != 0
+                    && self.player.session_token() == from_token
+                {
+                    self.player.stop_for_transition();
+                    self.phase = ApiPhase::Idle;
+                }
                 self.set_intent(PlaybackIntent::Stopped);
                 if self.phase == ApiPhase::Ended {
                     self.player.pause();
