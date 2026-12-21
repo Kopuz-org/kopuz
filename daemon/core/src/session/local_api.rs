@@ -1035,6 +1035,18 @@ impl api::LibraryApi for LocalApi {
         }
     }
 
+    async fn listening_recap(
+        &self,
+        period: api::RecapPeriod,
+        all_sources: bool,
+        source: Option<String>,
+    ) -> Result<api::ListeningRecap, ApiError> {
+        match &self.library {
+            Some(library) => library.listening_recap(period, all_sources, source).await,
+            None => Err(ApiError::unsupported("no library service")),
+        }
+    }
+
     async fn listening_log(
         &self,
         all_sources: bool,
