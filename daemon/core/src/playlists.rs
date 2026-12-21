@@ -361,7 +361,8 @@ impl PlaylistService {
     /// Each page is written and announced before the next is fetched, so a
     /// long playlist fills in as it arrives rather than appearing all at once
     /// at the end -- and it does so for every frontend watching, not just the
-    /// one that asked. A staleness gate keeps revisiting a playlist free.
+    /// one that asked. Every visit pulls fresh contents so changes made
+    /// elsewhere show up at once.
     ///
     /// Gated on `sync`, not on the playlist ops. A local playlist has no
     /// remote to pull from: the default entry fetch answers with an empty
@@ -370,20 +371,6 @@ impl PlaylistService {
     pub async fn refresh(&self, id: &str) -> Result<(), ApiError> {
         let source = self.active_source();
         if !source.capabilities().sync {
-            return Ok(());
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs())
-            .unwrap_or_default();
-        let last: u64 = self
-            .db
-            .meta_get("pl_pull", id)
-            .await
-            .map_err(db_error)?
-            .and_then(|raw| raw.parse().ok())
-            .unwrap_or(0);
-        if last <= now && now - last < 15 * 60 {
             return Ok(());
         }
 
@@ -430,10 +417,6 @@ impl PlaylistService {
 
         source
             .sweep_playlist_tracks(id, epoch)
-            .await
-            .map_err(source_error)?;
-        source
-            .set_meta("pl_pull", id, &now.to_string())
             .await
             .map_err(source_error)?;
         self.session.invalidate(Table::Playlists);

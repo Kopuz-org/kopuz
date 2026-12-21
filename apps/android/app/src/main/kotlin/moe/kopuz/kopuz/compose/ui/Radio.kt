@@ -138,7 +138,7 @@ private fun StationRow(station: RadioStationInfo, viewModel: KopuzViewModel, onP
     val scope = rememberCoroutineScope()
     ListItem(
         modifier = Modifier.clickable { viewModel.playStation(station) },
-        headlineContent = { Text(station.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = { Text(t(station.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             val line = t(station.description).ifBlank { station.tagsList.take(3).joinToString(" · ") }
             if (line.isNotBlank()) Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -26,14 +26,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import kopuz.v1.KopuzOuterClass as K
 import moe.kopuz.kopuz.compose.KopuzViewModel
 import moe.kopuz.kopuz.compose.deleteTracks
@@ -41,7 +40,7 @@ import moe.kopuz.kopuz.compose.dontRecommend
 import moe.kopuz.kopuz.compose.rate
 import moe.kopuz.kopuz.compose.removeDownload
 import moe.kopuz.kopuz.compose.setStars
-import moe.kopuz.kopuz.compose.trackWebUrl
+import moe.kopuz.kopuz.compose.stats
 import moe.kopuz.kopuz.compose.updateMetadata
 
 /** A track dialog the menu opens; it outlives the menu, so the app holds it. */
@@ -63,7 +62,6 @@ fun TrackMenuExtras(
     open: (TrackDialog) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     if (capabilities.rate) {
         DropdownMenuItem(text = { Text(t("catalog_like")) }, leadingIcon = { Icon(Icons.Rounded.ThumbUp, null) }, onClick = {
             close()
@@ -88,7 +86,9 @@ fun TrackMenuExtras(
     }
     DropdownMenuItem(text = { Text(t("share")) }, leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = {
         close()
-        scope.launch { viewModel.fetch { trackWebUrl(track.key) }?.let { shareText(context, it) } ?: viewModel.notify(t("share_no_page")) }
+        viewModel.fetchTrackWebUrl(track) { url ->
+            if (url != null) shareText(context, url) else viewModel.notify(t("share_no_page"))
+        }
     })
     if (track.offline && capabilities.downloads) {
         DropdownMenuItem(text = { Text(t("remove_download")) }, leadingIcon = { Icon(Icons.Rounded.DownloadDone, null) }, onClick = {
@@ -127,14 +127,18 @@ fun TrackDialogHost(viewModel: KopuzViewModel, dialog: TrackDialog?, onDismiss: 
 
 @Composable
 private fun StarsDialog(viewModel: KopuzViewModel, track: K.TrackInfo, onDismiss: () -> Unit) {
-    var stars by remember { mutableIntStateOf(0) }
+    val ratings by produceState<Map<String, Int>>(emptyMap(), track.key) {
+        value = viewModel.fetch { stats() }?.ratingsMap.orEmpty()
+    }
+    var picked by remember(track.key) { mutableStateOf<Int?>(null) }
+    val stars = picked ?: ratings[track.key] ?: 0
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(track.title) },
         text = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 (1..5).forEach { n ->
-                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { stars = if (stars == n) 0 else n }) {
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { picked = if (stars == n) 0 else n }) {
                         Icon(if (n <= stars) Icons.Rounded.Star else Icons.Rounded.StarBorder, n.toString())
                     }
                 }

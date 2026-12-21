@@ -171,20 +171,14 @@ impl HubService {
     /// For the account's first device. Refuses to replace a key this device
     /// already holds, since that would orphan everything encrypted with it.
     pub async fn create_account_key(&self) -> Result<HubAccountKeyStatus, ApiError> {
-        if self.account_key().is_some() {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "this device already has an encryption key for this account",
-            ));
-        }
-        self.save_account_key(&crypto::generate_account_key())
+        self.save_account_key(&crypto::generate_account_key(), false)
             .await?;
         self.account_key_status().await
     }
 
     pub async fn import_account_key(&self, code: String) -> Result<HubAccountKeyStatus, ApiError> {
         let key = crypto::decode_recovery_code(&code)?;
-        self.save_account_key(&key).await?;
+        self.save_account_key(&key, true).await?;
         self.account_key_status().await
     }
 
@@ -195,18 +189,39 @@ impl HubService {
         Ok(crypto::encode_recovery_code(&key))
     }
 
-    async fn save_account_key(&self, key: &[u8; crypto::ACCOUNT_KEY_LEN]) -> Result<(), ApiError> {
+    /// Stores `key` for the signed-in account. The account and, without
+    /// `replace`, an existing key are both checked inside the credentials
+    /// write: a create racing an import cannot overwrite the imported key, and
+    /// a key is never tagged with an account other than the one it was made for.
+    async fn save_account_key(
+        &self,
+        key: &[u8; crypto::ACCOUNT_KEY_LEN],
+        replace: bool,
+    ) -> Result<(), ApiError> {
         let user_id = self.current_user_id().ok_or_else(|| {
             ApiError::new(ErrorCode::SourceAuthExpired, "not signed in to Kopuzer hub")
         })?;
         let encoded = URL_SAFE_NO_PAD.encode(key);
+        let mut refused = None;
         self.credentials
             .update(|creds| {
-                creds.hub.account_key = encoded;
-                creds.hub.account_key_user_id = user_id;
+                if creds.hub.user_id != user_id {
+                    refused = Some("the signed-in account changed while saving the key");
+                } else if !replace
+                    && !creds.hub.account_key.is_empty()
+                    && creds.hub.account_key_user_id == user_id
+                {
+                    refused = Some("this device already has an encryption key for this account");
+                } else {
+                    creds.hub.account_key = encoded;
+                    creds.hub.account_key_user_id = user_id;
+                }
             })
             .await
             .map_err(|error| ApiError::internal(format!("saving hub encryption key: {error}")))?;
+        if let Some(reason) = refused {
+            return Err(ApiError::new(ErrorCode::Conflict, reason));
+        }
         // Wakes the remote and sync loops, which idle until a key exists.
         self.session.invalidate(Table::Hub);
         Ok(())
@@ -1487,9 +1502,22 @@ mod tests {
             .await
             .unwrap();
         assert!(hub.import_account_key("not a code".into()).await.is_err());
-        let imported = hub.import_account_key(code).await.unwrap();
+        let imported = hub.import_account_key(code.clone()).await.unwrap();
         assert_eq!(imported.fingerprint, created.fingerprint);
         assert_eq!(hub.e2ee_key("sync").unwrap().1, sync_key);
+
+        // A create racing an import never replaces the imported key.
+        for _ in 0..20 {
+            credentials
+                .update(|c| c.hub.account_key.clear())
+                .await
+                .unwrap();
+            let _ = tokio::join!(
+                hub.import_account_key(code.clone()),
+                hub.create_account_key()
+            );
+            assert_eq!(hub.export_account_key().await.unwrap(), code);
+        }
 
         // Signing out keeps the key for the next sign-in to the same account.
         credentials.update(|c| c.hub.clear_session()).await.unwrap();
