@@ -720,7 +720,6 @@ private struct ShellChrome: ViewModifier {
     func body(content: Content) -> some View {
         let shell = Shell.shared
         content
-            .safeAreaInset(edge: .top, spacing: 0) { StatusBanners() }
             .toolbar {
                 if !shell.fullPlayer {
                     ToolbarItemGroup(placement: .primaryAction) { ActivityButtons() }
@@ -1062,61 +1061,137 @@ struct SourceMenu: View {
     }
 }
 
-private struct StatusBanners: View {
+struct StatusBanners: View {
     private var daemon: Daemon { .shared }
     @WindowSetting("updates.dismissed") private var dismissed = ""
+    @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var update: Kopuz_V1_UpdateStatus.OneOf_State? {
+        switch daemon.update?.state {
+        case .available(let offer), .failed(let offer):
+            guard Preferences.shared.window.autoCheckUpdates, dismissed != offer.version else { return nil }
+        case .current, nil: return nil
+        default: break
+        }
+        return daemon.update?.state
+    }
 
     var body: some View {
+        let scan = daemon.runningJobs.first { $0.kind == .scan }
+        let state = update
         VStack(spacing: 0) {
-            switch daemon.update?.state {
+            switch state {
             case .available(let update): offer(update, failed: false)
             case .failed(let update): offer(update, failed: true)
             case .downloading(let download):
-                HStack {
-                    Text(fluent("mac_downloading_kopuz_arg1", ["v1": download.version]) + "…")
-                    ProgressView(value: download.hasTotal ? Double(download.done) : nil, total: max(1, Double(download.total)))
-                        .frame(maxWidth: 140)
-                }.padding(8)
-            case .ready:
-                HStack {
-                    Text(fluent("mac_kopuz_is_ready_to_restart"))
-                    Button(fluent("mac_quit_to_update")) { NSApp.terminate(nil) }
-                }.padding(8)
+                banner("arrow.down.circle") {
+                    ProgressView(value: download.hasTotal ? Double(download.done) : nil, total: max(1, Double(download.total))) {
+                        Text(fluent("update_downloading", ["version": download.version])).font(.headline)
+                    }
+                    .progressViewStyle(.linear)
+                }
+            case .ready(let version):
+                banner("checkmark.circle", color: .green) {
+                    actionable(title: release(version), detail: fluent("mac_kopuz_is_ready_to_restart")) {
+                        Button(fluent("mac_quit_to_update")) { NSApp.terminate(nil) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
             default: EmptyView()
             }
             if daemon.network.internetDown {
-                Label(fluent("mac_no_internet_connection"), systemImage: "wifi.slash").padding(8)
+                banner("wifi.slash", color: .orange) {
+                    message(fluent("mac_no_internet_connection"), fluent("mac_kopuz_plays_what_it_has_offline"))
+                }
             }
-            if let job = daemon.runningJobs.first(where: { $0.kind == .scan }) {
-                JobProgressView(job: job).padding(8)
+            if let scan {
+                banner("music.note.list") { JobProgressView(job: scan) }
             }
             if let error = daemon.playbackError {
-                HStack {
-                    Label(error, systemImage: "exclamationmark.triangle").textSelection(.enabled)
-                    Spacer()
-                    Button(fluent("mac_dismiss"), systemImage: "xmark") { daemon.playbackError = nil }.labelStyle(.iconOnly)
-                }.padding(8)
+                banner("exclamationmark.triangle", color: .orange, dismiss: { daemon.playbackError = nil }) {
+                    message(fluent("settings_group_playback"), error).textSelection(.enabled)
+                }
             }
         }
-        .font(.callout)
-        .controlSize(.small)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 28)
+        .pageInset()
+        .appAnimation(reduceMotion ? nil : .easeOut(duration: 0.18),
+                      value: [state != nil, daemon.network.internetDown, scan != nil, daemon.playbackError != nil])
     }
 
-    @ViewBuilder private func offer(_ update: Kopuz_V1_AvailableUpdate, failed: Bool) -> some View {
-        if Preferences.shared.window.autoCheckUpdates && dismissed != update.version {
-            HStack {
-                Text(failed ? fluent("mac_couldn_t_update_to_arg1", ["v1": update.version]) : fluent("mac_kopuz_arg1_is_available", ["v1": update.version]))
-                Spacer()
+    private func release(_ version: String) -> String {
+        "\(fluent("ui_style_kopuz")) \(version)"
+    }
+
+    private func offer(_ update: Kopuz_V1_AvailableUpdate, failed: Bool) -> some View {
+        let detail = failed ? fluent("mac_couldn_t_update_to_arg1", ["v1": update.version]) : fluent("update_available")
+        return banner(failed ? "exclamationmark.triangle" : "arrow.down.circle",
+                      color: failed ? .orange : .accentColor, dismiss: { dismissed = update.version }) {
+            actionable(title: failed ? fluent("mac_updates") : release(update.version), detail: detail) {
+                if let url = URL(string: update.releaseURL), url.scheme == "https" {
+                    Button(Strings.label("view_release", "View Release")) { openURL(url) }
+                        .buttonStyle(.bordered)
+                }
                 if update.installable {
                     Button(failed ? fluent("retry") : fluent("plugin_install")) { daemon.installUpdate() }
+                        .buttonStyle(.borderedProminent)
                 }
-                if let url = URL(string: update.releaseURL), url.scheme == "https" {
-                    Link(Strings.label("view_release", "View Release"), destination: url)
-                }
-                Button(fluent("mac_dismiss"), systemImage: "xmark") { dismissed = update.version }.labelStyle(.iconOnly)
-            }.padding(8)
+            }
         }
+    }
+
+    private func message(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.headline)
+            Text(detail).font(.callout).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func actionable<Actions: View>(title: String, detail: String, @ViewBuilder actions: () -> Actions) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                message(title, detail).fixedSize()
+                Spacer(minLength: 4)
+                actions()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                message(title, detail)
+                ViewThatFits(in: .horizontal) {
+                    HStack { actions() }
+                    VStack(alignment: .leading) { actions() }
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func banner<Content: View>(_ symbol: String, color: Color = .accentColor, dismiss: (() -> Void)? = nil,
+                                       @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.title2.weight(.medium))
+                .foregroundStyle(color)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            content()
+                .buttonBorderShape(.capsule)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let dismiss {
+                Button(fluent("mac_dismiss"), systemImage: "xmark", action: dismiss)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.circle)
+                    .help(fluent("mac_dismiss"))
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 12)
+        .padding(.vertical, 10)
+        .glassPanel(radius: 16)
+        .padding(.top, 8)
+        .transition(.opacity.combined(with: .offset(y: -5)))
     }
 }
 

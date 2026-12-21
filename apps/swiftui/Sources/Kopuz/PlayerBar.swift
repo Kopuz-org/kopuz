@@ -859,6 +859,7 @@ extension View {
             .modifier(PageToolbar())
             .background { ArtworkBackground().ignoresSafeArea(.container, edges: .top) }
             .overlay(alignment: top ? .top : .bottom) { PlayerBar() }
+            .topBar { StatusBanners() }
             .modifier(SplitPage())
             // The split view sizes the detail column from the page's ideal width when the
             // inspector opens; a shelf or a table reports its full content width there and
