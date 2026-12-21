@@ -969,7 +969,7 @@ QtObject {
             entries.push({ divider: true }, { label: Api.t("catalog_follow"), icon: "person", action: () => Api.call("Follow", { artistRef: key, follow: true }, () => Store.raise(Api.t("qt_following", { name: artist.name || "" }))) },
                 { label: Api.t("catalog_unfollow"), icon: "remove", action: () => Api.call("Follow", { artistRef: key, follow: false }, () => Store.raise(Api.t("qt_unfollowed", { name: artist.name || "" }))) })
         if (Store.capabilities.editTags)
-            entries.push({ divider: true }, { label: Api.t("change_photo") + "…", icon: "edit", action: () => nav.pickArtwork({ artistKey: key }) }, { label: Api.t("refresh_artist_image"), icon: "refresh", action: () => Api.call("RefreshArtistArtwork", { keys: [key] }, () => Store.raise(Api.t("qt_searching"))) }, { label: Api.t("remove_photo"), icon: "remove", action: () => nav.removeArtwork({ artistKey: key }) })
+            entries.push({ divider: true }, { label: Api.t("change_photo") + "…", icon: "edit", action: () => nav.pickArtwork({ artistKey: key }) }, { label: Api.t("refresh_artist_image"), icon: "refresh", action: () => Api.call("RefreshArtistArtwork", { keys: [key], force: true }, () => Store.raise(Api.t("qt_searching"))) }, { label: Api.t("remove_photo"), icon: "remove", action: () => nav.removeArtwork({ artistKey: key }) })
         entries.push(...Plugins.menuEntries("ACTION_PLACE_ARTIST", { artist: key }))
         return entries
     }

@@ -15,6 +15,7 @@ SettingsPane {
     property var passkeys: []
     property string recovery
     property bool exporting: false
+    property bool replacingKey: false
     property int exportRequest: 0
     property int read: 0
     property int syncRead: 0
@@ -40,6 +41,7 @@ SettingsPane {
     }
     onAccountChanged: {
         hideRecovery()
+        replacingKey = false
         if (initialized) {
             code.text = secret.text = ""
             revealPassword = false
@@ -52,6 +54,7 @@ SettingsPane {
     readonly property bool shown: visible && enabled
     onShownChanged: if (initialized && !shown) {
         hideRecovery()
+        replacingKey = false
         revealPassword = false
         secret.text = ""
         code.text = ""
@@ -332,6 +335,15 @@ SettingsPane {
             visible: !!pane.key?.present
             title: Api.t("hub_key_fingerprint",{fingerprint:pane.key?.fingerprint || ""})
             TextButton {
+                objectName: "hubReplaceKey"
+                kind: "text"
+                text: Api.t(pane.replacingKey ? "cancel" : "hub_key_import")
+                onClicked: {
+                    pane.replacingKey = !pane.replacingKey
+                    if (!pane.replacingKey) code.text = ""
+                }
+            }
+            TextButton {
                 objectName: "hubRecovery"
                 kind: "tonal"
                 text: Api.t(pane.recovery ? "hub_key_hide" : "hub_key_show")
@@ -369,11 +381,15 @@ SettingsPane {
             title: Api.t("hub_key_needed")
             TextButton {
                 text: Api.t("hub_key_create")
-                onClicked: Api.call("CreateHubAccountKey",{},reply => { if (pane) pane.key = reply })
+                onClicked: Api.call("CreateHubAccountKey",{},reply => {
+                    if (!pane) return
+                    pane.key = reply
+                    pane.readSync(false)
+                })
             }
         }
         SettingRow {
-            visible: !!pane.key && !pane.key.present
+            visible: !!pane.key && (!pane.key.present || pane.replacingKey)
             title: Api.t("hub_key_import")
             TextInputField {
                 id: code
@@ -385,10 +401,13 @@ SettingsPane {
             TextButton {
                 text: Api.t("import")
                 disabled: !code.text.trim()
-                onClicked: Api.call("ImportHubAccountKey",{recoveryCode:code.text.trim()},reply => {
+                onClicked: Api.call("ImportHubAccountKey",{recoveryCode:code.text.trim(),replace:!!pane.key?.present},reply => {
                     if (!pane) return
                     code.text = ""
+                    pane.replacingKey = false
+                    pane.hideRecovery()
                     pane.key = reply
+                    pane.readSync(false)
                 })
             }
         }

@@ -27,6 +27,9 @@ SettingsPane {
             if (mine === pane.cacheRequest) pane.cacheFailure = error.message || Api.t("settings_read_failed")
         })
     }
+    readonly property int tracksGeneration: Store.generation("TABLE_TRACKS")
+    onTracksGenerationChanged: if (tracksGeneration > 0) loadCache()
+
     Connections {
         target: Store
         function onConfigViewChanged() { pane.loadCache() }
@@ -306,7 +309,7 @@ SettingsPane {
             title: Api.t("offline_cache_max_size")
             setting: "offlineCacheMaxBytes"
             options: {
-                const list = [1, 2, 5, 10, 20, 50].map(gigabytes => ({ value: gigabytes * 1073741824, label: Api.bytes(gigabytes * 1073741824) }))
+                const list = [1, 2, 5, 10, 20, 50].map(gigabytes => ({ value: gigabytes * 1000000000, label: Api.bytes(gigabytes * 1000000000) }))
                 const stored = Store.config.offlineCacheMaxBytes
                 if (stored && !list.some(option => option.value === stored))
                     list.push({ value: stored, label: Api.bytes(stored) })

@@ -424,7 +424,7 @@ Rectangle {
                             title: Api.t("offline_cache_max_size")
                             setting: "offlineCacheMaxBytes"
                             options: {
-                                const sizes = [1,2,5,10,20,50].map(n => n * 1073741824)
+                                const sizes = [1,2,5,10,20,50].map(n => n * 1000000000)
                                 if (value && !sizes.includes(value)) sizes.push(value)
                                 return sizes.map(n => ({value:n,label:Api.bytes(n)}))
                             }

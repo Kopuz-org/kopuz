@@ -43,6 +43,9 @@ Item {
         })
     }
 
+    readonly property int hubGeneration: Store.generation("TABLE_HUB")
+    onHubGenerationChanged: if (hubGeneration > 0) load()
+
     Connections {
         target: Store
         function onConnectedChanged() { if (Store.connected) hub.load() }

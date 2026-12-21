@@ -40,6 +40,7 @@ Item {
         || (capabilities.pages || []).some(page => page.landing)
     property var playlists: []
     property var favorites: ({})
+    property var askedArtwork: ({})
     property var generations: ({})
     property var network: ({})
     property var jobs: ({})
@@ -292,13 +293,16 @@ Item {
             if (event.queueChanged.rev !== queueRevision)
                 queueRevision = event.queueChanged.rev
         } else if (event.libraryInvalidated) {
-            bump([event.libraryInvalidated.table])
-            if (capabilities.downloads && event.libraryInvalidated.table === "TABLE_TRACKS" && !downloadRefresh.running)
+            const table = event.libraryInvalidated.table
+            bump([table])
+            if (capabilities.downloads && table === "TABLE_TRACKS" && !downloadRefresh.running)
                 downloadRefresh.start()
-            if (event.libraryInvalidated.table === "TABLE_FAVORITES")
+            if (table === "TABLE_FAVORITES")
                 loadFavorites()
-            else if (event.libraryInvalidated.table === "TABLE_PLAYLISTS")
+            else if (table === "TABLE_PLAYLISTS" || table === "TABLE_FOLDERS")
                 loadPlaylists()
+            else if (table === "TABLE_SERVERS")
+                loadSources()
         } else if (event.sourceStatus) {
             loadSources()
         } else if (event.frontendPrefsChanged) {
@@ -453,7 +457,7 @@ Item {
         checkBrowser()
         Api.retryRead("GetNetworkStatus", {}, reply => network = reply)
         Api.call("GetUpdateStatus", {}, reply => update = reply, Api.diagnostic("GetUpdateStatus"))
-        bump(["TABLE_TRACKS", "TABLE_ALBUMS", "TABLE_ARTISTS", "TABLE_PLAYLISTS", "TABLE_FAVORITES", "TABLE_RECENTS", "TABLE_STATIONS"])
+        bump(["TABLE_TRACKS", "TABLE_ALBUMS", "TABLE_ARTISTS", "TABLE_PLAYLISTS", "TABLE_FOLDERS", "TABLE_FAVORITES", "TABLE_RECENTS", "TABLE_STATIONS", "TABLE_SERVERS", "TABLE_HUB", "TABLE_PLUGINS"])
         queueEpoch += 1
     }
 
@@ -903,6 +907,10 @@ Item {
     property var playlistFolders: []
 
     function setSpeed(value) {
+        if (anchorPlaying) {
+            anchorMs = positionMs()
+            anchorAt = Date.now() + clockOffset
+        }
         speed = value
         Api.call("SetSpeed", { speed: value })
     }

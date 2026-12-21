@@ -127,6 +127,7 @@ SettingsPane {
             step: 0.5
             value: pane.equalizer.preampDb || 0
             format: pane.decibels
+            onHeld_: value => pane.preview("PreviewEqualizer", Object.assign({}, pane.equalizer, { preampDb: value }))
             onCommitted: value => pane.setEqualizer({ preampDb: value })
         }
         EqualizerBands {

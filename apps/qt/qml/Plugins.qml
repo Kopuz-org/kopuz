@@ -63,6 +63,9 @@ Item {
         })
     }
 
+    readonly property int pluginGeneration: Store.generation("TABLE_PLUGINS")
+    onPluginGenerationChanged: if (pluginGeneration > 0) load()
+
     Connections {
         target: Store
         function onConnectedChanged() { if (Store.connected) plugins.load() }

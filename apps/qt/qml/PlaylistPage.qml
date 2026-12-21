@@ -47,19 +47,26 @@ ScrollPage {
         function onDownloadsChanged() { page.load() }
         function onSourceIdChanged() {
             page.load()
-            if (page.canRefresh) page.refresh()
+            page.refreshed = false
+            if (page.visible && page.canRefresh) page.refresh()
         }
     }
     property bool refreshed: false
     readonly property bool canRefresh: !!Store.capabilities.sync && !Store.offlineReads && !!playlistId
-    onCanRefreshChanged: if (canRefresh && !refreshed) refresh()
+    onVisibleChanged: {
+        if (!visible)
+            refreshed = false
+        else if (canRefresh && !refreshed)
+            refresh()
+    }
+    onCanRefreshChanged: if (visible && canRefresh && !refreshed) refresh()
     function refresh() {
         refreshed = true
         Api.call("RefreshPlaylist", { id: playlistId }, () => Store.loadPlaylists())
     }
     Component.onCompleted: {
         load()
-        if (canRefresh && !refreshed)
+        if (visible && canRefresh && !refreshed)
             refresh()
     }
 
