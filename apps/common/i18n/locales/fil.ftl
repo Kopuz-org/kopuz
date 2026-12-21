@@ -2548,3 +2548,14 @@ mac_off = Naka-off
 mac_system_font = Sistema
 mac_selected = Napili
 mac_none = Wala
+
+visualizer = Visualizer
+visualizer_description = Opsyonal na live audio visualizer na tumutugon sa tugtog.
+visualizer_bars = Mga Bar
+visualizer_wave = Alon
+visualizer_mirror = Salamin
+visualizer_radial = Pabilog
+visualizer_place = Ipakita ang visualizer sa
+visualizer_place_bar = Player bar
+visualizer_place_both = Pareho
+visualizer_intensity = Lakas ng visualizer

@@ -2590,3 +2590,14 @@ mac_off = ഓഫ്
 mac_system_font = സിസ്റ്റം
 mac_selected = തിരഞ്ഞെടുത്തു
 mac_none = ഒന്നുമില്ല
+
+visualizer = വിഷ്വലൈസർ
+visualizer_description = പ്ലേബാക്കിനനുസരിച്ച് പ്രതികരിക്കുന്ന ഐച്ഛിക ലൈവ് ഓഡിയോ വിഷ്വലൈസർ.
+visualizer_bars = ബാറുകൾ
+visualizer_wave = തരംഗം
+visualizer_mirror = മിറർ
+visualizer_radial = റേഡിയൽ
+visualizer_place = വിഷ്വലൈസർ കാണിക്കേണ്ട ഇടം
+visualizer_place_bar = പ്ലെയർ ബാർ
+visualizer_place_both = രണ്ടും
+visualizer_intensity = വിഷ്വലൈസർ തീവ്രത

@@ -2648,3 +2648,14 @@ mac_off = متوقف
 mac_system_font = خط النظام
 mac_selected = محدد
 mac_none = بلا
+
+visualizer = المؤثر البصري
+visualizer_description = مؤثر بصري صوتي اختياري يتفاعل مباشرة مع التشغيل.
+visualizer_bars = أعمدة
+visualizer_wave = موجة
+visualizer_mirror = مرآة
+visualizer_radial = شعاعي
+visualizer_place = إظهار المؤثر البصري في
+visualizer_place_bar = شريط المشغّل
+visualizer_place_both = كلاهما
+visualizer_intensity = شدة المؤثر البصري

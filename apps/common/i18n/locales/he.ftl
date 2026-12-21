@@ -2594,3 +2594,14 @@ mac_off = כבוי
 mac_system_font = גופן המערכת
 mac_selected = נבחר
 mac_none = ללא
+
+visualizer = תצוגה חזותית
+visualizer_description = תצוגת שמע חיה אופציונלית המגיבה להשמעה.
+visualizer_bars = עמודות
+visualizer_wave = גל
+visualizer_mirror = מראה
+visualizer_radial = רדיאלי
+visualizer_place = הצג תצוגה חזותית ב
+visualizer_place_bar = סרגל הנגן
+visualizer_place_both = שניהם
+visualizer_intensity = עוצמת התצוגה החזותית

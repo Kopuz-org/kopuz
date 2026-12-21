@@ -2586,3 +2586,14 @@ mac_off = முடக்கம்
 mac_system_font = கணினி
 mac_selected = தேர்ந்தெடுக்கப்பட்டது
 mac_none = எதுவுமில்லை
+
+visualizer = ஒலி காட்சிப்படுத்தி
+visualizer_description = இசை இயக்கத்திற்கு ஏற்ப இயங்கும் விருப்ப நேரலை ஒலி காட்சிப்படுத்தி.
+visualizer_bars = பட்டைகள்
+visualizer_wave = அலை
+visualizer_mirror = கண்ணாடி
+visualizer_radial = வட்டம்
+visualizer_place = காட்சிப்படுத்தியைக் காட்டும் இடம்
+visualizer_place_bar = இயக்கிப் பட்டை
+visualizer_place_both = இரண்டும்
+visualizer_intensity = காட்சிப்படுத்தி தீவிரம்

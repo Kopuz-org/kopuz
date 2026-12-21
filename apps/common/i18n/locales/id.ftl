@@ -2557,3 +2557,14 @@ mac_off = Nonaktif
 mac_system_font = Sistem
 mac_selected = Dipilih
 mac_none = Tidak ada
+
+visualizer = Visualisator
+visualizer_description = Visualisator audio langsung opsional yang bereaksi terhadap pemutaran.
+visualizer_bars = Batang
+visualizer_wave = Gelombang
+visualizer_mirror = Cermin
+visualizer_radial = Radial
+visualizer_place = Tampilkan visualisator di
+visualizer_place_bar = Bilah pemutar
+visualizer_place_both = Keduanya
+visualizer_intensity = Intensitas visualisator

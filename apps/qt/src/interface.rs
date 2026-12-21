@@ -117,6 +117,21 @@ const OPTIONS: &[(&str, &str, Kind)] = &[
     ("now_playing.queue_width", "queueWidth", Number(280, 600)),
     ("now_playing.lyrics_width", "lyricsWidth", Number(280, 600)),
     ("now_playing.lyrics_size", "lyricsSize", Number(80, 300)),
+    (
+        "visualizer.style",
+        "visualizer",
+        Choice("off bars wave mirror radial"),
+    ),
+    (
+        "visualizer.place",
+        "visualizerPlace",
+        Choice("now_playing bar both"),
+    ),
+    (
+        "visualizer.intensity",
+        "visualizerIntensity",
+        Number(20, 100),
+    ),
     ("notifications.errors", "errors", Flag),
     (
         "notifications.track",

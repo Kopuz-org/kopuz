@@ -2557,3 +2557,14 @@ mac_off = 关闭
 mac_system_font = 系统
 mac_selected = 已选择
 mac_none = 无
+
+visualizer = 可视化器
+visualizer_description = 随播放实时响应的可选音频可视化效果。
+visualizer_bars = 柱状
+visualizer_wave = 波形
+visualizer_mirror = 镜像
+visualizer_radial = 环形
+visualizer_place = 可视化器显示位置
+visualizer_place_bar = 播放栏
+visualizer_place_both = 两者
+visualizer_intensity = 可视化器强度

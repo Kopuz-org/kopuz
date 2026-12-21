@@ -2543,3 +2543,14 @@ mac_off = Kapalı
 mac_system_font = Sistem
 mac_selected = Seçili
 mac_none = Yok
+
+visualizer = Görselleştirici
+visualizer_description = Oynatmaya tepki veren isteğe bağlı canlı ses görselleştiricisi.
+visualizer_bars = Çubuklar
+visualizer_wave = Dalga
+visualizer_mirror = Ayna
+visualizer_radial = Dairesel
+visualizer_place = Görselleştirici konumu
+visualizer_place_bar = Oynatıcı çubuğu
+visualizer_place_both = Her ikisi
+visualizer_intensity = Görselleştirici yoğunluğu

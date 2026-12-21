@@ -29,6 +29,7 @@ TestCase {
     Component { id: side; SidePane { kind: "lyrics"; available: 1300; otherWidth: 0; width: paneWidth + gutter; height: 620 } }
     Component { id: queue; QueuePane { width: 360; height: 700 } }
     Component { id: player; PlayerBar { width: 1080; height: implicitHeight } }
+    Component { id: sheet; NowPlaying { width: 1080; height: 700 } }
 
     function init() {
         Store.configView = { config: { uiStyle: "UI_STYLE_MATERIAL3", reduceAnimations: true } }
@@ -512,5 +513,55 @@ TestCase {
         pane.historyOpen = true
         compare(pane.entries[0].key, "0")
         compare(pane.entries[1202].key, "1202")
+    }
+
+    function test_visualizer() {
+        const wasConnected = Daemon.connected
+        Daemon.connected = true
+        try {
+            const barView = createTemporaryObject(player, test)
+            const sheetView = createTemporaryObject(sheet, test)
+            const barViz = findChild(barView, "barVisualizer")
+            const sheetViz = findChild(sheetView, "sheetVisualizer")
+            const radialViz = findChild(sheetView, "radialVisualizer")
+
+            compare(UiPrefs.values.visualizer, "off")
+            verify(!barViz.active)
+            verify(!sheetViz.active)
+            verify(!radialViz.active)
+            verify(!Daemon.watchingSpectrum)
+
+            UiPrefs.set("visualizer", "bars")
+            verify(!barViz.active)
+            verify(sheetViz.active)
+            verify(!radialViz.active)
+            verify(Daemon.watchingSpectrum)
+
+            Daemon.spectrumFrame([0.2, 0.8, 0.4], [-0.5, 0.5, -0.2], 0.6, 0.7, true)
+            verify(Spectrum.active)
+            compare(Spectrum.bands.length, 3)
+
+            UiPrefs.set("visualizerPlace", "both")
+            verify(barViz.active)
+            verify(sheetViz.active)
+
+            UiPrefs.set("visualizer", "radial")
+            verify(barViz.active)
+            verify(!sheetViz.active)
+            verify(radialViz.active)
+
+            UiPrefs.set("motion", "off")
+            verify(!barViz.active)
+            verify(!radialViz.active)
+            verify(!Daemon.watchingSpectrum)
+
+            UiPrefs.set("motion", "full")
+            UiPrefs.set("visualizer", "off")
+            verify(!Daemon.watchingSpectrum)
+            verify(!Spectrum.active)
+        } finally {
+            UiPrefs.load([])
+            Daemon.connected = wasConnected
+        }
     }
 }

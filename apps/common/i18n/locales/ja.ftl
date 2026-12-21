@@ -2555,3 +2555,14 @@ mac_off = オフ
 mac_system_font = システム
 mac_selected = 選択中
 mac_none = なし
+
+visualizer = ビジュアライザー
+visualizer_description = 再生に合わせて動く任意のライブオーディオビジュアライザー。
+visualizer_bars = バー
+visualizer_wave = ウェーブ
+visualizer_mirror = ミラー
+visualizer_radial = ラジアル
+visualizer_place = ビジュアライザーの表示場所
+visualizer_place_bar = プレーヤーバー
+visualizer_place_both = 両方
+visualizer_intensity = ビジュアライザーの強さ

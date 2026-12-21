@@ -2534,3 +2534,14 @@ mac_off = 끔
 mac_system_font = 시스템
 mac_selected = 선택됨
 mac_none = 없음
+
+visualizer = 비주얼라이저
+visualizer_description = 재생 중인 음악에 반응하는 선택적 실시간 오디오 비주얼라이저입니다.
+visualizer_bars = 막대
+visualizer_wave = 파형
+visualizer_mirror = 미러
+visualizer_radial = 방사형
+visualizer_place = 비주얼라이저 표시 위치
+visualizer_place_bar = 플레이어 바
+visualizer_place_both = 둘 다
+visualizer_intensity = 비주얼라이저 강도

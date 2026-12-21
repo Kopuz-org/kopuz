@@ -33,6 +33,11 @@ Rectangle {
     readonly property real inset: Math.min(Theme.spacing.large, width / 40)
     readonly property bool tight: column.height < Theme.font.normal * 43
     readonly property real buttonSize: tight ? Theme.toolbarButton : Theme.spacing.large * 2
+    readonly property bool showVisualizer: UiPrefs.values.visualizer !== "off"
+        && UiPrefs.values.motion !== "off"
+        && (UiPrefs.values.visualizerPlace === "now_playing" || UiPrefs.values.visualizerPlace === "both")
+        && Store.trackVersion !== "TRACK_VERSION_VIDEO"
+    readonly property bool radialVisualizer: showVisualizer && UiPrefs.values.visualizer === "radial"
     readonly property string stats: UiPrefs.values.quality ? UiPrefs.quality
         : song?.bitrate ? Api.t("bitrate_kbps", { kbps: song.bitrate }) : ""
     property var current: null
@@ -64,7 +69,9 @@ Rectangle {
         UiPrefs.save({ sheetFolded: false, sheetTab: tab })
     }
     function menu() {
-        const extras = Nav.playbackMenu(false)
+        const extras = Nav.playbackMenu(false).concat([
+            { label: Api.t("visualizer"), icon: "graphic_eq", submenu: true, action: () => Nav.submenu(Nav.visualizerMenu()) }
+        ])
         return (song ? Nav.trackMenu(song).concat([{ divider: true }]) : [])
             .concat([Nav.miniAction(), { divider: true }], extras)
     }
@@ -108,6 +115,23 @@ Rectangle {
     Wash { track: player.leaving }
     Wash { track: player.song; opacity: player.reveal }
 
+    Loader {
+        id: sheetVisualizer
+        objectName: "sheetVisualizer"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: player.inset
+        anchors.rightMargin: player.inset
+        anchors.bottomMargin: player.inset
+        height: Math.min(220, Math.max(88, player.height * 0.26))
+        active: player.showVisualizer && !player.radialVisualizer && player.visible
+        sourceComponent: Visualizer {
+            anchors.fill: parent
+            live: player.visible && player.progress > 0
+        }
+    }
+
     IconButton {
         id: closeButton
         x: Api.rtl ? player.width - width - player.inset - player.leadingInset : player.inset + player.leadingInset
@@ -150,12 +174,25 @@ Rectangle {
                     active: Store.trackVersion === "TRACK_VERSION_VIDEO" && player.visible
                     sourceComponent: MusicVideo { key: player.song?.key || "" }
                 }
+                Loader {
+                    id: radialVisualizer
+                    objectName: "radialVisualizer"
+                    anchors.centerIn: parent
+                    width: Math.min(room.width, room.height)
+                    height: width
+                    active: player.radialVisualizer && player.visible
+                    sourceComponent: Visualizer {
+                        anchors.fill: parent
+                        innerRadius: art.width * 0.54
+                        live: player.visible && player.progress > 0
+                    }
+                }
                 Item {
                     id: art
                     objectName: "sheetCover"
                     visible: Store.trackVersion !== "TRACK_VERSION_VIDEO"
                     anchors.centerIn: parent
-                    width: Math.min(room.width, room.height, player.artLimit)
+                    width: Math.min(room.width, room.height, player.artLimit) * (player.radialVisualizer ? 0.72 : 1)
                     height: width
                     scale: Store.playing ? 1 : 0.94
                     Behavior on scale { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.OutCubic } }

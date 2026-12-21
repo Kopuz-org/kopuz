@@ -2528,3 +2528,14 @@ mac_off = Tắt
 mac_system_font = Hệ thống
 mac_selected = Đã chọn
 mac_none = Không có
+
+visualizer = Trình hiển thị sóng nhạc
+visualizer_description = Hiệu ứng sóng nhạc trực tiếp tùy chọn phản ứng theo phát lại.
+visualizer_bars = Cột
+visualizer_wave = Sóng
+visualizer_mirror = Đối xứng
+visualizer_radial = Vòng tròn
+visualizer_place = Hiển thị hiệu ứng nhạc ở
+visualizer_place_bar = Thanh phát nhạc
+visualizer_place_both = Cả hai
+visualizer_intensity = Cường độ hiệu ứng nhạc

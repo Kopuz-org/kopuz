@@ -2584,3 +2584,14 @@ mac_off = Ανενεργό
 mac_system_font = Συστήματος
 mac_selected = Επιλεγμένο
 mac_none = Κανένα
+
+visualizer = Οπτικοποιητής
+visualizer_description = Προαιρετικός ζωντανός οπτικοποιητής ήχου που αντιδρά στην αναπαραγωγή.
+visualizer_bars = Μπάρες
+visualizer_wave = Κύμα
+visualizer_mirror = Καθρέφτης
+visualizer_radial = Ακτινωτός
+visualizer_place = Εμφάνιση οπτικοποιητή σε
+visualizer_place_bar = Γραμμή αναπαραγωγής
+visualizer_place_both = Και στα δύο
+visualizer_intensity = Ένταση οπτικοποιητή

@@ -201,6 +201,18 @@ impl Link {
             .await?
             .into_inner())
     }
+
+    pub async fn watch_spectrum(
+        &self,
+        bands: u32,
+        fps: u32,
+    ) -> Result<tonic::Streaming<proto::SpectrumFrame>, Failure> {
+        let mut client = proto::kopuz_client::KopuzClient::new(self.channel.clone());
+        Ok(client
+            .watch_spectrum(proto::WatchSpectrumRequest { bands, fps })
+            .await?
+            .into_inner())
+    }
 }
 
 pub fn to_json(message: &DynamicMessage) -> Result<String, Failure> {

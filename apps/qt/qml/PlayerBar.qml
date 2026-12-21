@@ -30,6 +30,9 @@ Rectangle {
     readonly property bool showLyrics: wantsLyrics && spare >= (1 + Number(wantsQueue)) * stride + (UiPrefs.values.volume ? level + gap : 0)
     readonly property bool showLevel: UiPrefs.values.volume && spare >= Number(wantsQueue) * stride + level + gap
     readonly property bool showQueue: wantsQueue && spare >= stride
+    readonly property bool showVisualizer: UiPrefs.values.visualizer !== "off"
+        && UiPrefs.values.motion !== "off"
+        && (UiPrefs.values.visualizerPlace === "bar" || UiPrefs.values.visualizerPlace === "both")
 
     function menu() {
         const entries = []
@@ -54,6 +57,22 @@ Rectangle {
         color: Theme.outlineVariant
     }
     CoverGlow {}
+
+    Loader {
+        id: barVisualizer
+        objectName: "barVisualizer"
+        anchors.fill: parent
+        anchors.leftMargin: bar.edge
+        anchors.rightMargin: bar.edge
+        anchors.topMargin: Theme.unit
+        anchors.bottomMargin: Theme.unit
+        active: bar.showVisualizer && bar.visible
+        sourceComponent: Visualizer {
+            anchors.fill: parent
+            compact: true
+            live: bar.visible
+        }
+    }
 
     PlayerInfo {
         id: info

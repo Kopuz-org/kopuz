@@ -2672,3 +2672,14 @@ mac_off = Выкл.
 mac_system_font = Системный
 mac_selected = Выбрано
 mac_none = Нет
+
+visualizer = Визуализатор
+visualizer_description = Необязательный аудиовизуализатор в реальном времени.
+visualizer_bars = Полосы
+visualizer_wave = Волна
+visualizer_mirror = Зеркало
+visualizer_radial = Радиальный
+visualizer_place = Показывать визуализатор в
+visualizer_place_bar = Панели плеера
+visualizer_place_both = В обоих местах
+visualizer_intensity = Интенсивность визуализатора

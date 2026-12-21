@@ -137,6 +137,11 @@ impl Player {
         self.engine.meter()
     }
 
+    /// Lock-free PCM tap for audio visualizers; see [`crate::spectrum`].
+    pub fn audio_spectrum(&self) -> std::sync::Arc<crate::spectrum::AudioSpectrum> {
+        self.engine.spectrum()
+    }
+
     /// Subscribe to the engine's event stream. Multiple subscribers are
     /// supported — each receives every event; a subscriber whose receiver is
     /// dropped is pruned on the next emit.

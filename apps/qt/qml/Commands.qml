@@ -35,6 +35,7 @@ QtObject {
         { id: "view.queue", group: Api.t("view"), label: Api.t("mac_show_up_next"), icon: "queue", keys: ["Q"], typing: false, run: () => Nav.togglePane("queue") },
         { id: "view.lyrics", group: Api.t("view"), label: Api.t("mac_show_lyrics"), icon: "lyrics", keys: ["L"], typing: false, run: () => Nav.togglePane("lyrics") },
         { id: "view.fullscreen", group: Api.t("view"), label: Api.t("now_playing"), icon: "open_full", keys: ["F", "Ctrl+Shift+F"], typing: false, run: () => Nav.nowPlaying = !Nav.nowPlaying },
+        { id: "view.visualizer", group: Api.t("view"), label: Api.t("visualizer"), icon: "graphic_eq", keys: [], palette: true, run: () => Nav.submenu(Nav.visualizerMenu()) },
         { id: "view.player_on_other_display", group: Api.t("view"), label: Api.t("player_on_other_display"), icon: "open_full", keys: [], when: () => Application.screens.length > 1, run: () => Nav.stageRequested() },
         { id: "panel.reset_order", group: Api.t("view"), label: Api.t("panel_reset_order"), icon: "history", keys: [], when: () => UiPrefs.values.panelOrder.length > 0, run: () => Store.resetPanelOrder() },
         { id: "view.mini_player", group: Api.t("view"), label: Api.t("mini_player"), icon: "unfold", keys: Qt.platform.os === "osx" ? ["Ctrl+Shift+M", "Meta+M"] : ["Ctrl+M"], run: () => Nav.mini = !Nav.mini },

@@ -169,9 +169,55 @@ impl EventSubscription {
     }
 }
 
+struct SpectrumSubscription {
+    guard: player::spectrum::SpectrumGuard,
+    analyzer: player::spectrum::SpectrumAnalyzer,
+    ticker: tokio::time::Interval,
+    sent_idle: bool,
+    idle_pos: u64,
+    _client: ClientGuard,
+}
+
+impl SpectrumSubscription {
+    async fn next(mut self) -> Option<(Result<proto::SpectrumFrame, Status>, Self)> {
+        loop {
+            if self.sent_idle {
+                // While silent/paused, check lightly for new PCM instead of ticking at 45 Hz.
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                if self.guard.spectrum().write_pos() == self.idle_pos {
+                    continue;
+                }
+                self.sent_idle = false;
+                self.ticker.reset();
+            } else {
+                self.ticker.tick().await;
+            }
+
+            let snap = self.analyzer.step(self.guard.spectrum());
+            if !snap.active {
+                if self.sent_idle {
+                    self.idle_pos = self.guard.spectrum().write_pos();
+                    continue;
+                }
+                self.sent_idle = true;
+                self.idle_pos = self.guard.spectrum().write_pos();
+            }
+            let frame = proto::SpectrumFrame {
+                bands: snap.bands,
+                waveform: snap.waveform,
+                level: snap.level,
+                bass: snap.bass,
+                active: snap.active,
+            };
+            return Some((Ok(frame), self));
+        }
+    }
+}
+
 #[tonic::async_trait]
 impl Kopuz for KopuzGrpc {
     type SubscribeStream = ServerStream<proto::EventEnvelope>;
+    type WatchSpectrumStream = ServerStream<proto::SpectrumFrame>;
     type GetArtworkStream = ServerStream<proto::ArtworkChunk>;
 
     async fn subscribe(
@@ -182,6 +228,39 @@ impl Kopuz for KopuzGrpc {
         let subscription = EventSubscription {
             greeting: Some(resync_message()),
             live,
+            _client: self.0.clients.join(),
+        };
+        let stream = futures_util::stream::unfold(subscription, |subscription| subscription.next());
+        Ok(Response::new(Box::pin(stream)))
+    }
+
+    async fn watch_spectrum(
+        &self,
+        request: Request<proto::WatchSpectrumRequest>,
+    ) -> Result<Response<Self::WatchSpectrumStream>, Status> {
+        let req = request.into_inner();
+        let bands = if req.bands == 0 {
+            player::spectrum::DEFAULT_BANDS
+        } else {
+            req.bands as usize
+        };
+        let fps = if req.fps == 0 {
+            45
+        } else {
+            req.fps.clamp(10, 60)
+        };
+        let spectrum = self.0.session.audio_spectrum();
+        let guard = spectrum.watch();
+        let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
+            (1000 / u64::from(fps)).max(16),
+        ));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let subscription = SpectrumSubscription {
+            guard,
+            analyzer: player::spectrum::SpectrumAnalyzer::new(bands),
+            ticker,
+            sent_idle: false,
+            idle_pos: 0,
             _client: self.0.clients.join(),
         };
         let stream = futures_util::stream::unfold(subscription, |subscription| subscription.next());

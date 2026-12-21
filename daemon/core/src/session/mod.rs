@@ -380,6 +380,7 @@ pub struct SessionHandle {
     materializer: Arc<dyn QueueMaterializer>,
     offline: crate::offline::OfflineIndex,
     meter: Arc<player::meter::AudioMeter>,
+    spectrum: Arc<player::spectrum::AudioSpectrum>,
 }
 
 impl SessionHandle {
@@ -412,6 +413,7 @@ impl SessionHandle {
         let (sources_tx, sources_rx) = watch::channel(services.sources.clone());
         let engine_events = player.subscribe();
         let meter = player.audio_meter();
+        let spectrum = player.audio_spectrum();
         let volume = services.volume.clamp(0.0, 1.0);
         player.set_volume(if services.muted { 0.0 } else { volume });
         player.set_channel_mode(services.settings.playback.channel_mode);
@@ -507,12 +509,18 @@ impl SessionHandle {
             materializer,
             offline: services.offline,
             meter,
+            spectrum,
         }
     }
 
     /// What the output plays, measured while something wants it.
     pub fn audio_meter(&self) -> Arc<player::meter::AudioMeter> {
         Arc::clone(&self.meter)
+    }
+
+    /// Lock-free mono PCM tap for optional visualizers; active only while watched.
+    pub fn audio_spectrum(&self) -> Arc<player::spectrum::AudioSpectrum> {
+        Arc::clone(&self.spectrum)
     }
 
     /// Test and diagnostic seam: every load resolves through the given

@@ -2556,3 +2556,14 @@ mac_off = Ki
 mac_system_font = Rendszer
 mac_selected = Kijelölve
 mac_none = Nincs
+
+visualizer = Vizualizáció
+visualizer_description = Választható élő hangvizualizáció, amely a lejátszásra reagál.
+visualizer_bars = Sávok
+visualizer_wave = Hullám
+visualizer_mirror = Tükör
+visualizer_radial = Sugaras
+visualizer_place = Vizualizáció megjelenítése
+visualizer_place_bar = Lejátszósáv
+visualizer_place_both = Mindkettő
+visualizer_intensity = Vizualizáció intenzitása

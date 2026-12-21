@@ -649,6 +649,23 @@ QtObject {
         return entries
     }
 
+    function visualizerMenu() {
+        const current = UiPrefs.values.visualizer
+        const locked = UiPrefs.locked("visualizer")
+        return [
+            { value: "off", label: Api.t("disabled") },
+            { value: "bars", label: Api.t("visualizer_bars") },
+            { value: "wave", label: Api.t("visualizer_wave") },
+            { value: "mirror", label: Api.t("visualizer_mirror") },
+            { value: "radial", label: Api.t("visualizer_radial") }
+        ].map(item => ({
+            label: item.label,
+            checked: current === item.value,
+            disabled: locked,
+            action: () => UiPrefs.set("visualizer", item.value)
+        }))
+    }
+
     function pictureName(title, artist = "") {
         return [artist, title].map(value => value?.trim()).filter(Boolean).join(" - ")
     }

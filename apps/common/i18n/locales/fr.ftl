@@ -2589,3 +2589,14 @@ mac_off = Désactivé
 mac_system_font = Système
 mac_selected = Sélectionné
 mac_none = Aucun
+
+visualizer = Visualiseur
+visualizer_description = Visualiseur audio en direct facultatif réagissant à la lecture.
+visualizer_bars = Barres
+visualizer_wave = Onde
+visualizer_mirror = Miroir
+visualizer_radial = Radial
+visualizer_place = Afficher le visualiseur dans
+visualizer_place_bar = Barre de lecture
+visualizer_place_both = Les deux
+visualizer_intensity = Intensité du visualiseur

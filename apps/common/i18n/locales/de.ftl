@@ -2600,3 +2600,14 @@ mac_off = Aus
 mac_system_font = System
 mac_selected = Ausgewählt
 mac_none = Keine Angabe
+
+visualizer = Visualisierung
+visualizer_description = Optionale Live-Audiovisualisierung, die auf die Wiedergabe reagiert.
+visualizer_bars = Balken
+visualizer_wave = Welle
+visualizer_mirror = Spiegel
+visualizer_radial = Radial
+visualizer_place = Visualisierung anzeigen in
+visualizer_place_bar = Player-Leiste
+visualizer_place_both = Beide
+visualizer_intensity = Intensität der Visualisierung

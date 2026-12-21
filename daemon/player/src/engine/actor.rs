@@ -80,6 +80,7 @@ pub struct EngineHandle {
     next_target: AtomicU64,
     status: Arc<ArcSwap<EngineStatus>>,
     meter: Arc<crate::meter::AudioMeter>,
+    spectrum: Arc<crate::spectrum::AudioSpectrum>,
     now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>>,
     join: Option<std::thread::JoinHandle<()>>,
 }
@@ -102,6 +103,8 @@ impl EngineHandle {
         let actor_status = status.clone();
         let meter = crate::meter::AudioMeter::new();
         let actor_meter = Arc::clone(&meter);
+        let spectrum = crate::spectrum::AudioSpectrum::new();
+        let actor_spectrum = Arc::clone(&spectrum);
         let now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>> = Arc::default();
         let actor_now_playing = now_playing.clone();
         let join = std::thread::Builder::new()
@@ -123,6 +126,7 @@ impl EngineHandle {
                     sink,
                     actor_status,
                     actor_meter,
+                    actor_spectrum,
                     actor_now_playing,
                 )
                 .run();
@@ -135,6 +139,7 @@ impl EngineHandle {
                 next_target: AtomicU64::new(1),
                 status,
                 meter,
+                spectrum,
                 now_playing,
                 join: Some(join),
             }),
@@ -172,6 +177,11 @@ impl EngineHandle {
     /// What the output plays, measured while anyone wants it; it outlives an output rebuild.
     pub fn meter(&self) -> Arc<crate::meter::AudioMeter> {
         Arc::clone(&self.meter)
+    }
+
+    /// Lock-free mono PCM tap for visualizers; captures only while someone watches.
+    pub fn spectrum(&self) -> Arc<crate::spectrum::AudioSpectrum> {
+        Arc::clone(&self.spectrum)
     }
 
     /// Shut down and wait for the actor (and its workers) to exit.
@@ -350,6 +360,7 @@ struct Actor {
     speed: Arc<AtomicU32>,
     paused: Arc<AtomicBool>,
     meter: Arc<crate::meter::AudioMeter>,
+    spectrum: Arc<crate::spectrum::AudioSpectrum>,
     eq_settings: EqualizerSettings,
     replay_gain_settings: ReplayGainSettings,
     channel_mode: ChannelMode,
@@ -402,10 +413,12 @@ impl Actor {
         sink: Box<dyn AudioSink>,
         status: Arc<ArcSwap<EngineStatus>>,
         meter: Arc<crate::meter::AudioMeter>,
+        spectrum: Arc<crate::spectrum::AudioSpectrum>,
         now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>>,
     ) -> Self {
         Self {
             meter,
+            spectrum,
             rx,
             self_tx,
             sink,
@@ -2165,6 +2178,7 @@ impl Actor {
         let eq_settings = self.eq_settings.clone();
         let channel_mode = self.channel_mode;
         let meter = Arc::clone(&self.meter);
+        let spectrum = Arc::clone(&self.spectrum);
 
         let wake_advance = self
             .sink
@@ -2182,6 +2196,7 @@ impl Actor {
                 eq_settings,
                 channel_mode,
                 meter,
+                spectrum,
             );
             state.set_advance_wake(wake_advance);
             Box::new(move |data: &mut [f32]| state.process(data))

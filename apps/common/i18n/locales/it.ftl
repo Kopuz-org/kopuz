@@ -2577,3 +2577,14 @@ mac_off = Disattivato
 mac_system_font = Di sistema
 mac_selected = Selezionato
 mac_none = Nessuno
+
+visualizer = Visualizzatore
+visualizer_description = Visualizzatore audio dal vivo opzionale che reagisce alla riproduzione.
+visualizer_bars = Barre
+visualizer_wave = Onda
+visualizer_mirror = Specchio
+visualizer_radial = Radiale
+visualizer_place = Mostra visualizzatore in
+visualizer_place_bar = Barra di riproduzione
+visualizer_place_both = Entrambi
+visualizer_intensity = Intensità del visualizzatore

@@ -15,6 +15,9 @@ QtObject {
     function imageSeed(path, request) { imageSeedRead(request,path === "art" ? "#123456" : "") }
     signal imageSeedRead(int request, string seed)
     signal paletteRead(int request, string path, string colors, string error)
+    signal spectrumFrame(var bands, var waveform, real level, real bass, bool active)
+    property bool watchingSpectrum: false
+    function watchSpectrum(active, bands, fps) { watchingSpectrum = active }
     function watchPalette(path, dark, request) {
         watching = request
         watchingDark = dark

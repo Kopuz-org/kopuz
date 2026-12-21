@@ -15,6 +15,7 @@ QtObject {
         queue: true, lyrics: true, favorite: true, quality: false, miniFrameless: false, miniHidesMain: true,
         trayLyrics: false, sheetTab: "lyrics", sheetPlugin: "", sheetFolded: false, dockTab: "queue", dockPlugin: "", sheetSide: "right", queueSide: "right", queueStyle: "classic",
         lyricsSize: 100, backdrop: "artwork", heroSize: "auto",
+        visualizer: "off", visualizerPlace: "now_playing", visualizerIntensity: 65,
         libraryView: {}, facets: {}, density: "system", view: "grid", tileSize: "medium", similarArtists: true,
         shortcuts: {}, queueWidth: 360, lyricsWidth: 416, history: true, recentActions: [], recents: 5, currentTrackFirst: false, errors: true, trackToast: "off",
         hyprRounding: false, hyprAccent: false, hyprLyrics: false, hyprLyricsEdge: "bottom", hyprShortcuts: true, hyprExport: false,

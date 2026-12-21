@@ -4,7 +4,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 use cxx_qt::{CxxQtThread, Threading as _};
-use cxx_qt_lib::{QByteArray, QString};
+use cxx_qt_lib::{QByteArray, QList, QString};
 use futures_util::StreamExt as _;
 
 use crate::link::{Link, link, to_json};
@@ -14,7 +14,9 @@ pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         include!("cxx-qt-lib/qbytearray.h");
+        include!("cxx-qt-lib/qlist.h");
         type QByteArray = cxx_qt_lib::QByteArray;
+        type QList_f64 = cxx_qt_lib::QList<f64>;
         type QString = cxx_qt_lib::QString;
     }
 
@@ -102,6 +104,21 @@ pub mod qobject {
         );
 
         #[qinvokable]
+        #[cxx_name = "watchSpectrum"]
+        fn watch_spectrum(self: &Daemon, active: bool, bands: i32, fps: i32);
+
+        #[qsignal]
+        #[cxx_name = "spectrumFrame"]
+        fn spectrum_frame(
+            self: Pin<&mut Daemon>,
+            bands: QList_f64,
+            waveform: QList_f64,
+            level: f32,
+            bass: f32,
+            active: bool,
+        );
+
+        #[qinvokable]
         #[cxx_name = "isPublicHub"]
         fn is_public_hub(self: &Daemon, url: &QString) -> bool;
 
@@ -149,6 +166,7 @@ pub struct DaemonRust {
     portal: QString,
     customization: QString,
     wallpaper: std::cell::RefCell<Option<tokio::task::JoinHandle<()>>>,
+    spectrum: std::cell::RefCell<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl cxx_qt::Initialize for qobject::Daemon {
@@ -521,6 +539,59 @@ impl qobject::Daemon {
             },
         ));
         self.wallpaper.replace(Some(task));
+    }
+
+    fn watch_spectrum(&self, active: bool, bands: i32, fps: i32) {
+        if let Some(task) = self.spectrum.take() {
+            task.abort();
+        }
+        let Some(link) = link().filter(|_| active) else {
+            return;
+        };
+        let thread = self.qt_thread();
+        let bands = bands.clamp(8, 64) as u32;
+        let fps = fps.clamp(10, 60) as u32;
+        let task = link.runtime.spawn(async move {
+            loop {
+                match link.watch_spectrum(bands, fps).await {
+                    Ok(mut stream) => {
+                        while let Some(item) = stream.next().await {
+                            let Ok(frame) = item else {
+                                break;
+                            };
+                            let mut qbands = QList::<f64>::default();
+                            qbands.reserve(frame.bands.len() as isize);
+                            for v in frame.bands {
+                                qbands.append(f64::from(v));
+                            }
+                            let mut qwave = QList::<f64>::default();
+                            qwave.reserve(frame.waveform.len() as isize);
+                            for v in frame.waveform {
+                                qwave.append(f64::from(v));
+                            }
+                            let level = frame.level;
+                            let bass = frame.bass;
+                            let active = frame.active;
+                            if thread
+                                .queue(move |mut daemon| {
+                                    daemon
+                                        .as_mut()
+                                        .spectrum_frame(qbands, qwave, level, bass, active);
+                                })
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error.message, "spectrum stream unavailable");
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+        self.spectrum.replace(Some(task));
     }
 
     fn is_public_hub(&self, url: &QString) -> bool {

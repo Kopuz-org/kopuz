@@ -2578,3 +2578,14 @@ mac_off = Av
 mac_system_font = System
 mac_selected = Markerad
 mac_none = Ingen
+
+visualizer = Visualiserare
+visualizer_description = Valfri ljudvisualiserare i realtid som reagerar på uppspelning.
+visualizer_bars = Staplar
+visualizer_wave = Våg
+visualizer_mirror = Spegel
+visualizer_radial = Radiell
+visualizer_place = Visa visualiserare i
+visualizer_place_bar = Spelarfältet
+visualizer_place_both = Båda
+visualizer_intensity = Visualiserarens intensitet

@@ -2615,3 +2615,14 @@ mac_off = Dezactivat
 mac_system_font = De sistem
 mac_selected = Selectat
 mac_none = Niciunul
+
+visualizer = Vizualizator
+visualizer_description = Vizualizator audio live opțional care reacționează la redare.
+visualizer_bars = Bare
+visualizer_wave = Undă
+visualizer_mirror = Oglindă
+visualizer_radial = Radial
+visualizer_place = Afișează vizualizatorul în
+visualizer_place_bar = Bara playerului
+visualizer_place_both = Ambele
+visualizer_intensity = Intensitatea vizualizatorului

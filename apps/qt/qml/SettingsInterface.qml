@@ -541,6 +541,46 @@ SettingsPane {
     }
 
     Group {
+        section: "player"
+        title: Api.t("visualizer")
+        SettingChoice {
+            objectName: "visualizerStyle"
+            title: Api.t("visualizer")
+            subtitle: UiPrefs.values.motion === "off" ? Api.t("interface_motion_off") : Api.t("visualizer_description")
+            disabled: UiPrefs.values.motion === "off"
+            preference: "visualizer"
+            options: [
+                { value: "off", label: Api.t("disabled") },
+                { value: "bars", label: Api.t("visualizer_bars") },
+                { value: "wave", label: Api.t("visualizer_wave") },
+                { value: "mirror", label: Api.t("visualizer_mirror") },
+                { value: "radial", label: Api.t("visualizer_radial") }
+            ]
+        }
+        SettingChoice {
+            visible: UiPrefs.values.visualizer !== "off"
+            disabled: UiPrefs.values.motion === "off"
+            title: Api.t("visualizer_place")
+            preference: "visualizerPlace"
+            options: [
+                { value: "now_playing", label: Api.t("now_playing") },
+                { value: "bar", label: Api.t("visualizer_place_bar") },
+                { value: "both", label: Api.t("visualizer_place_both") }
+            ]
+        }
+        SettingSlider {
+            visible: UiPrefs.values.visualizer !== "off"
+            disabled: UiPrefs.values.motion === "off"
+            title: Api.t("visualizer_intensity")
+            preference: "visualizerIntensity"
+            from: 20
+            to: 100
+            step: 5
+            format: value => value + "%"
+        }
+    }
+
+    Group {
         visible: inSection && !Desktop.touchNavigation
         title: Api.t("keyboard_shortcuts")
         extraKeys: ["shortcuts"]

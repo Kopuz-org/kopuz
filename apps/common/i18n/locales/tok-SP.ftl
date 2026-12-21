@@ -2559,3 +2559,14 @@ mac_off = 󱤂
 mac_system_font = 󱤎󱤤
 mac_selected = 󱥞󱥷󱤉󱥁
 mac_none = 󱤂
+
+visualizer = sitelen kalama
+visualizer_description = sitelen kalama pi wile sina tawa musi.
+visualizer_bars = palisa
+visualizer_wave = linja tawa
+visualizer_mirror = sama tu
+visualizer_radial = sike
+visualizer_place = lon pi sitelen kalama
+visualizer_place_bar = poki musi
+visualizer_place_both = tu ale
+visualizer_intensity = wawa pi sitelen kalama
