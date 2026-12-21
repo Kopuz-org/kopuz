@@ -12,11 +12,13 @@ use gpui_kit::{
     Styled as _, Window, div, ease_out_quint, px, relative, rems,
 };
 
-use crate::{KaraokeText, Syllable, icons, motion};
+use crate::{KaraokeText, Syllable, motion};
 
 // A background line is quieter than a main one even once it is lit.
 const BACKGROUND_ALPHA: f32 = 0.65;
-const INTERLUDE_BAR: gpui_kit::Pixels = px(72.);
+// Three breathing dots mark an instrumental break.
+const INTERLUDE_DOTS: usize = 3;
+const INTERLUDE_DOT_BASE: f32 = 7.0;
 // A line the voice has left, and under the pointer; above the Dioxus `text-white/40` so it reads on light themes too.
 const DIM: f32 = 0.6;
 const DIM_HOVER: f32 = 0.85;
@@ -52,7 +54,6 @@ struct Measures {
     reading: f32,
     width: f32,
     turn_width: f32,
-    note: Pixels,
 }
 
 // `text-lg` lines in `min(100%, 20rem)`, backing vocals `text-sm`, readings `text-sm`.
@@ -62,7 +63,6 @@ const PANEL: Measures = Measures {
     reading: 0.875,
     width: 20.,
     turn_width: 18.,
-    note: px(20.),
 };
 // `text-2xl` lines in `min(100%, 38rem)`, backing vocals `text-lg`, readings `text-base`.
 const SHEET: Measures = Measures {
@@ -71,7 +71,6 @@ const SHEET: Measures = Measures {
     reading: 1.,
     width: 38.,
     turn_width: 34.,
-    note: px(28.),
 };
 
 type Seek = Rc<dyn Fn(u64, &mut Window, &mut App)>;
@@ -301,27 +300,45 @@ impl RenderOnce for LyricLine {
         });
 
         let row = match self.body {
-            Body::Interlude(progress) => body
-                .flex()
-                .py_2()
-                .items_center()
-                .gap_2()
-                .when(!paired, |row| row.justify_center())
-                .child(icons::icon(icons::MUSIC).size(measures.note * scale))
-                .child(
+            Body::Interlude(progress) => {
+                let p = progress.clamp(0.0, 1.0);
+                let dot_base = INTERLUDE_DOT_BASE * scale * if large { 1.25 } else { 1.0 };
+                let slot = px(dot_base * 1.25);
+                let dots = (0..INTERLUDE_DOTS).map(|i| {
+                    let slice = 1.0 / INTERLUDE_DOTS as f32;
+                    let start = i as f32 * slice;
+                    let fill = ((p - start) / slice).clamp(0.0, 1.0);
+                    // Gentle breathing wave while active, resting softly when upcoming.
+                    let breath = if lit {
+                        let phase = (p * std::f32::consts::TAU * 2.0) - (i as f32 * 0.9);
+                        0.5 + 0.5 * phase.sin()
+                    } else {
+                        0.0
+                    };
+                    let diameter = px(dot_base * (0.85 + 0.25 * fill + 0.12 * breath));
+                    let alpha = if lit {
+                        (0.28 + 0.57 * fill + 0.15 * breath).min(1.0) * tint
+                    } else {
+                        0.28 * tint
+                    };
                     div()
-                        .w(INTERLUDE_BAR)
-                        .h(px(3.))
-                        .rounded_full()
-                        .bg(cx.theme().muted)
-                        .child(
-                            div()
-                                .h(px(3.))
-                                .w(INTERLUDE_BAR * progress.clamp(0., 1.))
-                                .rounded_full()
-                                .bg(sung.alpha(tint)),
-                        ),
-                ),
+                        .size(slot)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().size(diameter).rounded_full().bg(if lit {
+                            sung.alpha(alpha)
+                        } else {
+                            base.alpha(alpha)
+                        }))
+                });
+                body.flex()
+                    .py_2()
+                    .items_center()
+                    .gap_2p5()
+                    .when(!paired, |row| row.justify_center())
+                    .children(dots)
+            }
             Body::Karaoke(fills) if lit => {
                 // Unsung words start grayed out in the resting text colour; the full sung colour wipes in per word.
                 let unsung = if background {

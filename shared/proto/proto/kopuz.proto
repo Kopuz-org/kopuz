@@ -2257,6 +2257,8 @@ message ConfigEdit {
     uint32 scrobble_threshold_percent = 100;
     bool scrobble_four_minute_rule = 101;
     StringList scrobble_skip_providers = 102;
+    StringList lyrics_providers = 103;
+    RomanizeScripts romanize_scripts = 104;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2397,6 +2399,8 @@ enum SettingKey {
   SETTING_KEY_SCROBBLE_THRESHOLD_PERCENT = 100;
   SETTING_KEY_SCROBBLE_FOUR_MINUTE_RULE = 101;
   SETTING_KEY_SCROBBLE_SKIP_PROVIDERS = 102;
+  SETTING_KEY_LYRICS_PROVIDERS = 103;
+  SETTING_KEY_ROMANIZE_SCRIPTS = 104;
 }
 
 message GetFrontendPrefsRequest {
@@ -2741,6 +2745,18 @@ message Config {
   optional uint32 scrobble_threshold_percent = 100;
   optional bool scrobble_four_minute_rule = 101;
   StringList scrobble_skip_providers = 102;
+  StringList lyrics_providers = 103;
+  RomanizeScripts romanize_scripts = 104;
+}
+
+message RomanizeScripts {
+  bool japanese = 1;
+  bool chinese = 2;
+  bool korean = 3;
+  bool cyrillic = 4;
+  bool greek = 5;
+  bool arabic = 6;
+  bool other = 7;
 }
 
 message DownloaderOptions {

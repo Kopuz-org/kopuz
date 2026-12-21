@@ -189,12 +189,14 @@ impl Render for PlayerSettings {
 
 struct SheetSettings {
     lyrics: Entity<SliderState>,
+    panel_lyrics: Entity<SliderState>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SheetSettings {
     fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let held = store::layout(cx).sheet.lyrics.0;
+        let held_panel = store::layout(cx).sheet.panel_lyrics.0;
         let lyrics = cx.new(|_| {
             slider_state(
                 f32::from(LyricsScale::MIN),
@@ -203,14 +205,30 @@ impl SheetSettings {
                 f32::from(held),
             )
         });
+        let panel_lyrics = cx.new(|_| {
+            slider_state(
+                f32::from(LyricsScale::MIN),
+                f32::from(LyricsScale::MAX),
+                10.,
+                f32::from(held_panel),
+            )
+        });
         let moved = on_slider_change(&lyrics, cx, |value, cx| {
             let percent =
                 value.clamp(f32::from(LyricsScale::MIN), f32::from(LyricsScale::MAX)) as u16;
             LayoutModel::edit(cx, move |layout| layout.sheet.lyrics = LyricsScale(percent));
         });
+        let moved_panel = on_slider_change(&panel_lyrics, cx, |value, cx| {
+            let percent =
+                value.clamp(f32::from(LyricsScale::MIN), f32::from(LyricsScale::MAX)) as u16;
+            LayoutModel::edit(cx, move |layout| {
+                layout.sheet.panel_lyrics = LyricsScale(percent)
+            });
+        });
         Self {
             lyrics,
-            _subscriptions: vec![moved],
+            panel_lyrics,
+            _subscriptions: vec![moved, moved_panel],
         }
     }
 }
@@ -301,6 +319,16 @@ impl Render for SheetSettings {
                             .description(t("interface_lyrics_size_description"))
                             .control(
                                 SliderRow::new(&self.lyrics).readout(|value| {
+                                    SharedString::from(format!("{}%", value as i32))
+                                }),
+                            )
+                            .shown(cx),
+                    )
+                    .children(
+                        SettingRow::new(t("interface_panel_lyrics_size"))
+                            .description(t("interface_panel_lyrics_size_description"))
+                            .control(
+                                SliderRow::new(&self.panel_lyrics).readout(|value| {
                                     SharedString::from(format!("{}%", value as i32))
                                 }),
                             )
