@@ -4,8 +4,12 @@
 mod accent_ease;
 #[cfg(not(target_os = "android"))]
 mod args;
+#[cfg(not(target_os = "android"))]
+mod autostart;
 mod backdrop;
 mod handover;
+#[cfg(not(target_os = "android"))]
+mod inhibit;
 #[cfg(not(target_os = "android"))]
 mod instance;
 #[cfg(not(target_os = "android"))]
@@ -15,6 +19,8 @@ mod menus;
 mod router;
 mod shell;
 mod system_ease;
+#[cfg(not(target_os = "android"))]
+mod taskbar;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod tray;
 
@@ -191,6 +197,11 @@ pub fn run() -> anyhow::Result<()> {
                 cx.set_global(Booted);
                 let _ = booted.send(());
                 open_main_window(started, None, cx);
+                #[cfg(not(target_os = "android"))]
+                {
+                    autostart::init(cx);
+                    inhibit::init(cx);
+                }
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 tray::init(cx);
             });
@@ -372,6 +383,8 @@ pub(crate) fn open_main_window(
     topbar::frame::window_options(mode, components::style::chrome().bar_height, &mut options);
     tracing::info!(?mode, "opening the main window");
     match cx.open_window(options, |window, cx| {
+        #[cfg(not(target_os = "android"))]
+        taskbar::attach(window, cx);
         let shell = cx.new(|cx| Shell::new(started, mode, window, cx));
         cx.new(|cx| Root::new(shell, window, cx))
     }) {

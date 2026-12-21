@@ -115,6 +115,8 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             SystemKey::ListenAddress => SettingKey::ListenAddress,
             SystemKey::LogCollectionEnabled => SettingKey::LogCollectionEnabled,
             SystemKey::LogCollectionUrl => SettingKey::LogCollectionUrl,
+            SystemKey::StayAwake => SettingKey::StayAwake,
+            SystemKey::LaunchAtLogin => SettingKey::LaunchAtLogin,
         },
     }
 }
@@ -231,6 +233,8 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::ListenAddress => K::System(SystemKey::ListenAddress),
         SettingKey::LogCollectionEnabled => K::System(SystemKey::LogCollectionEnabled),
         SettingKey::LogCollectionUrl => K::System(SystemKey::LogCollectionUrl),
+        SettingKey::StayAwake => K::System(SystemKey::StayAwake),
+        SettingKey::LaunchAtLogin => K::System(SystemKey::LaunchAtLogin),
     })
 }
 
@@ -377,6 +381,8 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             Sy::ListenAddress(value) => Edit::ListenAddress(value),
             Sy::LogCollectionEnabled(value) => Edit::LogCollectionEnabled(OptionalBool { value }),
             Sy::LogCollectionUrl(value) => Edit::LogCollectionUrl(value),
+            Sy::StayAwake(value) => Edit::StayAwake(value),
+            Sy::LaunchAtLogin(value) => Edit::LaunchAtLogin(value),
         },
     };
     ConfigEdit { edit: Some(edit) }
@@ -537,6 +543,8 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         Edit::ListenAddress(value) => Se::System(Sy::ListenAddress(value)),
         Edit::LogCollectionEnabled(value) => Se::System(Sy::LogCollectionEnabled(value.value)),
         Edit::LogCollectionUrl(value) => Se::System(Sy::LogCollectionUrl(value)),
+        Edit::StayAwake(value) => Se::System(Sy::StayAwake(value)),
+        Edit::LaunchAtLogin(value) => Se::System(Sy::LaunchAtLogin(value)),
     })
 }
 

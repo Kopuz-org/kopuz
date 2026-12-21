@@ -1534,6 +1534,14 @@ pub struct System {
     #[serde(default = "default_log_collection_url")]
     #[garde(custom(log_collection_endpoint_url))]
     pub log_collection_url: String,
+    /// Desktop-only: inhibit system sleep while playing, and display sleep in focused fullscreen.
+    #[serde(default)]
+    #[garde(skip)]
+    pub stay_awake: bool,
+    /// Desktop-only: register Kopuz to start automatically at OS login.
+    #[serde(default)]
+    #[garde(skip)]
+    pub launch_at_login: bool,
 }
 
 impl Default for System {
@@ -1546,6 +1554,8 @@ impl Default for System {
             listen_address: String::new(),
             log_collection_enabled: None,
             log_collection_url: default_log_collection_url(),
+            stay_awake: false,
+            launch_at_login: false,
         }
     }
 }

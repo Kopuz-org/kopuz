@@ -1714,3 +1714,7 @@ discord_presence_cover_server_placeholder = https://host1.example/upload, https:
 discord_presence_cover_server_help = Optional comma- or space-separated upload URLs tried in order before built-in hosts. Temporary upload hosts are recommended, since anyone with the link can see the cover.
 discord_presence_preview = Live preview
 discord_presence_open_provider_preview = Open on provider
+stay_awake = Stay awake while playing
+stay_awake_description = Prevent the computer from sleeping during playback and keep the display awake in focused fullscreen.
+launch_at_login = Launch at login
+launch_at_login_description = Automatically start Kopuz when you sign in to your computer.
