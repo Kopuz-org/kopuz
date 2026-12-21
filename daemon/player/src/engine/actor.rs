@@ -527,8 +527,10 @@ impl Actor {
                 self.publish();
             }
             Command::SetEqualizer(settings) => {
-                self.eq_settings = settings.clone();
-                self.send_rt(RtCmd::SetEqualizer(settings));
+                let rate = self.sink.config().map_or(48_000, |c| c.sample_rate);
+                let prepared = crate::eq::PreparedEq::from_settings(&settings, rate);
+                self.eq_settings = settings;
+                self.send_rt(RtCmd::SetEqualizer(prepared));
                 self.publish();
             }
             Command::SetReplayGain(settings) => {
@@ -1902,7 +1904,11 @@ impl Actor {
                     source_channels: current.source_channels.unwrap_or(channels),
                     resampled_to,
                     replay_gain_db,
-                    eq_active: self.eq_settings.enabled,
+                    eq_active: crate::eq::PreparedEq::from_settings(
+                        &self.eq_settings,
+                        sample_rate.max(1),
+                    )
+                    .modifies_audio(),
                     channel_mode: self.channel_mode,
                     speed: speed_permille as f32 / 1000.0,
                     volume: linear_vol,

@@ -390,7 +390,14 @@ impl SessionHandle {
         let volume = services.volume.clamp(0.0, 1.0);
         player.set_volume(if services.muted { 0.0 } else { volume });
         player.set_channel_mode(services.settings.playback.channel_mode);
-        player.set_equalizer(services.settings.playback.equalizer.clone());
+        let initial_route = player.output_route();
+        player.set_equalizer(
+            services
+                .settings
+                .playback
+                .equalizer
+                .resolved_for_device(initial_route.as_ref().map(|r| r.id.as_str())),
+        );
         player.set_replay_gain(services.settings.playback.replay_gain);
         player.set_device_change_behavior(services.settings.playback.device_change_behavior);
         player.set_sample_rate_mode(services.settings.playback.sample_rate_mode);
@@ -2151,18 +2158,40 @@ impl Session {
         let mut skip_explicit_changed = false;
         for key in changed {
             match key {
-                SettingKey::Playback(PlaybackKey::Equalizer) => self
-                    .player
-                    .set_equalizer(settings.playback.equalizer.clone()),
+                SettingKey::Playback(PlaybackKey::Equalizer) => {
+                    let prev_eq = &self.settings.playback.equalizer;
+                    let next_eq = &settings.playback.equalizer;
+                    let only_device_rules_changed = next_eq.device_profiles
+                        != prev_eq.device_profiles
+                        && next_eq.enabled == prev_eq.enabled
+                        && next_eq.parametric_mode == prev_eq.parametric_mode
+                        && next_eq.bands == prev_eq.bands
+                        && next_eq.parametric_bands == prev_eq.parametric_bands
+                        && next_eq.preamp_db == prev_eq.preamp_db
+                        && next_eq.bass_db == prev_eq.bass_db
+                        && next_eq.treble_db == prev_eq.treble_db
+                        && next_eq.auto_preamp == prev_eq.auto_preamp
+                        && next_eq.limiter == prev_eq.limiter
+                        && next_eq.active_profile == prev_eq.active_profile;
+                    let effective = if only_device_rules_changed {
+                        let route = self.player.output_route();
+                        next_eq.resolved_for_device(route.as_ref().map(|r| r.id.as_str()))
+                    } else {
+                        next_eq.clone()
+                    };
+                    self.player.set_equalizer(effective);
+                }
                 SettingKey::Playback(PlaybackKey::ReplayGain) => {
                     self.player.set_replay_gain(settings.playback.replay_gain)
                 }
                 SettingKey::Playback(PlaybackKey::ChannelMode) => {
                     self.player.set_channel_mode(settings.playback.channel_mode)
                 }
-                SettingKey::Playback(PlaybackKey::SampleRateMode) => self
-                    .player
-                    .set_sample_rate_mode(settings.playback.sample_rate_mode),
+                SettingKey::Playback(PlaybackKey::SampleRateMode) => {
+                    self.player
+                        .set_sample_rate_mode(settings.playback.sample_rate_mode);
+                    skip_explicit_changed = true;
+                }
                 SettingKey::Playback(PlaybackKey::FixedSampleRate) => self
                     .player
                     .set_fixed_sample_rate(settings.playback.fixed_sample_rate),

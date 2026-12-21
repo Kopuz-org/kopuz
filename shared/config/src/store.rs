@@ -1355,6 +1355,7 @@ mod tests {
             preset: EqPreset::Custom,
             bands: [-6.0, -3.5, 0.0, 1.5, 3.0, 4.5, 6.0, -1.0, -2.0, 12.0],
             preamp_db: -2.5,
+            ..Default::default()
         };
         settings.playback.device_change_behavior = DeviceChangeBehavior::Resume;
         settings.playback.sample_rate_mode = SampleRateMode::Source;

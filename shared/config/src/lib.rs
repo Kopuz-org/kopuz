@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub mod apo;
 mod edit;
 pub mod flavor;
 mod source;
@@ -423,6 +424,124 @@ where
     Ok(out)
 }
 
+pub const EQ_MAX_PARAMETRIC_BANDS: usize = 20;
+pub const EQ_GRAPHIC_FREQUENCIES: [f32; 10] = [
+    32.0, 64.0, 125.0, 250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 8_000.0, 16_000.0,
+];
+pub const EQ_GRAPHIC_Q: [f32; 10] = [0.8, 0.9, 1.0, 1.2, 1.4, 1.4, 1.4, 1.2, 1.0, 0.8];
+pub const EQ_DEVICE_FALLBACK_KEY: &str = "*";
+
+/// Filter shape of a parametric equalizer band.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum EqFilterKind {
+    #[default]
+    Peak,
+    LowShelf,
+    HighShelf,
+    LowPass,
+    HighPass,
+    Notch,
+    BandPass,
+    AllPass,
+}
+
+impl EqFilterKind {
+    pub const ALL: &'static [Self] = &[
+        Self::Peak,
+        Self::LowShelf,
+        Self::HighShelf,
+        Self::LowPass,
+        Self::HighPass,
+        Self::Notch,
+        Self::BandPass,
+        Self::AllPass,
+    ];
+
+    pub const fn uses_gain(self) -> bool {
+        matches!(self, Self::Peak | Self::LowShelf | Self::HighShelf)
+    }
+
+    pub const fn value_str(self) -> &'static str {
+        match self {
+            Self::Peak => "peak",
+            Self::LowShelf => "low_shelf",
+            Self::HighShelf => "high_shelf",
+            Self::LowPass => "low_pass",
+            Self::HighPass => "high_pass",
+            Self::Notch => "notch",
+            Self::BandPass => "band_pass",
+            Self::AllPass => "all_pass",
+        }
+    }
+
+    pub fn from_value_str(value: &str) -> Self {
+        match value {
+            "low_shelf" => Self::LowShelf,
+            "high_shelf" => Self::HighShelf,
+            "low_pass" => Self::LowPass,
+            "high_pass" => Self::HighPass,
+            "notch" => Self::Notch,
+            "band_pass" => Self::BandPass,
+            "all_pass" => Self::AllPass,
+            _ => Self::Peak,
+        }
+    }
+}
+
+fn default_parametric_freq() -> f32 {
+    1_000.0
+}
+
+fn default_parametric_q() -> f32 {
+    1.41
+}
+
+/// One band of the 20-band parametric equalizer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, garde::Validate)]
+pub struct ParametricBand {
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub enabled: bool,
+    #[serde(default)]
+    #[garde(skip)]
+    pub kind: EqFilterKind,
+    #[serde(default = "default_parametric_freq")]
+    #[garde(custom(finite), range(min = 10.0, max = 24_000.0))]
+    pub frequency: f32,
+    #[serde(default)]
+    #[garde(custom(finite), range(min = -24.0, max = 24.0))]
+    pub gain_db: f32,
+    #[serde(default = "default_parametric_q")]
+    #[garde(custom(finite), range(min = 0.1, max = 24.0))]
+    pub q: f32,
+}
+
+impl Default for ParametricBand {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            kind: EqFilterKind::Peak,
+            frequency: default_parametric_freq(),
+            gain_db: 0.0,
+            q: default_parametric_q(),
+        }
+    }
+}
+
+/// A saved named parametric equalizer profile (importable from Equalizer APO).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, garde::Validate)]
+pub struct EqProfile {
+    #[serde(default)]
+    #[garde(length(min = 1, max = 80))]
+    pub name: String,
+    #[serde(default)]
+    #[garde(custom(finite), range(min = -24.0, max = 24.0))]
+    pub preamp_db: f32,
+    #[serde(default)]
+    #[garde(dive, length(max = 20))]
+    pub bands: Vec<ParametricBand>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, garde::Validate)]
 pub struct EqualizerSettings {
     #[serde(default)]
@@ -438,8 +557,43 @@ pub struct EqualizerSettings {
     #[garde(inner(custom(finite), range(min = -12.0, max = 12.0)))]
     pub bands: [f32; 10],
     #[serde(default)]
-    #[garde(custom(finite), range(min = -12.0, max = 6.0))]
+    #[garde(custom(finite), range(min = -24.0, max = 24.0))]
     pub preamp_db: f32,
+    /// When true, process `parametric_bands` (up to 20 bands, 8 filter shapes) instead of the 10 graphic bands.
+    #[serde(default)]
+    #[garde(skip)]
+    pub parametric_mode: bool,
+    #[serde(default)]
+    #[garde(dive, length(max = 20))]
+    pub parametric_bands: Vec<ParametricBand>,
+    /// Automatically subtract the curve's peak positive gain to preserve headroom.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub auto_preamp: bool,
+    /// Soft-knee output limiter preventing digital clipping when boosting without headroom.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub limiter: bool,
+    /// Quick low-shelf tone adjustment layered on top of the active curve (-12..+12 dB).
+    #[serde(default)]
+    #[garde(custom(finite), range(min = -12.0, max = 12.0))]
+    pub bass_db: f32,
+    /// Quick high-shelf tone adjustment layered on top of the active curve (-12..+12 dB).
+    #[serde(default)]
+    #[garde(custom(finite), range(min = -12.0, max = 12.0))]
+    pub treble_db: f32,
+    /// Saved named parametric EQ profiles.
+    #[serde(default)]
+    #[garde(dive)]
+    pub profiles: Vec<EqProfile>,
+    /// Currently selected named profile, if any.
+    #[serde(default)]
+    #[garde(skip)]
+    pub active_profile: Option<String>,
+    /// Per-output-device profile rules: maps output device id (or `"*"` fallback) -> profile name.
+    #[serde(default)]
+    #[garde(skip)]
+    pub device_profiles: HashMap<String, String>,
 }
 
 /// `range` lets NaN through, since every comparison with it is false.
@@ -458,6 +612,26 @@ impl EqualizerSettings {
             self.preset.gains()
         }
     }
+
+    /// Resolve per-output-device EQ rules for `device_id`, falling back to the
+    /// wildcard `"*"` rule if present, or returning `self` unchanged.
+    pub fn resolved_for_device(&self, device_id: Option<&str>) -> Self {
+        let profile_name = device_id
+            .and_then(|id| self.device_profiles.get(id))
+            .or_else(|| self.device_profiles.get(EQ_DEVICE_FALLBACK_KEY));
+        let Some(name) = profile_name else {
+            return self.clone();
+        };
+        let Some(profile) = self.profiles.iter().find(|p| p.name == *name) else {
+            return self.clone();
+        };
+        let mut resolved = self.clone();
+        resolved.parametric_mode = true;
+        resolved.preamp_db = profile.preamp_db;
+        resolved.parametric_bands = profile.bands.clone();
+        resolved.active_profile = Some(profile.name.clone());
+        resolved
+    }
 }
 
 impl Default for EqualizerSettings {
@@ -467,6 +641,15 @@ impl Default for EqualizerSettings {
             preset: EqPreset::Flat,
             bands: default_eq_bands(),
             preamp_db: 0.0,
+            parametric_mode: false,
+            parametric_bands: Vec::new(),
+            auto_preamp: true,
+            limiter: true,
+            bass_db: 0.0,
+            treble_db: 0.0,
+            profiles: Vec::new(),
+            active_profile: None,
+            device_profiles: HashMap::new(),
         }
     }
 }

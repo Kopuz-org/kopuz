@@ -1767,7 +1767,26 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::EqualizerSettings>,
     ) -> Result<Response<proto::Unit>, Status> {
+        if request.get_ref().bands.len() != 10 {
+            return Err(Status::invalid_argument(format!(
+                "equalizer bands must have 10 entries, got {}",
+                request.get_ref().bands.len()
+            )));
+        }
         let equalizer = convert::equalizer_from_proto(Some(request.get_ref()));
+        if !equalizer.preamp_db.is_finite()
+            || !equalizer.bass_db.is_finite()
+            || !equalizer.treble_db.is_finite()
+            || equalizer.bands.iter().any(|b| !b.is_finite())
+            || equalizer
+                .parametric_bands
+                .iter()
+                .any(|b| !b.frequency.is_finite() || !b.gain_db.is_finite() || !b.q.is_finite())
+        {
+            return Err(Status::invalid_argument(
+                "equalizer settings contain non-finite values",
+            ));
+        }
         self.0
             .api
             .preview_equalizer(equalizer)

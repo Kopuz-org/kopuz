@@ -93,6 +93,9 @@ pub(crate) enum Blend {
     Overlay { start: MixStart, generation: u64 },
 }
 
+// `SetEqualizer` carries a POD filter bank inline so the real-time audio callback
+// thread never allocates or deallocates heap memory when swapping EQ presets.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum RtCmd {
     /// Install a new active session. `fade: Some(blend)` demotes the current
     /// active session to "fading" and blends it out; `None` replaces the
@@ -112,7 +115,7 @@ pub(crate) enum RtCmd {
     /// drain then ends the track the usual way.
     Unqueue(u64),
     DropAll,
-    SetEqualizer(EqualizerSettings),
+    SetEqualizer(crate::eq::PreparedEq),
     SetChannelMode(ChannelMode),
 }
 
@@ -360,7 +363,7 @@ impl RtState {
                     self.fade = None;
                     self.overlay = None;
                 }
-                RtCmd::SetEqualizer(settings) => self.eq.set_settings(settings),
+                RtCmd::SetEqualizer(prepared) => self.eq.apply_prepared(prepared),
                 RtCmd::SetChannelMode(mode) => self.channel_mode = mode,
             }
         }
