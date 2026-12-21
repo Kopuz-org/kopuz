@@ -23,7 +23,21 @@ const REUSE_FOR_SECS: u64 = 2 * 60 * 60;
 /// The cover's public URL, uploaded now or reused from a recent upload; `None`
 /// when the file carries no picture or no host took it.
 pub async fn uploaded_cover_url(path: &Path) -> Option<String> {
-    let key = cache_key(path)?;
+    uploaded_cover_url_with_server(path, None).await
+}
+
+/// Like [`uploaded_cover_url`], uploading to `custom_server` when provided instead
+/// of public temporary hosts.
+pub async fn uploaded_cover_url_with_server(
+    path: &Path,
+    custom_server: Option<&str>,
+) -> Option<String> {
+    let custom = clean_server(custom_server);
+    let base_key = cache_key(path)?;
+    let key = match custom {
+        Some(server) => format!("custom|{server}|{base_key}"),
+        None => base_key,
+    };
     if let Some(url) = recent_upload(&key).await {
         return Some(url);
     }
@@ -33,25 +47,48 @@ pub async fn uploaded_cover_url(path: &Path) -> Option<String> {
     })
     .await
     .ok()??;
-    upload_and_remember(&key, jpeg).await
+    upload_and_remember(&key, jpeg, custom).await
 }
 
 /// The public URL of a cover whose bytes the caller already fetched (from a
 /// media server, say), uploaded now or reused from a recent upload. `cover_key`
 /// names the picture stably -- never a signed URL, whose salt changes per call.
 pub async fn uploaded_cover_url_for_bytes(cover_key: &str, bytes: Vec<u8>) -> Option<String> {
-    let key = format!("remote|{cover_key}");
+    uploaded_cover_url_for_bytes_with_server(cover_key, bytes, None).await
+}
+
+/// Like [`uploaded_cover_url_for_bytes`], uploading to `custom_server` when provided.
+pub async fn uploaded_cover_url_for_bytes_with_server(
+    cover_key: &str,
+    bytes: Vec<u8>,
+    custom_server: Option<&str>,
+) -> Option<String> {
+    let custom = clean_server(custom_server);
+    let key = match custom {
+        Some(server) => format!("remote|custom|{server}|{cover_key}"),
+        None => format!("remote|{cover_key}"),
+    };
     if let Some(url) = recent_upload(&key).await {
         return Some(url);
     }
     let jpeg = tokio::task::spawn_blocking(move || shrunk_jpeg(&bytes))
         .await
         .ok()??;
-    upload_and_remember(&key, jpeg).await
+    upload_and_remember(&key, jpeg, custom).await
 }
 
-async fn upload_and_remember(key: &str, jpeg: Vec<u8>) -> Option<String> {
-    let url = upload(jpeg).await?;
+fn clean_server(custom_server: Option<&str>) -> Option<&str> {
+    custom_server
+        .map(str::trim)
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+}
+
+async fn upload_and_remember(
+    key: &str,
+    jpeg: Vec<u8>,
+    custom_server: Option<&str>,
+) -> Option<String> {
+    let url = upload(jpeg, custom_server).await?;
     if let Some(handle) = db::cache::get() {
         let _ = handle
             .meta_put(
@@ -104,12 +141,21 @@ fn shrunk_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(jpeg)
 }
 
-async fn upload(jpeg: Vec<u8>) -> Option<String> {
+async fn upload(jpeg: Vec<u8>, custom_server: Option<&str>) -> Option<String> {
     let client = utils::http::builder()
         .user_agent(USER_AGENT)
         .timeout(Duration::from_secs(20))
         .build()
         .ok()?;
+    if let Some(server) = custom_server {
+        return match custom_upload(&client, server, jpeg).await {
+            Ok(url) => Some(url),
+            Err(error) => {
+                tracing::warn!(%error, "self-hosted cover server did not take the cover");
+                None
+            }
+        };
+    }
     match litterbox(&client, jpeg.clone()).await {
         Ok(url) => return Some(url),
         Err(error) => tracing::debug!(%error, "Litterbox did not take the cover"),
@@ -121,6 +167,49 @@ async fn upload(jpeg: Vec<u8>) -> Option<String> {
             None
         }
     }
+}
+
+async fn custom_upload(
+    client: &reqwest::Client,
+    endpoint: &str,
+    jpeg: Vec<u8>,
+) -> Result<String, String> {
+    let form = reqwest::multipart::Form::new().part("file", cover_part(jpeg)?);
+    let body = client
+        .post(endpoint)
+        .multipart(form)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| error.without_url().to_string())?
+        .text()
+        .await
+        .map_err(|error| error.to_string())?;
+    extract_uploaded_url(body.trim())
+}
+
+fn extract_uploaded_url(answer: &str) -> Result<String, String> {
+    if let Ok(url) = public_url(answer) {
+        return Ok(url);
+    }
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(answer) {
+        if let Some(url) = json.get("url").and_then(|v| v.as_str()) {
+            return public_url(url.trim());
+        }
+        if let Some(url) = json
+            .get("files")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|entry| entry.get("url"))
+            .and_then(|v| v.as_str())
+        {
+            return public_url(url.trim());
+        }
+    }
+    Err(format!(
+        "not an image URL: {}",
+        answer.chars().take(80).collect::<String>()
+    ))
 }
 
 fn cover_part(jpeg: Vec<u8>) -> Result<reqwest::multipart::Part, String> {
@@ -212,5 +301,14 @@ mod tests {
         assert!(public_url("https://litter.catbox.moe/abc.jpg").is_ok());
         assert!(public_url("Error: file too big").is_err());
         assert!(public_url("http://plain.example/a.jpg").is_err());
+        assert_eq!(
+            extract_uploaded_url(r#"{"url":"https://covers.example.org/1.jpg"}"#).as_deref(),
+            Ok("https://covers.example.org/1.jpg")
+        );
+        assert_eq!(
+            extract_uploaded_url(r#"{"files":[{"url":"https://covers.example.org/2.jpg"}]}"#)
+                .as_deref(),
+            Ok("https://covers.example.org/2.jpg")
+        );
     }
 }
