@@ -65,7 +65,7 @@ internal sealed class CommandPalette : Grid
         _input.TextChanged += (_, _) => Refresh();
         _input.PreviewKeyDown += OnInputKey;
 
-        _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed, Margin = new Thickness(12, 0, 12, 0) };
+        _busy = new ProgressBar { IsIndeterminate = false, Visibility = Visibility.Collapsed, Margin = new Thickness(12, 0, 12, 0) };
         _list = new StackPanel { Padding = new Thickness(6, 2, 6, 6) };
         _scroll = new ScrollViewer { Content = _list, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
@@ -153,6 +153,7 @@ internal sealed class CommandPalette : Grid
         if (!IsOpen) return;
         _debounce.Stop();
         _search?.Cancel();
+        _busy.IsIndeterminate = false;
         _busy.Visibility = Visibility.Collapsed;
         Visibility = Visibility.Collapsed;
         if (restoreFocus && _focusBefore is { XamlRoot: not null } before) before.Focus(FocusState.Programmatic);
@@ -171,6 +172,7 @@ internal sealed class CommandPalette : Grid
     {
         _debounce.Stop();
         _search?.Cancel();
+        _busy.IsIndeterminate = false;
         _busy.Visibility = Visibility.Collapsed;
         Show(Immediate?.Invoke(_input.Text) ?? [], keep: false);
         _debounce.Start();
@@ -186,6 +188,7 @@ internal sealed class CommandPalette : Grid
         {
             var pending = Search(typed, request.Token);
             if (pending is null) return;
+            _busy.IsIndeterminate = true;
             _busy.Visibility = Visibility.Visible;
             var sections = await pending;
             if (!request.IsCancellationRequested && IsOpen && typed == _input.Text) Show(sections, keep: true);
@@ -201,6 +204,7 @@ internal sealed class CommandPalette : Grid
             if (ReferenceEquals(_search, request))
             {
                 _search = null;
+                _busy.IsIndeterminate = false;
                 _busy.Visibility = Visibility.Collapsed;
             }
             request.Dispose();

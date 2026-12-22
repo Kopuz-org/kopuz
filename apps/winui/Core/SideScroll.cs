@@ -3,22 +3,20 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using Windows.UI.Core;
 
 namespace Kopuz;
 
 /// <summary>
-/// A row that scrolls sideways inside a page that scrolls down. Touchpad swipes pan the row natively; the mouse wheel
-/// scrolls the page with accumulated smooth targets (never restarting mid-animation from the current offset), and
-/// Shift+wheel or a tilt wheel scrolls the row.
+/// A row that scrolls sideways inside a page that scrolls down. Touchpad swipes pan the row natively; a plain mouse
+/// wheel temporarily yields the row so the outer page's ScrollViewer handles it through native DirectManipulation
+/// inertia, while Shift+wheel or a tilt wheel scrolls the row horizontally.
 /// </summary>
 internal static class SideScroll
 {
     private static readonly ConditionalWeakTable<ScrollViewer, object> Attached = new();
     private static readonly ConditionalWeakTable<UIElement, object> HookedContent = new();
-    private static readonly ConditionalWeakTable<ScrollViewer, WheelState> VerticalState = new();
     private static readonly ConditionalWeakTable<ScrollViewer, WheelState> HorizontalState = new();
 
     private sealed class WheelState
@@ -44,7 +42,7 @@ internal static class SideScroll
     {
         if (HookedContent.TryGetValue(content, out _)) return;
         HookedContent.Add(content, new object());
-        ScrollViewer? cachedPage = null;
+        var restorePending = false;
 
         // On the content, so this runs before the row's own ScrollViewer turns a plain wheel into sideways scrolling.
         content.PointerWheelChanged += (_, args) =>
@@ -55,34 +53,39 @@ internal static class SideScroll
             if (delta == 0) return;
             var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
             var rtl = row.FlowDirection == FlowDirection.RightToLeft;
-            // High-resolution / free-spin wheels send small frequent deltas; apply them immediately for 1:1 tracking.
-            var immediate = Theme.ReduceAnimations || Math.Abs(delta) < 60;
 
             if (point.Properties.IsHorizontalMouseWheel || shift)
             {
                 var step = (point.Properties.IsHorizontalMouseWheel ? delta : -delta) * 1.15;
                 if (rtl) step = -step;
-                var target = NextTarget(HorizontalState, row, row.HorizontalOffset, row.ScrollableWidth, step);
+                var immediate = Theme.ReduceAnimations || Math.Abs(delta) < 60;
+                var target = NextTarget(row, row.HorizontalOffset, row.ScrollableWidth, step);
                 row.ChangeView(target, null, null, immediate);
                 args.Handled = true;
                 return;
             }
 
-            cachedPage ??= Page(row);
-            if (cachedPage is { } page)
+            // Yield the inner horizontal ScrollViewer for this wheel dispatch so the outer page ScrollViewer handles
+            // vertical wheel natively via compositor DirectManipulation instead of fighting ChangeView animations.
+            if (row.HorizontalScrollMode != ScrollMode.Disabled)
             {
-                var step = -delta * 1.15;
-                var target = NextTarget(VerticalState, page, page.VerticalOffset, page.ScrollableHeight, step);
-                page.ChangeView(null, target, null, immediate);
-                args.Handled = true;
+                row.HorizontalScrollMode = ScrollMode.Disabled;
+                if (!restorePending)
+                {
+                    restorePending = true;
+                    row.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        restorePending = false;
+                        row.HorizontalScrollMode = ScrollMode.Enabled;
+                    });
+                }
             }
         };
     }
 
-    private static double NextTarget(ConditionalWeakTable<ScrollViewer, WheelState> table, ScrollViewer scroller,
-        double currentOffset, double maxOffset, double step)
+    private static double NextTarget(ScrollViewer scroller, double currentOffset, double maxOffset, double step)
     {
-        var state = table.GetOrCreateValue(scroller);
+        var state = HorizontalState.GetOrCreateValue(scroller);
         var now = Environment.TickCount64;
         var dir = Math.Sign(step);
         var continuous = now - state.LastTickMs < 280
@@ -94,12 +97,5 @@ internal static class SideScroll
         state.LastTickMs = now;
         state.LastDirection = dir;
         return target;
-    }
-
-    private static ScrollViewer? Page(DependencyObject row)
-    {
-        for (var parent = VisualTreeHelper.GetParent(row); parent is not null; parent = VisualTreeHelper.GetParent(parent))
-            if (parent is ScrollViewer { VerticalScrollMode: not ScrollMode.Disabled } page) return page;
-        return null;
     }
 }

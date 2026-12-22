@@ -128,6 +128,7 @@ public sealed partial class DownloaderPage : KopuzPage
 
     protected override void ShowDisconnected()
     {
+        _progress.IsIndeterminate = false;
         _active.IsOpen = false;
         _activeJobId = null;
         _offlineQueue.Visibility = Visibility.Collapsed;
@@ -185,6 +186,7 @@ public sealed partial class DownloaderPage : KopuzPage
         else
         {
             _activeJobId = null;
+            _progress.IsIndeterminate = false;
             _active.IsOpen = false;
         }
     }
@@ -328,6 +330,7 @@ public sealed partial class DownloaderPage : KopuzPage
         if (finished.Kind == JobKind.UrlDownload)
         {
             _activeJobId = null;
+            _progress.IsIndeterminate = false;
             _active.IsOpen = false;
         }
         Reload();

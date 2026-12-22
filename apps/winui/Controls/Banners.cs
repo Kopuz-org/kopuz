@@ -163,7 +163,11 @@ public sealed class Banners : StackPanel
     {
         var job = _jobs.Values.OrderBy(entry => entry.Kind is JobKind.Download or JobKind.UrlDownload ? 0 : 1).FirstOrDefault();
         _job.IsOpen = job is not null;
-        if (job is null) return;
+        if (job is null)
+        {
+            _jobProgress.IsIndeterminate = false;
+            return;
+        }
         var others = _jobs.Count - 1;
         _job.Title = JobName(job.Kind);
         var count = job.HasCurrent ? job.HasTotal ? $"{job.Current:N0} / {job.Total:N0}" : $"{job.Current:N0}" : null;
@@ -345,6 +349,7 @@ public sealed class Banners : StackPanel
                 _update.IsOpen = true;
                 break;
             default:
+                _updateProgress.IsIndeterminate = false;
                 _update.IsOpen = false;
                 break;
         }

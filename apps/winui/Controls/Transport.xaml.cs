@@ -32,7 +32,11 @@ public sealed partial class Transport : UserControl
         SeekBar.AddHandler(PointerPressedEvent, new PointerEventHandler(OnSeekPointerPressed), true);
         SeekBar.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnSeekPointerReleased), true);
         SeekBar.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnSeekPointerReleased), true);
-        SeekBar.SizeChanged += (_, _) => RenderSponsorSegments();
+        SeekBar.SizeChanged += (_, _) =>
+        {
+            RenderSponsorSegments();
+            SyncClock();
+        };
 
         _clock = DispatcherQueue.CreateTimer();
         _clock.Interval = TimeSpan.FromMilliseconds(250);
@@ -90,7 +94,7 @@ public sealed partial class Transport : UserControl
 
     private void SyncClock()
     {
-        var shouldRun = IsLoaded && ShowSeek && Session.Daemon.Connected && Session.Daemon.Playing && !_scrubbing;
+        var shouldRun = IsLoaded && ShowSeek && ActualWidth > 0 && Session.Daemon.Connected && Session.Daemon.Playing && !_scrubbing;
         if (shouldRun && !_clock.IsRunning) _clock.Start();
         else if (!shouldRun && _clock.IsRunning) _clock.Stop();
     }
@@ -142,6 +146,7 @@ public sealed partial class Transport : UserControl
         _updating = true;
         SeekBar.Maximum = Math.Max(1, duration);
         SeekBar.IsEnabled = connected && row?.Seekable == true && duration > 0 && state?.Fading is null;
+        LoadingBar.IsIndeterminate = isLoading;
         LoadingBar.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
         LiveBadge.Visibility = isLive ? Visibility.Visible : Visibility.Collapsed;
         DurationButton.Visibility = isLive ? Visibility.Collapsed : Visibility.Visible;

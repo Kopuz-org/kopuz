@@ -986,6 +986,7 @@ public sealed partial class MainWindow : Window
             ConnectionBar.Severity = terminal ? InfoBarSeverity.Error : InfoBarSeverity.Warning;
             ConnectionBar.Title = WireText.T(terminal ? "Couldn't connect to Kopuz" : "Connecting to Kopuz");
             ConnectionBar.Message = WireText.T(Daemon.Status.Length > 0 ? Daemon.Status : "Starting the Kopuz service…");
+            ConnectionProgress.IsIndeterminate = !terminal;
             ConnectionProgress.Visibility = terminal ? Visibility.Collapsed : Visibility.Visible;
             ConnectionRetryButton.Content = WireText.T("Retry");
             ConnectionRetryButton.Visibility = Visibility.Visible;
@@ -995,6 +996,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            ConnectionProgress.IsIndeterminate = false;
             _ = CheckFirstRunAsync();
             _ = RefreshJobsAsync();
             _ = Extras.RefreshJamAsync();

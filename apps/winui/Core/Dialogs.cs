@@ -99,7 +99,7 @@ internal static class Dialogs
     {
         var error = new InfoBar { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false };
         AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Assertive);
-        var busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
+        var busy = new ProgressBar { IsIndeterminate = false, Visibility = Visibility.Collapsed };
         var scroller = new ScrollViewer
         {
             HorizontalScrollMode = ScrollMode.Disabled,
@@ -121,6 +121,7 @@ internal static class Dialogs
             var deferral = args.GetDeferral();
             saving = true;
             dialog.IsPrimaryButtonEnabled = false;
+            busy.IsIndeterminate = true;
             busy.Visibility = Visibility.Visible;
             error.IsOpen = false;
             try
@@ -147,6 +148,7 @@ internal static class Dialogs
             finally
             {
                 saving = false;
+                busy.IsIndeterminate = false;
                 busy.Visibility = Visibility.Collapsed;
                 dialog.IsPrimaryButtonEnabled = true;
                 deferral.Complete();

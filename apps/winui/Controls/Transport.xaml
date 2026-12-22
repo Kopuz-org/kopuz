@@ -43,7 +43,7 @@
                 <Slider x:Name="SeekBar" Maximum="1" SmallChange="5000" LargeChange="15000" StepFrequency="1000"
                         IsThumbToolTipEnabled="True" VerticalAlignment="Center"
                         ValueChanged="OnSeekChanged" AutomationProperties.AutomationId="TransportSeekSlider" AutomationProperties.Name="Seek" />
-                <ProgressBar x:Name="LoadingBar" IsIndeterminate="True" VerticalAlignment="Center" Visibility="Collapsed"
+                <ProgressBar x:Name="LoadingBar" IsIndeterminate="False" VerticalAlignment="Center" Visibility="Collapsed"
                              IsHitTestVisible="False" Opacity="0.8" />
             </Grid>
             <Grid Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Left">

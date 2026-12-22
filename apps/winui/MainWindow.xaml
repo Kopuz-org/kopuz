@@ -195,7 +195,7 @@
                             <Button x:Name="ConnectionRetryButton" Content="Retry" Click="OnConnectionRetry" />
                         </InfoBar.ActionButton>
                         <InfoBar.Content>
-                            <ProgressBar x:Name="ConnectionProgress" IsIndeterminate="True" Margin="0,0,0,12" />
+                            <ProgressBar x:Name="ConnectionProgress" IsIndeterminate="False" Margin="0,0,0,12" />
                         </InfoBar.Content>
                     </InfoBar>
                 </StackPanel>

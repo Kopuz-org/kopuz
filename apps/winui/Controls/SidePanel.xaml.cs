@@ -59,7 +59,7 @@ public sealed partial class SidePanel : UserControl
         };
     }
 
-    private void OnQueueChanged() => _ = RefreshQueueAsync(force: true);
+    private void OnQueueChanged() => _ = RefreshQueueAsync();
     private void OnTrackChanged() => _ = RefreshQueueAsync();
 
     private void OnDaemonPropertyChanged(object? sender, PropertyChangedEventArgs args)
@@ -115,9 +115,7 @@ public sealed partial class SidePanel : UserControl
     {
         if (position is not { } pos) return _windowOffset == 0;
         var end = _windowOffset + (uint)_queue.Items.Count;
-        if (pos < _windowOffset || pos >= end) return false;
-        if (_windowOffset + (uint)_queue.Items.Count >= _totalCount) return true;
-        return pos - _windowOffset <= QueueHistoryContext + 25 && end - pos >= QueueWindowSize / 2;
+        return pos >= _windowOffset && pos < end;
     }
 
     private void ApplyCurrentPosition(uint? position, bool scroll)
@@ -258,11 +256,21 @@ public sealed partial class SidePanel : UserControl
                 }
             }
             if (window is null) return;
+            // If only the playhead or rev moved and the visible items are identical, update in-place so scroll never jumps.
+            if (!force && explicitOffset is null && _hasSnapshot && SameWindow(window))
+            {
+                _revision = window.Rev;
+                _totalCount = window.Total;
+                ApplyCurrentPosition(position, scroll);
+                UpdateWindowButtons();
+                return;
+            }
             var set = new TrackSet(TrackColumns.Queue)
             {
                 OnPlay = item =>
                 {
                     if (_moving) return;
+                    ApplyCurrentPosition(item.QueuePosition, scroll: false);
                     Edit(new QueueEditRequest { Jump = new QueueEditRequest.Types.Jump { Index = item.QueuePosition ?? 0 } });
                 },
                 ExtraActions = (menu, item) =>
@@ -315,6 +323,19 @@ public sealed partial class SidePanel : UserControl
         {
             if (ReferenceEquals(_load, request)) _load = null;
         }
+    }
+
+    private bool SameWindow(QueueWindow window)
+    {
+        if (window.Total != _totalCount || window.Offset != _windowOffset || window.Items.Count != _queue.Items.Count)
+            return false;
+        for (var i = 0; i < window.Items.Count; i++)
+        {
+            var entry = window.Items[i];
+            var existing = _queue.Items[i];
+            if (existing.QueuePosition != entry.Index || existing.Key != entry.Track.Key) return false;
+        }
+        return true;
     }
 
     private void UpdateWindowButtons()
