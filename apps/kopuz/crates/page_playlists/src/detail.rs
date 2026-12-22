@@ -110,6 +110,7 @@ impl PlaylistDetail {
                 this.refresh_offline(cx);
                 cx.notify();
             }),
+            cx.observe(&store::LayoutModel::global(cx), |_, _, cx| cx.notify()),
         ];
         let mut detail = Self {
             id,
@@ -340,7 +341,9 @@ impl Render for PlaylistDetail {
                 glyph: px(20.),
                 tone: IconTone::Outline,
             });
+        let folded = self.collapsed;
         let header = DetailHeader::new(name)
+            .folded(folded)
             .when(compact, |header| {
                 header.layout(HeaderLayout::Column).size(PHONE_COVER)
             })
@@ -368,7 +371,10 @@ impl Render for PlaylistDetail {
             );
 
         let body = self.body(self.keys.len(), window, cx);
-        let header = match compact && self.collapsed {
+        let header = match compact
+            && self.collapsed
+            && store::layout(cx).interface.compact_folding_headers
+        {
             true => components::phone::slim_header(
                 "playlist-slim",
                 SharedString::from(playlist.name.clone()),

@@ -496,7 +496,7 @@ impl PlaybackSettings {
         let devices = output_device_options(listed, output_device.as_deref());
         let exclusive = config.playback.exclusive_output;
         let spatialize_stereo = config.playback.spatialize_stereo;
-        let spatialize_disabled = exclusive || output_device.is_some();
+        let spatialize_disabled = !spatialize_stereo && (exclusive || output_device.is_some());
         // Only a device the daemon can hold alone offers it; one left on stays so it can be turned off.
         let offers_exclusive = exclusive
             || listed.iter().any(|device| {
@@ -941,7 +941,8 @@ fn preview_due(cx: &mut App) -> bool {
 impl PlaybackSettings {
     /// Which rail entry is showing; `None` stacks every section.
     pub fn show(&mut self, section: Option<SharedString>, cx: &mut Context<Self>) {
-        if section.as_deref().is_none_or(|shown| shown == "player") {
+        let shows_player = section.as_deref().is_none_or(|shown| shown == "player");
+        if shows_player {
             // Devices come and go with cables, so the list is read again each time the panel opens.
             self.output_devices
                 .update(cx, |query, cx| query.refresh(cx));
@@ -1079,21 +1080,38 @@ fn output_mode_label(mode: api::OutputMode) -> SharedString {
     })
 }
 
+fn is_lossless_codec(codec: &str) -> bool {
+    matches!(
+        codec.to_ascii_uppercase().as_str(),
+        "FLAC" | "ALAC" | "PCM" | "WAV" | "AIFF" | "DSD" | "WAVPACK" | "APE"
+    )
+}
+
+fn is_signal_lossless(path: &api::SignalPath) -> bool {
+    is_lossless_codec(&path.source_codec)
+        && path.resampled_to.is_none()
+        && !path.eq_active
+        && path.replay_gain_db.is_none()
+        && path.channel_mode == ChannelMode::Stereo
+        && (path.speed - 1.0).abs() < 1e-3
+}
+
 fn signal_path_card(path: &api::SignalPath, cx: &App) -> impl IntoElement {
     let fg = cx.theme().foreground;
     let muted = cx.theme().muted_foreground;
     let border = cx.theme().border;
     let surface = cx.theme().muted;
+    let lossless = is_signal_lossless(path);
     let badge_color = if path.bit_perfect {
         cx.theme().success
-    } else if path.resampled_to.is_none() && !path.eq_active {
+    } else if lossless {
         cx.theme().primary
     } else {
         muted
     };
     let badge_label = if path.bit_perfect {
         t("signal_path_bit_perfect")
-    } else if path.resampled_to.is_none() && !path.eq_active {
+    } else if lossless {
         t("signal_path_lossless")
     } else {
         t("signal_path_processed")

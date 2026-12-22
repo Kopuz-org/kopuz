@@ -954,8 +954,8 @@ impl StreamQuality {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 pub enum TitlebarMode {
-    #[default]
     Custom,
+    #[default]
     System,
     Off,
 }
@@ -1233,7 +1233,7 @@ impl Default for Ui {
             fullscreen_use_player_bar: false,
             show_source_toggle: default_show_source_toggle(),
             show_row_images: true,
-            titlebar_mode: TitlebarMode::Custom,
+            titlebar_mode: TitlebarMode::System,
             player_bar_position: PlayerBarPosition::Bottom,
             ui_style: UiStyle::Normal,
             settings_layout: SettingsLayout::Cd,

@@ -102,6 +102,7 @@ type AppliedTheme = (String, Option<config::CustomTheme>);
 /// Render what the daemon's settings say, whichever layer set them; `applied` keeps a repaint from reapplying the theme.
 fn follow_config(applied: &mut AppliedTheme, window: &mut Window, cx: &mut gpui_kit::App) {
     let settings = ConfigModel::global(cx).read(cx).config().clone();
+    components::icons::set_pack(store::layout(cx).interface.icon_pack);
     // Every transition in the app asks GPUI whether motion is reduced.
     let reduced = settings.ui.reduce_animations;
     if reduced != cx.reduce_motion() {
@@ -666,7 +667,7 @@ impl Shell {
                             div()
                                 .absolute()
                                 .inset_0()
-                                .bg(cx.theme().background)
+                                .bg(window_backdrop_color(cx))
                                 .child(self.side_panel.clone()),
                         )
                     })
@@ -714,7 +715,11 @@ impl Shell {
             .track_focus(&self.focus)
             .key_context("FirstRun")
             .on_scroll_wheel(|event, _, _| components::scroll::saw_wheel(event))
-            .bg(cx.theme().background)
+            .bg(match store::layout(cx).interface.window_backdrop {
+                store::layout::WindowBackdrop::Opaque => cx.theme().background,
+                store::layout::WindowBackdrop::Blurred
+                | store::layout::WindowBackdrop::Transparent => cx.theme().transparent,
+            })
             .text_color(cx.theme().foreground)
             .when(theme::mobile::is_touch(cx), |shell| {
                 shell.child(components::phone::touch_gestures())
@@ -938,7 +943,7 @@ impl Render for Shell {
                         .max_w_full()
                         .overflow_hidden()
                         .opacity(dock)
-                        .bg(cx.theme().background)
+                        .bg(window_backdrop_color(cx))
                         .child(self.side_panel.clone()),
                 )
                 .into_any_element()
@@ -1048,7 +1053,11 @@ impl Render for Shell {
                 }),
             )
             .on_scroll_wheel(|event, _, _| components::scroll::saw_wheel(event))
-            .bg(cx.theme().background)
+            .bg(match store::layout(cx).interface.window_backdrop {
+                store::layout::WindowBackdrop::Opaque => cx.theme().background,
+                store::layout::WindowBackdrop::Blurred
+                | store::layout::WindowBackdrop::Transparent => cx.theme().transparent,
+            })
             .text_color(cx.theme().foreground)
             .when(theme::mobile::is_touch(cx), |shell| {
                 shell.child(components::phone::touch_gestures())
@@ -1295,6 +1304,14 @@ fn safe_area(content: gpui_kit::Div, cx: &gpui_kit::App) -> gpui_kit::Div {
         .pr(insets.right)
 }
 
+fn window_backdrop_color(cx: &gpui_kit::App) -> gpui_kit::Hsla {
+    match store::layout(cx).interface.window_backdrop {
+        store::layout::WindowBackdrop::Opaque => cx.theme().background,
+        store::layout::WindowBackdrop::Blurred => cx.theme().background.opacity(0.68),
+        store::layout::WindowBackdrop::Transparent => cx.theme().background.opacity(0.45),
+    }
+}
+
 /// `content` inside the window's frame: the app-drawn titlebar above it and the resize edges around it; `bare` is a screen without the top bar to move the window by.
 fn framed(
     content: gpui_kit::AnyElement,
@@ -1315,13 +1332,30 @@ fn framed(
                 .h(components::style::chrome().bar_height)
                 .occlude()
         });
-    if titlebar.is_none() && handles.is_none() && drag.is_none() {
+    let iface = &store::layout(cx).interface;
+    let backdrop_mode = iface.window_backdrop;
+    let corners = iface.window_corners;
+    let root_bg = window_backdrop_color(cx);
+    let round_corners = !window.is_maximized()
+        && !window.is_fullscreen()
+        && corners == store::layout::WindowCorners::Rounded;
+    if titlebar.is_none()
+        && handles.is_none()
+        && drag.is_none()
+        && !round_corners
+        && backdrop_mode == store::layout::WindowBackdrop::Opaque
+    {
         return content;
     }
     v_flex()
         .size_full()
         .relative()
-        .bg(cx.theme().background)
+        .bg(root_bg)
+        .when(round_corners, |frame| {
+            frame
+                .rounded(components::style::radius_xl())
+                .overflow_hidden()
+        })
         .children(titlebar)
         .child(div().relative().w_full().flex_1().min_h_0().child(content))
         .children(drag)

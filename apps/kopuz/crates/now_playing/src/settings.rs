@@ -36,11 +36,14 @@ pub fn register(cx: &mut App) {
     );
 }
 
-struct PlayerSettings;
+struct PlayerSettings {
+    _layout: Subscription,
+}
 
 impl PlayerSettings {
-    fn new(_: &mut Window, _: &mut Context<Self>) -> Self {
-        Self
+    fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+        let layout = cx.observe(&LayoutModel::global(cx), |_, _, cx| cx.notify());
+        Self { _layout: layout }
     }
 }
 
@@ -228,7 +231,7 @@ struct SheetSettings {
 }
 
 impl SheetSettings {
-    fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let held = store::layout(cx).sheet.lyrics.0;
         let held_panel = store::layout(cx).sheet.panel_lyrics.0;
         let lyrics = cx.new(|_| {
@@ -259,10 +262,19 @@ impl SheetSettings {
                 layout.sheet.panel_lyrics = LyricsScale(percent)
             });
         });
+        let layout_obs = cx.observe_in(&LayoutModel::global(cx), window, |this, _, window, cx| {
+            let (lyrics_val, panel_val) = {
+                let sheet = &store::layout(cx).sheet;
+                (f32::from(sheet.lyrics.0), f32::from(sheet.panel_lyrics.0))
+            };
+            components::settings::set_slider(&this.lyrics, lyrics_val, window, cx);
+            components::settings::set_slider(&this.panel_lyrics, panel_val, window, cx);
+            cx.notify();
+        });
         Self {
             lyrics,
             panel_lyrics,
-            _subscriptions: vec![moved, moved_panel],
+            _subscriptions: vec![moved, moved_panel, layout_obs],
         }
     }
 }

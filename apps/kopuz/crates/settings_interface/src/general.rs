@@ -2,13 +2,18 @@
 
 use components::format::{t, t_with};
 use components::settings::{SettingRow, choice, nearest, section, select_width, toggle_row};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled, Subscription, Window,
+    Styled, Subscription, Window, div,
 };
-use store::layout::{Accent, Ambient, Motion, PageWidth, Section as Group};
+use store::layout::{
+    Accent, Ambient, FrameCap, IconPack, Motion, PageWidth, PanelSlot, Section as Group,
+    TrafficLights, WindowBackdrop, WindowCorners,
+};
 use store::{ConfigModel, LayoutModel};
 
 /// The scale steps the size setting offers, inside `layout::SCALE_RANGE`.
@@ -82,6 +87,18 @@ impl Render for General {
         let scale = layout.interface.scale;
         let page_width = layout.interface.page_width;
         let similar_artists = layout.interface.similar_artists;
+        let window_backdrop = layout.interface.window_backdrop;
+        let window_corners = layout.interface.window_corners;
+        let traffic_lights = layout.interface.traffic_lights;
+        let frame_cap = layout.interface.frame_cap;
+        let battery_saver = layout.interface.battery_saver;
+        let icon_pack = layout.interface.icon_pack;
+        let compact_folding = layout.interface.compact_folding_headers;
+        let panel_slots = if layout.interface.panel_slots.is_empty() {
+            PanelSlot::default_order()
+        } else {
+            layout.interface.panel_slots.clone()
+        };
         let typed_family = layout.interface.font.is_some();
         let (reduced, font_file) = {
             let ui = &ConfigModel::global(cx).read(cx).config().ui;
@@ -193,6 +210,155 @@ impl Render for General {
                         .shown(cx),
                     )
                     .children(
+                        SettingRow::new(t("interface_window_backdrop"))
+                            .description(t("interface_window_backdrop_description"))
+                            .control(choice(
+                                "interface-window-backdrop",
+                                &window_backdrop,
+                                vec![
+                                    (WindowBackdrop::Opaque, t("window_backdrop_opaque")),
+                                    (WindowBackdrop::Blurred, t("window_backdrop_blurred")),
+                                    (
+                                        WindowBackdrop::Transparent,
+                                        t("window_backdrop_transparent"),
+                                    ),
+                                ],
+                                |value, cx| {
+                                    LayoutModel::edit(cx, |layout| {
+                                        layout.interface.window_backdrop = value
+                                    })
+                                },
+                            ))
+                            .shown(cx),
+                    )
+                    .children(
+                        SettingRow::new(t("interface_window_corners"))
+                            .description(t("interface_window_corners_description"))
+                            .control(choice(
+                                "interface-window-corners",
+                                &window_corners,
+                                vec![
+                                    (WindowCorners::Default, t("window_corners_default")),
+                                    (WindowCorners::Rounded, t("window_corners_rounded")),
+                                    (WindowCorners::Square, t("window_corners_square")),
+                                ],
+                                |value, cx| {
+                                    LayoutModel::edit(cx, |layout| {
+                                        layout.interface.window_corners = value
+                                    })
+                                },
+                            ))
+                            .shown(cx),
+                    )
+                    .when(
+                        cfg!(any(target_os = "linux", target_os = "windows"))
+                            && config::TitlebarMode::Custom
+                                == store::ConfigModel::global(cx)
+                                    .read(cx)
+                                    .config()
+                                    .ui
+                                    .titlebar_mode,
+                        |section| {
+                            section.children(
+                                SettingRow::new(t("interface_traffic_lights"))
+                                    .description(t("interface_traffic_lights_description"))
+                                    .control(choice(
+                                        "interface-traffic-lights",
+                                        &traffic_lights,
+                                        vec![
+                                            (TrafficLights::Auto, t("traffic_lights_auto")),
+                                            (TrafficLights::MacOs, t("traffic_lights_macos")),
+                                            (TrafficLights::Native, t("traffic_lights_native")),
+                                        ],
+                                        |value, cx| {
+                                            LayoutModel::edit(cx, |layout| {
+                                                layout.interface.traffic_lights = value
+                                            })
+                                        },
+                                    ))
+                                    .shown(cx),
+                            )
+                        },
+                    )
+                    .children(
+                        SettingRow::new(t("interface_frame_cap"))
+                            .description(t("interface_frame_cap_description"))
+                            .control(choice(
+                                "interface-frame-cap",
+                                &frame_cap,
+                                vec![
+                                    (FrameCap::Unlimited, t("frame_cap_unlimited")),
+                                    (FrameCap::Fps120, SharedString::from("120 FPS")),
+                                    (FrameCap::Fps60, SharedString::from("60 FPS")),
+                                    (FrameCap::Fps30, SharedString::from("30 FPS")),
+                                ],
+                                |value, cx| {
+                                    LayoutModel::edit(cx, |layout| {
+                                        layout.interface.frame_cap = value
+                                    })
+                                },
+                            ))
+                            .shown(cx),
+                    )
+                    .children(
+                        toggle_row(
+                            "interface-battery-saver",
+                            t("interface_battery_saver"),
+                            battery_saver,
+                            |on, cx| {
+                                LayoutModel::edit(cx, |layout| layout.interface.battery_saver = on)
+                            },
+                        )
+                        .description(t("interface_battery_saver_description"))
+                        .shown(cx),
+                    )
+                    .children(
+                        SettingRow::new(t("interface_icon_pack"))
+                            .description(t("interface_icon_pack_description"))
+                            .control(choice(
+                                "interface-icon-pack",
+                                &icon_pack,
+                                vec![
+                                    (IconPack::Lucide, SharedString::from("Lucide")),
+                                    (IconPack::Minimal, t("icon_pack_minimal")),
+                                    (IconPack::Bold, t("icon_pack_bold")),
+                                    (IconPack::Classic, t("icon_pack_classic")),
+                                ],
+                                |value, cx| {
+                                    components::icons::set_pack(value);
+                                    LayoutModel::edit(cx, |layout| {
+                                        layout.interface.icon_pack = value
+                                    })
+                                },
+                            ))
+                            .shown(cx),
+                    )
+                    .children(
+                        toggle_row(
+                            "interface-compact-folding",
+                            t("interface_compact_folding"),
+                            compact_folding,
+                            |on, cx| {
+                                LayoutModel::edit(cx, |layout| {
+                                    layout.interface.compact_folding_headers = on
+                                })
+                            },
+                        )
+                        .description(t("interface_compact_folding_description"))
+                        .shown(cx),
+                    )
+                    .when(
+                        store::layout(cx).nav.position == store::layout::NavPosition::Top,
+                        |section| {
+                            section.children(
+                                SettingRow::new(t("customize_panels"))
+                                    .description(t("customize_panels_description"))
+                                    .control(panel_slot_editor(&panel_slots, cx))
+                                    .shown(cx),
+                            )
+                        },
+                    )
+                    .children(
                         SettingRow::new(t("interface_font"))
                             .description(match self.missing.clone() {
                                 Some(font) => t_with(
@@ -210,6 +376,84 @@ impl Render for General {
             )
             .into_any_element()
     }
+}
+
+fn panel_slot_label(slot: PanelSlot) -> SharedString {
+    match slot {
+        PanelSlot::Navigation => t("panel_slot_navigation"),
+        PanelSlot::Search => t("search"),
+        PanelSlot::Sources => t("sources"),
+        PanelSlot::Controls => t("panel_slot_controls"),
+    }
+}
+
+fn panel_slot_editor(slots: &[PanelSlot], cx: &App) -> impl IntoElement {
+    let len = slots.len();
+    let border = components::style::white(components::style::BORDER, cx);
+    h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1()
+        .children(slots.iter().enumerate().map(move |(idx, &slot)| {
+            h_flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(border)
+                .child(div().text_xs().child(panel_slot_label(slot)))
+                .child(
+                    Button::new(("panel-slot-left", idx))
+                        .ghost()
+                        .xsmall()
+                        .label("‹")
+                        .on_click(move |_, _, cx| {
+                            if idx == 0 {
+                                return;
+                            }
+                            LayoutModel::edit(cx, |layout| {
+                                if layout.interface.panel_slots.is_empty() {
+                                    layout.interface.panel_slots = PanelSlot::default_order();
+                                }
+                                if idx < layout.interface.panel_slots.len() {
+                                    layout.interface.panel_slots.swap(idx - 1, idx);
+                                }
+                            });
+                        }),
+                )
+                .child(
+                    Button::new(("panel-slot-right", idx))
+                        .ghost()
+                        .xsmall()
+                        .label("›")
+                        .on_click(move |_, _, cx| {
+                            if idx + 1 >= len {
+                                return;
+                            }
+                            LayoutModel::edit(cx, |layout| {
+                                if layout.interface.panel_slots.is_empty() {
+                                    layout.interface.panel_slots = PanelSlot::default_order();
+                                }
+                                if idx + 1 < layout.interface.panel_slots.len() {
+                                    layout.interface.panel_slots.swap(idx, idx + 1);
+                                }
+                            });
+                        }),
+                )
+        }))
+        .child(
+            Button::new("panel-slot-reset")
+                .ghost()
+                .xsmall()
+                .label(t("reset_home"))
+                .on_click(|_, _, cx| {
+                    LayoutModel::edit(cx, |layout| {
+                        layout.interface.panel_slots = PanelSlot::default_order();
+                    });
+                }),
+        )
 }
 
 /// `family`, when it names no font the system has.

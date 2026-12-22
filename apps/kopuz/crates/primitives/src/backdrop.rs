@@ -34,16 +34,27 @@ pub fn wallpaper(
             .object_fit(ObjectFit::Cover)
             .opacity(opacity)
     };
+    let is_gif = store::is_gif_source(&source);
     let wanted = store::resolve_backdrop(source, blur, window, cx);
-    let faded = crossfade("window-wallpaper", wanted, window, cx);
-    let (from, light) = faded.map_or((None, None), |faded| (faded.from, faded.light));
+    let (from, light) = if is_gif {
+        (None, wanted.flatten().map(|img| (img, 1.0)))
+    } else {
+        let faded = crossfade("window-wallpaper", wanted, window, cx);
+        faded.map_or((None, None), |faded| (faded.from, faded.light))
+    };
+    let opaque_window =
+        store::layout(cx).interface.window_backdrop == store::layout::WindowBackdrop::Opaque;
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
         .overflow_hidden()
-        .bg(cx.theme().background)
+        .bg(if opaque_window {
+            cx.theme().background
+        } else {
+            cx.theme().transparent
+        })
         .children(from.map(picture))
         .children(light.map(picture))
         .child(

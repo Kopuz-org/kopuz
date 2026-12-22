@@ -378,7 +378,7 @@ pub(crate) fn open_main_window(
                 }),
         ),
         window_min_size: Some(MAIN_WINDOW_MIN_SIZE),
-        window_background: gpui_kit::WindowBackgroundAppearance::Opaque,
+        window_background: store::layout(cx).interface.window_backdrop.appearance(),
         app_id: Some(config::flavor::Flavor::current().name().into()),
         ..Default::default()
     };
@@ -388,7 +388,14 @@ pub(crate) fn open_main_window(
         #[cfg(not(target_os = "android"))]
         taskbar::attach(window, cx);
         let shell = cx.new(|cx| Shell::new(started, mode, window, cx));
-        cx.new(|cx| Root::new(shell, window, cx))
+        cx.new(|cx| {
+            // Let Shell own the window background so Transparent and Blurred backdrops
+            // can pass alpha through to the OS compositor instead of Root painting opaque.
+            let mut root = Root::new(shell, window, cx);
+            gpui_kit::Styled::style(&mut root).background =
+                Some(gpui_kit::transparent_black().into());
+            root
+        })
     }) {
         Ok(handle) => {
             cx.set_global(MainWindow(handle));

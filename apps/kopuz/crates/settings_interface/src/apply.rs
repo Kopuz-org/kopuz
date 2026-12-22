@@ -33,6 +33,11 @@ pub fn watch(cx: &mut App) {
 }
 
 pub(super) fn resolve(cx: &mut App) {
+    let pack = store::layout(cx).interface.icon_pack;
+    if components::icons::current_pack() != pack {
+        components::icons::set_pack(pack);
+        cx.refresh_windows();
+    }
     migrate(cx);
     skin(cx);
     apply(cx);

@@ -476,7 +476,11 @@ const MARKED: f32 = 0.14;
 
 /// Settings cards and the category rail share a translucent theme surface over ambient light.
 pub fn panel_background(opacity: f32, cx: &App) -> Hsla {
-    if theme::ambient(cx).is_some() {
+    let transparent_window =
+        store::layout(cx).interface.window_backdrop != store::layout::WindowBackdrop::Opaque;
+    if transparent_window {
+        cx.theme().popover.opacity(opacity * 0.40)
+    } else if theme::ambient(cx).is_some() {
         cx.theme().popover.opacity(opacity * 0.6)
     } else {
         style::black(opacity, cx)

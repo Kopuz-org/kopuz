@@ -220,7 +220,11 @@ impl RenderOnce for QueueRow {
             .rounded(style::radius_lg())
             .bg(wash)
             .hover(move |row| row.bg(raised))
-            .on_click(move |_, window, cx| {
+            .on_click(move |event, window, cx| {
+                let mods = event.modifiers();
+                if mods.shift || mods.control || mods.platform {
+                    return;
+                }
                 if let Some(jump) = &jump {
                     jump(window, cx);
                 }

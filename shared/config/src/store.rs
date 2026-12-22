@@ -1362,7 +1362,7 @@ mod tests {
         settings.playback.output_device = Some("alsa:hw:CARD=PCH,DEV=0".into());
         settings.playback.exclusive_output = true;
         settings.downloads.downloader_output_dir = "/downloads".into();
-        settings.ui.titlebar_mode = TitlebarMode::System;
+        settings.ui.titlebar_mode = TitlebarMode::Custom;
         settings.library.offline_quality = OfflineQuality::Original;
         settings.ui.player_bar_position = PlayerBarPosition::Top;
         settings.ui.ui_style = UiStyle::Vaxry;
