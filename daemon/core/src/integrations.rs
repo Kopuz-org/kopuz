@@ -484,11 +484,18 @@ async fn uploaded_server_cover(
     }
 }
 
-/// Only a Subsonic cover needs fetching with the server's credentials; a public
-/// URL (Spotify, SoundCloud...) is left to the MusicBrainz/iTunes path. The ref
-/// carries ids, never a signed URL, so it is safe to use as a cache key.
+/// Server-authenticated covers (Subsonic, Jellyfin, Plex) need fetching with
+/// the server's credentials before uploading for Discord; public HTTPS URLs
+/// (Spotify, Apple Music, YouTube Music, SoundCloud) are sent directly or via
+/// MusicBrainz/iTunes. The ref carries ids, never a signed URL, so it is safe
+/// to use as a cache key.
 fn needs_server_fetch(cover: &reader::CoverRef) -> bool {
-    matches!(cover, reader::CoverRef::SubsonicItem { .. })
+    matches!(
+        cover,
+        reader::CoverRef::SubsonicItem { .. }
+            | reader::CoverRef::JellyfinItem { .. }
+            | reader::CoverRef::PlexThumb { .. }
+    )
 }
 
 /// The song `key` and what plays after it, when the active source's keys mean the same song on another install.
@@ -1011,12 +1018,17 @@ fn project_at(
         api::Intent::Committed { token } => Some(token),
         _ => None,
     };
+    if state.external.is_some() && state_token.is_some() {
+        discord.position_token = state_token;
+    }
     // An anchor left over from the previous track during a gapless move is not
     // the new track's position; wait for its own `PlayerPosition` event.
-    let stale_anchor = matches!(
-        (state_token, discord.position_token),
-        (Some(current), Some(seen)) if current != seen
-    );
+    // External players publish positions through `PlayerState` directly.
+    let stale_anchor = state.external.is_none()
+        && matches!(
+            (state_token, discord.position_token),
+            (Some(current), Some(seen)) if current != seen
+        );
     let progress_secs = if duration_secs == u64::MAX || stale_anchor {
         0
     } else {
@@ -1794,6 +1806,11 @@ impl IntegrationService {
             .ensure_unlocked(&write_keys(&info, &values))
             .await?;
         if id == DISCORD {
+            if let Some(urls) = value_of(&values, COVER_SERVER).map(str::trim)
+                && let Err(reason) = discord_presence::cover_upload::validate_custom_servers(urls)
+            {
+                return Err(ApiError::invalid_input(reason));
+            }
             if let Some(paused) = value_of(&values, PAUSED) {
                 self.presence_pause
                     .set(paused == "true")
@@ -1817,12 +1834,6 @@ impl IntegrationService {
             .iter()
             .any(|key| value_of(&values, key).is_some())
             {
-                if let Some(urls) = value_of(&values, COVER_SERVER).map(str::trim)
-                    && let Err(reason) =
-                        discord_presence::cover_upload::validate_custom_servers(urls)
-                {
-                    return Err(ApiError::invalid_input(reason));
-                }
                 self.config
                     .mutate_state(&PRESENCE_KEYS, move |config| {
                         apply_presence(&values, config)
@@ -2036,14 +2047,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_subsonic_covers_are_fetched_for_discord() {
+    fn only_authenticated_server_covers_are_fetched_for_discord() {
         use reader::CoverRef;
         assert!(needs_server_fetch(&CoverRef::SubsonicItem {
             item_id: "al-1".into()
         }));
-        assert!(!needs_server_fetch(&CoverRef::JellyfinItem {
+        assert!(needs_server_fetch(&CoverRef::JellyfinItem {
             item_id: "abc".into(),
             tag: None
+        }));
+        assert!(needs_server_fetch(&CoverRef::PlexThumb {
+            path: "/library/metadata/1/thumb".into()
         }));
         assert!(!needs_server_fetch(&CoverRef::EmbeddedUrl(
             "https://i.scdn.co/image/abc".into()

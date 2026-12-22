@@ -226,6 +226,13 @@ fn service_metadata(track: &Track) -> Option<ServiceMetadata> {
             spotify_id: None,
             youtube_id: None,
         }),
+        config::MusicService::Plex => Some(ServiceMetadata {
+            domain: None,
+            name: "Plex",
+            origin_url: None,
+            spotify_id: None,
+            youtube_id: None,
+        }),
         config::MusicService::Jellyfin => Some(ServiceMetadata {
             domain: None,
             name: "Jellyfin",

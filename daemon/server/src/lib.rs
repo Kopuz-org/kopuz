@@ -13,6 +13,7 @@ pub mod lyrics;
 pub mod musicbrainz;
 pub mod nextcloud;
 pub mod playback_ref;
+pub mod plex;
 pub mod plugins;
 pub mod provider;
 pub mod server_ops;

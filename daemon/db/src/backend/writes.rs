@@ -14,6 +14,7 @@ pub(crate) fn service_str(s: config::MusicService) -> &'static str {
         config::MusicService::SoundCloud => "SoundCloud",
         config::MusicService::AppleMusic => "AppleMusic",
         config::MusicService::Spotify => "Spotify",
+        config::MusicService::Plex => "Plex",
         config::MusicService::Nextcloud => "Nextcloud",
         config::MusicService::Clippsly => "Clippsly",
         config::MusicService::Smb => "Smb",

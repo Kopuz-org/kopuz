@@ -123,6 +123,15 @@ impl ProviderClient {
                     user_id: username.to_string(),
                 })
             }
+            MusicService::Plex => {
+                let machine_id = crate::plex::PlexClient::new(&self.server_url, password)
+                    .ping()
+                    .await?;
+                Ok(AuthSession {
+                    access_token: password.to_string(),
+                    user_id: machine_id,
+                })
+            }
             MusicService::YtMusic
             | MusicService::SoundCloud
             | MusicService::AppleMusic

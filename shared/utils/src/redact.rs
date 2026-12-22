@@ -1,8 +1,8 @@
 //! Keeping credentials out of what a URL says when it is logged or shown.
 
-/// `url` with any userinfo replaced by a placeholder. A stream URL can
-/// carry a password there, so the raw string must never reach a log
-/// line, an error message, or the UI.
+/// `url` with any userinfo and sensitive query credentials replaced by a placeholder.
+/// A stream URL can carry a password or token there, so the raw string must never reach
+/// a log line, an error message, or the UI.
 pub fn redact_url(url: &str) -> String {
     let Some(scheme_end) = url.find("://") else {
         return url.to_string();
@@ -13,15 +13,48 @@ pub fn redact_url(url: &str) -> String {
         .map_or(url.len(), |i| authority_start + i);
     let authority = &url[authority_start..authority_end];
 
-    let Some(at) = authority.rfind('@') else {
-        return url.to_string();
+    let base = match authority.rfind('@') {
+        Some(at) => format!(
+            "{}***@{}",
+            &url[..authority_start],
+            &url[authority_start + at + 1..]
+        ),
+        None => url.to_string(),
     };
 
-    format!(
-        "{}***@{}",
-        &url[..authority_start],
-        &url[authority_start + at + 1..]
-    )
+    let Some(q_idx) = base.find('?') else {
+        return base;
+    };
+    let (before_q, rest) = base.split_at(q_idx + 1);
+    let (query, frag) = match rest.find('#') {
+        Some(f) => (&rest[..f], &rest[f..]),
+        None => (rest, ""),
+    };
+    let mut changed = false;
+    let redacted_query: Vec<String> = query
+        .split('&')
+        .map(|pair| {
+            let Some((k, _)) = pair.split_once('=') else {
+                return pair.to_string();
+            };
+            let sensitive = k.eq_ignore_ascii_case("x-plex-token")
+                || k.eq_ignore_ascii_case("api_key")
+                || k.eq_ignore_ascii_case("token")
+                || k.eq_ignore_ascii_case("access_token")
+                || k == "p";
+            if sensitive {
+                changed = true;
+                format!("{k}=***")
+            } else {
+                pair.to_string()
+            }
+        })
+        .collect();
+    if changed {
+        format!("{before_q}{}{frag}", redacted_query.join("&"))
+    } else {
+        base
+    }
 }
 
 #[cfg(test)]

@@ -12,8 +12,8 @@ use db::Db;
 
 use super::audio_cd::AudioCdSource;
 use super::{
-    AppleMusicSource, JellyfinSource, LocalSource, MediaSource, NextcloudSource, SmbSource,
-    SpotifySource, SubsonicSource, YtSource,
+    AppleMusicSource, JellyfinSource, LocalSource, MediaSource, NextcloudSource, PlexSource,
+    SmbSource, SpotifySource, SubsonicSource, YtSource,
 };
 use crate::server_ops::ServerConn;
 
@@ -92,6 +92,15 @@ pub(crate) const PLUGINS: &[Native] = &[
             ["spotify"]
         ),
         open: |db, source, conn| Box::new(SpotifySource::new(db, source, conn)),
+    },
+    Native {
+        manifest: manifest!(
+            "plex",
+            "Plex",
+            "Plex Media Server music libraries and smart playlists.",
+            ["plex"]
+        ),
+        open: |db, source, conn| Box::new(PlexSource::new(db, source, conn)),
     },
     Native {
         manifest: manifest!(

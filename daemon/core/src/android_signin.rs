@@ -54,6 +54,14 @@ pub async fn sign_in(
         ));
     }
 
+    if service == MusicService::Plex {
+        let token = tokio::select! {
+            result = server::plex::signin::authorize_with(std::time::Duration::from_secs(300), player::systemint::login_open) => result?,
+            error = wait_for_close() => return Err(error),
+        };
+        return Ok((token, Some("me".to_string())));
+    }
+
     let (sign_in_url, cookie_url) = match service {
         MusicService::YtMusic => (
             server::ytmusic::isolated_profile::SIGNIN_URL,
