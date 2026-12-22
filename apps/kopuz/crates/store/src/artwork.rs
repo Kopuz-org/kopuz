@@ -99,7 +99,7 @@ fn probe_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Device-pixel edges a small cover is decoded at, so it uploads a fraction of the thumbnail.
-const EDGES: [u32; 4] = [64, 128, 192, 256];
+const EDGES: [u32; 5] = [64, 128, 192, 256, 384];
 
 /// The edge to decode a cover drawn `size` wide at, or `None` past [`EDGES`] to keep it whole.
 pub fn decode_edge(size: Pixels, window: &Window) -> Option<u32> {
@@ -623,7 +623,8 @@ mod tests {
         let pick = |device: f32| EDGES.into_iter().find(|edge| *edge as f32 >= device);
         assert_eq!(pick(126.), Some(128));
         assert_eq!(pick(129.), Some(192));
-        assert_eq!(pick(300.), None);
+        assert_eq!(pick(370.), Some(384));
+        assert_eq!(pick(400.), None);
     }
 
     #[test]

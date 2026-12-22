@@ -37,6 +37,8 @@ const COVER: u64 = 3;
 const TITLE: u64 = 4;
 const PLAY: u64 = 5;
 const EXPLICIT: u64 = 6;
+const TITLE_ID: u64 = 7;
+const SUBTITLE_ID: u64 = 8;
 
 /// What a click on a card or row does.
 pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -293,8 +295,12 @@ impl RenderOnce for Tile {
             (false, false) => style::to_px(style::radius_xl(), window),
         };
         let (hovered, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
-        let focus = crate::focus::handle(format!("tile-focus:{id}"), window, cx);
-        let focused = focus.is_focused(window);
+        let focus = self
+            .tab_stop
+            .then(|| crate::focus::handle(format!("tile-focus:{id}"), window, cx));
+        let focused = focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window));
         let wash = motion::color(
             motion::channel(&id, WASH),
             match (framed, self.selected, hovered || focused) {
@@ -339,10 +345,12 @@ impl RenderOnce for Tile {
         if let Some(slot) = &self.slot {
             slot.offer(&click);
         }
-        let more = t_with(
-            "more_actions_for",
-            &[("name", title_text.to_string().into())],
-        );
+        let more_label = || {
+            t_with(
+                "more_actions_for",
+                &[("name", title_text.to_string().into())],
+            )
+        };
         let trailing = (touch && !framed)
             .then(|| self.menu.clone())
             .flatten()
@@ -353,14 +361,19 @@ impl RenderOnce for Tile {
                         glyph: px(20.),
                         tone: IconTone::Scrim,
                     })
-                    .label(more.clone())
+                    .label(more_label())
                     .into_any_element()
             });
 
         let picture = self
-            .pictured
-            .clone()
-            .and_then(|of| Picture::new(self.artwork.as_ref(), of));
+            .menu
+            .is_some()
+            .then(|| {
+                self.pictured
+                    .clone()
+                    .and_then(|of| Picture::new(self.artwork.as_ref(), of))
+            })
+            .flatten();
         let cover = CoverOverlay::new(
             id.clone(),
             Cover::new(self.artwork.as_ref())
@@ -380,7 +393,7 @@ impl RenderOnce for Tile {
         .corner(self.corner.filter(|_| hovered || focused));
 
         let dots = self.menu.clone().filter(|_| framed).map(|target| {
-            let dots = MenuButton::new(id.clone(), menus::menu_for(target)).label(more.clone());
+            let dots = MenuButton::new(id.clone(), menus::menu_for(target)).label(more_label());
             let dots = match touch {
                 true => dots.variant(MenuVariant::Icon {
                     size: phone::TOUCH_TARGET,
@@ -407,7 +420,7 @@ impl RenderOnce for Tile {
             .when(self.round, |line| line.justify_center())
             .child(
                 div()
-                    .id(SharedString::from(format!("{id}-title")))
+                    .id(motion::channel(&id, TITLE_ID))
                     .min_w_0()
                     .truncate()
                     .tooltip(tip(self.title.clone()))
@@ -434,7 +447,7 @@ impl RenderOnce for Tile {
         };
         let subtitle_line = self.subtitle.map(|subtitle| {
             let line = div()
-                .id(SharedString::from(format!("{id}-subtitle")))
+                .id(motion::channel(&id, SUBTITLE_ID))
                 .truncate()
                 .tooltip(tip(subtitle.clone()))
                 .text_sm()
@@ -461,9 +474,9 @@ impl RenderOnce for Tile {
             .children(subtitle_line);
 
         let root = v_flex().id(motion::channel(&id, ROOT));
-        let root = match self.tab_stop {
-            true => crate::focus::tab_stop(root, &focus),
-            false => root,
+        let root = match &focus {
+            Some(focus) => crate::focus::tab_stop(root, focus),
+            None => root,
         };
         let pin_drag = self
             .menu
@@ -685,8 +698,12 @@ impl RenderOnce for TileRow {
         profile::elements::built();
         let id = self.id.clone();
         let (hovered, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
-        let focus = crate::focus::handle(format!("row-focus:{id}"), window, cx);
-        let focused = focus.is_focused(window);
+        let focus = self
+            .tab_stop
+            .then(|| crate::focus::handle(format!("row-focus:{id}"), window, cx));
+        let focused = focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window));
         let wash = motion::color(
             motion::channel(&id, WASH),
             match (self.selected, hovered || focused) {
@@ -698,22 +715,24 @@ impl RenderOnce for TileRow {
             cx,
         );
         let picture = self
-            .pictured
-            .clone()
-            .filter(|_| self.thumb)
-            .and_then(|of| Picture::new(self.artwork.as_ref(), of));
+            .menu
+            .is_some()
+            .then(|| {
+                self.pictured
+                    .clone()
+                    .filter(|_| self.thumb)
+                    .and_then(|of| Picture::new(self.artwork.as_ref(), of))
+            })
+            .flatten();
         let touch = phone::is_touch(cx);
-        let more = t_with(
-            "more_actions_for",
-            &[("name", self.title.to_string().into())],
-        );
+        let title_text = self.title.clone();
         if let Some(slot) = &self.slot {
             slot.offer(&self.click);
         }
         let root = h_flex().id(motion::channel(&id, ROOT));
-        let root = match self.tab_stop {
-            true => crate::focus::tab_stop(root, &focus),
-            false => root,
+        let root = match &focus {
+            Some(focus) => crate::focus::tab_stop(root, focus),
+            None => root,
         };
         let row = root
             .relative()
@@ -762,7 +781,7 @@ impl RenderOnce for TileRow {
                     .min_w_0()
                     .child(
                         div()
-                            .id(SharedString::from(format!("{id}-title")))
+                            .id(motion::channel(&id, TITLE_ID))
                             .truncate()
                             .tooltip(tip(self.title.clone()))
                             .font_weight(FontWeight::MEDIUM)
@@ -775,7 +794,7 @@ impl RenderOnce for TileRow {
                     .when_some(self.subtitle, |lines, subtitle| {
                         lines.child(
                             div()
-                                .id(SharedString::from(format!("{id}-subtitle")))
+                                .id(motion::channel(&id, SUBTITLE_ID))
                                 .truncate()
                                 .tooltip(tip(subtitle.clone()))
                                 .text_sm()
@@ -813,7 +832,11 @@ impl RenderOnce for TileRow {
                 },
             )
             .when_some(self.menu.clone(), |row, target| {
-                let dots = MenuButton::new(id.clone(), menus::menu_for(target)).label(more.clone());
+                let more = t_with(
+                    "more_actions_for",
+                    &[("name", title_text.to_string().into())],
+                );
+                let dots = MenuButton::new(id.clone(), menus::menu_for(target)).label(more);
                 let dots = match touch {
                     true => dots.variant(MenuVariant::Icon {
                         size: phone::TOUCH_TARGET,

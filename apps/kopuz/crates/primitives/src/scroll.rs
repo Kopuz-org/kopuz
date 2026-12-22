@@ -172,7 +172,8 @@ pub fn smooth_x(
 
     let drawn = on_pixel(follow(id, target, window, cx), window.scale_factor(), limit);
     handle.set_offset(point(drawn, offset.y));
-    record(state, target, drawn, WHEEL_SEQ.get(), cx);
+    let wheel_seq = state.1.wheel_seq;
+    record(state, target, drawn, wheel_seq, cx);
 }
 
 /// A row a list wants its page scroller to show. The page's glide lives in the page's own element
@@ -290,7 +291,10 @@ fn held(
     window: &mut Window,
     cx: &mut App,
 ) -> (gpui_kit::Entity<Glide>, Glide) {
-    let key = ElementId::Name(format!("{id:?}-{axis}").into());
+    let key = ElementId::NamedChild(
+        std::sync::Arc::new(id.clone()),
+        SharedString::new_static(axis),
+    );
     let state = window.use_keyed_state(key, cx, |_, _| Glide::default());
     let held = *state.read(cx);
     (state, held)
@@ -331,35 +335,73 @@ pub fn smooth_list(
 /// next frames, little enough that a frame lays out about the screen it shows.
 const REACH: f32 = 0.25;
 
+#[derive(Clone, Copy)]
+struct Measured {
+    bounds: Bounds<Pixels>,
+    // Width when last built, so a container resize re-measures wrapped heights.
+    built_width: Pixels,
+}
+
+fn is_offscreen(entry: Measured, viewport_height: Pixels) -> bool {
+    let same_width = (entry.bounds.size.width - entry.built_width).abs() < px(1.);
+    same_width
+        && (entry.bounds.bottom() < -viewport_height * REACH
+            || entry.bounds.top() > viewport_height * (1. + REACH))
+}
+
 /// A long page's sections, each built only near the viewport: one farther than [`REACH`] away
 /// stands in as an empty box of the size it last had, so a scroll lays out what can be seen
 /// rather than everything the page has loaded.
 #[derive(Clone, Default)]
-pub struct Windowed(Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>);
+pub struct Windowed(Rc<RefCell<HashMap<SharedString, Measured>>>);
 
 impl Windowed {
+    /// Drop cached heights when section contents or layout rules change.
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    /// Drop one section's cached height when its contents change.
+    pub fn invalidate(&self, key: &str) {
+        self.0.borrow_mut().remove(key);
+    }
+
     /// `build`'s section under `key`, or its stand-in while it is out of reach.
     pub fn section(
         &self,
         key: impl Into<SharedString>,
-        window: &Window,
-        build: impl FnOnce() -> AnyElement,
+        window: &mut Window,
+        build: impl FnOnce(&mut Window) -> AnyElement,
     ) -> AnyElement {
         let key = key.into();
         let height = window.viewport_size().height;
-        let last = self.0.borrow().get(&key).copied();
-        let section = match last {
-            Some(bounds)
-                if bounds.bottom() < -height * REACH || bounds.top() > height * (1. + REACH) =>
-            {
-                div().w_full().flex_shrink_0().h(bounds.size.height)
-            }
-            _ => div().w_full().flex_shrink_0().child(build()),
+        let placeholder = self
+            .0
+            .borrow()
+            .get(&key)
+            .copied()
+            .filter(|entry| is_offscreen(*entry, height));
+        let built = placeholder.is_none();
+        let section = match placeholder {
+            Some(entry) => div().w_full().flex_shrink_0().h(entry.bounds.size.height),
+            None => div().w_full().flex_shrink_0().child(build(window)),
         };
         let drawn = self.0.clone();
         section
             .on_prepaint(move |bounds, _, _| {
-                drawn.borrow_mut().insert(key, bounds);
+                let mut map = drawn.borrow_mut();
+                let built_width = match (built, map.get(&key)) {
+                    (true, _) => bounds.size.width,
+                    (false, Some(entry)) => entry.built_width,
+                    (false, None) => bounds.size.width,
+                };
+                map.insert(
+                    key,
+                    Measured {
+                        bounds,
+                        built_width,
+                    },
+                );
             })
             .into_any_element()
     }
@@ -417,5 +459,26 @@ mod tests {
     fn a_row_never_settles_past_its_own_ends() {
         assert_eq!(settle(px(0.), px(200.), px(1000.)), px(0.));
         assert_eq!(settle(px(-1000.), px(200.), px(1000.)), px(-1000.));
+    }
+
+    #[test]
+    fn offscreen_section_rebuilds_when_container_width_changes() {
+        let offscreen = Measured {
+            bounds: Bounds::new(point(px(0.), px(1500.)), gpui_kit::size(px(800.), px(300.))),
+            built_width: px(800.),
+        };
+        assert!(is_offscreen(offscreen, px(900.)));
+
+        let resized = Measured {
+            bounds: Bounds::new(point(px(0.), px(1500.)), gpui_kit::size(px(600.), px(300.))),
+            built_width: px(800.),
+        };
+        assert!(!is_offscreen(resized, px(900.)));
+
+        let near_edge = Measured {
+            bounds: Bounds::new(point(px(0.), px(1000.)), gpui_kit::size(px(800.), px(300.))),
+            built_width: px(800.),
+        };
+        assert!(!is_offscreen(near_edge, px(900.)));
     }
 }
