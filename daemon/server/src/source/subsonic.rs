@@ -1140,6 +1140,7 @@ impl MediaSource for SubsonicSource {
                 name: station.name,
                 stream_url: station.stream_url,
                 homepage: station.home_page_url.filter(|url| !url.is_empty()),
+                cover_art: station.cover_art.filter(|art| !art.is_empty()),
             })
             .collect())
     }
@@ -1493,6 +1494,7 @@ mod tests {
                 id: "playlist-2".into(),
                 name: "Mix".into(),
                 cover_art: None,
+                created: None,
             },
         );
         assert!(bare.image_tag.is_none());

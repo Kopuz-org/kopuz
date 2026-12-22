@@ -821,6 +821,76 @@ fn parse_album(item: &Value) -> Option<reader::Album> {
     })
 }
 
+/// Fetch the user's recently played tracks from Spotify (`/v1/me/player/recently-played`).
+pub async fn fetch_recently_played(access: &str, limit: u32) -> Result<Vec<Track>, SourceError> {
+    let limit = limit.clamp(1, PAGE).to_string();
+    let body = fetch_json(
+        access,
+        &format!("{API}/me/player/recently-played"),
+        &[("limit", limit)],
+        "recently played",
+    )
+    .await?;
+    Ok(body
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("track").and_then(parse_track))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// Fetch synced Spotify color-lyrics for `track_id` (`spclient`).
+pub async fn fetch_color_lyrics(
+    access: &str,
+    track_id: &str,
+) -> Result<Vec<(Option<u64>, String)>, SourceError> {
+    let bare_id = track_id.strip_prefix("spotify:track:").unwrap_or(track_id);
+    let url = format!(
+        "{}/{bare_id}?format=json&market=from_token",
+        super::dealer::COLOR_LYRICS_BASE
+    );
+    let resp = client()
+        .get(&url)
+        .bearer_auth(access)
+        .header("app-platform", "WebPlayer")
+        .send()
+        .await
+        .map_err(SourceError::from_request)?;
+    if resp.status().as_u16() == 404 {
+        return Ok(Vec::new());
+    }
+    let body = checked_json(resp, "spotify color lyrics").await?;
+    Ok(super::dealer::parse_color_lyrics(&body))
+}
+
+/// Peek a Spotify Jam invite token (`social-connect/v2/sessions/info/{token}`).
+pub async fn peek_jam(access: &str, invite_token: &str) -> Result<Value, SourceError> {
+    let url = format!(
+        "{}/sessions/info/{invite_token}",
+        super::dealer::SOCIAL_CONNECT_BASE
+    );
+    fetch_json(access, &url, &[], "peek spotify jam").await
+}
+
+/// Join a Spotify Jam session by invite token.
+pub async fn join_jam(access: &str, invite_token: &str) -> Result<Value, SourceError> {
+    let url = format!(
+        "{}/sessions/join/{invite_token}",
+        super::dealer::SOCIAL_CONNECT_BASE
+    );
+    let resp = client()
+        .post(&url)
+        .bearer_auth(access)
+        .send()
+        .await
+        .map_err(SourceError::from_request)?;
+    checked_json(resp, "join spotify jam").await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

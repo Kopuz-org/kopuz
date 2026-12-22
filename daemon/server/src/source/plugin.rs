@@ -164,6 +164,7 @@ fn reachable_stations(
             name: station.name,
             stream_url: station.stream_url,
             homepage: station.homepage,
+            cover_art: None,
         })
         .collect()
 }
