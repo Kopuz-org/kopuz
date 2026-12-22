@@ -136,19 +136,76 @@ fn tagged_bpm(tag: &Tag) -> Option<f32> {
         .find_map(|key| tag.get_string(key).and_then(parse_bpm))
 }
 
-fn release_year(tag: Option<&Tag>) -> u16 {
+/// Full ISO release date (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`) from tags, when present.
+pub fn release_date(tag: Option<&Tag>) -> Option<String> {
     tag.and_then(|tag| {
         [
             ItemKey::RecordingDate,
-            ItemKey::Year,
             ItemKey::ReleaseDate,
             ItemKey::OriginalReleaseDate,
+            ItemKey::Year,
         ]
         .into_iter()
         .filter_map(|key| tag.get_string(key))
-        .find_map(|value| value.get(..4).unwrap_or(value).parse::<u16>().ok())
+        .find_map(normalize_iso_date)
     })
-    .unwrap_or(0)
+}
+
+fn days_in_month(year: u16, month: u8) -> u8 {
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Normalize a raw tag date string (`2024-05-19T00:00:00Z`, `2024/05/19`, `2024-05`, `2024`)
+/// into a clean ISO date prefix (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`).
+pub fn normalize_iso_date(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 4 {
+        return None;
+    }
+    let year: u16 = trimmed.get(..4)?.parse().ok()?;
+    if !(1000..=9999).contains(&year) {
+        return None;
+    }
+    let rest = trimmed.get(4..).unwrap_or("");
+    if let Some(after_sep) = rest.strip_prefix('-').or_else(|| rest.strip_prefix('/')) {
+        let month_str = after_sep.get(..2)?;
+        let month = month_str.parse::<u8>().ok()?;
+        if !(1..=12).contains(&month) {
+            return None;
+        }
+        let after_month = after_sep.get(2..).unwrap_or("");
+        if let Some(after_sep2) = after_month
+            .strip_prefix('-')
+            .or_else(|| after_month.strip_prefix('/'))
+        {
+            let day_str = after_sep2.get(..2)?;
+            let day = day_str.parse::<u8>().ok()?;
+            if day < 1 || day > days_in_month(year, month) {
+                return None;
+            }
+            return Some(format!("{year:04}-{month:02}-{day:02}"));
+        }
+        return Some(format!("{year:04}-{month:02}"));
+    }
+    Some(format!("{year:04}"))
+}
+
+fn release_year(tag: Option<&Tag>) -> u16 {
+    release_date(tag)
+        .and_then(|date| date.get(..4)?.parse::<u16>().ok())
+        .unwrap_or(0)
 }
 
 pub fn extract_embedded_cover<'a>(
@@ -260,9 +317,12 @@ pub fn extract_metadata(
         bpm: tag.and_then(tagged_bpm),
         duration: properties.duration().as_secs()
             + u64::from(properties.duration().subsec_nanos() > 0),
-        track_number: tag.and_then(|t| t.track()),
+        track_number: tag
+            .and_then(|t| t.track())
+            .or_else(|| super::utils::filename_track_number(track_path)),
         disc_number: tag
             .and_then(|t| t.disk())
+            .or_else(|| super::utils::filename_disc_number(track_path))
             .or_else(|| super::utils::folder_disc(track_path)),
         musicbrainz_release_id,
         musicbrainz_recording_id,
@@ -354,6 +414,14 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
     use lofty::config::WriteOptions;
     use lofty::file::AudioFile;
 
+    let saved_mtime = if edits.keep_dates {
+        std::fs::metadata(track_path)
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+    } else {
+        None
+    };
+
     let mut tagged = Probe::open(track_path)
         .map_err(|e| e.to_string())?
         .read()
@@ -412,6 +480,83 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         None => tag.remove_disk(),
     }
 
+    if edits.clear_track_total {
+        tag.remove_track_total();
+    } else if let Some(total) = edits.track_total {
+        tag.set_track_total(total);
+    }
+    if edits.clear_disc_total {
+        tag.remove_disk_total();
+    } else if let Some(total) = edits.disc_total {
+        tag.set_disk_total(total);
+    }
+
+    if let Some(raw_album_artist) = &edits.album_artist {
+        let parts: Vec<String> = raw_album_artist
+            .split(';')
+            .map(|part| part.trim().to_string())
+            .filter(|part| !part.is_empty())
+            .collect();
+        tag.remove_key(ItemKey::AlbumArtist);
+        tag.remove_key(ItemKey::AlbumArtists);
+        if !parts.is_empty() {
+            tag.insert_text(ItemKey::AlbumArtist, parts.join(", "));
+            if parts.len() > 1 {
+                for name in &parts {
+                    tag.push(lofty::tag::TagItem::new(
+                        ItemKey::AlbumArtists,
+                        lofty::tag::ItemValue::Text(name.clone()),
+                    ));
+                }
+            }
+        }
+    }
+
+    let write_opt_text = |tag: &mut Tag, key: ItemKey, value: &Option<String>| {
+        if let Some(raw) = value {
+            let trimmed = raw.trim();
+            tag.remove_key(key);
+            if !trimmed.is_empty() {
+                tag.insert_text(key, trimmed.to_string());
+            }
+        }
+    };
+    write_opt_text(tag, ItemKey::Composer, &edits.composer);
+    let publisher_key = if tag.tag_type() == lofty::tag::TagType::Mp4Ilst {
+        ItemKey::Label
+    } else {
+        ItemKey::Publisher
+    };
+    write_opt_text(tag, publisher_key, &edits.publisher);
+    write_opt_text(tag, ItemKey::Isrc, &edits.isrc);
+    if let Some(raw_comment) = &edits.comment {
+        let trimmed = raw_comment.trim();
+        if trimmed.is_empty() {
+            tag.remove_comment();
+        } else {
+            tag.set_comment(trimmed.to_string());
+        }
+    }
+    if let Some(raw_date) = &edits.release_date {
+        let trimmed = raw_date.trim();
+        tag.remove_key(ItemKey::RecordingDate);
+        tag.remove_key(ItemKey::ReleaseDate);
+        tag.remove_key(ItemKey::OriginalReleaseDate);
+        tag.remove_key(ItemKey::Year);
+        if !trimmed.is_empty() {
+            if let Some(iso) = normalize_iso_date(trimmed) {
+                tag.insert_text(ItemKey::RecordingDate, iso.clone());
+                tag.insert_text(ItemKey::ReleaseDate, iso.clone());
+                if let Some(year) = iso.get(..4) {
+                    tag.insert_text(ItemKey::Year, year.to_string());
+                }
+            } else {
+                tag.insert_text(ItemKey::RecordingDate, trimmed.to_string());
+                tag.insert_text(ItemKey::ReleaseDate, trimmed.to_string());
+            }
+        }
+    }
+
     match &edits.cover {
         CoverChange::Keep => {}
         CoverChange::Remove => {
@@ -431,7 +576,15 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
 
     tagged
         .save_to_path(track_path, WriteOptions::default())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+
+    if let Some(mtime) = saved_mtime
+        && let Ok(file) = std::fs::OpenOptions::new().write(true).open(track_path)
+    {
+        let _ = file.set_modified(mtime);
+    }
+
+    Ok(())
 }
 
 fn is_matroska_audio(track_path: &Path) -> bool {
@@ -601,7 +754,8 @@ pub fn read_with_symphonia(
             &["TRACKNUMBER"],
         )
         .and_then(symphonia_tag_to_string)
-        .and_then(|value| value.parse().ok()),
+        .and_then(|value| value.parse().ok())
+        .or_else(|| super::utils::filename_track_number(track_path)),
         disc_number: find_symphonia_tag(
             &tags,
             |t| matches!(t, StandardTag::DiscNumber(_)),
@@ -609,6 +763,7 @@ pub fn read_with_symphonia(
         )
         .and_then(symphonia_tag_to_string)
         .and_then(|value| value.parse().ok())
+        .or_else(|| super::utils::filename_disc_number(track_path))
         .or_else(|| super::utils::folder_disc(track_path)),
         musicbrainz_release_id,
         musicbrainz_recording_id: find_symphonia_tag(
@@ -877,5 +1032,117 @@ mod tests {
             Some(3)
         );
         assert_eq!(disc("/music/Live Set/01.flac", None), None);
+    }
+
+    #[test]
+    fn filename_track_and_disc_fallback_and_year_guard() {
+        use super::super::utils::{
+            filename_disc_number, filename_track_number, is_artist_banner_file,
+            is_artist_image_file,
+        };
+
+        assert_eq!(
+            filename_track_number(Path::new("/m/11 - Title.flac")),
+            Some(11)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/01. Intro.mp3")),
+            Some(1)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/04_Interlude.wav")),
+            Some(4)
+        );
+        assert_eq!(
+            filename_disc_number(Path::new("/m/2-03 Song.flac")),
+            Some(2)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/2-03 Song.flac")),
+            Some(3)
+        );
+        assert_eq!(
+            filename_disc_number(Path::new("/m/CD1-05 Track.mp3")),
+            Some(1)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/CD1-05 Track.mp3")),
+            Some(5)
+        );
+        // 4-digit year must not be misread as a track number.
+        assert_eq!(
+            filename_track_number(Path::new("/m/1999 - Live.flac")),
+            None
+        );
+        assert_eq!(filename_track_number(Path::new("/m/NoNumber.flac")), None);
+
+        assert!(is_artist_image_file(Path::new("/m/Artist/banner.webp")));
+        assert!(is_artist_banner_file(Path::new("/m/Artist/banner.webp")));
+        assert!(is_artist_image_file(Path::new("/m/Artist/artist.jpg")));
+        assert!(!is_artist_banner_file(Path::new("/m/Artist/artist.jpg")));
+    }
+
+    #[test]
+    fn iso_release_date_and_extended_tags_with_keep_dates_round_trip() {
+        assert_eq!(
+            normalize_iso_date("2024-05-19T12:00:00Z").as_deref(),
+            Some("2024-05-19")
+        );
+        assert_eq!(normalize_iso_date("2024/05").as_deref(), Some("2024-05"));
+        assert_eq!(normalize_iso_date("2024").as_deref(), Some("2024"));
+
+        let dir = std::env::temp_dir().join(format!("kopuz-ext-tags-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("07 - Extended.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+
+        let backdated =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_modified(backdated)
+            .expect("set mtime");
+
+        let edits = TrackEdits {
+            title: "Extended".into(),
+            artist: "Solo".into(),
+            album: "Record".into(),
+            track_number: Some(7),
+            disc_number: Some(1),
+            cover: CoverChange::Keep,
+            album_artist: Some("Solo; Guest".into()),
+            track_total: Some(12),
+            clear_track_total: false,
+            disc_total: Some(2),
+            clear_disc_total: false,
+            composer: Some("Bach".into()),
+            publisher: Some("Archiv".into()),
+            isrc: Some("USRC17607839".into()),
+            comment: Some("Remastered".into()),
+            release_date: Some("2024-05-19".into()),
+            keep_dates: true,
+        };
+        write_tags(&path, &edits).expect("write extended tags");
+
+        let after_mtime = std::fs::metadata(&path)
+            .expect("meta")
+            .modified()
+            .expect("mtime");
+        assert_eq!(after_mtime, backdated, "keep_dates must preserve mtime");
+
+        let tagged = Probe::open(&path).expect("open").read().expect("read");
+        let tag = tagged.primary_tag().expect("primary tag");
+        assert_eq!(tag.track_total(), Some(12));
+        assert_eq!(tag.disk_total(), Some(2));
+        assert_eq!(tag.get_string(ItemKey::Composer), Some("Bach"));
+        assert_eq!(tag.get_string(ItemKey::Publisher), Some("Archiv"));
+        assert_eq!(tag.get_string(ItemKey::Isrc), Some("USRC17607839"));
+        assert_eq!(tag.comment().as_deref(), Some("Remastered"));
+        assert_eq!(release_date(Some(tag)).as_deref(), Some("2024-05-19"));
+        assert_eq!(read_isrc(&path).as_deref(), Some("USRC17607839"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

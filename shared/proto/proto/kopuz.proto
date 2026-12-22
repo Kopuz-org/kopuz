@@ -1585,6 +1585,17 @@ message TrackMetadataPatch {
   optional uint32 disc_number = 7;
   bool clear_disc_number = 8;
   optional ArtworkChange cover = 9;
+  optional string album_artist = 10;
+  optional uint32 track_total = 11;
+  bool drop_track_total = 12;
+  optional uint32 disc_total = 13;
+  bool drop_disc_total = 14;
+  optional string composer = 15;
+  optional string publisher = 16;
+  optional string isrc = 17;
+  optional string comment = 18;
+  optional string release_date = 19;
+  bool keep_dates = 20;
 }
 
 message DeleteTracksRequest {

@@ -494,6 +494,20 @@ pub struct TrackEdits {
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub cover: CoverChange,
+    /// Optional album artist(s) (`;` separates multiple values). `None` leaves untouched, `Some("")` clears.
+    pub album_artist: Option<String>,
+    pub track_total: Option<u32>,
+    pub clear_track_total: bool,
+    pub disc_total: Option<u32>,
+    pub clear_disc_total: bool,
+    pub composer: Option<String>,
+    pub publisher: Option<String>,
+    pub isrc: Option<String>,
+    pub comment: Option<String>,
+    /// Full ISO release date (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`). `None` leaves untouched, `Some("")` clears.
+    pub release_date: Option<String>,
+    /// Preserve the file's original modification time after rewriting tags.
+    pub keep_dates: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Default, Clone)]

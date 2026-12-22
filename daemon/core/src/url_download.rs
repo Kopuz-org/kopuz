@@ -376,6 +376,7 @@ async fn write_tags(
         track_number: track.track_number.filter(|_| metadata),
         disc_number: track.disc_number.filter(|_| metadata),
         cover: cover.map_or(reader::CoverChange::Keep, reader::CoverChange::Set),
+        ..Default::default()
     };
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || reader::metadata::write_tags(&path, &edits))

@@ -15,6 +15,7 @@ use components::{
     Picture, TrackActions, TrackHeader, TrackList, TrackListEvent, TrackListOptions, icons, menus,
 };
 use config::{AlbumSortField, AlbumViewMode, SortCriterion, SortDirection};
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::component::{h_flex, v_flex};
@@ -60,6 +61,9 @@ pub struct ArtistDetail {
     // The order the albums were last asked for; the daemon sorts, so a new one is a new read.
     asked: Vec<SortCriterion<AlbumSortField>>,
     albums: Rc<[AlbumInfo]>,
+    appears_on: Rc<[AlbumInfo]>,
+    appears_on_ids: Vec<String>,
+    _appears_on: Option<Task<()>>,
     album_fields: Vec<AlbumSortField>,
     collection: AlbumCollection,
     similar: Option<Vec<SimilarArtist>>,
@@ -176,6 +180,9 @@ impl ArtistDetail {
             billed,
             asked,
             albums: Rc::from([]),
+            appears_on: Rc::from([]),
+            appears_on_ids: Vec::new(),
+            _appears_on: None,
             album_fields: Vec::new(),
             collection,
             similar: None,
@@ -231,6 +238,7 @@ impl ArtistDetail {
             list.set_actions(row_actions, cx);
             list.set_rows(rows, cx);
         });
+        self.sync_appears_on(cx);
         cx.notify();
     }
 
@@ -248,7 +256,56 @@ impl ArtistDetail {
             .unwrap_or_default();
         self.album_fields = available_fields(&albums, false);
         self.albums = albums.into();
+        self.sync_appears_on(cx);
         cx.notify();
+    }
+
+    /// Albums where this artist appears on at least one track (features, compilations)
+    /// without being the album's primary billed artist.
+    fn sync_appears_on(&mut self, cx: &mut Context<Self>) {
+        let billed_ids: std::collections::HashSet<&str> =
+            self.albums.iter().map(|album| album.id.as_str()).collect();
+        let mut wanted = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for track in self.rows(cx) {
+            if !track.album_id.is_empty()
+                && !billed_ids.contains(track.album_id.as_str())
+                && seen.insert(track.album_id.clone())
+            {
+                wanted.push(track.album_id);
+            }
+        }
+        if wanted == self.appears_on_ids {
+            return;
+        }
+        self.appears_on_ids = wanted.clone();
+        if wanted.is_empty() {
+            self.appears_on = Rc::from([]);
+            self._appears_on = None;
+            return;
+        }
+        let call = store::Link::global(cx).call(move |api| async move {
+            let page = api
+                .albums(
+                    api::AlbumQuery {
+                        ids: Some(wanted),
+                        ..Default::default()
+                    },
+                    store::all(),
+                )
+                .await?;
+            Ok(page.albums)
+        });
+        self._appears_on = Some(cx.spawn(async move |this, cx| {
+            if let Ok(found) = call.await {
+                this.update(cx, |this, cx| {
+                    this.appears_on = found.into();
+                    this._appears_on = None;
+                    cx.notify();
+                })
+                .ok();
+            }
+        }));
     }
 
     /// Ask the daemon again when the albums' order changed.
@@ -693,8 +750,64 @@ impl ArtistDetail {
             .map(|track| SharedString::from(track.album_id.clone()));
         self.collection.set_playing(playing);
         let settled = self.billed.read(cx).is_settled();
-        let empty = self.albums.is_empty();
+        let empty = self.albums.is_empty() && self.appears_on.is_empty();
         let failure = self.billed.read(cx).error().map(store::human);
+
+        let muted = cx.theme().muted_foreground;
+        let appears_section = (!self.appears_on.is_empty()).then(|| {
+            let albums = self.appears_on.clone();
+            v_flex()
+                .w_full()
+                .gap_3()
+                .pt_4()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(muted)
+                        .child(t("appears_on")),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap_3()
+                        .children(albums.iter().map(|album| {
+                            let id = album.id.clone();
+                            let title = SharedString::from(album.title.clone());
+                            let artist = SharedString::from(album.artist.clone());
+                            let year = (album.year > 0).then(|| album.year.to_string());
+                            let sub = match year {
+                                Some(year) => SharedString::from(format!("{artist} · {year}")),
+                                None => artist,
+                            };
+                            v_flex()
+                                .id(SharedString::from(format!("appears-on-{id}")))
+                                .w(px(148.))
+                                .gap_1p5()
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| {
+                                    store::Navigator::global(cx).update(cx, |nav, cx| {
+                                        nav.go(store::Route::Album(id.clone().into()), cx);
+                                    });
+                                })
+                                .child(
+                                    components::Cover::new(album.artwork.as_ref())
+                                        .size(px(148.))
+                                        .rounded(components::style::cover_radius()),
+                                )
+                                .child(div().w_full().truncate().text_sm().child(title))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(sub),
+                                )
+                        })),
+                )
+        });
 
         let body = if let Some(reason) = failure.filter(|_| empty) {
             EmptyState::failed(
@@ -714,13 +827,29 @@ impl ArtistDetail {
                 .flex()
                 .into_any_element()
         } else {
-            div()
+            v_flex()
                 .flex_1()
                 .min_h_0()
-                .child(
-                    self.collection
-                        .bands::<Self>(self.albums.clone(), mode, window, cx),
-                )
+                .when(!self.albums.is_empty(), |col| {
+                    col.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(self.collection.bands::<Self>(
+                                self.albums.clone(),
+                                mode,
+                                window,
+                                cx,
+                            )),
+                    )
+                })
+                .children(appears_section.map(|sec| {
+                    div()
+                        .id("artist-appears-on-scroll")
+                        .max_h(px(280.))
+                        .overflow_y_scroll()
+                        .child(sec)
+                }))
                 .into_any_element()
         };
 

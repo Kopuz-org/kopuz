@@ -115,9 +115,121 @@ pub fn is_artist_image_file(path: &Path) -> bool {
         .is_some_and(|name| {
             matches!(
                 name.to_ascii_lowercase().as_str(),
-                "artist.jpg" | "artist.jpeg" | "artist.png" | "artist.webp"
+                "artist.jpg"
+                    | "artist.jpeg"
+                    | "artist.png"
+                    | "artist.webp"
+                    | "banner.jpg"
+                    | "banner.jpeg"
+                    | "banner.png"
+                    | "banner.webp"
             )
         })
+}
+
+pub fn is_artist_banner_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            matches!(
+                name.to_ascii_lowercase().as_str(),
+                "banner.jpg" | "banner.jpeg" | "banner.png" | "banner.webp"
+            )
+        })
+}
+
+/// Parse `(disc, track)` from common audio filenames when tags omit track numbers:
+/// `01 - Song.flac`, `11. Title.mp3`, `04_Intro.wav`, `2-03 Track.flac`, `CD1-05 Track.mp3`.
+/// Four-digit prefixes (>= 1000, e.g. `1999 - Live.flac`) are treated as years, not tracks.
+pub fn filename_disc_and_track(path: &Path) -> (Option<u32>, Option<u32>) {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return (None, None);
+    };
+    let trimmed = stem.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+
+    // Handle optional `CD1-05 ...` / `Disc 2 - 03 ...` prefix.
+    let lower = trimmed.to_ascii_lowercase();
+    for prefix in ["cd", "disc", "disk"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let rest = rest.trim_start_matches([' ', '-', '_', '.']);
+            let disc_digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            if let Ok(disc) = disc_digits.parse::<u32>()
+                && (1..=99).contains(&disc)
+            {
+                let after_disc = &rest[disc_digits.len()..];
+                if after_disc.starts_with(['-', '_', '.', ' ']) {
+                    let after_sep = after_disc.trim_start_matches(['-', '_', '.', ' ']);
+                    let track_digits: String =
+                        after_sep.chars().take_while(char::is_ascii_digit).collect();
+                    if (1..=3).contains(&track_digits.len())
+                        && let Ok(track) = track_digits.parse::<u32>()
+                        && (1..=999).contains(&track)
+                    {
+                        let tail = &after_sep[track_digits.len()..];
+                        if tail.is_empty() || tail.starts_with([' ', '-', '_', '.', ')']) {
+                            return (Some(disc), Some(track));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Handle leading digits: `2-03 Song` / `1.04 Song` (disc + track) or `11 - Song` (track).
+    let first_digits: String = trimmed.chars().take_while(char::is_ascii_digit).collect();
+    if first_digits.is_empty() || first_digits.len() > 3 {
+        return (None, None);
+    }
+    let Ok(first) = first_digits.parse::<u32>() else {
+        return (None, None);
+    };
+    if first == 0 {
+        return (None, None);
+    }
+    let rest = &trimmed[first_digits.len()..];
+    // Disc-Track form: `1-02 Title` or `2.05 Title` where first is 1..=99 and second is 2-3 digits.
+    // Reject date patterns like `12-25-2024` where a third numeric segment follows `-` or `.`.
+    if (rest.starts_with('-') || rest.starts_with('.')) && first <= 99 {
+        let after_delim = &rest[1..];
+        let second_digits: String = after_delim
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if (2..=3).contains(&second_digits.len())
+            && let Ok(track) = second_digits.parse::<u32>()
+            && (1..=999).contains(&track)
+        {
+            let tail = &after_delim[second_digits.len()..];
+            let looks_like_date = tail
+                .strip_prefix(['-', '.'])
+                .is_some_and(|s| s.chars().next().is_some_and(|c| c.is_ascii_digit()));
+            if !looks_like_date && (tail.is_empty() || tail.starts_with([' ', '-', '_', '.', ')']))
+            {
+                return (Some(first), Some(track));
+            }
+        }
+    }
+    // Require an explicit delimiter (`-`, `_`, `.`, `)`) or a zero-padded / space-then-dash
+    // prefix (`01 Song`, `11 - Song`) so artist names like `50 Cent` or `21 Savage` aren't parsed as track numbers.
+    if rest.starts_with(['-', '_', '.', ')'])
+        || (rest.starts_with(' ')
+            && (first_digits.starts_with('0') || rest.trim_start().starts_with(['-', '–', '—'])))
+        || (rest.is_empty() && first_digits.len() == 2)
+    {
+        return (None, Some(first));
+    }
+    (None, None)
+}
+
+pub fn filename_track_number(path: &Path) -> Option<u32> {
+    filename_disc_and_track(path).1
+}
+
+pub fn filename_disc_number(path: &Path) -> Option<u32> {
+    filename_disc_and_track(path).0
 }
 
 /// Disc number from a "Disc 2", "CD2 - Live", "Disc 1 of 2" or "[CD1]" directory name; past 99 it is a year, not a disc.
