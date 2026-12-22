@@ -1,5 +1,6 @@
 //! The albums grid: every album the library holds; two albums sharing a title are two tiles.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -8,15 +9,17 @@ use std::sync::Arc;
 use api::{AlbumInfo, AlbumPage, AlbumQuery, ApiError, KopuzApi, Table};
 use components::album_collection::{available_fields, field_label};
 use components::format::t;
-use components::{AlbumCollection, EmptyState, GridMode, Loading, PageHeader, SortControl, icons};
+use components::{
+    AlbumCollection, EmptyState, GridMode, IconButton, Loading, PageHeader, SortControl, icons,
+};
 use config::{AlbumSortField, AlbumViewMode, SortCriterion};
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled, Subscription, Window, div,
+    Styled, Subscription, Task, Window, div,
 };
-use store::{ConfigModel, LayoutModel, PlayerModel, Query, SourcesModel};
+use store::{ConfigModel, FavoritesModel, LayoutModel, PlayerModel, Query, SourcesModel};
 
 use crate::ops;
 
@@ -30,8 +33,22 @@ pub struct Albums {
     // Shared once per answer, since a card hover notifies and a band must not clone the listing.
     visible: Rc<[AlbumInfo]>,
     sort_fields: Vec<AlbumSortField>,
+    favorites_only: bool,
+    favorite_albums: HashSet<String>,
+    _favorite_albums_task: Option<Task<()>>,
+    random_seed: Option<u64>,
     grid: AlbumCollection,
     _subscriptions: Vec<Subscription>,
+}
+
+fn shuffle_with_seed<T>(items: &mut [T], mut seed: u64) {
+    for i in (1..items.len()).rev() {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let j = ((seed >> 33) as usize) % (i + 1);
+        items.swap(i, j);
+    }
 }
 
 impl Albums {
@@ -40,11 +57,17 @@ impl Albums {
         let albums = cx.new(|cx| Query::new(&[Table::Albums], listing(&asked), cx));
         let prefs = LayoutModel::global(cx);
         let config = ConfigModel::global(cx);
+        let favorites = FavoritesModel::global(cx);
         let subscriptions = vec![
             cx.observe(&albums, |this, _, cx| this.rebuild(cx)),
             // The sort lives in the prefs, so a change there is a change to the order.
             cx.observe(&prefs, |this, _, cx| this.reorder(cx)),
             cx.observe(&config, |_, _, cx| cx.notify()),
+            cx.observe(&favorites, |this, _, cx| {
+                if this.favorites_only {
+                    this.refresh_favorite_albums(cx);
+                }
+            }),
             // The tile of the playing album is marked, so a track change is a frame.
             PlayerModel::observe_now_playing(cx),
         ];
@@ -55,15 +78,70 @@ impl Albums {
             asked,
             visible: Rc::from([]),
             sort_fields: Vec::new(),
+            favorites_only: false,
+            favorite_albums: HashSet::new(),
+            _favorite_albums_task: None,
+            random_seed: None,
             grid,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn toggle_favorites_only(&mut self, cx: &mut Context<Self>) {
+        self.favorites_only = !self.favorites_only;
+        if self.favorites_only {
+            self.refresh_favorite_albums(cx);
+        } else {
+            self.rebuild(cx);
+        }
+    }
+
+    fn refresh_favorite_albums(&mut self, cx: &mut Context<Self>) {
+        let keys: Vec<String> = FavoritesModel::global(cx)
+            .read(cx)
+            .keys()
+            .cloned()
+            .collect();
+        if keys.is_empty() {
+            self.favorite_albums.clear();
+            self.rebuild(cx);
+            return;
+        }
+        let call =
+            store::Link::global(cx).call(move |api| async move { api.tracks_by_keys(keys).await });
+        self._favorite_albums_task = Some(cx.spawn(async move |this, cx| {
+            if let Ok(tracks) = call.await {
+                let ids: HashSet<String> = tracks
+                    .into_iter()
+                    .filter(|t| !t.album_id.is_empty())
+                    .map(|t| t.album_id)
+                    .collect();
+                this.update(cx, |this, cx| {
+                    this.favorite_albums = ids;
+                    this.rebuild(cx);
+                })
+                .ok();
+            }
+        }));
+    }
+
+    fn reshuffle(&mut self, cx: &mut Context<Self>) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+        self.random_seed = Some(
+            self.random_seed
+                .map_or(now, |prev| prev.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ now),
+        );
+        self.rebuild(cx);
     }
 
     /// Ask the daemon again when the order changed; anything else only repaints.
     fn reorder(&mut self, cx: &mut Context<Self>) {
         let wanted = criteria(cx);
         if wanted != self.asked {
+            self.random_seed = None;
             self.albums
                 .update(cx, |query, cx| query.set_fetch(listing(&wanted), cx));
             self.asked = wanted;
@@ -73,8 +151,14 @@ impl Albums {
 
     /// Note which fields are worth offering, on change rather than per frame.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let albums = self.all_albums(cx);
+        let mut albums = self.all_albums(cx);
         self.sort_fields = available_fields(&albums, true);
+        if self.favorites_only {
+            albums.retain(|album| self.favorite_albums.contains(&album.id));
+        }
+        if let Some(seed) = self.random_seed {
+            shuffle_with_seed(&mut albums, seed);
+        }
         self.visible = albums.into();
         cx.notify();
     }
@@ -145,6 +229,22 @@ impl Render for Albums {
                     .items_center()
                     .gap_2()
                     .mb_4()
+                    .child(
+                        IconButton::new("albums-favorites-only", icons::HEART)
+                            .lit(self.favorites_only)
+                            .tooltip(t("favorites_only"))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_favorites_only(cx))),
+                    )
+                    .child(
+                        IconButton::new("albums-random-order", icons::SHUFFLE)
+                            .lit(self.random_seed.is_some())
+                            .tooltip(if self.random_seed.is_some() {
+                                t("reshuffle")
+                            } else {
+                                t("random_order")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.reshuffle(cx))),
+                    )
                     .child(self.view_toggle(cx))
                     .child(self.sort_control(cx)),
             )

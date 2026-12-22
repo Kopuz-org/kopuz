@@ -151,12 +151,16 @@ impl Library {
             }
             Facet::Playlists => {
                 let query = self.filters().search.trim().to_lowercase();
+                let fav_only = self.filters().favorites;
+                let favorites = store::FavoritesModel::global(cx).read(cx);
                 let playlists = store::PlaylistsModel::global(cx)
                     .read(cx)
                     .playlists()
                     .iter()
                     .filter(|playlist| {
-                        query.is_empty() || playlist.name.to_lowercase().contains(&query)
+                        (query.is_empty() || playlist.name.to_lowercase().contains(&query))
+                            && (!fav_only
+                                || playlist.track_keys.iter().any(|k| favorites.is_favorite(k)))
                     })
                     .count();
                 t_with("playlist_folder_count", &[("count", playlists.into())])

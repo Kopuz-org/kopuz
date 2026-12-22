@@ -4,12 +4,13 @@ use std::rc::Rc;
 
 use api::TrackInfo;
 use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Bounds, ClickEvent, Context, EntityId, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled,
-    UniformListScrollHandle, WeakEntity, Window, actions, canvas, div, px, uniform_list,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled, UniformListScrollHandle, WeakEntity,
+    Window, actions, canvas, div, px, relative, uniform_list,
 };
 use store::{RowEdit, RowScope, Target};
 
@@ -801,11 +802,51 @@ impl Render for TrackList {
                 } else {
                     px(-12.)
                 };
+                let scrollable = self.scroll.0.borrow().base_handle.max_offset().y > px(0.);
+                let playing_marker = (count > 1 && scrollable)
+                    .then(|| {
+                        let key = self.playing.as_deref()?;
+                        if !self.options.now_playing.lights(self.queued) {
+                            return None;
+                        }
+                        self.rows.iter().position(|row| row.key == key)
+                    })
+                    .flatten()
+                    .map(|playing_idx| {
+                        let frac = ((playing_idx as f32 + 0.5) / count as f32).clamp(0.01, 0.99);
+                        let accent = cx.theme().primary;
+                        let scroll = self.scroll.clone();
+                        div()
+                            .id("track-list-playing-marker")
+                            .absolute()
+                            .right(right + px(4.))
+                            .top(relative(frac))
+                            .mt(px(-4.))
+                            .w(px(6.))
+                            .h(px(8.))
+                            .rounded_full()
+                            .bg(accent)
+                            .cursor_pointer()
+                            .tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(t(
+                                    "jump_to_current_song",
+                                ))
+                                .build(window, cx)
+                            })
+                            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                scroll.scroll_to_item(playing_idx, ScrollStrategy::Center);
+                            })
+                    });
                 list.child(crate::scroll::bar_with_right(
                     "track-list-scrollbar",
                     &self.scroll,
                     right,
                 ))
+                .children(playing_marker)
             })
             .when_some(self.page.clone(), |list, page| {
                 let painted = self.painted.clone();
