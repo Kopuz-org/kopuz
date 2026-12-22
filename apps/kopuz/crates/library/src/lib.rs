@@ -436,6 +436,11 @@ impl Library {
                 this.rekey_offline(cx);
                 this.rebuild(cx);
             }),
+            cx.observe(&store::FavoritesModel::global(cx), |this, _, cx| {
+                if this.filters().facet == Facet::Playlists && this.filters().favorites {
+                    this.rebuild(cx);
+                }
+            }),
             cx.observe(&downloads, |this, _, cx| this.on_downloads(cx)),
             // The playing mark sits on every row and tile, so it is derived here, not in render.
             cx.observe(&player, |this, _, cx| this.adopt_playing(cx)),

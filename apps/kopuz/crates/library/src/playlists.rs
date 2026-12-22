@@ -47,7 +47,16 @@ impl Library {
     /// Folders first, then what sits outside them; a search reaches into the folders too.
     pub(crate) fn playlist_tiles(&self, cx: &Context<Self>) -> Vec<Tile> {
         let query = self.filters().search.trim().to_lowercase();
+        let favorites_only = self.filters().favorites;
+        let favorites = store::FavoritesModel::global(cx).read(cx);
         let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+        let has_favorite = |playlist: &PlaylistInfo| {
+            !favorites_only
+                || playlist
+                    .track_keys
+                    .iter()
+                    .any(|key| favorites.is_favorite(key))
+        };
         let capabilities = SourcesModel::global(cx).read(cx).capabilities();
         let model = PlaylistsModel::global(cx).read(cx);
         let playlist = |playlist: &PlaylistInfo| {
@@ -67,7 +76,7 @@ impl Library {
             return model
                 .playlists()
                 .iter()
-                .filter(|held| matches(&held.name))
+                .filter(|held| matches(&held.name) && has_favorite(held))
                 .map(playlist)
                 .collect();
         }
@@ -79,13 +88,13 @@ impl Library {
         let folders = model
             .folders()
             .iter()
-            .filter(|folder| matches(&folder.name))
+            .filter(|folder| !favorites_only && matches(&folder.name))
             .map(|folder| folder_tile(folder, model.playlists()));
         let loose = model
             .playlists()
             .iter()
-            .filter(|held| matches(&held.name))
-            .filter(|held| !query.is_empty() || !filed.contains(held.id.as_str()))
+            .filter(|held| matches(&held.name) && has_favorite(held))
+            .filter(|held| !query.is_empty() || favorites_only || !filed.contains(held.id.as_str()))
             .map(playlist);
         folders.chain(loose).collect()
     }

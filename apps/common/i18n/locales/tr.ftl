@@ -1741,3 +1741,8 @@ isrc = ISRC
 comment = Yorum
 keep_file_dates = Dosya değiştirilme tarihini koru
 keep_file_dates_description = Etiketler kaydedilirken ses dosyasının özgün değiştirilme zaman damgasını korur.
+
+favorites_only = Yalnızca favoriler
+random_order = Rastgele sırala
+reshuffle = Yeniden karıştır
+dropped_tracks_queued = Bırakılan { $count } parça sıraya eklendi

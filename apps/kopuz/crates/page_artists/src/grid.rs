@@ -3,7 +3,7 @@
 use api::{ArtistInfo, ArtistPage, Table};
 use components::format::t;
 use components::format::t_with;
-use components::{EmptyState, GridMode, Loading, PageHeader, TileGrid, icons};
+use components::{EmptyState, GridMode, IconButton, Loading, PageHeader, TileGrid, icons};
 use config::{AlbumViewMode, ArtistSortField, SortCriterion};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -24,8 +24,19 @@ pub struct Artists {
     grid: TileGrid,
     // Built on change, not per frame: render runs on every playhead tick.
     entries: Vec<ArtistInfo>,
+    random_seed: Option<u64>,
     playing: Playing,
     _subscriptions: Vec<Subscription>,
+}
+
+fn shuffle_with_seed<T>(items: &mut [T], mut seed: u64) {
+    for i in (1..items.len()).rev() {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let j = ((seed >> 33) as usize) % (i + 1);
+        items.swap(i, j);
+    }
 }
 
 impl Artists {
@@ -68,9 +79,22 @@ impl Artists {
                 .fallback(5)
                 .stretch(true),
             entries: Vec::new(),
+            random_seed: None,
             playing,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn reshuffle(&mut self, cx: &mut Context<Self>) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+        self.random_seed = Some(
+            self.random_seed
+                .map_or(now, |prev| prev.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ now),
+        );
+        self.reread(cx);
     }
 
     fn reread(&mut self, cx: &mut Context<Self>) {
@@ -81,6 +105,9 @@ impl Artists {
             .value()
             .map(|page| page.artists.clone())
             .unwrap_or_default();
+        if let Some(seed) = self.random_seed {
+            shuffle_with_seed(&mut self.entries, seed);
+        }
         cx.notify();
     }
 
@@ -88,6 +115,7 @@ impl Artists {
     fn reorder(&mut self, cx: &mut Context<Self>) {
         let wanted = controls::criteria::<ArtistSortField>(cx);
         if wanted != self.ordered {
+            self.random_seed = None;
             self.artists.update(cx, |query, cx| {
                 query.set_fetch(controls::artist_listing(&wanted), cx)
             });
@@ -187,6 +215,16 @@ impl Render for Artists {
             .when(::theme::mobile::is_compact(cx), |page| page.px_4().pt_4())
             .child(
                 PageHeader::new(t("artists"))
+                    .action(
+                        IconButton::new("artists-random-order", icons::SHUFFLE)
+                            .lit(self.random_seed.is_some())
+                            .tooltip(if self.random_seed.is_some() {
+                                t("reshuffle")
+                            } else {
+                                t("random_order")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.reshuffle(cx))),
+                    )
                     .action(controls::view_mode_toggle(ViewModeKey::Artists, cx))
                     .action(controls::sort_control(
                         "artist-sort",

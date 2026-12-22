@@ -111,8 +111,9 @@ impl Filters {
         match chip {
             // A year and a genre belong to an album; nothing else on the wire carries either.
             Chip::Years | Chip::Genre => self.facet == Facet::Albums || self.facet == Facet::Tracks,
+            Chip::Favorites => self.facet == Facet::Tracks || self.facet == Facet::Playlists,
             // A folder is a path under a scan root, so only a track has one.
-            Chip::Folder | Chip::Favorites | Chip::Downloaded => self.facet == Facet::Tracks,
+            Chip::Folder | Chip::Downloaded => self.facet == Facet::Tracks,
         }
     }
 
@@ -512,7 +513,10 @@ mod tests {
         assert!(!albums.applies(Chip::Folder));
         for chip in Chip::ALL {
             assert!(!Filters::on(Facet::Artists).applies(*chip));
-            assert!(!Filters::on(Facet::Playlists).applies(*chip));
+            assert_eq!(
+                Filters::on(Facet::Playlists).applies(*chip),
+                *chip == Chip::Favorites
+            );
         }
     }
 

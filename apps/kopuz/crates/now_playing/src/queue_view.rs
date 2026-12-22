@@ -1,8 +1,9 @@
 //! The queue: what has been played, what is playing, and what is next, in one list.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use components::format::{duration, t};
+use components::format::{duration, t, t_with};
 use components::{
     Axis, EmptyState, Heading, Link, PlayingFromLink, QueueRow, ReorderDropZones, Roving,
     SectionHeading, Step, Tone, TrackDrag, dialogs, focus, icons, style,
@@ -11,8 +12,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Pixels, Render, ScrollStrategy, SharedString, Stateful,
+    AnyElement, App, Context, Div, ExternalPaths, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Pixels, Render, ScrollStrategy, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle, Window, div,
     px, rems, uniform_list,
 };
@@ -63,6 +64,145 @@ fn move_target(from: u32, insert_at: u32, count: u32) -> Option<u32> {
 
 fn insert_at(at: u32, keys: Vec<String>, cx: &mut App) {
     QueueModel::global(cx).update(cx, move |queue, cx| queue.insert(at, keys, cx));
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DroppedMedia {
+    playlists: Vec<PathBuf>,
+    audio_files: Vec<PathBuf>,
+    folders: Vec<PathBuf>,
+}
+
+fn is_playlist_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "m3u" | "m3u8"))
+}
+
+fn is_audio_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "flac" | "mp3" | "m4a" | "wav" | "ogg" | "opus" | "mp4" | "mka"
+            )
+        })
+}
+
+fn classify_external_paths(paths: &[PathBuf]) -> DroppedMedia {
+    let mut out = DroppedMedia::default();
+    for path in paths {
+        if path.is_dir() {
+            out.folders.push(path.clone());
+        } else if is_playlist_file(path) {
+            out.playlists.push(path.clone());
+        } else if is_audio_file(path) {
+            out.audio_files.push(path.clone());
+        }
+    }
+    out
+}
+
+fn handle_external_drop(dropped: &ExternalPaths, at: u32, cx: &mut App) {
+    let classified = classify_external_paths(dropped.paths());
+    if !classified.audio_files.is_empty() {
+        let keys: Vec<String> = classified
+            .audio_files
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let count = keys.len();
+        insert_at(at, keys, cx);
+        store::Notices::info(
+            t_with("dropped_tracks_queued", &[("count", count.into())]),
+            cx,
+        );
+    }
+
+    for folder in classified.folders {
+        let mut prefix = folder.to_string_lossy().into_owned();
+        if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
+            prefix.push(std::path::MAIN_SEPARATOR);
+        }
+        let call = link::Link::global(cx)
+            .call(move |api| async move { api.folder_tracks(prefix, store::all()).await });
+        cx.spawn(async move |cx| match call.await {
+            Ok(page) => {
+                let keys: Vec<String> = page.items.into_iter().map(|t| t.key).collect();
+                if !keys.is_empty() {
+                    let count = keys.len();
+                    cx.update(|cx| {
+                        store::actions::append(keys, cx);
+                        store::Notices::info(
+                            t_with("dropped_tracks_queued", &[("count", count.into())]),
+                            cx,
+                        );
+                    });
+                }
+            }
+            Err(err) => {
+                cx.update(|cx| store::Notices::failed(&err, cx));
+            }
+        })
+        .detach();
+    }
+
+    for playlist_path in classified.playlists {
+        let name = playlist_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Imported Playlist")
+            .to_string();
+        let base_dir = playlist_path
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned());
+        let link = link::Link::global(cx).clone();
+        cx.spawn(async move |cx| {
+            let bytes = cx
+                .background_executor()
+                .spawn(async move { std::fs::read(&playlist_path) })
+                .await;
+            let Ok(raw) = bytes else {
+                return;
+            };
+            let m3u = String::from_utf8_lossy(&raw).into_owned();
+            let import = link
+                .call(move |api| async move { api.import_playlist(name, m3u, base_dir).await })
+                .await;
+            match import {
+                Ok(imported) => {
+                    let playlist_id = imported.id.clone();
+                    let count = imported.matched;
+                    if count > 0 {
+                        let queued = link
+                            .call(move |api| async move {
+                                api.set_queue(api::SetQueueRequest {
+                                    mode: api::QueueMode::Append,
+                                    context: api::QueueContext::Playlist { id: playlist_id },
+                                    start_index: None,
+                                    shuffle: None,
+                                })
+                                .await
+                            })
+                            .await;
+                        cx.update(|cx| match queued {
+                            Ok(_) => store::Notices::info(
+                                t_with("dropped_tracks_queued", &[("count", count.into())]),
+                                cx,
+                            ),
+                            Err(err) => store::Notices::failed(&err, cx),
+                        });
+                    }
+                }
+                Err(err) => {
+                    cx.update(|cx| store::Notices::failed(&err, cx));
+                }
+            }
+        })
+        .detach();
+    }
 }
 
 /// The queue, with its history folded away and its upcoming rows under your hand.
@@ -538,6 +678,7 @@ impl Render for QueueView {
                 .size_full()
                 .id("empty-queue")
                 .on_drop::<TrackDrag>(|drag, _, cx| insert_at(0, drag.keys.to_vec(), cx))
+                .on_drop::<ExternalPaths>(|dropped, _, cx| handle_external_drop(dropped, 0, cx))
                 .child(EmptyState::new(t("no_more_songs")).icon(icons::LIST))
                 .into_any_element();
         }
@@ -576,6 +717,9 @@ impl Render for QueueView {
                         }))
                         .on_drop::<TrackDrag>(move |drag, _, cx| {
                             insert_at(end, drag.keys.to_vec(), cx)
+                        })
+                        .on_drop::<ExternalPaths>(move |dropped, _, cx| {
+                            handle_external_drop(dropped, end, cx)
                         }),
                     )
                     .child(components::scroll::bar(
@@ -637,5 +781,17 @@ mod tests {
         assert_eq!(move_target(2, 2, 5), None);
         assert_eq!(move_target(2, 3, 5), None);
         assert_eq!(move_target(5, 1, 5), None);
+    }
+
+    #[test]
+    fn external_drop_classifies_playlists_audio_and_ignores_other_files() {
+        let classified = super::classify_external_paths(&[
+            std::path::PathBuf::from("/music/mix.m3u8"),
+            std::path::PathBuf::from("/music/01.flac"),
+            std::path::PathBuf::from("/music/notes.txt"),
+            std::path::PathBuf::from("/music/old.m3u"),
+        ]);
+        assert_eq!(classified.playlists.len(), 2);
+        assert_eq!(classified.audio_files.len(), 1);
     }
 }
