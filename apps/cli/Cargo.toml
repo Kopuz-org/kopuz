@@ -22,6 +22,7 @@ workspace = true
 api = { workspace = true }
 client = { workspace = true }
 clap = { version = "4.6", features = ["derive", "env"] }
+futures-util = { workspace = true }
 rpassword = "7.5"
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }

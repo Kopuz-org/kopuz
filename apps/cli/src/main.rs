@@ -6,6 +6,12 @@ use clap::Parser;
 use ctl::Cli;
 
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    if let ctl::Command::Completions { shell } = cli.command {
+        match ctl::write_completions(shell, io::stdout().lock()) {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+            result => return result.map_err(Into::into),
+        }
+    }
     let api = match cli.address {
         Some(address) => client::GrpcApi::connect_tcp(address)?,
         None => {
@@ -16,6 +22,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             client::GrpcApi::new(socket)?
         }
     };
+    if let ctl::Command::Watch { position } = cli.command {
+        ctl::run_watch(&api, position, io::stdout().lock()).await?;
+        return Ok(());
+    }
     let secret = match cli.command.secret_input() {
         None => None,
         Some(true) => Some(ctl::read_secret(io::stdin().lock())?),
