@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+PackageIdentifier: Kopuz-org.Kopuz
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: Kopuz
+PublisherUrl: https://kopuz.moe
+PublisherSupportUrl: https://github.com/Kopuz-org/kopuz/issues
+PackageName: Kopuz
+PackageUrl: https://kopuz.moe
+License: EUPL-1.2
+LicenseUrl: https://github.com/Kopuz-org/kopuz/blob/master/LICENSE
+ShortDescription: A fast, audiophile music player with local and streaming library support.
+Description: >-
+  Kopuz is a modern desktop music player powered by a headless Rust audio daemon
+  (kopuzd) with bit-perfect hardware output, parametric EQ, synced lyrics,
+  scrobbling, and local, Subsonic, Jellyfin, and streaming provider support.
+Tags:
+  - music
+  - audio
+  - player
+  - flac
+  - jellyfin
+  - subsonic
+  - navidrome
+ReleaseNotesUrl: https://github.com/Kopuz-org/kopuz/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0
