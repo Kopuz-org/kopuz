@@ -16,6 +16,9 @@ public sealed class TileRowView : Grid
     private readonly Button _play = new() { Opacity = 0, Padding = new Thickness(8), Content = new FontIcon { Glyph = "\uF5B0", FontSize = 12 } };
     private bool _hover;
     private bool _focused;
+    private bool? _lastRound;
+    private bool? _lastWasWash;
+    private bool _tooltipApplied;
 
     public TileRowView()
     {
@@ -37,7 +40,16 @@ public sealed class TileRowView : Grid
         Children.Add(_frame);
         Children.Add(text);
         Children.Add(_play);
-        PointerEntered += (_, _) => { _hover = true; _play.Opacity = 1; };
+        PointerEntered += (_, _) =>
+        {
+            _hover = true;
+            if (!_tooltipApplied && DataContext is Tile t)
+            {
+                _tooltipApplied = true;
+                ToolTipService.SetToolTip(_title, t.Title);
+            }
+            _play.Opacity = 1;
+        };
         PointerExited += (_, _) => { _hover = false; _play.Opacity = _focused ? 1 : 0; };
         _play.GotFocus += (_, _) => { _focused = true; _play.Opacity = 1; };
         _play.LostFocus += (_, _) => { _focused = false; _play.Opacity = _hover ? 1 : 0; };
@@ -45,28 +57,36 @@ public sealed class TileRowView : Grid
         {
             _hover = false;
             _focused = false;
+            _tooltipApplied = false;
             _play.Opacity = 0;
-            Apply();
+            Apply(forceTheme: false);
         };
         Loaded += (_, _) =>
         {
-            global::Kopuz.Theme.Changed += Apply;
-            Apply();
+            global::Kopuz.Theme.Changed += OnThemeChanged;
+            Apply(forceTheme: true);
         };
-        Unloaded += (_, _) => global::Kopuz.Theme.Changed -= Apply;
+        Unloaded += (_, _) => global::Kopuz.Theme.Changed -= OnThemeChanged;
         ContextRequested += OnContextRequested;
     }
 
-    private void Apply()
+    private void OnThemeChanged() => Apply(forceTheme: true);
+
+    private void Apply(bool forceTheme)
     {
         if (DataContext is not Tile tile)
         {
-            Art.SetKey(_cover, null);
+            if (Art.GetKey(_cover) is not null) Art.SetKey(_cover, null);
             return;
         }
-        _frame.CornerRadius = new CornerRadius(tile.Round ? 24 : 4);
+        if (_lastRound != tile.Round)
+        {
+            _lastRound = tile.Round;
+            _frame.CornerRadius = new CornerRadius(tile.Round ? 24 : 4);
+        }
         if (tile.Wash is { } wash)
         {
+            _lastWasWash = true;
             _frame.Background = new LinearGradientBrush
             {
                 StartPoint = new Windows.Foundation.Point(0, 0),
@@ -79,19 +99,20 @@ public sealed class TileRowView : Grid
             };
             _glyph.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
         }
-        else
+        else if (_lastWasWash != false || forceTheme)
         {
+            _lastWasWash = false;
             _frame.Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush");
             _glyph.Foreground = global::Kopuz.Theme.Brush("TextFillColorTertiaryBrush");
         }
+        if (forceTheme || _subtitle.Foreground is null)
+            _subtitle.Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush");
         _glyph.Glyph = tile.Glyph;
         _title.Text = tile.Title;
-        ToolTipService.SetToolTip(_title, tile.Title);
         _subtitle.Text = tile.Subtitle;
         _subtitle.Visibility = tile.SubtitleVisibility;
-        _subtitle.Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush");
         _play.Visibility = tile.Play is null ? Visibility.Collapsed : Visibility.Visible;
-        Art.SetKey(_cover, tile.ArtKey);
+        if (Art.GetKey(_cover) != tile.ArtKey) Art.SetKey(_cover, tile.ArtKey);
     }
 
     private void OnContextRequested(UIElement sender, ContextRequestedEventArgs args)

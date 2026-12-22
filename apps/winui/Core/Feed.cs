@@ -133,7 +133,7 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
                 LoadingChanged?.Invoke();
                 return (uint)Count;
             });
-            var (items, more) = await _read(offset, token);
+            var (items, more) = await _read(offset, token).ConfigureAwait(false);
             return await RunOnUiAsync(() =>
             {
                 if (generation != _generation) return 0u;
@@ -281,7 +281,7 @@ internal static class FeedScroll
     {
         if (scroller.ViewportHeight <= 0) return false;
         var remaining = scroller.ScrollableHeight - scroller.VerticalOffset;
-        return remaining <= Math.Max(scroller.ViewportHeight * 1.5, 400);
+        return remaining <= Math.Max(scroller.ViewportHeight * 2.5, 600);
     }
 
     public static ScrollViewer? FindScrollViewer(DependencyObject root)

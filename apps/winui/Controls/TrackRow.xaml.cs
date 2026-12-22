@@ -14,6 +14,16 @@ public sealed partial class TrackRow : UserControl
 {
     private bool _hover;
     private bool _focused;
+    private bool? _showArtist;
+    private bool? _showAlbum;
+    private bool? _showSubtitle;
+    private bool? _showCover;
+    private bool? _lastPlaying;
+    private bool? _lastActivePlaying;
+    private bool? _lastFavorite;
+    private bool? _lastFavoritesKnown;
+    private bool? _lastShowActions;
+    private bool _tooltipsApplied;
 
     public TrackRow()
     {
@@ -24,20 +34,27 @@ public sealed partial class TrackRow : UserControl
         Loaded += (_, _) =>
         {
             Session.ConfigChanged += OnConfigChanged;
-            Session.Daemon.StateChanged += UpdateState;
-            global::Kopuz.Theme.Changed += UpdateState;
+            Session.Daemon.StateChanged += OnDaemonStateChanged;
+            global::Kopuz.Theme.Changed += OnThemeChanged;
             ApplyWidth(ActualWidth);
-            UpdateState();
+            UpdateState(forceTheme: true);
         };
         Unloaded += (_, _) =>
         {
             Session.ConfigChanged -= OnConfigChanged;
-            Session.Daemon.StateChanged -= UpdateState;
-            global::Kopuz.Theme.Changed -= UpdateState;
+            Session.Daemon.StateChanged -= OnDaemonStateChanged;
+            global::Kopuz.Theme.Changed -= OnThemeChanged;
         };
     }
 
     private void OnConfigChanged() => ApplyWidth(ActualWidth);
+
+    private void OnDaemonStateChanged()
+    {
+        if (Item?.Playing == true || _lastPlaying == true) UpdateState();
+    }
+
+    private void OnThemeChanged() => UpdateState(forceTheme: true);
 
     public TrackItem? Item { get; private set; }
 
@@ -47,6 +64,7 @@ public sealed partial class TrackRow : UserControl
         if (Item is not null) Item.PropertyChanged -= OnItemChanged;
         _hover = false;
         _focused = false;
+        _tooltipsApplied = false;
         Item = args.NewValue as TrackItem;
         if (Item is not null) Item.PropertyChanged += OnItemChanged;
         Bindings.Update();
@@ -59,9 +77,6 @@ public sealed partial class TrackRow : UserControl
         OfflineGlyph.Visibility = Item.Offline ? Visibility.Visible : Visibility.Collapsed;
         AlbumLink.IsEnabled = Item.Track.AlbumId.Length > 0;
         ArtistLink.IsEnabled = Item.Track.Credits.Any(credit => credit.HasKey);
-        ToolTipService.SetToolTip(TitleText, Item.Title);
-        ToolTipService.SetToolTip(ArtistText, Item.Artist.Length > 0 ? Item.Artist : null);
-        ToolTipService.SetToolTip(AlbumText, Item.Album.Length > 0 ? Item.Album : null);
         ApplyWidth(ActualWidth);
         UpdateState();
     }
@@ -78,47 +93,104 @@ public sealed partial class TrackRow : UserControl
         var columns = Item.Columns;
         var showArtist = columns.Artist && width >= 560;
         var showAlbum = columns.Album && width >= 760;
-        ArtistColumn.Width = showArtist ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
-        AlbumColumn.Width = showAlbum ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
-        ArtistLink.Visibility = showArtist ? Visibility.Visible : Visibility.Collapsed;
-        AlbumLink.Visibility = showAlbum ? Visibility.Visible : Visibility.Collapsed;
-        SubtitleText.Visibility = columns.Artist && !showArtist ? Visibility.Visible : Visibility.Collapsed;
-        var cover = columns.Cover && Session.Config?.ShowRowImages != false;
-        CoverFrame.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
-        // Set with the visibility, so a retained row shown again after row images come back on gets its cover.
-        Art.SetKey(Cover, cover ? Item.ArtKey : null);
+        var showSubtitle = columns.Artist && !showArtist;
+        var showCover = columns.Cover && Session.Config?.ShowRowImages != false;
+
+        if (_showArtist != showArtist)
+        {
+            _showArtist = showArtist;
+            ArtistColumn.Width = showArtist ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+            ArtistLink.Visibility = showArtist ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (_showAlbum != showAlbum)
+        {
+            _showAlbum = showAlbum;
+            AlbumColumn.Width = showAlbum ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+            AlbumLink.Visibility = showAlbum ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (_showSubtitle != showSubtitle)
+        {
+            _showSubtitle = showSubtitle;
+            SubtitleText.Visibility = showSubtitle ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (_showCover != showCover)
+        {
+            _showCover = showCover;
+            CoverFrame.Visibility = showCover ? Visibility.Visible : Visibility.Collapsed;
+        }
+        var targetKey = showCover ? Item.ArtKey : null;
+        if (Art.GetKey(Cover) != targetKey) Art.SetKey(Cover, targetKey);
     }
 
-    private void UpdateState()
+    private void UpdateState(bool forceTheme = false)
     {
         if (Item is null) return;
         var playing = Item.Playing;
         var activePlaying = playing && Session.Daemon.Playing;
-        PlayingGlyph.Visibility = playing && !_hover ? Visibility.Visible : Visibility.Collapsed;
-        PlayHover.Visibility = _hover ? Visibility.Visible : Visibility.Collapsed;
-        PlayHoverGlyph.Glyph = activePlaying ? "\uE769" : "\uF5B0";
-        var playLabel = WireText.T(activePlaying ? "Pause" : "Play");
-        AutomationProperties.SetName(PlayHover, playLabel);
-        ToolTipService.SetToolTip(PlayHover, playLabel);
-        IndexText.Visibility = !playing && !_hover ? Visibility.Visible : Visibility.Collapsed;
-        TitleText.Foreground = playing
-            ? global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush")
-            : global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
         var favorite = Item.Favorite;
-        FavoriteButton.IsChecked = favorite;
-        FavoriteGlyph.Glyph = favorite ? "\uEB52" : "\uEB51";
-        FavoriteButton.Visibility = Session.FavoritesKnown ? Visibility.Visible : Visibility.Collapsed;
+        var favKnown = Session.FavoritesKnown;
         var showActions = _hover || _focused;
-        FavoriteButton.Opacity = favorite || showActions ? 1 : 0;
-        MoreButton.Opacity = showActions ? 1 : 0;
-        var favoriteLabel = WireText.T(favorite ? "Remove from favorites" : "Add to favorites");
-        AutomationProperties.SetName(FavoriteButton, favoriteLabel);
-        ToolTipService.SetToolTip(FavoriteButton, favoriteLabel);
+
+        var playingChanged = _lastPlaying != playing;
+        var activeChanged = _lastActivePlaying != activePlaying;
+        var hoverOrPlayingChanged = playingChanged || _lastShowActions != showActions || _hover != (PlayHover.Visibility == Visibility.Visible);
+
+        if (hoverOrPlayingChanged)
+        {
+            PlayingGlyph.Visibility = playing && !_hover ? Visibility.Visible : Visibility.Collapsed;
+            PlayHover.Visibility = _hover ? Visibility.Visible : Visibility.Collapsed;
+            IndexText.Visibility = !playing && !_hover ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (activeChanged)
+        {
+            _lastActivePlaying = activePlaying;
+            PlayHoverGlyph.Glyph = activePlaying ? "\uE769" : "\uF5B0";
+            var playLabel = WireText.T(activePlaying ? "Pause" : "Play");
+            AutomationProperties.SetName(PlayHover, playLabel);
+            ToolTipService.SetToolTip(PlayHover, playLabel);
+        }
+        if (playingChanged || forceTheme)
+        {
+            _lastPlaying = playing;
+            TitleText.Foreground = playing
+                ? global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush")
+                : global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
+        }
+        if (_lastFavorite != favorite)
+        {
+            _lastFavorite = favorite;
+            FavoriteButton.IsChecked = favorite;
+            FavoriteGlyph.Glyph = favorite ? "\uEB52" : "\uEB51";
+            var favoriteLabel = WireText.T(favorite ? "Remove from favorites" : "Add to favorites");
+            AutomationProperties.SetName(FavoriteButton, favoriteLabel);
+            ToolTipService.SetToolTip(FavoriteButton, favoriteLabel);
+        }
+        if (_lastFavoritesKnown != favKnown)
+        {
+            _lastFavoritesKnown = favKnown;
+            FavoriteButton.Visibility = favKnown ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (_lastShowActions != showActions || FavoriteButton.Opacity != (favorite || showActions ? 1 : 0))
+        {
+            _lastShowActions = showActions;
+            FavoriteButton.Opacity = favorite || showActions ? 1 : 0;
+            MoreButton.Opacity = showActions ? 1 : 0;
+        }
+    }
+
+    private void EnsureTooltips()
+    {
+        if (_tooltipsApplied || Item is null) return;
+        _tooltipsApplied = true;
+        ToolTipService.SetToolTip(TitleText, Item.Title);
+        ToolTipService.SetToolTip(ArtistText, Item.Artist.Length > 0 ? Item.Artist : null);
+        ToolTipService.SetToolTip(AlbumText, Item.Album.Length > 0 ? Item.Album : null);
     }
 
     private void OnPointerEntered(object sender, PointerRoutedEventArgs args)
     {
         _hover = true;
+        EnsureTooltips();
         UpdateState();
     }
 
