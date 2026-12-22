@@ -301,6 +301,7 @@ fn summary(service: MusicService) -> Text {
         MusicService::SoundCloud => "service_summary_soundcloud",
         MusicService::AppleMusic => "service_summary_applemusic",
         MusicService::Spotify => "service_summary_spotify",
+        MusicService::Plex => "service_summary_plex",
         MusicService::Nextcloud => "service_summary_nextcloud",
         MusicService::Clippsly => "service_summary_clippsly",
         MusicService::Smb => "service_summary_smb",
@@ -316,6 +317,7 @@ fn icon(service: MusicService) -> Icon {
         MusicService::SoundCloud => Icon::Class("fa-brands fa-soundcloud".into()),
         MusicService::AppleMusic => Icon::Class("fa-brands fa-apple".into()),
         MusicService::Spotify => Icon::Class("fa-brands fa-spotify".into()),
+        MusicService::Plex => Icon::Class("fa-solid fa-server".into()),
         MusicService::Jellyfin => Icon::Class("fa-solid fa-server".into()),
         MusicService::Subsonic | MusicService::Custom => {
             Icon::Class("fa-solid fa-compact-disc".into())
@@ -334,6 +336,7 @@ fn accent(service: MusicService) -> &'static str {
         MusicService::SoundCloud => "#ff7a33",
         MusicService::AppleMusic => "#ffffff",
         MusicService::Spotify => "#1DB954",
+        MusicService::Plex => "#E5A00D",
         MusicService::Jellyfin => "#b277ee",
         MusicService::Subsonic | MusicService::Custom => "#f0a84b",
         MusicService::Nextcloud => "#0082c9",
@@ -533,6 +536,37 @@ pub fn add_fields(service: MusicService) -> Vec<FieldSpec> {
             FieldSpec {
                 section: Some(Text::key("spotify_player_step")),
                 ..soloist_field()
+            },
+        ],
+        MusicService::Plex => vec![
+            url_field("plex_url_placeholder"),
+            FieldSpec {
+                required: true,
+                value: Some(BY_BROWSER.to_string()),
+                ..text_field(
+                    AUTH_METHOD,
+                    "sign_in_method",
+                    FieldKind::Radio {
+                        options: vec![
+                            ChoiceOption {
+                                value: BY_BROWSER.to_string(),
+                                label: Text::key("sign_in_with_browser"),
+                                ..Default::default()
+                            },
+                            ChoiceOption {
+                                value: MANUAL.to_string(),
+                                label: Text::key("plex_paste_token"),
+                                ..Default::default()
+                            },
+                        ],
+                    },
+                )
+            },
+            FieldSpec {
+                label: Text::literal("X-Plex-Token"),
+                placeholder: Some(Text::literal("X-Plex-Token")),
+                show_when: Some(FieldValue::new(AUTH_METHOD, MANUAL)),
+                ..text_field(TOKEN, "X-Plex-Token", FieldKind::Secret)
             },
         ],
         MusicService::Clippsly => vec![FieldSpec {
@@ -745,6 +779,20 @@ pub fn check(service: MusicService, draft: &SourceDraft) -> (SignInKind, Vec<For
                 problems.push(FormProblem::on(TOKEN, ErrorReason::AppleMusicTokenRequired));
             }
         }
+        MusicService::Plex => {
+            if !value(URL).starts_with("http") {
+                problems.push(FormProblem::on(URL, ErrorReason::InvalidServerUrl));
+            }
+            if value_of(&draft.values, AUTH_METHOD) == Some(MANUAL)
+                && draft.id.is_none()
+                && value_of(&draft.secrets, TOKEN)
+                    .map(str::trim)
+                    .unwrap_or_default()
+                    .is_empty()
+            {
+                problems.push(FormProblem::on(TOKEN, ErrorReason::ApiKeyMissing));
+            }
+        }
         MusicService::YtMusic | MusicService::SoundCloud | MusicService::Clippsly => {}
         MusicService::AudioCd => {}
         MusicService::Plugin if reads_folders(service, draft) => {
@@ -925,6 +973,7 @@ pub fn probe_target(draft: &SourceDraft) -> Result<ProbeTarget, api::ApiError> {
         MusicService::Jellyfin
         | MusicService::Subsonic
         | MusicService::Custom
+        | MusicService::Plex
         | MusicService::Nextcloud => probe_address(draft),
         MusicService::Plugin if reads_folders(service, draft) => {
             Ok(ProbeTarget::Folders(folder_paths(&draft.values)))
@@ -1168,7 +1217,7 @@ mod probe_tests {
             probe_target(&draft(FOLDERS, folders)),
             Ok(ProbeTarget::Folders(vec!["/a".into(), "/b".into()]))
         );
-        for service in ["jellyfin", "subsonic", "custom", "nextcloud"] {
+        for service in ["jellyfin", "subsonic", "custom", "plex", "nextcloud"] {
             let url = vec![FieldValue::new(URL, " https://music.example:8096 ")];
             assert_eq!(
                 probe_target(&draft(service, url)),
@@ -1182,6 +1231,7 @@ mod probe_tests {
                 MusicService::Jellyfin
                     | MusicService::Subsonic
                     | MusicService::Custom
+                    | MusicService::Plex
                     | MusicService::Nextcloud
             ) {
                 let url = vec![FieldValue::new(URL, "smb://nas.local/music")];

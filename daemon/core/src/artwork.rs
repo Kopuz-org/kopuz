@@ -206,6 +206,10 @@ fn remote_cache_name(server: Option<&config::MusicServer>, cover: &CoverRef, url
             let server = server.map_or("", |server| server.url.as_str());
             hash_name(&format!("subsonic|{server}|{item_id}"))
         }
+        CoverRef::PlexThumb { path } => {
+            let server = server.map_or("", |server| server.url.as_str());
+            hash_name(&format!("plex|{server}|{path}"))
+        }
         _ => hash_name(url),
     }
 }

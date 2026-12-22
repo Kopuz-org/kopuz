@@ -36,6 +36,7 @@ impl ServerConn {
             MusicService::YtMusic
             | MusicService::AppleMusic
             | MusicService::Spotify
+            | MusicService::Plex
             | MusicService::AudioCd
             | MusicService::Clippsly
             // A plugin's service may need no account; its plugin says so on use.

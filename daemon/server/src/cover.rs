@@ -152,6 +152,16 @@ pub fn resolve(server: Option<&MusicServer>, cover: CoverRef, max_width: u32) ->
             subsonic_cover_art_url(&server.url, username, password, &item_id, Some(max_width))
                 .ok()?
         }
+        CoverRef::PlexThumb { path } => {
+            let server = server.filter(|server| server.service == MusicService::Plex)?;
+            let base = server.url.trim_end_matches('/');
+            let mut url = format!("{base}{path}");
+            if let Some(token) = server.access_token.as_deref().filter(|t| !t.is_empty()) {
+                let sep = if url.contains('?') { '&' } else { '?' };
+                url.push_str(&format!("{sep}X-Plex-Token={}", urlencoding::encode(token)));
+            }
+            url
+        }
         CoverRef::None => return None,
     };
     Some(CoverUrl::from(url))

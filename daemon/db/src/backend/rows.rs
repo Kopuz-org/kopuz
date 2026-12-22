@@ -226,6 +226,7 @@ pub fn parse_service(s: &str) -> config::MusicService {
         "SoundCloud" => config::MusicService::SoundCloud,
         "AppleMusic" => config::MusicService::AppleMusic,
         "Spotify" => config::MusicService::Spotify,
+        "Plex" => config::MusicService::Plex,
         "Nextcloud" => config::MusicService::Nextcloud,
         "Clippsly" => config::MusicService::Clippsly,
         "Smb" => config::MusicService::Smb,
@@ -244,7 +245,7 @@ mod tests {
         use config::MusicService::*;
 
         for service in [
-            Jellyfin, Subsonic, Custom, YtMusic, AppleMusic, SoundCloud, Spotify, Nextcloud,
+            Jellyfin, Subsonic, Custom, YtMusic, AppleMusic, SoundCloud, Spotify, Plex, Nextcloud,
             Clippsly, Smb, AudioCd,
         ] {
             let stored = crate::backend::writes::service_str(service);

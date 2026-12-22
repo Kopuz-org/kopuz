@@ -620,6 +620,7 @@ pub(super) fn now_playing_artwork(
 pub(super) fn temp_cover_key(track: &Track, url: &str) -> String {
     match reader::CoverRef::for_track(track) {
         reader::CoverRef::SubsonicItem { item_id } => format!("subsonic|{item_id}"),
+        reader::CoverRef::PlexThumb { path } => format!("plex|{path}"),
         _ => url.to_string(),
     }
 }

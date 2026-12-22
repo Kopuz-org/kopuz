@@ -1585,6 +1585,21 @@ impl SourceService {
                         auth.user_id,
                     )
                 }
+                config::MusicService::Plex => {
+                    let secret = server::plex::signin::launch_signin_and_extract(SIGNIN_TIMEOUT)
+                        .await
+                        .map_err(ApiError::internal)?;
+                    let machine_id = server::plex::PlexClient::new(&server.url, &secret)
+                        .ping()
+                        .await
+                        .map_err(source_error)?;
+                    let user = if machine_id.is_empty() {
+                        "me".to_string()
+                    } else {
+                        machine_id
+                    };
+                    (secret, user)
+                }
                 _ => {
                     return Err(ApiError::unsupported(
                         "this source signs in with a username and password",

@@ -134,6 +134,7 @@ pub enum MusicService {
     AppleMusic,
     SoundCloud,
     Spotify,
+    Plex,
     Nextcloud,
     Clippsly,
     Smb,
@@ -152,6 +153,7 @@ impl MusicService {
         MusicService::SoundCloud,
         MusicService::AppleMusic,
         MusicService::Spotify,
+        MusicService::Plex,
         MusicService::Nextcloud,
         MusicService::Clippsly,
         MusicService::Smb,
@@ -169,6 +171,7 @@ impl MusicService {
             Self::AppleMusic => "applemusic",
             Self::SoundCloud => "soundcloud",
             Self::Spotify => "spotify",
+            Self::Plex => "plex",
             Self::Nextcloud => "nextcloud",
             Self::Clippsly => "clippsly",
             Self::Smb => "smb",
@@ -190,6 +193,7 @@ impl MusicService {
             Self::AppleMusic => "Apple Music",
             Self::SoundCloud => "SoundCloud",
             Self::Spotify => "Spotify",
+            Self::Plex => "Plex",
             Self::Nextcloud => "Nextcloud",
             Self::Clippsly => "Clippsly",
             Self::Smb => "SMB / NAS",
@@ -203,7 +207,7 @@ impl MusicService {
     pub fn uses_browser_signin(&self) -> bool {
         matches!(
             self,
-            Self::YtMusic | Self::AppleMusic | Self::SoundCloud | Self::Spotify
+            Self::YtMusic | Self::AppleMusic | Self::SoundCloud | Self::Spotify | Self::Plex
         )
     }
 }
