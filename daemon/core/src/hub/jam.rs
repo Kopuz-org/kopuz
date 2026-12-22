@@ -16,8 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use api::{
     ApiError, ErrorCode, JamControlPolicy, JamMemberInfo, JamPlaybackInfo, JamRoomState, JamStatus,
-    JamTrackInfo, Phase, PlayerCommand, QueueContext, QueueMode, SearchRequest, SetQueueRequest,
-    Table,
+    JamTrackInfo, Phase, PlayerCommand, QueueContext, QueueMode, SetQueueRequest, Table,
 };
 use futures_util::StreamExt;
 use hub_proto::tonic::Code;
@@ -168,11 +167,20 @@ fn policy_from_hub(value: i32) -> JamControlPolicy {
     }
 }
 
-fn track_to_hub(track: &Track) -> JamTrack {
+async fn track_to_hub(track: &Track) -> JamTrack {
     let mut source_hints = HashMap::new();
     if let Some(service) = track.id.service() {
         source_hints.insert(service.id().to_string(), track.id.key().into_owned());
     }
+    let isrc = if let Some(path) = track.id.local_path().map(std::path::Path::to_path_buf) {
+        tokio::task::spawn_blocking(move || reader::metadata::read_isrc(&path))
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     JamTrack {
         entry_id: String::new(),
         title: track.title.clone(),
@@ -180,7 +188,7 @@ fn track_to_hub(track: &Track) -> JamTrack {
         album: track.album.clone(),
         duration_ms: track.duration.saturating_mul(1000),
         musicbrainz_recording_id: track.musicbrainz_recording_id.clone().unwrap_or_default(),
-        isrc: String::new(),
+        isrc,
         source_hints,
         added_by_user_id: String::new(),
         added_by_name: String::new(),
@@ -263,6 +271,7 @@ struct JamRuntime {
     clock_offset_ms: i64,
     last_applied_rev: u64,
     loaded_entry_id: Option<String>,
+    held_entry_id: Option<String>,
     current_speed: f32,
 }
 
@@ -348,13 +357,11 @@ impl HubJamService {
         let initial_queue = if seed_current_queue {
             let mirror = self.session.queue_mirror().await;
             let start = mirror.position.min(mirror.tracks.len());
-            mirror
-                .tracks
-                .iter()
-                .skip(start)
-                .take(MAX_SEED_TRACKS)
-                .map(track_to_hub)
-                .collect()
+            let mut seeded = Vec::new();
+            for track in mirror.tracks.iter().skip(start).take(MAX_SEED_TRACKS) {
+                seeded.push(track_to_hub(track).await);
+            }
+            seeded
         } else {
             Vec::new()
         };
@@ -421,6 +428,7 @@ impl HubJamService {
             state.clock_offset_ms = 0;
             state.last_applied_rev = 0;
             state.loaded_entry_id = None;
+            state.held_entry_id = None;
             let was_nudged = (state.current_speed - 1.0).abs() > 0.001;
             state.current_speed = 1.0;
             (
@@ -487,9 +495,9 @@ impl HubJamService {
         let mut tracks = Vec::with_capacity(track_keys.len());
         for key in track_keys {
             if let Ok(Some(track)) = self.catalog.track(&key).await {
-                tracks.push(track_to_hub(&track));
+                tracks.push(track_to_hub(&track).await);
             } else if let Some(track) = mirror.tracks.iter().find(|t| t.id.key() == key) {
-                tracks.push(track_to_hub(track));
+                tracks.push(track_to_hub(track).await);
             }
         }
         if tracks.is_empty() {
@@ -542,6 +550,7 @@ impl HubJamService {
             state.clock_offset_ms = 0;
             state.last_applied_rev = 0;
             state.loaded_entry_id = None;
+            state.held_entry_id = None;
             (state.stream_task.take(), state.drift_task.take())
         });
         if let Some(task) = prev_stream {
@@ -763,6 +772,8 @@ impl HubJamService {
                     {
                         self.with_state(|state| {
                             state.loaded_entry_id = Some(track.entry_id.clone());
+                            state.held_entry_id = None;
+                            state.last_error = None;
                         });
                     }
                 }
@@ -771,7 +782,11 @@ impl HubJamService {
                         "Could not match \"{} - {}\" on your active music source",
                         track.artist, track.title
                     );
-                    self.with_state(|state| state.last_error = Some(msg));
+                    self.with_state(|state| {
+                        state.loaded_entry_id = None;
+                        state.held_entry_id = Some(track.entry_id.clone());
+                        state.last_error = Some(msg);
+                    });
                     self.session.invalidate(Table::Hub);
                     return;
                 }
@@ -818,6 +833,16 @@ impl HubJamService {
             return Some(found.id.key().into_owned());
         }
 
+        // Cross-service ISRC match first so different providers map to the exact master recording.
+        if !track.isrc.trim().is_empty() {
+            let isrc_query = track.isrc.trim().to_string();
+            if let Ok(results) = self.library.search(&isrc_query).await
+                && let Some(best) = pick_best_track(&results.tracks, track)
+            {
+                return Some(best);
+            }
+        }
+
         let query = format!("{} {}", track.artist, track.title)
             .trim()
             .to_string();
@@ -829,18 +854,13 @@ impl HubJamService {
         {
             return Some(best);
         }
-        if let Ok(results) = self
-            .catalog
-            .search(SearchRequest {
-                query,
-                filter: None,
-                continuation: None,
-            })
-            .await
-            && let Some(best) = pick_best_track(&results.tracks, track)
-        {
-            return Some(best);
-        }
+        tracing::info!(
+            title = %track.title,
+            artist = %track.artist,
+            isrc = %track.isrc,
+            "jam: track unavailable on active provider; holding playback until next matchable track"
+        );
+        let _ = self.session.player_command(PlayerCommand::Pause).await;
         None
     }
 
@@ -853,12 +873,13 @@ impl HubJamService {
                     room.playback.clone(),
                     state.clock_offset_ms,
                     state.current_speed,
+                    state.held_entry_id.is_some(),
                 ))
             });
-            let Some((playback, clock_offset, current_speed)) = snapshot else {
+            let Some((playback, clock_offset, current_speed, held)) = snapshot else {
                 return;
             };
-            if !playback.playing {
+            if held || !playback.playing {
                 if (current_speed - 1.0).abs() > 0.001 {
                     let _ = self
                         .session
@@ -935,7 +956,7 @@ fn pick_best_track(candidates: &[api::TrackInfo], target: &JamTrackInfo) -> Opti
     let want_artist = target.artist.trim().to_ascii_lowercase();
     candidates
         .iter()
-        .max_by_key(|track| {
+        .filter_map(|track| {
             let mut score = 0i32;
             let title = track.title.trim().to_ascii_lowercase();
             let artist = track.artist.trim().to_ascii_lowercase();
@@ -955,9 +976,10 @@ fn pick_best_track(candidates: &[api::TrackInfo], target: &JamTrackInfo) -> Opti
             {
                 score += 2;
             }
-            score
+            (score >= 2).then_some((score, track.key.clone()))
         })
-        .map(|track| track.key.clone())
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, key)| key)
 }
 
 #[cfg(test)]

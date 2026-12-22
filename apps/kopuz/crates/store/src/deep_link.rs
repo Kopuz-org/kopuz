@@ -59,9 +59,12 @@ fn addressed(text: &str) -> Option<&str> {
     scheme.eq_ignore_ascii_case("kopuz").then_some(rest)
 }
 
-/// A "Listen on Kopuz" link, which the daemon plays; every other link is this module's.
+/// A "Listen on Kopuz" or universal cross-service share link, which the daemon plays; every other link is this module's.
 pub fn is_listen(text: &str) -> bool {
-    addressed(text).is_some_and(|rest| rest == "j" || rest.starts_with("j/"))
+    addressed(text).is_some_and(|rest| {
+        let lower = rest.to_ascii_lowercase();
+        lower == "j" || lower.starts_with("j/") || lower == "s" || lower.starts_with("s/")
+    })
 }
 
 /// Read a link; `None` for anything the grammar does not name.
@@ -278,6 +281,9 @@ mod tests {
         assert_eq!(parse("https://open/home"), None);
         assert!(is_listen("kopuz://j/1/ytmusic/p0/abc"));
         assert!(is_listen("KOPUZ://j/x"));
+        assert!(is_listen(
+            "kopuz://s/1/t/USRC17607839/Miles%20Davis/So%20What"
+        ));
         assert!(!is_listen("kopuz://jellyfin/x"));
         assert!(!is_listen("https://kopuz.moe/j#1"));
         assert_eq!(parse("kopuz://j/1/ytmusic/p0/abc"), None);

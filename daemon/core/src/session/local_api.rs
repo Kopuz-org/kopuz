@@ -721,8 +721,14 @@ impl api::PlayerApi for LocalApi {
         if let Some(code) = crate::hub::jam::parse_jam_link(&link) {
             return self.hub_jam()?.join(code).await.map(|_| ());
         }
-        let played =
-            crate::listen_link::play(&link, self.sources()?, self.catalog()?, &self.session).await;
+        let played = crate::listen_link::play(
+            &link,
+            self.sources()?,
+            self.library()?,
+            self.catalog()?,
+            &self.session,
+        )
+        .await;
         let (level, code) = match &played {
             Ok(()) => (api::NoticeLevel::Info, "listen_link_playing"),
             Err(refusal) => (api::NoticeLevel::Error, refusal.notice),
