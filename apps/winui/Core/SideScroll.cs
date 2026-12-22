@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -14,8 +15,12 @@ namespace Kopuz;
 /// </summary>
 internal static class SideScroll
 {
+    private static readonly ConditionalWeakTable<ScrollViewer, object> Attached = new();
+
     public static void Attach(ScrollViewer row)
     {
+        if (Attached.TryGetValue(row, out _)) return;
+        Attached.Add(row, new object());
         row.HorizontalScrollMode = ScrollMode.Enabled;
         row.VerticalScrollMode = ScrollMode.Disabled;
         row.IsHorizontalScrollChainingEnabled = true;
@@ -24,8 +29,12 @@ internal static class SideScroll
         else row.Loaded += (_, _) => { if (row.Content is UIElement late) Hook(row, late); };
     }
 
+    private static readonly ConditionalWeakTable<UIElement, object> HookedContent = new();
+
     private static void Hook(ScrollViewer row, UIElement content)
     {
+        if (HookedContent.TryGetValue(content, out _)) return;
+        HookedContent.Add(content, new object());
         // On the content, so this runs before the row's own ScrollViewer turns a plain wheel into sideways scrolling.
         content.PointerWheelChanged += (_, args) =>
         {
@@ -33,14 +42,16 @@ internal static class SideScroll
             if (point.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse) return;
             var delta = point.Properties.MouseWheelDelta;
             var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+            var rtl = row.FlowDirection == FlowDirection.RightToLeft;
             if (point.Properties.IsHorizontalMouseWheel || shift)
             {
                 var step = point.Properties.IsHorizontalMouseWheel ? delta : -delta;
-                row.ChangeView(Math.Clamp(row.HorizontalOffset + step, 0, row.ScrollableWidth), null, null);
+                if (rtl) step = -step;
+                row.ChangeView(Math.Clamp(row.HorizontalOffset + step, 0, row.ScrollableWidth), null, null, Theme.ReduceAnimations);
             }
             else if (Page(row) is { } page)
             {
-                page.ChangeView(null, Math.Clamp(page.VerticalOffset - delta, 0, page.ScrollableHeight), null);
+                page.ChangeView(null, Math.Clamp(page.VerticalOffset - delta, 0, page.ScrollableHeight), null, Theme.ReduceAnimations);
             }
             args.Handled = true;
         };

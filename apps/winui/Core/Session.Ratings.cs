@@ -63,9 +63,8 @@ internal static partial class Session
             _ratingsLoading = false;
             RatingsLoaded?.Invoke();
         }
-        catch (RpcException)
+        catch (Exception error) when (error is RpcException or OperationCanceledException)
         {
-            // Asked again on the next menu.
             if (sourceGen == _ratingsSourceGeneration && loadGen == _ratingsLoadGeneration)
             {
                 _ratingsLoading = false;
@@ -76,11 +75,22 @@ internal static partial class Session
     public static async Task RateAsync(string key, uint stars)
     {
         var sourceGen = _ratingsSourceGeneration;
-        if (!await Try(token => Daemon.Api.SetStarRatingAsync(new StarRatingRequest { Key = key, Stars = stars }, cancellationToken: token).ResponseAsync)) return;
-        if (sourceGen != _ratingsSourceGeneration) return;
-        if (_ratingsLoading || !_ratingsLoaded) _ratingEdits[key] = stars;
+        var hadPrevious = _ratings.TryGetValue(key, out var previous);
+
+        // Apply optimistically so menus and badges feel instant, rolling back on error.
         if (stars == 0) _ratings.Remove(key);
         else _ratings[key] = stars;
+        if (_ratingsLoading || !_ratingsLoaded) _ratingEdits[key] = stars;
         RatingChanged?.Invoke(key);
+
+        var ok = await Try(token => Daemon.Api.SetStarRatingAsync(new StarRatingRequest { Key = key, Stars = stars }, cancellationToken: token).ResponseAsync);
+        if (sourceGen != _ratingsSourceGeneration) return;
+        if (!ok)
+        {
+            if (hadPrevious) _ratings[key] = previous;
+            else _ratings.Remove(key);
+            _ratingEdits.Remove(key);
+            RatingChanged?.Invoke(key);
+        }
     }
 }
