@@ -11,6 +11,7 @@ use gpui_kit::{
     ParentElement as _, Pixels, Render, SharedString, Styled, Subscription, Window, div, px,
 };
 mod hint;
+mod lightbox;
 
 use status::{ConnectionBanner, NetworkBanner, Toasts, UpdateBanner};
 use store::{JobsModel, PlayerModel};
@@ -43,6 +44,7 @@ pub struct Overlays {
 
 impl Overlays {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        lightbox::register(cx);
         let jobs = JobsModel::global(cx);
         let player = PlayerModel::global(cx);
         let banner = cx.new(|cx| ConnectionBanner::new(window, cx));

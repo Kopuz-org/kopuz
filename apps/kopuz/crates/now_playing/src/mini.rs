@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use store::PlayerModel;
 
-use crate::NowPlaying;
+use crate::{MiniTab, NowPlaying};
 
 const COVER: Pixels = px(64.);
 const RESTORE: Pixels = px(28.);
@@ -131,6 +131,43 @@ impl NowPlaying {
             .dont_recommend(false)
             .size(metrics.side, metrics.side_glyph);
 
+        let mini_tab = self.mini_tab;
+        let accent = cx.theme().primary;
+        let body = match mini_tab {
+            MiniTab::Artwork => h_flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .pt_3()
+                .child(
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .children(leaving_cover)
+                        .child(div().opacity(swap.cover).child(cover(artwork.as_ref()))),
+                )
+                .child(title)
+                .into_any_element(),
+            MiniTab::Lyrics => div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .px_2()
+                .pt_10()
+                .children(self.lyrics.clone())
+                .into_any_element(),
+            MiniTab::Queue => div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .px_1()
+                .pt_10()
+                .children(self.queue.clone())
+                .into_any_element(),
+        };
+
         v_flex()
             .group(GROUP)
             .relative()
@@ -139,23 +176,7 @@ impl NowPlaying {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .children(wash)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .pt_3()
-                    .child(
-                        div()
-                            .relative()
-                            .flex_shrink_0()
-                            .children(leaving_cover)
-                            .child(div().opacity(swap.cover).child(cover(artwork.as_ref()))),
-                    )
-                    .child(title),
-            )
+            .child(body)
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -183,14 +204,61 @@ impl NowPlaying {
             )
             .child(
                 // Transparent rather than hidden, so it stays a tab stop and focus reveals it as hover does.
-                div()
+                h_flex()
                     .absolute()
-                    .top_2()
+                    .top_3()
                     .right_2()
+                    .gap_1()
                     .track_focus(&self.restore_focus)
-                    .opacity(0.)
+                    .opacity(if mini_tab == MiniTab::Artwork {
+                        0.
+                    } else {
+                        0.85
+                    })
                     .group_hover(GROUP, |restore| restore.opacity(1.))
                     .in_focus(|restore| restore.opacity(1.))
+                    .child(
+                        IconButton::new("mini-tab-artwork", icons::DISC)
+                            .size(RESTORE)
+                            .glyph(RESTORE_GLYPH)
+                            .tone(IconTone::Scrim)
+                            .lit(mini_tab == MiniTab::Artwork)
+                            .accent(accent)
+                            .tooltip(t("artwork"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.mini_tab = MiniTab::Artwork;
+                                crate::window::resize_mini(window, false, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        IconButton::new("mini-tab-lyrics", icons::LYRICS)
+                            .size(RESTORE)
+                            .glyph(RESTORE_GLYPH)
+                            .tone(IconTone::Scrim)
+                            .lit(mini_tab == MiniTab::Lyrics)
+                            .accent(accent)
+                            .tooltip(t("lyrics"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.mini_tab = MiniTab::Lyrics;
+                                crate::window::resize_mini(window, true, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        IconButton::new("mini-tab-queue", icons::LIST)
+                            .size(RESTORE)
+                            .glyph(RESTORE_GLYPH)
+                            .tone(IconTone::Scrim)
+                            .lit(mini_tab == MiniTab::Queue)
+                            .accent(accent)
+                            .tooltip(t("up_next"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.mini_tab = MiniTab::Queue;
+                                crate::window::resize_mini(window, true, cx);
+                                cx.notify();
+                            })),
+                    )
                     .child(
                         IconButton::new("mini-restore", icons::EXPAND)
                             .size(RESTORE)

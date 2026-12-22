@@ -489,11 +489,32 @@ impl PlayerSize {
     }
 }
 
+/// How the player bar sits inside the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerBarStyle {
+    #[default]
+    Docked,
+    FloatingIsland,
+}
+
+/// When fullscreen sheet transport controls are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FullscreenControlsPolicy {
+    #[default]
+    AlwaysShown,
+    Automatic,
+    AlwaysHidden,
+}
+
 /// The player bar's size, and which of its optional controls are drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Player {
     pub size: PlayerSize,
+    pub bar_style: PlayerBarStyle,
+    pub transparent_bar: bool,
     pub shuffle: bool,
     pub repeat: bool,
     pub volume: bool,
@@ -512,6 +533,8 @@ impl Default for Player {
     fn default() -> Self {
         Self {
             size: PlayerSize::Normal,
+            bar_style: PlayerBarStyle::Docked,
+            transparent_bar: false,
             shuffle: true,
             repeat: true,
             volume: true,
@@ -538,6 +561,7 @@ pub struct Sheet {
     pub queue: QueueStyle,
     pub lyrics: LyricsScale,
     pub panel_lyrics: LyricsScale,
+    pub controls_policy: FullscreenControlsPolicy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -986,6 +1010,8 @@ pub struct WindowState {
     pub height: Option<f32>,
     pub x: Option<f32>,
     pub y: Option<f32>,
+    pub mini_x: Option<f32>,
+    pub mini_y: Option<f32>,
     pub maximized: bool,
 }
 

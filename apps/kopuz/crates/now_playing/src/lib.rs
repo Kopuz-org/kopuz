@@ -79,9 +79,19 @@ pub(crate) struct BarRows {
 
 impl Global for BarRows {}
 
+/// Which view the compact mini-player displays above its transport bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum MiniTab {
+    #[default]
+    Artwork,
+    Lyrics,
+    Queue,
+}
+
 /// The player, in whichever size it was built for. Every part is written once and drawn by each.
 pub struct NowPlaying {
     presentation: Presentation,
+    mini_tab: MiniTab,
     sheet_focus: sheet::ModalFocus,
     /// Follows the playhead on its own, so a tick never rebuilds this entity.
     seek: Option<Entity<SeekRow>>,
@@ -190,7 +200,10 @@ impl NowPlaying {
     fn new(presentation: Presentation, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let level = PlayerModel::global(cx).read(cx).volume();
         let volume = cx.new(|_| fraction_state(VOLUME_STEP, level));
-        let holds_tabs = matches!(presentation, Presentation::Sheet | Presentation::Panel);
+        let holds_tabs = matches!(
+            presentation,
+            Presentation::Sheet | Presentation::Panel | Presentation::Mini
+        );
         let mini = presentation == Presentation::Mini;
         let seek = (presentation != Presentation::Panel).then(|| {
             let layout = if mini {
@@ -254,6 +267,7 @@ impl NowPlaying {
 
         Self {
             presentation,
+            mini_tab: MiniTab::Artwork,
             sheet_focus: sheet::ModalFocus::new(cx),
             seek,
             clock,

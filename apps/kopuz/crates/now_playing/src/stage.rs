@@ -29,6 +29,7 @@ impl Render for StageWindow {
                 }
             })
             .child(self.player.clone())
+            .children(Root::render_dialog_layer(window, cx))
             .children(Root::render_notification_layer(window, cx))
     }
 }

@@ -36,6 +36,7 @@ pub fn remember(window: &Window, cx: &mut App) {
         x: Some(bounds.origin.x.as_f32()),
         y: Some(bounds.origin.y.as_f32()),
         maximized,
+        ..store::layout(cx).window
     };
     if store::layout(cx).window == state {
         return;
