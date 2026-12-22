@@ -3499,6 +3499,7 @@ name = "kopuz-ctl"
 version = "1.3.0"
 dependencies = [
  "clap",
+ "futures-util",
  "kopuz-api",
  "kopuz-client",
  "rpassword",

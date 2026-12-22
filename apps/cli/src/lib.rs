@@ -1,9 +1,20 @@
+mod completions;
+mod watch;
+
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
-use api::{ApiError, FieldValue, KopuzApi, PlayerCommand};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use api::{ApiError, FieldValue, KopuzApi, LoopMode, PlayerCommand};
+use clap::{Args, CommandFactory as _, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
+
+pub use completions::Shell;
+pub use watch::run_watch;
+
+pub fn write_completions(shell: Shell, out: impl Write) -> io::Result<()> {
+    let cmd = Cli::command();
+    completions::generate(shell, &cmd, out)
+}
 
 #[derive(Parser)]
 #[command(
@@ -32,15 +43,36 @@ pub struct Cli {
 pub enum Command {
     /// Show daemon and playback status.
     Status,
-    /// Resume playback, or replace the queue with library track keys.
+    /// Stream live playback and library events as NDJSON (for status bars).
+    Watch {
+        /// Also emit periodic playback position updates while playing.
+        #[arg(long)]
+        position: bool,
+    },
+    /// Generate shell completion scripts for kopuzctl.
+    Completions {
+        #[arg(value_enum)]
+        shell: Shell,
+    },
+    /// Resume playback, play library track keys, or play the top search match.
     Play {
         keys: Vec<String>,
+        /// Search the library/active source and play matching track(s).
+        #[arg(long, conflicts_with = "keys")]
+        search: Option<String>,
         /// Queue the tracks right after the current one instead of replacing the queue.
-        #[arg(long, requires = "keys", conflicts_with = "append")]
+        #[arg(long, conflicts_with = "append")]
         next: bool,
         /// Queue the tracks at the end instead of replacing the queue.
-        #[arg(long, requires = "keys")]
+        #[arg(long)]
         append: bool,
+    },
+    /// Queue track keys (or a --search match) right after the current track.
+    PlayNext {
+        keys: Vec<String>,
+        /// Search the library/active source and queue the top match next.
+        #[arg(long, conflicts_with = "keys")]
+        search: Option<String>,
     },
     /// Pause playback.
     Pause,
@@ -64,8 +96,42 @@ pub enum Command {
         #[arg(value_parser = parse_speed)]
         speed: f32,
     },
+    /// Toggle or set shuffle mode.
+    Shuffle {
+        #[arg(value_enum)]
+        mode: Option<ToggleMode>,
+    },
+    /// Cycle or set repeat/loop mode.
+    Repeat {
+        #[arg(value_enum)]
+        mode: Option<RepeatMode>,
+    },
+    /// Favorite, unfavorite, or toggle favorite on the current track (or a given key).
+    Like {
+        /// Track key; defaults to the currently playing track.
+        key: Option<String>,
+        /// Remove from favorites instead of adding.
+        #[arg(long, conflicts_with = "toggle")]
+        unlike: bool,
+        /// Toggle favorite state instead of setting it on.
+        #[arg(long)]
+        toggle: bool,
+    },
+    /// Show lyrics for the current track (or a given track key).
+    Lyrics {
+        /// Track key; defaults to the currently playing track.
+        key: Option<String>,
+        /// Format synced lines with LRC timestamps when available.
+        #[arg(long)]
+        synced: bool,
+    },
     /// List a window of the playback queue.
     Queue(PageArgs),
+    /// Manage and play playlists.
+    Playlist {
+        #[command(subcommand)]
+        command: PlaylistCommand,
+    },
     /// Search the active source's indexed library.
     Search {
         query: String,
@@ -101,6 +167,53 @@ impl From<PageArgs> for api::Page {
             limit: value.limit,
         }
     }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ToggleMode {
+    On,
+    Off,
+    Toggle,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum RepeatMode {
+    Off,
+    Queue,
+    Track,
+    Cycle,
+}
+
+#[derive(Subcommand)]
+pub enum PlaylistCommand {
+    /// List all playlists and their track counts.
+    List,
+    /// Show the tracks inside a playlist.
+    Show { id: String },
+    /// Create a new playlist, optionally populated with track keys.
+    Create { name: String, keys: Vec<String> },
+    /// Rename an existing playlist.
+    Rename { id: String, name: String },
+    /// Delete a playlist.
+    Delete { id: String },
+    /// Append one or more track keys to a playlist.
+    Add {
+        id: String,
+        #[arg(required = true)]
+        keys: Vec<String>,
+    },
+    /// Remove a track from a playlist by 0-based index.
+    Remove { id: String, index: u32 },
+    /// Play or queue a playlist.
+    Play {
+        id: String,
+        /// Queue right after the current track.
+        #[arg(long, conflicts_with = "append")]
+        next: bool,
+        /// Append to the end of the queue.
+        #[arg(long)]
+        append: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -297,7 +410,12 @@ pub async fn execute(
             volume: f32::from(percent) / 100.0,
         }),
         Command::Speed { speed } => Some(PlayerCommand::SetSpeed { speed }),
-        Command::Play { ref keys, .. } if keys.is_empty() => Some(PlayerCommand::Play),
+        Command::Play {
+            ref keys,
+            ref search,
+            next: false,
+            append: false,
+        } if keys.is_empty() && search.is_none() => Some(PlayerCommand::Play),
         _ => None,
     };
     if let Some(command) = player_command {
@@ -312,8 +430,14 @@ pub async fn execute(
                 "protocol_revision": status.proto_revision,
                 "phase": format!("{:?}", state.phase).to_lowercase(),
                 "volume_percent": (state.volume * 100.0).round(),
+                "muted": state.muted,
                 "speed": state.rate(),
+                "shuffle": state.queue.shuffle,
+                "repeat": watch::loop_mode_label(state.queue.loop_mode),
                 "queue_length": state.queue.length,
+                "position_ms": watch::interpolated_position_ms(&state),
+                "duration_ms": state.track.as_ref().and_then(|t| t.duration_ms),
+                "bit_perfect": state.signal_path.as_ref().map(|sp| sp.bit_perfect),
                 "track": state.track.map(|track| format!("{} — {}", track.artist, track.title)),
                 "output": state.output.map(|output| json!({
                     "name": output.name,
@@ -322,7 +446,13 @@ pub async fn execute(
                 })),
             }))
         }
-        Command::Play { keys, next, append } => {
+        Command::Play {
+            keys,
+            search,
+            next,
+            append,
+        } => {
+            let keys = resolve_play_keys(api, keys, search).await?;
             let (mode, start_index) = match (next, append) {
                 (true, _) => (api::QueueMode::PlayNext, None),
                 (false, true) => (api::QueueMode::Append, None),
@@ -331,13 +461,85 @@ pub async fn execute(
             let ack = api
                 .set_queue(api::SetQueueRequest {
                     mode,
-                    context: api::QueueContext::Tracks { keys },
+                    context: api::QueueContext::Tracks { keys: keys.clone() },
                     start_index,
                     shuffle: None,
                 })
                 .await?;
-            Ok(json!({"revision": ack.rev}))
+            Ok(json!({"revision": ack.rev, "queued": keys.len()}))
         }
+        Command::PlayNext { keys, search } => {
+            let keys = resolve_play_keys(api, keys, search).await?;
+            let ack = api
+                .set_queue(api::SetQueueRequest {
+                    mode: api::QueueMode::PlayNext,
+                    context: api::QueueContext::Tracks { keys: keys.clone() },
+                    start_index: None,
+                    shuffle: None,
+                })
+                .await?;
+            Ok(json!({"revision": ack.rev, "queued": keys.len()}))
+        }
+        Command::Shuffle { mode } => {
+            let state = api.player_state().await?;
+            let next_shuffle = match mode.unwrap_or(ToggleMode::Toggle) {
+                ToggleMode::On => true,
+                ToggleMode::Off => false,
+                ToggleMode::Toggle => !state.queue.shuffle,
+            };
+            let ack = api
+                .player_command(PlayerCommand::SetMode {
+                    shuffle: Some(next_shuffle),
+                    loop_mode: None,
+                })
+                .await?;
+            Ok(json!({"revision": ack.rev, "shuffle": next_shuffle}))
+        }
+        Command::Repeat { mode } => {
+            let state = api.player_state().await?;
+            let next_mode = match mode.unwrap_or(RepeatMode::Cycle) {
+                RepeatMode::Off => LoopMode::None,
+                RepeatMode::Queue => LoopMode::Queue,
+                RepeatMode::Track => LoopMode::Track,
+                RepeatMode::Cycle => state.queue.loop_mode.next(),
+            };
+            let ack = api
+                .player_command(PlayerCommand::SetMode {
+                    shuffle: None,
+                    loop_mode: Some(next_mode),
+                })
+                .await?;
+            Ok(json!({
+                "revision": ack.rev,
+                "repeat": watch::loop_mode_label(next_mode),
+            }))
+        }
+        Command::Like {
+            key,
+            unlike,
+            toggle,
+        } => {
+            let key = resolve_target_track_key(api, key).await?;
+            let desired = if toggle {
+                let favs = api.favorites().await?;
+                !favs.refs.iter().any(|r| r == &key)
+            } else {
+                !unlike
+            };
+            api.set_favorite(key.clone(), desired).await?;
+            Ok(json!({"key": key, "favorite": desired}))
+        }
+        Command::Lyrics { key, synced } => {
+            let key = resolve_target_track_key(api, key).await?;
+            let lyrics = api.lyrics(key.clone()).await?;
+            let text = format_lyrics(&lyrics, synced);
+            Ok(json!({
+                "key": key,
+                "synced": !lyrics.synced.is_empty(),
+                "lyrics": text,
+            }))
+        }
+        Command::Playlist { command } => execute_playlist(api, command).await,
         Command::Queue(page) => {
             let queue = api.queue_window(page.into()).await?;
             Ok(Value::Array(
@@ -443,6 +645,191 @@ pub async fn execute(
             }
         },
         _ => Err(ApiError::internal("unhandled playback command")),
+    }
+}
+
+async fn resolve_target_track_key(
+    api: &dyn KopuzApi,
+    key: Option<String>,
+) -> Result<String, ApiError> {
+    if let Some(key) = key {
+        return Ok(key);
+    }
+    let state = api.player_state().await?;
+    state
+        .track
+        .map(|track| track.key)
+        .ok_or_else(|| ApiError::not_found("no track is currently playing"))
+}
+
+async fn resolve_play_keys(
+    api: &dyn KopuzApi,
+    keys: Vec<String>,
+    search: Option<String>,
+) -> Result<Vec<String>, ApiError> {
+    if !keys.is_empty() {
+        return Ok(keys);
+    }
+    let Some(query) = search else {
+        return Err(ApiError::invalid_input(
+            "provide track keys or --search QUERY",
+        ));
+    };
+    let query = query.trim().to_string();
+    if query.is_empty() {
+        return Err(ApiError::invalid_input("search query cannot be empty"));
+    }
+    let tracks = api
+        .tracks(
+            api::TrackFilter {
+                search: Some(query),
+                ..Default::default()
+            },
+            api::Page {
+                offset: 0,
+                limit: 1,
+            },
+        )
+        .await?;
+    if let Some(first) = tracks.items.into_iter().next() {
+        return Ok(vec![first.key]);
+    }
+    Err(ApiError::not_found("no matching tracks found"))
+}
+
+fn format_lrc_timestamp(ms: u64) -> String {
+    let total_cs = ms / 10;
+    let cs = total_cs % 100;
+    let total_secs = total_cs / 100;
+    let secs = total_secs % 60;
+    let mins = total_secs / 60;
+    format!("[{mins:02}:{secs:02}.{cs:02}]")
+}
+
+fn format_lyrics(lyrics: &api::LyricsView, synced: bool) -> Option<String> {
+    if synced && !lyrics.synced.is_empty() {
+        let lines: Vec<String> = lyrics
+            .synced
+            .iter()
+            .map(|line| {
+                let text = if !line.text.is_empty() {
+                    line.text.clone()
+                } else {
+                    line.chunks.iter().map(|c| c.text.as_str()).collect()
+                };
+                format!("{} {text}", format_lrc_timestamp(line.start_ms))
+            })
+            .collect();
+        return Some(lines.join("\n"));
+    }
+    if !lyrics.synced.is_empty() {
+        let lines: Vec<String> = lyrics
+            .synced
+            .iter()
+            .map(|line| {
+                if !line.text.is_empty() {
+                    line.text.clone()
+                } else {
+                    line.chunks.iter().map(|c| c.text.as_str()).collect()
+                }
+            })
+            .collect();
+        return Some(lines.join("\n"));
+    }
+    lyrics.plain.clone()
+}
+
+async fn execute_playlist(api: &dyn KopuzApi, command: PlaylistCommand) -> Result<Value, ApiError> {
+    match command {
+        PlaylistCommand::List => {
+            let catalog = api.playlists().await?;
+            Ok(Value::Array(
+                catalog
+                    .playlists
+                    .into_iter()
+                    .map(|playlist| {
+                        json!({
+                            "id": playlist.id,
+                            "name": playlist.name,
+                            "tracks": playlist.track_keys.len(),
+                        })
+                    })
+                    .collect(),
+            ))
+        }
+        PlaylistCommand::Show { id } => {
+            let catalog = api.playlists().await?;
+            let playlist = catalog
+                .playlists
+                .into_iter()
+                .find(|p| p.id == id)
+                .ok_or_else(|| ApiError::not_found("no such playlist"))?;
+            let tracks = api.tracks_by_keys(playlist.track_keys.clone()).await?;
+            let by_key: std::collections::HashMap<String, api::TrackInfo> = tracks
+                .into_iter()
+                .map(|track| (track.key.clone(), track))
+                .collect();
+            Ok(Value::Array(
+                playlist
+                    .track_keys
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, key)| {
+                        let track = by_key.get(key)?;
+                        let mut row = track_row(track.clone());
+                        row["index"] = json!(index);
+                        Some(row)
+                    })
+                    .collect(),
+            ))
+        }
+        PlaylistCommand::Create { name, keys } => {
+            let id = api.create_playlist(name.clone(), keys).await?;
+            Ok(json!({"id": id, "name": name}))
+        }
+        PlaylistCommand::Rename { id, name } => {
+            api.rename_playlist(id.clone(), name.clone()).await?;
+            Ok(json!({"id": id, "name": name}))
+        }
+        PlaylistCommand::Delete { id } => {
+            api.delete_playlist(id.clone()).await?;
+            Ok(json!({"deleted": id}))
+        }
+        PlaylistCommand::Add { id, keys } => {
+            let added = keys.len();
+            api.add_playlist_tracks(id.clone(), keys).await?;
+            Ok(json!({"id": id, "added": added}))
+        }
+        PlaylistCommand::Remove { id, index } => {
+            api.remove_playlist_track(id.clone(), index).await?;
+            Ok(json!({"id": id, "removed_index": index}))
+        }
+        PlaylistCommand::Play { id, next, append } => {
+            let catalog = api.playlists().await?;
+            let playlist = catalog
+                .playlists
+                .into_iter()
+                .find(|p| p.id == id)
+                .ok_or_else(|| ApiError::not_found("no such playlist"))?;
+            if playlist.track_keys.is_empty() {
+                return Err(ApiError::invalid_input("playlist is empty"));
+            }
+            let (mode, start_index) = match (next, append) {
+                (true, _) => (api::QueueMode::PlayNext, None),
+                (false, true) => (api::QueueMode::Append, None),
+                (false, false) => (api::QueueMode::Replace, Some(0)),
+            };
+            let count = playlist.track_keys.len();
+            let ack = api
+                .set_queue(api::SetQueueRequest {
+                    mode,
+                    context: api::QueueContext::Playlist { id: playlist.id },
+                    start_index,
+                    shuffle: None,
+                })
+                .await?;
+            Ok(json!({"revision": ack.rev, "queued": count}))
+        }
     }
 }
 
@@ -622,7 +1009,26 @@ pub fn write_output(mut output: impl Write, value: &Value, json: bool) -> io::Re
         }
         Value::Object(row) => {
             for (key, value) in row {
-                writeln!(output, "{key}: {}", cell(value))?;
+                if key == "lyrics"
+                    && let Value::String(text) = value
+                {
+                    writeln!(output, "{key}:")?;
+                    for line in text.lines() {
+                        let safe: String = line
+                            .chars()
+                            .flat_map(|c| {
+                                if c.is_control() {
+                                    c.escape_default().collect::<Vec<_>>()
+                                } else {
+                                    vec![c]
+                                }
+                            })
+                            .collect();
+                        writeln!(output, "{safe}")?;
+                    }
+                } else {
+                    writeln!(output, "{key}: {}", cell(value))?;
+                }
             }
             Ok(())
         }
@@ -657,13 +1063,34 @@ mod tests {
             vec!["kopuzctl", "volume", "101"],
             vec!["kopuzctl", "source", "login", "id", "--password-stdin"],
             vec!["kopuzctl", "queue", "--limit", "0"],
-            vec!["kopuzctl", "play", "--next"],
             vec!["kopuzctl", "play", "--next", "--append", "a"],
+            vec!["kopuzctl", "play", "--search", "bach", "a"],
+            vec!["kopuzctl", "like", "--unlike", "--toggle"],
+            vec!["kopuzctl", "playlist", "add", "pl-1"],
         ] {
             assert!(Cli::try_parse_from(args).is_err());
         }
-        assert!(Cli::try_parse_from(["kopuzctl", "--address", "localhost:9000", "status"]).is_ok());
-        assert!(Cli::try_parse_from(["kopuzctl", "play", "--next", "a", "b"]).is_ok());
+        for valid in [
+            vec!["kopuzctl", "--address", "localhost:9000", "status"],
+            vec!["kopuzctl", "play", "--next", "a", "b"],
+            vec!["kopuzctl", "play", "--search", "daft punk"],
+            vec!["kopuzctl", "play-next", "--search", "daft punk"],
+            vec!["kopuzctl", "watch", "--position"],
+            vec!["kopuzctl", "completions", "bash"],
+            vec!["kopuzctl", "completions", "zsh"],
+            vec!["kopuzctl", "completions", "fish"],
+            vec!["kopuzctl", "completions", "powershell"],
+            vec!["kopuzctl", "lyrics", "--synced"],
+            vec!["kopuzctl", "like", "--toggle"],
+            vec!["kopuzctl", "shuffle", "on"],
+            vec!["kopuzctl", "repeat", "track"],
+            vec!["kopuzctl", "playlist", "list"],
+            vec!["kopuzctl", "playlist", "create", "Roadtrip", "k1", "k2"],
+            vec!["kopuzctl", "playlist", "remove", "pl-1", "0"],
+            vec!["kopuzctl", "playlist", "play", "pl-1", "--next"],
+        ] {
+            assert!(Cli::try_parse_from(&valid).is_ok(), "failed: {valid:?}");
+        }
         assert_eq!(
             Cli::try_parse_from(["kopuzctl", "--help"])
                 .err()
@@ -671,6 +1098,70 @@ mod tests {
                 .kind(),
             clap::error::ErrorKind::DisplayHelp
         );
+    }
+
+    #[test]
+    fn shell_completions_cover_all_four_shells() {
+        for (shell, marker) in [
+            (Shell::Bash, "complete -F _kopuzctl_completions"),
+            (Shell::Zsh, "#compdef kopuzctl"),
+            (Shell::Fish, "complete -c kopuzctl"),
+            (Shell::Powershell, "Register-ArgumentCompleter"),
+        ] {
+            let mut buf = Vec::new();
+            write_completions(shell, &mut buf).expect("generate completions");
+            let script = String::from_utf8(buf).expect("utf-8");
+            assert!(script.contains(marker), "missing {marker} in {shell:?}");
+            assert!(script.contains("watch"));
+            assert!(script.contains("playlist"));
+            assert!(script.contains("completions"));
+        }
+    }
+
+    #[test]
+    fn watch_event_formats_player_and_position_events_as_json() {
+        let pos_event = api::ApiEvent::PlayerPosition {
+            token: 7,
+            position_ms: 12_340,
+            at_ms: 100,
+            playing: true,
+        };
+        assert!(watch::event_json(&pos_event, false).is_none());
+        let emitted = watch::event_json(&pos_event, true).expect("position emitted");
+        assert_eq!(emitted["event"], "player_position");
+        assert_eq!(emitted["position_ms"], 12_340);
+
+        let queue_event = api::ApiEvent::QueueChanged {
+            rev: 5,
+            length: 12,
+            index: Some(3),
+        };
+        let emitted = watch::event_json(&queue_event, false).expect("queue emitted");
+        assert_eq!(emitted["event"], "queue_changed");
+        assert_eq!(emitted["queue_length"], 12);
+    }
+
+    #[test]
+    fn lyrics_formatter_supports_lrc_and_plain() {
+        let view = api::LyricsView {
+            plain: Some("fallback".into()),
+            synced: vec![api::LyricLineView {
+                start_ms: 65_430,
+                end_ms: None,
+                text: "Hello world".into(),
+                chunks: Vec::new(),
+                parent_line_index: None,
+                background: false,
+                opposite_turn: false,
+                romanized: None,
+            }],
+            plain_romanized: Vec::new(),
+        };
+        assert_eq!(
+            format_lyrics(&view, true).as_deref(),
+            Some("[01:05.43] Hello world")
+        );
+        assert_eq!(format_lyrics(&view, false).as_deref(), Some("Hello world"));
     }
 
     #[test]
