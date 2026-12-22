@@ -716,13 +716,13 @@ public sealed partial class DetailPage : KopuzPage
 
     private void Play(bool shuffle)
     {
+        var shuffleArg = shuffle ? true : (bool?)null;
         if (Target is Detail.Catalog { Kind: CatalogItemKind.CatalogItemAlbum or CatalogItemKind.CatalogItemPlaylist } catalog && _continuation is not null)
         {
-            if (shuffle) Session.Daemon.SetMode(new SetMode { Shuffle = true });
-            _ = Actions.PlayCatalogAsync(catalog.Kind, catalog.Id);
+            _ = Actions.PlayCatalogAsync(catalog.Kind, catalog.Id, shuffle: shuffleArg);
             return;
         }
-        _set?.Play(0, shuffle);
+        _set?.Play(shuffle: shuffleArg);
     }
 
     private async void OnQueue(object sender, RoutedEventArgs args)

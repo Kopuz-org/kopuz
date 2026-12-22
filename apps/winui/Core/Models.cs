@@ -115,18 +115,11 @@ public class TrackSet
         Play(item.PlaylistIndex is { } playlistIndex ? (int)playlistIndex : item.Index);
     }
 
-    internal void Play(int index = 0, bool shuffle = false)
+    internal void Play(int? index = null, bool? shuffle = null)
     {
         if (Items.Count == 0 && Context is null) return;
-        if (shuffle)
-        {
-            var total = Context is not null && Items is Feed<TrackItem> { Total: > 0 } feed
-                ? (int)Math.Min(feed.Total.Value, int.MaxValue)
-                : Items.Count;
-            if (index == 0 && total > 1) index = Random.Shared.Next(total);
-        }
         var target = Context is not null ? Context() : new QueueContext { Tracks = Keys() };
-        Session.Daemon.Play(target, (uint)Math.Max(0, index), shuffle: shuffle);
+        Session.Daemon.Play(target, index is { } i ? (uint)Math.Max(0, i) : null, shuffle: shuffle);
     }
 
     internal void Enqueue(QueueMode mode)

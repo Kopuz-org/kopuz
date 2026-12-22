@@ -412,7 +412,7 @@ internal static partial class Actions
         status is StatusCode.FailedPrecondition or StatusCode.InvalidArgument or StatusCode.NotFound;
 
     /// <summary>Plays a source's album or playlist whole: its first page replaces the queue and later pages follow it.</summary>
-    public static async Task PlayCatalogAsync(CatalogItemKind kind, string id)
+    public static async Task PlayCatalogAsync(CatalogItemKind kind, string id, bool? shuffle = null)
     {
         try
         {
@@ -437,7 +437,7 @@ internal static partial class Actions
                 {
                     if (first)
                     {
-                        var (ok, status, claimed) = await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Replace);
+                        var (ok, status, claimed) = await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Replace, shuffle);
                         if (daemon.QueueGeneration != claimed) return;
                         expected = claimed;
                         if (ok)

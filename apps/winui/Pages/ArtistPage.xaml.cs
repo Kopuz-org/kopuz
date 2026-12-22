@@ -193,7 +193,7 @@ public sealed partial class ArtistPage : KopuzPage
 
     private void OnPlay(object sender, RoutedEventArgs args) => _set?.Play();
 
-    private void OnShuffle(object sender, RoutedEventArgs args) => _set?.Play(0, shuffle: true);
+    private void OnShuffle(object sender, RoutedEventArgs args) => _set?.Play(shuffle: true);
 
     private void OnRadio(object sender, RoutedEventArgs args)
     {

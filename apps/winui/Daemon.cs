@@ -240,7 +240,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     internal void SetMode(SetMode mode) => Send(token =>
         _client.SetModeAsync(mode, cancellationToken: token).ResponseAsync);
 
-    internal void Play(QueueContext context, uint index = 0, bool? shuffle = null) =>
+    internal void Play(QueueContext context, uint? index = null, bool? shuffle = null) =>
         ChangeQueue(context, QueueMode.Replace, index, shuffle);
 
     internal int QueueGeneration { get; private set; }
