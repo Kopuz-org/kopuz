@@ -330,7 +330,7 @@ public sealed partial class HomePage : KopuzPage
         content.Children.Add(text);
         var hero = new Grid
         {
-            MinHeight = height,
+            Height = height,
             Background = hc
                 ? global::Kopuz.Theme.Brush("CardBackgroundFillColorDefaultBrush")
                 : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 24, 24, 24)),

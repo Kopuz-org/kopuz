@@ -65,13 +65,13 @@ public sealed partial class MainWindow
             var result = await Dialogs.ShowAsync(dialog);
             if (result == ContentDialogResult.Primary)
             {
-                if (await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = true } }))
-                    _logConsentChecked = true;
+                _logConsentChecked = true;
+                await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = true } });
             }
             else if (result == ContentDialogResult.Secondary)
             {
-                if (await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = false } }))
-                    _logConsentChecked = true;
+                _logConsentChecked = true;
+                await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = false } });
             }
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException or COMException)
