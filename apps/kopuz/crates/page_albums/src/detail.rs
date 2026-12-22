@@ -114,6 +114,7 @@ impl AlbumDetail {
             }),
             // The shuffle button in the actions bar reads the player at render.
             PlayerModel::observe_now_playing(cx),
+            cx.observe(&store::LayoutModel::global(cx), |_, _, cx| cx.notify()),
         ];
 
         let scroll = ScrollHandle::new();
@@ -465,6 +466,31 @@ impl AlbumDetail {
                 .into_any_element()
         });
         let album_id = album.id.clone();
+        let folded = self.scroll.offset().y < px(-160.)
+            && store::layout(cx).interface.compact_folding_headers;
+        let sticky_bar = folded.then(|| {
+            let mut bar = DetailHeader::new(SharedString::from(album.title.clone()))
+                .folded(true)
+                .artwork(album.artwork.as_ref())
+                .placeholder(icons::DISC)
+                .meta(self.count())
+                .when_some(self.minutes(), |header, minutes| header.meta(minutes))
+                .action(
+                    DetailActions::new("album-folded", self.keys.clone())
+                        .offline(self.offline)
+                        .play(commands::play_all)
+                        .shuffle_play(commands::shuffle_play),
+                );
+            if album.year > 0 {
+                bar = bar.meta(album.year.to_string());
+            }
+            div()
+                .w_full()
+                .pb_2()
+                .flex_shrink_0()
+                .child(bar)
+                .into_any_element()
+        });
         let mut header = DetailHeader::new(SharedString::from(album.title.clone()))
             .when(compact, |header| header.layout(HeaderLayout::Column))
             .cover(self.cover(&album, hero, radius).spot(spot))
@@ -496,6 +522,7 @@ impl AlbumDetail {
                 .relative()
                 .pb_8()
                 .overflow_hidden()
+                .children(sticky_bar)
                 .child(self.tracks_body(
                     Some(div().w_full().pb_6().child(header).into_any_element()),
                     cx,
@@ -507,6 +534,7 @@ impl AlbumDetail {
             .relative()
             .pb_8()
             .overflow_hidden()
+            .children(sticky_bar)
             .child(self.tracks_body(Some(div().mb_12().child(header).into_any_element()), cx))
             .children(self.selection_bar(cx))
             .into_any_element()

@@ -7,8 +7,8 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, div,
-    px, relative, rems,
+    IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _,
+    Window, div, px, relative, rems,
 };
 use store::{Route, Target};
 
@@ -16,6 +16,7 @@ use crate::format::t;
 use crate::icon_button::{IconButton, IconTone};
 use crate::link::{Link, Tone};
 use crate::menu_button::{MenuButton, MenuVariant};
+use crate::menus::WithContextMenu as _;
 use crate::{icons, menus, motion, skin, style};
 
 const ROOM: u64 = 1;
@@ -313,6 +314,15 @@ impl RenderOnce for NowPlayingMeta {
         let album_route =
             (!track.album_id.is_empty()).then(|| Route::Album(track.album_id.clone().into()));
         let artist_route = Route::artist_of(&track);
+        let artist_menu = artist_route.as_ref().and_then(|route| {
+            let Route::Artist(artist_key) = route else {
+                return None;
+            };
+            Some(menus::menu_for(Target::Artist {
+                key: artist_key.clone(),
+                name: artist.clone(),
+            }))
+        });
         let id = self.id;
         let key = |name: &str| SharedString::from(format!("{id}-{name}"));
         let before = self.before;
@@ -340,12 +350,19 @@ impl RenderOnce for NowPlayingMeta {
                         .scale(scale),
                 )
                 .child(
-                    Link::new(key("artist"))
-                        .label(artist)
-                        .route(artist_route)
-                        .tone(Tone::Muted)
-                        .underline(true)
-                        .text_size(rems(0.75 * scale)),
+                    div()
+                        .id(key("artist-menu"))
+                        .min_w_0()
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            Link::new(key("artist"))
+                                .label(artist)
+                                .route(artist_route)
+                                .tone(Tone::Muted)
+                                .underline(true)
+                                .text_size(rems(0.75 * scale)),
+                        )
+                        .with_context_menu(artist_menu),
                 )
                 .children(origin)
                 .into_any_element(),
@@ -374,15 +391,21 @@ impl RenderOnce for NowPlayingMeta {
                         .child("•"),
                 )
                 .child(
-                    Link::new(key("artist"))
-                        .label(artist)
-                        .route(artist_route)
-                        .tone(Tone::Muted)
-                        .underline(true)
+                    div()
+                        .id(key("artist-menu"))
                         .flex_shrink_0()
                         .max_w(relative(0.4))
-                        .truncate()
-                        .text_size(rems(0.6875 * scale)),
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            Link::new(key("artist"))
+                                .label(artist)
+                                .route(artist_route)
+                                .tone(Tone::Muted)
+                                .underline(true)
+                                .truncate()
+                                .text_size(rems(0.6875 * scale)),
+                        )
+                        .with_context_menu(artist_menu),
                 )
                 .into_any_element(),
             MetaLayout::Hero => v_flex()
@@ -408,16 +431,23 @@ impl RenderOnce for NowPlayingMeta {
                         .justify_center()
                         .text_lg()
                         .text_color(style::white(0.7, cx))
-                        .child(leave(
-                            Link::new(key("artist"))
-                                .label(artist.clone())
-                                .route(artist_route)
-                                .underline(true)
-                                .tooltip(Some(artist))
+                        .child(
+                            div()
+                                .id(key("artist-menu"))
                                 .min_w_0()
-                                .max_w(relative(0.5)),
-                            &before,
-                        ))
+                                .max_w(relative(0.5))
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                                .child(leave(
+                                    Link::new(key("artist"))
+                                        .label(artist.clone())
+                                        .route(artist_route)
+                                        .underline(true)
+                                        .tooltip(Some(artist))
+                                        .min_w_0(),
+                                    &before,
+                                ))
+                                .with_context_menu(artist_menu),
+                        )
                         .when(!album.is_empty(), |row| {
                             row.child(
                                 div()

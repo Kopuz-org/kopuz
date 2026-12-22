@@ -100,6 +100,7 @@ pub struct NowPlaying {
     /// Whether the pointer is holding the level, which the daemon's own echo must not undo.
     volume_held: bool,
     tab: SheetTab,
+    default_tab: SheetTab,
     /// The phone player's queue or lyrics, shown in place of the artwork; `None` is the artwork.
     phone_tab: Option<SheetTab>,
     /// How far a finger has dragged the phone's bar sideways, toward the next or previous track.
@@ -252,7 +253,11 @@ impl NowPlaying {
                 cx.notify();
             }),
             cx.observe(&store::LayoutModel::global(cx), |this, _, cx| {
-                this.tab = store::layout(cx).sheet.tab;
+                let next_default = store::layout(cx).sheet.tab;
+                if next_default != this.default_tab {
+                    this.default_tab = next_default;
+                    this.tab = next_default;
+                }
                 cx.notify();
             }),
             cx.observe(&SourcesModel::global(cx), |this, _, cx| {
@@ -274,6 +279,7 @@ impl NowPlaying {
             volume,
             volume_held: false,
             tab: store::layout(cx).sheet.tab,
+            default_tab: store::layout(cx).sheet.tab,
             phone_tab: None,
             bar_drag: Pixels::ZERO,
             sheet_drag: Pixels::ZERO,

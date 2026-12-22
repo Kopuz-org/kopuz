@@ -9,7 +9,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled,
     Window, div, px,
 };
@@ -461,6 +461,14 @@ impl RenderOnce for Tile {
             true => crate::focus::tab_stop(root, &focus),
             false => root,
         };
+        let pin_drag = self
+            .menu
+            .as_ref()
+            .and_then(store::layout::Pin::of)
+            .map(|pin| {
+                let label = SharedString::from(pin.name.clone());
+                crate::PinItemDrag { pin, label }
+            });
         let tile = root
             .relative()
             .flex_shrink_0()
@@ -469,6 +477,9 @@ impl RenderOnce for Tile {
                 false => tile.gap_4(),
             })
             .when(click.is_some(), |tile| tile.cursor_pointer())
+            .when_some(pin_drag, |tile, drag| {
+                tile.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            })
             .on_hover({
                 let track = motion::track(pointer);
                 let prefetch = self.prefetch;

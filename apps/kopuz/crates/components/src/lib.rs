@@ -103,7 +103,7 @@ pub use device_row::DeviceRow;
 pub use dismiss::DismissButton;
 pub use dock_panel::{DockPanel, DockSize};
 pub use download_toggle::{DownloadToggle, ToggleSize};
-pub use drag::DragChip;
+pub use drag::{DragChip, PinItemDrag};
 pub use explicit::ExplicitBadge;
 pub use fields::{ComboChoice, FieldFrame, PathField, PathKind, RadioGroup, SecretInput};
 pub use filter_bar::{FilterBar, FilterChip, FilterEntry};

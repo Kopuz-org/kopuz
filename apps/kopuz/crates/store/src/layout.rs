@@ -932,6 +932,100 @@ impl Palette {
     }
 }
 
+/// Window backdrop surface mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowBackdrop {
+    #[default]
+    Opaque,
+    Blurred,
+    Transparent,
+}
+
+impl WindowBackdrop {
+    pub fn appearance(self) -> gpui_kit::WindowBackgroundAppearance {
+        match self {
+            WindowBackdrop::Opaque => gpui_kit::WindowBackgroundAppearance::Opaque,
+            WindowBackdrop::Blurred => gpui_kit::WindowBackgroundAppearance::Blurred,
+            WindowBackdrop::Transparent => gpui_kit::WindowBackgroundAppearance::Transparent,
+        }
+    }
+}
+
+/// Window outer corner rounding mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowCorners {
+    #[default]
+    Default,
+    Rounded,
+    Square,
+}
+
+/// Window button style in client-drawn titlebars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrafficLights {
+    #[default]
+    Auto,
+    MacOs,
+    Native,
+}
+
+/// Frame rate cap for continuous animations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameCap {
+    #[default]
+    Unlimited,
+    Fps120,
+    Fps60,
+    Fps30,
+}
+
+impl FrameCap {
+    pub fn interval(self) -> Option<Duration> {
+        match self {
+            FrameCap::Unlimited => None,
+            FrameCap::Fps120 => Some(Duration::from_micros(8_333)),
+            FrameCap::Fps60 => Some(Duration::from_micros(16_667)),
+            FrameCap::Fps30 => Some(Duration::from_micros(33_333)),
+        }
+    }
+}
+
+/// Selectable UI icon pack style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconPack {
+    #[default]
+    Lucide,
+    Minimal,
+    Bold,
+    Classic,
+}
+
+/// Customizable chrome slots along the top/title panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelSlot {
+    Navigation,
+    Search,
+    Sources,
+    Controls,
+}
+
+impl PanelSlot {
+    pub fn default_order() -> Vec<Self> {
+        vec![
+            Self::Navigation,
+            Self::Search,
+            Self::Sources,
+            Self::Controls,
+        ]
+    }
+}
+
 /// Type size and face, over whatever the theme asks for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -943,6 +1037,14 @@ pub struct Interface {
     pub queue_side: Side,
     /// The docked queue and lyrics column, as last dragged; `None` keeps the default.
     pub queue_width: Option<f32>,
+    pub window_backdrop: WindowBackdrop,
+    pub window_corners: WindowCorners,
+    pub traffic_lights: TrafficLights,
+    pub frame_cap: FrameCap,
+    pub battery_saver: bool,
+    pub icon_pack: IconPack,
+    pub compact_folding_headers: bool,
+    pub panel_slots: Vec<PanelSlot>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -963,6 +1065,14 @@ impl Default for Interface {
             similar_artists: false,
             queue_side: Side::Right,
             queue_width: None,
+            window_backdrop: WindowBackdrop::Opaque,
+            window_corners: WindowCorners::Default,
+            traffic_lights: TrafficLights::Auto,
+            frame_cap: FrameCap::Unlimited,
+            battery_saver: false,
+            icon_pack: IconPack::Lucide,
+            compact_folding_headers: true,
+            panel_slots: PanelSlot::default_order(),
         }
     }
 }
@@ -1082,6 +1192,7 @@ impl Section {
             }
             Section::Interface => {
                 layout.interface = fresh.interface;
+                layout.ambient = fresh.ambient;
                 layout.accent = fresh.accent;
                 layout.motion = fresh.motion;
             }

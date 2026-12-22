@@ -22,7 +22,7 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, NavigationDirection, ParentElement as _, Pixels, Render,
     SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div, px,
 };
-use store::layout::{NavPosition, Ordered as _};
+use store::layout::{NavPosition, Ordered as _, PanelSlot};
 use store::{ConfigModel, LayoutModel, Navigator, Route, SourcesModel};
 
 pub use bounds::{remember as remember_bounds, saved_bounds};
@@ -563,63 +563,128 @@ impl Render for TopBar {
         let rtl = i18n::is_rtl();
 
         match self.position() {
-            NavPosition::Top => h_flex()
-                .w_full()
-                .h(style::chrome().bar_height)
-                .flex_shrink_0()
-                .items_center()
-                .bg(style::black(SCRIM, cx))
-                .border_b_1()
-                .border_color(style::white(style::BORDER_SOFT, cx))
-                // The window buttons stay at the left whichever way the bar reads.
-                .when_some(traffic_lights, |bar, inset| {
-                    bar.child(
-                        frame::drag_region("nav-traffic-lights", window, cx)
-                            .h_full()
-                            .w(inset)
-                            .flex_shrink_0(),
-                    )
-                })
-                .child(
+            NavPosition::Top => {
+                let compact = self.compact;
+                let sources = SourcesModel::global(cx).read(cx).sources().to_vec();
+                let status = SourcesModel::global(cx).read(cx).active_status();
+                let show_source_toggle = ConfigModel::global(cx)
+                    .read(cx)
+                    .config()
+                    .ui
+                    .show_source_toggle;
+                let settings = chrome_button("nav-settings", icons::SETTINGS, cx)
+                    .tooltip(commands::tooltip("app.settings", t("settings"), cx))
+                    .on_click(|_, _, cx| {
+                        Navigator::navigate(Route::Settings { section: None }, cx);
+                    });
+                let offline = offline::indicator(compact, cx);
+                let mut nav_slot = Some(
+                    h_flex()
+                        .h_full()
+                        .items_center()
+                        .gap_2()
+                        .when(rtl, |group| group.flex_row_reverse())
+                        .child(history)
+                        .child(strip)
+                        .into_any_element(),
+                );
+                let mut search_slot = Some(
                     h_flex()
                         .h_full()
                         .flex_1()
                         .min_w_0()
+                        .overflow_hidden()
                         .items_center()
-                        .gap_2()
-                        .px_2()
-                        .when(rtl, |bar| bar.flex_row_reverse())
                         .child(
-                            h_flex()
+                            frame::drag_region("nav-drag-start", window, cx)
                                 .h_full()
-                                .items_center()
-                                .gap_2()
-                                .when(rtl, |group| group.flex_row_reverse())
-                                .child(history)
-                                .child(strip),
+                                .flex_1(),
                         )
+                        .child(search)
                         .child(
-                            h_flex()
+                            frame::drag_region("nav-drag-end", window, cx)
                                 .h_full()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .items_center()
-                                .child(
-                                    frame::drag_region("nav-drag-start", window, cx)
-                                        .h_full()
-                                        .flex_1(),
-                                )
-                                .child(search)
-                                .child(
-                                    frame::drag_region("nav-drag-end", window, cx)
-                                        .h_full()
-                                        .flex_1(),
-                                ),
+                                .flex_1(),
                         )
-                        .child(cluster),
-                )
-                .into_any_element(),
+                        .into_any_element(),
+                );
+                let mut sources_slot = show_source_toggle.then(|| {
+                    div()
+                        .flex_shrink_0()
+                        .when(!compact, |slot| slot.w(px(180.)))
+                        .child(
+                            SourceSwitcher::new(sources, status)
+                                .collapsed(compact)
+                                .bare(true),
+                        )
+                        .into_any_element()
+                });
+                let mut controls_slot = Some(
+                    h_flex()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .items_center()
+                        .children(self.activity.clone())
+                        .children(offline)
+                        .child(settings)
+                        .into_any_element(),
+                );
+                let slot_order = {
+                    let configured = &store::layout(cx).interface.panel_slots;
+                    if configured.is_empty() {
+                        PanelSlot::default_order()
+                    } else {
+                        configured.clone()
+                    }
+                };
+                let mut ordered = Vec::with_capacity(4);
+                for slot in slot_order {
+                    let el = match slot {
+                        PanelSlot::Navigation => nav_slot.take(),
+                        PanelSlot::Search => search_slot.take(),
+                        PanelSlot::Sources => sources_slot.take(),
+                        PanelSlot::Controls => controls_slot.take(),
+                    };
+                    if let Some(el) = el {
+                        ordered.push(el);
+                    }
+                }
+                for leftover in [nav_slot, search_slot, sources_slot, controls_slot]
+                    .into_iter()
+                    .flatten()
+                {
+                    ordered.push(leftover);
+                }
+                h_flex()
+                    .w_full()
+                    .h(style::chrome().bar_height)
+                    .flex_shrink_0()
+                    .items_center()
+                    .bg(style::black(SCRIM, cx))
+                    .border_b_1()
+                    .border_color(style::white(style::BORDER_SOFT, cx))
+                    // The window buttons stay at the left whichever way the bar reads.
+                    .when_some(traffic_lights, |bar, inset| {
+                        bar.child(
+                            frame::drag_region("nav-traffic-lights", window, cx)
+                                .h_full()
+                                .w(inset)
+                                .flex_shrink_0(),
+                        )
+                    })
+                    .child(
+                        h_flex()
+                            .h_full()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .when(rtl, |bar| bar.flex_row_reverse())
+                            .children(ordered),
+                    )
+                    .into_any_element()
+            }
             NavPosition::Left => v_flex()
                 .h_full()
                 .w(style::chrome().rail_width)

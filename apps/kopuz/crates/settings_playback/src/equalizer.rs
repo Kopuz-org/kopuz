@@ -10,7 +10,8 @@ use components::format::{t, t_with};
 use components::settings::{Choice, READOUT, SliderRow, Toggle, set_slider, slider_state};
 use components::{Lockable as _, icons, motion, style, thin_slider};
 use config::apo::{
-    active_biquads, export_equalizer_apo, frequency_response_db, parse_equalizer_apo, peak_boost_db,
+    active_biquads, export_equalizer_apo, frequency_response_db, parse_equalizer_apo,
+    peak_boost_db_with_centers,
 };
 use config::{
     EQ_DEVICE_FALLBACK_KEY, EQ_GRAPHIC_FREQUENCIES, EQ_GRAPHIC_Q, EQ_MAX_PARAMETRIC_BANDS,
@@ -38,7 +39,7 @@ const BAND_LABEL: f32 = 0.58;
 const BAND_MIN_DB: f32 = -12.0;
 const BAND_MAX_DB: f32 = 12.0;
 const PREAMP_MIN_DB: f32 = -24.0;
-const PREAMP_MAX_DB: f32 = 12.0;
+const PREAMP_MAX_DB: f32 = 24.0;
 const TONE_MIN_DB: f32 = -12.0;
 const TONE_MAX_DB: f32 = 12.0;
 const STEP_DB: f32 = 0.5;
@@ -74,6 +75,7 @@ pub struct Equalizer {
     treble: Entity<SliderState>,
     bands: Vec<Entity<SliderState>>,
     touched: Option<usize>,
+    drag_baseline: Option<EqualizerSettings>,
     undo_stack: VecDeque<EqualizerSettings>,
     redo_stack: Vec<EqualizerSettings>,
     _subscriptions: Vec<Subscription>,
@@ -104,8 +106,16 @@ impl Equalizer {
                     SliderEvent::Release(value) => (value, true),
                 };
                 let mut settings = current(cx);
-                if settled {
-                    this.record_undo(&settings);
+                if !settled {
+                    if this.drag_baseline.is_none() {
+                        this.drag_baseline = Some(settings.clone());
+                    }
+                } else {
+                    let prior = this
+                        .drag_baseline
+                        .take()
+                        .unwrap_or_else(|| settings.clone());
+                    this.record_undo(&prior);
                 }
                 settings.preamp_db = value.end();
                 apply(settings, settled, cx);
@@ -116,8 +126,16 @@ impl Equalizer {
                     SliderEvent::Release(value) => (value, true),
                 };
                 let mut settings = current(cx);
-                if settled {
-                    this.record_undo(&settings);
+                if !settled {
+                    if this.drag_baseline.is_none() {
+                        this.drag_baseline = Some(settings.clone());
+                    }
+                } else {
+                    let prior = this
+                        .drag_baseline
+                        .take()
+                        .unwrap_or_else(|| settings.clone());
+                    this.record_undo(&prior);
                 }
                 settings.bass_db = value.end();
                 apply(settings, settled, cx);
@@ -128,8 +146,16 @@ impl Equalizer {
                     SliderEvent::Release(value) => (value, true),
                 };
                 let mut settings = current(cx);
-                if settled {
-                    this.record_undo(&settings);
+                if !settled {
+                    if this.drag_baseline.is_none() {
+                        this.drag_baseline = Some(settings.clone());
+                    }
+                } else {
+                    let prior = this
+                        .drag_baseline
+                        .take()
+                        .unwrap_or_else(|| settings.clone());
+                    this.record_undo(&prior);
                 }
                 settings.treble_db = value.end();
                 apply(settings, settled, cx);
@@ -142,8 +168,12 @@ impl Equalizer {
                     SliderEvent::Release(value) => (value, true),
                 };
                 this.touched = Some(index);
-                if settled {
-                    let prior = current(cx);
+                if !settled {
+                    if this.drag_baseline.is_none() {
+                        this.drag_baseline = Some(current(cx));
+                    }
+                } else {
+                    let prior = this.drag_baseline.take().unwrap_or_else(|| current(cx));
                     this.record_undo(&prior);
                 }
                 set_band(index, value.end(), settled, cx);
@@ -156,6 +186,7 @@ impl Equalizer {
             treble,
             bands,
             touched: None,
+            drag_baseline: None,
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
             _subscriptions: subscriptions,
@@ -759,7 +790,17 @@ fn response_graph(settings: &EqualizerSettings, cx: &App) -> impl IntoElement {
     let freqs = response_frequencies();
     let curve = frequency_response_db(settings, sample_rate, &freqs);
     let stages = active_biquads(settings, sample_rate);
-    let peak = peak_boost_db(&stages, sample_rate);
+    let centers: Vec<f32> = if settings.parametric_mode {
+        settings
+            .parametric_bands
+            .iter()
+            .filter(|b| b.enabled)
+            .map(|b| b.frequency)
+            .collect()
+    } else {
+        EQ_GRAPHIC_FREQUENCIES.to_vec()
+    };
+    let peak = peak_boost_db_with_centers(&stages, sample_rate, &centers);
     let effective_peak = if settings.auto_preamp {
         settings.preamp_db
     } else {
@@ -1298,7 +1339,9 @@ fn profiles_and_device_rules(
                                         let mut next = current(cx);
                                         match picked {
                                             Some(name) => {
-                                                next.device_profiles.insert(dev_id.clone(), name);
+                                                next.device_profiles
+                                                    .insert(dev_id.clone(), name.clone());
+                                                apply_profile_by_name(&mut next, &name);
                                             }
                                             None => {
                                                 next.device_profiles.remove(&dev_id);
@@ -1334,10 +1377,25 @@ fn profiles_and_device_rules(
                             .on_change(move |picked: Option<String>, cx| {
                                 this.update(cx, |this, cx| {
                                     let mut next = current(cx);
+                                    let active_id = PlayerModel::global(cx)
+                                        .read(cx)
+                                        .state()
+                                        .output
+                                        .as_ref()
+                                        .map(|route| route.id.clone());
                                     match picked {
                                         Some(name) => {
-                                            next.device_profiles
-                                                .insert(EQ_DEVICE_FALLBACK_KEY.to_string(), name);
+                                            next.device_profiles.insert(
+                                                EQ_DEVICE_FALLBACK_KEY.to_string(),
+                                                name.clone(),
+                                            );
+                                            let has_explicit =
+                                                active_id.as_ref().is_some_and(|id| {
+                                                    next.device_profiles.contains_key(id)
+                                                });
+                                            if !has_explicit {
+                                                apply_profile_by_name(&mut next, &name);
+                                            }
                                         }
                                         None => {
                                             next.device_profiles.remove(EQ_DEVICE_FALLBACK_KEY);
@@ -1452,14 +1510,21 @@ fn current(cx: &App) -> EqualizerSettings {
         .clone()
 }
 
+fn apply_profile_by_name(settings: &mut EqualizerSettings, name: &str) {
+    if let Some(profile) = settings.profiles.iter().find(|p| p.name == name).cloned() {
+        settings.parametric_mode = true;
+        settings.preamp_db = profile.preamp_db;
+        settings.parametric_bands = profile.bands;
+        settings.active_profile = Some(profile.name);
+    }
+}
+
 fn apply(settings: EqualizerSettings, settled: bool, cx: &mut App) {
     let preview = settings.clone();
-    if settled {
-        ConfigModel::edit(
-            cx,
-            SettingsEdit::Playback(PlaybackEdit::Equalizer(settings)),
-        );
-    }
+    ConfigModel::edit(
+        cx,
+        SettingsEdit::Playback(PlaybackEdit::Equalizer(settings)),
+    );
     if !settled && !crate::preview_due(cx) {
         return;
     }

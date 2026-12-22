@@ -573,21 +573,23 @@ impl ArtistDetail {
                 (false, true) => view.gap_6(),
                 (false, false) => view.gap_12(),
             })
-            .child(match self.collapsed {
-                true => {
-                    let keys = self.keys.clone();
-                    let artwork = self.artwork(cx);
-                    components::phone::slim_header(
-                        "artist-slim",
-                        self.name(cx),
-                        artwork.as_ref(),
-                        true,
-                        move |_, cx| commands::play_all(&keys, cx),
-                        cx,
-                    )
-                }
-                false => self.hero(cx),
-            })
+            .child(
+                match self.collapsed && store::layout(cx).interface.compact_folding_headers {
+                    true => {
+                        let keys = self.keys.clone();
+                        let artwork = self.artwork(cx);
+                        components::phone::slim_header(
+                            "artist-slim",
+                            self.name(cx),
+                            artwork.as_ref(),
+                            true,
+                            move |_, cx| commands::play_all(&keys, cx),
+                            cx,
+                        )
+                    }
+                    false => self.hero(cx),
+                },
+            )
             .children(self.plugin_section(cx))
             .child(
                 v_flex()
@@ -626,7 +628,9 @@ impl ArtistDetail {
             key: self.key.clone(),
             name: name.clone(),
         });
+        let folded = self.collapsed;
         DetailHeader::new(name)
+            .folded(folded)
             .round(true)
             .when(::theme::mobile::is_compact(cx), |header| {
                 header.layout(HeaderLayout::Column).size(PHONE_COVER)

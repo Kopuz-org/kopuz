@@ -16,9 +16,29 @@ pub const MEDIUM: Duration = Duration::from_millis(200);
 /// `duration-300`, the carousels and the larger reveals.
 pub const SLOW: Duration = Duration::from_millis(300);
 
+/// Minimum frame interval for continuous animations under the active frame cap and battery saver.
+pub fn frame_interval(window: &Window, cx: &App) -> Option<Duration> {
+    let iface = &store::layout(cx).interface;
+    if iface.battery_saver && !window.is_window_active() {
+        return Some(Duration::from_millis(250));
+    }
+    iface.frame_cap.interval()
+}
+
+/// Whether continuous idle animations (animated wallpaper) should pause to save power.
+pub fn is_idle_throttled(window: &Window, cx: &App) -> bool {
+    let iface = &store::layout(cx).interface;
+    iface.battery_saver
+        && (!window.is_window_active() || !store::PlayerModel::global(cx).read(cx).is_playing())
+}
+
 /// How long a tween may take once the motion preference has had its say; `None` means snap.
 pub fn span(duration: Duration, cx: &App) -> Option<Duration> {
-    scaled(duration, false, store::layout(cx).motion.scale())
+    let layout = store::layout(cx);
+    if layout.interface.battery_saver && !store::PlayerModel::global(cx).read(cx).is_playing() {
+        return None;
+    }
+    scaled(duration, false, layout.motion.scale())
 }
 
 /// A colour on its way to `target`: `transition-colors` for one property.
@@ -234,6 +254,7 @@ pub struct Fade {
     from: f32,
     since: Option<Instant>,
     duration: Duration,
+    next_frame_at: Option<Instant>,
 }
 
 impl Default for Fade {
@@ -249,6 +270,7 @@ impl Fade {
             from: 0.,
             since: None,
             duration: Duration::ZERO,
+            next_frame_at: None,
         }
     }
 
@@ -258,6 +280,7 @@ impl Fade {
             from: 1.,
             since: None,
             duration: Duration::ZERO,
+            next_frame_at: None,
         }
     }
 
@@ -322,7 +345,25 @@ impl Fade {
         let now = Instant::now();
         self.turn_at(shown, now, duration);
         if !self.settled_at(now) {
-            window.request_animation_frame();
+            match frame_interval(window, cx) {
+                Some(interval) => {
+                    if self.next_frame_at.is_none_or(|at| now >= at) {
+                        self.next_frame_at = Some(now + interval);
+                        window
+                            .spawn(cx, async move |cx| {
+                                cx.background_executor().timer(interval).await;
+                                let _ = cx.update(|window, _| window.refresh());
+                            })
+                            .detach();
+                    }
+                }
+                None => {
+                    self.next_frame_at = None;
+                    window.request_animation_frame();
+                }
+            }
+        } else {
+            self.next_frame_at = None;
         }
         self.value_at(now)
     }

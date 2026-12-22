@@ -685,7 +685,7 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Ui(UiEdit::FullscreenUsePlayerBar(true)),
         SettingsEdit::Ui(UiEdit::ShowSourceToggle(false)),
         SettingsEdit::Ui(UiEdit::ShowRowImages(false)),
-        SettingsEdit::Ui(UiEdit::TitlebarMode(TitlebarMode::System)),
+        SettingsEdit::Ui(UiEdit::TitlebarMode(TitlebarMode::Custom)),
         SettingsEdit::Ui(UiEdit::PlayerBarPosition(PlayerBarPosition::Top)),
         SettingsEdit::Ui(UiEdit::UiStyle(UiStyle::Material3)),
         SettingsEdit::Ui(UiEdit::SettingsLayout(SettingsLayout::TopBar)),

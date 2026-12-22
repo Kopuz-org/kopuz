@@ -4,6 +4,7 @@ use components::format::t;
 use components::{icons, style};
 use config::TitlebarMode;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Decorations, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Pixels, Point, ResizeEdge, SharedString, Stateful,
@@ -116,15 +117,61 @@ fn double_click(window: &Window) {
     window.zoom_window();
 }
 
-/// The app-drawn titlebar: a drag strip with the app's name over it and the window buttons at the end.
+/// The app-drawn titlebar: a drag strip with the app's name over it and the window buttons at the end (or macOS-style traffic lights on the leading edge when configured).
 pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
     if !draws_titlebar(mode(cx)) {
         return None;
     }
+    let use_traffic_lights =
+        store::layout(cx).interface.traffic_lights == store::layout::TrafficLights::MacOs;
     let (zoom_glyph, zoom_label) = match window.is_maximized() {
         true => (icons::WINDOW_RESTORE, t("restore_window")),
         false => (icons::WINDOW_MAXIMIZE, t("maximize")),
     };
+    let traffic_dots = use_traffic_lights.then(|| {
+        let dot = |id: &'static str, bg: gpui_kit::Rgba, label: SharedString| {
+            div()
+                .id(id)
+                .size(px(12.))
+                .rounded_full()
+                .bg(bg)
+                .cursor_pointer()
+                .hover(|d| d.opacity(0.8))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                })
+        };
+        h_flex()
+            .h_full()
+            .items_center()
+            .gap_2()
+            .pl_3()
+            .pr_2()
+            .child(
+                dot("traffic-close", gpui_kit::rgb(0xFF5F56), t("close"))
+                    .window_control_area(WindowControlArea::Close)
+                    .on_click(|_, window, cx| {
+                        cx.stop_propagation();
+                        window.remove_window();
+                    }),
+            )
+            .child(
+                dot("traffic-minimize", gpui_kit::rgb(0xFFBD2E), t("minimize"))
+                    .window_control_area(WindowControlArea::Min)
+                    .on_click(|_, window, cx| {
+                        cx.stop_propagation();
+                        window.minimize_window();
+                    }),
+            )
+            .child(
+                dot("traffic-zoom", gpui_kit::rgb(0x27C93F), zoom_label.clone())
+                    .window_control_area(WindowControlArea::Max)
+                    .on_click(|_, window, cx| {
+                        cx.stop_propagation();
+                        window.zoom_window();
+                    }),
+            )
+    });
     Some(
         h_flex()
             .relative()
@@ -134,6 +181,7 @@ pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
             .bg(style::black(STRIP_SCRIM, cx))
             .border_b_1()
             .border_color(style::white(style::BORDER_SOFT, cx))
+            .children(traffic_dots)
             .child(drag_region("titlebar-drag", window, cx).h_full().flex_1())
             .child(
                 div()
@@ -146,43 +194,45 @@ pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
                     .text_color(style::white(TITLE_INK, cx))
                     .child(config::flavor::Flavor::current().display_name()),
             )
-            .child(
-                h_flex()
-                    .h_full()
-                    .child(
-                        window_button(
-                            "titlebar-minimize",
-                            icons::WINDOW_MINIMIZE,
-                            t("minimize"),
-                            style::white(style::RAISED, cx),
-                            cx,
+            .when(!use_traffic_lights, |bar| {
+                bar.child(
+                    h_flex()
+                        .h_full()
+                        .child(
+                            window_button(
+                                "titlebar-minimize",
+                                icons::WINDOW_MINIMIZE,
+                                t("minimize"),
+                                style::white(style::RAISED, cx),
+                                cx,
+                            )
+                            .window_control_area(WindowControlArea::Min)
+                            .on_click(|_, window, _| window.minimize_window()),
                         )
-                        .window_control_area(WindowControlArea::Min)
-                        .on_click(|_, window, _| window.minimize_window()),
-                    )
-                    .child(
-                        window_button(
-                            "titlebar-zoom",
-                            zoom_glyph,
-                            zoom_label,
-                            style::white(style::RAISED, cx),
-                            cx,
+                        .child(
+                            window_button(
+                                "titlebar-zoom",
+                                zoom_glyph,
+                                zoom_label,
+                                style::white(style::RAISED, cx),
+                                cx,
+                            )
+                            .window_control_area(WindowControlArea::Max)
+                            .on_click(|_, window, _| window.zoom_window()),
                         )
-                        .window_control_area(WindowControlArea::Max)
-                        .on_click(|_, window, _| window.zoom_window()),
-                    )
-                    .child(
-                        window_button(
-                            "titlebar-close",
-                            icons::CLOSE,
-                            t("close"),
-                            cx.theme().danger.opacity(CLOSE_HOVER),
-                            cx,
-                        )
-                        .window_control_area(WindowControlArea::Close)
-                        .on_click(|_, window, _| window.remove_window()),
-                    ),
-            )
+                        .child(
+                            window_button(
+                                "titlebar-close",
+                                icons::CLOSE,
+                                t("close"),
+                                cx.theme().danger.opacity(CLOSE_HOVER),
+                                cx,
+                            )
+                            .window_control_area(WindowControlArea::Close)
+                            .on_click(|_, window, _| window.remove_window()),
+                        ),
+                )
+            })
             .into_any_element(),
     )
 }

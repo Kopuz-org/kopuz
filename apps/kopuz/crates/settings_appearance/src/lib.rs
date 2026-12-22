@@ -108,6 +108,7 @@ impl AppearanceSettings {
 
         let subscriptions = vec![
             cx.observe(&store::LayoutModel::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&store::QueueModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe_in(&config, window, |this, _, window, cx| {
                 this.sync(window, cx);
                 cx.notify();
@@ -637,6 +638,104 @@ fn push(rows: &mut Vec<AnyElement>, row: SettingRow, cx: &App) {
     }
 }
 
+/// Live interactive preview of active theme, player bar, and lyrics typography using the current track.
+fn live_appearance_preview(cfg: &Settings, cx: &App) -> impl IntoElement {
+    let current = store::QueueModel::global(cx).read(cx).current().cloned();
+    let title = current
+        .as_ref()
+        .map(|t| t.title.clone())
+        .unwrap_or_else(|| "Midnight Resonance".to_string());
+    let artist = current
+        .as_ref()
+        .map(|t| t.artist.clone())
+        .unwrap_or_else(|| "Kopuz Ensemble".to_string());
+    let artwork = current.as_ref().and_then(|t| t.artwork.clone());
+    let lyrics_scale = store::layout(cx).sheet.panel_lyrics.scale();
+
+    v_flex()
+        .w_full()
+        .gap_3()
+        .p_4()
+        .rounded_xl()
+        .border_1()
+        .border_color(style::white(CARD_BORDER, cx))
+        .bg(cx.theme().background)
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_3()
+                .child(
+                    components::Cover::new(artwork.as_ref())
+                        .size(px(44.))
+                        .rounded(style::thumb_radius()),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().foreground)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(style::white(style::TEXT_MUTED, cx))
+                                .child(artist),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .child(icons::icon(icons::SKIP_BACK).size(px(14.)))
+                        .child(
+                            div()
+                                .size(px(28.))
+                                .rounded_full()
+                                .bg(cx.theme().primary)
+                                .text_color(cx.theme().primary_foreground)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icons::icon(icons::PLAY).size(px(13.))),
+                        )
+                        .child(icons::icon(icons::SKIP_FORWARD).size(px(14.))),
+                ),
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .gap_0p5()
+                .pt_2()
+                .border_t_1()
+                .border_color(style::white(CARD_BORDER, cx))
+                .child(
+                    div()
+                        .text_size(px(13. * lyrics_scale))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().primary)
+                        .child("♪ Crystal clear over lossless wire"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12. * lyrics_scale))
+                        .text_color(style::white(style::TEXT_MUTED, cx))
+                        .child(format!(
+                            "{} • {}%",
+                            theme_label(&cfg.ui.theme),
+                            (store::layout(cx).interface.scale * 100.).round() as i32
+                        )),
+                ),
+        )
+}
+
 /// The version and commit this build came from, copyable as one block for a bug report.
 fn build_info(cx: &App) -> impl IntoElement {
     let summary = SharedString::from(utils::build_info::summary());
@@ -753,7 +852,13 @@ impl Render for AppearanceSettings {
                 )
             })
             .when(self.shows("appearance"), |panel| {
-                panel.child(section(t("appearance")).children(self.appearance(&cfg, cx)))
+                panel
+                    .child(section(t("appearance")).children(self.appearance(&cfg, cx)))
+                    .when(components::settings::query(cx).is_none(), |panel| {
+                        panel.child(section(t("live_preview")).child(
+                            gutter(div().py_3(), cx).child(live_appearance_preview(&cfg, cx)),
+                        ))
+                    })
             })
             .when(self.shows("appearance"), |panel| {
                 panel.child(
