@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Google.Protobuf;
 using Grpc.Core;
 using Kopuz.V1;
@@ -19,11 +20,12 @@ public abstract record Detail
 /// <summary>The commands a track, album, artist or playlist offers, each built once for every menu that shows it.</summary>
 internal static partial class Actions
 {
-    public static void Add(MenuFlyout menu, string label, string glyph, Action action)
+    public static MenuFlyoutItem Add(MenuFlyout menu, string label, string glyph, Action action)
     {
         var item = new MenuFlyoutItem { Text = WireText.T(label), Icon = new FontIcon { Glyph = glyph } };
         item.Click += (_, _) => action();
         menu.Items.Add(item);
+        return item;
     }
 
     public static void Separate(MenuFlyout menu)
@@ -39,52 +41,90 @@ internal static partial class Actions
         else menu.ShowAt(anchor);
     }
 
+    internal static bool TryCopyText(string text)
+    {
+        try
+        {
+            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            return true;
+        }
+        catch (Exception error) when (error is System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+        {
+            Session.Notify("Couldn't copy to the clipboard.", InfoBarSeverity.Warning);
+            return false;
+        }
+    }
+
+    private static void RevealInExplorer(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        }
+        catch (Exception error)
+        {
+            Session.Notify(error.Message, InfoBarSeverity.Warning);
+        }
+    }
+
+    private static bool IsLocalFile(TrackInfo track) =>
+        track.Uid.Length > 2 && Path.IsPathRooted(track.Uid) && File.Exists(track.Uid);
+
     public static MenuFlyout TrackMenu(TrackItem item)
     {
         var track = item.Track;
         var menu = new MenuFlyout();
         if (!Session.Daemon.Connected) return menu;
         var single = new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } };
-        Add(menu, "Play", "", () => item.Owner.Play(item));
-        Add(menu, "Play next", "", () => Session.Daemon.ChangeQueue(single, QueueMode.PlayNext));
-        Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(single, QueueMode.Append));
+        Add(menu, "Play", "\uE768", () => item.Owner.Play(item));
+        Add(menu, "Play next", "\uE893", () => Session.Daemon.ChangeQueue(single, QueueMode.PlayNext));
+        Add(menu, "Add to queue", "\uE710", () => Session.Daemon.ChangeQueue(single, QueueMode.Append));
         Extras.AddJamItems(menu, [track.Key]);
         Separate(menu);
         if (Session.FavoritesKnown)
         {
             var favorite = Session.IsFavorite(track.Key);
-            Add(menu, favorite ? "Remove from favorites" : "Add to favorites", favorite ? "" : "",
+            Add(menu, favorite ? "Remove from favorites" : "Add to favorites", favorite ? "\uEB52" : "\uEB51",
                 () => Session.SetFavorite(track.Key, !favorite));
         }
         if (Session.CanEditPlaylists) AddPlaylistSubmenu(menu, [track]);
         if (Session.Capabilities.TrackRadio)
-            Add(menu, "Start track radio", "", () => Session.Daemon.Play(new QueueContext
+            Add(menu, "Start track radio", "\uE93E", () => Session.Daemon.Play(new QueueContext
             {
                 TrackRadio = new QueueContext.Types.Key { Key_ = track.Key },
             }));
         Separate(menu);
         if (track.AlbumId.Length > 0)
-            Add(menu, "Go to album", "", () => Session.Navigate(typeof(Pages.DetailPage), new Detail.Album(track.AlbumId)));
+            Add(menu, "Go to album", "\uE93C", () => Session.Navigate(typeof(Pages.DetailPage), new Detail.Album(track.AlbumId)));
         var credit = track.Credits.FirstOrDefault(entry => entry.HasKey);
         if (credit is not null)
-            Add(menu, "Go to artist", "", () => Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name }));
+            Add(menu, "Go to artist", "\uE77B", () => Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name }));
         Separate(menu);
         if (Session.Capabilities.Downloads)
-            Add(menu, track.Offline ? "Remove download" : "Download", track.Offline ? "" : "", () => _ = ChangeDownloadAsync(track));
+            Add(menu, track.Offline ? "Remove download" : "Download", track.Offline ? "\uE74D" : "\uE896", () => _ = ChangeDownloadAsync(track));
         if (Session.Capabilities.EditTags && track.Kind == TrackKind.Normal)
-            Add(menu, "Edit info…", "", () => _ = EditMetadataAsync(track));
-        Add(menu, "Song info", "", () => _ = ShowInfoAsync(track));
-        Add(menu, "Share", "", () => _ = ShareAsync(track));
+            Add(menu, "Edit info…", "\uE70F", () => _ = EditMetadataAsync(track));
+        Add(menu, "Song info", "\uE946", () => _ = ShowInfoAsync(track));
+        if (IsLocalFile(track))
+            Add(menu, "Reveal in Explorer", "\uE838", () => RevealInExplorer(track.Uid));
+        Add(menu, "Copy track info", "\uE8C8", () =>
+        {
+            if (TryCopyText(string.IsNullOrWhiteSpace(track.Artist) ? track.Title : $"{track.Artist} - {track.Title}"))
+                Session.Notify("Copied", InfoBarSeverity.Success);
+        });
+        Add(menu, "Share", "\uE72D", () => _ = ShareAsync(track));
         AddRating(menu, track.Key);
         if (Session.Capabilities.Rate)
         {
-            Add(menu, "Like", "", () => _ = RateAsync(track.Key, Rating.Like));
-            Add(menu, "Dislike", "", () => _ = RateAsync(track.Key, Rating.Dislike));
+            Add(menu, "Like", "\uE8E1", () => _ = RateAsync(track.Key, Rating.Like));
+            Add(menu, "Dislike", "\uE8E0", () => _ = RateAsync(track.Key, Rating.Dislike));
         }
         if (Session.Capabilities.DeleteFromDisk)
         {
             Separate(menu);
-            Add(menu, "Delete", "", () => _ = DeleteTracksAsync([track]));
+            Add(menu, "Delete", "\uE74D", () => _ = DeleteTracksAsync([track]));
         }
         item.Owner.ExtraActions?.Invoke(menu, item);
         if (menu.Items.Count > 0 && menu.Items[^1] is MenuFlyoutSeparator) menu.Items.RemoveAt(menu.Items.Count - 1);
@@ -96,7 +136,14 @@ internal static partial class Actions
     {
         menu.Items.Clear();
         if (Session.Daemon.Track is not { } track) return;
+        if (Session.FavoritesKnown)
+        {
+            var favorite = Session.IsFavorite(track.Key);
+            Add(menu, favorite ? "Remove from favorites" : "Add to favorites", favorite ? "\uEB52" : "\uEB51",
+                () => Session.SetFavorite(track.Key, !favorite));
+        }
         if (Session.CanEditPlaylists) AddPlaylistSubmenu(menu, [track]);
+        Extras.AddJamItems(menu, [track.Key]);
         if (Session.Capabilities.TrackRadio)
             Add(menu, "Start track radio", "\uE93E", () => Session.Daemon.Play(new QueueContext { TrackRadio = new QueueContext.Types.Key { Key_ = track.Key } }));
         if (Session.Capabilities.DontRecommend && !Session.IsFavorite(track.Key))
@@ -115,9 +162,25 @@ internal static partial class Actions
                 Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name });
             });
         Separate(menu);
+        if (Session.Capabilities.Downloads)
+            Add(menu, track.Offline ? "Remove download" : "Download", track.Offline ? "\uE74D" : "\uE896", () => _ = ChangeDownloadAsync(track));
+        if (Session.Capabilities.EditTags && track.Kind == TrackKind.Normal)
+            Add(menu, "Edit info…", "\uE70F", () => _ = EditMetadataAsync(track));
+        if (IsLocalFile(track))
+            Add(menu, "Reveal in Explorer", "\uE838", () => RevealInExplorer(track.Uid));
+        Add(menu, "Copy track info", "\uE8C8", () =>
+        {
+            if (TryCopyText(string.IsNullOrWhiteSpace(track.Artist) ? track.Title : $"{track.Artist} - {track.Title}"))
+                Session.Notify("Copied", InfoBarSeverity.Success);
+        });
         Add(menu, "Share", "\uE72D", () => _ = ShareAsync(track));
         Add(menu, "Song info", "\uE946", () => _ = ShowInfoAsync(track));
         AddRating(menu, track.Key);
+        if (Session.Capabilities.Rate)
+        {
+            Add(menu, "Like", "\uE8E1", () => _ = RateAsync(track.Key, Rating.Like));
+            Add(menu, "Dislike", "\uE8E0", () => _ = RateAsync(track.Key, Rating.Dislike));
+        }
         Separate(menu);
         AddSpeed(menu);
         AddSleepTimer(menu);
@@ -127,26 +190,35 @@ internal static partial class Actions
     {
         var menu = new MenuFlyout();
         if (items.Count == 0 || !Session.Daemon.Connected) return menu;
+        var tracks = items.Select(item => item.Track).ToArray();
         var keys = items[0].Owner.Keys(items);
-        Add(menu, "Play", "", () => Session.Daemon.Play(new QueueContext { Tracks = keys }));
-        Add(menu, "Play next", "", () => Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.PlayNext));
-        Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.Append));
+        Add(menu, "Play", "\uE768", () => Session.Daemon.Play(new QueueContext { Tracks = keys }));
+        Add(menu, "Play next", "\uE893", () => Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.PlayNext));
+        Add(menu, "Add to queue", "\uE710", () => Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.Append));
         Extras.AddJamItems(menu, keys.Keys.ToList());
-        if (Session.CanEditPlaylists) AddPlaylistSubmenu(menu, items.Select(item => item.Track).ToArray());
+        if (Session.CanEditPlaylists) AddPlaylistSubmenu(menu, tracks);
         if (Session.FavoritesKnown)
         {
-            Add(menu, "Add to favorites", "", () =>
-            {
-                foreach (var item in items) Session.SetFavorite(item.Key, true);
-            });
+            Separate(menu);
+            if (items.Any(item => !Session.IsFavorite(item.Key)))
+                Add(menu, "Add to favorites", "\uEB51", () => Session.SetFavorites(items.Select(i => i.Key), true));
+            if (items.Any(item => Session.IsFavorite(item.Key)))
+                Add(menu, "Remove from favorites", "\uEB52", () => Session.SetFavorites(items.Select(i => i.Key), false));
         }
         if (Session.Capabilities.Downloads)
-            Add(menu, "Download", "\uE896", () => _ = DownloadAsync(items.Select(item => item.Track).ToArray()));
+        {
+            Separate(menu);
+            if (tracks.Any(t => !t.Offline))
+                Add(menu, "Download", "\uE896", () => _ = DownloadAsync(tracks));
+            if (tracks.Any(t => t.Offline))
+                Add(menu, "Remove downloads", "\uE74D", () => _ = RemoveDownloadsAsync(tracks));
+        }
         if (Session.Capabilities.DeleteFromDisk)
         {
             Separate(menu);
-            Add(menu, "Delete", "\uE74D", () => _ = DeleteTracksAsync(items.Select(item => item.Track).ToArray()));
+            Add(menu, "Delete", "\uE74D", () => _ = DeleteTracksAsync(tracks));
         }
+        if (items.Count == 1) items[0].Owner.ExtraActions?.Invoke(menu, items[0]);
         return menu;
     }
 
@@ -156,8 +228,8 @@ internal static partial class Actions
     public static void AddPlaylistSubmenu(MenuFlyout menu, Func<Task<TrackInfo[]>> loadTracks)
     {
         var sourceId = Session.Source?.Id;
-        var submenu = new MenuFlyoutSubItem { Text = "Add to playlist", Icon = new FontIcon { Glyph = "" } };
-        var create = new MenuFlyoutItem { Text = "New playlist…", Icon = new FontIcon { Glyph = "" } };
+        var submenu = new MenuFlyoutSubItem { Text = WireText.T("Add to playlist"), Icon = new FontIcon { Glyph = "\uE8F4" } };
+        var create = new MenuFlyoutItem { Text = WireText.T("New playlist…"), Icon = new FontIcon { Glyph = "\uE710" } };
         create.Click += async (_, _) =>
         {
             try
@@ -235,7 +307,7 @@ internal static partial class Actions
 
     public static async Task<bool> DeletePlaylistAsync(PlaylistInfo playlist)
     {
-        if (!await Dialogs.ConfirmAsync($"Delete “{playlist.Name}”?",
+        if (!await Dialogs.ConfirmDestructiveAsync($"Delete “{playlist.Name}”?",
                 "The playlist is removed from your library. Its songs stay where they are.", "Delete")) return false;
         var deleted = await Session.Try(token => Session.Daemon.Api.DeletePlaylistAsync(
             new PlaylistId { Id = playlist.Id }, cancellationToken: token).ResponseAsync);
@@ -245,32 +317,32 @@ internal static partial class Actions
 
     public static void PlaylistMenu(MenuFlyout menu, PlaylistInfo playlist)
     {
-        Add(menu, "Play", "", () => Session.Daemon.Play(new QueueContext { Playlist = new QueueContext.Types.Id { Id_ = playlist.Id } }));
-        Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(
+        Add(menu, "Play", "\uE768", () => Session.Daemon.Play(new QueueContext { Playlist = new QueueContext.Types.Id { Id_ = playlist.Id } }));
+        Add(menu, "Add to queue", "\uE710", () => Session.Daemon.ChangeQueue(
             new QueueContext { Playlist = new QueueContext.Types.Id { Id_ = playlist.Id } }, QueueMode.Append));
         if (Session.Capabilities.PlaylistRadio)
-            Add(menu, "Start playlist radio", "", () => Session.Daemon.Play(new QueueContext
+            Add(menu, "Start playlist radio", "\uE93E", () => Session.Daemon.Play(new QueueContext
             {
                 PlaylistRadio = new QueueContext.Types.Id { Id_ = playlist.Id },
             }));
         if (!Session.CanEditPlaylists) return;
         Separate(menu);
-        Add(menu, "Rename…", "", () => _ = RenamePlaylistAsync(playlist));
-        if (Session.Capabilities.Folders) Add(menu, "Move to folder…", "", () => _ = MoveToFolderAsync(playlist));
-        Add(menu, "Delete", "", () => _ = DeletePlaylistAsync(playlist));
+        Add(menu, "Rename…", "\uE8AC", () => _ = RenamePlaylistAsync(playlist));
+        if (Session.Capabilities.Folders) Add(menu, "Move to folder…", "\uE8DE", () => _ = MoveToFolderAsync(playlist));
+        Add(menu, "Delete", "\uE74D", () => _ = DeletePlaylistAsync(playlist));
     }
 
     public static async Task MoveToFolderAsync(PlaylistInfo playlist)
     {
         var folders = Session.Playlists.Folders.Select(folder => new Choice<string>(folder.Name, folder.Id))
-            .Prepend(new Choice<string>("No folder", "")).ToArray();
+            .Prepend(new Choice<string>(WireText.T("No folder"), "")).ToArray();
         var original = Session.Playlists.Folders.FirstOrDefault(folder => folder.PlaylistIds.Contains(playlist.Id))?.Id ?? "";
         var picker = new ComboBox
         {
-            Header = "Folder", ItemsSource = folders, HorizontalAlignment = HorizontalAlignment.Stretch,
+            Header = WireText.T("Folder"), ItemsSource = folders, HorizontalAlignment = HorizontalAlignment.Stretch,
             SelectedItem = folders.FirstOrDefault(folder => folder.Value == original), MinWidth = 320,
         };
-        if (await Dialogs.Create($"Move “{playlist.Name}”", picker, "Move").ShowAsync() != ContentDialogResult.Primary ||
+        if (await Dialogs.ShowAsync(Dialogs.Create($"Move “{playlist.Name}”", picker, "Move")) != ContentDialogResult.Primary ||
             picker.SelectedItem is not Choice<string> selected || selected.Value == original) return;
         var move = new MovePlaylistRequest { PlaylistId = playlist.Id };
         if (selected.Value.Length > 0) move.FolderId = selected.Value;
@@ -288,13 +360,13 @@ internal static partial class Actions
             Separate(menu);
             var liked = actions.HasRating && actions.Rating == Rating.Like;
             var disliked = actions.HasRating && actions.Rating == Rating.Dislike;
-            Add(menu, liked ? "Remove like" : "Like", "", () => _ = RateAsync(actions.RateRef, liked ? Rating.None : Rating.Like));
-            Add(menu, disliked ? "Remove dislike" : "Dislike", "", () => _ = RateAsync(actions.RateRef, disliked ? Rating.None : Rating.Dislike));
+            Add(menu, liked ? "Remove like" : "Like", "\uE8E1", () => _ = RateAsync(actions.RateRef, liked ? Rating.None : Rating.Like));
+            Add(menu, disliked ? "Remove dislike" : "Dislike", "\uE8E0", () => _ = RateAsync(actions.RateRef, disliked ? Rating.None : Rating.Dislike));
         }
         if (capabilities.Save && actions.HasSaveRef)
         {
             var saved = actions.HasSaved && actions.Saved;
-            Add(menu, saved ? "Remove from library" : "Save to library", saved ? "" : "", async () =>
+            Add(menu, saved ? "Remove from library" : "Save to library", saved ? "\uE74D" : "\uE710", async () =>
             {
                 if (await Session.Try(token => Session.Daemon.Api.SaveAsync(new SaveRequest { ItemRef = actions.SaveRef, Saved = !saved }, cancellationToken: token).ResponseAsync))
                     Session.Notify(saved ? "Removed from your library" : "Saved to your library", InfoBarSeverity.Success);
@@ -303,14 +375,14 @@ internal static partial class Actions
         if (capabilities.Follow && actions.HasFollowRef)
         {
             var followed = actions.HasFollowed && actions.Followed;
-            Add(menu, followed ? "Unfollow" : "Follow", followed ? "" : "", async () =>
+            Add(menu, followed ? "Unfollow" : "Follow", followed ? "\uE8F8" : "\uE8FA", async () =>
             {
                 if (await Session.Try(token => Session.Daemon.Api.FollowAsync(new FollowRequest { ArtistRef = actions.FollowRef, Follow = !followed }, cancellationToken: token).ResponseAsync))
                     Session.Notify(followed ? "Unfollowed" : "Following", InfoBarSeverity.Success);
             });
         }
         if (capabilities.RemoveFromHistory && actions.HasHistoryToken)
-            Add(menu, "Remove from history", "", async () =>
+            Add(menu, "Remove from history", "\uE81C", async () =>
             {
                 if (await Session.Try(token => Session.Daemon.Api.RemoveFromHistoryAsync(new RemoveFromHistoryRequest { Token = actions.HistoryToken }, cancellationToken: token).ResponseAsync))
                     Session.Notify("Removed from your history");
@@ -365,8 +437,6 @@ internal static partial class Actions
                 {
                     if (first)
                     {
-                        // A refused replacement (all explicit, say) keeps the old queue, so the next page tries again
-                        // as long as no other Play superseded this invocation during the await; transport errors stop immediately.
                         var (ok, status, claimed) = await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Replace);
                         if (daemon.QueueGeneration != claimed) return;
                         expected = claimed;
@@ -439,23 +509,24 @@ internal static partial class Actions
             Session.Notify(missing, InfoBarSeverity.Warning);
             return;
         }
-        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-        package.SetText(url);
-        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-        Session.Notify("Link copied", InfoBarSeverity.Success);
+        if (TryCopyText(url))
+            Session.Notify("Link copied", InfoBarSeverity.Success);
     }
 
     public static async Task RateAsync(string itemRef, Rating rating)
     {
         if (await Session.Try(token => Session.Daemon.Api.RateAsync(new RateRequest { ItemRef = itemRef, Rating = rating }, cancellationToken: token).ResponseAsync))
+        {
+            if (rating is Rating.Like or Rating.None) Session.ApplyLocalFavorite(itemRef, rating == Rating.Like);
             Session.Notify(rating == Rating.Like ? "Liked" : rating == Rating.Dislike ? "Disliked" : "Rating removed");
+        }
     }
 
-    /// <summary>Tells the source not to suggest the playing song again, then moves on, as the GPUI player bar does.</summary>
+    /// <summary>Tells the source not to suggest the playing song again, then moves on if the call succeeded.</summary>
     public static async Task DontRecommendAsync(TrackInfo track)
     {
-        await Session.Try(token => Session.Daemon.Api.DontRecommendAsync(new DontRecommendRequest { Key = track.Key }, cancellationToken: token).ResponseAsync);
-        Session.Daemon.Next();
+        if (await Session.Try(token => Session.Daemon.Api.DontRecommendAsync(new DontRecommendRequest { Key = track.Key }, cancellationToken: token).ResponseAsync))
+            Session.Daemon.Next();
     }
 
     public static async Task DownloadAsync(TrackInfo[] tracks)
@@ -482,7 +553,7 @@ internal static partial class Actions
     public static async Task DeleteTracksAsync(TrackInfo[] tracks)
     {
         var what = tracks.Length == 1 ? $"“{tracks[0].Title}”" : $"{tracks.Length} songs";
-        if (!await Dialogs.ConfirmAsync($"Delete {what}?", "The files are deleted from this PC. This can't be undone.", "Delete")) return;
+        if (!await Dialogs.ConfirmDestructiveAsync($"Delete {what}?", "The files are deleted from this PC. This can't be undone.", "Delete")) return;
         var request = new DeleteTracksRequest { FromDisk = true };
         request.Keys.AddRange(tracks.Select(track => track.Key));
         if (await Session.Try(token => Session.Daemon.Api.DeleteTracksAsync(request, cancellationToken: token).ResponseAsync))
@@ -492,7 +563,7 @@ internal static partial class Actions
     public static async Task<bool> DeleteAlbumAsync(AlbumInfo album)
     {
         var disk = Session.Capabilities.DeleteFromDisk;
-        if (!await Dialogs.ConfirmAsync($"{(disk ? "Delete" : "Remove")} “{album.Title}”?",
+        if (!await Dialogs.ConfirmDestructiveAsync($"{(disk ? "Delete" : "Remove")} “{album.Title}”?",
                 disk ? "Its files are deleted from this PC. This can't be undone." : "It's removed from Kopuz's cache; the source keeps it.",
                 disk ? "Delete" : "Remove")) return false;
         return await Session.Try(token => Session.Daemon.Api.DeleteAlbumAsync(new DeleteAlbumRequest { Id = album.Id, FromDisk = disk },
@@ -527,7 +598,7 @@ internal static partial class Actions
                     Target = target, ContentType = type, Bytes = ByteString.CopyFrom(bytes),
                 }, cancellationToken: token).ResponseAsync))
             {
-                Art.Clear();
+                ClearArtworkTarget(target);
                 Session.Notify("Cover updated", InfoBarSeverity.Success);
             }
         }
@@ -541,9 +612,21 @@ internal static partial class Actions
     {
         if (await Session.Try(token => Session.Daemon.Api.RemoveArtworkAsync(target, cancellationToken: token).ResponseAsync))
         {
-            Art.Clear();
+            ClearArtworkTarget(target);
             Session.Notify("Cover removed");
         }
+    }
+
+    private static void ClearArtworkTarget(ArtworkTarget target)
+    {
+        var prefix = target.EntityCase switch
+        {
+            ArtworkTarget.EntityOneofCase.Album => $"album:{target.Album}",
+            ArtworkTarget.EntityOneofCase.ArtistKey => $"artist:{target.ArtistKey}",
+            ArtworkTarget.EntityOneofCase.Playlist => $"playlist:{target.Playlist}",
+            _ => null,
+        };
+        Art.Clear(prefix);
     }
 
     /// <summary>Everything the daemon knows about a song, read-only, with a way into the editor where tags can change.</summary>
@@ -560,7 +643,7 @@ internal static partial class Actions
             if (string.IsNullOrWhiteSpace(value)) return;
             var row = facts.RowDefinitions.Count;
             facts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var name = new TextBlock { Text = label, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") };
+            var name = new TextBlock { Text = WireText.T(label), Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") };
             var text = new TextBlock { Name = "MetaValue", Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
             Grid.SetRow(name, row);
             Grid.SetRow(text, row);
@@ -573,13 +656,13 @@ internal static partial class Actions
         Fact("Album", track.Album);
         Fact("Track", track.HasTrackNumber ? track.TrackNumber.ToString() : null);
         Fact("Disc", track.HasDiscNumber ? track.DiscNumber.ToString() : null);
-        Fact("Length", track.HasDurationMs ? Format.Duration(track.DurationMs) : null);
+        Fact("Length", track.HasDurationMs && track.DurationMs > 0 ? Format.Duration(track.DurationMs) : null);
         Fact("Format", track.HasFormat ? track.Format : null);
         Fact("Sample rate", track.Khz > 0 ? $"{track.Khz / 1000.0:0.#} kHz" : null);
         Fact("Bit depth", track.BitDepth > 0 ? $"{track.BitDepth}-bit" : null);
         Fact("Bitrate", track.Bitrate > 0 ? $"{track.Bitrate} kbps" : null);
         Fact("Plays", track.HasPlays ? track.Plays : null);
-        Fact("Downloaded", track.Offline ? "Yes" : track.Cached ? "Cached" : null);
+        Fact("Downloaded", track.Offline ? WireText.T("Yes") : track.Cached ? WireText.T("Cached") : null);
         Fact("MusicBrainz release", track.HasMusicbrainzReleaseId ? track.MusicbrainzReleaseId : null);
         Fact("MusicBrainz recording", track.HasMusicbrainzRecordingId ? track.MusicbrainzRecordingId : null);
         Fact("MusicBrainz track", track.HasMusicbrainzTrackId ? track.MusicbrainzTrackId : null);
@@ -587,12 +670,20 @@ internal static partial class Actions
         var body = new StackPanel
         {
             Spacing = 16, MinWidth = 420,
-            Children = { new Border { Width = 120, Height = 120, CornerRadius = new CornerRadius(8), Child = cover,
-                Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush") }, facts },
+            Children =
+            {
+                new Border
+                {
+                    Width = 120, Height = 120, CornerRadius = new CornerRadius(8), Child = cover,
+                    Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush"),
+                },
+                facts,
+            },
         };
         var editable = Session.Capabilities.EditTags && track.Kind == TrackKind.Normal;
         var dialog = Dialogs.Create("Song info", new ScrollViewer { Content = body, MaxHeight = 520 }, editable ? "Edit…" : "", "Close");
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && editable) await EditMetadataAsync(track);
+        dialog.DefaultButton = ContentDialogButton.Close;
+        if (await Dialogs.ShowAsync(dialog) == ContentDialogResult.Primary && editable) await EditMetadataAsync(track);
     }
 
     public static async Task ChangeDownloadAsync(TrackInfo track)
@@ -659,11 +750,11 @@ internal static partial class Actions
 
     public static async Task EditMetadataAsync(TrackInfo track)
     {
-        var title = new TextBox { Header = "Title", Text = track.Title };
-        var artist = new TextBox { Header = "Artist", Text = track.Artist };
-        var album = new TextBox { Header = "Album", Text = track.Album };
-        var number = NumberField("Track", track.HasTrackNumber ? track.TrackNumber : null);
-        var disc = NumberField("Disc", track.HasDiscNumber ? track.DiscNumber : null);
+        var title = new TextBox { Header = WireText.T("Title"), Text = track.Title };
+        var artist = new TextBox { Header = WireText.T("Artist"), Text = track.Artist };
+        var album = new TextBox { Header = WireText.T("Album"), Text = track.Album };
+        var number = new TextBox { Header = WireText.T("Track"), Text = track.HasTrackNumber ? track.TrackNumber.ToString() : "", PlaceholderText = "1" };
+        var disc = new TextBox { Header = WireText.T("Disc"), Text = track.HasDiscNumber ? track.DiscNumber.ToString() : "", PlaceholderText = "1" };
         var numbers = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() } };
         Grid.SetColumn(disc, 1);
         numbers.Children.Add(number);
@@ -677,9 +768,9 @@ internal static partial class Actions
             Width = 96, Height = 96, CornerRadius = new CornerRadius(6), Child = cover,
             Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush"),
         };
-        var coverNote = new TextBlock { Text = track.Artwork is null ? "No cover" : "Current cover", Opacity = .7 };
-        var choose = new Button { Content = "Choose image…" };
-        var remove = new Button { Content = "Remove", IsEnabled = track.Artwork is not null };
+        var coverNote = new TextBlock { Text = WireText.T(track.Artwork is null ? "No cover" : "Current cover"), Opacity = .7 };
+        var choose = new Button { Content = WireText.T("Choose image…") };
+        var remove = new Button { Content = WireText.T("Remove"), IsEnabled = track.Artwork is not null };
         StorageFile? file = null;
         var removeCover = false;
         choose.Click += async (_, _) =>
@@ -687,6 +778,12 @@ internal static partial class Actions
             try
             {
                 if (await Dialogs.PickImageAsync() is not { } selected) return;
+                var props = await selected.GetBasicPropertiesAsync();
+                if (props.Size is 0 or > MaxImageBytes)
+                {
+                    coverNote.Text = WireText.T("Choose an image no larger than 3.9 MB.");
+                    return;
+                }
                 file = selected;
                 removeCover = false;
                 remove.IsEnabled = true;
@@ -697,7 +794,7 @@ internal static partial class Actions
                 Art.SetKey(cover, null);
                 cover.Source = preview;
             }
-            catch (System.Runtime.InteropServices.COMException error)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
             {
                 coverNote.Text = error.Message;
             }
@@ -708,7 +805,7 @@ internal static partial class Actions
             removeCover = track.Artwork is not null;
             Art.SetKey(cover, null);
             cover.Source = null;
-            coverNote.Text = removeCover ? "The cover will be removed" : "No cover";
+            coverNote.Text = WireText.T(removeCover ? "The cover will be removed" : "No cover");
             remove.IsEnabled = false;
         };
         var coverRow = new StackPanel
@@ -721,17 +818,43 @@ internal static partial class Actions
             },
         };
         var body = new StackPanel { Spacing = 12, MinWidth = 400, Children = { coverRow, title, artist, album, numbers } };
+        if (track.Credits.Count > 1)
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = WireText.T("Changing Artist replaces all artist credits on this file."),
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
         var saved = await Dialogs.EditAsync("Edit info", body, async token =>
         {
-            if (!ValidNumber(number.Value) || !ValidNumber(disc.Value)) return "Track and disc numbers must be whole numbers.";
+            if (!TryParsePositiveUint(number.Text, out var parsedTrack)) return "Track number must be a positive whole number.";
+            if (!TryParsePositiveUint(disc.Text, out var parsedDisc)) return "Disc number must be a positive whole number.";
             var patch = new TrackMetadataPatch { Key = track.Key };
-            if (title.Text != track.Title) patch.Title = title.Text;
-            if (artist.Text != track.Artist) patch.Artist = artist.Text;
-            if (album.Text != track.Album) patch.Album = album.Text;
-            if (double.IsNaN(number.Value)) patch.UnsetTrackNumber = track.HasTrackNumber;
-            else if (!track.HasTrackNumber || number.Value != track.TrackNumber) patch.TrackNumber = (uint)number.Value;
-            if (double.IsNaN(disc.Value)) patch.UnsetDiscNumber = track.HasDiscNumber;
-            else if (!track.HasDiscNumber || disc.Value != track.DiscNumber) patch.DiscNumber = (uint)disc.Value;
+            var newTitle = title.Text.Trim();
+            var newArtist = artist.Text.Trim();
+            var newAlbum = album.Text.Trim();
+            if (newTitle != track.Title) patch.Title = newTitle;
+            if (newArtist != track.Artist) patch.Artist = newArtist;
+            if (newAlbum != track.Album) patch.Album = newAlbum;
+            if (parsedTrack is null)
+            {
+                if (track.HasTrackNumber) patch.UnsetTrackNumber = true;
+            }
+            else if (!track.HasTrackNumber || parsedTrack.Value != track.TrackNumber)
+            {
+                patch.TrackNumber = parsedTrack.Value;
+            }
+            if (parsedDisc is null)
+            {
+                if (track.HasDiscNumber) patch.UnsetDiscNumber = true;
+            }
+            else if (!track.HasDiscNumber || parsedDisc.Value != track.DiscNumber)
+            {
+                patch.DiscNumber = parsedDisc.Value;
+            }
             if (file is { } selected)
             {
                 try
@@ -753,17 +876,29 @@ internal static partial class Actions
                 await Session.Daemon.Api.UpdateTrackMetadataAsync(patch, cancellationToken: token);
             return null;
         });
-        if (saved && (file is not null || removeCover)) Art.Clear();
+        if (saved && (file is not null || removeCover))
+        {
+            Art.Clear($"track:{track.Key}");
+            if (track.AlbumId.Length > 0) Art.Clear($"album:{track.AlbumId}");
+        }
     }
 
-    private static NumberBox NumberField(string label, uint? value) => new()
+    private static bool TryParsePositiveUint(string input, out uint? value)
     {
-        Header = label, Minimum = 0, Maximum = uint.MaxValue, Value = value is uint number ? number : double.NaN,
-        SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-    };
-
-    private static bool ValidNumber(double value) =>
-        double.IsNaN(value) || value >= 0 && value <= uint.MaxValue && value == Math.Truncate(value);
+        var trimmed = input.Trim();
+        if (trimmed.Length == 0)
+        {
+            value = null;
+            return true;
+        }
+        if (uint.TryParse(trimmed, out var parsed) && parsed >= 1)
+        {
+            value = parsed;
+            return true;
+        }
+        value = null;
+        return false;
+    }
 }
 
 internal static class Tiles
@@ -773,25 +908,25 @@ internal static class Tiles
         Title = album.Title,
         Subtitle = Format.Join(album.Artist, album.Year > 0 ? album.Year.ToString() : null),
         ArtKey = Art.For(album),
-        Glyph = "",
+        Glyph = "\uE93C",
         Value = album,
         Open = () => Session.Navigate(typeof(Pages.DetailPage), new Detail.Album(album.Id, album)),
         Play = () => Session.Daemon.Play(new QueueContext { Album = new QueueContext.Types.Id { Id_ = album.Id } }),
         Menu = menu =>
         {
             var context = new QueueContext { Album = new QueueContext.Types.Id { Id_ = album.Id } };
-            Actions.Add(menu, "Play", "", () => Session.Daemon.Play(context));
-            Actions.Add(menu, "Play next", "", () => Session.Daemon.ChangeQueue(context, QueueMode.PlayNext));
-            Actions.Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(context, QueueMode.Append));
+            Actions.Add(menu, "Play", "\uE768", () => Session.Daemon.Play(context));
+            Actions.Add(menu, "Play next", "\uE893", () => Session.Daemon.ChangeQueue(context, QueueMode.PlayNext));
+            Actions.Add(menu, "Add to queue", "\uE710", () => Session.Daemon.ChangeQueue(context, QueueMode.Append));
             if (Session.Capabilities.AlbumRadio)
-                Actions.Add(menu, "Start album radio", "", () => Session.Daemon.Play(new QueueContext
+                Actions.Add(menu, "Start album radio", "\uE93E", () => Session.Daemon.Play(new QueueContext
                 {
                     AlbumRadio = new QueueContext.Types.Id { Id_ = album.Id },
                 }));
             if (album.HasArtistKey)
             {
                 Actions.Separate(menu);
-                Actions.Add(menu, "Go to artist", "", () => Session.Navigate(typeof(Pages.ArtistPage),
+                Actions.Add(menu, "Go to artist", "\uE77B", () => Session.Navigate(typeof(Pages.ArtistPage),
                     new ArtistInfo { Key = album.ArtistKey, Name = album.Artist }));
             }
         },
@@ -802,7 +937,7 @@ internal static class Tiles
         Title = artist.Name,
         Subtitle = artist.AlbumCount > 0 ? Format.Count(artist.AlbumCount, "album") : artist.TrackCount > 0 ? Format.Count(artist.TrackCount, "song") : "",
         ArtKey = artist.Artwork is null ? null : Art.For(artist),
-        Glyph = "",
+        Glyph = "\uE77B",
         Round = true,
         Value = artist,
         Open = () => Session.Navigate(typeof(Pages.ArtistPage), artist),
@@ -810,11 +945,11 @@ internal static class Tiles
         Menu = menu =>
         {
             if (artist.Key.Length == 0) return;
-            Actions.Add(menu, "Play", "", () => Session.Daemon.Play(new QueueContext { ArtistKey = artist.Key }));
-            Actions.Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(new QueueContext { ArtistKey = artist.Key }, QueueMode.Append));
+            Actions.Add(menu, "Play", "\uE768", () => Session.Daemon.Play(new QueueContext { ArtistKey = artist.Key }));
+            Actions.Add(menu, "Add to queue", "\uE710", () => Session.Daemon.ChangeQueue(new QueueContext { ArtistKey = artist.Key }, QueueMode.Append));
             Actions.Add(menu, "Refresh artwork", "\uE72C", () => _ = Extras.RefreshArtistArtworkAsync(artist.Key));
             if (Session.Capabilities.ArtistRadio)
-                Actions.Add(menu, "Start artist radio", "", () => Session.Daemon.Play(new QueueContext
+                Actions.Add(menu, "Start artist radio", "\uE93E", () => Session.Daemon.Play(new QueueContext
                 {
                     ArtistRadio = new QueueContext.Types.Key { Key_ = artist.Key },
                 }));
@@ -826,7 +961,7 @@ internal static class Tiles
         Title = playlist.Name,
         Subtitle = Format.Count(playlist.TrackKeys.Count, "song"),
         ArtKey = Art.For(playlist),
-        Glyph = "",
+        Glyph = "\uE8FD",
         Value = playlist,
         Open = () => Session.Navigate(typeof(Pages.DetailPage), new Detail.Playlist(playlist.Id)),
         Play = () => Session.Daemon.Play(new QueueContext { Playlist = new QueueContext.Types.Id { Id_ = playlist.Id } }),
@@ -837,13 +972,13 @@ internal static class Tiles
     {
         Title = folder.Name,
         Subtitle = Format.Count(folder.PlaylistIds.Count, "playlist"),
-        Glyph = "",
+        Glyph = "\uE8B7",
         Value = folder,
         Open = () => Session.Navigate(typeof(Pages.PlaylistsPage), folder.Id),
         Menu = menu =>
         {
             if (!Session.CanEditPlaylists) return;
-            Actions.Add(menu, "Rename…", "", async () =>
+            Actions.Add(menu, "Rename…", "\uE8AC", async () =>
             {
                 var name = await Dialogs.AskNameAsync("Rename folder", "Folder name", folder.Name, "Rename");
                 if (name is null) return;
@@ -851,9 +986,9 @@ internal static class Tiles
                     new RenamePlaylistFolderRequest { Id = folder.Id, Name = name }, cancellationToken: token).ResponseAsync);
                 await Session.RefreshPlaylistsAsync();
             });
-            Actions.Add(menu, "Delete", "", async () =>
+            Actions.Add(menu, "Delete", "\uE74D", async () =>
             {
-                if (!await Dialogs.ConfirmAsync($"Delete “{folder.Name}”?", "Its playlists go back to the main list.", "Delete")) return;
+                if (!await Dialogs.ConfirmDestructiveAsync($"Delete “{folder.Name}”?", "Its playlists go back to the main list.", "Delete")) return;
                 await Session.Try(token => Session.Daemon.Api.DeletePlaylistFolderAsync(
                     new PlaylistFolderId { Id = folder.Id }, cancellationToken: token).ResponseAsync);
                 await Session.RefreshPlaylistsAsync();
@@ -876,10 +1011,10 @@ internal static class Tiles
                 Menu = menu =>
                 {
                     var single = new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } };
-                    Actions.Add(menu, "Play next", "", () => Session.Daemon.ChangeQueue(single, QueueMode.PlayNext));
-                    Actions.Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(single, QueueMode.Append));
+                    Actions.Add(menu, "Play next", "\uE893", () => Session.Daemon.ChangeQueue(single, QueueMode.PlayNext));
+                    Actions.Add(menu, "Add to queue", "\uE710", () => Session.Daemon.ChangeQueue(single, QueueMode.Append));
                     if (Session.CanEditPlaylists) Actions.AddPlaylistSubmenu(menu, [track]);
-                    Actions.Add(menu, "Share", "", () => _ = Actions.ShareAsync(track));
+                    Actions.Add(menu, "Share", "\uE72D", () => _ = Actions.ShareAsync(track));
                     Actions.CatalogActionsMenu(menu, item.Actions);
                 },
             };
@@ -893,19 +1028,19 @@ internal static class Tiles
             Round = item.Kind == CatalogItemKind.CatalogItemArtist,
             Glyph = item.Kind switch
             {
-                CatalogItemKind.CatalogItemArtist => "",
-                CatalogItemKind.CatalogItemPlaylist => "",
-                CatalogItemKind.CatalogItemAlbum => "",
-                CatalogItemKind.CatalogItemPodcast => "",
-                CatalogItemKind.CatalogItemMood => "",
-                _ => "",
+                CatalogItemKind.CatalogItemArtist => "\uE77B",
+                CatalogItemKind.CatalogItemPlaylist => "\uE8FD",
+                CatalogItemKind.CatalogItemAlbum => "\uE93C",
+                CatalogItemKind.CatalogItemPodcast => "\uE720",
+                CatalogItemKind.CatalogItemMood => "\uE8EC",
+                _ => "\uE8D6",
             },
             Value = item,
             Open = () => Session.Navigate(typeof(Pages.DetailPage), new Detail.Catalog(item.Kind, item.Id, item.Title)),
             Play = playable ? () => _ = Actions.PlayCatalogAsync(item.Kind, item.Id) : null,
             Menu = menu =>
             {
-                if (playable) Actions.Add(menu, "Play", "", () => _ = Actions.PlayCatalogAsync(item.Kind, item.Id));
+                if (playable) Actions.Add(menu, "Play", "\uE768", () => _ = Actions.PlayCatalogAsync(item.Kind, item.Id));
                 Actions.CatalogActionsMenu(menu, item.Actions);
             },
         };
@@ -913,10 +1048,10 @@ internal static class Tiles
 
     public static Tile Station(RadioStationInfo station, Action<RadioStationInfo, RadioStreamInfo> play, Action<MenuFlyout> menu) => new()
     {
-        Title = station.Name,
+        Title = WireText.Key(station.Name),
         Subtitle = station.Description.Length > 0 ? WireText.Key(station.Description) : string.Join(", ", station.Tags.Take(3)),
         ArtKey = Art.For(station),
-        Glyph = "",
+        Glyph = "\uEC05",
         Value = station,
         Open = () => play(station, station.Streams[0]),
         Play = () => play(station, station.Streams[0]),
@@ -935,7 +1070,7 @@ internal static class Tiles
     public static Tile Genre(string genre) => new()
     {
         Title = genre,
-        Glyph = "",
+        Glyph = "\uE8D6",
         Wash = Washes[(int)((uint)genre.Aggregate(17, (hash, letter) => hash * 31 + char.ToLowerInvariant(letter)) % Washes.Length)],
         Value = genre,
         Open = () => Session.Navigate(typeof(Pages.DetailPage), new Detail.Genre(genre)),

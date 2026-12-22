@@ -22,11 +22,8 @@ public sealed partial class AlbumsPage : GridPage
     {
         SetOrders();
         ClearCommands();
-        AddCommand("Shuffle all", "", () =>
-        {
-            Session.Daemon.SetMode(new SetMode { Shuffle = true });
-            Session.Daemon.Play(new QueueContext { Filter = new TrackFilter() });
-        });
+        AddCommand("Shuffle all", "\uE8B1", () =>
+            Session.Daemon.Play(new QueueContext { Filter = new TrackFilter() }, shuffle: true));
         var query = new AlbumQuery();
         if (Query.Length > 0) query.Search = Query;
         query.Sort.Add(new AlbumOrder
@@ -49,7 +46,7 @@ public sealed partial class AlbumsPage : GridPage
             return (page.Albums.Select(Tiles.Album).ToList(), offset + (uint)page.Albums.Count < page.Total);
         }, token);
         ShowFeed(feed, "album", () => Query.Length > 0 ? NoMatches() :
-            Message("", "No albums yet", "Albums show up here once Kopuz has read your music.",
+            Message("\uE93C", "No albums yet", "Albums show up here once Kopuz has read your music.",
                 ("Add a music folder", () => _ = Actions.AddMusicFolderAsync(), true)));
         return feed.LoadNextAsync();
     }
@@ -93,7 +90,7 @@ public sealed partial class ArtistsPage : GridPage
             return (page.Artists.Select(Tiles.Artist).ToList(), offset + (uint)page.Artists.Count < page.Total);
         }, token);
         ShowFeed(feed, "artist", () => Query.Length > 0 ? NoMatches() :
-            Message("", "No artists yet", "Artists show up here once Kopuz has read your music."));
+            Message("\uE77B", "No artists yet", "Artists show up here once Kopuz has read your music."));
         return feed.LoadNextAsync();
     }
 }
@@ -115,12 +112,14 @@ public sealed partial class GenresPage : GridPage
         var tiles = genres.Genres.Where(genre => genre.Length > 0 && genre.Contains(Query, StringComparison.CurrentCultureIgnoreCase))
             .OrderBy(genre => genre, StringComparer.CurrentCultureIgnoreCase).Select(Tiles.Genre).ToList();
         ShowTiles(tiles, "genre", () => Query.Length > 0 ? NoMatches() :
-            Message("", "No genres yet", "Genres come from your songs' tags."));
+            Message("\uE8EC", "No genres yet", "Genres come from your songs' tags."));
     }
 }
 
 public sealed partial class PlaylistsPage : GridPage
 {
+    private string? _lastFolder;
+
     public PlaylistsPage()
     {
         Title = "Playlists";
@@ -133,28 +132,49 @@ public sealed partial class PlaylistsPage : GridPage
 
     protected override bool ReloadsOnPlaylists => true;
 
+    protected override void ApplyParameter(object? parameter)
+    {
+        base.ApplyParameter(parameter);
+        var next = parameter as string;
+        if (!string.Equals(_lastFolder, next, StringComparison.Ordinal))
+        {
+            _lastFolder = next;
+            ClearFilter();
+        }
+    }
+
     protected override async Task LoadAsync(CancellationToken token)
     {
         SetOrders();
         await Task.CompletedTask;
         var catalog = Session.Playlists;
         var folder = Folder is { } id ? catalog.Folders.FirstOrDefault(entry => entry.Id == id) : null;
-        if (folder is not null) SetDataTitle(folder.Name);
-        else Title = "Playlists";
+        if (folder is not null)
+        {
+            SetBreadcrumbs((WireText.T("Playlists"), () => Session.Navigate(typeof(PlaylistsPage))), (folder.Name, null));
+            SetDataTitle(folder.Name);
+        }
+        else
+        {
+            SetBreadcrumbs();
+            Title = "Playlists";
+        }
         ClearCommands();
         if (Session.CanEditPlaylists)
         {
-            AddCommand("New playlist", "", () => _ = CreateHere(), accent: true);
+            AddCommand("New playlist", "\uE710", () => _ = CreateHere(), accent: true);
             AddCommand("Import file…", "\uE8E5", async () => { if (await Imports.PlaylistFileAsync() is { } made) Session.Navigate(typeof(DetailPage), new Detail.Playlist(made)); });
             AddCommand("Import from link…", "\uE71B", async () => { if (await Imports.PlaylistLinkAsync() is { } made) Session.Navigate(typeof(DetailPage), new Detail.Playlist(made)); });
             if (Session.Capabilities.Folders && folder is null)
-                AddCommand("New folder", "", async () =>
+                AddCommand("New folder", "\uE8F4", async () =>
                 {
                     var name = await Dialogs.AskNameAsync("New folder", "Folder name", "", "Create");
                     if (name is null) return;
-                    await Session.Try(cancel => Session.Daemon.Api.CreatePlaylistFolderAsync(new CreatePlaylistFolderRequest { Name = name },
-                        cancellationToken: cancel).ResponseAsync);
-                    Reload();
+                    if (await Session.Try(cancel => Session.Daemon.Api.CreatePlaylistFolderAsync(new CreatePlaylistFolderRequest { Name = name },
+                        cancellationToken: cancel).ResponseAsync))
+                    {
+                        await Session.RefreshPlaylistsAsync();
+                    }
                 });
         }
         IEnumerable<PlaylistInfo> playlists = catalog.Playlists;
@@ -163,15 +183,21 @@ public sealed partial class PlaylistsPage : GridPage
         {
             playlists = playlists.Where(playlist => folder.PlaylistIds.Contains(playlist.Id));
         }
-        else if (Session.Capabilities.Folders && Query.Length == 0)
+        else if (Session.Capabilities.Folders)
         {
-            tiles.AddRange(catalog.Folders.Select(Tiles.Folder));
-            var filed = catalog.Folders.SelectMany(entry => entry.PlaylistIds).ToHashSet(StringComparer.Ordinal);
-            playlists = playlists.Where(playlist => !filed.Contains(playlist.Id));
+            var matchingFolders = Query.Length == 0
+                ? catalog.Folders
+                : catalog.Folders.Where(entry => entry.Name.Contains(Query, StringComparison.CurrentCultureIgnoreCase));
+            tiles.AddRange(matchingFolders.Select(Tiles.Folder));
+            if (Query.Length == 0)
+            {
+                var filed = catalog.Folders.SelectMany(entry => entry.PlaylistIds).ToHashSet(StringComparer.Ordinal);
+                playlists = playlists.Where(playlist => !filed.Contains(playlist.Id));
+            }
         }
         tiles.AddRange(playlists.Where(playlist => playlist.Name.Contains(Query, StringComparison.CurrentCultureIgnoreCase)).Select(Tiles.Playlist));
         ShowTiles(tiles, "playlist", () => Query.Length > 0 ? NoMatches() :
-            Message("", "No playlists yet", "Make one, then add songs to it from any song's menu.",
+            Message("\uE90B", "No playlists yet", "Make one, then add songs to it from any song's menu.",
                 Session.CanEditPlaylists ? [("New playlist", () => _ = CreateHere(), true)] : []));
 
         // Both New playlist actions create in the folder shown and open what they made.

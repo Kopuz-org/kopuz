@@ -14,7 +14,7 @@
                 <StackPanel>
                     <Grid x:Name="Hero" MinHeight="300">
                         <!-- Sized to the content in code: a filling square cover in an unbounded header would grow as tall as the page is wide. -->
-                        <Grid x:Name="Wash" Height="300" VerticalAlignment="Top" IsHitTestVisible="False">
+                        <Grid x:Name="Wash" Height="300" VerticalAlignment="Top" HorizontalAlignment="Stretch" IsHitTestVisible="False">
                             <Grid Opacity="0">
                                 <Grid x:Name="WashSource">
                                     <Image x:Name="Backdrop" Stretch="UniformToFill" kopuz:Art.Size="32" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
@@ -27,14 +27,17 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Border x:Name="CoverFrame" Width="232" Height="232" CornerRadius="{StaticResource CoverRadius}" VerticalAlignment="Bottom"
-                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                                <Grid>
-                                    <FontIcon x:Name="CoverGlyph" Glyph="&#xE93C;" FontSize="64" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                    <Image x:Name="Cover" Stretch="UniformToFill" kopuz:Art.Size="464" AutomationProperties.AccessibilityView="Raw" />
-                                </Grid>
-                            </Border>
+                            <Button x:Name="CoverButton" Padding="0" Background="Transparent" BorderThickness="0"
+                                    VerticalAlignment="Bottom" Click="OnCoverClick" AutomationProperties.Name="View cover art" ToolTipService.ToolTip="View cover art">
+                                <Border x:Name="CoverFrame" Width="232" Height="232" CornerRadius="{StaticResource CoverRadius}"
+                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Grid>
+                                        <FontIcon x:Name="CoverGlyph" Glyph="&#xE93C;" FontSize="64" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        <Image x:Name="Cover" Stretch="UniformToFill" kopuz:Art.Size="464" AutomationProperties.AccessibilityView="Raw" />
+                                    </Grid>
+                                </Border>
+                            </Button>
                             <StackPanel x:Name="Facts" Grid.Column="1" VerticalAlignment="Bottom" Spacing="6">
                                 <TextBlock x:Name="KindText" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -46,26 +49,36 @@
                                 <TextBlock x:Name="MetaText" Style="{StaticResource Secondary}" />
                                 <TextBlock x:Name="DescriptionText" Style="{StaticResource Secondary}" TextWrapping="Wrap" MaxLines="3"
                                            TextTrimming="CharacterEllipsis" Visibility="Collapsed" MaxWidth="720" HorizontalAlignment="Left" />
-                                <StackPanel x:Name="Commands" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
-                                    <Button x:Name="PlayButton" Style="{StaticResource AccentButtonStyle}" Click="OnPlay" Padding="20,7">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon Glyph="&#xF5B0;" FontSize="14" />
-                                            <TextBlock Text="Play" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button x:Name="ShuffleButton" Click="OnShuffle">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon Glyph="&#xE8B1;" FontSize="14" />
-                                            <TextBlock Text="Shuffle" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button x:Name="QueueButton" Click="OnQueue" VerticalAlignment="Stretch" AutomationProperties.Name="Add to queue" ToolTipService.ToolTip="Add to queue">
-                                        <FontIcon Glyph="&#xE710;" FontSize="14" />
-                                    </Button>
-                                    <Button x:Name="MoreButton" Click="OnMore" VerticalAlignment="Stretch" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
-                                        <FontIcon Glyph="&#xE712;" FontSize="14" />
-                                    </Button>
-                                </StackPanel>
+                                <HyperlinkButton x:Name="DescriptionMore" Content="Read more" Padding="0" Visibility="Collapsed" Click="OnDescriptionMore" />
+                                <Grid Margin="0,12,0,0" ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel x:Name="Commands" Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="PlayButton" Style="{StaticResource AccentButtonStyle}" Click="OnPlay" Padding="20,7">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon Glyph="&#xF5B0;" FontSize="14" />
+                                                <TextBlock Text="Play" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ShuffleButton" Click="OnShuffle">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon Glyph="&#xE8B1;" FontSize="14" />
+                                                <TextBlock Text="Shuffle" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="QueueButton" Click="OnQueue" VerticalAlignment="Stretch" AutomationProperties.Name="Add to queue" ToolTipService.ToolTip="Add to queue">
+                                            <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                        </Button>
+                                        <Button x:Name="MoreButton" Click="OnMore" VerticalAlignment="Stretch" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                                            <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                        </Button>
+                                    </StackPanel>
+                                    <AutoSuggestBox x:Name="FilterBox" Grid.Column="1" Width="210" VerticalAlignment="Center" Visibility="Collapsed"
+                                                    QueryIcon="Filter" PlaceholderText="Filter tracks" TextChanged="OnFilterChanged"
+                                                    AutomationProperties.Name="Filter tracks" />
+                                </Grid>
                             </StackPanel>
                         </Grid>
                     </Grid>

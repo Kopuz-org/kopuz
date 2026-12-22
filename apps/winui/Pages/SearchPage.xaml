@@ -3,11 +3,12 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Kopuz.Pages"
-    xmlns:controls="using:Kopuz.Controls">
+    xmlns:controls="using:Kopuz.Controls"
+    NavigationCacheMode="Enabled">
 
     <ListView x:Name="List" SelectionMode="Extended" IsItemClickEnabled="False"
               ItemContainerStyle="{StaticResource TrackListItem}" ItemTemplate="{StaticResource TrackTemplate}"
-              AutomationProperties.Name="Songs">
+              KeyDown="OnListKeyDown" AutomationProperties.Name="Songs">
         <ListView.Header>
             <StackPanel Spacing="20" Padding="0,28,0,0">
                 <StackPanel Padding="{StaticResource PagePadding}" Spacing="6">
@@ -21,8 +22,10 @@
             </StackPanel>
         </ListView.Header>
         <ListView.Footer>
-            <Button x:Name="MoreButton" Content="Show more results" HorizontalAlignment="Center" Margin="0,16,0,40"
-                    Visibility="Collapsed" Click="OnMore" />
+            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center" Margin="0,16,0,40">
+                <ProgressRing x:Name="MoreRing" Width="20" Height="20" IsActive="False" Visibility="Collapsed" />
+                <Button x:Name="MoreButton" Content="Show more results" Visibility="Collapsed" Click="OnMore" />
+            </StackPanel>
         </ListView.Footer>
     </ListView>
 </local:KopuzPage>

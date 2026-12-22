@@ -27,11 +27,11 @@
             </StackPanel>
             <Button x:Name="LeftButton" Grid.Column="2" Style="{StaticResource SubtleButton}" Click="OnLeft" IsEnabled="False"
                     AutomationProperties.Name="Scroll back" ToolTipService.ToolTip="Scroll back">
-                <FontIcon Glyph="&#xE76B;" FontSize="12" />
+                <FontIcon Glyph="&#xE76B;" FontSize="12" MirroredWhenRightToLeft="True" />
             </Button>
             <Button x:Name="RightButton" Grid.Column="3" Style="{StaticResource SubtleButton}" Click="OnRight"
                     AutomationProperties.Name="Scroll forward" ToolTipService.ToolTip="Scroll forward">
-                <FontIcon Glyph="&#xE76C;" FontSize="12" />
+                <FontIcon Glyph="&#xE76C;" FontSize="12" MirroredWhenRightToLeft="True" />
             </Button>
         </Grid>
         <GridView x:Name="Items" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnItemClick"

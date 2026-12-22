@@ -3,10 +3,13 @@ using Grpc.Core;
 using Kopuz.Controls;
 using Kopuz.V1;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using Windows.System;
+using Windows.UI.Core;
 using Color = Windows.UI.Color;
 using Page = Kopuz.V1.Page;
 
@@ -17,12 +20,16 @@ public sealed partial class DetailPage : KopuzPage
 {
     private const uint PageSize = 200;
     private TrackSet? _set;
+    private List<TrackItem> _allItems = [];
     private Func<QueueContext>? _context;
     private Action<MenuFlyout>? _menu;
     private string? _artistKey;
+    private string? _artKey;
     private string? _continuation;
     private Func<Task>? _loadMore;
     private PlaylistInfo? _playlist;
+    private bool _canReorderPlaylist;
+    private bool _suppressFilter;
     private static readonly HashSet<string> Refreshed = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, SemaphoreSlim> PlaylistLocks = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, int> ActiveEdits = new(StringComparer.Ordinal);
@@ -116,6 +123,13 @@ public sealed partial class DetailPage : KopuzPage
         State.Content = Disconnected();
     }
 
+    protected override void ShowError(RpcException error)
+    {
+        List.ItemsSource = null;
+        Header.Visibility = Visibility.Collapsed;
+        State.Content = Message("\uE783", "Something went wrong", Session.DescribeError(error), ("Try again", Reload, false));
+    }
+
     protected override async Task LoadAsync(CancellationToken token)
     {
         Reset();
@@ -137,8 +151,9 @@ public sealed partial class DetailPage : KopuzPage
         var empty = _set is null || _set.Items.Count == 0;
         PlayButton.IsEnabled = ShuffleButton.IsEnabled = QueueButton.IsEnabled = !empty || _context is not null;
         Header.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        FilterBox.Visibility = _allItems.Count >= 10 ? Visibility.Visible : Visibility.Collapsed;
         if (empty && State.Content is null)
-            State.Content = Message(Target is Detail.Playlist ? "" : "",
+            State.Content = Message(Target is Detail.Playlist ? "\uE90B" : "\uEC4F",
                 Target is Detail.Playlist ? "This playlist is empty" : "Nothing here yet",
                 Target is Detail.Playlist ? "Add songs from any song's menu with “Add to playlist”." : "");
     }
@@ -149,12 +164,19 @@ public sealed partial class DetailPage : KopuzPage
         Shelves.Children.Clear();
         PluginBlocks.Children.Clear();
         MoreRowsButton.Visibility = Visibility.Collapsed;
-        DescriptionText.Visibility = ArtistLink.Visibility = Visibility.Collapsed;
+        DescriptionText.Visibility = DescriptionMore.Visibility = ArtistLink.Visibility = Visibility.Collapsed;
+        FilterBox.Visibility = Visibility.Collapsed;
+        _suppressFilter = true;
+        FilterBox.Text = "";
+        _suppressFilter = false;
         _artistKey = null;
+        _artKey = null;
         _continuation = null;
         _loadMore = null;
         _menu = null;
         _playlist = null;
+        _canReorderPlaylist = false;
+        _allItems = [];
         // A load that ends early (a deleted playlist) must not leave the previous one's commands working.
         _set = null;
         _context = null;
@@ -163,7 +185,8 @@ public sealed partial class DetailPage : KopuzPage
 
     private void ShowHero(string kind, string title, string? artist, string? artistKey, string meta, string? art, string glyph, string? description = null)
     {
-        KindText.Text = global::Kopuz.Theme.Windows && kind.Length > 0 ? char.ToUpperInvariant(kind[0]) + kind[1..].ToLowerInvariant() : kind.ToUpperInvariant();
+        var label = WireText.T(kind);
+        KindText.Text = global::Kopuz.Theme.Windows && label.Length > 0 ? char.ToUpper(label[0]) + label[1..].ToLower() : label.ToUpper();
         TitleText.Text = title;
         ToolTipService.SetToolTip(TitleText, title);
         ArtistText.Text = artist ?? "";
@@ -172,22 +195,64 @@ public sealed partial class DetailPage : KopuzPage
         ArtistLink.IsEnabled = artistKey is { Length: > 0 };
         MetaText.Text = meta;
         CoverGlyph.Glyph = glyph;
+        _artKey = art;
+        CoverButton.IsEnabled = art is not null;
         Art.SetKey(Cover, art);
-        Art.SetKey(Backdrop, art);
-        Wash.Visibility = art is null ? Visibility.Collapsed : Visibility.Visible;
-        DescriptionText.Text = description ?? "";
-        DescriptionText.Visibility = string.IsNullOrWhiteSpace(description) ? Visibility.Collapsed : Visibility.Visible;
+        Art.SetKey(Backdrop, global::Kopuz.Theme.HighContrast ? null : art);
+        Wash.Visibility = art is null || global::Kopuz.Theme.HighContrast ? Visibility.Collapsed : Visibility.Visible;
+        var desc = description?.Trim() ?? "";
+        DescriptionText.Text = desc;
+        DescriptionText.MaxLines = 3;
+        DescriptionText.Visibility = desc.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DescriptionMore.Content = WireText.T("Read more");
+        DescriptionMore.Visibility = desc.Length > 180 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ShowTracks(TrackSet set)
     {
         _set = Track(set);
+        _allItems = set.Items.ToList();
         Header.SetColumns(set.Columns);
         List.ItemsSource = set.Items;
     }
 
-    private static string Length(IEnumerable<TrackInfo> tracks) =>
-        Format.Length((ulong)tracks.Where(track => track.HasDurationMs).Sum(track => (decimal)track.DurationMs));
+    private void SyncAllItems(TrackSet set)
+    {
+        _allItems = set.Items.ToList();
+        FilterBox.Visibility = _allItems.Count >= 10 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateReorderFlag()
+    {
+        var filtering = FilterBox.Text.Trim().Length > 0;
+        List.CanReorderItems = List.AllowDrop = _canReorderPlaylist && !filtering && _playlist is not null && !IsEditingPlaylist(_playlist.Id);
+    }
+
+    private void OnFilterChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (_suppressFilter || _set is null) return;
+        var q = sender.Text.Trim();
+        _set.Items.Clear();
+        if (q.Length == 0)
+        {
+            foreach (var item in _allItems) _set.Items.Add(item);
+        }
+        else
+        {
+            foreach (var item in _allItems)
+                if (item.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                    || item.Artist.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                    || item.Album.Contains(q, StringComparison.CurrentCultureIgnoreCase))
+                    _set.Items.Add(item);
+        }
+        UpdateReorderFlag();
+    }
+
+    private static string Length(IEnumerable<TrackInfo> tracks)
+    {
+        var ms = (ulong)tracks.Where(track => track.HasDurationMs).Sum(track => (decimal)track.DurationMs);
+        return ms > 0 ? Format.Length(ms) : "";
+    }
 
     // ---- Album ----
 
@@ -200,14 +265,19 @@ public sealed partial class DetailPage : KopuzPage
             album = (await Session.Daemon.Api.GetAlbumAsync(new AlbumRef { Id = target.Id }, cancellationToken: token)).Album;
         var tracks = await tracksCall;
         token.ThrowIfCancellationRequested();
-        var title = album?.Title ?? tracks.Items.FirstOrDefault()?.Album ?? "Album";
+        var title = album?.Title ?? tracks.Items.FirstOrDefault()?.Album ?? WireText.T("Album");
         var artist = album?.Artist ?? tracks.Items.FirstOrDefault()?.Artist;
         var artistKey = album?.HasArtistKey == true ? album.ArtistKey : tracks.Items.FirstOrDefault()?.Credits.FirstOrDefault(credit => credit.HasKey)?.Key;
+        var discs = tracks.Items.Select(track => track.HasDiscNumber && track.DiscNumber > 0 ? track.DiscNumber : 1u).Distinct().Count();
         ShowHero("Album", title, artist, artistKey,
-            Format.Join(album?.Year > 0 ? album.Year.ToString() : null, album?.Genre, Format.Count(tracks.Total, "song"), Length(tracks.Items)),
-            album is not null ? Art.For(album) : Art.For(tracks.Items.FirstOrDefault()), "");
+            Format.Join(
+                album?.Year > 0 ? album.Year.ToString() : null,
+                album?.Genre,
+                Format.Count(tracks.Total, "song"),
+                Length(tracks.Items),
+                discs > 1 ? $"{discs} {WireText.T("discs")}" : null),
+            album is not null ? Art.For(album) : Art.For(tracks.Items.FirstOrDefault()), "\uE93C");
         _context = () => new QueueContext { Album = new QueueContext.Types.Id { Id_ = target.Id } };
-        var multiDisc = tracks.Items.Select(track => track.HasDiscNumber ? track.DiscNumber : 1).Distinct().Count() > 1;
         var set = new TrackSet(TrackColumns.AlbumTracks with { Artist = tracks.Items.Select(track => track.Artist).Distinct().Count() > 1 }, _context);
         foreach (var track in tracks.Items) set.Add(track);
         ShowTracks(set);
@@ -223,6 +293,7 @@ public sealed partial class DetailPage : KopuzPage
             token.ThrowIfCancellationRequested();
             total = page.Total;
             foreach (var track in page.Items) set.Add(track);
+            SyncAllItems(set);
             MoreRowsButton.Visibility = page.Items.Count > 0 && set.Items.Count < total ? Visibility.Visible : Visibility.Collapsed;
         };
         Func<Task<TrackInfo[]>>? allAlbum = () => set.Items.Count >= total
@@ -232,14 +303,14 @@ public sealed partial class DetailPage : KopuzPage
         {
             if (Session.CanEditPlaylists) Actions.AddPlaylistSubmenu(menu, allAlbum);
             if (Session.Capabilities.AlbumRadio)
-                Actions.Add(menu, "Start album radio", "", () => Session.Daemon.Play(new QueueContext
+                Actions.Add(menu, "Start album radio", "\uE93E", () => Session.Daemon.Play(new QueueContext
                 {
                     AlbumRadio = new QueueContext.Types.Id { Id_ = target.Id },
                 }));
             if (_artistKey is { } key)
-                Actions.Add(menu, "Go to artist", "", () => Session.Navigate(typeof(ArtistPage), new ArtistInfo { Key = key, Name = artist ?? "" }));
+                Actions.Add(menu, "Go to artist", "\uE77B", () => Session.Navigate(typeof(ArtistPage), new ArtistInfo { Key = key, Name = artist ?? "" }));
             Actions.Separate(menu);
-            Actions.Add(menu, "Share", "", () => _ = Actions.ShareAlbumAsync(target.Id, tracks.Items.FirstOrDefault()));
+            Actions.Add(menu, "Share", "\uE72D", () => _ = Actions.ShareAlbumAsync(target.Id, tracks.Items.FirstOrDefault()));
             AddDownloads(menu, set.Items.Select(item => item.Track).ToArray(), set.Items.Count >= total ? null : allAlbum);
             if (Session.Capabilities.RipAudio)
                 Actions.Add(menu, "Rip to FLAC…", "\uE958", async () =>
@@ -261,19 +332,18 @@ public sealed partial class DetailPage : KopuzPage
             if (Session.Capabilities.EditTags)
             {
                 var cover = new ArtworkTarget { Album = target.Id };
-                Actions.Add(menu, "Change cover…", "", () => _ = Actions.UploadArtworkAsync(cover));
-                if (album?.Artwork is not null) Actions.Add(menu, "Remove cover", "", () => _ = Actions.RemoveArtworkAsync(cover));
+                Actions.Add(menu, "Change cover…", "\uE91B", () => _ = Actions.UploadArtworkAsync(cover));
+                if (album?.Artwork is not null) Actions.Add(menu, "Remove cover", "\uE711", () => _ = Actions.RemoveArtworkAsync(cover));
             }
             if (album is not null)
             {
                 Actions.Separate(menu);
-                Actions.Add(menu, Session.Capabilities.DeleteFromDisk ? "Delete album" : "Remove from cache", "", async () =>
+                Actions.Add(menu, Session.Capabilities.DeleteFromDisk ? "Delete album" : "Remove from cache", "\uE74D", async () =>
                 {
                     if (await Actions.DeleteAlbumAsync(album) && Frame.CanGoBack) Frame.GoBack();
                 });
             }
         };
-        if (multiDisc) MetaText.Text += $" · {tracks.Items.Select(track => track.DiscNumber).Distinct().Count()} discs";
         _ = PluginPanels.PopulateAsync(PluginBlocks, PanelPlace.Album, new RenderPluginPanelRequest { AlbumId = target.Id }, token);
 
         if (artistKey is { Length: > 0 })
@@ -287,7 +357,7 @@ public sealed partial class DetailPage : KopuzPage
                 }, cancellationToken: token);
                 if (token.IsCancellationRequested) return;
                 var others = more.Albums.Where(other => other.Id != target.Id).Select(Tiles.Album).ToList();
-                if (others.Count > 0) Shelves.Children.Add(new Shelf($"More by {artist}", others));
+                if (others.Count > 0) Shelves.Children.Add(new Shelf($"{WireText.T("More by")} {artist}", others));
             }
             catch (RpcException) when (!token.IsCancellationRequested)
             {
@@ -308,9 +378,10 @@ public sealed partial class DetailPage : KopuzPage
         }
         if (playlist is null)
         {
-            ShowHero("Playlist", "Playlist not found", null, null, "", null, "");
+            ShowHero("Playlist", WireText.T("Playlist not found"), null, null, "", null, "\uE90B");
             List.ItemsSource = null;
-            State.Content = Message("", "This playlist is gone", "It may have been deleted or belong to another source.");
+            State.Content = Message("\uE783", "This playlist is gone", "It may have been deleted or belong to another source.",
+                Frame.CanGoBack ? [("Go back", () => Frame.GoBack(), true)] : []);
             return;
         }
         _playlist = playlist;
@@ -325,7 +396,7 @@ public sealed partial class DetailPage : KopuzPage
             {
                 if (item.PlaylistIndex is not uint index) return;
                 Actions.Separate(menu);
-                Actions.Add(menu, "Remove from this playlist", "", () => _ = EditPlaylistAsync(playlist, keys, [], index));
+                Actions.Add(menu, "Remove from this playlist", "\uE738", () => _ = EditPlaylistAsync(playlist, keys, [], index));
             } : null,
         };
         ShowTracks(set);
@@ -343,29 +414,41 @@ public sealed partial class DetailPage : KopuzPage
             foreach (var track in result.Items)
                 set.Add(track, positions.TryGetValue(track.Key, out var at) && at.TryDequeue(out var index) ? index : null);
             loaded += request.Keys.Count;
+            SyncAllItems(set);
             MoreRowsButton.Visibility = loaded < keys.Length ? Visibility.Visible : Visibility.Collapsed;
-            // Rows stand for playlist positions only once every entry is loaded and resolved and no edit batch is running;
-            // an entry that no longer resolves or an in-flight batch would shift each drop onto the wrong stored position.
-            List.CanReorderItems = List.AllowDrop = reorder && !IsEditingPlaylist(playlist.Id) && loaded >= keys.Length && set.Items.Count == keys.Length;
+            _canReorderPlaylist = reorder && loaded >= keys.Length && set.Items.Count == keys.Length;
+            UpdateReorderFlag();
         }
         await LoadPage();
         _loadMore = LoadPage;
         ShowHero("Playlist", playlist.Name, null, null,
             Format.Join(Format.Count(keys.Length, "song"), loaded >= keys.Length ? Length(set.Items.Select(item => item.Track)) : null),
-            Art.For(playlist) ?? Art.For(set.Items.FirstOrDefault()?.Track), "");
+            Art.For(playlist) ?? Art.For(set.Items.FirstOrDefault()?.Track), "\uE90B");
         _menu = menu =>
         {
             var tiles = new MenuFlyout();
             Actions.PlaylistMenu(tiles, playlist);
+            var skippedLeading = false;
             foreach (var item in tiles.Items.Skip(2).ToList())
             {
+                if (!skippedLeading && item is MenuFlyoutSeparator)
+                {
+                    skippedLeading = true;
+                    continue;
+                }
+                skippedLeading = true;
                 tiles.Items.Remove(item);
                 menu.Items.Add(item);
             }
-            // Page-level downloads cover the whole playlist, not just the rows loaded so far.
-            AddDownloads(menu, set.Items.Select(item => item.Track).ToArray(), loaded >= keys.Length ? null : () => AllTracksAsync(keys));
+            AddDownloads(menu, _allItems.Select(item => item.Track).ToArray(), loaded >= keys.Length ? null : () => AllTracksAsync(keys));
             if (Session.CanEditPlaylists)
-                Actions.Add(menu, "Change cover…", "\uE91B", () => _ = Actions.UploadArtworkAsync(new ArtworkTarget { Playlist = playlist.Id }));
+            {
+                Actions.Separate(menu);
+                var cover = new ArtworkTarget { Playlist = playlist.Id };
+                Actions.Add(menu, "Change cover…", "\uE91B", () => _ = Actions.UploadArtworkAsync(cover));
+                if (playlist.Artwork is not null)
+                    Actions.Add(menu, "Remove cover", "\uE711", () => _ = Actions.RemoveArtworkAsync(cover));
+            }
         };
     }
 
@@ -454,6 +537,7 @@ public sealed partial class DetailPage : KopuzPage
             var remaining = ActiveEdits.GetValueOrDefault(playlist.Id) - 1;
             if (remaining > 0) ActiveEdits[playlist.Id] = remaining;
             else ActiveEdits.Remove(playlist.Id);
+            UpdateReorderFlag();
         }
         await Session.RefreshPlaylistsAsync();
     }
@@ -495,11 +579,12 @@ public sealed partial class DetailPage : KopuzPage
             token.ThrowIfCancellationRequested();
             total = page.Total;
             foreach (var track in page.Items) set.Add(track);
+            SyncAllItems(set);
             MoreRowsButton.Visibility = set.Items.Count < total ? Visibility.Visible : Visibility.Collapsed;
         }
         await LoadPage();
         _loadMore = LoadPage;
-        ShowHero("Genre", target.Name, null, null, Format.Count(total, "song"), Art.For(set.Items.FirstOrDefault()?.Track), "");
+        ShowHero("Genre", target.Name, null, null, Format.Count(total, "song"), Art.For(set.Items.FirstOrDefault()?.Track), "\uE8EC");
     }
 
     // ---- A source's own page ----
@@ -519,11 +604,17 @@ public sealed partial class DetailPage : KopuzPage
         };
         ShowHero(kind, detail.Title.Length > 0 ? detail.Title : target.Title, detail.Subtitle, detail.HasArtistKey ? detail.ArtistKey : null,
             Format.Join(detail.HasYear ? detail.Year : null, detail.HasOwner ? detail.Owner : null,
-                detail.Tracks.Count > 0 ? Format.Count(detail.Tracks.Count, "song") : null, detail.HasPlays ? detail.Plays : null),
-            detail.Artwork is null ? null : $"catalog:{target.Id}",
-            target.Kind == CatalogItemKind.CatalogItemArtist ? "" : "", detail.HasDescription ? detail.Description : null);
+                detail.Tracks.Count > 0 ? Format.Count(detail.Tracks.Count, "song") : null,
+                detail.Tracks.Count > 0 ? Length(detail.Tracks) : null,
+                detail.HasPlays ? detail.Plays : null),
+            Art.For(detail.Artwork) ?? Art.For(detail.Tracks.FirstOrDefault()),
+            target.Kind == CatalogItemKind.CatalogItemArtist ? "\uE77B" : "\uE93C",
+            detail.HasDescription ? detail.Description : null);
         _context = null;
-        var set = new TrackSet(TrackColumns.Library);
+        var columns = target.Kind == CatalogItemKind.CatalogItemAlbum
+            ? TrackColumns.AlbumTracks with { Artist = detail.Tracks.Select(track => track.Artist).Distinct().Count() > 1 }
+            : TrackColumns.Library;
+        var set = new TrackSet(columns);
         foreach (var track in detail.Tracks) set.Add(track);
         ShowTracks(set);
         AddShelves(detail.Shelves);
@@ -548,6 +639,7 @@ public sealed partial class DetailPage : KopuzPage
                     // A reload replaced this page while the request was out.
                     if (token.IsCancellationRequested) return;
                     foreach (var track in next.Tracks) set.Add(track);
+                    SyncAllItems(set);
                     AddShelves(next.Shelves);
                     _continuation = next.HasContinuation && next.Continuation.Length > 0 && next.Continuation != _continuation ? next.Continuation : null;
                     MoreRowsButton.Visibility = _continuation is null ? Visibility.Collapsed : Visibility.Visible;
@@ -565,7 +657,7 @@ public sealed partial class DetailPage : KopuzPage
             if (detail.HasMixRadio && detail.MixRadio.Length > 0)
                 Actions.Add(menu, "Start radio", "\uE93E", () => _ = Actions.PlayCatalogAsync(CatalogItemKind.CatalogItemPlaylist, detail.MixRadio));
             if (detail.HasWebUrl && Uri.TryCreate(detail.WebUrl, UriKind.Absolute, out var web) && web.Scheme is "http" or "https")
-                Actions.Add(menu, "Open in browser", "\uE774", () => _ = Windows.System.Launcher.LaunchUriAsync(web));
+                Actions.Add(menu, "Open in browser", "\uE774", () => _ = Launcher.LaunchUriAsync(web));
             Actions.CatalogActionsMenu(menu, detail.Actions);
         };
         PlayButton.IsEnabled = set.Items.Count > 0 || target.Kind is CatalogItemKind.CatalogItemAlbum or CatalogItemKind.CatalogItemPlaylist;
@@ -590,10 +682,33 @@ public sealed partial class DetailPage : KopuzPage
     private void AddShelves(IEnumerable<CatalogShelf> shelves)
     {
         foreach (var shelf in shelves.Where(shelf => shelf.Items.Count > 0))
-            Shelves.Children.Add(new Shelf(shelf.Title, shelf.Items.Select(Tiles.Catalog).ToList(), strapline: shelf.HasStrapline ? shelf.Strapline : null));
+            Shelves.Children.Add(HomePage.CatalogShelfView(shelf));
     }
 
     // ---- Commands ----
+
+    private async void OnCoverClick(object sender, RoutedEventArgs args)
+    {
+        if (_artKey is null) return;
+        var image = new Image { Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform, MaxWidth = 480, MaxHeight = 480 };
+        Art.SetSize(image, 960);
+        Art.SetKey(image, _artKey);
+        var dialog = new ContentDialog
+        {
+            Title = TitleText.Text,
+            Content = new Border { CornerRadius = new CornerRadius(8), Child = image },
+            CloseButtonText = WireText.T("Close"),
+            DefaultButton = ContentDialogButton.Close,
+        };
+        await Dialogs.ShowAsync(dialog);
+    }
+
+    private void OnDescriptionMore(object sender, RoutedEventArgs args)
+    {
+        var expanded = DescriptionText.MaxLines == 0;
+        DescriptionText.MaxLines = expanded ? 3 : 0;
+        DescriptionMore.Content = WireText.T(expanded ? "Read more" : "Show less");
+    }
 
     private void OnPlay(object sender, RoutedEventArgs args) => Play(false);
 
@@ -646,7 +761,7 @@ public sealed partial class DetailPage : KopuzPage
     {
         var menu = new MenuFlyout();
         if (_set is not null)
-            Actions.Add(menu, "Play next", "", async () =>
+            Actions.Add(menu, "Play next", "\uE893", async () =>
             {
                 if (await LoadAllCatalogAsync()) _set?.Enqueue(QueueMode.PlayNext);
             });
@@ -682,10 +797,33 @@ public sealed partial class DetailPage : KopuzPage
 
     private void OnListKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Key == Windows.System.VirtualKey.Enter && List.SelectedItem is TrackItem item)
+        if (args.Key == VirtualKey.Enter && List.SelectedItem is TrackItem item)
         {
             item.Owner.Play(item);
             args.Handled = true;
+            return;
+        }
+        if (args.Key == VirtualKey.Escape && List.SelectedItems.Count > 0)
+        {
+            List.SelectedItems.Clear();
+            args.Handled = true;
+            return;
+        }
+        if (args.Key == VirtualKey.Delete && _playlist is { } playlist && Session.CanEditPlaylists && List.SelectedItem is TrackItem { PlaylistIndex: uint removeIdx })
+        {
+            _ = EditPlaylistAsync(playlist, playlist.TrackKeys.ToArray(), [], removeIdx);
+            args.Handled = true;
+            return;
+        }
+        var alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+        if (alt && (args.Key is VirtualKey.Up or VirtualKey.Down) && _playlist is { } pl && List.CanReorderItems && List.SelectedItem is TrackItem { PlaylistIndex: uint from })
+        {
+            var to = args.Key == VirtualKey.Up ? (from > 0 ? from - 1 : from) : (from + 1 < (uint)pl.TrackKeys.Count ? from + 1 : from);
+            if (to != from)
+            {
+                _ = EditPlaylistAsync(pl, pl.TrackKeys.ToArray(), [(from, to)]);
+                args.Handled = true;
+            }
         }
     }
 }

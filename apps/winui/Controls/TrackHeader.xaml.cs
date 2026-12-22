@@ -11,26 +11,41 @@ public sealed partial class TrackHeader : UserControl
     public TrackHeader()
     {
         InitializeComponent();
-        SizeChanged += (_, args) => Apply(args.NewSize.Width - 68);
+        SizeChanged += (_, args) => Apply(args.NewSize.Width - 72);
+        Loaded += (_, _) =>
+        {
+            Session.ConfigChanged += OnChanged;
+            Session.FavoritesChanged += OnChanged;
+            Apply(ActualWidth - 72);
+        };
+        Unloaded += (_, _) =>
+        {
+            Session.ConfigChanged -= OnChanged;
+            Session.FavoritesChanged -= OnChanged;
+        };
     }
 
-    /// <summary>Raised with "Title", "Artist" or "Album" when a column header is clicked.</summary>
+    private void OnChanged() => Apply(ActualWidth - 72);
+
+    /// <summary>Raised with "Title", "Artist", "Album" or "Duration" when a column header is clicked.</summary>
     public event Action<string>? SortRequested;
 
     public bool Sortable { get; set; } = true;
 
+    public bool DurationSortable { get; set; } = true;
+
     internal void SetColumns(TrackColumns columns)
     {
         _columns = columns;
-        Apply(ActualWidth - 68);
+        Apply(ActualWidth - 72);
     }
 
     public void ShowSort(string? field, bool descending)
     {
-        foreach (var (name, arrow) in new[] { ("Title", TitleArrow), ("Artist", ArtistArrow), ("Album", AlbumArrow) })
+        foreach (var (name, arrow) in new[] { ("Title", TitleArrow), ("Artist", ArtistArrow), ("Album", AlbumArrow), ("Duration", DurationArrow) })
         {
             arrow.Visibility = name == field ? Visibility.Visible : Visibility.Collapsed;
-            arrow.Glyph = descending ? "" : "";
+            arrow.Glyph = descending ? "\uE70D" : "\uE70E";
         }
     }
 
@@ -43,9 +58,10 @@ public sealed partial class TrackHeader : UserControl
         AlbumColumn.Width = showAlbum ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
         ArtistButton.Visibility = showArtist ? Visibility.Visible : Visibility.Collapsed;
         AlbumButton.Visibility = showAlbum ? Visibility.Visible : Visibility.Collapsed;
-        CoverColumn.Width = _columns.Cover && Session.Config?.ShowRowImages != false ? new GridLength(40) : new GridLength(0);
-        Root.ColumnSpacing = width < 420 ? 8 : 12;
+        CoverSpacer.Visibility = _columns.Cover && Session.Config?.ShowRowImages != false ? Visibility.Visible : Visibility.Collapsed;
+        FavoriteSpacer.Visibility = Session.FavoritesKnown ? Visibility.Visible : Visibility.Collapsed;
         TitleButton.IsEnabled = ArtistButton.IsEnabled = AlbumButton.IsEnabled = Sortable;
+        DurationButton.IsEnabled = Sortable && DurationSortable;
     }
 
     private void OnSort(object sender, RoutedEventArgs args)

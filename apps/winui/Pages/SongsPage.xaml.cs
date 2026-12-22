@@ -3,6 +3,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Navigation;
 using Page = Kopuz.V1.Page;
 
 namespace Kopuz.Pages;
@@ -11,9 +12,27 @@ namespace Kopuz.Pages;
 public sealed partial class SongsPage : KopuzPage
 {
     private const uint PageSize = 120;
+
+    private sealed class ViewState
+    {
+        public string Search = "";
+        public TrackSort Sort = TrackSort.Unspecified;
+        public bool DurationSort;
+        public bool Reverse;
+        public bool DownloadedOnly;
+        public string? Genre;
+        public double ScrollOffset;
+    }
+
+    private readonly Dictionary<string, ViewState> _states = new();
     private readonly DispatcherQueueTimer _filter;
+    private string _modeKey = "Songs";
+    private bool _restoringState;
     private TrackSort _sort = TrackSort.Unspecified;
+    private bool _durationSort;
     private bool _reverse;
+    private bool _downloadedOnly;
+    private string? _genre;
     private TrackSet? _set;
     private Feed<TrackItem>? _feed;
 
@@ -34,17 +53,75 @@ public sealed partial class SongsPage : KopuzPage
 
     public override string? Section => Favorites ? "Favorites" : "Songs";
 
+    private ViewState StateFor(string key) =>
+        _states.TryGetValue(key, out var existing) ? existing : _states[key] = new ViewState();
+
+    private void SaveCurrentState()
+    {
+        var state = StateFor(_modeKey);
+        state.Search = FilterBox.Text;
+        state.Sort = _sort;
+        state.DurationSort = _durationSort;
+        state.Reverse = _reverse;
+        state.DownloadedOnly = _downloadedOnly;
+        state.Genre = _genre;
+        if (FeedScroll.FindScrollViewer(List) is { } scroller) state.ScrollOffset = scroller.VerticalOffset;
+    }
+
+    protected override void OnNavigatedTo(NavigationEventArgs args)
+    {
+        var nextKey = args.Parameter as string == "Favorites" ? "Favorites" : "Songs";
+        if (nextKey != _modeKey)
+        {
+            SaveCurrentState();
+            _modeKey = nextKey;
+            var saved = StateFor(_modeKey);
+            _restoringState = true;
+            FilterBox.Text = saved.Search;
+            _sort = saved.Sort;
+            _durationSort = saved.DurationSort;
+            _reverse = saved.Reverse;
+            _downloadedOnly = saved.DownloadedOnly;
+            _genre = saved.Genre;
+            DownloadedFilterButton.IsChecked = _downloadedOnly;
+            _restoringState = false;
+        }
+        base.OnNavigatedTo(args);
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs args)
+    {
+        _filter.Stop();
+        SaveCurrentState();
+        base.OnNavigatedFrom(args);
+    }
+
     private TrackFilter Filter()
     {
-        var filter = new TrackFilter { Sort = _sort, Reverse = _reverse };
+        var filter = new TrackFilter { Reverse = _reverse };
+        if (_durationSort)
+        {
+            filter.Sort = TrackSort.Fields;
+            filter.SortFields.Add(new SortCriterion { Field = TrackSortField.Duration, Descending = _reverse });
+            filter.Reverse = false;
+        }
+        else
+        {
+            filter.Sort = _sort;
+        }
         if (Favorites) filter.Favorite = true;
+        if (_downloadedOnly) filter.Downloaded = true;
+        if (_genre is { Length: > 0 }) filter.Genre = _genre;
         var search = FilterBox.Text.Trim();
         if (search.Length > 0) filter.Search = search;
         return filter;
     }
 
+    private bool HasActiveFilters => FilterBox.Text.Trim().Length > 0 || _downloadedOnly || _genre is { Length: > 0 };
+
     protected override void ShowDisconnected()
     {
+        List.Footer = null;
         List.ItemsSource = null;
         CountText.Text = "";
         State.Content = Disconnected();
@@ -57,6 +134,10 @@ public sealed partial class SongsPage : KopuzPage
         var capabilities = Session.Capabilities;
         RefreshButton.Visibility = !Favorites && (capabilities.ScanFolders || capabilities.Sync) ? Visibility.Visible : Visibility.Collapsed;
         PlaylistSelectionButton.Visibility = Session.CanEditPlaylists ? Visibility.Visible : Visibility.Collapsed;
+        DownloadedFilterButton.Visibility = capabilities.Downloads ? Visibility.Visible : Visibility.Collapsed;
+        DownloadedFilterButton.IsChecked = _downloadedOnly;
+        GenreFilterButton.Visibility = Session.Genres.Count > 0 || _genre is not null ? Visibility.Visible : Visibility.Collapsed;
+        GenreFilterLabel.Text = _genre is { Length: > 0 } ? _genre : WireText.T("Genre");
         UpdateSortLabel();
 
         var filter = Filter();
@@ -76,16 +157,18 @@ public sealed partial class SongsPage : KopuzPage
         Own(feed);
         set = Track(new TrackSet(TrackColumns.Library, () => new QueueContext { Filter = filter }, feed));
         _set = set;
+        List.Footer = FeedFooter(feed);
         feed.PageLoaded += () =>
         {
             CountText.Text = feed.Total is { } total ? Format.Count(total, "song") : "";
             State.Content = feed.Count > 0 ? null : Empty();
             PlayAllButton.IsEnabled = ShuffleAllButton.IsEnabled = SortButton.IsEnabled = feed.Count > 0;
+            UpdateJumpButton();
         };
         feed.Failed += error =>
         {
             if (feed.Count == 0)
-                State.Content = Message("", "Couldn't load your songs", error.Status.Detail, ("Try again", Reload, false));
+                State.Content = Message("\uE783", "Couldn't load your songs", Session.DescribeError(error), ("Try again", Reload, false));
             else
                 Session.Error(error, "Try again", () => _ = feed.RetryAsync());
         };
@@ -94,20 +177,85 @@ public sealed partial class SongsPage : KopuzPage
         return feed.LoadNextAsync();
     }
 
+    protected override void OnRowsRefreshed() => UpdateJumpButton();
+
+    private void UpdateJumpButton()
+    {
+        var key = Session.Daemon.Track?.Key;
+        var found = key is not null && _feed?.Any(item => item.Key == key) == true;
+        JumpPlayingButton.Visibility = found ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnJumpPlaying(object sender, RoutedEventArgs args)
+    {
+        var key = Session.Daemon.Track?.Key;
+        if (key is null || _feed is null) return;
+        var item = _feed.FirstOrDefault(row => row.Key == key);
+        if (item is not null) List.ScrollIntoView(item, ScrollIntoViewAlignment.Leading);
+    }
+
     private UIElement Empty()
     {
-        if (FilterBox.Text.Trim().Length > 0)
-            return Message("", "No matches", WireText.F("No results found for \"{ $query }\"", FilterBox.Text.Trim()), ("Clear filter", () => FilterBox.Text = "", false));
+        if (HasActiveFilters)
+            return Message("\uE721", "No matches",
+                FilterBox.Text.Trim().Length > 0
+                    ? WireText.F("No results found for \"{ $query }\"", FilterBox.Text.Trim())
+                    : WireText.T("No songs match the active filters."),
+                ("Clear filters", ClearFilters, false));
         if (Favorites)
-            return Message("", "No favorites yet", "Select the heart on any song to keep it here.");
-        return Message("", "Your library is empty", "Add a music folder or connect a service to see your songs here.",
+            return Message("\uEB51", "No favorites yet", "Select the heart on any song to keep it here.");
+        return Message("\uEC4F", "Your library is empty", "Add a music folder or connect a service to see your songs here.",
             ("Add a music folder", () => _ = Actions.AddMusicFolderAsync(), true), ("Music sources", () => Session.Navigate(typeof(SourcesPage)), false));
+    }
+
+    private void ClearFilters()
+    {
+        _filter.Stop();
+        _restoringState = true;
+        FilterBox.Text = "";
+        _downloadedOnly = false;
+        _genre = null;
+        DownloadedFilterButton.IsChecked = false;
+        _restoringState = false;
+        Reload();
     }
 
     private void OnFilterChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
+        if (_restoringState) return;
         _filter.Stop();
         _filter.Start();
+    }
+
+    private void OnDownloadedFilter(object sender, RoutedEventArgs args)
+    {
+        _downloadedOnly = DownloadedFilterButton.IsChecked == true;
+        Reload();
+    }
+
+    private void OnGenreMenuOpening(object? sender, object args)
+    {
+        GenreMenu.Items.Clear();
+        var all = new RadioMenuFlyoutItem { Text = WireText.T("All genres"), GroupName = "genre", IsChecked = _genre is null };
+        all.Click += (_, _) =>
+        {
+            if (_genre is null) return;
+            _genre = null;
+            Reload();
+        };
+        GenreMenu.Items.Add(all);
+        foreach (var genre in Session.Genres.OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var pick = genre;
+            var item = new RadioMenuFlyoutItem { Text = pick, GroupName = "genre", IsChecked = _genre == pick };
+            item.Click += (_, _) =>
+            {
+                if (_genre == pick) return;
+                _genre = pick;
+                Reload();
+            };
+            GenreMenu.Items.Add(item);
+        }
     }
 
     // ---- Sorting ----
@@ -127,36 +275,46 @@ public sealed partial class SongsPage : KopuzPage
         foreach (var (label, sort, reverse) in Orders)
         {
             var item = new RadioMenuFlyoutItem { Text = WireText.T(label), GroupName = "sort", Tag = sort };
-            item.Click += (_, _) => SetSort(sort, reverse);
+            item.Click += (_, _) => SetSort(sort, reverse, duration: false);
             SortMenu.Items.Add(item);
         }
+        var dur = new RadioMenuFlyoutItem { Text = WireText.T("Duration"), GroupName = "sort", Tag = "Duration" };
+        dur.Click += (_, _) => SetSort(TrackSort.Fields, reverse: false, duration: true);
+        SortMenu.Items.Add(dur);
     }
 
-    private void SetSort(TrackSort sort, bool reverse)
+    private void SetSort(TrackSort sort, bool reverse, bool duration)
     {
-        if (_sort == sort && _reverse == reverse) return;
+        if (_sort == sort && _reverse == reverse && _durationSort == duration) return;
         _sort = sort;
         _reverse = reverse;
+        _durationSort = duration;
         Reload();
     }
 
     private void OnHeaderSort(string field)
     {
+        if (field == "Duration")
+        {
+            SetSort(TrackSort.Fields, _durationSort && !_reverse, duration: true);
+            return;
+        }
         var sort = field switch
         {
             "Artist" => TrackSort.Artist,
             "Album" => TrackSort.Album,
             _ => TrackSort.Title,
         };
-        SetSort(sort, _sort == sort && !_reverse);
+        SetSort(sort, !_durationSort && _sort == sort && !_reverse, duration: false);
     }
 
     private void UpdateSortLabel()
     {
-        var order = Orders.FirstOrDefault(entry => entry.Sort == _sort);
-        SortLabel.Text = $"{WireText.T("Sort:")} {WireText.T(order.Label ?? "Default")}";
-        foreach (var item in SortMenu.Items.OfType<RadioMenuFlyoutItem>()) item.IsChecked = item.Tag is TrackSort sort && sort == _sort;
-        Header.ShowSort(_sort switch
+        var label = _durationSort ? "Duration" : Orders.FirstOrDefault(entry => entry.Sort == _sort).Label ?? "Default";
+        SortLabel.Text = $"{WireText.T("Sort:")} {WireText.T(label)}";
+        foreach (var item in SortMenu.Items.OfType<RadioMenuFlyoutItem>())
+            item.IsChecked = _durationSort ? item.Tag as string == "Duration" : item.Tag is TrackSort sort && sort == _sort;
+        Header.ShowSort(_durationSort ? "Duration" : _sort switch
         {
             TrackSort.Title => "Title",
             TrackSort.Artist => "Artist",
@@ -193,7 +351,7 @@ public sealed partial class SongsPage : KopuzPage
         if (items.Count > 0 && _set is not null)
         {
             Session.Daemon.ChangeQueue(new QueueContext { Tracks = _set.Keys(items) }, QueueMode.Append);
-            Session.Notify(items.Count == 1 ? "Added to the queue" : $"Added {items.Count} songs to the queue");
+            Session.Notify(items.Count == 1 ? "Added to the queue" : WireText.F("Added { $count } songs to the queue", items.Count.ToString()));
         }
     }
 
@@ -201,7 +359,7 @@ public sealed partial class SongsPage : KopuzPage
     {
         var menu = new MenuFlyout();
         Actions.AddPlaylistSubmenu(menu, Selected().Select(item => item.Track).ToArray());
-        if (menu.Items[0] is MenuFlyoutSubItem submenu)
+        if (menu.Items.Count > 0 && menu.Items[0] is MenuFlyoutSubItem submenu)
         {
             var flat = new MenuFlyout();
             foreach (var item in submenu.Items.ToList())
@@ -209,8 +367,15 @@ public sealed partial class SongsPage : KopuzPage
                 submenu.Items.Remove(item);
                 flat.Items.Add(item);
             }
+            UiText.Apply(flat);
             flat.ShowAt((FrameworkElement)sender);
         }
+    }
+
+    private void OnMoreSelection(object sender, RoutedEventArgs args)
+    {
+        var items = Selected();
+        if (items.Count > 0) Actions.Show(Actions.SelectionMenu(items), (FrameworkElement)sender);
     }
 
     private void OnClearSelection(object sender, RoutedEventArgs args) => List.SelectedItems.Clear();

@@ -23,14 +23,18 @@
                     <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="320" AutomationProperties.AccessibilityView="Raw" />
                 </Grid>
             </Border>
-            <Ellipse x:Name="RoundCover" Visibility="Collapsed" Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
-            <Ellipse x:Name="RoundImage" Visibility="Collapsed">
-                <Ellipse.Fill>
-                    <ImageBrush x:Name="RoundBrush" Stretch="UniformToFill" local:Art.Size="320" />
-                </Ellipse.Fill>
-            </Ellipse>
+            <Grid x:Name="RoundHost" Visibility="Collapsed">
+                <Ellipse x:Name="RoundCover" Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                         Stroke="{ThemeResource CardStrokeColorDefaultBrush}" StrokeThickness="1" />
+                <FontIcon x:Name="RoundPlaceholder" FontSize="40" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <Ellipse x:Name="RoundImage">
+                    <Ellipse.Fill>
+                        <ImageBrush x:Name="RoundBrush" Stretch="UniformToFill" local:Art.Size="320" />
+                    </Ellipse.Fill>
+                </Ellipse>
+            </Grid>
             <Button x:Name="PlayOverlay" Style="{StaticResource PlayButton}" Width="40" Height="40" CornerRadius="20"
-                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10" Opacity="0" IsTabStop="False"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10" Opacity="0" IsHitTestVisible="False" IsTabStop="False"
                     Click="OnPlay" AutomationProperties.Name="Play" ToolTipService.ToolTip="Play">
                 <FontIcon Glyph="&#xF5B0;" FontSize="14" />
             </Button>

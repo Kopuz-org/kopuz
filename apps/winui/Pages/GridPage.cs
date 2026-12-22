@@ -1,3 +1,4 @@
+using Grpc.Core;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -9,12 +10,16 @@ namespace Kopuz.Pages;
 public class GridPage : KopuzPage
 {
     private readonly DispatcherQueueTimer _filterTimer;
+    private readonly BreadcrumbBar _breadcrumbs = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 4) };
+    private readonly List<Action?> _crumbActions = [];
     private readonly TextBlock _title = new() { Style = Res("PageTitle") };
     private readonly TextBlock _count = new() { Style = Res("Secondary") };
     private readonly AutoSuggestBox _filter = new() { Width = 240, QueryIcon = new SymbolIcon(Symbol.Filter), VerticalAlignment = VerticalAlignment.Bottom };
     private readonly DropDownButton _sort = new();
     private readonly Microsoft.UI.Xaml.Controls.Primitives.ToggleButton _gridView = ViewToggle("\uF0E2", "Grid view");
     private readonly Microsoft.UI.Xaml.Controls.Primitives.ToggleButton _listView = ViewToggle("\uE8FD", "List view");
+    private bool? _isListMode;
+    private bool _suppressFilter;
 
     private static readonly string ViewsPath = Path.Combine(App.SettingsPath, "list-views");
     private static readonly HashSet<string> ListModes = ReadListModes();
@@ -27,9 +32,10 @@ public class GridPage : KopuzPage
 
     private static Microsoft.UI.Xaml.Controls.Primitives.ToggleButton ViewToggle(string glyph, string name)
     {
+        var label = WireText.T(name);
         var toggle = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = new FontIcon { Glyph = glyph, FontSize = 14 }, Style = Res("SubtleToggle") };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, name);
-        ToolTipService.SetToolTip(toggle, name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, label);
+        ToolTipService.SetToolTip(toggle, label);
         return toggle;
     }
 
@@ -38,10 +44,14 @@ public class GridPage : KopuzPage
     {
         _gridView.IsChecked = !list;
         _listView.IsChecked = list;
-        Cards.ItemsPanel = (ItemsPanelTemplate)Application.Current.Resources[list ? "TileStackPanel" : "TileWrapPanel"];
-        Cards.ItemTemplate = (DataTemplate)Application.Current.Resources[list ? "TileRowTemplate" : "TileTemplate"];
-        Cards.ItemContainerStyle = Res(list ? "TileRowItem" : "TileItem");
-        Cards.Padding = list ? new Thickness(28, 8, 28, 32) : new Thickness(30, 8, 24, 32);
+        if (_isListMode != list)
+        {
+            _isListMode = list;
+            Cards.ItemsPanel = (ItemsPanelTemplate)Application.Current.Resources[list ? "TileStackPanel" : "TileWrapPanel"];
+            Cards.ItemTemplate = (DataTemplate)Application.Current.Resources[list ? "TileRowTemplate" : "TileTemplate"];
+            Cards.ItemContainerStyle = Res(list ? "TileRowItem" : "TileItem");
+            Cards.Padding = list ? new Thickness(28, 8, 28, 32) : new Thickness(30, 8, 24, 32);
+        }
         if (!save) return;
         if (list) ListModes.Add(GetType().Name);
         else ListModes.Remove(GetType().Name);
@@ -78,12 +88,17 @@ public class GridPage : KopuzPage
         _filterTimer.Tick += (_, _) => Reload();
         _filter.TextChanged += (_, _) =>
         {
+            if (_suppressFilter) return;
             _filterTimer.Stop();
             _filterTimer.Start();
         };
+        _breadcrumbs.ItemClicked += (_, args) =>
+        {
+            if (args.Index >= 0 && args.Index < _crumbActions.Count) _crumbActions[args.Index]?.Invoke();
+        };
         Cards.ItemClick += (_, args) => (args.ClickedItem as Tile)?.Open?.Invoke();
         FeedScroll.Attach(Cards);
-        _sort.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, _sortLabel } };
+        _sort.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "\uE8CB", FontSize = 14 }, _sortLabel } };
         _sort.Flyout = _sortMenu;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_filter, UiText.Localize(_filter, "Name", "Filter"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_sort, UiText.Localize(_sort, "Name", "Sort"));
@@ -91,15 +106,26 @@ public class GridPage : KopuzPage
         var top = new Grid { Padding = new Thickness(36, 28, 36, 0), ColumnSpacing = 16 };
         top.ColumnDefinitions.Add(new ColumnDefinition());
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        top.Children.Add(new StackPanel { Spacing = 2, Children = { _title, _count } });
+        top.Children.Add(new StackPanel { Spacing = 2, Children = { _breadcrumbs, _title, _count } });
         Microsoft.UI.Xaml.Controls.Grid.SetColumn(_filter, 1);
         top.Children.Add(_filter);
 
         _gridView.Click += (_, _) => SetList(false);
         _listView.Click += (_, _) => SetList(true);
         var views = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _gridView, _listView } };
-        var bar = new Grid { Padding = new Thickness(36, 16, 36, 8) };
-        bar.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _commands, _sort } });
+        var bar = new Grid { Padding = new Thickness(36, 16, 36, 8), ColumnSpacing = 12 };
+        bar.ColumnDefinitions.Add(new ColumnDefinition());
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var leftBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _commands, _sort } };
+        var barScroll = new ScrollViewer
+        {
+            Content = leftBar,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Disabled,
+        };
+        bar.Children.Add(barScroll);
+        Microsoft.UI.Xaml.Controls.Grid.SetColumn(views, 1);
         views.HorizontalAlignment = HorizontalAlignment.Right;
         bar.Children.Add(views);
         Loaded += (_, _) => SetList(ListModes.Contains(GetType().Name), save: false);
@@ -127,6 +153,34 @@ public class GridPage : KopuzPage
         _title.Text = title;
         _title.Name = "MetaValue";
     }
+
+    protected void SetBreadcrumbs(params (string Label, Action? Open)[] crumbs)
+    {
+        _crumbActions.Clear();
+        if (crumbs.Length == 0)
+        {
+            _breadcrumbs.Visibility = Visibility.Collapsed;
+            _breadcrumbs.ItemsSource = null;
+            return;
+        }
+        var labels = new List<string>(crumbs.Length);
+        foreach (var (label, open) in crumbs)
+        {
+            labels.Add(label);
+            _crumbActions.Add(open);
+        }
+        _breadcrumbs.ItemsSource = labels;
+        _breadcrumbs.Visibility = Visibility.Visible;
+    }
+
+    protected void ClearFilter()
+    {
+        _filterTimer.Stop();
+        _suppressFilter = true;
+        _filter.Text = "";
+        _suppressFilter = false;
+    }
+
     protected string FilterPlaceholder { set => _filter.PlaceholderText = UiText.Localize(_filter, "PlaceholderText", value); }
     protected string Query => _filter.Text.Trim();
     protected int Order => _order;
@@ -135,6 +189,12 @@ public class GridPage : KopuzPage
     {
         if (args.NavigationMode != NavigationMode.Back) ApplyParameter(args.Parameter);
         base.OnNavigatedTo(args);
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs args)
+    {
+        _filterTimer.Stop();
+        base.OnNavigatedFrom(args);
     }
 
     /// <summary>A parameter can preselect an order by its label.</summary>
@@ -182,6 +242,7 @@ public class GridPage : KopuzPage
     {
         _state.Content = LoadingView();
         Own(feed);
+        Cards.Footer = FeedFooter(feed);
         Cards.ItemsSource = feed;
         feed.PageLoaded += () =>
         {
@@ -191,7 +252,7 @@ public class GridPage : KopuzPage
         feed.Failed += error =>
         {
             if (feed.Count == 0)
-                _state.Content = Message("", "Something went wrong", error.Status.Detail, ("Try again", Reload, false));
+                _state.Content = Message("\uE783", "Something went wrong", Session.DescribeError(error), ("Try again", Reload, false));
             else
                 Session.Error(error, "Try again", () => _ = feed.RetryAsync());
         };
@@ -199,16 +260,26 @@ public class GridPage : KopuzPage
 
     protected void ShowTiles(IReadOnlyList<Tile> tiles, string one, Func<UIElement> empty)
     {
+        Cards.Footer = null;
         Cards.ItemsSource = tiles;
         _count.Text = Format.Count(tiles.Count, one);
         _state.Content = tiles.Count > 0 ? null : empty();
     }
 
     protected UIElement NoMatches() =>
-        Message("", "No matches", WireText.F("No results found for \"{ $query }\"", Query), ("Clear filter", () => _filter.Text = "", false));
+        Message("\uE721", "No matches", WireText.F("No results found for \"{ $query }\"", Query), ("Clear filter", () => _filter.Text = "", false));
+
+    protected override void ShowError(RpcException error)
+    {
+        Cards.Footer = null;
+        Cards.ItemsSource = null;
+        _count.Text = "";
+        _state.Content = Message("\uE783", "Something went wrong", Session.DescribeError(error), ("Try again", Reload, false));
+    }
 
     protected override void ShowDisconnected()
     {
+        Cards.Footer = null;
         Cards.ItemsSource = null;
         _count.Text = "";
         _state.Content = Disconnected();

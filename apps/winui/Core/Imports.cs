@@ -1,3 +1,4 @@
+using System.Text;
 using Grpc.Core;
 using Kopuz.V1;
 using Microsoft.UI.Xaml;
@@ -11,39 +12,73 @@ namespace Kopuz;
 /// </summary>
 internal static class Imports
 {
+    private static bool _importing;
+
     // ---- Playlists ----
 
     /// <summary>An M3U or CSV file; returns the new playlist's id.</summary>
     public static async Task<string?> PlaylistFileAsync()
     {
-        var picker = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.MusicLibrary };
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(Session.Window));
-        foreach (var type in new[] { ".m3u", ".m3u8", ".csv" }) picker.FileTypeFilter.Add(type);
-        if (await picker.PickSingleFileAsync() is not { } file) return null;
-        string text;
-        try { text = await Windows.Storage.FileIO.ReadTextAsync(file); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException)
+        if (_importing) return null;
+        _importing = true;
+        try
         {
-            Session.Notify($"Couldn't read {file.Name}: {error.Message}", InfoBarSeverity.Error);
-            return null;
+            if (await Dialogs.PickSingleFileAsync(".m3u", ".m3u8", ".csv") is not { } file) return null;
+            string text;
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(file.Path, Session.Lifetime);
+                text = DecodePlaylistText(bytes);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                Session.Notify($"Couldn't read {file.Name}: {error.Message}", InfoBarSeverity.Error);
+                return null;
+            }
+            var name = Path.GetFileNameWithoutExtension(file.Name);
+            return file.FileType.Equals(".csv", StringComparison.OrdinalIgnoreCase)
+                ? await RunAsync(token => Session.Daemon.Api.ImportExternalPlaylistAsync(
+                    new ImportExternalPlaylistRequest { Csv = new CsvPlaylist { Name = name, Text = text } }, cancellationToken: token).ResponseAsync)
+                : await RunAsync(token => Session.Daemon.Api.ImportPlaylistAsync(
+                    new ImportPlaylistRequest { Name = name, M3U = text, BaseDir = Path.GetDirectoryName(file.Path) ?? "" }, cancellationToken: token).ResponseAsync);
         }
-        var name = Path.GetFileNameWithoutExtension(file.Name);
-        return file.FileType.Equals(".csv", StringComparison.OrdinalIgnoreCase)
-            ? await RunAsync(token => Session.Daemon.Api.ImportExternalPlaylistAsync(
-                new ImportExternalPlaylistRequest { Csv = new CsvPlaylist { Name = name, Text = text } }, cancellationToken: token).ResponseAsync)
-            : await RunAsync(token => Session.Daemon.Api.ImportPlaylistAsync(
-                new ImportPlaylistRequest { Name = name, M3U = text, BaseDir = Path.GetDirectoryName(file.Path) ?? "" }, cancellationToken: token).ResponseAsync);
+        finally
+        {
+            _importing = false;
+        }
+    }
+
+    /// <summary>Tries strict UTF-8 first, falling back to Latin-1 for legacy ANSI .m3u playlists.</summary>
+    private static string DecodePlaylistText(byte[] bytes)
+    {
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        try
+        {
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            return Encoding.Latin1.GetString(bytes);
+        }
     }
 
     /// <summary>A public Spotify playlist or album link, matched against the active source.</summary>
     public static async Task<string?> PlaylistLinkAsync()
     {
-        var link = new TextBox { Header = "Spotify playlist or album link", PlaceholderText = "https://open.spotify.com/playlist/…", MinWidth = 420 };
+        var link = new TextBox
+        {
+            Header = WireText.T("Spotify playlist or album link"),
+            PlaceholderText = "https://open.spotify.com/playlist/…",
+            MinWidth = 420,
+        };
         string? id = null;
         if (!await Dialogs.EditAsync("Import a playlist", new StackPanel { Children = { link } }, async token =>
             {
-                if (!Uri.TryCreate(link.Text.Trim(), UriKind.Absolute, out _)) return "Paste a full link, starting with https://";
-                var import = await Session.Daemon.Api.ImportExternalPlaylistAsync(new ImportExternalPlaylistRequest { Link = link.Text.Trim() }, cancellationToken: token);
+                var raw = link.Text.Trim();
+                if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+                    return "Paste a full link, starting with https://";
+                var import = await Session.Daemon.Api.ImportExternalPlaylistAsync(new ImportExternalPlaylistRequest { Link = raw }, cancellationToken: token);
                 id = Report(import);
                 return null;
             }, "Import")) return null;
@@ -62,20 +97,35 @@ internal static class Imports
 
     private static string Report(PlaylistImport import)
     {
-        var message = import.Missing.Count == 0
+        var missing = import.Missing.ToList();
+        var message = missing.Count == 0
             ? $"Imported {Format.Count((int)import.Matched, "song")}."
-            : $"Imported {Format.Count((int)import.Matched, "song")}; {import.Missing.Count} couldn't be found: {string.Join(", ", import.Missing.Take(3))}{(import.Missing.Count > 3 ? "…" : "")}";
-        Session.Notify(message, import.Missing.Count == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+            : $"Imported {Format.Count((int)import.Matched, "song")}; {missing.Count} couldn't be found: {string.Join(", ", missing.Take(3))}{(missing.Count > 3 ? "…" : "")}";
+        if (missing.Count > 3)
+        {
+            Session.Notify(message, InfoBarSeverity.Warning, "View missing", () => _ = ShowMissingDialogAsync(missing));
+        }
+        else
+        {
+            Session.Notify(message, missing.Count == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+        }
         _ = Session.RefreshPlaylistsAsync();
         return import.Id;
+    }
+
+    private static async Task ShowMissingDialogAsync(List<string> missing)
+    {
+        var list = new StackPanel { Spacing = 4, MinWidth = 400 };
+        foreach (var entry in missing)
+            list.Children.Add(UiText.Skip(new TextBlock { Text = entry, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }));
+        var dialog = Dialogs.Create("Tracks not found", new ScrollViewer { Content = list, MaxHeight = 420 }, "", "Close");
+        await Dialogs.ShowAsync(dialog);
     }
 
     // ---- Signing in from a browser ----
 
     public enum BrowserSessionOutcome { Unavailable, Imported, ChoseAnotherWay, Cancelled }
 
-    /// <summary>
-    /// </summary>
     public static async Task<BrowserSessionOutcome> BrowserSessionAsync(SourceInfo source)
     {
         BrowserSessionList sessions;
@@ -101,8 +151,8 @@ internal static class Imports
             },
         };
         var dialog = Dialogs.Create($"Sign in to {source.Name}", body, "Use this sign-in");
-        dialog.SecondaryButtonText = "Sign in another way";
-        var result = await dialog.ShowAsync();
+        dialog.SecondaryButtonText = WireText.T("Sign in another way");
+        var result = await Dialogs.ShowAsync(dialog);
         if (result == ContentDialogResult.None) return BrowserSessionOutcome.Cancelled;
         if (result != ContentDialogResult.Primary || list.SelectedItem is not Choice<BrowserSession> chosen) return BrowserSessionOutcome.ChoseAnotherWay;
         if (!await Session.Try(token => Session.Daemon.Api.ImportBrowserSessionAsync(
@@ -135,15 +185,7 @@ internal static class Imports
             Spacing = 12,
             Children = { new TextBlock { Text = $"Pick the browser profile that's signed in to {name}.", TextWrapping = TextWrapping.Wrap }, list },
         };
-        try
-        {
-            if (await Dialogs.Create($"Connect {name}", body, "Connect").ShowAsync() != ContentDialogResult.Primary) return false;
-        }
-        catch (System.Runtime.InteropServices.COMException error)
-        {
-            Session.Notify(error.Message, InfoBarSeverity.Warning);
-            return false;
-        }
+        if (await Dialogs.ShowAsync(Dialogs.Create($"Connect {name}", body, "Connect")) != ContentDialogResult.Primary) return false;
         if (list.SelectedItem is not Choice<BrowserProfile> chosen) return false;
         return await Session.Try(token => Session.Daemon.Api.ConnectIntegrationFromBrowserAsync(
             new ConnectIntegrationFromBrowserRequest { Id = id, Profile = chosen.Value.Id }, cancellationToken: token).ResponseAsync);
@@ -176,6 +218,7 @@ internal static class Imports
                 return null;
         }
     }
+
     // ---- Browser and source checks ----
 
     private static bool? _canOpenBrowser;

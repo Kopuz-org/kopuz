@@ -13,7 +13,7 @@ public sealed class TileRowView : Grid
     private readonly FontIcon _glyph = new() { FontSize = 18 };
     private readonly TextBlock _title = new() { TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
     private readonly TextBlock _subtitle = new() { TextTrimming = TextTrimming.CharacterEllipsis, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] };
-    private readonly Button _play = new() { Opacity = 0, Padding = new Thickness(8), Content = new FontIcon { Glyph = "", FontSize = 12 } };
+    private readonly Button _play = new() { Opacity = 0, Padding = new Thickness(8), Content = new FontIcon { Glyph = "\uF5B0", FontSize = 12 } };
     private bool _hover;
     private bool _focused;
 
@@ -41,7 +41,13 @@ public sealed class TileRowView : Grid
         PointerExited += (_, _) => { _hover = false; _play.Opacity = _focused ? 1 : 0; };
         _play.GotFocus += (_, _) => { _focused = true; _play.Opacity = 1; };
         _play.LostFocus += (_, _) => { _focused = false; _play.Opacity = _hover ? 1 : 0; };
-        DataContextChanged += (_, _) => Apply();
+        DataContextChanged += (_, _) =>
+        {
+            _hover = false;
+            _focused = false;
+            _play.Opacity = 0;
+            Apply();
+        };
         Loaded += (_, _) =>
         {
             global::Kopuz.Theme.Changed += Apply;
@@ -53,13 +59,36 @@ public sealed class TileRowView : Grid
 
     private void Apply()
     {
-        if (DataContext is not Tile tile) return;
+        if (DataContext is not Tile tile)
+        {
+            Art.SetKey(_cover, null);
+            return;
+        }
         _frame.CornerRadius = new CornerRadius(tile.Round ? 24 : 4);
-        _frame.Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush");
+        if (tile.Wash is { } wash)
+        {
+            _frame.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = wash, Offset = 0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(255, (byte)(wash.R / 2), (byte)(wash.G / 2), (byte)(wash.B / 2)), Offset = 1 },
+                },
+            };
+            _glyph.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        }
+        else
+        {
+            _frame.Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush");
+            _glyph.Foreground = global::Kopuz.Theme.Brush("TextFillColorTertiaryBrush");
+        }
         _glyph.Glyph = tile.Glyph;
-        _glyph.Foreground = global::Kopuz.Theme.Brush("TextFillColorTertiaryBrush");
         _title.Text = tile.Title;
+        ToolTipService.SetToolTip(_title, tile.Title);
         _subtitle.Text = tile.Subtitle;
+        _subtitle.Visibility = tile.SubtitleVisibility;
         _subtitle.Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush");
         _play.Visibility = tile.Play is null ? Visibility.Collapsed : Visibility.Visible;
         Art.SetKey(_cover, tile.ArtKey);

@@ -24,6 +24,7 @@ public sealed partial class TrackRow : UserControl
         Loaded += (_, _) =>
         {
             Session.ConfigChanged += OnConfigChanged;
+            Session.Daemon.StateChanged += UpdateState;
             global::Kopuz.Theme.Changed += UpdateState;
             ApplyWidth(ActualWidth);
             UpdateState();
@@ -31,6 +32,7 @@ public sealed partial class TrackRow : UserControl
         Unloaded += (_, _) =>
         {
             Session.ConfigChanged -= OnConfigChanged;
+            Session.Daemon.StateChanged -= UpdateState;
             global::Kopuz.Theme.Changed -= UpdateState;
         };
     }
@@ -43,18 +45,32 @@ public sealed partial class TrackRow : UserControl
     {
         if (ReferenceEquals(Item, args.NewValue)) return;
         if (Item is not null) Item.PropertyChanged -= OnItemChanged;
+        _hover = false;
+        _focused = false;
         Item = args.NewValue as TrackItem;
         if (Item is not null) Item.PropertyChanged += OnItemChanged;
         Bindings.Update();
-        ExplicitBadge.Visibility = Item?.Explicit == true ? Visibility.Visible : Visibility.Collapsed;
-        OfflineGlyph.Visibility = Item?.Offline == true ? Visibility.Visible : Visibility.Collapsed;
-        AlbumLink.IsEnabled = Item?.Track.AlbumId.Length > 0;
-        ArtistLink.IsEnabled = Item?.Track.Credits.Any(credit => credit.HasKey) == true;
+        if (Item is null)
+        {
+            Art.SetKey(Cover, null);
+            return;
+        }
+        ExplicitBadge.Visibility = Item.Explicit ? Visibility.Visible : Visibility.Collapsed;
+        OfflineGlyph.Visibility = Item.Offline ? Visibility.Visible : Visibility.Collapsed;
+        AlbumLink.IsEnabled = Item.Track.AlbumId.Length > 0;
+        ArtistLink.IsEnabled = Item.Track.Credits.Any(credit => credit.HasKey);
+        ToolTipService.SetToolTip(TitleText, Item.Title);
+        ToolTipService.SetToolTip(ArtistText, Item.Artist.Length > 0 ? Item.Artist : null);
+        ToolTipService.SetToolTip(AlbumText, Item.Album.Length > 0 ? Item.Album : null);
         ApplyWidth(ActualWidth);
         UpdateState();
     }
 
-    private void OnItemChanged(object? sender, PropertyChangedEventArgs args) => UpdateState();
+    private void OnItemChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(TrackItem.Number)) IndexText.Text = Item?.Number ?? "";
+        UpdateState();
+    }
 
     private void ApplyWidth(double width)
     {
@@ -68,26 +84,29 @@ public sealed partial class TrackRow : UserControl
         AlbumLink.Visibility = showAlbum ? Visibility.Visible : Visibility.Collapsed;
         SubtitleText.Visibility = columns.Artist && !showArtist ? Visibility.Visible : Visibility.Collapsed;
         var cover = columns.Cover && Session.Config?.ShowRowImages != false;
-        CoverColumn.Width = cover ? new GridLength(40) : new GridLength(0);
         CoverFrame.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
         // Set with the visibility, so a retained row shown again after row images come back on gets its cover.
         Art.SetKey(Cover, cover ? Item.ArtKey : null);
-        Root.ColumnSpacing = width < 420 ? 8 : 12;
     }
 
     private void UpdateState()
     {
         if (Item is null) return;
         var playing = Item.Playing;
+        var activePlaying = playing && Session.Daemon.Playing;
         PlayingGlyph.Visibility = playing && !_hover ? Visibility.Visible : Visibility.Collapsed;
         PlayHover.Visibility = _hover ? Visibility.Visible : Visibility.Collapsed;
+        PlayHoverGlyph.Glyph = activePlaying ? "\uE769" : "\uF5B0";
+        var playLabel = WireText.T(activePlaying ? "Pause" : "Play");
+        AutomationProperties.SetName(PlayHover, playLabel);
+        ToolTipService.SetToolTip(PlayHover, playLabel);
         IndexText.Visibility = !playing && !_hover ? Visibility.Visible : Visibility.Collapsed;
         TitleText.Foreground = playing
             ? global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush")
             : global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
         var favorite = Item.Favorite;
         FavoriteButton.IsChecked = favorite;
-        FavoriteGlyph.Glyph = favorite ? "" : "";
+        FavoriteGlyph.Glyph = favorite ? "\uEB52" : "\uEB51";
         FavoriteButton.Visibility = Session.FavoritesKnown ? Visibility.Visible : Visibility.Collapsed;
         var showActions = _hover || _focused;
         FavoriteButton.Opacity = favorite || showActions ? 1 : 0;
@@ -123,7 +142,9 @@ public sealed partial class TrackRow : UserControl
 
     private void OnPlay(object sender, RoutedEventArgs args)
     {
-        if (Item is not null) Item.Owner.Play(Item);
+        if (Item is null) return;
+        if (Item.Playing && Session.Daemon.CanTransport) Session.Daemon.Toggle();
+        else Item.Owner.Play(Item);
     }
 
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
@@ -168,7 +189,7 @@ public sealed partial class TrackRow : UserControl
     private MenuFlyout MenuFor(TrackItem item)
     {
         if (FindList() is { SelectedItems.Count: > 1 } list && list.SelectedItems.Contains(item))
-            return Actions.SelectionMenu(list.SelectedItems.OfType<TrackItem>().ToList());
+            return Actions.SelectionMenu(list.SelectedItems.OfType<TrackItem>().OrderBy(row => row.Index).ToList());
         return Actions.TrackMenu(item);
     }
 

@@ -8,6 +8,7 @@ namespace Kopuz.Controls;
 public sealed partial class Shelf : UserControl
 {
     private ScrollViewer? _scroller;
+    private bool _hooked;
     private Action? _seeAll;
 
     public Shelf()
@@ -33,9 +34,10 @@ public sealed partial class Shelf : UserControl
     /// <summary>A small button beside the row's title, such as Refresh on a mix.</summary>
     public void AddHeaderButton(string glyph, string name, Func<Task> run)
     {
+        var label = WireText.T(name);
         var button = new Button { Style = (Style)Application.Current.Resources["SubtleButton"], Content = new FontIcon { Glyph = glyph, FontSize = 14 } };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
-        ToolTipService.SetToolTip(button, name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+        ToolTipService.SetToolTip(button, label);
         button.Click += async (_, _) =>
         {
             button.IsEnabled = false;
@@ -51,9 +53,13 @@ public sealed partial class Shelf : UserControl
     {
         _scroller ??= Find<ScrollViewer>(Items);
         if (_scroller is null) return;
-        SideScroll.Attach(_scroller);
-        _scroller.ViewChanged += (_, _) => UpdateArrows();
-        _scroller.SizeChanged += (_, _) => UpdateArrows();
+        if (!_hooked)
+        {
+            _hooked = true;
+            SideScroll.Attach(_scroller);
+            _scroller.ViewChanged += (_, _) => UpdateArrows();
+            _scroller.SizeChanged += (_, _) => UpdateArrows();
+        }
         UpdateArrows();
     }
 
@@ -74,7 +80,7 @@ public sealed partial class Shelf : UserControl
     {
         if (_scroller is null) return;
         var step = Math.Max(200, _scroller.ViewportWidth - 180);
-        _scroller.ChangeView(Math.Clamp(_scroller.HorizontalOffset + direction * step, 0, _scroller.ScrollableWidth), null, null);
+        _scroller.ChangeView(Math.Clamp(_scroller.HorizontalOffset + direction * step, 0, _scroller.ScrollableWidth), null, null, global::Kopuz.Theme.ReduceAnimations);
     }
 
     private static T? Find<T>(DependencyObject root) where T : DependencyObject

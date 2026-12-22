@@ -14,7 +14,11 @@ public sealed partial class TileView : UserControl
     public TileView()
     {
         InitializeComponent();
-        DataContextChanged += (_, _) => Apply();
+        DataContextChanged += (_, _) =>
+        {
+            SetHover(false);
+            Apply();
+        };
     }
 
     public double Size
@@ -33,14 +37,14 @@ public sealed partial class TileView : UserControl
         CoverHost.Width = CoverHost.Height = size;
         var round = tile?.Round == true;
         CoverFrame.Visibility = round ? Visibility.Collapsed : Visibility.Visible;
-        RoundCover.Visibility = RoundImage.Visibility = round ? Visibility.Visible : Visibility.Collapsed;
+        RoundHost.Visibility = round ? Visibility.Visible : Visibility.Collapsed;
         Labels.HorizontalAlignment = round ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         TitleText.TextAlignment = SubtitleText.TextAlignment = round ? TextAlignment.Center : TextAlignment.Left;
         TitleText.Text = tile?.Title ?? "";
         SubtitleText.Text = tile?.Subtitle ?? "";
         SubtitleText.Visibility = tile?.SubtitleVisibility ?? Visibility.Collapsed;
-        Placeholder.Glyph = tile?.Glyph ?? "";
-        Placeholder.FontSize = Math.Max(24, size / 4.2);
+        Placeholder.Glyph = RoundPlaceholder.Glyph = tile?.Glyph ?? "\uE8D6";
+        Placeholder.FontSize = RoundPlaceholder.FontSize = Math.Max(24, size / 4.2);
         if (tile?.Wash is { } wash)
         {
             CoverFrame.Background = new LinearGradientBrush
@@ -57,6 +61,7 @@ public sealed partial class TileView : UserControl
             WashTitle.Visibility = Visibility.Visible;
             WashTitle.Text = tile.Title;
             Labels.Visibility = Visibility.Collapsed;
+            ToolTipService.SetToolTip(Root, tile.Title);
         }
         else
         {
@@ -65,6 +70,7 @@ public sealed partial class TileView : UserControl
             Placeholder.Visibility = Visibility.Visible;
             WashTitle.Visibility = Visibility.Collapsed;
             Labels.Visibility = Visibility.Visible;
+            ToolTipService.SetToolTip(Root, null);
         }
         Art.SetKey(Cover, round ? null : tile?.ArtKey);
         Art.SetKey(RoundBrush, round ? tile?.ArtKey : null);
@@ -72,9 +78,15 @@ public sealed partial class TileView : UserControl
         ToolTipService.SetToolTip(TitleText, tile?.Title);
     }
 
-    private void OnPointerEntered(object sender, PointerRoutedEventArgs args) => PlayOverlay.Opacity = 1;
+    private void SetHover(bool hover)
+    {
+        PlayOverlay.Opacity = hover ? 1 : 0;
+        PlayOverlay.IsHitTestVisible = hover && Tile?.Play is not null;
+    }
 
-    private void OnPointerExited(object sender, PointerRoutedEventArgs args) => PlayOverlay.Opacity = 0;
+    private void OnPointerEntered(object sender, PointerRoutedEventArgs args) => SetHover(true);
+
+    private void OnPointerExited(object sender, PointerRoutedEventArgs args) => SetHover(false);
 
     private void OnPlay(object sender, RoutedEventArgs args) => Tile?.Play?.Invoke();
 
