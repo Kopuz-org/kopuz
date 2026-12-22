@@ -22,10 +22,14 @@ Rectangle {
         IconButton {
             objectName: "toggleRail"
             icon: "menu"
+            disabled: UiPrefs.locked("railExpanded")
             toggle: !bar.integrated
-            checked: !Nav.sidebarHidden
-            tip: Api.t("toggle_sidebar")
-            onClicked: Nav.sidebarHidden = !Nav.sidebarHidden
+            checked: UiPrefs.values.railExpanded
+            tip: UiPrefs.values.railExpanded ? Api.t("qt_collapse") : Api.t("qt_expand")
+            onClicked: {
+                Nav.sidebarHidden = false
+                UiPrefs.set("railExpanded", !UiPrefs.values.railExpanded)
+            }
         }
         HistoryControls {}
 

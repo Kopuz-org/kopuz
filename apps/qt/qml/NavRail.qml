@@ -34,8 +34,7 @@ Rectangle {
         .filter(page => !(page.label && page.label.value === "home"))
         .map(page => ({ id: "page:" + page.id, icon: Api.glyph(page.icon, "explore"), label: Api.text(page.label), page: page }))
 
-    readonly property bool headerToggle: (Desktop.gnome || Desktop.mac) && Nav.hasBar
-    readonly property bool hideToggleRow: headerToggle || (Nav.hasBar && UiPrefs.locked("railExpanded"))
+    readonly property bool hideToggleRow: Nav.hasBar
 
     ColumnLayout {
         id: railLayout
@@ -51,7 +50,7 @@ Rectangle {
             objectName: visible ? "toggleRail" : ""
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: rail.expanded ? 4 : 0
-            icon: Nav.hasBar ? ((rail.expanded !== rail.onRight) ? "back" : "chevron_right") : "menu"
+            icon: "menu"
             tip: rail.expanded ? Api.t("qt_collapse") : Api.t("qt_expand")
             size: rail.compactHeight && !rail.expanded ? 36 : 44
             onClicked: UiPrefs.set("railExpanded", !rail.expanded)
@@ -185,7 +184,6 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: visible ? footer.implicitHeight : 0
         }
-        RailToggle { visible: rail.headerToggle }
         PanelToggle { Layout.alignment: Qt.AlignHCenter }
     }
 
