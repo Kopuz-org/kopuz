@@ -6,21 +6,8 @@
     xmlns:controls="using:Kopuz.Controls"
     NavigationCacheMode="Required">
 
-    <Page.Resources>
-        <DataTemplate x:Key="HomeShelfTemplate" x:DataType="controls:ShelfModel">
-            <controls:Shelf />
-        </DataTemplate>
-        <DataTemplate x:Key="HomeElementTemplate">
-            <local:HomeElementHost />
-        </DataTemplate>
-        <local:HomeSectionTemplateSelector x:Key="HomeSectionSelector"
-                                           ShelfTemplate="{StaticResource HomeShelfTemplate}"
-                                           ElementTemplate="{StaticResource HomeElementTemplate}" />
-    </Page.Resources>
-
     <ListView x:Name="List" SelectionMode="None" IsItemClickEnabled="False"
-              ShowsScrollingPlaceholders="False" Padding="0,28,0,40"
-              ItemTemplateSelector="{StaticResource HomeSectionSelector}">
+              ShowsScrollingPlaceholders="False" Padding="0,28,0,40">
         <ListView.ItemsPanel>
             <ItemsPanelTemplate>
                 <ItemsStackPanel CacheLength="1.5" />
@@ -38,7 +25,6 @@
                         <ControlTemplate TargetType="ListViewItem">
                             <ContentPresenter Content="{TemplateBinding Content}"
                                               ContentTemplate="{TemplateBinding ContentTemplate}"
-                                              ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
                                               HorizontalAlignment="Stretch" />
                         </ControlTemplate>
                     </Setter.Value>
@@ -63,6 +49,11 @@
                 <StackPanel x:Name="TopExtras" Spacing="28" Visibility="Collapsed" />
             </StackPanel>
         </ListView.Header>
+        <ListView.ItemTemplate>
+            <DataTemplate>
+                <local:HomeSectionHost />
+            </DataTemplate>
+        </ListView.ItemTemplate>
         <ListView.Footer>
             <StackPanel Spacing="24">
                 <ContentPresenter x:Name="State" HorizontalAlignment="Stretch" />

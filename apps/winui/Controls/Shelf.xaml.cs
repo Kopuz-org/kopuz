@@ -46,6 +46,7 @@ public sealed partial class Shelf : UserControl
         Loaded += (_, _) =>
         {
             _loaded = true;
+            if (_tiles.Count == 0 && DataContext is ShelfModel model) Bind(model);
             if (_observable is not null) _observable.CollectionChanged += OnTilesChanged;
             EnsureMaterialized();
             UpdateArrows();

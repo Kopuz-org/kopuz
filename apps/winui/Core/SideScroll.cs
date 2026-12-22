@@ -69,6 +69,10 @@ internal sealed class StripScroller
     private double _offset;
     private long _lastWheelMs;
     private int _lastWheelDir;
+    private uint? _touchPointerId;
+    private Windows.Foundation.Point _touchStart;
+    private double _touchLastX;
+    private bool _touchPanning;
 
     public StripScroller(FrameworkElement viewport, UIElement strip, Func<double> contentWidth, Action<double>? offsetChanged = null)
     {
@@ -77,20 +81,58 @@ internal sealed class StripScroller
         _contentWidth = contentWidth;
         _offsetChanged = offsetChanged;
         ElementCompositionPreview.SetIsTranslationEnabled(_strip, true);
-        _viewport.ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.System;
-        _viewport.ManipulationDelta += OnManipulationDelta;
+        _viewport.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnTouchPressed), true);
+        _viewport.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(OnTouchMoved), true);
+        _viewport.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnTouchEnded), true);
+        _viewport.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(OnTouchEnded), true);
+        _viewport.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(OnTouchEnded), true);
         _viewport.PointerWheelChanged += OnWheel;
         _viewport.BringIntoViewRequested += OnBringIntoViewRequested;
     }
 
-    private void OnManipulationDelta(object sender, ManipulationDeltaRoutedEventArgs args)
+    private void OnTouchPressed(object sender, PointerRoutedEventArgs args)
     {
-        if (args.PointerDeviceType == PointerDeviceType.Mouse) return;
-        var dx = args.Delta.Translation.X;
-        if (Math.Abs(dx) < 0.1) return;
-        var rtl = _viewport.FlowDirection == FlowDirection.RightToLeft;
-        SetOffset(_offset + (rtl ? dx : -dx), animate: false);
+        if (args.Pointer.PointerDeviceType != PointerDeviceType.Touch) return;
+        var pos = args.GetCurrentPoint(_viewport).Position;
+        _touchPointerId = args.Pointer.PointerId;
+        _touchStart = pos;
+        _touchLastX = pos.X;
+        _touchPanning = false;
+    }
+
+    private void OnTouchMoved(object sender, PointerRoutedEventArgs args)
+    {
+        if (_touchPointerId != args.Pointer.PointerId) return;
+        var pos = args.GetCurrentPoint(_viewport).Position;
+        if (!_touchPanning)
+        {
+            var totalDx = Math.Abs(pos.X - _touchStart.X);
+            var totalDy = Math.Abs(pos.Y - _touchStart.Y);
+            if (totalDx < 8 && totalDy < 8) return;
+            if (totalDy >= totalDx)
+            {
+                _touchPointerId = null;
+                return;
+            }
+            _touchPanning = true;
+            _viewport.CapturePointer(args.Pointer);
+        }
+        var dx = pos.X - _touchLastX;
+        _touchLastX = pos.X;
+        if (Math.Abs(dx) >= 0.1)
+        {
+            var rtl = _viewport.FlowDirection == FlowDirection.RightToLeft;
+            SetOffset(_offset + (rtl ? dx : -dx), animate: false);
+        }
         args.Handled = true;
+    }
+
+    private void OnTouchEnded(object sender, PointerRoutedEventArgs args)
+    {
+        if (_touchPointerId != args.Pointer.PointerId) return;
+        if (_touchPanning) _viewport.ReleasePointerCapture(args.Pointer);
+        _touchPointerId = null;
+        _touchPanning = false;
     }
 
     private void OnBringIntoViewRequested(UIElement sender, BringIntoViewRequestedEventArgs args)

@@ -703,61 +703,63 @@ internal static class HomeSections
 public sealed class HomeElementItem(Func<UIElement> build)
 {
     private UIElement? _element;
-    private HomeElementHost? _owner;
+    private HomeSectionHost? _owner;
 
-    internal UIElement Attach(HomeElementHost host)
+    internal UIElement Attach(HomeSectionHost host)
     {
         if (_owner is not null && !ReferenceEquals(_owner, host))
-            _owner.Detach();
+            _owner.DetachElement();
         _owner = host;
         return _element ??= build();
     }
 
-    internal void Detach(HomeElementHost host)
+    internal void Detach(HomeSectionHost host)
     {
         if (ReferenceEquals(_owner, host)) _owner = null;
     }
 }
 
-public sealed class HomeElementHost : ContentControl
+public sealed class HomeSectionHost : ContentControl
 {
-    private HomeElementItem? _bound;
+    private Shelf? _shelf;
+    private HomeElementItem? _boundElement;
 
-    public HomeElementHost()
+    public HomeSectionHost()
     {
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         IsTabStop = false;
         Loaded += (_, _) => Sync();
         DataContextChanged += (_, _) => Sync();
-        Unloaded += (_, _) => Detach();
+        Unloaded += (_, _) => DetachElement();
     }
 
-    internal void Detach()
+    internal void DetachElement()
     {
+        if (_boundElement is null) return;
         Content = null;
-        _bound?.Detach(this);
-        _bound = null;
+        _boundElement.Detach(this);
+        _boundElement = null;
     }
 
     private void Sync()
     {
-        if (!IsLoaded) return;
-        var next = DataContext as HomeElementItem;
-        if (ReferenceEquals(next, _bound) && Content is not null) return;
-        Detach();
-        _bound = next;
-        if (next is not null) Content = next.Attach(this);
+        if (DataContext is ShelfModel model)
+        {
+            DetachElement();
+            _shelf ??= new Shelf();
+            _shelf.Bind(model);
+            if (!ReferenceEquals(Content, _shelf)) Content = _shelf;
+            return;
+        }
+        if (DataContext is HomeElementItem element)
+        {
+            if (ReferenceEquals(element, _boundElement) && Content is not null) return;
+            DetachElement();
+            _boundElement = element;
+            Content = element.Attach(this);
+            return;
+        }
+        DetachElement();
+        if (Content is not null) Content = null;
     }
-}
-
-public sealed class HomeSectionTemplateSelector : DataTemplateSelector
-{
-    public DataTemplate? ShelfTemplate { get; set; }
-    public DataTemplate? ElementTemplate { get; set; }
-
-    protected override DataTemplate? SelectTemplateCore(object item) =>
-        item is ShelfModel ? ShelfTemplate : ElementTemplate;
-
-    protected override DataTemplate? SelectTemplateCore(object item, DependencyObject container) =>
-        SelectTemplateCore(item);
 }
