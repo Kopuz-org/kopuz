@@ -102,7 +102,6 @@ type AppliedTheme = (String, Option<config::CustomTheme>);
 /// Render what the daemon's settings say, whichever layer set them; `applied` keeps a repaint from reapplying the theme.
 fn follow_config(applied: &mut AppliedTheme, window: &mut Window, cx: &mut gpui_kit::App) {
     let settings = ConfigModel::global(cx).read(cx).config().clone();
-    components::icons::set_pack(store::layout(cx).interface.icon_pack);
     // Every transition in the app asks GPUI whether motion is reduced.
     let reduced = settings.ui.reduce_animations;
     if reduced != cx.reduce_motion() {
@@ -149,6 +148,89 @@ actions!(
     ]
 );
 
+/// Horizontal two-finger trackpad swipe detector for Back/Forward navigation.
+#[derive(Default)]
+struct SwipeNavigator {
+    accum_x: f32,
+    accum_y: f32,
+    triggered: bool,
+    last_event: Option<std::time::Instant>,
+    cooldown_until: Option<std::time::Instant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwipeNav {
+    Back,
+    Forward,
+}
+
+impl SwipeNavigator {
+    const THRESHOLD: f32 = 64.0;
+    const HORIZONTAL_RATIO: f32 = 1.6;
+    const IDLE_RESET: std::time::Duration = std::time::Duration::from_millis(250);
+    const MOMENTUM_COOLDOWN: std::time::Duration = std::time::Duration::from_millis(300);
+
+    fn feed(&mut self, event: &gpui_kit::ScrollWheelEvent) -> Option<SwipeNav> {
+        let gpui_kit::ScrollDelta::Pixels(delta) = event.delta else {
+            return None;
+        };
+        let now = std::time::Instant::now();
+        let dx = f32::from(delta.x);
+        let dy = f32::from(delta.y);
+        match event.touch_phase {
+            gpui_kit::TouchPhase::Started => {
+                self.accum_x = 0.0;
+                self.accum_y = 0.0;
+                self.triggered = false;
+                self.cooldown_until = None;
+                self.last_event = Some(now);
+                None
+            }
+            gpui_kit::TouchPhase::Moved => {
+                if self.cooldown_until.is_some_and(|until| now < until) {
+                    return None;
+                }
+                if self
+                    .last_event
+                    .is_some_and(|prev| now.saturating_duration_since(prev) > Self::IDLE_RESET)
+                {
+                    self.accum_x = 0.0;
+                    self.accum_y = 0.0;
+                    self.triggered = false;
+                }
+                self.last_event = Some(now);
+                if self.triggered {
+                    return None;
+                }
+                self.accum_x += dx;
+                self.accum_y += dy;
+                if self.accum_x.abs() >= Self::THRESHOLD
+                    && self.accum_x.abs() > self.accum_y.abs() * Self::HORIZONTAL_RATIO
+                {
+                    self.triggered = true;
+                    self.cooldown_until = Some(now + Self::MOMENTUM_COOLDOWN);
+                    return Some(if self.accum_x > 0.0 {
+                        SwipeNav::Back
+                    } else {
+                        SwipeNav::Forward
+                    });
+                }
+                None
+            }
+            gpui_kit::TouchPhase::Ended | gpui_kit::TouchPhase::Cancelled => {
+                self.accum_x = 0.0;
+                self.accum_y = 0.0;
+                if self.triggered {
+                    self.cooldown_until = Some(now + Self::MOMENTUM_COOLDOWN);
+                }
+                self.triggered = false;
+                self.last_event = None;
+                None
+            }
+        }
+    }
+}
+
 pub struct Shell {
     router: Router,
     focus: FocusHandle,
@@ -173,6 +255,7 @@ pub struct Shell {
     // The titlebar the window was opened with; macOS and Windows can only change it by reopening.
     frame_mode: config::TitlebarMode,
     shown_artwork: Option<api::ArtworkRef>,
+    was_playing: bool,
     system_ease: crate::system_ease::SystemEase,
     accent_ease: crate::accent_ease::AccentEase,
     // The route last drawn and the incoming page's fade, kept here so a cached page fades like a new one.
@@ -194,6 +277,7 @@ pub struct Shell {
     page_frame_bounds: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
     log_consent_open: bool,
     log_consent_saving: std::rc::Rc<std::cell::Cell<bool>>,
+    swipe: SwipeNavigator,
     // On its own timer: GPUI only renders on a change, and an idle app is when covers want releasing.
     _heartbeat: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -240,6 +324,7 @@ impl Shell {
             && store::SetupModel::global(cx).read(cx).is_decided();
 
         let overlays = cx.new(|cx| overlays::Overlays::new(window, cx));
+        window.set_background_appearance(store::layout(cx).interface.window_backdrop.appearance());
         let subscriptions = vec![
             // The banners are drawn in the shell's flow, so a change in them has to redraw it.
             cx.observe(&overlays, |_, _, cx| cx.notify()),
@@ -279,16 +364,22 @@ impl Shell {
             }),
             #[cfg(not(target_os = "android"))]
             cx.observe_window_activation(window, |_, window, cx| {
-                crate::inhibit::sync_window(window, cx)
+                crate::inhibit::sync_window(window, cx);
+                if store::layout(cx).interface.battery_saver {
+                    cx.notify();
+                }
             }),
             // System colors and the backdrop follow the cover; the player ticks constantly, so only a new cover redraws.
             cx.observe(&PlayerModel::global(cx), |this, player, cx| {
                 this.follow_phone_bar(cx);
-                let artwork = player
-                    .read(cx)
-                    .track()
-                    .and_then(|track| track.artwork.clone());
-                if artwork != this.shown_artwork {
+                let state = player.read(cx);
+                let playing = state.is_playing();
+                let artwork = state.track().and_then(|track| track.artwork.clone());
+                let playing_changed = playing != this.was_playing;
+                this.was_playing = playing;
+                if artwork != this.shown_artwork
+                    || (playing_changed && store::layout(cx).interface.battery_saver)
+                {
                     this.shown_artwork = artwork;
                     cx.notify();
                 }
@@ -317,10 +408,17 @@ impl Shell {
                 cx.notify();
             }),
             // The skin sizes the player bar, which the toasts have to clear; the rest moves the panes.
-            cx.observe(&store::LayoutModel::global(cx), |_, _, cx| {
-                place_toasts(cx);
-                cx.notify();
-            }),
+            cx.observe_in(
+                &store::LayoutModel::global(cx),
+                window,
+                |_, _, window, cx| {
+                    window.set_background_appearance(
+                        store::layout(cx).interface.window_backdrop.appearance(),
+                    );
+                    place_toasts(cx);
+                    cx.notify();
+                },
+            ),
             cx.observe_global::<theme::mobile::Mobile>(|_, cx| {
                 place_toasts(cx);
                 cx.notify();
@@ -390,6 +488,7 @@ impl Shell {
             applied_theme,
             frame_mode,
             shown_artwork: None,
+            was_playing: PlayerModel::global(cx).read(cx).is_playing(),
             system_ease: Default::default(),
             accent_ease: Default::default(),
             page_key: String::new(),
@@ -405,6 +504,7 @@ impl Shell {
             page_frame_bounds: std::rc::Rc::new(std::cell::Cell::new(gpui_kit::Bounds::default())),
             log_consent_open: false,
             log_consent_saving: std::rc::Rc::new(std::cell::Cell::new(false)),
+            swipe: SwipeNavigator::default(),
             _heartbeat: Self::heartbeat(window, cx),
             _subscriptions: subscriptions,
         }
@@ -1052,7 +1152,22 @@ impl Render for Shell {
                         .update(cx, |overlay, cx| overlay.toggle(cx));
                 }),
             )
-            .on_scroll_wheel(|event, _, _| components::scroll::saw_wheel(event))
+            .on_scroll_wheel(
+                cx.listener(|this, event: &gpui_kit::ScrollWheelEvent, _, cx| {
+                    components::scroll::saw_wheel(event);
+                    if theme::mobile::is_touch(cx) {
+                        return;
+                    }
+                    match this.swipe.feed(event) {
+                        Some(SwipeNav::Back) => this.go_back(cx),
+                        Some(SwipeNav::Forward) => {
+                            Navigator::global(cx)
+                                .update(cx, |navigator, cx| navigator.go_forward(cx));
+                        }
+                        None => {}
+                    }
+                }),
+            )
             .bg(match store::layout(cx).interface.window_backdrop {
                 store::layout::WindowBackdrop::Opaque => cx.theme().background,
                 store::layout::WindowBackdrop::Blurred
@@ -1414,6 +1529,53 @@ mod tests {
         assert_eq!(
             toast_spot(true, true, true, px(64.), px(8.)),
             (gpui_kit::Anchor::TopCenter, px(96.))
+        );
+    }
+
+    #[test]
+    fn horizontal_trackpad_swipe_navigates_back_and_forward_once_per_gesture() {
+        let mut swipe = SwipeNavigator::default();
+        let make = |phase, dx: f32, dy: f32| gpui_kit::ScrollWheelEvent {
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(dx), px(dy))),
+            touch_phase: phase,
+            ..Default::default()
+        };
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Started, 0., 0.)),
+            None
+        );
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, 40., 2.)),
+            None
+        );
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, 30., 2.)),
+            Some(SwipeNav::Back)
+        );
+        // Further motion in the same gesture must not fire a second navigation.
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, 50., 0.)),
+            None
+        );
+        assert_eq!(swipe.feed(&make(gpui_kit::TouchPhase::Ended, 0., 0.)), None);
+        // Vertical scrolling never triggers horizontal swipe navigation.
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Started, 0., 0.)),
+            None
+        );
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, -70., 80.)),
+            None
+        );
+        // Clean leftward swipe goes forward.
+        assert_eq!(swipe.feed(&make(gpui_kit::TouchPhase::Ended, 0., 0.)), None);
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Started, 0., 0.)),
+            None
+        );
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, -80., 5.)),
+            Some(SwipeNav::Forward)
         );
     }
 

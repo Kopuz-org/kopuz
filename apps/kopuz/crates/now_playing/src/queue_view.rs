@@ -672,6 +672,7 @@ impl QueueView {
         .active(queue.position() == Some(at))
         .played(queue.position().is_some_and(|position| at < position))
         .last(at + 1 >= count)
+        .set_size(count as usize)
         .menu(Target::QueueItem {
             index: at,
             key: SharedString::from(track.key.clone()),
@@ -878,6 +879,8 @@ impl Render for QueueView {
             .child(
                 self.roving
                     .group(div().id("queue-list-group"), "QueueList")
+                    .role(gpui_kit::Role::List)
+                    .aria_size_of_set(end as usize)
                     .relative()
                     .flex_1()
                     .min_h_0()

@@ -398,6 +398,10 @@ impl RenderOnce for Tile {
             true => (None, dots),
             false => (dots, None),
         };
+        let a11y_label = match &self.subtitle {
+            Some(sub) => SharedString::from(format!("{} — {}", self.title, sub)),
+            None => self.title.clone(),
+        };
         let title_line = h_flex()
             .gap_1p5()
             .when(self.round, |line| line.justify_center())
@@ -470,6 +474,9 @@ impl RenderOnce for Tile {
                 crate::PinItemDrag { pin, label }
             });
         let tile = root
+            .role(gpui_kit::Role::Button)
+            .aria_label(a11y_label)
+            .aria_selected(self.selected)
             .relative()
             .flex_shrink_0()
             .map(|tile| match framed {

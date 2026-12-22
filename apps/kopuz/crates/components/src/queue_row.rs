@@ -42,6 +42,7 @@ pub struct QueueRow {
     active: bool,
     played: bool,
     last: bool,
+    set_size: Option<usize>,
     target: Option<Target>,
     jump: Option<Press>,
     up: Option<Press>,
@@ -70,6 +71,7 @@ impl QueueRow {
             active: false,
             played: false,
             last: false,
+            set_size: None,
             target: None,
             jump: None,
             up: None,
@@ -109,6 +111,11 @@ impl QueueRow {
     /// The last row, which cannot move down.
     pub fn last(mut self, last: bool) -> Self {
         self.last = last;
+        self
+    }
+
+    pub fn set_size(mut self, size: usize) -> Self {
+        self.set_size = Some(size);
         self
     }
 
@@ -206,8 +213,18 @@ impl RenderOnce for QueueRow {
         let cursor = self.cursor;
         let compact = phone::is_compact(cx);
 
+        let a11y_label = if self.artist.is_empty() {
+            self.title.clone()
+        } else {
+            SharedString::from(format!("{} — {}", self.title, self.artist))
+        };
         let row = div()
             .id(("queue-row", index))
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(a11y_label)
+            .aria_selected(active)
+            .aria_position_in_set(index)
+            .when_some(self.set_size, |row, size| row.aria_size_of_set(size))
             .group(ROW_GROUP)
             .relative()
             .h(style::media_row())

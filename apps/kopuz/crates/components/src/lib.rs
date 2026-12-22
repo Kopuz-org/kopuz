@@ -1,5 +1,7 @@
 //! Every shared component, each defined once: a page composes these and never draws its own copy.
 
+#[cfg(test)]
+mod a11y_tests;
 pub mod album_collection;
 pub mod browser_sessions;
 pub mod callout;
