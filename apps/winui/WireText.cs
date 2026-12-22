@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Kopuz.V1;
 
 namespace Kopuz;
@@ -8,6 +9,7 @@ internal static partial class WireText
     private static readonly Lazy<Dictionary<string, string>> English = new(() => ReadLocale("en"));
     private static readonly Dictionary<string, Dictionary<string, string>> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> RtlLocales = new(StringComparer.OrdinalIgnoreCase) { "ar", "he" };
+    private static readonly Dictionary<string, string> ResourceLocaleMap = BuildResourceLocaleMap();
 
     public static readonly (string Code, string Label)[] AvailableLocales =
     [
@@ -46,10 +48,41 @@ internal static partial class WireText
 
     public static bool IsRtl => RtlLocales.Contains(ActiveLocale);
 
+    private static Dictionary<string, string> BuildResourceLocaleMap()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        const string prefix = "Kopuz.locales.";
+        const string suffix = ".ftl";
+        foreach (var name in typeof(WireText).Assembly.GetManifestResourceNames())
+        {
+            if (name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                var code = name[prefix.Length..^suffix.Length];
+                map[code] = code;
+            }
+        }
+        return map;
+    }
+
     internal static void ApplyLanguage(string? configured)
     {
         var resolved = ResolveLocale(configured);
         ActiveLocale = resolved;
+        try
+        {
+            var cultureCode = resolved switch
+            {
+                "gr" => "el",
+                "tok" or "tok-SP" => "en",
+                _ => resolved,
+            };
+            var culture = CultureInfo.GetCultureInfo(cultureCode);
+            CultureInfo.CurrentUICulture = culture;
+            CultureInfo.CurrentCulture = culture;
+        }
+        catch (CultureNotFoundException)
+        {
+        }
     }
 
     private static string ResolveLocale(string? configured)
@@ -57,21 +90,32 @@ internal static partial class WireText
         var raw = string.IsNullOrWhiteSpace(configured) || configured.Equals("auto", StringComparison.OrdinalIgnoreCase)
             ? CultureInfo.CurrentUICulture.Name
             : configured.Trim();
-        if (raw.Equals("el", StringComparison.OrdinalIgnoreCase)) raw = "gr";
-        if (HasLocale(raw)) return raw;
+        raw = raw.Replace('_', '-');
+
+        if (raw.StartsWith("zh-Hans", StringComparison.OrdinalIgnoreCase) || raw.Equals("zh-SG", StringComparison.OrdinalIgnoreCase) || raw.Equals("zh", StringComparison.OrdinalIgnoreCase))
+            raw = "zh-CN";
+        else if (raw.Equals("el", StringComparison.OrdinalIgnoreCase) || raw.StartsWith("el-", StringComparison.OrdinalIgnoreCase))
+            raw = "gr";
+        else if (raw.Equals("pt", StringComparison.OrdinalIgnoreCase))
+            raw = "pt-PT";
+        else if (raw.Equals("vi", StringComparison.OrdinalIgnoreCase))
+            raw = "vi-VN";
+        else if (raw.Equals("tl", StringComparison.OrdinalIgnoreCase) || raw.StartsWith("tl-", StringComparison.OrdinalIgnoreCase))
+            raw = "fil";
+
+        if (ResourceLocaleMap.TryGetValue(raw, out var exact)) return exact;
         var dash = raw.IndexOf('-');
         if (dash > 0)
         {
             var baseLang = raw[..dash];
-            // Greek ships as `gr`, a country code, as the shared resolver maps it.
             if (baseLang.Equals("el", StringComparison.OrdinalIgnoreCase)) baseLang = "gr";
-            if (HasLocale(baseLang)) return baseLang;
+            else if (baseLang.Equals("pt", StringComparison.OrdinalIgnoreCase)) baseLang = "pt-PT";
+            else if (baseLang.Equals("vi", StringComparison.OrdinalIgnoreCase)) baseLang = "vi-VN";
+            else if (baseLang.Equals("tl", StringComparison.OrdinalIgnoreCase)) baseLang = "fil";
+            if (ResourceLocaleMap.TryGetValue(baseLang, out var matched)) return matched;
         }
         return "en";
     }
-
-    private static bool HasLocale(string code) =>
-        typeof(WireText).Assembly.GetManifestResourceInfo($"Kopuz.locales.{code}.ftl") is not null;
 
     private static Dictionary<string, string> Current()
     {
@@ -98,22 +142,57 @@ internal static partial class WireText
     private static string? Lookup(string key) =>
         Current().GetValueOrDefault(key) ?? English.Value.GetValueOrDefault(key);
 
-    private static Dictionary<string, string> ReadLocale(string code)
+    private static Dictionary<string, string> ReadLocale(string code) =>
+        ParseFtlResource($"Kopuz.locales.{code}.ftl");
+
+    /// <summary>
+    /// Parses a Fluent .ftl resource including multiline continuations, terms, and basic plural/select blocks.
+    /// </summary>
+    private static Dictionary<string, string> ParseFtlResource(string resource)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        using var stream = typeof(WireText).Assembly.GetManifestResourceStream($"Kopuz.locales.{code}.ftl");
+        using var stream = typeof(WireText).Assembly.GetManifestResourceStream(resource);
         if (stream is null) return values;
         using var reader = new StreamReader(stream);
+
+        string? currentKey = null;
+        var currentValue = new StringBuilder();
+
+        void Flush()
+        {
+            if (currentKey is null) return;
+            var raw = currentValue.ToString().Trim();
+            if (raw.Length > 0)
+            {
+                raw = raw.Replace("{\"{\"}", "{").Replace("{\"}\"}", "}");
+                values.TryAdd(currentKey, raw);
+            }
+            currentKey = null;
+            currentValue.Clear();
+        }
+
         while (reader.ReadLine() is { } line)
         {
-            if (string.IsNullOrEmpty(line) || !char.IsLetter(line[0])) continue;
-            var separator = line.IndexOf(" = ", StringComparison.Ordinal);
-            if (separator < 1) continue;
-            var value = line[(separator + 3)..].Trim();
-            var key = line[..separator];
-            if (value.Length > 0 && (!value.Contains('{') || key is "sleep_timer_minutes" or "sleep_timer_left" or "switch_to_source" or "hub_continue_with" or "no_results_found"))
-                values.TryAdd(key, value);
+            if (line.Length == 0 || line[0] == '#')
+            {
+                if (line.Length == 0) Flush();
+                continue;
+            }
+            if ((line[0] == ' ' || line[0] == '\t') && currentKey is not null)
+            {
+                if (currentValue.Length > 0) currentValue.Append('\n');
+                currentValue.Append(line.Trim());
+                continue;
+            }
+            Flush();
+            if (!char.IsLetter(line[0]) && line[0] != '-') continue;
+            var eq = line.IndexOf('=');
+            if (eq < 1) continue;
+            currentKey = line[..eq].Trim();
+            var rest = line[(eq + 1)..].Trim();
+            if (rest.Length > 0) currentValue.Append(rest);
         }
+        Flush();
         return values;
     }
 }

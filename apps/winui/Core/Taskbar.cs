@@ -9,23 +9,33 @@ namespace Kopuz;
 internal sealed class Taskbar : IDisposable
 {
     private const int WmCommand = 0x0111;
+    private const int WmNcDestroy = 0x0082;
     private const int ThbnClicked = 0x1800;
     private const uint Previous = 1;
     private const uint Toggle = 2;
     private const uint Next = 3;
+
+    private const int TbpfNoProgress = 0x0;
+    private const int TbpfIndeterminate = 0x1;
+    private const int TbpfNormal = 0x2;
+    private const int TbpfError = 0x4;
+    private const int TbpfPaused = 0x8;
 
     private readonly IntPtr _window;
     private readonly SubclassProc _proc;
     private readonly uint _created = RegisterWindowMessage("TaskbarButtonCreated");
     private readonly Action<uint> _clicked;
     private ITaskbarList3? _list;
-    private readonly IntPtr _previousIcon = Glyph(Shape.Previous);
-    private readonly IntPtr _playIcon = Glyph(Shape.Play);
-    private readonly IntPtr _pauseIcon = Glyph(Shape.Pause);
-    private readonly IntPtr _nextIcon = Glyph(Shape.Next);
+    private IntPtr _previousIcon;
+    private IntPtr _playIcon;
+    private IntPtr _pauseIcon;
+    private IntPtr _nextIcon;
     private bool _added;
     private bool _playing;
     private bool _enabled = true;
+    private bool _disposed;
+    private int _lastProgressState = -1;
+    private ulong _lastProgressBucket = ulong.MaxValue;
 
     public Taskbar(IntPtr window, Action previous, Action toggle, Action next)
     {
@@ -36,13 +46,33 @@ internal sealed class Taskbar : IDisposable
             else if (id == Toggle) toggle();
             else if (id == Next) next();
         };
+        RebuildIcons();
         _proc = WndProc;
         SetWindowSubclass(window, _proc, 0x4B4F, 0);
         Create();
     }
 
+    private void RebuildIcons()
+    {
+        DestroyIcons();
+        var dpi = GetDpiForWindow(_window);
+        var size = Math.Clamp((int)Math.Round(16.0 * (dpi == 0 ? 96 : dpi) / 96.0), 16, 48);
+        _previousIcon = Glyph(Shape.Previous, size);
+        _playIcon = Glyph(Shape.Play, size);
+        _pauseIcon = Glyph(Shape.Pause, size);
+        _nextIcon = Glyph(Shape.Next, size);
+    }
+
+    private void DestroyIcons()
+    {
+        foreach (var icon in new[] { _previousIcon, _playIcon, _pauseIcon, _nextIcon })
+            if (icon != IntPtr.Zero) DestroyIcon(icon);
+        _previousIcon = _playIcon = _pauseIcon = _nextIcon = IntPtr.Zero;
+    }
+
     private void Create()
     {
+        if (_disposed) return;
         try
         {
             _list ??= (ITaskbarList3)new TaskbarList();
@@ -58,9 +88,9 @@ internal sealed class Taskbar : IDisposable
 
     private THUMBBUTTON[] Buttons() =>
     [
-        Button(Previous, _previousIcon, "Previous"),
-        Button(Toggle, _playing ? _pauseIcon : _playIcon, _playing ? "Pause" : "Play"),
-        Button(Next, _nextIcon, "Next"),
+        Button(Previous, _previousIcon, WireText.T("Previous")),
+        Button(Toggle, _playing ? _pauseIcon : _playIcon, WireText.T(_playing ? "Pause" : "Play")),
+        Button(Next, _nextIcon, WireText.T("Next")),
     ];
 
     private THUMBBUTTON Button(uint id, IntPtr icon, string tip) => new()
@@ -74,7 +104,14 @@ internal sealed class Taskbar : IDisposable
         if (playing == _playing && enabled == _enabled && _added) return;
         _playing = playing;
         _enabled = enabled;
-        if (!_added || _list is null) return;
+        PushButtons();
+    }
+
+    public void RefreshLanguage() => PushButtons();
+
+    private void PushButtons()
+    {
+        if (_disposed || !_added || _list is null) return;
         try
         {
             var buttons = Buttons();
@@ -85,19 +122,44 @@ internal sealed class Taskbar : IDisposable
         }
     }
 
-    /// <summary>The song's progress on the taskbar button; paused draws it amber, nothing playing clears it.</summary>
-    public void Progress(ulong position, ulong duration, bool playing)
+    /// <summary>The song's progress on the taskbar button; paused draws amber, error red, loading indeterminate.</summary>
+    public void Progress(ulong position, ulong duration, bool playing, bool hasError = false, bool loading = false)
     {
-        if (_list is null) return;
+        if (_disposed || _list is null) return;
         try
         {
-            if (duration == 0)
+            int state;
+            ulong bucket = 0;
+            if (hasError)
             {
-                _list.SetProgressState(_window, 0);
-                return;
+                state = TbpfError;
+                bucket = duration > 0 ? Math.Min(position, duration) * 200 / duration : 200;
             }
-            _list.SetProgressState(_window, playing ? 0x2 : 0x8);
-            _list.SetProgressValue(_window, Math.Min(position, duration), duration);
+            else if (loading)
+            {
+                state = TbpfIndeterminate;
+            }
+            else if (duration == 0)
+            {
+                state = TbpfNoProgress;
+            }
+            else
+            {
+                state = playing ? TbpfNormal : TbpfPaused;
+                bucket = Math.Min(position, duration) * 200 / duration;
+            }
+
+            if (state == _lastProgressState && bucket == _lastProgressBucket) return;
+            _lastProgressState = state;
+            _lastProgressBucket = bucket;
+
+            _list.SetProgressState(_window, state);
+            if (state is TbpfNormal or TbpfPaused or TbpfError)
+            {
+                var total = duration > 0 ? duration : 100;
+                var completed = duration > 0 ? Math.Min(position, duration) : 100;
+                _list.SetProgressValue(_window, completed, total);
+            }
         }
         catch (COMException)
         {
@@ -106,6 +168,11 @@ internal sealed class Taskbar : IDisposable
 
     private IntPtr WndProc(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, IntPtr id, IntPtr data)
     {
+        if (message == WmNcDestroy)
+        {
+            RemoveWindowSubclass(window, _proc, 0x4B4F);
+            return DefSubclassProc(window, message, wParam, lParam);
+        }
         if (message == _created)
         {
             _added = false;
@@ -121,17 +188,19 @@ internal sealed class Taskbar : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         RemoveWindowSubclass(_window, _proc, 0x4B4F);
-        foreach (var icon in new[] { _previousIcon, _playIcon, _pauseIcon, _nextIcon }) DestroyIcon(icon);
+        DestroyIcons();
     }
 
     private enum Shape { Previous, Play, Pause, Next }
 
-    /// <summary>Draws a 16-pixel white media glyph into an icon, since the thumbnail toolbar takes icons, not font glyphs.</summary>
-    private static IntPtr Glyph(Shape shape)
+    /// <summary>Draws a DPI-scaled media glyph into an icon, since the thumbnail toolbar takes icons, not font glyphs.</summary>
+    private static IntPtr Glyph(Shape shape, int size)
     {
-        const int size = 16;
         var pixels = new uint[size * size];
+        var scale = 16.0 / size;
         bool Inside(double x, double y)
         {
             bool Triangle(double left, double right, bool pointsRight)
@@ -155,14 +224,20 @@ internal sealed class Taskbar : IDisposable
                 var hits = 0;
                 for (var sy = 0; sy < 4; sy++)
                     for (var sx = 0; sx < 4; sx++)
-                        if (Inside(x + (sx + .5) / 4, y + (sy + .5) / 4)) hits++;
+                        if (Inside((x + (sx + .5) / 4) * scale, (y + (sy + .5) / 4) * scale)) hits++;
                 var alpha = (uint)(hits * 255 / 16);
                 pixels[(size - 1 - y) * size + x] = alpha << 24 | alpha << 16 | alpha << 8 | alpha;
             }
         var header = new BITMAPINFOHEADER { biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(), biWidth = size, biHeight = size, biPlanes = 1, biBitCount = 32 };
         var color = CreateDIBSection(IntPtr.Zero, ref header, 0, out var bits, IntPtr.Zero, 0);
+        if (color == IntPtr.Zero || bits == IntPtr.Zero) return IntPtr.Zero;
         Marshal.Copy(pixels.Select(value => unchecked((int)value)).ToArray(), 0, bits, pixels.Length);
         var mask = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
+        if (mask == IntPtr.Zero)
+        {
+            DeleteObject(color);
+            return IntPtr.Zero;
+        }
         var info = new ICONINFO { fIcon = true, hbmColor = color, hbmMask = mask };
         var icon = CreateIconIndirect(ref info);
         DeleteObject(color);
@@ -183,6 +258,9 @@ internal sealed class Taskbar : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessage(string name);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr window);
 
     [DllImport("user32.dll")]
     private static extern IntPtr CreateIconIndirect(ref ICONINFO info);
@@ -209,6 +287,7 @@ internal sealed class Taskbar : IDisposable
         public IntPtr hbmColor;
     }
 
+    // Exact 40-byte BITMAPINFOHEADER.
     [StructLayout(LayoutKind.Sequential)]
     private struct BITMAPINFOHEADER
     {
@@ -223,7 +302,6 @@ internal sealed class Taskbar : IDisposable
         public int biYPelsPerMeter;
         public uint biClrUsed;
         public uint biClrImportant;
-        public uint bmiColors;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
