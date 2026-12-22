@@ -152,6 +152,8 @@ jobs:
     # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      HAS_APPLE_SIGNING: ${{ secrets.APPLE_CERT_P12_BASE64 != '' && secrets.APPLE_SIGNING_IDENTITY != '' }}
+      HAS_APPLE_NOTARIZATION: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -197,19 +199,57 @@ jobs:
           fi
 
       # Inside-out: the helpers first, then the bundle that seals them, never --deep.
-      - name: Move the daemon into its helper app and apply ad-hoc signature
+      - name: Move the daemon into its helper app and sign the bundle
         shell: bash
         env:
           PRODUCT: ${{ steps.version.outputs.product }}
           SUFFIX: ${{ steps.version.outputs.suffix }}
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
+          set -euo pipefail
           app="dist/${PRODUCT}.app"
           test -x "$app/Contents/MacOS/kopuzd${SUFFIX}"
           helper="$(bash scripts/macos-daemon-helper.sh "$app" "kopuzd${SUFFIX}")"
-          codesign --force --sign - "$helper"
+
+          sign_identity="-"
+          sign_flags=()
+          cert="$RUNNER_TEMP/kopuz-dev-id.p12"
+          entitlements="$RUNNER_TEMP/kopuz-entitlements.plist"
+          trap 'rm -f "$cert" "$entitlements"' EXIT
+          if [[ "${HAS_APPLE_SIGNING}" == "true" ]]; then
+            keychain="$RUNNER_TEMP/kopuz-signing.keychain-db"
+            echo "$APPLE_CERT_P12_BASE64" | base64 --decode > "$cert"
+            cat > "$entitlements" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.cs.allow-jit</key>
+            <true/>
+            <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+            <true/>
+            <key>com.apple.security.cs.disable-library-validation</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+            security create-keychain -p "kopuz-ci" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "kopuz-ci" "$keychain"
+            security import "$cert" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+            security list-keychains -d user -s "$keychain" login.keychain-db
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "kopuz-ci" "$keychain"
+            sign_identity="${APPLE_SIGNING_IDENTITY}"
+            sign_flags=(--options runtime --timestamp --entitlements "$entitlements")
+          fi
+
+          codesign --force ${sign_flags[@]+"${sign_flags[@]}"} --sign "$sign_identity" "$helper"
           for binary in kopuzctl kopuz; do
-            codesign --force --sign - "$app/Contents/MacOS/${binary}${SUFFIX}"
+            codesign --force ${sign_flags[@]+"${sign_flags[@]}"} --sign "$sign_identity" "$app/Contents/MacOS/${binary}${SUFFIX}"
           done
+          codesign --force ${sign_flags[@]+"${sign_flags[@]}"} --sign "$sign_identity" "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
 
       - name: Free disk space for DMG
@@ -217,12 +257,16 @@ jobs:
           cargo clean
           df -h /
 
-      - name: Create DMG and checksum
+      - name: Create DMG, optionally notarize, and checksum
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
           PRODUCT: ${{ steps.version.outputs.product }}
           ASSET: ${{ steps.version.outputs.asset }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           set -euo pipefail
 
@@ -233,6 +277,17 @@ jobs:
             [[ $attempt == 5 ]] && exit 1
             sleep 10
           done
+          if [[ "${HAS_APPLE_SIGNING}" == "true" ]]; then
+            codesign --force --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "$dmg"
+          fi
+          if [[ "${HAS_APPLE_SIGNING}" == "true" && "${HAS_APPLE_NOTARIZATION}" == "true" ]]; then
+            xcrun notarytool submit "$dmg" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --wait
+            xcrun stapler staple "$dmg"
+          fi
           shasum -a 256 "$dmg" > "${dmg}.sha256"
 
       - name: Upload macOS packages
@@ -250,6 +305,7 @@ jobs:
     # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      HAS_WINDOWS_SIGNING: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -350,6 +406,25 @@ jobs:
           & $makensis -V2 "-DARCH=x64" $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" (Resolve-Path apps/winui/installer.nsi).Path
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
+      - name: Sign Windows installers (when signing certificate is configured)
+        if: env.HAS_WINDOWS_SIGNING == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'kopuz-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $ts = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (!$signtool) { throw "signtool.exe not found" }
+          Get-ChildItem dist -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object {
+            & $signtool sign /fd SHA256 /tr $ts /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($_.Name)" }
+          }
+          Remove-Item $pfx -Force
+
       - name: Create Windows checksums
         shell: pwsh
         run: |
@@ -370,10 +445,11 @@ jobs:
           if-no-files-found: error
 
   windows-winui-arm64:
-    # Built natively: kopuzd and the WinUI app for ARM64 Windows, packed into its own NSIS installer.
+    # Built natively: kopuzd, the GPUI app, and the WinUI app for ARM64 Windows.
     runs-on: windows-11-arm
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      HAS_WINDOWS_SIGNING: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -388,15 +464,58 @@ jobs:
         with:
           key: winui-arm64
 
+      - name: Install cargo-packager
+        run: cargo install cargo-packager@0.11.8 --locked
+
       - name: Read and verify version
         id: version
         shell: bash
         run: bash scripts/release-version.sh
 
-      - name: Build the daemon and command-line client
+      - name: Build the app, daemon and command-line client
         env:
           KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
-        run: cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl
+        run: cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl && cargo build --release --locked --manifest-path apps/kopuz/Cargo.toml -p kopuz
+
+      - name: Name the binaries for Kopuz Nightly
+        if: steps.version.outputs.nightly == 'true'
+        shell: pwsh
+        run: |
+          foreach ($binary in 'kopuz', 'kopuzd', 'kopuzctl') {
+            Copy-Item "target/release/$binary.exe" "target/release/$binary-nightly.exe"
+          }
+
+      - name: Build GPUI ARM64 installers
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NIGHTLY: ${{ steps.version.outputs.nightly }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          ASSET: ${{ steps.version.outputs.asset }}
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+
+          $formats = if ($env:PRERELEASE -eq 'true') { 'nsis' } else { 'nsis,wix' }
+          if ($env:NIGHTLY -eq 'true') {
+            $config = 'packaging/kopuz-nightly/kopuz-nightly.ci.toml'
+            (Get-Content packaging/kopuz-nightly/kopuz-nightly.toml -Raw).Replace('@VERSION@', $env:VERSION) | Set-Content $config -NoNewline
+            cargo packager --config $config --release -f $formats --out-dir "$PWD\bundle"
+          } else {
+            Push-Location apps/kopuz
+            cargo packager -p kopuz --release -f $formats --out-dir "$env:GITHUB_WORKSPACE\bundle"
+            Pop-Location
+          }
+          if ($LASTEXITCODE -ne 0) { throw "cargo packager failed" }
+
+          $exe = @(Get-ChildItem bundle -Filter *-setup.exe)
+          if ($exe.Count -ne 1) { throw "Expected one EXE installer, found $($exe.Count)" }
+          Move-Item $exe[0].FullName "dist/$($env:ASSET)_$($env:VERSION)_arm64-setup.exe"
+
+          if ($env:PRERELEASE -ne 'true') {
+            $msi = @(Get-ChildItem bundle -Filter *.msi)
+            if ($msi.Count -ne 1) { throw "Expected one MSI installer, found $($msi.Count)" }
+            Move-Item $msi[0].FullName "dist/$($env:ASSET)_$($env:VERSION)_arm64.msi"
+          }
 
       - name: Build WinUI installer
         shell: pwsh
@@ -425,18 +544,42 @@ jobs:
           & $makensis -V2 "-DARCH=arm64" $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" (Resolve-Path apps/winui/installer.nsi).Path
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
-          Get-ChildItem dist -File -Filter *.exe | ForEach-Object {
+      - name: Sign ARM64 installers (when signing certificate is configured)
+        if: env.HAS_WINDOWS_SIGNING == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'kopuz-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $ts = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\*\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (!$signtool) { throw "signtool.exe not found" }
+          Get-ChildItem dist -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object {
+            & $signtool sign /fd SHA256 /tr $ts /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($_.Name)" }
+          }
+          Remove-Item $pfx -Force
+
+      - name: Create ARM64 checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
             "$hash  $($_.Name)" | Out-File -FilePath "$($_.FullName).sha256" -Encoding ascii
           }
 
-      - name: Upload the ARM64 WinUI installer
+      - name: Upload the ARM64 Windows installers
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-windows-winui-arm64' || format('kopuz-release-windows-winui-arm64-{0}', steps.version.outputs.version) }}
           path: |
             dist/*.exe
             dist/*.exe.sha256
+            dist/*.msi
+            dist/*.msi.sha256
           if-no-files-found: error
 
   android:

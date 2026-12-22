@@ -1,0 +1,109 @@
+name: kopuz
+adopt-info: kopuz
+summary: Fast, audiophile music player
+description: |
+  Kopuz is a modern desktop music player powered by the kopuzd Rust audio
+  daemon, featuring bit-perfect output, parametric EQ, synchronized lyrics,
+  local library management, and streaming/server source integration.
+license: EUPL-1.2
+website: https://kopuz.moe
+source-code: https://github.com/Kopuz-org/kopuz
+issues: https://github.com/Kopuz-org/kopuz/issues
+
+base: core24
+grade: stable
+confinement: strict
+
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  kopuz:
+    command: usr/bin/kopuz
+    desktop: usr/share/applications/moe.kopuz.kopuz.desktop
+    extensions: [gnome]
+    plugs:
+      - audio-playback
+      - desktop
+      - desktop-legacy
+      - home
+      - network
+      - network-bind
+      - opengl
+      - pulseaudio
+      - removable-media
+      - wayland
+      - x11
+  kopuzd:
+    command: usr/bin/kopuzd
+    plugs:
+      - audio-playback
+      - home
+      - network
+      - network-bind
+      - pulseaudio
+      - removable-media
+    slots:
+      - mpris
+  kopuzctl:
+    command: usr/bin/kopuzctl
+    plugs:
+      - network
+
+slots:
+  mpris:
+    interface: mpris
+    name: kopuz
+
+parts:
+  kopuz:
+    plugin: nil
+    source: .
+    build-packages:
+      - build-essential
+      - cmake
+      - curl
+      - pkg-config
+      - libasound2-dev
+      - libfontconfig1-dev
+      - libfreetype-dev
+      - libopus-dev
+      - libssl-dev
+      - libvulkan-dev
+      - libwayland-dev
+      - libxcb1-dev
+      - libxkbcommon-dev
+      - libxkbcommon-x11-dev
+    stage-packages:
+      - ffmpeg
+      - libasound2t64
+      - libfontconfig1
+      - libfreetype6
+      - libopus0
+      - libvulkan1
+      - libwayland-client0
+      - libxcb1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+    override-pull: |
+      craftctl default
+      version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+      craftctl set version="$version"
+    override-build: |
+      export PATH="$HOME/.cargo/bin:$PATH"
+      export CARGO_TARGET_DIR="$PWD/target"
+      if ! command -v cargo >/dev/null 2>&1; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      fi
+      version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+      bash scripts/pin-frontend.sh --no-lock apps/kopuz "$version"
+      cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl
+      cargo build --release --locked --manifest-path apps/kopuz/Cargo.toml -p kopuz
+      install -Dm755 target/release/kopuz "$CRAFT_PART_INSTALL/usr/bin/kopuz"
+      install -Dm755 target/release/kopuzd "$CRAFT_PART_INSTALL/usr/bin/kopuzd"
+      install -Dm755 target/release/kopuzctl "$CRAFT_PART_INSTALL/usr/bin/kopuzctl"
+      install -Dm644 apps/kopuz/assets/logo.svg "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg"
+      sed 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg|' \
+        data/moe.kopuz.kopuz.desktop > "$CRAFT_PART_INSTALL/usr/share/applications/moe.kopuz.kopuz.desktop"
+      chmod 644 "$CRAFT_PART_INSTALL/usr/share/applications/moe.kopuz.kopuz.desktop"

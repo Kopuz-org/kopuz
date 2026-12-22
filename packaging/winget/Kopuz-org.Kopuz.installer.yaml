@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+PackageIdentifier: Kopuz-org.Kopuz
+PackageVersion: "@VERSION@"
+InstallerLocale: en-US
+InstallerType: nullsoft
+Scope: user
+UpgradeBehavior: install
+FileExtensions:
+  - flac
+  - mp3
+  - ogg
+  - opus
+  - wav
+  - m4a
+  - aac
+  - alac
+  - aiff
+  - m3u
+  - m3u8
+Protocols:
+  - kopuz
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Kopuz-org/kopuz/releases/download/v@VERSION@/Kopuz_@VERSION@_x64-setup.exe
+    InstallerSha256: "@SHA256_X64@"
+  - Architecture: arm64
+    InstallerUrl: https://github.com/Kopuz-org/kopuz/releases/download/v@VERSION@/Kopuz_@VERSION@_arm64-setup.exe
+    InstallerSha256: "@SHA256_ARM64@"
+ManifestType: installer
+ManifestVersion: 1.9.0
