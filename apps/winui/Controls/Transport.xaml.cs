@@ -5,6 +5,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Shapes;
 
 namespace Kopuz.Controls;
 
@@ -14,6 +17,10 @@ public sealed partial class Transport : UserControl
     private readonly DispatcherQueueTimer _clock;
     private readonly DispatcherQueueTimer _seek;
     private bool _updating;
+    private bool _scrubbing;
+    private bool _showRemaining;
+    private ulong? _pendingSeekMs;
+    private long _pendingSeekUntilTick;
     /// <summary>The track and playback token a pending seek was dragged on; dropped if playback changes by then.</summary>
     private string? _seekTrack;
     private ulong? _seekToken;
@@ -21,25 +28,32 @@ public sealed partial class Transport : UserControl
     public Transport()
     {
         InitializeComponent();
+        SeekBar.ThumbToolTipValueConverter = new DurationThumbConverter();
+        SeekBar.AddHandler(PointerPressedEvent, new PointerEventHandler(OnSeekPointerPressed), true);
+        SeekBar.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnSeekPointerReleased), true);
+        SeekBar.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnSeekPointerReleased), true);
+        SeekBar.SizeChanged += (_, _) => RenderSponsorSegments();
+
         _clock = DispatcherQueue.CreateTimer();
         _clock.Interval = TimeSpan.FromMilliseconds(250);
         _clock.Tick += (_, _) => UpdatePosition();
         _seek = DispatcherQueue.CreateTimer();
-        _seek.Interval = TimeSpan.FromMilliseconds(220);
+        _seek.Interval = TimeSpan.FromMilliseconds(180);
         _seek.IsRepeating = false;
-        _seek.Tick += (_, _) =>
-        {
-            var daemon = Session.Daemon;
-            if (daemon.Connected && daemon.Track?.Key == _seekTrack && daemon.PositionToken == _seekToken && SeekBar.IsEnabled)
-                _ = daemon.TrySeekAsync((ulong)SeekBar.Value, _seekToken, reportError: true);
-        };
+        _seek.Tick += (_, _) => CommitSeek();
+
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
     public static readonly DependencyProperty ShowSeekProperty = DependencyProperty.Register(
         nameof(ShowSeek), typeof(bool), typeof(Transport),
-        new PropertyMetadata(true, (target, args) => ((Transport)target).SeekRow.Visibility = (bool)args.NewValue ? Visibility.Visible : Visibility.Collapsed));
+        new PropertyMetadata(true, (target, args) =>
+        {
+            var transport = (Transport)target;
+            transport.SeekRow.Visibility = (bool)args.NewValue ? Visibility.Visible : Visibility.Collapsed;
+            transport.SyncClock();
+        }));
 
     public bool ShowSeek
     {
@@ -52,7 +66,8 @@ public sealed partial class Transport : UserControl
         Session.Daemon.StateChanged += Update;
         Session.ConfigChanged += Update;
         Session.Daemon.PropertyChanged += OnDaemonChanged;
-        _clock.Start();
+        Shortcuts.Changed += Update;
+        SponsorBlock.SegmentsChanged += RenderSponsorSegments;
         Update();
     }
 
@@ -61,11 +76,27 @@ public sealed partial class Transport : UserControl
         Session.Daemon.StateChanged -= Update;
         Session.ConfigChanged -= Update;
         Session.Daemon.PropertyChanged -= OnDaemonChanged;
+        Shortcuts.Changed -= Update;
+        SponsorBlock.SegmentsChanged -= RenderSponsorSegments;
         _clock.Stop();
         _seek.Stop();
+        _scrubbing = false;
+        _pendingSeekMs = null;
     }
 
+    public void RefreshLanguage() => Update();
+
     private void OnDaemonChanged(object? sender, PropertyChangedEventArgs args) => Update();
+
+    private void SyncClock()
+    {
+        var shouldRun = IsLoaded && ShowSeek && Session.Daemon.Connected && Session.Daemon.Playing && !_scrubbing;
+        if (shouldRun && !_clock.IsRunning) _clock.Start();
+        else if (!shouldRun && _clock.IsRunning) _clock.Stop();
+    }
+
+    private static string WithShortcut(string label, string shortcutId) =>
+        Shortcuts.Text(shortcutId) is { Length: > 0 } key ? $"{label} ({key})" : label;
 
     private void Update()
     {
@@ -73,16 +104,25 @@ public sealed partial class Transport : UserControl
         var state = daemon.State;
         var connected = daemon.Connected;
         var row = connected ? daemon.Track : null;
-        ToggleGlyph.Glyph = daemon.Playing ? "" : "";
+        ToggleGlyph.Glyph = daemon.Playing ? "\uE769" : "\uE768";
         var toggleLabel = WireText.T(daemon.ToggleLabel);
         AutomationProperties.SetName(ToggleButton, toggleLabel);
-        ToolTipService.SetToolTip(ToggleButton, $"{toggleLabel} (Ctrl+P)");
+        ToolTipService.SetToolTip(ToggleButton, WithShortcut(toggleLabel, "toggle"));
+
+        var prevLabel = WireText.T("Previous song");
+        AutomationProperties.SetName(PreviousButton, prevLabel);
+        ToolTipService.SetToolTip(PreviousButton, WithShortcut(prevLabel, "previous"));
+
+        var nextLabel = WireText.T("Next song");
+        AutomationProperties.SetName(NextButton, nextLabel);
+        ToolTipService.SetToolTip(NextButton, WithShortcut(nextLabel, "next"));
+
         ToggleButton.IsEnabled = PreviousButton.IsEnabled = NextButton.IsEnabled = daemon.CanTransport;
         ShuffleButton.IsEnabled = RepeatButton.IsEnabled = connected;
         var loop = state?.Queue?.Loop ?? LoopMode.None;
         ShuffleButton.IsChecked = state?.Queue?.Shuffle == true;
         RepeatButton.IsChecked = loop is LoopMode.Track or LoopMode.Queue;
-        RepeatGlyph.Glyph = loop == LoopMode.Track ? "" : "";
+        RepeatGlyph.Glyph = loop == LoopMode.Track ? "\uE8ED" : "\uE8EE";
         var repeatLabel = WireText.T(loop switch
         {
             LoopMode.Track => "Repeat one",
@@ -90,39 +130,182 @@ public sealed partial class Transport : UserControl
             _ => "Repeat: off",
         });
         AutomationProperties.SetName(RepeatButton, repeatLabel);
-        ToolTipService.SetToolTip(RepeatButton, repeatLabel);
+        ToolTipService.SetToolTip(RepeatButton, WithShortcut(repeatLabel, "repeat"));
         var shuffleLabel = WireText.T(ShuffleButton.IsChecked == true ? "Shuffle: on" : "Shuffle: off");
         AutomationProperties.SetName(ShuffleButton, shuffleLabel);
-        ToolTipService.SetToolTip(ShuffleButton, shuffleLabel);
+        ToolTipService.SetToolTip(ShuffleButton, WithShortcut(shuffleLabel, "shuffle"));
 
         var duration = row is { HasDurationMs: true } ? row.DurationMs : 0;
+        var isLive = row is not null && (row.Kind == TrackKind.Radio || (!row.Seekable && duration == 0));
+        var isLoading = connected && state?.Intent?.Loading is not null;
+
         _updating = true;
         SeekBar.Maximum = Math.Max(1, duration);
         SeekBar.IsEnabled = connected && row?.Seekable == true && duration > 0 && state?.Fading is null;
-        if (_seek.IsRunning && (row?.Key != _seekTrack || !SeekBar.IsEnabled)) _seek.Stop();
-        Duration.Text = duration > 0 ? Format.Duration(duration) : row is null ? "0:00" : "";
+        LoadingBar.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
+        LiveBadge.Visibility = isLive ? Visibility.Visible : Visibility.Collapsed;
+        DurationButton.Visibility = isLive ? Visibility.Collapsed : Visibility.Visible;
+        LiveText.Text = WireText.T("LIVE");
+        if (_seek.IsRunning && (row?.Key != _seekTrack || !SeekBar.IsEnabled))
+        {
+            _seek.Stop();
+            _scrubbing = false;
+            _pendingSeekMs = null;
+        }
+        if (_pendingSeekMs is not null && row?.Key != _seekTrack) _pendingSeekMs = null;
         _updating = false;
         UpdatePosition();
+        RenderSponsorSegments();
+        SyncClock();
     }
 
     private void UpdatePosition()
     {
-        if (_seek.IsRunning) return;
-        var position = Session.Daemon.Track is null ? 0 : Math.Min(SeekBar.Maximum, Session.Daemon.PositionMs);
-        _updating = true;
-        SeekBar.Value = position;
-        _updating = false;
-        Elapsed.Text = Format.Duration((ulong)position);
+        var daemon = Session.Daemon;
+        var row = daemon.Connected ? daemon.Track : null;
+        var duration = row is { HasDurationMs: true } ? row.DurationMs : 0;
+
+        if (!_scrubbing && !_seek.IsRunning)
+        {
+            var position = row is null ? 0 : Math.Min(SeekBar.Maximum, daemon.PositionMs);
+            if (_pendingSeekMs is { } pending)
+            {
+                if (Environment.TickCount64 > _pendingSeekUntilTick || Math.Abs((long)position - (long)pending) < 1500)
+                {
+                    _pendingSeekMs = null;
+                }
+                else
+                {
+                    position = Math.Min(SeekBar.Maximum, pending);
+                }
+            }
+            _updating = true;
+            SeekBar.Value = position;
+            _updating = false;
+            UpdateTimeLabels((ulong)position, duration, row is not null);
+        }
+        else
+        {
+            UpdateTimeLabels((ulong)SeekBar.Value, duration, row is not null);
+        }
+
+        // Buffered range indicator under the seek bar track.
+        if (duration > 0 && daemon.BufferedMs > 0 && SeekBar.ActualWidth > 0)
+        {
+            var share = Math.Clamp((double)daemon.BufferedMs / duration, 0, 1);
+            BufferedTrack.Width = SeekBar.ActualWidth * share;
+            BufferedTrack.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            BufferedTrack.Width = 0;
+            BufferedTrack.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void UpdateTimeLabels(ulong positionMs, ulong durationMs, bool hasTrack)
+    {
+        Elapsed.Text = Format.Duration(positionMs);
+        if (durationMs > 0)
+        {
+            if (_showRemaining)
+            {
+                var remaining = durationMs > positionMs ? durationMs - positionMs : 0;
+                Duration.Text = $"-{Format.Duration(remaining)}";
+            }
+            else
+            {
+                Duration.Text = Format.Duration(durationMs);
+            }
+            DurationButton.IsEnabled = true;
+        }
+        else
+        {
+            Duration.Text = hasTrack ? "" : "0:00";
+            DurationButton.IsEnabled = false;
+        }
+    }
+
+    private void RenderSponsorSegments()
+    {
+        SponsorCanvas.Children.Clear();
+        var row = Session.Daemon.Connected ? Session.Daemon.Track : null;
+        var duration = row is { HasDurationMs: true } ? row.DurationMs : 0;
+        var width = SeekBar.ActualWidth;
+        if (row is null || duration == 0 || width <= 0 || SponsorBlock.TrackKey != row.Key || SponsorBlock.Segments.Count == 0)
+            return;
+
+        var brush = global::Kopuz.Theme.Brush("SystemFillColorCautionBrush");
+        foreach (var seg in SponsorBlock.Segments)
+        {
+            var start = Math.Clamp((double)seg.StartMs / duration, 0, 1) * width;
+            var end = Math.Clamp((double)seg.EndMs / duration, 0, 1) * width;
+            var rectWidth = Math.Max(3, end - start);
+            var marker = new Rectangle
+            {
+                Width = rectWidth,
+                Height = 6,
+                RadiusX = 2,
+                RadiusY = 2,
+                Fill = brush,
+                Opacity = 0.75,
+            };
+            Canvas.SetLeft(marker, start);
+            SponsorCanvas.Children.Add(marker);
+        }
+    }
+
+    private void OnSeekPointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (!SeekBar.IsEnabled) return;
+        _scrubbing = true;
+        _seek.Stop();
+        SyncClock();
+    }
+
+    private void OnSeekPointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (!_scrubbing) return;
+        _scrubbing = false;
+        _seek.Stop();
+        CommitSeek();
+        SyncClock();
     }
 
     private void OnSeekChanged(object sender, RangeBaseValueChangedEventArgs args)
     {
         if (_updating || !SeekBar.IsEnabled) return;
-        Elapsed.Text = Format.Duration((ulong)args.NewValue);
-        _seekTrack = Session.Daemon.Track?.Key;
+        var row = Session.Daemon.Track;
+        var duration = row is { HasDurationMs: true } ? row.DurationMs : 0;
+        UpdateTimeLabels((ulong)args.NewValue, duration, row is not null);
+        _seekTrack = row?.Key;
         _seekToken = Session.Daemon.PositionToken;
-        _seek.Stop();
-        _seek.Start();
+        if (!_scrubbing)
+        {
+            // Keyboard / wheel seek: debounce briefly before sending to daemon.
+            _seek.Stop();
+            _seek.Start();
+        }
+    }
+
+    private void CommitSeek()
+    {
+        var daemon = Session.Daemon;
+        var target = (ulong)SeekBar.Value;
+        var track = _seekTrack ?? daemon.Track?.Key;
+        var token = _seekToken ?? daemon.PositionToken;
+        if (daemon.Connected && daemon.Track?.Key == track && daemon.PositionToken == token && SeekBar.IsEnabled)
+        {
+            _pendingSeekMs = target;
+            _pendingSeekUntilTick = Environment.TickCount64 + 1200;
+            _ = daemon.TrySeekAsync(target, token, reportError: true);
+        }
+    }
+
+    private void OnDurationClick(object sender, RoutedEventArgs args)
+    {
+        _showRemaining = !_showRemaining;
+        UpdatePosition();
     }
 
     /// <summary>Windows fills the play button with the accent; Kopuz outlines it, as the GPUI player bar does.</summary>
@@ -150,16 +333,33 @@ public sealed partial class Transport : UserControl
     private void OnNext(object sender, RoutedEventArgs args) => Session.Daemon.Next();
     private void OnPrevious(object sender, RoutedEventArgs args) => Session.Daemon.Previous();
 
-    private void OnShuffle(object sender, RoutedEventArgs args) =>
-        Session.Daemon.SetMode(new SetMode { Shuffle = Session.Daemon.State?.Queue?.Shuffle != true });
-
-    private void OnRepeat(object sender, RoutedEventArgs args) => Session.Daemon.SetMode(new SetMode
+    private void OnShuffle(object sender, RoutedEventArgs args)
     {
-        Loop = Session.Daemon.State?.Queue?.Loop switch
+        var next = Session.Daemon.State?.Queue?.Shuffle != true;
+        ShuffleButton.IsChecked = next;
+        Session.Daemon.SetMode(new SetMode { Shuffle = next });
+    }
+
+    private void OnRepeat(object sender, RoutedEventArgs args)
+    {
+        var next = Session.Daemon.State?.Queue?.Loop switch
         {
             LoopMode.Queue => LoopMode.Track,
             LoopMode.Track => LoopMode.None,
             _ => LoopMode.Queue,
-        },
-    });
+        };
+        // Keep the toggle checked through the Queue -> Track transition instead of flashing unchecked.
+        RepeatButton.IsChecked = next is LoopMode.Track or LoopMode.Queue;
+        RepeatGlyph.Glyph = next == LoopMode.Track ? "\uE8ED" : "\uE8EE";
+        Session.Daemon.SetMode(new SetMode { Loop = next });
+    }
+
+    private sealed class DurationThumbConverter : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, string language) =>
+            value is double d and >= 0 ? Format.Duration((ulong)d) : "0:00";
+
+        public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+            throw new NotSupportedException();
+    }
 }

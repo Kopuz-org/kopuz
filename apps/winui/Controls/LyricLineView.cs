@@ -3,7 +3,6 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
-using Microsoft.UI.Xaml.Media;
 
 namespace Kopuz.Controls;
 
@@ -43,7 +42,9 @@ public sealed class LyricLineView : StackPanel
         _text.FontStyle = line.Background ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal;
         HorizontalAlignment = line.OppositeTurn ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         _text.TextAlignment = _romanized.TextAlignment = line.OppositeTurn ? TextAlignment.Right : TextAlignment.Left;
-        Margin = new Thickness(line.Background ? 16 : 0, 0, 0, 0);
+        Margin = line.OppositeTurn
+            ? new Thickness(0, 0, line.Background ? 16 : 0, 0)
+            : new Thickness(line.Background ? 16 : 0, 0, 0, 0);
         if (line.Chunks.Count > 1)
         {
             foreach (var chunk in line.Chunks)

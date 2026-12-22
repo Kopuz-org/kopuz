@@ -13,48 +13,89 @@ internal static partial class Actions
         var now = Session.Daemon.Speed;
         var sub = new MenuFlyoutSubItem
         {
-            Text = Math.Abs(now - 1) < .01 ? "Playback speed" : $"{WireText.T("Playback speed")} · {now:0.##}×",
-            Icon = new FontIcon { Glyph = "" },
+            Text = Math.Abs(now - 1) < .01 ? WireText.T("Playback speed") : $"{WireText.T("Playback speed")} · {now:0.##}×",
+            Icon = new FontIcon { Glyph = "\uEC4A" },
         };
         foreach (var speed in Speeds)
         {
-            var item = new RadioMenuFlyoutItem { Text = speed == 1 ? "Normal" : $"{speed:0.##}×", GroupName = "speed", IsChecked = Math.Abs(now - speed) < .01 };
-            item.Click += (_, _) => Session.Daemon.SetSpeed(speed);
+            var value = speed;
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = value == 1 ? WireText.T("Normal") : $"{value:0.##}×",
+                GroupName = "speed",
+                IsChecked = Math.Abs(now - value) < .01,
+            };
+            item.Click += (_, _) => Session.Daemon.SetSpeed(value);
             sub.Items.Add(item);
         }
         menu.Items.Add(sub);
     }
 
+    public static void PopulateSpeedMenu(MenuFlyout menu)
+    {
+        menu.Items.Clear();
+        var now = Session.Daemon.Speed;
+        foreach (var speed in Speeds)
+        {
+            var value = speed;
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = value == 1 ? WireText.T("Normal") : $"{value:0.##}×",
+                GroupName = "speed",
+                IsChecked = Math.Abs(now - value) < .01,
+            };
+            item.Click += (_, _) => Session.Daemon.SetSpeed(value);
+            menu.Items.Add(item);
+        }
+    }
+
     public static void AddSleepTimer(MenuFlyout menu)
     {
-        var sub = new MenuFlyoutSubItem { Text = SleepTimer.Label, Icon = new FontIcon { Glyph = "" } };
-        var off = new RadioMenuFlyoutItem { Text = "Off", GroupName = "sleep", IsChecked = !SleepTimer.Armed };
+        var sub = new MenuFlyoutSubItem { Text = SleepTimer.Label, Icon = new FontIcon { Glyph = "\uE708" } };
+        PopulateSleepItems(sub.Items);
+        menu.Items.Add(sub);
+    }
+
+    public static void PopulateSleepTimerMenu(MenuFlyout menu)
+    {
+        menu.Items.Clear();
+        PopulateSleepItems(menu.Items);
+    }
+
+    private static void PopulateSleepItems(IList<MenuFlyoutItemBase> target)
+    {
+        var off = new RadioMenuFlyoutItem { Text = WireText.T("Off"), GroupName = "sleep", IsChecked = !SleepTimer.Armed };
         off.Click += (_, _) => SleepTimer.Cancel();
-        sub.Items.Add(off);
+        target.Add(off);
         foreach (var minutes in SleepTimer.Minutes)
         {
-            var item = new RadioMenuFlyoutItem { Text = WireText.F("{ $count } minutes", minutes.ToString()), GroupName = "sleep" };
-            item.Click += (_, _) => SleepTimer.After(minutes);
-            sub.Items.Add(item);
+            var m = minutes;
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = WireText.F("{ $count } minutes", m.ToString()),
+                GroupName = "sleep",
+                IsChecked = SleepTimer.SelectedMinutes == m,
+            };
+            item.Click += (_, _) => SleepTimer.After(m);
+            target.Add(item);
         }
-        var end = new RadioMenuFlyoutItem { Text = "End of song", GroupName = "sleep", IsChecked = SleepTimer.EndOfTrack };
+        var end = new RadioMenuFlyoutItem { Text = WireText.T("End of song"), GroupName = "sleep", IsChecked = SleepTimer.EndOfTrack };
         end.Click += (_, _) => SleepTimer.AtEndOfTrack();
-        sub.Items.Add(end);
-        menu.Items.Add(sub);
+        target.Add(end);
     }
 
     /// <summary>Your own 1 to 5 stars for a song, kept by kopuzd whatever the source.</summary>
     public static void AddRating(MenuFlyout menu, string key)
     {
         if (!Session.Capabilities.Ratings) return;
-        var sub = new MenuFlyoutSubItem { Icon = new FontIcon { Glyph = "" } };
+        var sub = new MenuFlyoutSubItem { Icon = new FontIcon { Glyph = "\uE734" } };
         var items = new List<(uint Value, RadioMenuFlyoutItem Item)>();
         for (uint stars = 0; stars <= 5; stars++)
         {
             var value = stars;
             var item = new RadioMenuFlyoutItem
             {
-                Text = value == 0 ? "No rating" : new string('★', (int)value) + new string('☆', 5 - (int)value),
+                Text = value == 0 ? WireText.T("No rating") : new string('★', (int)value) + new string('☆', 5 - (int)value),
                 GroupName = "stars",
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, value == 0

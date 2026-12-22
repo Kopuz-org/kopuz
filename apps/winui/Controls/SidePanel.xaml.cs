@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Grpc.Core;
 using Kopuz.V1;
 using Microsoft.UI.Xaml;
@@ -22,20 +23,58 @@ public sealed partial class SidePanel : UserControl
     private bool _choosing;
     private bool _active;
     private bool _moving;
+    private bool _isDragging;
     private bool _hasSnapshot;
+    private bool _headerVisible = true;
+    private bool _subscribed;
 
     public SidePanel()
     {
         InitializeComponent();
-        Session.Daemon.QueueChanged += () => _ = RefreshQueueAsync(force: true);
-        Session.Daemon.TrackChanged += () => _ = RefreshQueueAsync();
-        Session.Daemon.StateChanged += OnDaemonStateChanged;
-        Session.SourceChanged += UpdateSaveEnabled;
+        Loaded += (_, _) =>
+        {
+            if (!_subscribed)
+            {
+                _subscribed = true;
+                Session.Daemon.QueueChanged += OnQueueChanged;
+                Session.Daemon.TrackChanged += OnTrackChanged;
+                Session.Daemon.StateChanged += OnDaemonStateChanged;
+                Session.Daemon.PropertyChanged += OnDaemonPropertyChanged;
+                Session.SourceChanged += UpdateSaveEnabled;
+                Session.FavoritesChanged += OnFavoritesChanged;
+            }
+            if (_active && Pane == SidePane.Queue) _ = RefreshQueueAsync();
+        };
+        Unloaded += (_, _) =>
+        {
+            _load?.Cancel();
+            if (!_subscribed) return;
+            _subscribed = false;
+            Session.Daemon.QueueChanged -= OnQueueChanged;
+            Session.Daemon.TrackChanged -= OnTrackChanged;
+            Session.Daemon.StateChanged -= OnDaemonStateChanged;
+            Session.Daemon.PropertyChanged -= OnDaemonPropertyChanged;
+            Session.SourceChanged -= UpdateSaveEnabled;
+            Session.FavoritesChanged -= OnFavoritesChanged;
+        };
+    }
+
+    private void OnQueueChanged() => _ = RefreshQueueAsync(force: true);
+    private void OnTrackChanged() => _ = RefreshQueueAsync();
+
+    private void OnDaemonPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(Daemon.Connected)) _ = RefreshQueueAsync(force: true);
+    }
+
+    private void OnFavoritesChanged()
+    {
+        foreach (var item in _queue.Items) item.RefreshFavorite();
     }
 
     private void OnDaemonStateChanged()
     {
-        if (!_active || Pane != SidePane.Queue || _moving || !_hasSnapshot) return;
+        if (!_active || Pane != SidePane.Queue || _moving || _isDragging || !_hasSnapshot) return;
         var queue = Session.Daemon.State?.Queue;
         if (queue is null) return;
         uint? position = queue.HasIndex ? queue.Index : null;
@@ -58,6 +97,7 @@ public sealed partial class SidePanel : UserControl
         QueueList.ItemsSource = null;
         Summary.Visibility = Visibility.Collapsed;
         JumpButton.Visibility = Visibility.Collapsed;
+        LoadEarlierButton.Visibility = LoadMoreButton.Visibility = Visibility.Collapsed;
         SaveQueueItem.IsEnabled = false;
     }
 
@@ -98,8 +138,33 @@ public sealed partial class SidePanel : UserControl
 
     public bool HeaderVisible
     {
-        get => Header.Visibility == Visibility.Visible;
-        set => Header.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        get => _headerVisible;
+        set
+        {
+            _headerVisible = value;
+            UpdateHeaderVisibility();
+        }
+    }
+
+    private void UpdateHeaderVisibility()
+    {
+        var showQueueMenu = Pane == SidePane.Queue;
+        Tabs.Visibility = CloseButton.Visibility = _headerVisible ? Visibility.Visible : Visibility.Collapsed;
+        QueueMenu.Visibility = showQueueMenu ? Visibility.Visible : Visibility.Collapsed;
+        Header.Visibility = _headerVisible || showQueueMenu ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void RefreshLanguage()
+    {
+        UpdateSummary(_current);
+        UpdateWindowButtons();
+        if (!Session.Daemon.Connected)
+            QueueEmptyText.Text = WireText.T("Connect to Kopuz to see what's playing next.");
+        else if (_totalCount == 0)
+            QueueEmptyText.Text = WireText.T("Nothing's queued yet. Play an album or a playlist, or add songs from their menus.");
+        JumpButton.Content = WireText.T("Jump to current song");
+        LoadEarlierButton.Content = WireText.T("Load earlier songs");
+        LoadMoreButton.Content = WireText.T("Load more songs");
     }
 
     public void Show(SidePane pane)
@@ -118,9 +183,9 @@ public sealed partial class SidePanel : UserControl
     {
         var queue = Pane == SidePane.Queue;
         QueueView.Visibility = queue ? Visibility.Visible : Visibility.Collapsed;
-        QueueMenu.Visibility = queue ? Visibility.Visible : Visibility.Collapsed;
         Lyrics.Visibility = queue ? Visibility.Collapsed : Visibility.Visible;
         Lyrics.Active = _active && !queue;
+        UpdateHeaderVisibility();
         if (queue) _ = RefreshQueueAsync(scroll: true);
     }
 
@@ -133,19 +198,21 @@ public sealed partial class SidePanel : UserControl
 
     private void OnClose(object sender, RoutedEventArgs args) => Session.Window.SetPane(SidePane.None);
 
-    private async Task RefreshQueueAsync(bool scroll = false, bool force = false)
+    private void OnQueueMenuOpening(object? sender, object args) => UiText.Apply(QueueMenuFlyout);
+
+    private async Task RefreshQueueAsync(bool scroll = false, bool force = false, uint? explicitOffset = null)
     {
-        if (!_active || Pane != SidePane.Queue) return;
+        if (!_active || Pane != SidePane.Queue || _isDragging) return;
         if (!Session.Daemon.Connected)
         {
             _load?.Cancel();
             ClearQueueState();
             QueueEmpty.Visibility = Visibility.Visible;
-            QueueEmptyText.Text = "Connect to Kopuz to see what's playing next.";
+            QueueEmptyText.Text = WireText.T("Connect to Kopuz to see what's playing next.");
             return;
         }
         var cachedQueue = Session.Daemon.State?.Queue;
-        if (!force && _hasSnapshot && _load is null && cachedQueue is not null && cachedQueue.Rev == _revision)
+        if (!force && explicitOffset is null && _hasSnapshot && _load is null && cachedQueue is not null && cachedQueue.Rev == _revision)
         {
             uint? cachedPos = cachedQueue.HasIndex ? cachedQueue.Index : null;
             if (CoversPosition(cachedPos))
@@ -174,7 +241,7 @@ public sealed partial class SidePanel : UserControl
                     if (request.IsCancellationRequested) return;
                 }
                 position = state.Queue is { HasIndex: true } summary ? summary.Index : (uint?)null;
-                var offset = WindowOffset(position, state.Queue?.Length);
+                var offset = explicitOffset ?? WindowOffset(position, state.Queue?.Length);
                 var fetched = await Session.Daemon.Api.GetQueueAsync(
                     new Page { Offset = offset, Limit = QueueWindowSize },
                     cancellationToken: request.Token);
@@ -182,7 +249,7 @@ public sealed partial class SidePanel : UserControl
                 var latest = Session.Daemon.State?.Queue;
                 uint? latestPos = latest is { HasIndex: true } ? latest.Index : null;
                 var revMatched = (state.Queue?.Rev ?? 0) == fetched.Rev;
-                var emptyMismatch = fetched.Total > 0 && fetched.Items.Count == 0;
+                var emptyMismatch = fetched.Total > 0 && fetched.Items.Count == 0 && offset == 0;
                 var liveAdvanced = latest is not null && (latest.Rev > fetched.Rev || (latest.Rev == fetched.Rev && latestPos != position));
                 if (revMatched && !emptyMismatch && !liveAdvanced)
                 {
@@ -201,7 +268,7 @@ public sealed partial class SidePanel : UserControl
                 ExtraActions = (menu, item) =>
                 {
                     Actions.Separate(menu);
-                    Actions.Add(menu, "Remove from queue", "", () =>
+                    var remove = Actions.Add(menu, "Remove from queue", "\uE711", () =>
                     {
                         if (_moving) return;
                         Edit(new QueueEditRequest
@@ -209,6 +276,7 @@ public sealed partial class SidePanel : UserControl
                             Remove = new QueueEditRequest.Types.Remove { Index = item.QueuePosition ?? 0 },
                         });
                     });
+                    remove.IsEnabled = !_moving && !item.Playing;
                 },
             };
             TrackItem? current = null;
@@ -228,24 +296,45 @@ public sealed partial class SidePanel : UserControl
             _hasSnapshot = true;
             QueueList.ItemsSource = set.Items;
             QueueEmpty.Visibility = window.Total == 0 ? Visibility.Visible : Visibility.Collapsed;
-            QueueEmptyText.Text = "Nothing's queued yet. Play an album or a playlist, or add songs from their menus.";
+            QueueEmptyText.Text = WireText.T("Nothing's queued yet. Play an album or a playlist, or add songs from their menus.");
             UpdateSaveEnabled();
             UpdateSummary(current);
+            UpdateWindowButtons();
             if (scroll && current is not null) QueueList.ScrollIntoView(current, ScrollIntoViewAlignment.Leading);
         }
         catch (RpcException error) when (!request.IsCancellationRequested)
         {
             ClearQueueState();
             QueueEmpty.Visibility = Visibility.Visible;
-            QueueEmptyText.Text = error.Status.Detail;
+            QueueEmptyText.Text = Session.DescribeError(error);
         }
-        catch (RpcException)
+        catch (Exception error) when (error is RpcException or OperationCanceledException)
         {
         }
         finally
         {
             if (ReferenceEquals(_load, request)) _load = null;
         }
+    }
+
+    private void UpdateWindowButtons()
+    {
+        LoadEarlierButton.Visibility = _hasSnapshot && _windowOffset > 0 ? Visibility.Visible : Visibility.Collapsed;
+        LoadMoreButton.Visibility = _hasSnapshot && _windowOffset + (uint)_queue.Items.Count < _totalCount ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OnLoadEarlier(object sender, RoutedEventArgs args)
+    {
+        if (_windowOffset == 0) return;
+        var nextOffset = _windowOffset > QueueWindowSize ? _windowOffset - QueueWindowSize : 0;
+        await RefreshQueueAsync(force: true, explicitOffset: nextOffset);
+    }
+
+    private async void OnLoadMore(object sender, RoutedEventArgs args)
+    {
+        var end = _windowOffset + (uint)_queue.Items.Count;
+        if (end >= _totalCount) return;
+        await RefreshQueueAsync(force: true, explicitOffset: end);
     }
 
     private TrackItem? _current;
@@ -255,7 +344,7 @@ public sealed partial class SidePanel : UserControl
         _current = current;
         var items = _queue.Items;
         Summary.Visibility = _totalCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var complete = _windowOffset + (uint)items.Count >= _totalCount;
+        var complete = _windowOffset == 0 && _windowOffset + (uint)items.Count >= _totalCount;
         var currentIndex = current is null ? -1 : items.IndexOf(current);
         ulong left = 0;
         if (complete)
@@ -263,32 +352,35 @@ public sealed partial class SidePanel : UserControl
             var remaining = currentIndex < 0 ? items : items.Skip(currentIndex);
             left = (ulong)remaining.Where(item => item.Track.HasDurationMs).Sum(item => (decimal)item.Track.DurationMs);
         }
-        var place = current is { QueuePosition: uint pos }
-            ? $"{pos + 1:N0} of {_totalCount:N0}"
+        var place = _currentPosition is { } pos
+            ? $"{pos + 1:N0} / {_totalCount:N0}"
             : Format.Count(_totalCount, "song");
         var detail = complete
-            ? (left > 0 ? (current is null ? Format.Length(left) : $"{Format.Length(left)} left") : null)
-            : $"Showing {items.Count:N0}";
+            ? (left > 0 ? (current is null ? Format.Length(left) : $"{Format.Length(left)} {WireText.T("left")}") : null)
+            : WireText.F("Showing { $count }", items.Count.ToString("N0"));
         SummaryText.Text = Format.Join(place, detail);
-        JumpButton.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
+        JumpButton.Visibility = _currentPosition is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnJumpToCurrent(object sender, RoutedEventArgs args)
     {
         if (_current is not null) QueueList.ScrollIntoView(_current, ScrollIntoViewAlignment.Leading);
+        else _ = RefreshQueueAsync(scroll: true, force: true);
     }
 
     private void OnQueueDragOver(object sender, DragEventArgs args)
     {
-        if (!TrackDrag.Active) return;
+        if (!TrackDrag.IsOwnDrag(args.DataView)) return;
         args.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
-        args.DragUIOverride.Caption = TrackDrag.Items.Count == 1 ? "Add to Up next" : $"Add {TrackDrag.Items.Count} songs to Up next";
+        args.DragUIOverride.Caption = TrackDrag.Items.Count == 1
+            ? WireText.T("Add to Up next")
+            : WireText.F("Add { $count } songs to Up next", TrackDrag.Items.Count.ToString());
     }
 
     /// <summary>Dropped songs go in where they land: before the row under the pointer's upper half, after its lower half.</summary>
     private void OnQueueDrop(object sender, DragEventArgs args)
     {
-        if (!TrackDrag.Active || _moving) return;
+        if (!TrackDrag.IsOwnDrag(args.DataView) || _moving) return;
         var keys = TrackDrag.Items.Select(item => item.Key).ToList();
         var y = args.GetPosition(QueueList).Y;
         var index = _queue.Items.Count > 0
@@ -320,8 +412,14 @@ public sealed partial class SidePanel : UserControl
         if (args.ClickedItem is TrackItem item) item.Owner.Play(item);
     }
 
+    private void OnDragStarting(object sender, DragItemsStartingEventArgs args)
+    {
+        _isDragging = true;
+    }
+
     private async void OnDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
     {
+        _isDragging = false;
         if (_moving || !Session.Daemon.Connected) return;
         if (args.Items.FirstOrDefault() is not TrackItem item || item.QueuePosition is not uint from) return;
         var set = _queue;
@@ -340,14 +438,26 @@ public sealed partial class SidePanel : UserControl
             });
             if (ok)
             {
-                // Commit the new positions only after the daemon accepted the move and no newer snapshot replaced this list.
+                // Commit the new positions and current pointer after the daemon accepted the move.
                 if (ReferenceEquals(_queue, set))
-                    for (var slot = 0; slot < rows.Count; slot++) rows[slot].QueuePosition = positions[slot];
+                {
+                    for (var slot = 0; slot < rows.Count; slot++)
+                    {
+                        rows[slot].QueuePosition = positions[slot];
+                        rows[slot].SetIndex((int)positions[slot]);
+                        if (rows[slot].Playing) _currentPosition = positions[slot];
+                    }
+                    UpdateSummary(_current);
+                }
             }
             else
             {
                 await RefreshQueueAsync(force: true);
             }
+        }
+        catch (Exception)
+        {
+            await RefreshQueueAsync(force: true);
         }
         finally
         {
@@ -361,8 +471,14 @@ public sealed partial class SidePanel : UserControl
 
     private async void OnClearUpcoming(object sender, RoutedEventArgs args)
     {
-        if (!await Dialogs.ConfirmAsync("Clear upcoming queue?", "This removes all upcoming songs from the queue.", "Clear")) return;
-        Edit(new QueueEditRequest { ClearUpcoming = new QueueEditRequest.Types.ClearUpcoming() });
+        try
+        {
+            if (!await Dialogs.ConfirmDestructiveAsync("Clear upcoming queue?", "This removes all upcoming songs from the queue.", "Clear")) return;
+            Edit(new QueueEditRequest { ClearUpcoming = new QueueEditRequest.Types.ClearUpcoming() });
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private void OnRestoreQueue(object sender, RoutedEventArgs args) =>

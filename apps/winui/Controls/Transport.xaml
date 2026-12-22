@@ -11,15 +11,15 @@
                 <FontIcon Glyph="&#xE8B1;" FontSize="16" />
             </ToggleButton>
             <Button x:Name="PreviousButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnPrevious"
-                    AutomationProperties.AutomationId="TransportPreviousButton" AutomationProperties.Name="Previous song" ToolTipService.ToolTip="Previous song (Ctrl+B)">
+                    AutomationProperties.AutomationId="TransportPreviousButton" AutomationProperties.Name="Previous song" ToolTipService.ToolTip="Previous song">
                 <FontIcon Glyph="&#xE892;" FontSize="16" />
             </Button>
             <Button x:Name="ToggleButton" Style="{StaticResource PlayButton}" Click="OnToggle"
-                    AutomationProperties.AutomationId="TransportPlayPauseButton" AutomationProperties.Name="Play" ToolTipService.ToolTip="Play (Ctrl+P)">
+                    AutomationProperties.AutomationId="TransportPlayPauseButton" AutomationProperties.Name="Play" ToolTipService.ToolTip="Play">
                 <FontIcon x:Name="ToggleGlyph" Glyph="&#xE768;" FontSize="16" />
             </Button>
             <Button x:Name="NextButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnNext"
-                    AutomationProperties.AutomationId="TransportNextButton" AutomationProperties.Name="Next song" ToolTipService.ToolTip="Next song (Ctrl+F)">
+                    AutomationProperties.AutomationId="TransportNextButton" AutomationProperties.Name="Next song" ToolTipService.ToolTip="Next song">
                 <FontIcon Glyph="&#xE893;" FontSize="16" />
             </Button>
             <ToggleButton x:Name="RepeatButton" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnRepeat"
@@ -29,16 +29,35 @@
         </StackPanel>
         <Grid x:Name="SeekRow" ColumnSpacing="8" Margin="0,4,0,0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" MinWidth="40" />
+                <ColumnDefinition Width="Auto" MinWidth="44" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" MinWidth="40" />
+                <ColumnDefinition Width="Auto" MinWidth="44" />
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="Elapsed" Text="0:00" VerticalAlignment="Center" HorizontalAlignment="Right"
+                       Typography.NumeralAlignment="Tabular"
                        Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <Slider x:Name="SeekBar" Grid.Column="1" Maximum="1" IsThumbToolTipEnabled="False" VerticalAlignment="Center"
-                    ValueChanged="OnSeekChanged" AutomationProperties.AutomationId="TransportSeekSlider" AutomationProperties.Name="Seek" />
-            <TextBlock x:Name="Duration" Grid.Column="2" Text="0:00" VerticalAlignment="Center"
-                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Grid Grid.Column="1" VerticalAlignment="Center">
+                <Border x:Name="BufferedTrack" Height="4" CornerRadius="2" HorizontalAlignment="Left" VerticalAlignment="Center"
+                        Background="{ThemeResource ControlStrongFillColorDefaultBrush}" Opacity="0.32" IsHitTestVisible="False" Width="0" />
+                <Canvas x:Name="SponsorCanvas" Height="6" VerticalAlignment="Center" IsHitTestVisible="False" />
+                <Slider x:Name="SeekBar" Maximum="1" SmallChange="5000" LargeChange="15000" StepFrequency="1000"
+                        IsThumbToolTipEnabled="True" VerticalAlignment="Center"
+                        ValueChanged="OnSeekChanged" AutomationProperties.AutomationId="TransportSeekSlider" AutomationProperties.Name="Seek" />
+                <ProgressBar x:Name="LoadingBar" IsIndeterminate="True" VerticalAlignment="Center" Visibility="Collapsed"
+                             IsHitTestVisible="False" Opacity="0.8" />
+            </Grid>
+            <Grid Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Left">
+                <Button x:Name="DurationButton" Style="{StaticResource SubtleButton}" Padding="4,1" MinWidth="0" MinHeight="24"
+                        Click="OnDurationClick" AutomationProperties.Name="Toggle remaining time">
+                    <TextBlock x:Name="Duration" Text="0:00" VerticalAlignment="Center"
+                               Typography.NumeralAlignment="Tabular"
+                               Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Button>
+                <Border x:Name="LiveBadge" Visibility="Collapsed" CornerRadius="4" Padding="6,2"
+                        Background="{ThemeResource SystemFillColorCriticalBrush}" VerticalAlignment="Center">
+                    <TextBlock x:Name="LiveText" Text="LIVE" FontSize="10" FontWeight="SemiBold" Foreground="White" />
+                </Border>
+            </Grid>
         </Grid>
     </StackPanel>
 </UserControl>
