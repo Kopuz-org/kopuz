@@ -20,6 +20,7 @@ public class GridPage : KopuzPage
     private readonly Microsoft.UI.Xaml.Controls.Primitives.ToggleButton _listView = ViewToggle("\uE8FD", "List view");
     private bool? _isListMode;
     private bool _suppressFilter;
+    private bool _filterPending;
 
     private static readonly string ViewsPath = Path.Combine(App.SettingsPath, "list-views");
     private static readonly HashSet<string> ListModes = ReadListModes();
@@ -177,6 +178,7 @@ public class GridPage : KopuzPage
 
     protected void ClearFilter()
     {
+        _filterPending = false;
         _filterTimer.Stop();
         _suppressFilter = true;
         _filter.Text = "";
@@ -191,11 +193,25 @@ public class GridPage : KopuzPage
     {
         if (args.NavigationMode != NavigationMode.Back) ApplyParameter(args.Parameter);
         base.OnNavigatedTo(args);
+        _filterPending = false;
+    }
+
+    protected override void OnResumed(CancellationToken token)
+    {
+        if (_filterPending)
+        {
+            _filterPending = false;
+            Reload();
+        }
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs args)
     {
-        _filterTimer.Stop();
+        if (_filterTimer.IsRunning)
+        {
+            _filterTimer.Stop();
+            _filterPending = true;
+        }
         base.OnNavigatedFrom(args);
     }
 

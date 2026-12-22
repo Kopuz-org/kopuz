@@ -211,6 +211,15 @@ internal static partial class ThemeEditor
                 if (Normalize(box.Text) is { } color) Set(color, updateBox: true, updatePicker: true);
                 else box.Text = values[key];
             };
+            box.KeyDown += (_, args) =>
+            {
+                if (args.Key != Windows.System.VirtualKey.Enter) return;
+                if (Normalize(box.Text) is { } color && !string.Equals(color, values[key], StringComparison.OrdinalIgnoreCase))
+                {
+                    Set(color, updateBox: true, updatePicker: true);
+                    args.Handled = true;
+                }
+            };
             Grid.SetRow(pick, row);
             Grid.SetRow(text, row);
             Grid.SetColumn(text, 1);
@@ -246,11 +255,22 @@ internal static partial class ThemeEditor
             {
                 using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(file.Path));
                 var root = doc.RootElement;
-                if (root.TryGetProperty("name", out var n) && n.GetString() is { Length: > 0 } importedName)
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    Session.Notify("Couldn't read that theme file.", InfoBarSeverity.Error);
+                    return;
+                }
+                if (root.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String && n.GetString() is { Length: > 0 } importedName)
                     name.Text = importedName.Length > MaxNameLength ? importedName[..MaxNameLength] : importedName;
                 var varsObj = root.TryGetProperty("vars", out var v) ? v : root;
+                if (varsObj.ValueKind != JsonValueKind.Object)
+                {
+                    Session.Notify("Couldn't read that theme file.", InfoBarSeverity.Error);
+                    return;
+                }
                 foreach (var (k, _) in Tokens)
-                    if (varsObj.TryGetProperty(k, out var raw) && Normalize(raw.GetString() ?? "") is { } hex && tokenControllers.TryGetValue(k, out var set))
+                    if (varsObj.TryGetProperty(k, out var raw) && raw.ValueKind == JsonValueKind.String
+                        && Normalize(raw.GetString() ?? "") is { } hex && tokenControllers.TryGetValue(k, out var set))
                         set(hex);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
@@ -327,6 +347,9 @@ internal static partial class ThemeEditor
             request.Edits.AddRange(edits);
             var report = await Session.Daemon.Api.EditConfigAsync(request, cancellationToken: token);
             if (report.View is not null) Session.ApplyConfigView(report.View);
+            // Retain the newly created key if Put succeeded even when activation (Theme) was locked, preventing duplicates on retry.
+            if (report.Outcomes.Count > 0 && report.Outcomes[0].OutcomeCase == EditOutcome.OutcomeOneofCase.Applied)
+                id = key;
             for (var i = 0; i < report.Outcomes.Count; i++)
             {
                 var outcome = report.Outcomes[i];

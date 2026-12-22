@@ -53,12 +53,17 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
     /// <summary>Leaving the page cancelled the old token; a revisit reads the remaining pages with this one.</summary>
     void IResumableFeed.Resume(CancellationToken token)
     {
+        var wasLoading = IsLoading;
         _token = token;
         _generation++;
         // An old visit's read may still be settling; let the resumed visit read without waiting on it.
         _inFlight = null;
         IsLoading = false;
-        if (!_cutShort) return;
+        if (!_cutShort)
+        {
+            if (wasLoading) LoadingChanged?.Invoke();
+            return;
+        }
         _cutShort = false;
         LastError = null;
         HasMoreItems = true;

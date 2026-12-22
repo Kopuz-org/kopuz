@@ -1117,7 +1117,7 @@ public sealed partial class MainWindow : Window
         if (!_closed && !_languageRead) RevealRoot();
     }
 
-    internal void ShowNotice(string message, InfoBarSeverity severity = InfoBarSeverity.Informational, string? actionLabel = null, Action? action = null)
+    internal void ShowNotice(string message, InfoBarSeverity severity = InfoBarSeverity.Informational, string? actionLabel = null, Action? action = null, bool persistent = false)
     {
         if (_closed || string.IsNullOrWhiteSpace(message)) return;
         // Don't let low-priority informational toasts clobber an active error notice.
@@ -1143,8 +1143,11 @@ public sealed partial class MainWindow : Window
         Notice.Message = WireText.T(message);
         Notice.IsOpen = true;
         _noticeTimer.Stop();
-        _noticeTimer.Interval = TimeSpan.FromSeconds(severity == InfoBarSeverity.Error ? 12 : 5);
-        _noticeTimer.Start();
+        if (!persistent)
+        {
+            _noticeTimer.Interval = TimeSpan.FromSeconds(severity == InfoBarSeverity.Error ? 12 : 5);
+            _noticeTimer.Start();
+        }
     }
 
     private void OnNoticeClosed(InfoBar sender, InfoBarClosedEventArgs args)
@@ -1301,7 +1304,13 @@ public sealed partial class MainWindow : Window
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_closed) return;
-        if (args.DidVisibilityChange) WindowLog.Write($"visibility {sender.IsVisible}");
+        if (args.DidVisibilityChange)
+        {
+            WindowLog.Write($"visibility {sender.IsVisible}");
+            _nowPlaying?.SetWindowVisible(sender.IsVisible);
+            if (sender.IsVisible) UpdateTaskbar();
+            SyncTaskbarClock();
+        }
         if ((args.DidSizeChange || args.DidPositionChange) && !_mini
             && sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
         {

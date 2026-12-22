@@ -45,6 +45,7 @@ public static class Art
         public string? Id;
         public string? Key;
         public int Size;
+        public int Attempt;
     }
 
     public static readonly DependencyProperty KeyProperty = DependencyProperty.RegisterAttached(
@@ -101,6 +102,18 @@ public static class Art
         if (Targets.Count > 256) Targets.RemoveAll(weak => !weak.TryGetTarget(out _));
     }
 
+    /// <summary>Matches a versioned key ("album@7:abc@192") against an unversioned prefix ("album:abc") or substring.</summary>
+    private static bool MatchesKey(string entry, string prefix)
+    {
+        if (entry.Contains(prefix, StringComparison.Ordinal)) return true;
+        var colon = entry.IndexOf(':');
+        if (colon <= 0) return false;
+        var at = entry.IndexOf('@', 0, colon);
+        if (at <= 0) return false;
+        var normalized = string.Concat(entry.AsSpan(0, at), entry.AsSpan(colon));
+        return normalized.Contains(prefix, StringComparison.Ordinal);
+    }
+
     /// <summary>Invalidates cached covers matching a key prefix (or all covers when null) and reloads visible targets.</summary>
     public static void Clear(string? keyPrefix = null)
     {
@@ -119,7 +132,7 @@ public static class Art
         }
         else
         {
-            foreach (var entry in Cache.Keys.Where(k => k.Contains(keyPrefix, StringComparison.Ordinal)).ToList())
+            foreach (var entry in Cache.Keys.Where(k => MatchesKey(k, keyPrefix)).ToList())
             {
                 if (Cache.Remove(entry, out var node))
                 {
@@ -127,12 +140,12 @@ public static class Art
                     Order.Remove(node);
                 }
             }
-            foreach (var entry in BlurredCache.Keys.Where(k => k.Contains(keyPrefix, StringComparison.Ordinal)).ToList())
+            foreach (var entry in BlurredCache.Keys.Where(k => MatchesKey(k, keyPrefix)).ToList())
             {
                 if (BlurredCache.Remove(entry, out var node)) BlurredOrder.Remove(node);
             }
-            Missing.RemoveWhere(k => k.Contains(keyPrefix, StringComparison.Ordinal));
-            foreach (var entry in Pending.Keys.Where(k => k.Contains(keyPrefix, StringComparison.Ordinal)).ToList())
+            Missing.RemoveWhere(k => MatchesKey(k, keyPrefix));
+            foreach (var entry in Pending.Keys.Where(k => MatchesKey(k, keyPrefix)).ToList())
             {
                 Pending.Remove(entry);
                 CancelInFlight(entry);
@@ -147,7 +160,7 @@ public static class Art
             if (weak.TryGetTarget(out var target) && seen.Add(target) && GetKey(target) is { Length: > 0 } key)
             {
                 if (target is FrameworkElement { IsLoaded: false }) continue;
-                if (keyPrefix is not null && !key.Contains(keyPrefix, StringComparison.Ordinal)) continue;
+                if (keyPrefix is not null && !MatchesKey(key, keyPrefix)) continue;
                 BindTarget(target, key);
             }
         }
@@ -178,6 +191,7 @@ public static class Art
             }
         }
 
+        state.Attempt++;
         if (string.IsNullOrEmpty(key))
         {
             state.Key = null;
@@ -273,7 +287,7 @@ public static class Art
                 SetWanted(state, null);
                 continue;
             }
-            _ = LoadIntoAsync(target, state, key, state.Size, id);
+            _ = LoadIntoAsync(target, state, state.Attempt, key, state.Size, id);
         }
     }
 
@@ -289,7 +303,10 @@ public static class Art
         {
             QueuedTargets.Remove(target);
             if (TargetState.TryGetValue(target, out var state))
+            {
+                state.Attempt++;
                 SetWanted(state, null);
+            }
             // Release BitmapImage from offscreen/cached pages so GPU surfaces can be reclaimed once evicted.
             Apply(target, null);
         }
@@ -371,10 +388,10 @@ public static class Art
         };
     }
 
-    private static async Task LoadIntoAsync(DependencyObject target, ActiveTarget state, string key, int px, string id)
+    private static async Task LoadIntoAsync(DependencyObject target, ActiveTarget state, int attempt, string key, int px, string id)
     {
         var image = await LoadCoreAsync(key, px, id, default);
-        if (state.Id == id)
+        if (state.Attempt == attempt && state.Id == id)
         {
             SetWanted(state, null);
             if (GetKey(target) == key && image is not null && (target is not FrameworkElement fe || fe.IsLoaded))

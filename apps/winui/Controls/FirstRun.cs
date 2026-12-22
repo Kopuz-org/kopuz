@@ -33,6 +33,13 @@ public sealed class FirstRun : Grid
     private readonly Button _back = new() { Content = "Back", MinWidth = 96 };
     private readonly Button _next = new() { Content = "Continue", MinWidth = 120, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
     private readonly HyperlinkButton _skip = new() { Content = "Skip setup" };
+    private readonly HyperlinkButton _footerSkip = new()
+    {
+        Content = "Skip setup",
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+    };
     private readonly Border _railBorder;
     private readonly Grid _footer;
     private readonly ColumnDefinition _railColumn;
@@ -40,6 +47,7 @@ public sealed class FirstRun : Grid
     private readonly bool _revisit;
     private int _step;
     private int _maxStepReached;
+    private bool _narrow;
     private bool _rebuilding;
 
     /// <summary>Shows setup when kopuzd has no record of it being done for this app; null when the check failed transiently.</summary>
@@ -118,7 +126,7 @@ public sealed class FirstRun : Grid
         SetRow(_steps, 1);
         rail.Children.Add(_steps);
         SetRow(_skip, 2);
-        if (_revisit) _skip.Content = "Close";
+        if (_revisit) _skip.Content = _footerSkip.Content = "Close";
         rail.Children.Add(_skip);
         _railBorder = new Border
         {
@@ -145,8 +153,10 @@ public sealed class FirstRun : Grid
         _footer.ColumnDefinitions.Add(new ColumnDefinition());
         _footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        SetColumn(_footerSkip, 0);
         SetColumn(_back, 1);
         SetColumn(_next, 2);
+        _footer.Children.Add(_footerSkip);
         _footer.Children.Add(_back);
         _footer.Children.Add(_next);
         SetRow(_footer, 1);
@@ -158,6 +168,7 @@ public sealed class FirstRun : Grid
         _back.Click += (_, _) => Go(_step - 1, moveFocus: true);
         _next.Click += (_, _) => { if (_step == Steps.Length - 1) _ = FinishAsync(); else Go(_step + 1, moveFocus: true); };
         _skip.Click += (_, _) => _ = FinishAsync();
+        _footerSkip.Click += (_, _) => _ = FinishAsync();
         KeyDown += (_, args) =>
         {
             if (args.Key == Windows.System.VirtualKey.Escape && _revisit)
@@ -180,12 +191,20 @@ public sealed class FirstRun : Grid
     private void ApplyWidth(double width)
     {
         if (width <= 0) return;
-        var narrow = width < 840;
-        _railBorder.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-        _railColumn.Width = narrow ? new GridLength(0) : new GridLength(260);
-        var pad = narrow ? 24 : 48;
-        _scrollerPadding.Padding = new Thickness(pad, narrow ? 24 : 40, pad, 32);
+        _narrow = width < 840;
+        _railBorder.Visibility = _narrow ? Visibility.Collapsed : Visibility.Visible;
+        _railColumn.Width = _narrow ? new GridLength(0) : new GridLength(260);
+        var pad = _narrow ? 24 : 48;
+        _scrollerPadding.Padding = new Thickness(pad, _narrow ? 24 : 40, pad, 32);
         _footer.Padding = new Thickness(pad, 16, pad, 16);
+        SyncSkipVisibility();
+    }
+
+    private void SyncSkipVisibility()
+    {
+        var show = _step < Steps.Length - 1;
+        _skip.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        _footerSkip.Visibility = show && _narrow ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApplyThemeBrushes()
@@ -274,7 +293,7 @@ public sealed class FirstRun : Grid
             RebuildRail();
             _back.Visibility = _step == 0 ? Visibility.Collapsed : Visibility.Visible;
             _next.Content = _step == 0 ? "Get started" : _step == Steps.Length - 1 ? "Start listening" : "Continue";
-            _skip.Visibility = _step == Steps.Length - 1 ? Visibility.Collapsed : Visibility.Visible;
+            SyncSkipVisibility();
             _body.Content = _step switch
             {
                 0 => Welcome(),
@@ -304,14 +323,14 @@ public sealed class FirstRun : Grid
 
     private async Task FinishAsync()
     {
-        _next.IsEnabled = _skip.IsEnabled = false;
+        _next.IsEnabled = _skip.IsEnabled = _footerSkip.IsEnabled = false;
         try
         {
             if (_revisit || await StoreAsync(true)) _closed();
         }
         finally
         {
-            _next.IsEnabled = _skip.IsEnabled = true;
+            _next.IsEnabled = _skip.IsEnabled = _footerSkip.IsEnabled = true;
         }
     }
 

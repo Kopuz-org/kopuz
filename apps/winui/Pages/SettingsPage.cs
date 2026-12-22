@@ -27,6 +27,8 @@ public sealed partial class SettingsPage : KopuzPage
     private readonly ScrollViewer _tabScroll;
     private readonly StackPanel _body = new() { Spacing = 4 };
     private readonly List<DispatcherQueueTimer> _timers = [];
+    private readonly List<Action> _flushBeforeStop = [];
+    private readonly DispatcherQueueTimer _configReconcile;
     private ConfigView? _view;
     private string _search = "";
     private bool _subscribed;
@@ -67,6 +69,10 @@ public sealed partial class SettingsPage : KopuzPage
         };
         SideScroll.Attach(_tabScroll);
 
+        _configReconcile = DispatcherQueue.CreateTimer();
+        _configReconcile.IsRepeating = false;
+        _configReconcile.Tick += (_, _) => OnExternalConfigChanged();
+
         _root.Children.Add(top);
         _root.Children.Add(_tabScroll);
         _root.Children.Add(_body);
@@ -80,7 +86,8 @@ public sealed partial class SettingsPage : KopuzPage
         };
         Unloaded += (_, _) =>
         {
-            StopTimers();
+            _configReconcile.Stop();
+            StopTimers(flush: true);
             if (!_subscribed) return;
             _subscribed = false;
             Session.ConfigChanged -= OnExternalConfigChanged;
@@ -118,12 +125,19 @@ public sealed partial class SettingsPage : KopuzPage
 
     protected override void OnNavigatedFrom(NavigationEventArgs args)
     {
-        StopTimers();
+        _configReconcile.Stop();
+        StopTimers(flush: true);
         base.OnNavigatedFrom(args);
     }
 
-    private void StopTimers()
+    private void StopTimers(bool flush = false)
     {
+        var flushes = _flushBeforeStop.ToArray();
+        _flushBeforeStop.Clear();
+        if (flush)
+        {
+            foreach (var run in flushes) run();
+        }
         foreach (var timer in _timers) timer.Stop();
         _timers.Clear();
     }
@@ -139,7 +153,16 @@ public sealed partial class SettingsPage : KopuzPage
 
     private void OnExternalConfigChanged()
     {
-        if (Environment.TickCount64 < _ignoreConfigUntilTick) return;
+        if (!IsActivePage) return;
+        var now = Environment.TickCount64;
+        if (now < _ignoreConfigUntilTick || _timers.Any(timer => timer.IsRunning))
+        {
+            _configReconcile.Stop();
+            var delayMs = Math.Max(200, _ignoreConfigUntilTick - now + 40);
+            _configReconcile.Interval = TimeSpan.FromMilliseconds(delayMs);
+            _configReconcile.Start();
+            return;
+        }
         if (_view is not null && Session.ConfigView?.Revision == _view.Revision) return;
         Reload();
     }
@@ -904,7 +927,7 @@ public sealed partial class SettingsPage : KopuzPage
             }
         };
         var commit = TrackTimer(TimeSpan.FromMilliseconds(600));
-        commit.Tick += async (_, _) =>
+        async Task CommitEqAsync()
         {
             var snapshot = eq.Clone();
             var version = eqVersion;
@@ -927,7 +950,17 @@ public sealed partial class SettingsPage : KopuzPage
             {
                 eqSaves.Release();
             }
-        };
+        }
+        commit.Tick += async (_, _) => await CommitEqAsync();
+        _flushBeforeStop.Add(() =>
+        {
+            if (commit.IsRunning && !eqLocked && Session.Daemon.Connected)
+            {
+                commit.Stop();
+                preview.Stop();
+                _ = CommitEqAsync();
+            }
+        });
         void Changed()
         {
             eqVersion++;
@@ -948,19 +981,27 @@ public sealed partial class SettingsPage : KopuzPage
             SelectedItem = presetChoices.FirstOrDefault(choice => choice.Value == eq.Preset) ?? presetChoices[^1],
         };
         var settingPreset = false;
-        preset.SelectionChanged += (_, _) =>
+        void ApplyPreset(EqPreset target)
         {
-            if (settingPreset || preset.SelectedItem is not Choice<EqPreset> chosen || chosen.Value == EqPreset.Custom) return;
-            var entry = Presets.First(item => item.Preset == chosen.Value);
+            var entry = Presets.First(item => item.Preset == target);
             settingPreset = true;
-            eq.Preset = chosen.Value;
+            eq.Preset = target;
             for (var band = 0; band < 10; band++) sliders[band].Value = entry.Gains[band];
             preamp.Value = Math.Clamp(entry.Preamp, -12, 6);
             settingPreset = false;
             Changed();
+        }
+        preset.SelectionChanged += (_, _) =>
+        {
+            if (settingPreset || preset.SelectedItem is not Choice<EqPreset> chosen || chosen.Value == EqPreset.Custom) return;
+            ApplyPreset(chosen.Value);
         };
         var resetEq = new Button { Content = WireText.T("Reset") };
-        resetEq.Click += (_, _) => preset.SelectedItem = presetChoices[0];
+        resetEq.Click += (_, _) =>
+        {
+            if (ReferenceEquals(preset.SelectedItem, presetChoices[0])) ApplyPreset(presetChoices[0].Value);
+            else preset.SelectedItem = presetChoices[0];
+        };
         Card("\uE8CB", "Preset", null, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { preset, resetEq } }, SettingKey.Equalizer);
         var preampLabel = new TextBlock { Text = $"{eq.PreampDb:+0.0;-0.0;0} dB", MinWidth = 52, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         preamp.ValueChanged += (_, args) =>

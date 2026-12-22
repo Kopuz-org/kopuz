@@ -261,7 +261,7 @@ public sealed partial class DownloaderPage : KopuzPage
             var retry = new Button { Style = (Style)Application.Current.Resources["SubtleButton"], Padding = new Thickness(6), Content = new FontIcon { Glyph = "\uE72C", FontSize = 14 } };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(retry, WireText.T("Retry"));
             ToolTipService.SetToolTip(retry, WireText.T("Retry"));
-            retry.Click += (_, _) => _ = StartAsync(entry.Url);
+            retry.Click += (_, _) => _ = StartAsync(entry.Url, entry.Format);
             rowActions.Children.Add(retry);
         }
         if (entry.Url.Length > 0)
@@ -281,7 +281,7 @@ public sealed partial class DownloaderPage : KopuzPage
     }
 
     /// <summary>True when the daemon took the download.</summary>
-    private async Task<bool> StartAsync(string url)
+    private async Task<bool> StartAsync(string url, string? format = null)
     {
         if (url.Length == 0) return false;
         _refusal.IsOpen = false;
@@ -292,7 +292,8 @@ public sealed partial class DownloaderPage : KopuzPage
             _active.Message = WireText.T("Starting…");
             _progress.IsIndeterminate = true;
             _stopActive.IsEnabled = true;
-            await Session.Daemon.Api.DownloadUrlAsync(new DownloadUrlRequest { Url = url, Format = (_format.SelectedItem as Choice<string>)?.Value ?? "" },
+            var chosenFormat = !string.IsNullOrEmpty(format) ? format : (_format.SelectedItem as Choice<string>)?.Value ?? "";
+            await Session.Daemon.Api.DownloadUrlAsync(new DownloadUrlRequest { Url = url, Format = chosenFormat },
                 cancellationToken: Session.Lifetime);
             _url.Text = "";
             return true;

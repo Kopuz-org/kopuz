@@ -193,7 +193,17 @@ public sealed partial class NowPlayingView : UserControl
             SidePane.Lyrics => "Lyrics",
             _ => "None",
         };
+        ExitAmbientIfSideVisible();
         ApplySide();
+    }
+
+    private void ExitAmbientIfSideVisible()
+    {
+        if (_side == "None" || !_ambient) return;
+        _ambient = false;
+        AmbientToggle.IsChecked = false;
+        AlbumLink.Visibility = Session.Daemon.Track?.Album.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        QualityText.Visibility = Visibility.Visible;
     }
 
     public void ToggleFullscreen() => OnToggleFullscreen(this, new RoutedEventArgs());
@@ -391,13 +401,7 @@ public sealed partial class NowPlayingView : UserControl
     {
         if (_choosing || sender.SelectedItem?.Tag is not string tag) return;
         _side = tag;
-        if (_side != "None" && _ambient)
-        {
-            _ambient = false;
-            AmbientToggle.IsChecked = false;
-            AlbumLink.Visibility = Session.Daemon.Track?.Album.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            QualityText.Visibility = Visibility.Visible;
-        }
+        ExitAmbientIfSideVisible();
         ApplySide();
     }
 

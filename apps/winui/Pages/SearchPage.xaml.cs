@@ -27,7 +27,13 @@ public sealed partial class SearchPage : KopuzPage
 
     private string Query => Parameter as string ?? "";
 
-    protected override void OnResumed(CancellationToken token) => _loadToken = token;
+    protected override void OnResumed(CancellationToken token)
+    {
+        _loadToken = token;
+        MoreButton.IsEnabled = true;
+        MoreRing.IsActive = false;
+        MoreRing.Visibility = Visibility.Collapsed;
+    }
 
     protected override void ShowDisconnected()
     {
@@ -163,7 +169,10 @@ public sealed partial class SearchPage : KopuzPage
             Filters.Items.Add(item);
             fallback ??= item;
         }
-        Filters.SelectedItem = Filters.Items.FirstOrDefault(item => (item.Tag as string) == (_filter ?? "")) ?? fallback;
+        var selected = Filters.Items.FirstOrDefault(item => (item.Tag as string) == (_filter ?? "")) ?? fallback;
+        Filters.SelectedItem = selected;
+        if (selected?.Tag is string tag)
+            _filter = tag.Length == 0 ? null : tag;
         Filters.Visibility = Visibility.Visible;
         _choosing = false;
     }

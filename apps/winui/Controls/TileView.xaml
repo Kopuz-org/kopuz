@@ -3,11 +3,12 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Kopuz"
-    IsTabStop="False">
+    IsTabStop="False"
+    KeyDown="OnKeyDown">
 
     <StackPanel x:Name="Root" Spacing="8" Padding="6" Background="Transparent"
                 PointerEntered="OnPointerEntered" PointerMoved="OnPointerMoved" PointerExited="OnPointerExited"
-                Tapped="OnTapped" KeyDown="OnKeyDown" ContextRequested="OnContextRequested">
+                Tapped="OnTapped" ContextRequested="OnContextRequested">
         <Grid x:Name="CoverHost">
             <!-- The fill is a style setter, not a local value, so ClearValue after a wash tile brings back the current theme's. -->
             <Border x:Name="CoverFrame" CornerRadius="{StaticResource CoverRadius}"

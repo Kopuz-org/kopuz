@@ -15,6 +15,7 @@ public sealed partial class PlayerBar : UserControl
     private readonly DispatcherQueueTimer _sleepClock;
     private bool _kopuz;
     private bool _subscribed;
+    private int _quickGeneration;
     private CancellationTokenSource? _quickLoad;
 
     public PlayerBar()
@@ -48,6 +49,7 @@ public sealed partial class PlayerBar : UserControl
         Unloaded += (_, _) =>
         {
             _sleepClock.Stop();
+            _quickGeneration++;
             _quickLoad?.Cancel();
             if (!_subscribed) return;
             _subscribed = false;
@@ -184,21 +186,25 @@ public sealed partial class PlayerBar : UserControl
 
     private async Task RefreshQuickAvailabilityAsync()
     {
+        var generation = ++_quickGeneration;
         if (!Session.Daemon.Connected)
         {
             QuickControlsButton.Visibility = Visibility.Collapsed;
             return;
         }
         var has = await PluginPanels.HasQuickControlsAsync(Session.Lifetime);
+        if (generation != _quickGeneration || !IsLoaded || !Session.Daemon.Connected) return;
         QuickControlsButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void OnQuickControlsOpening(object? sender, object args)
     {
+        var generation = ++_quickGeneration;
         _quickLoad?.Cancel();
         _quickLoad?.Dispose();
         _quickLoad = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
         var count = await PluginPanels.PopulateQuickControlsAsync(QuickControlsHost, _quickLoad.Token);
+        if (generation != _quickGeneration || !IsLoaded || !Session.Daemon.Connected) return;
         if (count == 0)
             QuickControlsButton.Visibility = Visibility.Collapsed;
     }

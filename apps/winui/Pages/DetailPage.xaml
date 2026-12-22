@@ -52,11 +52,15 @@
                                 <TextBlock x:Name="DescriptionText" Style="{StaticResource Secondary}" TextWrapping="Wrap" MaxLines="3"
                                            TextTrimming="CharacterEllipsis" Visibility="Collapsed" MaxWidth="720" HorizontalAlignment="Left" />
                                 <HyperlinkButton x:Name="DescriptionMore" Content="Read more" Padding="0" Visibility="Collapsed" Click="OnDescriptionMore" />
-                                <Grid Margin="0,12,0,0" ColumnSpacing="12">
+                                <Grid Margin="0,12,0,0" ColumnSpacing="12" RowSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <StackPanel x:Name="Commands" Orientation="Horizontal" Spacing="8">
                                         <Button x:Name="PlayButton" Style="{StaticResource AccentButtonStyle}" Click="OnPlay" Padding="20,7">
                                             <StackPanel Orientation="Horizontal" Spacing="8">

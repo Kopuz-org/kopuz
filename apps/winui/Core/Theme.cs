@@ -297,11 +297,24 @@ internal static class Theme
         _appOverrides = wrapper;
     }
 
-    /// <summary>Ensures a ContentDialog picks up active Kopuz palette overrides even inside PopupRoot.</summary>
+    /// <summary>Ensures a ContentDialog picks up active Kopuz palette overrides even inside PopupRoot, and clears them if High Contrast toggles on.</summary>
     public static void ApplyToDialog(ContentDialog dialog)
     {
-        if (Accessibility.HighContrast || Overrides is null) return;
-        foreach (var kv in Overrides) dialog.Resources[kv.Key] = kv.Value;
+        var appliedKeys = new List<object>();
+        void Sync()
+        {
+            foreach (var k in appliedKeys) dialog.Resources.Remove(k);
+            appliedKeys.Clear();
+            if (Accessibility.HighContrast || Overrides is null) return;
+            foreach (var kv in Overrides)
+            {
+                dialog.Resources[kv.Key] = kv.Value;
+                appliedKeys.Add(kv.Key);
+            }
+        }
+        Sync();
+        Changed += Sync;
+        dialog.Closed += (_, _) => Changed -= Sync;
     }
 
     private static SolidColorBrush Brush(Color color) => new(color);
@@ -476,7 +489,8 @@ internal static class Theme
                 return null;
             }
 
-            if (root.TryGetProperty("special", out var special) && root.TryGetProperty("colors", out var pywalColors))
+            if (root.TryGetProperty("special", out var special) && special.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("colors", out var pywalColors) && pywalColors.ValueKind == JsonValueKind.Object)
             {
                 var bg = Pick(special, "background") ?? "#0f0f17";
                 var fg = Pick(special, "foreground") ?? "#ffffff";

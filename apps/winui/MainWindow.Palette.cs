@@ -393,10 +393,20 @@ public sealed partial class MainWindow
     private void ClearRecents()
     {
         var recents = Recents();
+        var prevCommands = recents.Commands!.ToList();
+        var prevSearches = recents.Searches!.ToList();
         recents.Commands!.Clear();
         recents.Searches!.Clear();
-        SaveRecents(recents);
-        Session.Notify("Cleared recent history");
+        if (SaveRecents(recents))
+        {
+            Session.Notify("Cleared recent history");
+        }
+        else
+        {
+            recents.Commands.AddRange(prevCommands);
+            recents.Searches.AddRange(prevSearches);
+            Session.Notify("Something went wrong", InfoBarSeverity.Error, "Try again", ClearRecents);
+        }
     }
 
     private void Remember(PaletteItem item, string typed)
@@ -416,7 +426,7 @@ public sealed partial class MainWindow
         if (list.Count > RecentLimit) list.RemoveRange(RecentLimit, list.Count - RecentLimit);
     }
 
-    private static void SaveRecents(PaletteRecents recents)
+    private static bool SaveRecents(PaletteRecents recents)
     {
         try
         {
@@ -424,9 +434,11 @@ public sealed partial class MainWindow
             var tmp = PalettePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(recents));
             File.Move(tmp, PalettePath, overwrite: true);
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
+            return false;
         }
     }
 

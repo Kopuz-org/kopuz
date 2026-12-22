@@ -515,9 +515,11 @@ internal static partial class Actions
 
     public static async Task RateAsync(string itemRef, Rating rating)
     {
+        var sourceId = Session.Source?.Id;
         if (await Session.Try(token => Session.Daemon.Api.RateAsync(new RateRequest { ItemRef = itemRef, Rating = rating }, cancellationToken: token).ResponseAsync))
         {
-            if (rating is Rating.Like or Rating.None) Session.ApplyLocalFavorite(itemRef, rating == Rating.Like);
+            if (rating is Rating.Like or Rating.None && Session.Source?.Id == sourceId)
+                Session.ApplyLocalFavorite(itemRef, rating == Rating.Like);
             Session.Notify(rating == Rating.Like ? "Liked" : rating == Rating.Dislike ? "Disliked" : "Rating removed");
         }
     }

@@ -86,14 +86,19 @@ public sealed partial class ArtistPage : KopuzPage
             foreach (var track in page.Items) set.Add(track);
             MoreRowsButton.Visibility = set.Items.Count < total ? Visibility.Visible : Visibility.Collapsed;
         }
+        RpcException? operationalError = null;
+        static bool IsOperational(RpcException error) =>
+            error.StatusCode is not (StatusCode.NotFound or StatusCode.Unimplemented or StatusCode.Cancelled);
         try { await LoadPage(); }
-        catch (RpcException) when (!token.IsCancellationRequested) { }
+        catch (RpcException error) when (!token.IsCancellationRequested) { if (IsOperational(error)) operationalError ??= error; }
         _loadMore = LoadPage;
 
         ArtistDetail? detail = null;
-        try { detail = await detailCall; } catch (RpcException) when (!token.IsCancellationRequested) { }
+        try { detail = await detailCall; }
+        catch (RpcException error) when (!token.IsCancellationRequested) { if (IsOperational(error)) operationalError ??= error; }
         AlbumPage? albums = null;
-        try { albums = await albumsCall; } catch (RpcException) when (!token.IsCancellationRequested) { }
+        try { albums = await albumsCall; }
+        catch (RpcException error) when (!token.IsCancellationRequested) { if (IsOperational(error)) operationalError ??= error; }
         token.ThrowIfCancellationRequested();
 
         // Fallback to catalog artist detail for remote/unfiled artists not indexed in the local library tables.
@@ -116,8 +121,9 @@ public sealed partial class ArtistPage : KopuzPage
                 foreach (var shelf in cat.Shelves.Where(shelf => shelf.Items.Count > 0))
                     Shelves.Children.Add(HomePage.CatalogShelfView(shelf));
             }
-            catch (RpcException) when (!token.IsCancellationRequested)
+            catch (RpcException error) when (!token.IsCancellationRequested)
             {
+                if (IsOperational(error)) operationalError ??= error;
             }
         }
 
@@ -133,9 +139,19 @@ public sealed partial class ArtistPage : KopuzPage
         SongsTitle.Visibility = Header.Visibility = hasTracks ? Visibility.Visible : Visibility.Collapsed;
         Header.SetColumns(_set.Columns);
         PlayButton.IsEnabled = ShuffleButton.IsEnabled = hasTracks;
-        State.Content = hasTracks || Shelves.Children.Count > 0
-            ? null
-            : Message("\uE77B", "Nothing here yet", "No songs or albums were found for this artist.");
+        if (hasTracks || Shelves.Children.Count > 0)
+        {
+            State.Content = null;
+        }
+        else if (operationalError is not null)
+        {
+            ShowError(operationalError);
+            return;
+        }
+        else
+        {
+            State.Content = Message("\uE77B", "Nothing here yet", "No songs or albums were found for this artist.");
+        }
 
         var addedSimilar = false;
         if (Session.Capabilities.ArtistInfo && key.Length > 0)
@@ -184,7 +200,7 @@ public sealed partial class ArtistPage : KopuzPage
         AboutCard.Visibility = Visibility.Visible;
         AboutText.MaxLines = 5;
         AboutMore.Content = WireText.T("Read more");
-        AboutMore.Visibility = text.Length > 260 ? Visibility.Visible : Visibility.Collapsed;
+        AboutMore.Visibility = text.Length > 260 || text.Count(c => c == '\n') >= 5 ? Visibility.Visible : Visibility.Collapsed;
         if (link is { Length: > 0 } && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
         {
             _aboutUri = uri;

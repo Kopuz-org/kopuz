@@ -24,10 +24,12 @@ public sealed partial class SongsPage : KopuzPage
         public double ScrollOffset;
     }
 
-    private readonly Dictionary<string, ViewState> _states = new();
+    private static readonly Dictionary<string, ViewState> _states = new();
     private readonly DispatcherQueueTimer _filter;
     private string _modeKey = "Songs";
+    private bool _stateInitialized;
     private bool _restoringState;
+    private bool _filterPending;
     private TrackSort _sort = TrackSort.Unspecified;
     private bool _durationSort;
     private bool _reverse;
@@ -71,10 +73,11 @@ public sealed partial class SongsPage : KopuzPage
     protected override void OnNavigatedTo(NavigationEventArgs args)
     {
         var nextKey = args.Parameter as string == "Favorites" ? "Favorites" : "Songs";
-        if (nextKey != _modeKey)
+        if (!_stateInitialized || nextKey != _modeKey)
         {
-            SaveCurrentState();
+            if (_stateInitialized) SaveCurrentState();
             _modeKey = nextKey;
+            _stateInitialized = true;
             var saved = StateFor(_modeKey);
             _restoringState = true;
             FilterBox.Text = saved.Search;
@@ -87,11 +90,25 @@ public sealed partial class SongsPage : KopuzPage
             _restoringState = false;
         }
         base.OnNavigatedTo(args);
+        _filterPending = false;
+    }
+
+    protected override void OnResumed(CancellationToken token)
+    {
+        if (_filterPending)
+        {
+            _filterPending = false;
+            Reload();
+        }
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs args)
     {
-        _filter.Stop();
+        if (_filter.IsRunning)
+        {
+            _filter.Stop();
+            _filterPending = true;
+        }
         SaveCurrentState();
         base.OnNavigatedFrom(args);
     }
@@ -134,6 +151,7 @@ public sealed partial class SongsPage : KopuzPage
         var capabilities = Session.Capabilities;
         RefreshButton.Visibility = !Favorites && (capabilities.ScanFolders || capabilities.Sync) ? Visibility.Visible : Visibility.Collapsed;
         PlaylistSelectionButton.Visibility = Session.CanEditPlaylists ? Visibility.Visible : Visibility.Collapsed;
+        if (!capabilities.Downloads && _downloadedOnly) _downloadedOnly = false;
         DownloadedFilterButton.Visibility = capabilities.Downloads ? Visibility.Visible : Visibility.Collapsed;
         DownloadedFilterButton.IsChecked = _downloadedOnly;
         GenreFilterButton.Visibility = Session.Genres.Count > 0 || _genre is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -210,6 +228,7 @@ public sealed partial class SongsPage : KopuzPage
 
     private void ClearFilters()
     {
+        _filterPending = false;
         _filter.Stop();
         _restoringState = true;
         FilterBox.Text = "";

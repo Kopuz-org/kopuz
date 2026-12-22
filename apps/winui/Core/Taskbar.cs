@@ -77,6 +77,8 @@ internal sealed class Taskbar : IDisposable
         {
             _list ??= (ITaskbarList3)new TaskbarList();
             _list.HrInit();
+            _lastProgressState = -1;
+            _lastProgressBucket = ulong.MaxValue;
             if (_added) return;
             var buttons = Buttons();
             if (_list.ThumbBarAddButtons(_window, (uint)buttons.Length, buttons) == 0) _added = true;

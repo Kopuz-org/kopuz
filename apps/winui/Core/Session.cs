@@ -361,6 +361,7 @@ internal static partial class Session
         var changed = false;
         foreach (var (key, edit) in edits)
         {
+            if (!FavoriteEdits.TryGetValue(key, out var current) || current != edit) continue;
             var ok = await Daemon.TrySetFavoriteAsync(key, favorite);
             if (FavoriteEdits.TryGetValue(key, out var latest) && latest == edit)
             {
@@ -399,8 +400,8 @@ internal static partial class Session
 
     public static void Navigate(Type page, object? parameter = null) => Window.Navigate(page, parameter);
 
-    public static void Notify(string message, InfoBarSeverity severity = InfoBarSeverity.Informational, string? actionLabel = null, Action? action = null) =>
-        Window.ShowNotice(message, severity, actionLabel, action);
+    public static void Notify(string message, InfoBarSeverity severity = InfoBarSeverity.Informational, string? actionLabel = null, Action? action = null, bool persistent = false) =>
+        Window.ShowNotice(message, severity, actionLabel, action, persistent);
 
     public static string DescribeError(RpcException error)
     {

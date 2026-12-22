@@ -124,10 +124,13 @@ Section "Install"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\Kopuz.exe" "" "$INSTDIR\Kopuz.ico"
   ; Stamp System.AppUserModel.ID onto the Start Menu shortcut so Windows App Notifications resolve reliably.
-  System::Call 'Kernel32::SetEnvironmentVariable(t "KOPUZ_LNK", t "$SMPROGRAMS\${NAME}.lnk") i'
-  System::Call 'Kernel32::SetEnvironmentVariable(t "KOPUZ_AUMID", t "${AUMID}") i'
-  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "try { $$t = [Type]::GetTypeFromCLSID([Guid]'00021401-0000-0000-C000-000000000046'); if ($$t) { $$sh = New-Object -ComObject WScript.Shell; $$s = $$sh.CreateShortcut($$env:KOPUZ_LNK); $$s.Save() } } catch {}"`
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\set-aumid.ps1 "${__FILEDIR__}\set-aumid.ps1"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\set-aumid.ps1" -ShortcutPath "$SMPROGRAMS\${NAME}.lnk" -Aumid "${AUMID}"'
   Pop $0
+  ${If} $0 != 0
+    DetailPrint "Warning: failed to stamp AppUserModelID onto Start Menu shortcut (exit $0)."
+  ${EndIf}
 
   IfSilent skip_desktop_shortcut
     CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\Kopuz.exe" "" "$INSTDIR\Kopuz.ico"

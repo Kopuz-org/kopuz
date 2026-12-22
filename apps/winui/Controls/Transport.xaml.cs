@@ -26,6 +26,7 @@ public sealed partial class Transport : UserControl
     private Visibility _lastBufferedVis = Visibility.Collapsed;
     private ulong? _pendingSeekMs;
     private long _pendingSeekUntilTick;
+    private int _seekId;
     /// <summary>The track and playback token a pending seek was dragged on; dropped if playback changes by then.</summary>
     private string? _seekTrack;
     private ulong? _seekToken;
@@ -112,7 +113,8 @@ public sealed partial class Transport : UserControl
 
     private void SyncClock()
     {
-        var shouldRun = _active && IsLoaded && ShowSeek && ActualWidth > 0 && Session.Daemon.Connected && Session.Daemon.Playing && !_scrubbing;
+        var shouldRun = _active && IsLoaded && ShowSeek && ActualWidth > 0 && Session.Daemon.Connected
+            && (Session.Daemon.Playing || _pendingSeekMs is not null) && !_scrubbing;
         if (shouldRun && !_clock.IsRunning) _clock.Start();
         else if (!shouldRun && _clock.IsRunning) _clock.Stop();
     }
@@ -201,6 +203,7 @@ public sealed partial class Transport : UserControl
                 if (Environment.TickCount64 > _pendingSeekUntilTick || Math.Abs((long)position - (long)pending) < 1500)
                 {
                     _pendingSeekMs = null;
+                    SyncClock();
                 }
                 else
                 {
@@ -349,17 +352,26 @@ public sealed partial class Transport : UserControl
         }
     }
 
-    private void CommitSeek()
+    private void CommitSeek() => _ = CommitSeekAsync();
+
+    private async Task CommitSeekAsync()
     {
         var daemon = Session.Daemon;
         var target = (ulong)SeekBar.Value;
         var track = _seekTrack ?? daemon.Track?.Key;
         var token = _seekToken ?? daemon.PositionToken;
-        if (daemon.Connected && daemon.Track?.Key == track && daemon.PositionToken == token && SeekBar.IsEnabled)
+        if (!daemon.Connected || daemon.Track?.Key != track || daemon.PositionToken != token || !SeekBar.IsEnabled)
+            return;
+        var seekId = ++_seekId;
+        _pendingSeekMs = target;
+        _pendingSeekUntilTick = Environment.TickCount64 + 1200;
+        SyncClock();
+        var ok = await daemon.TrySeekAsync(target, token, reportError: true);
+        if (!ok && seekId == _seekId && IsLoaded)
         {
-            _pendingSeekMs = target;
-            _pendingSeekUntilTick = Environment.TickCount64 + 1200;
-            _ = daemon.TrySeekAsync(target, token, reportError: true);
+            _pendingSeekMs = null;
+            UpdatePosition();
+            SyncClock();
         }
     }
 

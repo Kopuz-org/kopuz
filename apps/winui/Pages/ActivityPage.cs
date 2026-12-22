@@ -25,6 +25,7 @@ public sealed partial class ActivityPage : KopuzPage
 
     // Live in-place job card tracking so progress ticks don't rebuild the scroll view every 500ms.
     private readonly Dictionary<string, JobCardView> _jobCards = new(StringComparer.Ordinal);
+    private readonly List<string> _jobOrder = [];
     private StackPanel? _tasksList;
 
     private sealed class JobCardView
@@ -105,6 +106,7 @@ public sealed partial class ActivityPage : KopuzPage
     protected override void ShowDisconnected()
     {
         _jobCards.Clear();
+        _jobOrder.Clear();
         _tasksList = null;
         _body.Content = Disconnected();
     }
@@ -112,6 +114,7 @@ public sealed partial class ActivityPage : KopuzPage
     protected override void ShowError(RpcException error)
     {
         _jobCards.Clear();
+        _jobOrder.Clear();
         _tasksList = null;
         _body.Content = Message("\uE783", "Something went wrong", Session.DescribeError(error), ("Try again", Reload, true));
     }
@@ -127,6 +130,7 @@ public sealed partial class ActivityPage : KopuzPage
         _tabs.SelectedItem = _tabs.Items.First(item => (string)item.Tag == _tab);
         _choosing = false;
         _jobCards.Clear();
+        _jobOrder.Clear();
         _tasksList = null;
         var content = _tab switch
         {
@@ -147,7 +151,7 @@ public sealed partial class ActivityPage : KopuzPage
             var jobs = await Session.Daemon.Api.GetJobsAsync(new GetJobsRequest(), cancellationToken: Session.Lifetime);
             if (_tab != "Tasks" || _tasksList is null) return;
             var ordered = jobs.Jobs.OrderBy(job => job.State == JobState.Running ? 0 : 1).ToList();
-            if (ordered.Count == _jobCards.Count && ordered.All(j => _jobCards.ContainsKey(j.Id)))
+            if (ordered.Count == _jobOrder.Count && ordered.Select(j => j.Id).SequenceEqual(_jobOrder, StringComparer.Ordinal))
             {
                 foreach (var job in ordered) UpdateJobCard(_jobCards[job.Id], job);
                 return;
@@ -204,6 +208,7 @@ public sealed partial class ActivityPage : KopuzPage
         var view = new JobCardView { Glyph = glyph, Detail = detail, Progress = progress, Cancel = cancel };
         UpdateJobCard(view, job);
         _jobCards[job.Id] = view;
+        _jobOrder.Add(job.Id);
 
         var grid = new Grid { ColumnSpacing = 16 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

@@ -77,7 +77,41 @@ internal sealed class StripScroller
         _contentWidth = contentWidth;
         _offsetChanged = offsetChanged;
         ElementCompositionPreview.SetIsTranslationEnabled(_strip, true);
+        _viewport.ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.System;
+        _viewport.ManipulationDelta += OnManipulationDelta;
         _viewport.PointerWheelChanged += OnWheel;
+        _viewport.BringIntoViewRequested += OnBringIntoViewRequested;
+    }
+
+    private void OnManipulationDelta(object sender, ManipulationDeltaRoutedEventArgs args)
+    {
+        if (args.PointerDeviceType == PointerDeviceType.Mouse) return;
+        var dx = args.Delta.Translation.X;
+        if (Math.Abs(dx) < 0.1) return;
+        var rtl = _viewport.FlowDirection == FlowDirection.RightToLeft;
+        SetOffset(_offset + (rtl ? dx : -dx), animate: false);
+        args.Handled = true;
+    }
+
+    private void OnBringIntoViewRequested(UIElement sender, BringIntoViewRequestedEventArgs args)
+    {
+        if (args.TargetElement is not FrameworkElement target || ReferenceEquals(target, _viewport) || _viewport.ActualWidth <= 0) return;
+        try
+        {
+            var rect = args.TargetRect.Width > 0
+                ? args.TargetRect
+                : new Rect(0, 0, target.ActualWidth, target.ActualHeight);
+            var bounds = target.TransformToVisual(_viewport).TransformBounds(rect);
+            var pad = 30.0;
+            var rtl = _viewport.FlowDirection == FlowDirection.RightToLeft;
+            if (bounds.Left < pad)
+                SetOffset(_offset + (rtl ? (pad - bounds.Left) : (bounds.Left - pad)), animate: !Theme.ReduceAnimations);
+            else if (bounds.Right > _viewport.ActualWidth - pad)
+                SetOffset(_offset + (rtl ? (_viewport.ActualWidth - pad - bounds.Right) : (bounds.Right - (_viewport.ActualWidth - pad))), animate: !Theme.ReduceAnimations);
+        }
+        catch (ArgumentException)
+        {
+        }
     }
 
     public double Offset => _offset;
@@ -152,6 +186,11 @@ internal static class SideScroll
         row.VerticalScrollMode = ScrollMode.Disabled;
         row.IsHorizontalScrollChainingEnabled = true;
         row.IsVerticalScrollChainingEnabled = true;
+        row.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler((_, args) =>
+        {
+            var want = args.Pointer.PointerDeviceType == PointerDeviceType.Touch ? ScrollMode.Enabled : ScrollMode.Disabled;
+            if (row.HorizontalScrollMode != want) row.HorizontalScrollMode = want;
+        }), true);
         row.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, args) =>
         {
             var point = args.GetCurrentPoint(row);

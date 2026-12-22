@@ -17,6 +17,7 @@ public sealed partial class LyricsView : UserControl
     private int _current = -1;
     private bool _active;
     private bool _windowVisible = true;
+    private bool _renderedRomanize;
     private bool _userScrolled;
     private long _ignoreScrollUntilTick;
     private ScrollViewer? _scroller;
@@ -31,7 +32,7 @@ public sealed partial class LyricsView : UserControl
         Loaded += (_, _) =>
         {
             Session.Daemon.TrackChanged += OnTrackChanged;
-            Session.Daemon.StateChanged += SyncClock;
+            Session.Daemon.StateChanged += OnStateChanged;
             Session.Daemon.PropertyChanged += OnDaemonChanged;
             Session.ConfigChanged += OnConfigChanged;
             OnTrackChanged();
@@ -40,7 +41,7 @@ public sealed partial class LyricsView : UserControl
         Unloaded += (_, _) =>
         {
             Session.Daemon.TrackChanged -= OnTrackChanged;
-            Session.Daemon.StateChanged -= SyncClock;
+            Session.Daemon.StateChanged -= OnStateChanged;
             Session.Daemon.PropertyChanged -= OnDaemonChanged;
             Session.ConfigChanged -= OnConfigChanged;
             _clock.Stop();
@@ -71,6 +72,15 @@ public sealed partial class LyricsView : UserControl
     {
         _windowVisible = visible;
         SyncClock();
+        if (visible && IsLoaded && _active && _lines.Count > 0 && Session.Daemon.Connected)
+            Follow();
+    }
+
+    private void OnStateChanged()
+    {
+        SyncClock();
+        if (IsLoaded && _active && _windowVisible && _lines.Count > 0 && Session.Daemon.Connected)
+            Follow();
     }
 
     private void SyncClock()
@@ -99,7 +109,10 @@ public sealed partial class LyricsView : UserControl
         var key = track?.Key;
         if (key == _key && (_lastLyrics is not null || _load is not null))
         {
-            SyncClock();
+            if (_lastLyrics is not null && _renderedRomanize != (Session.Config?.RomanizeLyrics == true))
+                ApplyLyrics(_lastLyrics);
+            else
+                SyncClock();
             return;
         }
         _key = key;
@@ -169,6 +182,7 @@ public sealed partial class LyricsView : UserControl
 
     private void ApplyLyrics(Lyrics lyrics)
     {
+        _renderedRomanize = Session.Config?.RomanizeLyrics == true;
         _lines = BuildLines(lyrics.Synced);
         _current = -1;
         if (_lines.Count > 0)

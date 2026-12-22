@@ -123,16 +123,17 @@ public sealed partial class HomePage : KopuzPage
         token.ThrowIfCancellationRequested();
 
         var topExtras = new List<UIElement>();
-        var shelves = new List<ShelfModel>();
+        var items = new List<object>();
         foreach (var key in sections)
         {
             switch (key)
             {
                 case "hero" when (await recentTracks)?.Items.FirstOrDefault(track => track.AlbumId.Length > 0) is { } latest:
-                    topExtras.Add(kopuz ? ContinueCard((await recentTracks)!.Items[0]) : Hero(latest));
+                    var recentFirst = (await recentTracks)!.Items[0];
+                    items.Add(new HomeElementItem(() => kopuz ? ContinueCard(recentFirst) : Hero(latest)));
                     break;
                 case "continue_listening" when (await recentTracks)?.Items is { Count: > 0 } played:
-                    shelves.Add(new ShelfModel
+                    items.Add(new ShelfModel
                     {
                         Title = "Jump back in",
                         Tiles = played.Where(track => track.AlbumId.Length > 0).DistinctBy(track => track.AlbumId).Take(12)
@@ -150,7 +151,7 @@ public sealed partial class HomePage : KopuzPage
                     break;
                 case "for_you" when (await forYou)?.Mix?.Items is { Count: > 0 } mix:
                     var mixKeys = new QueueContext.Types.TrackKeys { Keys = { mix.Select(track => track.Key) } };
-                    shelves.Add(new ShelfModel
+                    items.Add(new ShelfModel
                     {
                         Title = "For you",
                         Strapline = "A mix from radios of the songs you like",
@@ -166,7 +167,7 @@ public sealed partial class HomePage : KopuzPage
                     });
                     break;
                 case "recently_added" when (await recentAlbums)?.Albums is { Count: > 0 } albums:
-                    shelves.Add(new ShelfModel
+                    items.Add(new ShelfModel
                     {
                         Title = "Recently added",
                         Tiles = albums.DistinctBy(album => album.Id).Select(Tiles.Album).ToList(),
@@ -174,7 +175,7 @@ public sealed partial class HomePage : KopuzPage
                     });
                     break;
                 case "new_releases" when (await newest)?.Albums is { Count: > 0 } releases:
-                    shelves.Add(new ShelfModel
+                    items.Add(new ShelfModel
                     {
                         Title = "New releases",
                         Tiles = releases.Where(album => album.Year > 0).DistinctBy(album => album.Id).Take(12).Select(Tiles.Album).ToList(),
@@ -186,7 +187,7 @@ public sealed partial class HomePage : KopuzPage
                     var inGenre = await Safe(Session.Daemon.Api.GetAlbumsAsync(new AlbumsRequest { Query = new AlbumQuery { Genre = genre }, Page = new Page { Limit = 40 } },
                         cancellationToken: token).ResponseAsync);
                     if (inGenre?.Albums is { Count: > 0 } picks)
-                        shelves.Add(new ShelfModel
+                        items.Add(new ShelfModel
                         {
                             Title = $"{WireText.T("Made for you")}: {genre}",
                             Tiles = picks.OrderBy(_ => Random.Shared.Next()).Take(12).Select(Tiles.Album).ToList(),
@@ -199,7 +200,7 @@ public sealed partial class HomePage : KopuzPage
                     if (resolved?.Items is { Count: > 0 } repeat)
                     {
                         var keys = new QueueContext.Types.TrackKeys { Keys = { repeat.Select(track => track.Key) } };
-                        shelves.Add(new ShelfModel
+                        items.Add(new ShelfModel
                         {
                             Title = "On repeat",
                             Strapline = "Your most played in the last 30 days",
@@ -215,7 +216,7 @@ public sealed partial class HomePage : KopuzPage
                     }
                     break;
                 case "top_artists" when (await artists)?.Artists is { Count: > 0 } favorites:
-                    shelves.Add(new ShelfModel
+                    items.Add(new ShelfModel
                     {
                         Title = "Your artists",
                         Tiles = favorites.Select(Tiles.Artist).ToList(),
@@ -223,7 +224,7 @@ public sealed partial class HomePage : KopuzPage
                     });
                     break;
                 case "playlists" when Session.Playlists.Playlists.Count > 0:
-                    shelves.Add(new ShelfModel
+                    items.Add(new ShelfModel
                     {
                         Title = "Playlists",
                         Tiles = Session.Playlists.Playlists.Reverse().Take(12).Select(Tiles.Playlist).ToList(),
@@ -232,11 +233,11 @@ public sealed partial class HomePage : KopuzPage
                     break;
                 case "source_feed" when (await home)?.Shelves is { Count: > 0 } landingShelves:
                     foreach (var shelf in landingShelves.Where(shelf => shelf.Items.Count > 0).Take(10))
-                        shelves.Add(CatalogShelfModel(shelf, "source_feed"));
+                        items.Add(CatalogShelfModel(shelf, "source_feed"));
                     break;
                 case "source_feed" when (await feed)?.Shelves is { Count: > 0 } catalog:
                     foreach (var shelf in catalog.Where(shelf => shelf.Items.Count > 0).Take(8))
-                        shelves.Add(CatalogShelfModel(shelf));
+                        items.Add(CatalogShelfModel(shelf));
                     break;
             }
         }
@@ -247,9 +248,9 @@ public sealed partial class HomePage : KopuzPage
         TopExtras.Children.Clear();
         foreach (var extra in topExtras) TopExtras.Children.Add(extra);
         TopExtras.Visibility = topExtras.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var hasContent = topExtras.Count > 0 || shelves.Count > 0;
+        var hasContent = topExtras.Count > 0 || items.Count > 0;
         _hasShelves = hasContent;
-        List.ItemsSource = shelves;
+        List.ItemsSource = items;
         FooterExtra.Content = !kopuz && hasContent ? CustomizeLink() : null;
         if (hasContent)
         {
@@ -697,4 +698,66 @@ internal static class HomeSections
         Save(sections, height.Value);
         return true;
     }
+}
+
+public sealed class HomeElementItem(Func<UIElement> build)
+{
+    private UIElement? _element;
+    private HomeElementHost? _owner;
+
+    internal UIElement Attach(HomeElementHost host)
+    {
+        if (_owner is not null && !ReferenceEquals(_owner, host))
+            _owner.Detach();
+        _owner = host;
+        return _element ??= build();
+    }
+
+    internal void Detach(HomeElementHost host)
+    {
+        if (ReferenceEquals(_owner, host)) _owner = null;
+    }
+}
+
+public sealed class HomeElementHost : ContentControl
+{
+    private HomeElementItem? _bound;
+
+    public HomeElementHost()
+    {
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        IsTabStop = false;
+        Loaded += (_, _) => Sync();
+        DataContextChanged += (_, _) => Sync();
+        Unloaded += (_, _) => Detach();
+    }
+
+    internal void Detach()
+    {
+        Content = null;
+        _bound?.Detach(this);
+        _bound = null;
+    }
+
+    private void Sync()
+    {
+        if (!IsLoaded) return;
+        var next = DataContext as HomeElementItem;
+        if (ReferenceEquals(next, _bound) && Content is not null) return;
+        Detach();
+        _bound = next;
+        if (next is not null) Content = next.Attach(this);
+    }
+}
+
+public sealed class HomeSectionTemplateSelector : DataTemplateSelector
+{
+    public DataTemplate? ShelfTemplate { get; set; }
+    public DataTemplate? ElementTemplate { get; set; }
+
+    protected override DataTemplate? SelectTemplateCore(object item) =>
+        item is ShelfModel ? ShelfTemplate : ElementTemplate;
+
+    protected override DataTemplate? SelectTemplateCore(object item, DependencyObject container) =>
+        SelectTemplateCore(item);
 }

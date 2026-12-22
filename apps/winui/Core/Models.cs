@@ -130,7 +130,10 @@ public class TrackSet
             OnPlay(item);
             return;
         }
-        Play(item.PlaylistIndex is { } playlistIndex ? (int)playlistIndex : item.Index);
+        var index = Context is not null
+            ? (item.PlaylistIndex is { } playlistIndex ? (int)playlistIndex : item.Index)
+            : Items.IndexOf(item);
+        Play(index >= 0 ? index : item.Index);
     }
 
     internal void Play(int? index = null, bool? shuffle = null)

@@ -118,9 +118,9 @@ public sealed partial class VolumeControl : UserControl
         var volumeTip = muted ? $"{WireText.T("Volume")} · {WireText.T("Muted")}" : $"{WireText.T("Volume")} · {percent}%";
         AutomationProperties.SetName(CompactButton, volumeTip);
         ToolTipService.SetToolTip(CompactButton, volumeTip);
-        FlyoutPercent.Text = $"{percent}%";
 
         if (_dragging || _send.IsRunning || state is null) return;
+        FlyoutPercent.Text = $"{percent}%";
         _updating = true;
         VolumeSlider.Value = percent;
         FlyoutSlider.Value = percent;

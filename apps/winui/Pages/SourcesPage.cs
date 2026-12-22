@@ -263,40 +263,57 @@ public sealed partial class SourcesPage : KopuzPage
         var files = await Dialogs.PickFilesAsync(".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma");
         if (files is null || files.Count == 0) return;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
-        Session.Notify($"Uploading {Format.Count(files.Count, "song")}…", InfoBarSeverity.Informational, "Cancel", () => cts.Cancel());
+        var settled = false;
+        Session.Notify($"Uploading {Format.Count(files.Count, "song")}…", InfoBarSeverity.Informational, "Cancel", () =>
+        {
+            if (settled) return;
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }, persistent: true);
         var done = 0;
         var failed = new List<string>();
-        foreach (var file in files)
+        try
         {
-            if (cts.IsCancellationRequested) break;
-            Report(source.Id, Operation.Upload, $"Uploading {file.Name} ({done + failed.Count + 1} of {files.Count})…");
-            try
+            foreach (var file in files)
             {
-                using var stream = await file.OpenStreamForReadAsync();
-                using var call = Session.Daemon.Api.UploadTrack(cancellationToken: cts.Token);
-                await call.RequestStream.WriteAsync(new TrackUploadChunk { SourceId = source.Id, Filename = file.Name, TotalBytes = (ulong)stream.Length }, cts.Token);
-                var buffer = new byte[256 * 1024];
-                int read;
-                while ((read = await stream.ReadAsync(buffer, cts.Token)) > 0)
-                    await call.RequestStream.WriteAsync(new TrackUploadChunk { Content = Google.Protobuf.ByteString.CopyFrom(buffer, 0, read) }, cts.Token);
-                await call.RequestStream.CompleteAsync();
-                await call.ResponseAsync;
-                done++;
+                if (cts.IsCancellationRequested) break;
+                Report(source.Id, Operation.Upload, $"Uploading {file.Name} ({done + failed.Count + 1} of {files.Count})…");
+                try
+                {
+                    using var stream = await file.OpenStreamForReadAsync();
+                    using var call = Session.Daemon.Api.UploadTrack(cancellationToken: cts.Token);
+                    await call.RequestStream.WriteAsync(new TrackUploadChunk { SourceId = source.Id, Filename = file.Name, TotalBytes = (ulong)stream.Length }, cts.Token);
+                    var buffer = new byte[256 * 1024];
+                    int read;
+                    while ((read = await stream.ReadAsync(buffer, cts.Token)) > 0)
+                        await call.RequestStream.WriteAsync(new TrackUploadChunk { Content = Google.Protobuf.ByteString.CopyFrom(buffer, 0, read) }, cts.Token);
+                    await call.RequestStream.CompleteAsync();
+                    await call.ResponseAsync;
+                    done++;
+                }
+                catch (OperationCanceledException)
+                {
+                    settled = true;
+                    Report(source.Id, Operation.Upload, $"Upload cancelled ({done} of {files.Count} uploaded).");
+                    Session.Notify("Upload cancelled.", InfoBarSeverity.Informational);
+                    return;
+                }
+                catch (Exception error) when (error is RpcException or IOException or UnauthorizedAccessException)
+                {
+                    failed.Add($"{file.Name}: {(error is RpcException rpc ? Session.DescribeError(rpc) : error.Message)}");
+                }
             }
-            catch (OperationCanceledException)
-            {
-                Report(source.Id, Operation.Upload, $"Upload cancelled ({done} of {files.Count} uploaded).");
-                return;
-            }
-            catch (Exception error) when (error is RpcException or IOException or UnauthorizedAccessException)
-            {
-                failed.Add($"{file.Name}: {(error is RpcException rpc ? Session.DescribeError(rpc) : error.Message)}");
-            }
+            settled = true;
+            var summary = failed.Count == 0
+                ? (done == 1 ? "Uploaded 1 song." : $"Uploaded {done} songs.")
+                : $"Uploaded {done} of {files.Count} songs.\n" + string.Join("\n", failed.Take(5));
+            Report(source.Id, Operation.Upload, summary);
+            Session.Notify(summary, failed.Count == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         }
-        var summary = failed.Count == 0
-            ? (done == 1 ? "Uploaded 1 song." : $"Uploaded {done} songs.")
-            : $"Uploaded {done} of {files.Count} songs.\n" + string.Join("\n", failed.Take(5));
-        Report(source.Id, Operation.Upload, summary);
+        finally
+        {
+            settled = true;
+        }
     }
 
     private static string StepLabel(CheckStep step) => step switch

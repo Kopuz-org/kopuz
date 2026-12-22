@@ -12,6 +12,7 @@ internal static class SleepTimer
     public static readonly int[] Minutes = [5, 15, 30, 45, 60];
 
     private static DispatcherQueueTimer? _timer;
+    private static DispatcherQueueTimer? _endedGrace;
     private static DateTime? _deadline;
     private static int? _selectedMinutes;
     private static bool _endOfTrack;
@@ -71,6 +72,7 @@ internal static class SleepTimer
     private static void Cancel(bool notify)
     {
         _timer?.Stop();
+        _endedGrace?.Stop();
         _deadline = null;
         _selectedMinutes = null;
         _endOfTrack = false;
@@ -121,10 +123,24 @@ internal static class SleepTimer
         }
         else if (ended && !Session.Daemon.Playing)
         {
-            // Queue reached its end and already stopped playing.
-            Cancel(notify: false);
-            Session.Notify("Sleep timer ended. Playback paused.");
-            Changed?.Invoke();
+            // Keep the guard briefly in case daemon autoplay starts a follow-up track asynchronously.
+            _endedPending = true;
+            if (_endedGrace is null)
+            {
+                var queue = Session.Window?.DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
+                _endedGrace = queue.CreateTimer();
+                _endedGrace.Interval = TimeSpan.FromSeconds(3);
+                _endedGrace.IsRepeating = false;
+                _endedGrace.Tick += (_, _) =>
+                {
+                    if (!_endOfTrack || !_endedPending) return;
+                    Cancel(notify: false);
+                    Session.Notify("Sleep timer ended. Playback paused.");
+                    Changed?.Invoke();
+                };
+            }
+            _endedGrace.Stop();
+            _endedGrace.Start();
         }
     }
 

@@ -16,6 +16,9 @@ internal static class PluginPanels
     /// <summary>What <see cref="PopulateAsync"/> returns when a newer load took the host over.</summary>
     public const int Superseded = -1;
 
+    /// <summary>What <see cref="PopulateQuickControlsAsync"/> returns when loading failed with an RPC error.</summary>
+    public const int Failed = -2;
+
     public static event Action<Panel>? Changed;
 
     /// <summary>Secondary text on the Now Playing host, which is always dark whatever the app theme.</summary>
@@ -128,7 +131,8 @@ internal static class PluginPanels
                                     if (!string.IsNullOrEmpty(answer.Message))
                                         Session.Notify(answer.Message);
                                     // Re-render panel in case the action changed its content.
-                                    _ = PopulateAsync(host, place, template, token);
+                                    if (Current() && !cancel.IsCancellationRequested)
+                                        _ = PopulateAsync(host, place, template, token);
                                 }
                                 catch (RpcException error)
                                 {
@@ -168,10 +172,22 @@ internal static class PluginPanels
             if (token.IsCancellationRequested || resolved.Items.Count == 0) return;
             var allKeys = new QueueContext.Types.TrackKeys();
             allKeys.Keys.AddRange(keys);
+            var keyPositions = new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
+            for (var k = 0; k < keys.Count; k++)
+            {
+                if (!keyPositions.TryGetValue(keys[k], out var queue))
+                {
+                    queue = new Queue<int>();
+                    keyPositions[keys[k]] = queue;
+                }
+                queue.Enqueue(k);
+            }
             for (var i = 0; i < resolved.Items.Count; i++)
             {
                 var track = resolved.Items[i];
-                var idx = (uint)i;
+                var idx = keyPositions.TryGetValue(track.Key, out var positions) && positions.Count > 0
+                    ? (uint)positions.Dequeue()
+                    : (uint)Math.Max(0, keys.IndexOf(track.Key));
                 var row = new Button
                 {
                     Style = (Style)Application.Current.Resources["SubtleButton"],
@@ -220,14 +236,21 @@ internal static class PluginPanels
     /// <summary>Populates quick integration controls (`PanelControl.Quick`) inside the PlayerBar popover.</summary>
     public static async Task<int> PopulateQuickControlsAsync(Panel host, CancellationToken token)
     {
+        var owner = new object();
+        Owners.AddOrUpdate(host, owner);
+        bool Current() => Owners.TryGetValue(host, out var now) && ReferenceEquals(now, owner);
         host.Children.Clear();
         if (!Session.Daemon.Connected) return 0;
         try
         {
             var list = await Session.Daemon.Api.GetIntegrationPanelsAsync(new GetIntegrationPanelsRequest(), cancellationToken: token);
-            if (token.IsCancellationRequested) return 0;
+            if (token.IsCancellationRequested || !Current()) return Superseded;
             var count = 0;
-            void Refresh() => _ = PopulateQuickControlsAsync(host, token);
+            void Refresh()
+            {
+                if (!token.IsCancellationRequested && Current())
+                    _ = PopulateQuickControlsAsync(host, token);
+            }
             foreach (var panel in list.Panels)
             {
                 var quicks = panel.Sections
@@ -253,15 +276,20 @@ internal static class PluginPanels
                 });
             return count;
         }
-        catch (Exception error) when (error is RpcException or OperationCanceledException)
+        catch (OperationCanceledException)
         {
+            return Superseded;
+        }
+        catch (RpcException error)
+        {
+            if (token.IsCancellationRequested || !Current()) return Superseded;
             host.Children.Add(new TextBlock
             {
-                Text = error is RpcException rpc ? Session.DescribeError(rpc) : WireText.T("Couldn't load controls."),
+                Text = Session.DescribeError(error),
                 Style = (Style)Application.Current.Resources["Secondary"],
                 TextWrapping = TextWrapping.Wrap,
             });
-            return 0;
+            return Failed;
         }
     }
 
@@ -496,22 +524,33 @@ internal static class PluginPanels
         });
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, ctrl.Label);
 
+        var pending = false;
         var timer = host.DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(140);
         timer.IsRepeating = false;
-        timer.Tick += async (_, _) =>
+        async Task FlushAsync()
         {
+            if (!pending) return;
+            pending = false;
+            timer.Stop();
+            var value = (float)slider.Value;
             await Session.Try(t => Session.Daemon.Api.ActOnIntegrationAsync(
-                new ActOnIntegrationRequest { Id = panelId, Section = sectionKey, Control = ctrl.Key, Value = (float)slider.Value }, cancellationToken: t).ResponseAsync);
-        };
+                new ActOnIntegrationRequest { Id = panelId, Section = sectionKey, Control = ctrl.Key, Value = value }, cancellationToken: t).ResponseAsync);
+        }
+        timer.Tick += async (_, _) => await FlushAsync();
         slider.Unloaded += (_, _) => timer.Stop();
         slider.ValueChanged += (_, args) =>
         {
             readout.Text = FormatSliderValue(args.NewValue, step);
+            pending = true;
             timer.Stop();
             timer.Start();
         };
-        slider.LostFocus += (_, _) => refresh();
+        slider.LostFocus += async (_, _) =>
+        {
+            await FlushAsync();
+            refresh();
+        };
         return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { readout, slider } };
     }
 

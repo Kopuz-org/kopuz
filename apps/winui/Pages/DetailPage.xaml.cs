@@ -112,9 +112,13 @@ public sealed partial class DetailPage : KopuzPage
     private void ApplyWidth(double width)
     {
         var narrow = width < 640;
+        var stackFilter = width < 900;
         CoverFrame.Width = CoverFrame.Height = narrow ? 140 : width < 900 ? 184 : 232;
         HeroContent.Padding = new Thickness(narrow ? 20 : 36, 36, narrow ? 20 : 36, 24);
         TitleText.Style = (Style)Application.Current.Resources[narrow ? "TitleTextBlockStyle" : "TitleLargeTextBlockStyle"];
+        Grid.SetRow(FilterBox, stackFilter ? 1 : 0);
+        Grid.SetColumn(FilterBox, stackFilter ? 0 : 1);
+        FilterBox.HorizontalAlignment = stackFilter ? HorizontalAlignment.Left : HorizontalAlignment.Right;
     }
 
     protected override void ShowDisconnected()
@@ -216,9 +220,21 @@ public sealed partial class DetailPage : KopuzPage
         List.ItemsSource = set.Items;
     }
 
-    private void SyncAllItems(TrackSet set)
+    private static bool MatchesFilter(TrackItem item, string query) =>
+        query.Length == 0
+        || item.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+        || item.Artist.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+        || item.Album.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+
+    private void AppendTracks(TrackSet set, IEnumerable<(TrackInfo Track, uint? PlaylistIndex)> tracks)
     {
-        _allItems = set.Items.ToList();
+        var q = FilterBox.Text.Trim();
+        foreach (var (track, playlistIndex) in tracks)
+        {
+            var item = new TrackItem(track, set, _allItems.Count) { PlaylistIndex = playlistIndex };
+            _allItems.Add(item);
+            if (MatchesFilter(item, q)) set.Items.Add(item);
+        }
         FilterBox.Visibility = _allItems.Count >= 10 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -242,11 +258,10 @@ public sealed partial class DetailPage : KopuzPage
         else
         {
             foreach (var item in _allItems)
-                if (item.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase)
-                    || item.Artist.Contains(q, StringComparison.CurrentCultureIgnoreCase)
-                    || item.Album.Contains(q, StringComparison.CurrentCultureIgnoreCase))
+                if (MatchesFilter(item, q))
                     _set.Items.Add(item);
         }
+        _set.Refresh();
         if (detach) List.ItemsSource = _set.Items;
         UpdateReorderFlag();
     }
@@ -285,22 +300,21 @@ public sealed partial class DetailPage : KopuzPage
         foreach (var track in tracks.Items) set.Add(track);
         ShowTracks(set);
         var total = tracks.Total;
-        MoreRowsButton.Visibility = set.Items.Count < total ? Visibility.Visible : Visibility.Collapsed;
+        MoreRowsButton.Visibility = _allItems.Count < total ? Visibility.Visible : Visibility.Collapsed;
         _loadMore = async () =>
         {
-            if (set.Items.Count >= total) return;
+            if (_allItems.Count >= total) return;
             var page = await Session.Daemon.Api.GetAlbumTracksAsync(new AlbumTracksRequest
             {
-                Id = target.Id, Page = new Page { Offset = (uint)set.Items.Count, Limit = 1000 },
+                Id = target.Id, Page = new Page { Offset = (uint)_allItems.Count, Limit = 1000 },
             }, cancellationToken: token);
             token.ThrowIfCancellationRequested();
             total = page.Total;
-            foreach (var track in page.Items) set.Add(track);
-            SyncAllItems(set);
-            MoreRowsButton.Visibility = page.Items.Count > 0 && set.Items.Count < total ? Visibility.Visible : Visibility.Collapsed;
+            AppendTracks(set, page.Items.Select(track => (track, (uint?)null)));
+            MoreRowsButton.Visibility = page.Items.Count > 0 && _allItems.Count < total ? Visibility.Visible : Visibility.Collapsed;
         };
-        Func<Task<TrackInfo[]>>? allAlbum = () => set.Items.Count >= total
-            ? Task.FromResult(set.Items.Select(item => item.Track).ToArray())
+        Func<Task<TrackInfo[]>>? allAlbum = () => _allItems.Count >= total
+            ? Task.FromResult(_allItems.Select(item => item.Track).ToArray())
             : AllAlbumTracksAsync(target.Id);
         _menu = menu =>
         {
@@ -314,7 +328,7 @@ public sealed partial class DetailPage : KopuzPage
                 Actions.Add(menu, "Go to artist", "\uE77B", () => Session.Navigate(typeof(ArtistPage), new ArtistInfo { Key = key, Name = artist ?? "" }));
             Actions.Separate(menu);
             Actions.Add(menu, "Share", "\uE72D", () => _ = Actions.ShareAlbumAsync(target.Id, tracks.Items.FirstOrDefault()));
-            AddDownloads(menu, set.Items.Select(item => item.Track).ToArray(), set.Items.Count >= total ? null : allAlbum);
+            AddDownloads(menu, _allItems.Select(item => item.Track).ToArray(), _allItems.Count >= total ? null : allAlbum);
             if (Session.Capabilities.RipAudio)
                 Actions.Add(menu, "Rip to FLAC…", "\uE958", async () =>
                 {
@@ -414,19 +428,18 @@ public sealed partial class DetailPage : KopuzPage
             var positions = request.Keys.Select((key, at) => (key, at: (uint)(loaded + at)))
                 .GroupBy(entry => entry.key, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => new Queue<uint>(group.Select(entry => entry.at)), StringComparer.Ordinal);
-            foreach (var track in result.Items)
-                set.Add(track, positions.TryGetValue(track.Key, out var at) && at.TryDequeue(out var index) ? index : null);
+            AppendTracks(set, result.Items.Select(track =>
+                (track, positions.TryGetValue(track.Key, out var at) && at.TryDequeue(out var index) ? (uint?)index : null)));
             loaded += request.Keys.Count;
-            SyncAllItems(set);
             MoreRowsButton.Visibility = loaded < keys.Length ? Visibility.Visible : Visibility.Collapsed;
-            _canReorderPlaylist = reorder && loaded >= keys.Length && set.Items.Count == keys.Length;
+            _canReorderPlaylist = reorder && loaded >= keys.Length && _allItems.Count == keys.Length;
             UpdateReorderFlag();
         }
         await LoadPage();
         _loadMore = LoadPage;
         ShowHero("Playlist", playlist.Name, null, null,
-            Format.Join(Format.Count(keys.Length, "song"), loaded >= keys.Length ? Length(set.Items.Select(item => item.Track)) : null),
-            Art.For(playlist) ?? Art.For(set.Items.FirstOrDefault()?.Track), "\uE90B");
+            Format.Join(Format.Count(keys.Length, "song"), loaded >= keys.Length ? Length(_allItems.Select(item => item.Track)) : null),
+            Art.For(playlist) ?? Art.For(_allItems.FirstOrDefault()?.Track), "\uE90B");
         _menu = menu =>
         {
             var tiles = new MenuFlyout();
@@ -577,17 +590,16 @@ public sealed partial class DetailPage : KopuzPage
         {
             var page = await Session.Daemon.Api.GetGenreTracksAsync(new GenreTracksRequest
             {
-                Genre = target.Name, Page = new Page { Offset = (uint)set.Items.Count, Limit = PageSize },
+                Genre = target.Name, Page = new Page { Offset = (uint)_allItems.Count, Limit = PageSize },
             }, cancellationToken: token);
             token.ThrowIfCancellationRequested();
             total = page.Total;
-            foreach (var track in page.Items) set.Add(track);
-            SyncAllItems(set);
-            MoreRowsButton.Visibility = set.Items.Count < total ? Visibility.Visible : Visibility.Collapsed;
+            AppendTracks(set, page.Items.Select(track => (track, (uint?)null)));
+            MoreRowsButton.Visibility = page.Items.Count > 0 && _allItems.Count < total ? Visibility.Visible : Visibility.Collapsed;
         }
         await LoadPage();
         _loadMore = LoadPage;
-        ShowHero("Genre", target.Name, null, null, Format.Count(total, "song"), Art.For(set.Items.FirstOrDefault()?.Track), "\uE8EC");
+        ShowHero("Genre", target.Name, null, null, Format.Count(total, "song"), Art.For(_allItems.FirstOrDefault()?.Track), "\uE8EC");
     }
 
     // ---- A source's own page ----
@@ -641,8 +653,7 @@ public sealed partial class DetailPage : KopuzPage
                     }, cancellationToken: token);
                     // A reload replaced this page while the request was out.
                     if (token.IsCancellationRequested) return;
-                    foreach (var track in next.Tracks) set.Add(track);
-                    SyncAllItems(set);
+                    AppendTracks(set, next.Tracks.Select(track => (track, (uint?)null)));
                     AddShelves(next.Shelves);
                     _continuation = next.HasContinuation && next.Continuation.Length > 0 && next.Continuation != _continuation ? next.Continuation : null;
                     MoreRowsButton.Visibility = _continuation is null ? Visibility.Collapsed : Visibility.Visible;

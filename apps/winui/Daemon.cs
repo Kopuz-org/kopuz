@@ -417,6 +417,12 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                     if (firstResync && envelope.Event?.KindCase == Event.KindOneofCase.Resync)
                     {
                         firstResync = false;
+                        // Refresh player state after Subscribe attaches so changes between initial GetPlayerState and Subscribe aren't lost.
+                        var synced = await _client.GetPlayerStateAsync(
+                            new GetPlayerStateRequest(),
+                            deadline: DateTime.UtcNow.AddSeconds(5),
+                            cancellationToken: token).ResponseAsync.ConfigureAwait(false);
+                        Show(synced, Stopwatch.GetTimestamp());
                         continue;
                     }
                     firstResync = false;

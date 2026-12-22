@@ -252,7 +252,13 @@ internal static class Extras
             return;
         }
         using var uploadCts = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
-        Session.Notify($"Uploading {title.Text.Trim()}…", InfoBarSeverity.Informational, "Cancel", () => uploadCts.Cancel());
+        var settled = false;
+        Session.Notify($"Uploading {title.Text.Trim()}…", InfoBarSeverity.Informational, "Cancel", () =>
+        {
+            if (settled) return;
+            try { uploadCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }, persistent: true);
         try
         {
             var sizes = new List<ulong>(files.Count);
@@ -274,15 +280,22 @@ internal static class Extras
             }
             await call.RequestStream.CompleteAsync();
             await call.ResponseAsync;
+            settled = true;
             Session.Notify($"Uploaded {title.Text.Trim()} ({Format.Count(files.Count, "file")}).", InfoBarSeverity.Success);
         }
         catch (OperationCanceledException)
         {
+            settled = true;
             Session.Notify("Upload cancelled.", InfoBarSeverity.Informational);
         }
         catch (Exception error) when (error is RpcException or IOException or UnauthorizedAccessException)
         {
+            settled = true;
             Session.Notify($"Upload failed: {(error is RpcException rpc ? Session.DescribeError(rpc) : error.Message)}", InfoBarSeverity.Error);
+        }
+        finally
+        {
+            settled = true;
         }
     }
 

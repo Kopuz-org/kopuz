@@ -251,8 +251,8 @@ internal sealed class CommandPalette : Grid
         var block = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
         if (query.Length > 0)
         {
-            var at = title.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
-            if (at >= 0)
+            var at = title.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+            if (at >= 0 && at + query.Length <= title.Length)
             {
                 if (at > 0) block.Inlines.Add(new Run { Text = title[..at] });
                 block.Inlines.Add(new Run { Text = title.Substring(at, query.Length), FontWeight = FontWeights.SemiBold });
@@ -385,10 +385,10 @@ internal sealed class CommandPalette : Grid
             case Windows.System.VirtualKey.Up:
                 if (_rows.Count > 0) Select((_selected + _rows.Count - 1) % _rows.Count);
                 break;
-            case Windows.System.VirtualKey.Home when _rows.Count > 0 && _input.SelectionStart == 0:
+            case Windows.System.VirtualKey.Home when _rows.Count > 0 && _input.SelectionStart == 0 && _input.SelectionLength == 0:
                 Select(0);
                 break;
-            case Windows.System.VirtualKey.End when _rows.Count > 0 && _input.SelectionStart == _input.Text.Length:
+            case Windows.System.VirtualKey.End when _rows.Count > 0 && _input.SelectionLength == 0 && _input.SelectionStart == _input.Text.Length:
                 Select(_rows.Count - 1);
                 break;
             case Windows.System.VirtualKey.PageDown:

@@ -308,8 +308,9 @@ public sealed partial class HubPage : KopuzPage
                 var toggleJam = new Button { Content = WireText.T(playback.Playing ? "Pause Jam" : "Play Jam") };
                 toggleJam.Click += async (_, _) =>
                 {
+                    var positionMs = CurrentJamPositionMs(room, playback);
                     if (await Session.Try(t => Session.Daemon.Api.JamSetPlaybackAsync(
-                        new JamSetPlaybackRequest { CurrentIndex = playback.CurrentIndex, Playing = !playback.Playing, PositionMs = playback.AnchorPositionMs },
+                        new JamSetPlaybackRequest { CurrentIndex = playback.CurrentIndex, Playing = !playback.Playing, PositionMs = positionMs },
                         cancellationToken: t).ResponseAsync))
                         Reload();
                 };
@@ -675,5 +676,18 @@ public sealed partial class HubPage : KopuzPage
             }
             _body.Children.Add(Card(row));
         }
+    }
+
+    private static ulong CurrentJamPositionMs(JamRoomState room, JamPlaybackInfo playback)
+    {
+        if (!playback.Playing) return playback.AnchorPositionMs;
+        var localNowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var serverNow = localNowMs + room.ClockOffsetMs;
+        var elapsed = Math.Max(0L, serverNow - playback.AnchorServerMs);
+        var raw = playback.AnchorPositionMs + (ulong)elapsed;
+        var index = (int)playback.CurrentIndex;
+        if (index >= 0 && index < playback.Queue.Count && playback.Queue[index].DurationMs is > 0 and var duration)
+            return Math.Min(raw, duration);
+        return raw;
     }
 }

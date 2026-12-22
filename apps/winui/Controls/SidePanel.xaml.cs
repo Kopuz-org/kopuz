@@ -24,6 +24,7 @@ public sealed partial class SidePanel : UserControl
     private bool _active;
     private bool _moving;
     private bool _isDragging;
+    private bool _pendingRefresh;
     private bool _hasSnapshot;
     private bool _headerVisible = true;
     private bool _subscribed;
@@ -74,12 +75,15 @@ public sealed partial class SidePanel : UserControl
 
     private void OnDaemonStateChanged()
     {
-        if (!_active || Pane != SidePane.Queue || _moving || _isDragging || !_hasSnapshot) return;
+        if (!_active || Pane != SidePane.Queue || _moving || !_hasSnapshot) return;
         var queue = Session.Daemon.State?.Queue;
         if (queue is null) return;
         uint? position = queue.HasIndex ? queue.Index : null;
         if (queue.Rev != _revision || position != _currentPosition)
+        {
+            if (_isDragging) { _pendingRefresh = true; return; }
             _ = RefreshQueueAsync();
+        }
     }
 
     private void UpdateSaveEnabled() =>
@@ -200,7 +204,13 @@ public sealed partial class SidePanel : UserControl
 
     private async Task RefreshQueueAsync(bool scroll = false, bool force = false, uint? explicitOffset = null)
     {
-        if (!_active || Pane != SidePane.Queue || _isDragging) return;
+        if (!_active || Pane != SidePane.Queue) return;
+        if (_isDragging)
+        {
+            _pendingRefresh = true;
+            return;
+        }
+        _pendingRefresh = false;
         if (!Session.Daemon.Connected)
         {
             _load?.Cancel();
@@ -441,16 +451,31 @@ public sealed partial class SidePanel : UserControl
     private async void OnDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
     {
         _isDragging = false;
-        if (_moving || !Session.Daemon.Connected) return;
-        if (args.Items.FirstOrDefault() is not TrackItem item || item.QueuePosition is not uint from) return;
+        var pending = _pendingRefresh;
+        _pendingRefresh = false;
+        if (_moving || !Session.Daemon.Connected)
+        {
+            if (pending) _ = RefreshQueueAsync();
+            return;
+        }
+        if (args.Items.FirstOrDefault() is not TrackItem item || item.QueuePosition is not uint from)
+        {
+            if (pending) _ = RefreshQueueAsync();
+            return;
+        }
         var set = _queue;
         var rows = set.Items.OfType<TrackItem>().Where(row => row.QueuePosition is not null).ToList();
         // The daemon's positions in order; a row's slot in this list is where it now sits in the queue.
         var positions = rows.Select(row => row.QueuePosition!.Value).Order().ToList();
         var index = rows.IndexOf(item);
-        if (index < 0 || positions[index] == from) return;
+        if (index < 0 || positions[index] == from)
+        {
+            if (pending) _ = RefreshQueueAsync();
+            return;
+        }
         _moving = true;
         QueueList.CanReorderItems = false;
+        var refreshed = false;
         try
         {
             var ok = await Session.Daemon.TryEditQueueAsync(new QueueEditRequest
@@ -473,17 +498,24 @@ public sealed partial class SidePanel : UserControl
             }
             else
             {
+                refreshed = true;
                 await RefreshQueueAsync(force: true);
             }
         }
         catch (Exception)
         {
+            refreshed = true;
             await RefreshQueueAsync(force: true);
         }
         finally
         {
             _moving = false;
             QueueList.CanReorderItems = true;
+            if (_pendingRefresh || (pending && !refreshed))
+            {
+                _pendingRefresh = false;
+                _ = RefreshQueueAsync();
+            }
         }
     }
 
