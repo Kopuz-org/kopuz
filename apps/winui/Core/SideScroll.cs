@@ -1,101 +1,170 @@
-using System.Runtime.CompilerServices;
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Core;
 
 namespace Kopuz;
 
-/// <summary>
-/// A row that scrolls sideways inside a page that scrolls down. Touchpad swipes pan the row natively; a plain mouse
-/// wheel temporarily yields the row so the outer page's ScrollViewer handles it through native DirectManipulation
-/// inertia, while Shift+wheel or a tilt wheel scrolls the row horizontally.
-/// </summary>
-internal static class SideScroll
+/// <summary>Tracks recent scroll frames so rows/tiles passing under a stationary mouse skip hover/tooltip churn.</summary>
+internal static class ScrollActivity
 {
-    private static readonly ConditionalWeakTable<ScrollViewer, object> Attached = new();
-    private static readonly ConditionalWeakTable<UIElement, object> HookedContent = new();
-    private static readonly ConditionalWeakTable<ScrollViewer, WheelState> HorizontalState = new();
+    private static long _lastTickMs;
 
-    private sealed class WheelState
+    public static void Mark() => Volatile.Write(ref _lastTickMs, Environment.TickCount64);
+
+    public static bool IsScrolling => Environment.TickCount64 - Volatile.Read(ref _lastTickMs) < 120;
+}
+
+/// <summary>
+/// Clips a horizontally overflowing child without creating a nested ScrollViewer or DirectManipulation viewport,
+/// letting vertical mouse wheel and touchpad scrolling flow straight into the outer page's compositor inertia.
+/// </summary>
+public sealed class HorizontalStripPanel : Panel
+{
+    private readonly RectangleGeometry _clip = new();
+
+    public HorizontalStripPanel()
     {
-        public double Target;
-        public long LastTickMs;
-        public int LastDirection;
+        Clip = _clip;
     }
 
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (Children.Count == 0) return new Size(0, 0);
+        var child = Children[0];
+        child.Measure(new Size(double.PositiveInfinity, availableSize.Height));
+        var width = double.IsInfinity(availableSize.Width) ? child.DesiredSize.Width : availableSize.Width;
+        return new Size(width, child.DesiredSize.Height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        _clip.Rect = new Rect(0, 0, finalSize.Width, finalSize.Height);
+        if (Children.Count > 0)
+        {
+            var child = Children[0];
+            child.Arrange(new Rect(0, 0, Math.Max(finalSize.Width, child.DesiredSize.Width), finalSize.Height));
+        }
+        return finalSize;
+    }
+}
+
+/// <summary>
+/// Smooth GPU-translated horizontal scroller for strips inside a vertically scrolling page (shelves and chip bars).
+/// Uses zero nested ScrollViewers so outer vertical scrolling stays 100% native DirectManipulation.
+/// </summary>
+internal sealed class StripScroller
+{
+    private readonly FrameworkElement _viewport;
+    private readonly UIElement _strip;
+    private readonly Func<double> _contentWidth;
+    private readonly Action<double>? _offsetChanged;
+    private double _offset;
+    private long _lastWheelMs;
+    private int _lastWheelDir;
+
+    public StripScroller(FrameworkElement viewport, UIElement strip, Func<double> contentWidth, Action<double>? offsetChanged = null)
+    {
+        _viewport = viewport;
+        _strip = strip;
+        _contentWidth = contentWidth;
+        _offsetChanged = offsetChanged;
+        ElementCompositionPreview.SetIsTranslationEnabled(_strip, true);
+        _viewport.PointerWheelChanged += OnWheel;
+    }
+
+    public double Offset => _offset;
+    public double ViewportWidth => _viewport.ActualWidth;
+    public double MaxOffset => Math.Max(0, _contentWidth() - _viewport.ActualWidth);
+
+    public void Clamp() => SetOffset(_offset, animate: false);
+
+    public void Reset() => SetOffset(0, animate: false);
+
+    public void Page(int direction)
+    {
+        var step = Math.Max(200, _viewport.ActualWidth - 180);
+        SetOffset(_offset + direction * step, animate: !Theme.ReduceAnimations);
+    }
+
+    public void SetOffset(double target, bool animate)
+    {
+        var clamped = Math.Clamp(target, 0, MaxOffset);
+        var changed = Math.Abs(clamped - _offset) > 0.5;
+        _offset = clamped;
+        ApplyTranslation(animate);
+        if (changed) _offsetChanged?.Invoke(_offset);
+    }
+
+    private void OnWheel(object sender, PointerRoutedEventArgs args)
+    {
+        var point = args.GetCurrentPoint(_viewport);
+        var delta = point.Properties.MouseWheelDelta;
+        if (delta == 0) return;
+        var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        if (!point.Properties.IsHorizontalMouseWheel && !shift) return;
+
+        var rtl = _viewport.FlowDirection == FlowDirection.RightToLeft;
+        var step = (point.Properties.IsHorizontalMouseWheel ? delta : -delta) * 1.15;
+        if (rtl) step = -step;
+        var now = Environment.TickCount64;
+        var dir = Math.Sign(step);
+        var immediate = Theme.ReduceAnimations || Math.Abs(delta) < 60 || (now - _lastWheelMs < 80 && _lastWheelDir == dir);
+        _lastWheelMs = now;
+        _lastWheelDir = dir;
+
+        SetOffset(_offset + step, animate: !immediate);
+        args.Handled = true;
+    }
+
+    private void ApplyTranslation(bool animate)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(_strip);
+        var rtl = _viewport.FlowDirection == FlowDirection.RightToLeft;
+        var targetX = (float)(rtl ? _offset : -_offset);
+        if (!animate)
+        {
+            visual.StopAnimation("Translation.X");
+            visual.Properties.InsertVector3("Translation", new Vector3(targetX, 0, 0));
+            return;
+        }
+        var compositor = visual.Compositor;
+        var anim = compositor.CreateScalarKeyFrameAnimation();
+        anim.Duration = TimeSpan.FromMilliseconds(220);
+        anim.InsertKeyFrame(1f, targetX, compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1.0f)));
+        visual.StartAnimation("Translation.X", anim);
+    }
+}
+
+/// <summary>Keeps standalone horizontal ScrollViewers (such as Settings' tab strip) from stealing vertical mouse wheel.</summary>
+internal static class SideScroll
+{
     public static void Attach(ScrollViewer row)
     {
-        if (Attached.TryGetValue(row, out _)) return;
-        Attached.Add(row, new object());
-        row.HorizontalScrollMode = ScrollMode.Enabled;
+        row.HorizontalScrollMode = ScrollMode.Disabled;
         row.VerticalScrollMode = ScrollMode.Disabled;
         row.IsHorizontalScrollChainingEnabled = true;
         row.IsVerticalScrollChainingEnabled = true;
-        if (row.Content is UIElement content) Hook(row, content);
-        else row.Loaded += (_, _) => { if (row.Content is UIElement late) Hook(row, late); };
-    }
-
-    private static void Hook(ScrollViewer row, UIElement content)
-    {
-        if (HookedContent.TryGetValue(content, out _)) return;
-        HookedContent.Add(content, new object());
-        var restorePending = false;
-
-        // On the content, so this runs before the row's own ScrollViewer turns a plain wheel into sideways scrolling.
-        content.PointerWheelChanged += (_, args) =>
+        row.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, args) =>
         {
-            var point = args.GetCurrentPoint(content);
-            if (point.PointerDeviceType != PointerDeviceType.Mouse) return;
+            var point = args.GetCurrentPoint(row);
             var delta = point.Properties.MouseWheelDelta;
             if (delta == 0) return;
             var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+            if (!point.Properties.IsHorizontalMouseWheel && !shift) return;
             var rtl = row.FlowDirection == FlowDirection.RightToLeft;
-
-            if (point.Properties.IsHorizontalMouseWheel || shift)
-            {
-                var step = (point.Properties.IsHorizontalMouseWheel ? delta : -delta) * 1.15;
-                if (rtl) step = -step;
-                var immediate = Theme.ReduceAnimations || Math.Abs(delta) < 60;
-                var target = NextTarget(row, row.HorizontalOffset, row.ScrollableWidth, step);
-                row.ChangeView(target, null, null, immediate);
-                args.Handled = true;
-                return;
-            }
-
-            // Yield the inner horizontal ScrollViewer for this wheel dispatch so the outer page ScrollViewer handles
-            // vertical wheel natively via compositor DirectManipulation instead of fighting ChangeView animations.
-            if (row.HorizontalScrollMode != ScrollMode.Disabled)
-            {
-                row.HorizontalScrollMode = ScrollMode.Disabled;
-                if (!restorePending)
-                {
-                    restorePending = true;
-                    row.DispatcherQueue.TryEnqueue(() =>
-                    {
-                        restorePending = false;
-                        row.HorizontalScrollMode = ScrollMode.Enabled;
-                    });
-                }
-            }
-        };
-    }
-
-    private static double NextTarget(ScrollViewer scroller, double currentOffset, double maxOffset, double step)
-    {
-        var state = HorizontalState.GetOrCreateValue(scroller);
-        var now = Environment.TickCount64;
-        var dir = Math.Sign(step);
-        var continuous = now - state.LastTickMs < 280
-            && state.LastDirection == dir
-            && Math.Abs(state.Target - currentOffset) < Math.Max(480, Math.Abs(step) * 8);
-        var baseOffset = continuous ? state.Target : currentOffset;
-        var target = Math.Clamp(baseOffset + step, 0, Math.Max(0, maxOffset));
-        state.Target = target;
-        state.LastTickMs = now;
-        state.LastDirection = dir;
-        return target;
+            var step = (point.Properties.IsHorizontalMouseWheel ? delta : -delta) * 1.15;
+            if (rtl) step = -step;
+            var target = Math.Clamp(row.HorizontalOffset + step, 0, Math.Max(0, row.ScrollableWidth));
+            row.ChangeView(target, null, null, Theme.ReduceAnimations || Math.Abs(delta) < 60);
+            args.Handled = true;
+        }), false);
     }
 }

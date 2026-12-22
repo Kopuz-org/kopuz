@@ -11,7 +11,7 @@ namespace Kopuz.Pages;
 /// <summary>Every song, or every favorite: a sortable, filterable, multi-select list that pages in as it scrolls.</summary>
 public sealed partial class SongsPage : KopuzPage
 {
-    private const uint PageSize = 120;
+    private const uint PageSize = 60;
 
     private sealed class ViewState
     {

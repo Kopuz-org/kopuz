@@ -249,7 +249,7 @@
 
                 <Border x:Name="FrameHost" Grid.Row="2" Grid.Column="1" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8,0,0,0"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0">
-                    <Frame x:Name="ContentFrame" CacheSize="16" Navigated="OnNavigated" NavigationFailed="OnNavigationFailed" />
+                    <Frame x:Name="ContentFrame" CacheSize="5" Navigated="OnNavigated" NavigationFailed="OnNavigationFailed" />
                 </Border>
                 <Border x:Name="PaneHost" Grid.Column="2" Grid.Row="2" Visibility="Collapsed"
                         Background="{ThemeResource LayerFillColorDefaultBrush}"

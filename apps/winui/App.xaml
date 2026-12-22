@@ -122,11 +122,15 @@
             </DataTemplate>
 
             <ItemsPanelTemplate x:Key="TileWrapPanel">
-                <ItemsWrapGrid Orientation="Horizontal" />
+                <ItemsWrapGrid Orientation="Horizontal" CacheLength="2.0" />
             </ItemsPanelTemplate>
 
             <ItemsPanelTemplate x:Key="TileStackPanel">
-                <ItemsStackPanel />
+                <ItemsStackPanel CacheLength="2.0" />
+            </ItemsPanelTemplate>
+
+            <ItemsPanelTemplate x:Key="TrackListPanel">
+                <ItemsStackPanel CacheLength="2.0" />
             </ItemsPanelTemplate>
 
             <Style x:Key="TileRowItem" TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">

@@ -178,6 +178,15 @@ internal static class Theme
     private static ResourceDictionary? Overrides;
     private static bool _dark;
     private static readonly AccessibilitySettings Accessibility = new();
+    private static readonly string[] DarkVariants = ["Dark", "Default"];
+    private static readonly string[] LightVariants = ["Light"];
+    private static readonly Dictionary<string, Brush> CurrentBrushCache = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, Brush> DarkBrushCache = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, Brush> LightBrushCache = new(StringComparer.Ordinal);
+    private static bool _lastBrushHighContrast;
+
+    /// <summary>Monotonically increases whenever brushes or theme overrides change, so rows skip redundant repaints.</summary>
+    public static int Generation { get; private set; }
 
     /// <summary>Whether Windows High Contrast is on, in which case the system colours replace every palette.</summary>
     public static bool HighContrast => Accessibility.HighContrast;
@@ -190,31 +199,58 @@ internal static class Theme
 
     public static void NotifyChanged() => Changed?.Invoke();
 
+    private static void InvalidateBrushCaches()
+    {
+        Generation++;
+        CurrentBrushCache.Clear();
+        DarkBrushCache.Clear();
+        LightBrushCache.Clear();
+    }
+
     public static Brush Brush(string key, bool dark)
     {
         if (dark == _dark) return Brush(key);
-        if (Accessibility.HighContrast) return (Brush)Application.Current.Resources[key];
-        var saved = _dark;
-        _dark = dark;
-        try { return Themed(Application.Current.Resources, key) as Brush ?? (Brush)Application.Current.Resources[key]; }
-        finally { _dark = saved; }
+        var hc = Accessibility.HighContrast;
+        if (hc != _lastBrushHighContrast)
+        {
+            _lastBrushHighContrast = hc;
+            InvalidateBrushCaches();
+        }
+        if (hc) return (Brush)Application.Current.Resources[key];
+        var cache = dark ? DarkBrushCache : LightBrushCache;
+        if (cache.TryGetValue(key, out var cached)) return cached;
+        var resolved = Themed(Application.Current.Resources, key, dark) as Brush ?? (Brush)Application.Current.Resources[key];
+        cache[key] = resolved;
+        return resolved;
     }
 
     public static Brush Brush(string key)
     {
-        if (Accessibility.HighContrast) return (Brush)Application.Current.Resources[key];
-        if (Overrides is not null && Overrides.TryGetValue(key, out var value) && value is Brush brush) return brush;
-        return Themed(Application.Current.Resources, key) as Brush ?? (Brush)Application.Current.Resources[key];
+        var hc = Accessibility.HighContrast;
+        if (hc != _lastBrushHighContrast)
+        {
+            _lastBrushHighContrast = hc;
+            InvalidateBrushCaches();
+        }
+        if (hc) return (Brush)Application.Current.Resources[key];
+        if (CurrentBrushCache.TryGetValue(key, out var cached)) return cached;
+        Brush resolved;
+        if (Overrides is not null && Overrides.TryGetValue(key, out var value) && value is Brush brush)
+            resolved = brush;
+        else
+            resolved = Themed(Application.Current.Resources, key, _dark) as Brush ?? (Brush)Application.Current.Resources[key];
+        CurrentBrushCache[key] = resolved;
+        return resolved;
     }
 
-    private static object? Themed(ResourceDictionary dictionary, string key)
+    private static object? Themed(ResourceDictionary dictionary, string key, bool dark)
     {
-        foreach (var variant in _dark ? new[] { "Dark", "Default" } : new[] { "Light" })
+        foreach (var variant in dark ? DarkVariants : LightVariants)
             if (dictionary.ThemeDictionaries.TryGetValue(variant, out var themed) && themed is ResourceDictionary variantDictionary
                 && variantDictionary.TryGetValue(key, out var found))
                 return found;
         for (var i = dictionary.MergedDictionaries.Count - 1; i >= 0; i--)
-            if (Themed(dictionary.MergedDictionaries[i], key) is { } found)
+            if (Themed(dictionary.MergedDictionaries[i], key, dark) is { } found)
                 return found;
         return null;
     }
@@ -222,6 +258,8 @@ internal static class Theme
     public static void Fill(ResourceDictionary resources, Palette? palette, bool dark, bool notify = true)
     {
         _dark = dark;
+        _lastBrushHighContrast = Accessibility.HighContrast;
+        InvalidateBrushCaches();
         resources.ThemeDictionaries.Clear();
         resources.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
         if (Accessibility.HighContrast)

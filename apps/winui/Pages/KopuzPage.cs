@@ -30,6 +30,8 @@ public class KopuzPage : Page
         for (var index = 0; index < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); index++)
         {
             var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, index);
+            if (child is ItemsStackPanel or ItemsWrapGrid or ItemsRepeater or Controls.Shelf or Microsoft.UI.Xaml.Controls.Primitives.SelectorItem)
+                continue;
             if (child is TextBlock block && ReferenceEquals(block.Style, title))
             {
                 block.FontWeight = kopuz ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;

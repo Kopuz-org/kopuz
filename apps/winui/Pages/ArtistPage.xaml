@@ -7,7 +7,9 @@
     xmlns:controls="using:Kopuz.Controls">
 
     <ListView x:Name="List" SelectionMode="Extended" IsItemClickEnabled="False"
+              ShowsScrollingPlaceholders="False"
               ItemContainerStyle="{StaticResource TrackListItem}" ItemTemplate="{StaticResource TrackTemplate}"
+              ItemsPanel="{StaticResource TrackListPanel}"
               KeyDown="OnListKeyDown" AutomationProperties.Name="Songs">
         <ListView.Header>
             <StackPanel Spacing="28">
@@ -16,15 +18,14 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Grid x:Name="Portrait" Width="200" Height="200">
-                        <Ellipse Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" Stroke="{ThemeResource CardStrokeColorDefaultBrush}" />
-                        <FontIcon Glyph="&#xE77B;" FontSize="64" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                        <Ellipse>
-                            <Ellipse.Fill>
-                                <ImageBrush x:Name="PortraitBrush" Stretch="UniformToFill" kopuz:Art.Size="400" />
-                            </Ellipse.Fill>
-                        </Ellipse>
-                    </Grid>
+                    <Border x:Name="Portrait" Width="200" Height="200" CornerRadius="100"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <Grid>
+                            <FontIcon Glyph="&#xE77B;" FontSize="64" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            <Image x:Name="PortraitImage" Stretch="UniformToFill" kopuz:Art.Size="400" AutomationProperties.AccessibilityView="Raw" />
+                        </Grid>
+                    </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
                         <TextBlock x:Name="KindText" Text="Artist" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

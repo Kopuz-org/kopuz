@@ -8,7 +8,9 @@
 
     <Grid>
         <ListView x:Name="List" SelectionMode="Extended" IsItemClickEnabled="False"
+                  ShowsScrollingPlaceholders="False"
                   ItemContainerStyle="{StaticResource TrackListItem}" ItemTemplate="{StaticResource TrackTemplate}"
+                  ItemsPanel="{StaticResource TrackListPanel}"
                   DragItemsCompleted="OnDragCompleted" KeyDown="OnListKeyDown" AutomationProperties.Name="Songs">
             <ListView.Header>
                 <StackPanel>

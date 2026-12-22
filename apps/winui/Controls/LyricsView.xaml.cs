@@ -255,12 +255,14 @@ public sealed partial class LyricsView : UserControl
         var index = _lines.FindLastIndex(item => (long)item.Line.StartMs <= position);
         for (var at = 0; at < _lines.Count; at++)
         {
-            var line = _lines[at].Line;
+            var item = _lines[at];
+            var line = item.Line;
             var stillActive = at == index
                 || (!line.Background && line.HasEndMs && (long)line.StartMs <= position && position <= (long)line.EndMs);
-            if (stillActive) _lines[at].Position = position;
-            _lines[at].Current = stillActive;
-            _lines[at].Past = !stillActive && at < index;
+            if (stillActive && (line.Chunks.Count > 1 || item.Interlude))
+                item.Position = position;
+            item.Current = stillActive;
+            item.Past = !stillActive && at < index;
         }
         if (index == _current && !forceScroll) return;
         _current = index;

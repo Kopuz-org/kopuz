@@ -6,7 +6,7 @@ namespace Kopuz.Pages;
 
 public sealed partial class AlbumsPage : GridPage
 {
-    private const uint PageSize = 90;
+    private const uint PageSize = 60;
 
     public AlbumsPage()
     {
@@ -54,7 +54,7 @@ public sealed partial class AlbumsPage : GridPage
 
 public sealed partial class ArtistsPage : GridPage
 {
-    private const uint PageSize = 90;
+    private const uint PageSize = 60;
 
     public ArtistsPage()
     {

@@ -8,7 +8,12 @@ namespace Kopuz.Controls;
 /// <summary>A card shown as a list row: cover, title and subtitle, and a play button on hover, for the list view of a grid page.</summary>
 public sealed class TileRowView : Grid
 {
-    private readonly Border _frame = new() { Width = 48, Height = 48, CornerRadius = new CornerRadius(4) };
+    private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
+    private static readonly SolidColorBrush WhiteBrush = new(Microsoft.UI.Colors.White);
+    private static readonly CornerRadius RoundRadius = new(24);
+    private static readonly CornerRadius SquareRadius = new(4);
+
+    private readonly Border _frame = new() { Width = 48, Height = 48, CornerRadius = SquareRadius };
     private readonly Image _cover = new() { Stretch = Stretch.UniformToFill };
     private readonly FontIcon _glyph = new() { FontSize = 18 };
     private readonly TextBlock _title = new() { TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
@@ -19,12 +24,13 @@ public sealed class TileRowView : Grid
     private bool? _lastRound;
     private bool? _lastWasWash;
     private bool _tooltipApplied;
+    private int _themeGeneration = -1;
 
     public TileRowView()
     {
         ColumnSpacing = 14;
         Padding = new Thickness(4, 6, 4, 6);
-        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        Background = TransparentBrush;
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition());
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -64,7 +70,7 @@ public sealed class TileRowView : Grid
         Loaded += (_, _) =>
         {
             global::Kopuz.Theme.Changed += OnThemeChanged;
-            Apply(forceTheme: true);
+            Apply(forceTheme: _themeGeneration != global::Kopuz.Theme.Generation);
         };
         Unloaded += (_, _) => global::Kopuz.Theme.Changed -= OnThemeChanged;
         ContextRequested += OnContextRequested;
@@ -79,39 +85,34 @@ public sealed class TileRowView : Grid
             if (Art.GetKey(_cover) is not null) Art.SetKey(_cover, null);
             return;
         }
+        var themeChanged = forceTheme || _themeGeneration != global::Kopuz.Theme.Generation;
+        if (themeChanged) _themeGeneration = global::Kopuz.Theme.Generation;
+
         if (_lastRound != tile.Round)
         {
             _lastRound = tile.Round;
-            _frame.CornerRadius = new CornerRadius(tile.Round ? 24 : 4);
+            _frame.CornerRadius = tile.Round ? RoundRadius : SquareRadius;
         }
         if (tile.Wash is { } wash)
         {
             _lastWasWash = true;
-            _frame.Background = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(1, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = wash, Offset = 0 },
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(255, (byte)(wash.R / 2), (byte)(wash.G / 2), (byte)(wash.B / 2)), Offset = 1 },
-                },
-            };
-            _glyph.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+            _frame.Background = TileView.WashBrush(wash);
+            _glyph.Foreground = WhiteBrush;
         }
-        else if (_lastWasWash != false || forceTheme)
+        else if (_lastWasWash != false || themeChanged)
         {
             _lastWasWash = false;
             _frame.Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush");
             _glyph.Foreground = global::Kopuz.Theme.Brush("TextFillColorTertiaryBrush");
         }
-        if (forceTheme || _subtitle.Foreground is null)
+        if (themeChanged || _subtitle.Foreground is null)
             _subtitle.Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush");
-        _glyph.Glyph = tile.Glyph;
-        _title.Text = tile.Title;
-        _subtitle.Text = tile.Subtitle;
-        _subtitle.Visibility = tile.SubtitleVisibility;
-        _play.Visibility = tile.Play is null ? Visibility.Collapsed : Visibility.Visible;
+        if (!string.Equals(_glyph.Glyph, tile.Glyph, StringComparison.Ordinal)) _glyph.Glyph = tile.Glyph;
+        if (!string.Equals(_title.Text, tile.Title, StringComparison.Ordinal)) _title.Text = tile.Title;
+        if (!string.Equals(_subtitle.Text, tile.Subtitle, StringComparison.Ordinal)) _subtitle.Text = tile.Subtitle;
+        if (_subtitle.Visibility != tile.SubtitleVisibility) _subtitle.Visibility = tile.SubtitleVisibility;
+        var playVis = tile.Play is null ? Visibility.Collapsed : Visibility.Visible;
+        if (_play.Visibility != playVis) _play.Visibility = playVis;
         if (Art.GetKey(_cover) != tile.ArtKey) Art.SetKey(_cover, tile.ArtKey);
     }
 

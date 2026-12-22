@@ -219,6 +219,7 @@ internal sealed partial class UiText : DependencyObject
 
     private static void SyncAutoSuggestAccessibility(DependencyObject element)
     {
+        if (element is SelectorItem or ItemsStackPanel or ItemsWrapGrid or ItemsRepeater or Controls.Shelf) return;
         if (element is AutoSuggestBox search)
         {
             if (search.FindName("TextBox") is TextBox input && AutomationProperties.GetName(search) is { Length: > 0 } nameForInput)
@@ -232,6 +233,7 @@ internal sealed partial class UiText : DependencyObject
     private static void Walk(DependencyObject element)
     {
         if (element.GetValue(SkipProperty) is true) return;
+        if (element is ItemsStackPanel or ItemsWrapGrid) return;
         if (element is SelectorItem && element is not ComboBoxItem) return;
         if (element is FrameworkElement { Name: { Length: > 0 } name } && DataNames.Contains(name)) return;
         if (element is NavigationViewItem { Tag: string tag } && tag.StartsWith("playlist:", StringComparison.Ordinal)) return;

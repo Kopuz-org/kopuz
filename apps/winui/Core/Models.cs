@@ -36,6 +36,9 @@ public sealed class TrackItem : Observable
     private bool _playing;
     private bool _favorite;
     private int _index;
+    private string _number;
+    private readonly string? _artKey;
+    private string? _duration;
 
     public TrackItem(TrackInfo track, TrackSet owner, int index)
     {
@@ -44,10 +47,24 @@ public sealed class TrackItem : Observable
         _index = index;
         _favorite = Session.IsFavorite(track.Key);
         _playing = Session.Daemon.Track?.Key == track.Key;
+        _artKey = Art.For(track);
+        _number = owner.Columns.Number && track.HasTrackNumber ? track.TrackNumber.ToString() : (index + 1).ToString();
+        var hasArtistKey = false;
+        var credits = track.Credits;
+        for (var i = 0; i < credits.Count; i++)
+        {
+            if (credits[i].HasKey)
+            {
+                hasArtistKey = true;
+                break;
+            }
+        }
+        HasArtistKey = hasArtistKey;
     }
 
     internal TrackInfo Track { get; }
     internal TrackSet Owner { get; }
+    internal bool HasArtistKey { get; }
     public int Index => _index;
     /// <summary>Where this row sits in a playlist, for remove and reorder.</summary>
     internal uint? PlaylistIndex { get; set; }
@@ -59,6 +76,7 @@ public sealed class TrackItem : Observable
     {
         if (_index == index) return;
         _index = index;
+        _number = Owner.Columns.Number && Track.HasTrackNumber ? Track.TrackNumber.ToString() : (index + 1).ToString();
         Changed(nameof(Index));
         Changed(nameof(Number));
     }
@@ -69,12 +87,12 @@ public sealed class TrackItem : Observable
     public string Artist => Track.Artist;
     public string Album => Track.Album;
     public string Key => Track.Key;
-    public string? ArtKey => Art.For(Track);
+    public string? ArtKey => _artKey;
     public bool Explicit => Track.Explicit;
     public bool Offline => Track.Offline;
     public TrackColumns Columns => Owner.Columns;
-    public string Number => Owner.Columns.Number && Track.HasTrackNumber ? Track.TrackNumber.ToString() : (_index + 1).ToString();
-    public string Duration => Trailing ?? (Track.HasDurationMs && Track.DurationMs > 0 ? Format.Duration(Track.DurationMs) : "");
+    public string Number => _number;
+    public string Duration => _duration ??= Trailing ?? (Track.HasDurationMs && Track.DurationMs > 0 ? Format.Duration(Track.DurationMs) : "");
 
     public bool Playing { get => _playing; set => Set(ref _playing, value); }
     public bool Favorite { get => _favorite; set => Set(ref _favorite, value); }

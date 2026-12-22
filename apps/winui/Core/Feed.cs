@@ -207,11 +207,13 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
         }
     }
 
-    private Task<TResult> RunOnUiAsync<TResult>(Func<TResult> action)
+    private Task<TResult> RunOnUiAsync<TResult>(Func<TResult> action, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
-        if (_ui is null || _ui.HasThreadAccess) return Task.FromResult(action());
+        if (priority == DispatcherQueuePriority.Normal && (_ui is null || _ui.HasThreadAccess))
+            return Task.FromResult(action());
+        if (_ui is null) return Task.FromResult(action());
         var done = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_ui.TryEnqueue(() =>
+        if (!_ui.TryEnqueue(priority, () =>
         {
             try { done.SetResult(action()); }
             catch (Exception error) { done.SetException(error); }
@@ -252,7 +254,11 @@ internal static class FeedScroll
             });
         }
 
-        void OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs args) => TryLoadMore();
+        void OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs args)
+        {
+            ScrollActivity.Mark();
+            TryLoadMore();
+        }
 
         void Bind()
         {

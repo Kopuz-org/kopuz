@@ -19,6 +19,11 @@ public sealed partial class Transport : UserControl
     private bool _updating;
     private bool _scrubbing;
     private bool _showRemaining;
+    private bool _active = true;
+    private string? _lastElapsedText;
+    private string? _lastDurationText;
+    private double _lastBufferedWidth = -1;
+    private Visibility _lastBufferedVis = Visibility.Collapsed;
     private ulong? _pendingSeekMs;
     private long _pendingSeekUntilTick;
     /// <summary>The track and playback token a pending seek was dragged on; dropped if playback changes by then.</summary>
@@ -65,6 +70,19 @@ public sealed partial class Transport : UserControl
         set => SetValue(ShowSeekProperty, value);
     }
 
+    /// <summary>False for hidden hosts (closed Now Playing or Mini Player) so their 250ms clock stops completely.</summary>
+    public bool Active
+    {
+        get => _active;
+        set
+        {
+            if (_active == value) return;
+            _active = value;
+            if (_active && IsLoaded) Update();
+            else SyncClock();
+        }
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs args)
     {
         Session.Daemon.StateChanged += Update;
@@ -94,7 +112,7 @@ public sealed partial class Transport : UserControl
 
     private void SyncClock()
     {
-        var shouldRun = IsLoaded && ShowSeek && ActualWidth > 0 && Session.Daemon.Connected && Session.Daemon.Playing && !_scrubbing;
+        var shouldRun = _active && IsLoaded && ShowSeek && ActualWidth > 0 && Session.Daemon.Connected && Session.Daemon.Playing && !_scrubbing;
         if (shouldRun && !_clock.IsRunning) _clock.Start();
         else if (!shouldRun && _clock.IsRunning) _clock.Stop();
     }
@@ -104,6 +122,11 @@ public sealed partial class Transport : UserControl
 
     private void Update()
     {
+        if (!_active)
+        {
+            SyncClock();
+            return;
+        }
         var daemon = Session.Daemon;
         var state = daemon.State;
         var connected = daemon.Connected;
@@ -198,36 +221,69 @@ public sealed partial class Transport : UserControl
         if (duration > 0 && daemon.BufferedMs > 0 && SeekBar.ActualWidth > 0)
         {
             var share = Math.Clamp((double)daemon.BufferedMs / duration, 0, 1);
-            BufferedTrack.Width = SeekBar.ActualWidth * share;
-            BufferedTrack.Visibility = Visibility.Visible;
+            var targetWidth = Math.Round(SeekBar.ActualWidth * share);
+            if (_lastBufferedWidth != targetWidth)
+            {
+                _lastBufferedWidth = targetWidth;
+                BufferedTrack.Width = targetWidth;
+            }
+            if (_lastBufferedVis != Visibility.Visible)
+            {
+                _lastBufferedVis = Visibility.Visible;
+                BufferedTrack.Visibility = Visibility.Visible;
+            }
         }
         else
         {
-            BufferedTrack.Width = 0;
-            BufferedTrack.Visibility = Visibility.Collapsed;
+            if (_lastBufferedWidth != 0)
+            {
+                _lastBufferedWidth = 0;
+                BufferedTrack.Width = 0;
+            }
+            if (_lastBufferedVis != Visibility.Collapsed)
+            {
+                _lastBufferedVis = Visibility.Collapsed;
+                BufferedTrack.Visibility = Visibility.Collapsed;
+            }
         }
     }
 
     private void UpdateTimeLabels(ulong positionMs, ulong durationMs, bool hasTrack)
     {
-        Elapsed.Text = Format.Duration(positionMs);
+        var elapsed = Format.Duration(positionMs);
+        if (!string.Equals(_lastElapsedText, elapsed, StringComparison.Ordinal))
+        {
+            _lastElapsedText = elapsed;
+            Elapsed.Text = elapsed;
+        }
         if (durationMs > 0)
         {
+            string durText;
             if (_showRemaining)
             {
                 var remaining = durationMs > positionMs ? durationMs - positionMs : 0;
-                Duration.Text = $"-{Format.Duration(remaining)}";
+                durText = $"-{Format.Duration(remaining)}";
             }
             else
             {
-                Duration.Text = Format.Duration(durationMs);
+                durText = Format.Duration(durationMs);
             }
-            DurationButton.IsEnabled = true;
+            if (!string.Equals(_lastDurationText, durText, StringComparison.Ordinal))
+            {
+                _lastDurationText = durText;
+                Duration.Text = durText;
+            }
+            if (!DurationButton.IsEnabled) DurationButton.IsEnabled = true;
         }
         else
         {
-            Duration.Text = hasTrack ? "" : "0:00";
-            DurationButton.IsEnabled = false;
+            var durText = hasTrack ? "" : "0:00";
+            if (!string.Equals(_lastDurationText, durText, StringComparison.Ordinal))
+            {
+                _lastDurationText = durText;
+                Duration.Text = durText;
+            }
+            if (DurationButton.IsEnabled) DurationButton.IsEnabled = false;
         }
     }
 

@@ -232,6 +232,8 @@ public sealed partial class DetailPage : KopuzPage
     {
         if (_suppressFilter || _set is null) return;
         var q = sender.Text.Trim();
+        var detach = _allItems.Count > 40;
+        if (detach) List.ItemsSource = null;
         _set.Items.Clear();
         if (q.Length == 0)
         {
@@ -245,6 +247,7 @@ public sealed partial class DetailPage : KopuzPage
                     || item.Album.Contains(q, StringComparison.CurrentCultureIgnoreCase))
                     _set.Items.Add(item);
         }
+        if (detach) List.ItemsSource = _set.Items;
         UpdateReorderFlag();
     }
 

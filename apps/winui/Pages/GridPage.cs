@@ -74,7 +74,9 @@ public class GridPage : KopuzPage
     {
         SelectionMode = ListViewSelectionMode.None,
         IsItemClickEnabled = true,
+        ShowsScrollingPlaceholders = false,
         Padding = new Thickness(30, 8, 24, 32),
+        ItemsPanel = (ItemsPanelTemplate)Application.Current.Resources["TileWrapPanel"],
         ItemTemplate = (DataTemplate)Application.Current.Resources["TileTemplate"],
         ItemContainerStyle = Res("TileItem"),
     };

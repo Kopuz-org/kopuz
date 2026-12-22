@@ -63,8 +63,9 @@
                 <HyperlinkButton x:Name="JumpButton" Grid.Column="1" Content="Jump to current song" Padding="4,2" Click="OnJumpToCurrent" />
             </Grid>
             <ListView x:Name="QueueList" Grid.Row="1" DragOver="OnQueueDragOver" Drop="OnQueueDrop" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnQueueClick"
+                      ShowsScrollingPlaceholders="False"
                       CanDragItems="True" CanReorderItems="True" AllowDrop="True" DragItemsStarting="OnDragStarting" DragItemsCompleted="OnDragCompleted"
-                      ItemContainerStyle="{StaticResource PaneListItem}" Padding="0,4,0,16" AutomationProperties.Name="Up next">
+                      ItemContainerStyle="{StaticResource PaneListItem}" ItemsPanel="{StaticResource TrackListPanel}" Padding="0,4,0,16" AutomationProperties.Name="Up next">
                 <ListView.Header>
                     <Button x:Name="LoadEarlierButton" Content="Load earlier songs" HorizontalAlignment="Center" Margin="0,4,0,8"
                             Visibility="Collapsed" Click="OnLoadEarlier" />

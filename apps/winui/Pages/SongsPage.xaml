@@ -119,7 +119,9 @@
         <controls:TrackHeader x:Name="Header" Grid.Row="2" />
 
         <ListView x:Name="List" Grid.Row="3" SelectionMode="Extended" IsItemClickEnabled="False"
-                  ItemContainerStyle="{StaticResource TrackListItem}" SelectionChanged="OnSelectionChanged"
+                  ShowsScrollingPlaceholders="False"
+                  ItemContainerStyle="{StaticResource TrackListItem}" ItemsPanel="{StaticResource TrackListPanel}"
+                  SelectionChanged="OnSelectionChanged"
                   Padding="0,4,0,24" KeyDown="OnListKeyDown" AutomationProperties.Name="Songs">
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="kopuz:TrackItem">

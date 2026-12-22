@@ -13,25 +13,44 @@ namespace Kopuz.Pages;
 public sealed partial class HomePage : KopuzPage
 {
     private string? _loadedSourceId;
+    private bool _hasShelves;
+    private ScrollViewer? _scroller;
 
     public HomePage()
     {
         InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            if (_scroller is null && FeedScroll.FindScrollViewer(List) is { } sv)
+            {
+                _scroller = sv;
+                sv.ViewChanged += (_, _) => ScrollActivity.Mark();
+            }
+        };
     }
 
     public override string? Section => "Home";
+
+    private void ClearShelves()
+    {
+        _hasShelves = false;
+        TopExtras.Children.Clear();
+        TopExtras.Visibility = Visibility.Collapsed;
+        List.ItemsSource = null;
+        FooterExtra.Content = null;
+    }
 
     protected override void ShowDisconnected()
     {
         Greeting.Text = Format.Greeting();
         Subtitle.Text = "";
-        Shelves.Children.Clear();
+        ClearShelves();
         State.Content = Disconnected();
     }
 
     protected override void ShowError(RpcException error)
     {
-        Shelves.Children.Clear();
+        ClearShelves();
         State.Content = Message("\uE783", "Couldn't load Home", Session.DescribeError(error), ("Try again", Reload, false));
     }
 
@@ -42,7 +61,7 @@ public sealed partial class HomePage : KopuzPage
         if (_loadedSourceId != source?.Id)
         {
             _loadedSourceId = source?.Id;
-            Shelves.Children.Clear();
+            ClearShelves();
         }
         Greeting.Text = kopuz ? WireText.T("Home") : Format.Greeting();
         Subtitle.Text = kopuz ? "" : source is not null ? WireText.F("Listening from { $source }", source.Name) : "";
@@ -51,14 +70,14 @@ public sealed partial class HomePage : KopuzPage
 
         if (source is { State: SourceState.AuthExpired })
         {
-            Shelves.Children.Clear();
+            ClearShelves();
             State.Content = Message("\uE72E", "Sign in required",
                 WireText.F("Your { $source } session has expired. Sign in again to load your music.", source.Name),
                 ("Music sources", () => Session.Navigate(typeof(SourcesPage)), true));
             return;
         }
 
-        if (Shelves.Children.Count == 0) State.Content = LoadingView("Loading home…");
+        if (!_hasShelves) State.Content = LoadingView("Loading home…");
         var sections = HomeSections.Load().Where(section => section.Shown).Select(section => section.Key).ToList();
         var failedCount = 0;
         string? lastError = null;
@@ -103,53 +122,76 @@ public sealed partial class HomePage : KopuzPage
         await Task.WhenAll(recentTracks, recentAlbums, artists, newest, topGenre, stats, forYou, feed, home);
         token.ThrowIfCancellationRequested();
 
-        var built = new List<UIElement>();
+        var topExtras = new List<UIElement>();
+        var shelves = new List<ShelfModel>();
         foreach (var key in sections)
         {
             switch (key)
             {
                 case "hero" when (await recentTracks)?.Items.FirstOrDefault(track => track.AlbumId.Length > 0) is { } latest:
-                    built.Add(kopuz ? ContinueCard((await recentTracks)!.Items[0]) : Hero(latest));
+                    topExtras.Add(kopuz ? ContinueCard((await recentTracks)!.Items[0]) : Hero(latest));
                     break;
                 case "continue_listening" when (await recentTracks)?.Items is { Count: > 0 } played:
-                    built.Add(new Shelf("Jump back in", played.Where(track => track.AlbumId.Length > 0).DistinctBy(track => track.AlbumId).Take(12)
-                        .Select(track => new Tile
-                        {
-                            Title = track.Album.Length > 0 ? track.Album : track.Title,
-                            Subtitle = track.Artist,
-                            ArtKey = Art.For(track),
-                            Glyph = "\uE93C",
-                            Open = () => Session.Navigate(typeof(DetailPage), new Detail.Album(track.AlbumId)),
-                            Play = () => Session.Daemon.Play(new QueueContext { Album = new QueueContext.Types.Id { Id_ = track.AlbumId } }),
-                            Menu = menu => AlbumTileMenu(menu, track),
-                        }).ToList()));
+                    shelves.Add(new ShelfModel
+                    {
+                        Title = "Jump back in",
+                        Tiles = played.Where(track => track.AlbumId.Length > 0).DistinctBy(track => track.AlbumId).Take(12)
+                            .Select(track => new Tile
+                            {
+                                Title = track.Album.Length > 0 ? track.Album : track.Title,
+                                Subtitle = track.Artist,
+                                ArtKey = Art.For(track),
+                                Glyph = "\uE93C",
+                                Open = () => Session.Navigate(typeof(DetailPage), new Detail.Album(track.AlbumId)),
+                                Play = () => Session.Daemon.Play(new QueueContext { Album = new QueueContext.Types.Id { Id_ = track.AlbumId } }),
+                                Menu = menu => AlbumTileMenu(menu, track),
+                            }).ToList(),
+                    });
                     break;
                 case "for_you" when (await forYou)?.Mix?.Items is { Count: > 0 } mix:
                     var mixKeys = new QueueContext.Types.TrackKeys { Keys = { mix.Select(track => track.Key) } };
-                    built.Add(new Shelf("For you", mix.Take(24).Select((track, index) => new Tile
+                    shelves.Add(new ShelfModel
                     {
-                        Title = track.Title, Subtitle = track.Artist, ArtKey = Art.For(track),
-                        Open = () => Session.Daemon.Play(new QueueContext { Tracks = mixKeys }, (uint)index),
-                        Play = () => Session.Daemon.Play(new QueueContext { Tracks = mixKeys }, (uint)index),
-                        Menu = menu => TrackTileMenu(menu, track),
-                    }).ToList(), strapline: "A mix from radios of the songs you like") { Tag = "for_you" });
-                    if (built[^1] is Shelf forYouShelf) forYouShelf.AddHeaderButton("\uE72C", "Make a new mix", async () => { await Extras.RefreshForYouAsync(); Reload(); });
+                        Title = "For you",
+                        Strapline = "A mix from radios of the songs you like",
+                        Tag = "for_you",
+                        HeaderButton = ("\uE72C", "Make a new mix", async () => { await Extras.RefreshForYouAsync(); Reload(); }),
+                        Tiles = mix.Take(24).Select((track, index) => new Tile
+                        {
+                            Title = track.Title, Subtitle = track.Artist, ArtKey = Art.For(track),
+                            Open = () => Session.Daemon.Play(new QueueContext { Tracks = mixKeys }, (uint)index),
+                            Play = () => Session.Daemon.Play(new QueueContext { Tracks = mixKeys }, (uint)index),
+                            Menu = menu => TrackTileMenu(menu, track),
+                        }).ToList(),
+                    });
                     break;
                 case "recently_added" when (await recentAlbums)?.Albums is { Count: > 0 } albums:
-                    built.Add(new Shelf("Recently added", albums.DistinctBy(album => album.Id).Select(Tiles.Album).ToList(),
-                        () => Session.Navigate(typeof(AlbumsPage), "Recent")));
+                    shelves.Add(new ShelfModel
+                    {
+                        Title = "Recently added",
+                        Tiles = albums.DistinctBy(album => album.Id).Select(Tiles.Album).ToList(),
+                        SeeAll = () => Session.Navigate(typeof(AlbumsPage), "Recent"),
+                    });
                     break;
                 case "new_releases" when (await newest)?.Albums is { Count: > 0 } releases:
-                    built.Add(new Shelf("New releases", releases.Where(album => album.Year > 0).DistinctBy(album => album.Id).Take(12)
-                        .Select(Tiles.Album).ToList(), () => Session.Navigate(typeof(AlbumsPage), "Year")));
+                    shelves.Add(new ShelfModel
+                    {
+                        Title = "New releases",
+                        Tiles = releases.Where(album => album.Year > 0).DistinctBy(album => album.Id).Take(12).Select(Tiles.Album).ToList(),
+                        SeeAll = () => Session.Navigate(typeof(AlbumsPage), "Year"),
+                    });
                     break;
                 case "made_for_you" when (await topGenre)?.HasGenre == true && (await topGenre)!.Genre.Length > 0:
                     var genre = (await topGenre)!.Genre;
                     var inGenre = await Safe(Session.Daemon.Api.GetAlbumsAsync(new AlbumsRequest { Query = new AlbumQuery { Genre = genre }, Page = new Page { Limit = 40 } },
                         cancellationToken: token).ResponseAsync);
                     if (inGenre?.Albums is { Count: > 0 } picks)
-                        built.Add(new Shelf($"{WireText.T("Made for you")}: {genre}", picks.OrderBy(_ => Random.Shared.Next()).Take(12).Select(Tiles.Album).ToList(),
-                            () => Session.Navigate(typeof(DetailPage), new Detail.Genre(genre))));
+                        shelves.Add(new ShelfModel
+                        {
+                            Title = $"{WireText.T("Made for you")}: {genre}",
+                            Tiles = picks.OrderBy(_ => Random.Shared.Next()).Take(12).Select(Tiles.Album).ToList(),
+                            SeeAll = () => Session.Navigate(typeof(DetailPage), new Detail.Genre(genre)),
+                        });
                     break;
                 case "on_repeat" when (await stats)?.Tracks is { Count: > 0 } top:
                     var resolved = await Safe(Session.Daemon.Api.GetTracksByKeysAsync(new TracksByKeysRequest { Keys = { top.Take(24).Select(track => track.Key) } },
@@ -157,44 +199,59 @@ public sealed partial class HomePage : KopuzPage
                     if (resolved?.Items is { Count: > 0 } repeat)
                     {
                         var keys = new QueueContext.Types.TrackKeys { Keys = { repeat.Select(track => track.Key) } };
-                        built.Add(new Shelf("On repeat", repeat.Select((track, index) => new Tile
+                        shelves.Add(new ShelfModel
                         {
-                            Title = track.Title, Subtitle = track.Artist, ArtKey = Art.For(track),
-                            Open = () => Session.Daemon.Play(new QueueContext { Tracks = keys }, (uint)index),
-                            Play = () => Session.Daemon.Play(new QueueContext { Tracks = keys }, (uint)index),
-                            Menu = menu => TrackTileMenu(menu, track),
-                        }).ToList(), () => Session.Navigate(typeof(ActivityPage), "Listening"), "Your most played in the last 30 days"));
+                            Title = "On repeat",
+                            Strapline = "Your most played in the last 30 days",
+                            SeeAll = () => Session.Navigate(typeof(ActivityPage), "Listening"),
+                            Tiles = repeat.Select((track, index) => new Tile
+                            {
+                                Title = track.Title, Subtitle = track.Artist, ArtKey = Art.For(track),
+                                Open = () => Session.Daemon.Play(new QueueContext { Tracks = keys }, (uint)index),
+                                Play = () => Session.Daemon.Play(new QueueContext { Tracks = keys }, (uint)index),
+                                Menu = menu => TrackTileMenu(menu, track),
+                            }).ToList(),
+                        });
                     }
                     break;
                 case "top_artists" when (await artists)?.Artists is { Count: > 0 } favorites:
-                    built.Add(new Shelf("Your artists", favorites.Select(Tiles.Artist).ToList(), () => Session.Navigate(typeof(ArtistsPage))));
+                    shelves.Add(new ShelfModel
+                    {
+                        Title = "Your artists",
+                        Tiles = favorites.Select(Tiles.Artist).ToList(),
+                        SeeAll = () => Session.Navigate(typeof(ArtistsPage)),
+                    });
                     break;
                 case "playlists" when Session.Playlists.Playlists.Count > 0:
-                    built.Add(new Shelf("Playlists", Session.Playlists.Playlists.Reverse().Take(12).Select(Tiles.Playlist).ToList(),
-                        () => Session.Navigate(typeof(PlaylistsPage))));
+                    shelves.Add(new ShelfModel
+                    {
+                        Title = "Playlists",
+                        Tiles = Session.Playlists.Playlists.Reverse().Take(12).Select(Tiles.Playlist).ToList(),
+                        SeeAll = () => Session.Navigate(typeof(PlaylistsPage)),
+                    });
                     break;
                 case "source_feed" when (await home)?.Shelves is { Count: > 0 } landingShelves:
                     foreach (var shelf in landingShelves.Where(shelf => shelf.Items.Count > 0).Take(10))
-                        built.Add(CatalogShelfView(shelf, "source_feed"));
+                        shelves.Add(CatalogShelfModel(shelf, "source_feed"));
                     break;
                 case "source_feed" when (await feed)?.Shelves is { Count: > 0 } catalog:
                     foreach (var shelf in catalog.Where(shelf => shelf.Items.Count > 0).Take(8))
-                        built.Add(CatalogShelfView(shelf));
+                        shelves.Add(CatalogShelfModel(shelf));
                     break;
             }
         }
 
         if ((await home)?.Chips is { Count: > 0 } chips)
-        {
-            var at = built.FindIndex(element => (element as FrameworkElement)?.Tag as string == "for_you");
-            if (at < 0) at = built.FindIndex(element => (element as FrameworkElement)?.Tag as string == "source_feed");
-            if (at < 0) at = built.FindIndex(element => element is Shelf);
-            built.Insert(at < 0 ? built.Count : at, Chips(chips));
-        }
-        Shelves.Children.Clear();
-        foreach (var element in built) Shelves.Children.Add(element);
-        if (!kopuz) Shelves.Children.Add(CustomizeLink());
-        if (built.Count > 0)
+            topExtras.Add(Chips(chips));
+
+        TopExtras.Children.Clear();
+        foreach (var extra in topExtras) TopExtras.Children.Add(extra);
+        TopExtras.Visibility = topExtras.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var hasContent = topExtras.Count > 0 || shelves.Count > 0;
+        _hasShelves = hasContent;
+        List.ItemsSource = shelves;
+        FooterExtra.Content = !kopuz && hasContent ? CustomizeLink() : null;
+        if (hasContent)
         {
             State.Content = null;
         }
@@ -215,6 +272,21 @@ public sealed partial class HomePage : KopuzPage
         }
 
         bool Want(string key) => sections.Contains(key);
+    }
+
+    internal static ShelfModel CatalogShelfModel(CatalogShelf shelf, string? tag = null)
+    {
+        Action? seeAll = shelf.HasMoreRef && shelf.MoreRef.Length > 0
+            ? () => Session.Navigate(typeof(DetailPage), new Detail.Catalog(shelf.MoreKind, shelf.MoreRef, shelf.Title))
+            : null;
+        return new ShelfModel
+        {
+            Title = shelf.Title,
+            Tiles = shelf.Items.Select(Tiles.Catalog).ToList(),
+            SeeAll = seeAll,
+            Strapline = shelf.HasStrapline ? shelf.Strapline : null,
+            Tag = tag,
+        };
     }
 
     internal static Shelf CatalogShelfView(CatalogShelf shelf, string? tag = null)
@@ -252,6 +324,18 @@ public sealed partial class HomePage : KopuzPage
 
     /// <summary>Secondary text on the hero's fixed dark backdrop, whatever the app theme.</summary>
     private static readonly SolidColorBrush HeroSecondary = new(Windows.UI.Color.FromArgb(200, 255, 255, 255));
+    private static readonly SolidColorBrush HeroBg = new(Windows.UI.Color.FromArgb(255, 24, 24, 24));
+    private static readonly SolidColorBrush HeroTint = new(Windows.UI.Color.FromArgb(128, 16, 16, 16));
+    private static readonly LinearGradientBrush HeroWash = new()
+    {
+        StartPoint = new Windows.Foundation.Point(0, 0),
+        EndPoint = new Windows.Foundation.Point(1, 0),
+        GradientStops =
+        {
+            new GradientStop { Color = Windows.UI.Color.FromArgb(215, 0, 0, 0), Offset = 0 },
+            new GradientStop { Color = Windows.UI.Color.FromArgb(80, 0, 0, 0), Offset = 1 },
+        },
+    };
 
     private static UIElement Hero(TrackInfo track)
     {
@@ -259,12 +343,32 @@ public sealed partial class HomePage : KopuzPage
         var hc = global::Kopuz.Theme.HighContrast;
         var secondary = hc ? global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") : HeroSecondary;
 
-        var backdrop = new Image { Stretch = Stretch.UniformToFill, Opacity = hc ? 0 : .55 };
-        Art.SetSize(backdrop, 96);
-        Art.SetKey(backdrop, hc ? null : Art.For(track));
+        var artKey = Art.For(track);
+        var backdrop = new Image { Stretch = Stretch.UniformToFill, Opacity = hc ? 0 : .75 };
+        if (!hc && artKey is not null)
+        {
+            CancellationTokenSource? blurCts = null;
+            async void LoadBackdrop()
+            {
+                blurCts?.Cancel();
+                blurCts?.Dispose();
+                blurCts = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
+                var token = blurCts.Token;
+                var blurred = await Art.LoadBlurredAsync(artKey, size: 48, radius: 4, callerToken: token);
+                if (!token.IsCancellationRequested && backdrop.IsLoaded) backdrop.Source = blurred;
+            }
+            backdrop.Loaded += (_, _) => LoadBackdrop();
+            backdrop.Unloaded += (_, _) =>
+            {
+                blurCts?.Cancel();
+                blurCts?.Dispose();
+                blurCts = null;
+                backdrop.Source = null;
+            };
+        }
         var cover = new Image { Stretch = Stretch.UniformToFill };
         Art.SetSize(cover, 480);
-        Art.SetKey(cover, Art.For(track));
+        Art.SetKey(cover, artKey);
         var coverSize = Math.Clamp(height - 64, 112, 320);
         var coverButton = new Button
         {
@@ -333,29 +437,16 @@ public sealed partial class HomePage : KopuzPage
             Height = height,
             Background = hc
                 ? global::Kopuz.Theme.Brush("CardBackgroundFillColorDefaultBrush")
-                : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 24, 24, 24)),
+                : HeroBg,
             RequestedTheme = hc ? ElementTheme.Default : ElementTheme.Dark,
         };
         if (!hc)
         {
-            var blur = new Microsoft.UI.Xaml.Shapes.Rectangle
-            {
-                Fill = new AcrylicBrush
-                {
-                    TintColor = Windows.UI.Color.FromArgb(255, 16, 16, 16), TintOpacity = 0.45,
-                    FallbackColor = Windows.UI.Color.FromArgb(224, 16, 16, 16),
-                },
-            };
-            var wash = new Microsoft.UI.Xaml.Shapes.Rectangle
-            {
-                Fill = new LinearGradientBrush
-                {
-                    StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 0),
-                    GradientStops = { new GradientStop { Color = Windows.UI.Color.FromArgb(200, 0, 0, 0), Offset = 0 }, new GradientStop { Color = Windows.UI.Color.FromArgb(60, 0, 0, 0), Offset = 1 } },
-                },
-            };
+            // Pre-blurred 48px bitmap + static tint/wash avoids per-frame AcrylicBrush capture during scrolling.
+            var tint = new Microsoft.UI.Xaml.Shapes.Rectangle { Fill = HeroTint, IsHitTestVisible = false };
+            var wash = new Microsoft.UI.Xaml.Shapes.Rectangle { Fill = HeroWash, IsHitTestVisible = false };
             hero.Children.Add(backdrop);
-            hero.Children.Add(blur);
+            hero.Children.Add(tint);
             hero.Children.Add(wash);
         }
         hero.Children.Add(content);
@@ -369,7 +460,7 @@ public sealed partial class HomePage : KopuzPage
     /// <summary>The source's moods and genres as chips over the first row, each opening its own page, as GPUI's home does.</summary>
     private static UIElement Chips(IEnumerable<CatalogChip> chips)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(36, 0, 36, 0) };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(36, 0, 36, 0), HorizontalAlignment = HorizontalAlignment.Left };
         foreach (var chip in chips)
         {
             var button = new Button
@@ -380,12 +471,11 @@ public sealed partial class HomePage : KopuzPage
             button.Click += (_, _) => Session.Navigate(typeof(DetailPage), new Detail.Catalog(CatalogItemKind.CatalogItemPage, chip.Id, chip.Label));
             row.Children.Add(button);
         }
-        var scroller = new ScrollViewer
-        {
-            Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        };
-        SideScroll.Attach(scroller);
-        return scroller;
+        var viewport = new HorizontalStripPanel { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        viewport.Children.Add(row);
+        var scroller = new StripScroller(viewport, row, () => row.DesiredSize.Width);
+        viewport.SizeChanged += (_, _) => scroller.Clamp();
+        return viewport;
     }
 
     private async void OnCustomize(object sender, RoutedEventArgs args)

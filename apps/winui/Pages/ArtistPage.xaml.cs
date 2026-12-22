@@ -24,7 +24,9 @@ public sealed partial class ArtistPage : KopuzPage
         SizeChanged += (_, args) =>
         {
             var narrow = args.NewSize.Width < 640;
-            Portrait.Width = Portrait.Height = narrow ? 120 : 200;
+            var diameter = narrow ? 120 : 200;
+            Portrait.Width = Portrait.Height = diameter;
+            Portrait.CornerRadius = new CornerRadius(diameter / 2.0);
             Hero.Padding = new Thickness(narrow ? 20 : 36, 40, narrow ? 20 : 36, 0);
         };
     }
@@ -52,7 +54,7 @@ public sealed partial class ArtistPage : KopuzPage
         KindText.Text = global::Kopuz.Theme.Windows ? artistLabel : artistLabel.ToUpper();
         var key = artist.Key;
         NameText.Text = artist.Name;
-        Art.SetKey(PortraitBrush, Art.For(artist) ?? (key.Length > 0 ? $"artist:{key}" : null));
+        Art.SetKey(PortraitImage, Art.For(artist) ?? (key.Length > 0 ? $"artist:{key}" : null));
         RadioButton.Visibility = Session.Capabilities.ArtistRadio && key.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Shelves.Children.Clear();
         PluginBlocks.Children.Clear();
@@ -103,7 +105,7 @@ public sealed partial class ArtistPage : KopuzPage
                     new CatalogDetailRequest { Kind = CatalogItemKind.CatalogItemArtist, Id = key }, cancellationToken: token);
                 token.ThrowIfCancellationRequested();
                 if (cat.Title.Length > 0) NameText.Text = cat.Title;
-                if (Art.For(cat.Artwork) is { } catArt) Art.SetKey(PortraitBrush, catArt);
+                if (Art.For(cat.Artwork) is { } catArt) Art.SetKey(PortraitImage, catArt);
                 if (cat.HasDescription && cat.Description.Trim().Length > 0)
                     ShowAbout(cat.Description.Trim(), cat.HasWebUrl ? cat.WebUrl : null);
                 var catSet = Track(new TrackSet(TrackColumns.Library));
@@ -121,7 +123,7 @@ public sealed partial class ArtistPage : KopuzPage
 
         var info = detail?.Info ?? artist;
         if (info.Name.Length > 0 && NameText.Text.Length == 0) NameText.Text = info.Name;
-        if (detail?.Info is { } detailInfo && Art.For(detailInfo) is { } detailArt) Art.SetKey(PortraitBrush, detailArt);
+        if (detail?.Info is { } detailInfo && Art.For(detailInfo) is { } detailArt) Art.SetKey(PortraitImage, detailArt);
         MetaText.Text = Format.Join(
             albums?.Total > 0 ? Format.Count(albums.Total, "album") : null,
             total > 0 ? Format.Count(total, "song") : null);
@@ -144,7 +146,7 @@ public sealed partial class ArtistPage : KopuzPage
                 if (token.IsCancellationRequested) return;
                 if (about is not null)
                 {
-                    if (about.Image is not null && Art.For(about.Image) is { } aboutArt) Art.SetKey(PortraitBrush, aboutArt);
+                    if (about.Image is not null && Art.For(about.Image) is { } aboutArt) Art.SetKey(PortraitImage, aboutArt);
                     if (about.HasBiography && about.Biography.Trim().Length > 0)
                         ShowAbout(about.Biography.Trim(), about.HasLink ? about.Link : null);
                     var similar = about.Similar.Where(entry => entry.HasKey).Take(18)

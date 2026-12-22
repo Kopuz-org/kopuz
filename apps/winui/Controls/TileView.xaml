@@ -6,7 +6,8 @@
     IsTabStop="False">
 
     <StackPanel x:Name="Root" Spacing="8" Padding="6" Background="Transparent"
-                PointerEntered="OnPointerEntered" PointerExited="OnPointerExited" ContextRequested="OnContextRequested">
+                PointerEntered="OnPointerEntered" PointerMoved="OnPointerMoved" PointerExited="OnPointerExited"
+                Tapped="OnTapped" KeyDown="OnKeyDown" ContextRequested="OnContextRequested">
         <Grid x:Name="CoverHost">
             <!-- The fill is a style setter, not a local value, so ClearValue after a wash tile brings back the current theme's. -->
             <Border x:Name="CoverFrame" CornerRadius="{StaticResource CoverRadius}"
@@ -23,19 +24,9 @@
                     <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="320" AutomationProperties.AccessibilityView="Raw" />
                 </Grid>
             </Border>
-            <Grid x:Name="RoundHost" Visibility="Collapsed">
-                <Ellipse x:Name="RoundCover" Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                         Stroke="{ThemeResource CardStrokeColorDefaultBrush}" StrokeThickness="1" />
-                <FontIcon x:Name="RoundPlaceholder" FontSize="40" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                <Ellipse x:Name="RoundImage">
-                    <Ellipse.Fill>
-                        <ImageBrush x:Name="RoundBrush" Stretch="UniformToFill" local:Art.Size="320" />
-                    </Ellipse.Fill>
-                </Ellipse>
-            </Grid>
-            <Button x:Name="PlayOverlay" Style="{StaticResource PlayButton}" Width="40" Height="40" CornerRadius="20"
+            <Button x:Name="PlayOverlay" x:Load="False" Style="{StaticResource PlayButton}" Width="40" Height="40" CornerRadius="20"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10" Opacity="0" IsHitTestVisible="False" IsTabStop="False"
-                    Click="OnPlay" AutomationProperties.Name="Play" ToolTipService.ToolTip="Play">
+                    Click="OnPlay" AutomationProperties.Name="Play">
                 <FontIcon Glyph="&#xF5B0;" FontSize="14" />
             </Button>
         </Grid>

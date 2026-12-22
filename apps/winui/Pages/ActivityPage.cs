@@ -578,8 +578,10 @@ public sealed partial class ActivityPage : KopuzPage
         var list = new ListView
         {
             SelectionMode = ListViewSelectionMode.Extended,
+            ShowsScrollingPlaceholders = false,
             ItemContainerStyle = (Style)Application.Current.Resources["TrackListItem"],
             ItemTemplate = (DataTemplate)Application.Current.Resources["TrackTemplate"],
+            ItemsPanel = (ItemsPanelTemplate)Application.Current.Resources["TrackListPanel"],
             ItemsSource = set.Items,
             Header = header,
             Padding = new Thickness(0, 0, 0, 24),

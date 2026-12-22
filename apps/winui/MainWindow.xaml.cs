@@ -120,21 +120,27 @@ public sealed partial class MainWindow : Window
             () => { if (Daemon.CanTransport) Daemon.Next(); });
         _taskbarClock = DispatcherQueue.CreateTimer();
         _taskbarClock.Interval = TimeSpan.FromMilliseconds(500);
-        var lastHeartbeat = Environment.TickCount64;
         _taskbarClock.Tick += (_, _) =>
         {
-            if (Environment.TickCount64 - lastHeartbeat >= 30_000)
+            var needSponsor = SponsorBlock.Enabled && SponsorBlock.Segments.Count > 0;
+            if (!Daemon.Playing || (!AppWindow.IsVisible && !needSponsor))
             {
-                lastHeartbeat = Environment.TickCount64;
-                WindowLog.Write($"heartbeat active={_active} connected={Daemon.Connected} playing={Daemon.Playing}");
+                _taskbarClock.Stop();
+                return;
             }
-            if (Daemon.Playing)
-            {
-                if (AppWindow.IsVisible) UpdateTaskbar();
-                SponsorBlock.Tick(Daemon);
-            }
+            if (AppWindow.IsVisible) UpdateTaskbar();
+            if (needSponsor) SponsorBlock.Tick(Daemon);
         };
-        _taskbarClock.Start();
+        SponsorBlock.SegmentsChanged += SyncTaskbarClock;
+        if (WindowLog.IsEnabled)
+        {
+            _heartbeatClock = DispatcherQueue.CreateTimer();
+            _heartbeatClock.Interval = TimeSpan.FromSeconds(30);
+            _heartbeatClock.Tick += (_, _) =>
+                WindowLog.Write($"heartbeat active={_active} connected={Daemon.Connected} playing={Daemon.Playing}");
+            _heartbeatClock.Start();
+        }
+        MiniTransport.Active = false;
         if (SongToasts.Enabled) SongToasts.Register();
         Activated += (_, args) =>
         {
@@ -165,6 +171,7 @@ public sealed partial class MainWindow : Window
     private Taskbar? _taskbar;
     private bool _active = true;
     private DispatcherQueueTimer? _taskbarClock;
+    private DispatcherQueueTimer? _heartbeatClock;
     private Tray? _tray;
     private bool _quitting;
 
@@ -190,16 +197,21 @@ public sealed partial class MainWindow : Window
         RefreshTray();
     }
 
+    private void SyncTaskbarClock()
+    {
+        if (_closed || _taskbarClock is null) return;
+        var shouldRun = Daemon.Playing && (AppWindow.IsVisible || (SponsorBlock.Enabled && SponsorBlock.Segments.Count > 0));
+        if (shouldRun && !_taskbarClock.IsRunning) _taskbarClock.Start();
+        else if (!shouldRun && _taskbarClock.IsRunning) _taskbarClock.Stop();
+    }
+
     private void OnDaemonStateChanged()
     {
         if (_closed) return;
         UpdateTaskbar();
         UpdateMiniPlayer();
         RefreshTray();
-        if (Daemon.Playing && AppWindow.IsVisible)
-        {
-            if (!_taskbarClock!.IsRunning) _taskbarClock.Start();
-        }
+        SyncTaskbarClock();
     }
 
     private void OnDaemonJobsChanged()
@@ -358,7 +370,9 @@ public sealed partial class MainWindow : Window
             QuitFromTray);
         RefreshTray();
         _nowPlaying?.SetWindowVisible(false);
+        Art.Trim(8 * 1024 * 1024);
         AppWindow.Hide();
+        SyncTaskbarClock();
     }
 
     private void ToggleFromTray()
@@ -374,6 +388,7 @@ public sealed partial class MainWindow : Window
         BringToFront();
         _nowPlaying?.SetWindowVisible(true);
         UpdateTaskbar();
+        SyncTaskbarClock();
     }
 
     private void QuitFromTray()
@@ -430,8 +445,11 @@ public sealed partial class MainWindow : Window
         Daemon.Noticed -= OnDaemonNotice;
         Daemon.JobsChanged -= OnDaemonJobsChanged;
         Daemon.Resynced -= OnDaemonResynced;
+        SponsorBlock.SegmentsChanged -= SyncTaskbarClock;
         _taskbarClock?.Stop();
+        _heartbeatClock?.Stop();
         _taskbar?.Dispose();
+        Art.Clear();
         SongToasts.Unregister();
         _tray?.Dispose();
         _tray = null;
@@ -1306,6 +1324,7 @@ public sealed partial class MainWindow : Window
             {
                 if (mini) _palette?.Close(restoreFocus: false);
                 MiniPlayer.Visibility = mini ? Visibility.Visible : Visibility.Collapsed;
+                MiniTransport.Active = mini;
                 Nav.Visibility = Player.Visibility = AppTitleBar.Visibility = mini ? Visibility.Collapsed : Visibility.Visible;
                 if (mini) SetTitleBar(MiniDrag);
                 else SetTitleBar(AppTitleBar);
@@ -1319,12 +1338,17 @@ public sealed partial class MainWindow : Window
 
     private void UpdateMiniPlayer()
     {
+        if (MiniPlayer.Visibility != Visibility.Visible)
+        {
+            if (Art.GetKey(MiniBackdrop) is not null) Art.SetKey(MiniBackdrop, null);
+            return;
+        }
         var track = Daemon.Connected ? Daemon.Track : null;
         MiniTitle.Text = track?.Title ?? WireText.T("Nothing playing");
         MiniArtist.Text = track?.Artist ?? (Daemon.Connected ? "" : WireText.T("Not connected"));
         ToolTipService.SetToolTip(MiniTitle, track?.Title);
         ToolTipService.SetToolTip(MiniArtist, track?.Artist);
-        Art.SetKey(MiniBackdrop, MiniPlayer.Visibility == Visibility.Visible ? Art.For(track) : null);
+        Art.SetKey(MiniBackdrop, Art.For(track));
         UpdateMiniFavorite();
     }
 

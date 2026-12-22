@@ -12,6 +12,7 @@ namespace Kopuz.Controls;
 public sealed partial class NowPlayingView : UserControl
 {
     private const int VisualizerBars = 24;
+    private const double VisualizerMaxHeight = 36.0;
     private static string _side = "Lyrics";
     private string _preAmbientSide = "Lyrics";
     private bool _choosing;
@@ -19,6 +20,8 @@ public sealed partial class NowPlayingView : UserControl
     private bool _visualizer;
     private bool _windowVisible = true;
     private readonly Rectangle[] _bars = new Rectangle[VisualizerBars];
+    private readonly Microsoft.UI.Xaml.Media.ScaleTransform[] _barScales = new Microsoft.UI.Xaml.Media.ScaleTransform[VisualizerBars];
+    private readonly double[] _barHeights = new double[VisualizerBars];
     private readonly DispatcherQueueTimer _vizTimer;
     private double _vizPhase;
 
@@ -26,6 +29,7 @@ public sealed partial class NowPlayingView : UserControl
     {
         InitializeComponent();
         Queue.HeaderVisible = false;
+        BottomTransport.Active = false;
         BuildVisualizer();
         _vizTimer = DispatcherQueue.CreateTimer();
         _vizTimer.Interval = TimeSpan.FromMilliseconds(33);
@@ -58,21 +62,27 @@ public sealed partial class NowPlayingView : UserControl
     private void BuildVisualizer()
     {
         VisualizerHost.ColumnSpacing = 4;
+        var fill = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush", dark: true);
         for (var i = 0; i < VisualizerBars; i++)
         {
             VisualizerHost.ColumnDefinitions.Add(new ColumnDefinition());
+            var scale = new Microsoft.UI.Xaml.Media.ScaleTransform { ScaleY = 4.0 / VisualizerMaxHeight };
             var bar = new Rectangle
             {
-                Height = 4,
+                Height = VisualizerMaxHeight,
                 RadiusX = 2,
                 RadiusY = 2,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Fill = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush", dark: true),
+                RenderTransformOrigin = new Windows.Foundation.Point(0.5, 1.0),
+                RenderTransform = scale,
+                Fill = fill,
                 Opacity = 0.85,
             };
             Grid.SetColumn(bar, i);
             VisualizerHost.Children.Add(bar);
             _bars[i] = bar;
+            _barScales[i] = scale;
+            _barHeights[i] = 4.0;
         }
     }
 
@@ -106,7 +116,13 @@ public sealed partial class NowPlayingView : UserControl
         {
             if (_vizTimer.IsRunning) _vizTimer.Stop();
             if (_visualizer)
-                foreach (var bar in _bars) bar.Height = 4;
+            {
+                for (var i = 0; i < VisualizerBars; i++)
+                {
+                    _barHeights[i] = 4.0;
+                    _barScales[i].ScaleY = 4.0 / VisualizerMaxHeight;
+                }
+            }
         }
     }
 
@@ -123,7 +139,8 @@ public sealed partial class NowPlayingView : UserControl
         for (var i = 0; i < VisualizerBars; i++)
         {
             var target = 6 + 28 * Math.Abs(Math.Sin(_vizPhase * (0.7 + (i % 5) * 0.18) + i * 0.55) * Math.Cos(_vizPhase * 0.41 + i * 0.27));
-            _bars[i].Height = _bars[i].Height * 0.55 + target * 0.45;
+            _barHeights[i] = _barHeights[i] * 0.55 + target * 0.45;
+            _barScales[i].ScaleY = _barHeights[i] / VisualizerMaxHeight;
         }
     }
 
@@ -134,13 +151,14 @@ public sealed partial class NowPlayingView : UserControl
     {
         _active = true;
         _activationGeneration++;
+        BottomTransport.Active = true;
         ApplyHighContrast();
+        Update();
         ApplySide();
         Lyrics.Active = _side == "Lyrics";
         Lyrics.SetWindowVisible(_windowVisible);
         SyncVisualizerTimer();
         UpdateFullscreenIcon();
-        _ = LoadPluginPanelsAsync();
         CloseButton.Focus(FocusState.Programmatic);
     }
 
@@ -149,8 +167,13 @@ public sealed partial class NowPlayingView : UserControl
         _active = false;
         _activationGeneration++;
         _vizTimer.Stop();
+        BottomTransport.Active = false;
         Lyrics.Active = false;
         Queue.Show(SidePane.None);
+        // Release large 840px/1280px surfaces while Now Playing is closed so they don't pin RAM/VRAM.
+        Art.SetKey(Cover, null);
+        Art.SetKey(Backdrop, null);
+        Backdrop.Source = null;
         if (Session.Window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
             Session.Window.AppWindow.SetPresenter(AppWindowPresenterKind.Default);
     }
@@ -190,6 +213,7 @@ public sealed partial class NowPlayingView : UserControl
 
     private void Update()
     {
+        if (!_active) return;
         var track = Session.Daemon.Track;
         TitleText.Text = track?.Title ?? WireText.T("Nothing playing");
         UpdateFullscreenIcon();
