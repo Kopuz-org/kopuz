@@ -579,6 +579,36 @@ impl PlaylistService {
         self.session.invalidate(Table::Playlists);
         Ok(())
     }
+
+    /// Collect track keys across every playlist inside `folder_id`, deduplicating
+    /// while preserving playlist order for Shuffle Folder playback.
+    pub async fn folder_track_keys(&self, folder_id: &str) -> Result<Vec<String>, ApiError> {
+        let store = self
+            .db
+            .load_playlists(&self.active())
+            .await
+            .map_err(db_error)?;
+        let Some(folder) = store.folders.iter().find(|f| f.id == folder_id) else {
+            return Ok(Vec::new());
+        };
+        let by_id: std::collections::HashMap<&str, _> = store
+            .playlists
+            .iter()
+            .map(|playlist| (playlist.id.as_str(), playlist))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut keys = Vec::new();
+        for playlist_id in &folder.playlist_ids {
+            if let Some(playlist) = by_id.get(playlist_id.as_str()) {
+                for key in &playlist.tracks {
+                    if seen.insert(key.clone()) {
+                        keys.push(key.clone());
+                    }
+                }
+            }
+        }
+        Ok(keys)
+    }
 }
 
 async fn sync_entries(

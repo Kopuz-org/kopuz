@@ -894,6 +894,54 @@ impl AppleMusicApi {
         Ok(id)
     }
 
+    /// List Apple Music library playlist folders (`/v1/me/library/playlist-folders`).
+    pub async fn list_playlist_folders(
+        &self,
+    ) -> Result<Vec<(String, String, Option<String>)>, String> {
+        let path = format!(
+            "/v1/me/library/playlist-folders?l={}&limit=100&include=parent",
+            self.language
+        );
+        let items: Vec<serde_json::Value> = self.library_page(&path).await?;
+        let mut folders = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(id) = item["id"].as_str() else {
+                continue;
+            };
+            let name = item["attributes"]["name"].as_str().unwrap_or("Folder");
+            let parent = item["relationships"]["parent"]["data"]
+                .as_array()
+                .and_then(|p| p.first())
+                .and_then(|p| p["id"].as_str())
+                .map(String::from);
+            folders.push((id.to_string(), name.to_string(), parent));
+        }
+        Ok(folders)
+    }
+
+    /// Create a library playlist folder (optionally nested inside `parent_id`).
+    pub async fn create_playlist_folder(
+        &self,
+        name: &str,
+        parent_id: Option<&str>,
+    ) -> Result<String, String> {
+        let mut body = serde_json::json!({ "attributes": { "name": name } });
+        if let Some(parent) = parent_id {
+            body["relationships"] = serde_json::json!({
+                "parent": { "data": [{ "id": parent, "type": "library-playlist-folders" }] }
+            });
+        }
+        let resp = self.post("/v1/me/library/playlist-folders", &body).await?;
+        if !resp.status().is_success() {
+            return Err(format!("create_playlist_folder: HTTP {}", resp.status()));
+        }
+        let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        val["data"][0]["id"]
+            .as_str()
+            .map(String::from)
+            .ok_or_else(|| "no id in playlist folder create response".to_string())
+    }
+
     pub async fn add_to_playlist(
         &self,
         playlist_id: &str,

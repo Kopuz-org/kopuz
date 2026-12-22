@@ -25,6 +25,7 @@ use crate::session::SessionHandle;
 use crate::sources::source_error;
 
 mod artist_info;
+pub mod discovery;
 
 /// Roughly a few pages of browsing; the oldest tiles fall out.
 const MAX_REMEMBERED_TILES: usize = 4096;
