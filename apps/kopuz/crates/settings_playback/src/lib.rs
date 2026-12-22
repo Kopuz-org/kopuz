@@ -11,6 +11,7 @@ use components::settings::{
 };
 use components::{
     Callout, CalloutTone, EmptyState, FieldChanged, Loading, Lockable as _, SchemaForm, icons,
+    style,
 };
 use config::{
     ChannelMode, DeviceChangeBehavior, LYRICS_OFFSET_LIMIT_MS, LibraryEdit, LyricsEdit,
@@ -18,8 +19,10 @@ use config::{
     SystemEdit,
 };
 use equalizer::Equalizer;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::slider::SliderState;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -43,6 +46,8 @@ pub struct PlaybackSettings {
     equalizer: Entity<Equalizer>,
     preamp: Entity<SliderState>,
     fallback_gain: Entity<SliderState>,
+    log_collection_url: Entity<InputState>,
+    last_log_url: String,
     section: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
@@ -50,15 +55,22 @@ pub struct PlaybackSettings {
 impl PlaybackSettings {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let config = ConfigModel::global(cx);
-        let (crossfade_seconds, volume_step, lyrics_offset_ms, gain) = {
+        let (crossfade_seconds, volume_step, lyrics_offset_ms, gain, initial_log_url) = {
             let current = config.read(cx).config();
             (
                 current.playback.crossfade_seconds,
                 current.playback.volume_scroll_step,
                 current.lyrics.lyrics_offset_ms,
                 current.playback.replay_gain,
+                current.system.log_collection_url.clone(),
             )
         };
+        let log_collection_url = cx.new(|cx| {
+            let mut input =
+                InputState::new(window, cx).placeholder(config::DEFAULT_LOG_COLLECTION_URL);
+            input.set_value(initial_log_url.clone(), window, cx);
+            input
+        });
         let crossfade =
             cx.new(|_| slider_state(0.0, CROSSFADE_MAX_SECONDS, 1.0, crossfade_seconds as f32));
         let volume_scroll = cx.new(|_| {
@@ -145,20 +157,36 @@ impl PlaybackSettings {
             equalizer,
             preamp,
             fallback_gain,
+            log_collection_url,
+            last_log_url: initial_log_url,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn save_log_collection_url(&mut self, cx: &mut Context<Self>) {
+        let trimmed = self.log_collection_url.read(cx).value().trim().to_string();
+        let value = if trimmed.is_empty() {
+            config::DEFAULT_LOG_COLLECTION_URL.to_string()
+        } else {
+            trimmed
+        };
+        ConfigModel::edit(
+            cx,
+            SettingsEdit::System(SystemEdit::LogCollectionUrl(value)),
+        );
     }
 
     /// Follow the config, so a daemon-side change or a managed file moves the sliders too.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let model = ConfigModel::global(cx);
-        let (crossfade, volume, offset, gain) = {
+        let (crossfade, volume, offset, gain, log_url) = {
             let config = model.read(cx).config();
             (
                 config.playback.crossfade_seconds as f32,
                 volume_percent(config.playback.volume_scroll_step),
                 config.lyrics.lyrics_offset_ms as f32,
                 config.playback.replay_gain,
+                config.system.log_collection_url.clone(),
             )
         };
         set_slider(&self.crossfade, crossfade, window, cx);
@@ -166,6 +194,11 @@ impl PlaybackSettings {
         set_slider(&self.lyrics_offset, offset, window, cx);
         set_slider(&self.preamp, gain.preamp_db, window, cx);
         set_slider(&self.fallback_gain, gain.fallback_gain_db, window, cx);
+        if log_url != self.last_log_url {
+            self.last_log_url = log_url.clone();
+            self.log_collection_url
+                .update(cx, |input, cx| input.set_value(log_url, window, cx));
+        }
         cx.notify();
     }
 
@@ -637,15 +670,52 @@ impl PlaybackSettings {
 
     /// Android has no file browser to open the logs folder in and no save dialog to export to.
     fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tracing_enabled = ConfigModel::global(cx)
-            .read(cx)
-            .config()
-            .system
-            .tracing_enabled;
+        let cfg = ConfigModel::global(cx).read(cx);
+        let system = cfg.config().system.clone();
+        let url_locked = cfg.is_locked("log_collection_url");
+        let log_collection_row = toggle_row(
+            "log_collection_enabled",
+            t("log_collection"),
+            system.log_collection_active(),
+            ConfigModel::writer(|on| {
+                SettingsEdit::System(SystemEdit::LogCollectionEnabled(Some(on)))
+            }),
+        )
+        .bind("log_collection_enabled", cx)
+        .description(t("log_collection_description"))
+        .shown(cx);
+        let log_url_row = SettingRow::new(t("log_collection_url"))
+            .bind("log_collection_url", cx)
+            .description(t("log_collection_url_description"))
+            .stacked()
+            .control(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.log_collection_url).disabled(url_locked)),
+                    )
+                    .child(components::phone::touch_height(
+                        Button::new("save-log-collection-url")
+                            .custom(style::soft_button(cx.theme().foreground, cx))
+                            .small()
+                            .disabled(url_locked)
+                            .label(t("save"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.save_log_collection_url(cx);
+                            })),
+                        cx,
+                    )),
+            )
+            .shown(cx);
         let tracing_row = toggle_row(
             "tracing_enabled",
             t("enable_tracing"),
-            tracing_enabled,
+            system.tracing_enabled,
             ConfigModel::writer(|on| SettingsEdit::System(SystemEdit::TracingEnabled(on))),
         )
         .bind("tracing_enabled", cx)
@@ -653,6 +723,8 @@ impl PlaybackSettings {
         .shown(cx);
         let warn = tracing_row.is_some();
         section(t("logs"))
+            .children(log_collection_row)
+            .children(log_url_row)
             .children(tracing_row)
             .when(warn, |section| {
                 section.child(

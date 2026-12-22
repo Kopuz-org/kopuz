@@ -330,6 +330,13 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         _config.value = editConfig(edits.toList()).view
     }
 
+    suspend fun submitConfigEdit(edit: ConfigEdit): Result<kopuz.v1.KopuzOuterClass.EditOutcome> =
+        attempt {
+            val report = editConfig(listOf(edit))
+            _config.value = report.view
+            report.outcomesList.firstOrNull() ?: kopuz.v1.KopuzOuterClass.EditOutcome.getDefaultInstance()
+        }
+
     fun setOffline(offline: Boolean) = command { _network.value = setOffline(offline) }
     fun download(keys: List<String>) = command { download(keys) }
 

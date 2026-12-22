@@ -76,6 +76,8 @@ pub static ROWS: &[Entry] = &[
     entry("replay_gain_preamp", "player"),
     entry("replay_gain_fallback", "player"),
     entry("equalizer", "player"),
+    entry("log_collection", "tools"),
+    entry("log_collection_url", "tools"),
     entry("enable_tracing", "tools"),
 ];
 

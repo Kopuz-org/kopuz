@@ -152,9 +152,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kopuz.v1.KopuzOuterClass.AlbumInfo
 import kopuz.v1.KopuzOuterClass.ArtistInfo
+import kopuz.v1.KopuzOuterClass.ConfigEdit
+import kopuz.v1.KopuzOuterClass.OptionalBool
 import kopuz.v1.KopuzOuterClass.Phase
 import kopuz.v1.KopuzOuterClass.PlaylistInfo
 import kopuz.v1.KopuzOuterClass.SearchResults
+import kopuz.v1.KopuzOuterClass.SettingKey
 import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.KopuzViewModel
@@ -213,6 +216,9 @@ fun KopuzApp(
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     val network by viewModel.network.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
+    val configView by viewModel.config.collectAsStateWithLifecycle()
+    var savingLogConsent by remember { mutableStateOf(false) }
+    val consentScope = rememberCoroutineScope()
     val services by viewModel.services.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
     var welcome by rememberSaveable { mutableStateOf(!onboarded) }
@@ -632,6 +638,40 @@ fun KopuzApp(
     }
 
     TrackDialogHost(viewModel, trackDialog) { trackDialog = null }
+
+    val showLogConsent = configView?.let { view ->
+        !view.config.hasLogCollectionEnabled() &&
+            view.locksList.none { it.key == SettingKey.SETTING_KEY_LOG_COLLECTION_ENABLED }
+    } == true
+    if (showLogConsent) {
+        fun submitConsent(enabled: Boolean) {
+            if (savingLogConsent) return
+            consentScope.launch {
+                savingLogConsent = true
+                viewModel.submitConfigEdit(
+                    ConfigEdit.newBuilder()
+                        .setLogCollectionEnabled(OptionalBool.newBuilder().setValue(enabled))
+                        .build(),
+                ).onFailure(viewModel::failed)
+                savingLogConsent = false
+            }
+        }
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(t("log_collection_prompt_title")) },
+            text = { Text(t("log_collection_prompt_body")) },
+            confirmButton = {
+                TextButton(enabled = !savingLogConsent, onClick = { submitConsent(true) }) {
+                    Text(t("log_collection_enable"))
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !savingLogConsent, onClick = { submitConsent(false) }) {
+                    Text(t("log_collection_keep_disabled"))
+                }
+            },
+        )
+    }
 
     adding?.let { tracks ->
         PlaylistPicker(

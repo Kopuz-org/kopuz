@@ -352,7 +352,10 @@ public sealed class FirstRun : Grid
             Setting("", "Pause listening history", "Songs you play aren't added to your history or used for recommendations.", config?.PauseWatchHistory == true,
                 on => new ConfigEdit { PauseWatchHistory = on }),
             Setting("", "Check for updates automatically", "Kopuz asks GitHub for a newer version now and then.", config?.AutoCheckUpdates != false,
-                on => new ConfigEdit { AutoCheckUpdates = on }));
+                on => new ConfigEdit { AutoCheckUpdates = on }),
+            Setting("", WireText.Key("log_collection"), WireText.Key("log_collection_description"),
+                config?.HasLogCollectionEnabled == true && config.LogCollectionEnabled,
+                on => new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = on } }));
     }
 
     private static UIElement Ready()
