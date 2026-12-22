@@ -29,6 +29,18 @@ pub struct TrackMetadataPatch {
     pub clear_disc_number: bool,
     /// Embedded cover art, changed in the same write as the tags.
     pub cover: ArtworkChange,
+    pub album_artist: Option<String>,
+    pub track_total: Option<u32>,
+    pub clear_track_total: bool,
+    pub disc_total: Option<u32>,
+    pub clear_disc_total: bool,
+    pub composer: Option<String>,
+    pub publisher: Option<String>,
+    pub isrc: Option<String>,
+    pub comment: Option<String>,
+    pub release_date: Option<String>,
+    /// Preserve the audio file's original modification timestamp after writing tags.
+    pub keep_dates: bool,
 }
 
 /// A picture for an entity that stores one outside a track's tags.

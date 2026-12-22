@@ -402,6 +402,32 @@ static COMMANDS: &[Command] = &[
         action: None,
     },
     Command {
+        id: "track.show_in_folder",
+        labels: &["show_file_in_folder"],
+        label: |_, _| t("show_file_in_folder"),
+        icon: Some(icons::FOLDER),
+        group: Group::View,
+        section: Section::Go,
+        keys: NO_KEYS,
+        danger: false,
+        applies: TRACKS,
+        available: |target, cx| {
+            one_track(target, cx)
+                && ops::caps(cx).edit_tags
+                && ops::first_key(target)
+                    .is_some_and(|key| std::path::Path::new(&key).is_absolute())
+        },
+        run: |target, _, cx| {
+            if let Some(key) = ops::first_key(&target) {
+                let path = std::path::Path::new(&key);
+                if path.exists() {
+                    cx.reveal_path(path);
+                }
+            }
+        },
+        action: None,
+    },
+    Command {
         id: "track.edit_metadata_batch",
         labels: &["edit_metadata"],
         label: |_, _| t("edit_metadata"),

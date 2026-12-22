@@ -1,6 +1,6 @@
 //! One set of tags written across a whole selection: a blank field leaves that tag as it is.
 
-use api::{ArtworkChange, TrackMetadataPatch};
+use api::TrackMetadataPatch;
 use components::dialogs::{DialogSize, FormDialog};
 use components::format::{t, t_with};
 use components::{LabeledInput, TagFieldGrid, style};
@@ -64,14 +64,9 @@ impl BatchDialog {
             .iter()
             .map(|key| TrackMetadataPatch {
                 key: key.clone(),
-                title: None,
                 artist: artist.clone(),
                 album: album.clone(),
-                clear_track_number: false,
-                track_number: None,
-                clear_disc_number: false,
-                disc_number: None,
-                cover: ArtworkChange::Keep,
+                ..Default::default()
             })
             .collect();
         self.saving = true;

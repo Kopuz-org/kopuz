@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use api::{ArtworkChange, TrackInfo, TrackMetadataPatch};
 use components::dialogs::{DialogSize, FormDialog, FormFooter};
 use components::format::{duration, t, t_with};
+use components::settings::Toggle;
 use components::{
     EditableCover, EmptyState, FactList, LabeledInput, Loading, TagFieldGrid, icons, motion, style,
 };
@@ -67,14 +68,22 @@ enum CoverEdit {
     Set(PathBuf),
 }
 
-/// The editor's five texts, as loaded and as typed.
+/// The editor's texts, as loaded and as typed.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Fields {
     title: String,
     artist: String,
     album: String,
+    album_artist: String,
     track_number: String,
+    track_total: String,
     disc_number: String,
+    disc_total: String,
+    release_date: String,
+    composer: String,
+    publisher: String,
+    isrc: String,
+    comment: String,
 }
 
 /// What a number field asks of the tag when it differs from what was loaded: its new value and whether to clear it.
@@ -87,11 +96,13 @@ fn number_change(was: &str, is: &str) -> (Option<u32>, bool) {
 }
 
 /// The tags a save should write: only what differs from what was loaded.
-fn patch(key: &str, loaded: &Fields, typed: &Fields) -> TrackMetadataPatch {
+fn patch(key: &str, loaded: &Fields, typed: &Fields, keep_dates: bool) -> TrackMetadataPatch {
     let changed = |was: &str, is: &str| (was != is).then(|| is.to_string());
     let (track_number, clear_track_number) =
         number_change(&loaded.track_number, &typed.track_number);
+    let (track_total, clear_track_total) = number_change(&loaded.track_total, &typed.track_total);
     let (disc_number, clear_disc_number) = number_change(&loaded.disc_number, &typed.disc_number);
+    let (disc_total, clear_disc_total) = number_change(&loaded.disc_total, &typed.disc_total);
     TrackMetadataPatch {
         key: key.to_string(),
         title: changed(&loaded.title, &typed.title),
@@ -103,12 +114,24 @@ fn patch(key: &str, loaded: &Fields, typed: &Fields) -> TrackMetadataPatch {
         disc_number,
         clear_disc_number,
         cover: ArtworkChange::Keep,
+        album_artist: changed(&loaded.album_artist, &typed.album_artist),
+        track_total,
+        clear_track_total,
+        disc_total,
+        clear_disc_total,
+        composer: changed(&loaded.composer, &typed.composer),
+        publisher: changed(&loaded.publisher, &typed.publisher),
+        isrc: changed(&loaded.isrc, &typed.isrc),
+        comment: changed(&loaded.comment, &typed.comment),
+        release_date: changed(&loaded.release_date, &typed.release_date),
+        keep_dates,
     }
 }
 
 struct MetadataDialog {
     key: String,
     editable: bool,
+    reveal_exists: bool,
     track: Option<TrackInfo>,
     loaded: Fields,
     read_error: Option<SharedString>,
@@ -119,8 +142,17 @@ struct MetadataDialog {
     title: Entity<InputState>,
     artist: Entity<InputState>,
     album: Entity<InputState>,
+    album_artist: Entity<InputState>,
     track_number: Entity<InputState>,
+    track_total: Entity<InputState>,
     disc_number: Entity<InputState>,
+    disc_total: Entity<InputState>,
+    release_date: Entity<InputState>,
+    composer: Entity<InputState>,
+    publisher: Entity<InputState>,
+    isrc: Entity<InputState>,
+    comment: Entity<InputState>,
+    keep_dates: bool,
     cover: CoverEdit,
     _fetch: Option<Task<()>>,
     _save: Option<Task<()>>,
@@ -153,15 +185,22 @@ impl MetadataDialog {
     fn new(key: String, editable: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let fetch = Self::fetch(key.clone(), window, cx);
         let track_number = cx.new(|cx| InputState::new(window, cx));
+        let track_total = cx.new(|cx| InputState::new(window, cx));
         let disc_number = cx.new(|cx| InputState::new(window, cx));
+        let disc_total = cx.new(|cx| InputState::new(window, cx));
         // A number that will not parse is flagged as it is typed, not when Save is pressed.
         let subscriptions = vec![
             cx.subscribe(&track_number, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&track_total, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&disc_number, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&disc_total, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
+        let reveal_path = PathBuf::from(&key);
+        let reveal_exists = editable && reveal_path.is_absolute() && reveal_path.exists();
         Self {
             key,
             editable,
+            reveal_exists,
             track: None,
             loaded: Fields::default(),
             read_error: None,
@@ -171,8 +210,17 @@ impl MetadataDialog {
             title: cx.new(|cx| InputState::new(window, cx)),
             artist: cx.new(|cx| InputState::new(window, cx)),
             album: cx.new(|cx| InputState::new(window, cx)),
+            album_artist: cx.new(|cx| InputState::new(window, cx)),
             track_number,
+            track_total,
             disc_number,
+            disc_total,
+            release_date: cx.new(|cx| InputState::new(window, cx)),
+            composer: cx.new(|cx| InputState::new(window, cx)),
+            publisher: cx.new(|cx| InputState::new(window, cx)),
+            isrc: cx.new(|cx| InputState::new(window, cx)),
+            comment: cx.new(|cx| InputState::new(window, cx)),
+            keep_dates: false,
             cover: CoverEdit::Keep,
             _fetch: Some(fetch),
             _save: None,
@@ -191,19 +239,36 @@ impl MetadataDialog {
                 .collect::<Vec<_>>()
                 .join(", "),
         };
+        self.keep_dates = false;
         self.loaded = Fields {
             title: track.title.clone(),
             artist,
             album: track.album.clone(),
+            album_artist: String::new(),
             track_number: number(track.track_number),
+            track_total: String::new(),
             disc_number: number(track.disc_number),
+            disc_total: String::new(),
+            release_date: String::new(),
+            composer: String::new(),
+            publisher: String::new(),
+            isrc: String::new(),
+            comment: String::new(),
         };
         let fields = [
             (&self.title, self.loaded.title.clone()),
             (&self.artist, self.loaded.artist.clone()),
             (&self.album, self.loaded.album.clone()),
+            (&self.album_artist, self.loaded.album_artist.clone()),
             (&self.track_number, self.loaded.track_number.clone()),
+            (&self.track_total, self.loaded.track_total.clone()),
             (&self.disc_number, self.loaded.disc_number.clone()),
+            (&self.disc_total, self.loaded.disc_total.clone()),
+            (&self.release_date, self.loaded.release_date.clone()),
+            (&self.composer, self.loaded.composer.clone()),
+            (&self.publisher, self.loaded.publisher.clone()),
+            (&self.isrc, self.loaded.isrc.clone()),
+            (&self.comment, self.loaded.comment.clone()),
         ];
         for (input, value) in fields {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -222,8 +287,16 @@ impl MetadataDialog {
             title: self.value(&self.title, cx),
             artist: self.value(&self.artist, cx),
             album: self.value(&self.album, cx),
+            album_artist: self.value(&self.album_artist, cx),
             track_number: self.value(&self.track_number, cx),
+            track_total: self.value(&self.track_total, cx),
             disc_number: self.value(&self.disc_number, cx),
+            disc_total: self.value(&self.disc_total, cx),
+            release_date: self.value(&self.release_date, cx),
+            composer: self.value(&self.composer, cx),
+            publisher: self.value(&self.publisher, cx),
+            isrc: self.value(&self.isrc, cx),
+            comment: self.value(&self.comment, cx),
         }
     }
 
@@ -265,25 +338,27 @@ impl MetadataDialog {
     }
 
     /// Which number fields hold something that is neither blank nor a number.
-    fn unreadable(&self, cx: &Context<Self>) -> (bool, bool) {
+    fn unreadable(&self, cx: &Context<Self>) -> (bool, bool, bool, bool) {
         (
             numbered(&self.value(&self.track_number, cx)) == Numbered::Unreadable,
+            numbered(&self.value(&self.track_total, cx)) == Numbered::Unreadable,
             numbered(&self.value(&self.disc_number, cx)) == Numbered::Unreadable,
+            numbered(&self.value(&self.disc_total, cx)) == Numbered::Unreadable,
         )
     }
 
     /// Only the fields that differ from what was loaded are sent, and a blank changed number clears that tag.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (bad_track, bad_disc) = self.unreadable(cx);
-        // Saving now would leave both tags exactly as they are, which is not what the box says.
-        if self.saving || bad_track || bad_disc {
+        let (bad_track, bad_track_total, bad_disc, bad_disc_total) = self.unreadable(cx);
+        // Saving now would leave unreadable tags untouched, which is not what the box says.
+        if self.saving || bad_track || bad_track_total || bad_disc || bad_disc_total {
             return;
         }
         if !self.dirty(cx) {
             self.cancel(window, cx);
             return;
         }
-        let patch = patch(&self.key, &self.loaded, &self.typed(cx));
+        let patch = patch(&self.key, &self.loaded, &self.typed(cx), self.keep_dates);
         let cover = self.cover.clone();
         self.saving = true;
         self.failure = None;
@@ -381,20 +456,69 @@ impl MetadataDialog {
             })
     }
 
-    fn editor(&self, cx: &Context<Self>) -> AnyElement {
-        let (bad_track, bad_disc) = self.unreadable(cx);
+    fn editor(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (bad_track, bad_track_total, bad_disc, bad_disc_total) = self.unreadable(cx);
         let invalid = |bad: bool| bad.then(|| t("metadata_number_invalid"));
-        TagFieldGrid::new()
-            .field(LabeledInput::new(t("title"), &self.title))
-            .field(LabeledInput::new(t("artist"), &self.artist))
-            .field(LabeledInput::new(t("album"), &self.album))
-            .pair(
-                LabeledInput::new(t("track_number"), &self.track_number)
-                    .problem(invalid(bad_track)),
-                LabeledInput::new(t("disc_number"), &self.disc_number).problem(invalid(bad_disc)),
+        let keep_dates = self.keep_dates;
+        v_flex()
+            .gap_3()
+            .child(
+                TagFieldGrid::new()
+                    .field(LabeledInput::new(t("title"), &self.title))
+                    .field(LabeledInput::new(t("artist"), &self.artist))
+                    .field(LabeledInput::new(t("album"), &self.album))
+                    .field(LabeledInput::new(t("album_artist"), &self.album_artist))
+                    .pair(
+                        LabeledInput::new(t("track_number"), &self.track_number)
+                            .problem(invalid(bad_track)),
+                        LabeledInput::new(t("track_total"), &self.track_total)
+                            .problem(invalid(bad_track_total)),
+                    )
+                    .pair(
+                        LabeledInput::new(t("disc_number"), &self.disc_number)
+                            .problem(invalid(bad_disc)),
+                        LabeledInput::new(t("disc_total"), &self.disc_total)
+                            .problem(invalid(bad_disc_total)),
+                    )
+                    .pair(
+                        LabeledInput::new(t("release_date"), &self.release_date),
+                        LabeledInput::new(t("isrc"), &self.isrc),
+                    )
+                    .pair(
+                        LabeledInput::new(t("composer"), &self.composer),
+                        LabeledInput::new(t("publisher"), &self.publisher),
+                    )
+                    .field(LabeledInput::new(t("comment"), &self.comment))
+                    .failure(self.failure.clone())
+                    .note(t("metadata_edit_warning")),
             )
-            .failure(self.failure.clone())
-            .note(t("metadata_edit_warning"))
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .px_1()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().child(t("keep_file_dates")))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(style::slate_400(cx))
+                                    .child(t("keep_file_dates_description")),
+                            ),
+                    )
+                    .child(
+                        Toggle::new("metadata-keep-dates")
+                            .enabled(keep_dates)
+                            .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                this.keep_dates = *checked;
+                                cx.notify();
+                            })),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -471,8 +595,8 @@ impl Render for MetadataDialog {
                 .into_any_element();
         };
         let editing = self.editing;
-        let (bad_track, bad_disc) = self.unreadable(cx);
-        let blocked = bad_track || bad_disc;
+        let (bad_track, bad_track_total, bad_disc, bad_disc_total) = self.unreadable(cx);
+        let blocked = bad_track || bad_track_total || bad_disc || bad_disc_total;
         // Keying the fade on the mode makes each switch a fresh entrance rather than a cut.
         let mode = if editing { "edit" } else { "read" };
         let switched = Presence::new(("metadata-mode", mode), true)
@@ -521,9 +645,22 @@ impl Render for MetadataDialog {
                     }),
             )
             .when(self.editable && !editing, |body| {
+                let reveal_path = PathBuf::from(&self.key);
+                let can_reveal = self.reveal_exists;
                 body.child(
                     h_flex()
                         .justify_end()
+                        .gap_2()
+                        .when(can_reveal, |row| {
+                            row.child(components::phone::touch_height(
+                                Button::new("metadata-show-in-folder")
+                                    .ghost()
+                                    .icon(icons::icon(icons::FOLDER))
+                                    .label(t("show_file_in_folder"))
+                                    .on_click(move |_, _, cx| cx.reveal_path(&reveal_path)),
+                                cx,
+                            ))
+                        })
                         .child(components::phone::touch_height(
                             Button::new("metadata-edit")
                                 .outline()
@@ -607,6 +744,7 @@ mod tests {
             album: "Album".into(),
             track_number: "3".into(),
             disc_number: "1".into(),
+            ..Fields::default()
         }
     }
 
@@ -617,12 +755,13 @@ mod tests {
 
     #[test]
     fn an_untouched_editor_sends_only_the_artist() {
-        let patch = patch("k", &loaded(), &loaded());
+        let patch = patch("k", &loaded(), &loaded(), false);
         assert_eq!(patch.title, None);
         assert_eq!(patch.album, None);
         assert_eq!(patch.artist.as_deref(), Some("A, B"));
         assert_eq!((patch.track_number, patch.disc_number), (None, None));
         assert!(!patch.clear_track_number && !patch.clear_disc_number);
+        assert!(!patch.keep_dates);
     }
 
     #[test]
@@ -631,12 +770,13 @@ mod tests {
             track_number: String::new(),
             ..loaded()
         };
-        let patch = patch("k", &loaded(), &typed);
+        let patch = patch("k", &loaded(), &typed, true);
         assert!(patch.clear_track_number);
         assert_eq!(patch.track_number, None);
         assert_eq!(patch.title, None);
         assert_eq!(patch.album, None);
         assert!(!patch.clear_disc_number);
+        assert!(patch.keep_dates);
     }
 
     #[test]
@@ -645,7 +785,7 @@ mod tests {
             title: "Other".into(),
             ..loaded()
         };
-        let patch = patch("k", &loaded(), &typed);
+        let patch = patch("k", &loaded(), &typed, false);
         assert_eq!(patch.title.as_deref(), Some("Other"));
         assert_eq!(patch.album, None);
         assert_eq!((patch.track_number, patch.disc_number), (None, None));
@@ -657,9 +797,25 @@ mod tests {
             track_number: "3/12".into(),
             ..loaded()
         };
-        let patch = patch("k", &loaded(), &typed);
+        let patch = patch("k", &loaded(), &typed, false);
         assert_eq!(patch.track_number, None);
         assert!(!patch.clear_track_number);
+    }
+
+    #[test]
+    fn extended_tag_fields_only_send_changes() {
+        let typed = Fields {
+            composer: "Bach".into(),
+            release_date: "2024-05-19".into(),
+            track_total: "12".into(),
+            ..loaded()
+        };
+        let patch = patch("k", &loaded(), &typed, true);
+        assert_eq!(patch.composer.as_deref(), Some("Bach"));
+        assert_eq!(patch.release_date.as_deref(), Some("2024-05-19"));
+        assert_eq!(patch.track_total, Some(12));
+        assert_eq!(patch.publisher, None);
+        assert!(patch.keep_dates);
     }
 
     #[test]

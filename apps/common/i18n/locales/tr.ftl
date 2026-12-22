@@ -1728,3 +1728,16 @@ eq_device_rule_fallback = Diğer tüm çıkışlar için yedek profil
 
 spatialize_stereo = Stereoyu Uzamsallaştır (macOS)
 spatialize_stereo_description = macOS Denetim Merkezi'nin AirPods ve uyumlu kulaklıklarda Stereoyu Uzamsallaştır özelliğini açabilmesi için oynatmayı AVAudioEngine üzerinden yönlendirir. Özel mod veya belirli bir çıkış aygıtı etkinken kullanılamaz.
+
+show_file_in_folder = Dosyayı klasörde göster
+appears_on = Yer aldığı albümler
+album_artist = Albüm sanatçısı
+track_total = Toplam parça
+disc_total = Toplam disk
+release_date = Yayın tarihi
+composer = Besteci
+publisher = Yayıncı
+isrc = ISRC
+comment = Yorum
+keep_file_dates = Dosya değiştirilme tarihini koru
+keep_file_dates_description = Etiketler kaydedilirken ses dosyasının özgün değiştirilme zaman damgasını korur.

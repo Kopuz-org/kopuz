@@ -1793,3 +1793,16 @@ eq_device_rule_fallback = Fallback profile for other devices
 
 spatialize_stereo = Spatialize Stereo (macOS)
 spatialize_stereo_description = Route playback through AVAudioEngine so macOS Control Center can enable Spatialize Stereo on AirPods and compatible headphones. Unavailable while exclusive mode or a specific output device is active.
+
+show_file_in_folder = Show file in folder
+appears_on = Appears on
+album_artist = Album artist
+track_total = Track total
+disc_total = Disc total
+release_date = Release date
+composer = Composer
+publisher = Publisher
+isrc = ISRC
+comment = Comment
+keep_file_dates = Preserve file modification date
+keep_file_dates_description = Keep the audio file's original modified timestamp when saving tags.

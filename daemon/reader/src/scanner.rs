@@ -87,6 +87,10 @@ pub async fn scan_directory(
     merge_scanned_tracks(library, scanned_tracks);
     settle_local_albums(library);
 
+    // Prefer `artist.*` over `banner.*` when a directory carries both, while still accepting custom banners.
+    let mut artist_image_dirs = artist_image_dirs;
+    artist_image_dirs.sort_by_key(|(_, path)| super::utils::is_artist_banner_file(path));
+
     for (img_dir, img_path) in artist_image_dirs {
         let artists: HashSet<String> = library
             .tracks
@@ -490,7 +494,15 @@ async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBu
                     dirs.push(path);
                 }
             } else if is_artist_image_file(&path) {
-                artist_image_dirs.push((dir.clone(), path));
+                if tokio::fs::metadata(&path)
+                    .await
+                    .is_ok_and(|meta| meta.is_file())
+                    && let Ok(canon_root) = tokio::fs::canonicalize(root).await
+                    && let Ok(canon_path) = tokio::fs::canonicalize(&path).await
+                    && canon_path.starts_with(&canon_root)
+                {
+                    artist_image_dirs.push((dir.clone(), canon_path));
+                }
             } else if is_audio_file(&path) {
                 audio_files.push(path);
             }

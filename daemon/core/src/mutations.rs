@@ -145,6 +145,17 @@ impl MutationService {
             track_number,
             disc_number,
             cover,
+            album_artist: patch.album_artist,
+            track_total: patch.track_total,
+            clear_track_total: patch.clear_track_total,
+            disc_total: patch.disc_total,
+            clear_disc_total: patch.clear_disc_total,
+            composer: patch.composer,
+            publisher: patch.publisher,
+            isrc: patch.isrc,
+            comment: patch.comment,
+            release_date: patch.release_date,
+            keep_dates: patch.keep_dates,
         };
         let written = path.clone();
         tokio::task::spawn_blocking(move || reader::write_tags(&written, &edits))
