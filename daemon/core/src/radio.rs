@@ -391,6 +391,7 @@ mod tests {
                     name: id.into(),
                     stream_url: format!("http://radio.test/{id}"),
                     homepage: None,
+                    cover_art: None,
                 },
                 source,
             )],
@@ -437,6 +438,7 @@ mod tests {
                 name: " Jazz FM ".into(),
                 stream_url: "http://radio.test/jazz".into(),
                 homepage: Some("http://radio.test".into()),
+                cover_art: None,
             },
             &config::Source::Server("nd".into()),
         );
@@ -457,6 +459,7 @@ mod tests {
                 name: "Jazz FM".into(),
                 stream_url: "http://radio.test/jazz".into(),
                 homepage: None,
+                cover_art: None,
             },
             &config::Source::Server("nd".into()),
         );

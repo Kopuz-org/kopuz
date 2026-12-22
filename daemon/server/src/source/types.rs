@@ -135,6 +135,7 @@ pub struct RadioStation {
     pub name: String,
     pub stream_url: String,
     pub homepage: Option<String>,
+    pub cover_art: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

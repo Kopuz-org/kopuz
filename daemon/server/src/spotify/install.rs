@@ -149,12 +149,47 @@ fn unpack(bytes: &[u8], destination: &Path) -> std::io::Result<()> {
             out.set_permissions(std::fs::Permissions::from_mode(0o700))?;
         }
         drop(out);
+        // Record a rollback pointer across hashed install dirs, plus a local `.bak` copy when overwriting.
+        if destination.is_file() {
+            let backup = destination.with_extension("bak");
+            let _ = std::fs::copy(destination, &backup);
+        }
+        if let Some(root) = dir.parent() {
+            let current_ptr = root.join(".current");
+            if let Ok(prev) = std::fs::read_to_string(&current_ptr) {
+                let prev = prev.trim();
+                if !prev.is_empty() && Path::new(prev) != destination && Path::new(prev).is_file() {
+                    let _ = std::fs::write(root.join(".prev"), prev);
+                }
+            }
+            let _ = std::fs::write(&current_ptr, destination.to_string_lossy().as_bytes());
+        }
         std::fs::rename(&tmp, destination)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(tmp);
     }
     result
+}
+
+/// Restore the previously installed Soloist binary (across hash directories via `.prev`,
+/// or from a same-dir `.bak` fallback) if a newer release fails playback.
+#[allow(dead_code)]
+pub(super) fn rollback_previous(destination: &Path) -> Option<PathBuf> {
+    if let Some(root) = destination.parent().and_then(Path::parent) {
+        let prev_ptr = root.join(".prev");
+        if let Ok(prev) = std::fs::read_to_string(&prev_ptr) {
+            let prev_path = PathBuf::from(prev.trim());
+            if prev_path.is_file() && is_executable(&prev_path) {
+                return Some(prev_path);
+            }
+        }
+    }
+    let backup = destination.with_extension("bak");
+    if backup.is_file() && std::fs::rename(&backup, destination).is_ok() {
+        return Some(destination.to_path_buf());
+    }
+    None
 }
 
 #[cfg(test)]

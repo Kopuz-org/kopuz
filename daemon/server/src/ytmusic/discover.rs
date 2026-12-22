@@ -1522,6 +1522,94 @@ pub(super) fn normalize_yt_thumbnail(url: String) -> String {
     url
 }
 
+/// A comment posted on a YouTube Music track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YtTrackComment {
+    pub author: String,
+    pub text: String,
+    pub published: String,
+    pub likes: String,
+}
+
+/// Fetch the followed-artist & editorial New Releases feed (`FEmusic_new_releases`)
+/// via InnerTube `browse`, preserving every required InnerTube header.
+pub async fn fetch_new_releases(cookies: &str) -> Result<DiscoverHome, String> {
+    let body = build_browse_body(Some(super::browse::NEW_RELEASES));
+    let url = format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?prettyPrint=false");
+    let raw = post(&url, &body, cookies).await?;
+    if !cookies.is_empty() && super::innertube::answered_signed_out(&raw) {
+        return Err(super::innertube::SIGNED_OUT.to_string());
+    }
+    Ok(parse_initial(&raw))
+}
+
+/// Fetch top comments for a YouTube Music video via InnerTube `next` (preserving all headers).
+pub async fn fetch_track_comments(
+    video_id: &str,
+    cookies: &str,
+) -> Result<Vec<YtTrackComment>, String> {
+    let mut body = build_browse_body(None);
+    body["videoId"] = json!(video_id);
+    let url = format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/next?prettyPrint=false");
+    let raw = post(&url, &body, cookies).await?;
+    if !cookies.is_empty() && super::innertube::answered_signed_out(&raw) {
+        return Err(super::innertube::SIGNED_OUT.to_string());
+    }
+    let mut out = Vec::new();
+    collect_comment_renderers(&raw, &mut out);
+    Ok(out)
+}
+
+fn collect_comment_renderers(val: &Value, out: &mut Vec<YtTrackComment>) {
+    match val {
+        Value::Object(map) => {
+            if let Some(cr) = map.get("commentRenderer") {
+                let author = cr
+                    .pointer("/authorText/simpleText")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let text = cr
+                    .pointer("/contentText/runs")
+                    .and_then(Value::as_array)
+                    .map(|runs| {
+                        runs.iter()
+                            .filter_map(|r| r.get("text").and_then(Value::as_str))
+                            .collect::<String>()
+                    })
+                    .unwrap_or_default();
+                let published = cr
+                    .pointer("/publishedTimeText/runs/0/text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let likes = cr
+                    .pointer("/voteCount/simpleText")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                if !text.trim().is_empty() {
+                    out.push(YtTrackComment {
+                        author,
+                        text,
+                        published,
+                        likes,
+                    });
+                }
+            }
+            for child in map.values() {
+                collect_comment_renderers(child, out);
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                collect_comment_renderers(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod link_tests {
     use super::{LinkKind, PageLink};
