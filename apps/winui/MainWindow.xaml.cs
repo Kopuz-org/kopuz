@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherQueueTimer _boundsTimer;
     private readonly UISettings _colors = new();
     private readonly AccessibilitySettings _accessibility = new();
+    private bool _lastHighContrast = global::Kopuz.Theme.HighContrast;
     private CancellationTokenSource? _suggestions;
     private int _jobsGeneration;
     private NowPlayingView? _nowPlaying;
@@ -94,7 +95,6 @@ public sealed partial class MainWindow : Window
         _theme = ReadTheme();
         ApplyTheme();
         _colors.ColorValuesChanged += OnColorsChanged;
-        _accessibility.HighContrastChanged += OnHighContrastChanged;
         Session.ConfigChanged += OnSessionConfigChanged;
 
         Daemon.PropertyChanged += OnDaemonChanged;
@@ -400,8 +400,13 @@ public sealed partial class MainWindow : Window
         catch (COMException) { }
     }
 
-    private void OnColorsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() => ApplyTheme());
-    private void OnHighContrastChanged(AccessibilitySettings sender, object args) => DispatcherQueue.TryEnqueue(() => ApplyTheme(force: true));
+    private void OnColorsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() =>
+    {
+        var hc = global::Kopuz.Theme.HighContrast;
+        var force = hc != _lastHighContrast;
+        _lastHighContrast = hc;
+        ApplyTheme(force: force);
+    });
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
@@ -409,7 +414,6 @@ public sealed partial class MainWindow : Window
         SaveWindowBounds();
         _closed = true;
         _colors.ColorValuesChanged -= OnColorsChanged;
-        _accessibility.HighContrastChanged -= OnHighContrastChanged;
         Session.ConfigChanged -= OnSessionConfigChanged;
         Session.SourceChanged -= UpdateSource;
         Session.PlaylistsChanged -= UpdatePlaylists;
