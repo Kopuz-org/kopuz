@@ -34,7 +34,7 @@ Rectangle {
         .filter(page => !(page.label && page.label.value === "home"))
         .map(page => ({ id: "page:" + page.id, icon: Api.glyph(page.icon, "explore"), label: Api.text(page.label), page: page }))
 
-    readonly property bool headerToggle: Desktop.gnome && Nav.hasBar
+    readonly property bool headerToggle: (Desktop.gnome || Desktop.mac) && Nav.hasBar
     readonly property bool hideToggleRow: headerToggle || (Nav.hasBar && UiPrefs.locked("railExpanded"))
 
     ColumnLayout {
@@ -83,6 +83,7 @@ Rectangle {
             Controls.ScrollBar.vertical: ThemedScrollBar {
                 id: indicator
                 surface: rail.color
+                policy: rail.expanded ? Controls.ScrollBar.AsNeeded : Controls.ScrollBar.AlwaysOff
             }
             Layout.fillWidth: true
             Layout.fillHeight: true

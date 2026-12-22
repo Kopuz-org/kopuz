@@ -25,7 +25,7 @@ Popup {
     padding: 24
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     property bool counted: false
-    onOpened: {
+    onAboutToShow: {
         if (!counted) {
             counted = true
             Nav.openPopups += 1
@@ -92,7 +92,7 @@ Popup {
         }
         Flickable {
             id: scroller
-            property Wheel wheel: Wheel { flick: scroller }
+            property Wheel wheel: Wheel { flick: scroller; inPopup: true }
             ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainerHigh }
             Layout.fillWidth: true
             Layout.fillHeight: true

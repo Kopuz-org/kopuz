@@ -68,9 +68,26 @@ Popup {
         field.forceActiveFocus()
     }
 
+    property bool counted: false
+    onAboutToShow: {
+        if (!counted) {
+            counted = true
+            Nav.openPopups += 1
+        }
+    }
     onClosed: {
         targetRow = null
         playlistActions = []
+        if (counted) {
+            counted = false
+            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+        }
+    }
+    Component.onDestruction: {
+        if (counted) {
+            counted = false
+            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+        }
     }
 
     function show(seed) {
@@ -485,7 +502,7 @@ Popup {
             clip: true
             model: box.rows
             boundsBehavior: Flickable.StopAtBounds
-            property Wheel wheel: Wheel { flick: list }
+            property Wheel wheel: Wheel { flick: list; inPopup: true }
             ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainerHigh }
 
             delegate: Loader {

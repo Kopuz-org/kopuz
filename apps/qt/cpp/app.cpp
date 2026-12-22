@@ -2,6 +2,13 @@
 #include "open_requests.h"
 
 #include <QtCore/QEvent>
+#ifdef Q_OS_MACOS
+#include <QtCore/QTimer>
+#include <QtGui/QWindow>
+#include <QtQml/QQmlProperty>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 #ifdef Q_OS_LINUX
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
@@ -40,6 +47,37 @@ namespace {
 
 QQmlApplicationEngine *g_engine = nullptr;
 
+#ifdef Q_OS_MACOS
+void applyMacTitlebar(QObject *root)
+{
+    if (QApplication::platformName() != "cocoa")
+        return;
+    const bool extended = root->property("macTitlebar").toBool();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    // Main reserves room beside the traffic lights, not below the whole titlebar.
+    // Re-apply after SafeArea updates on expose/fullscreen transitions because
+    // setting 0 while topPadding is still 0 is a no-op in QQuickControl.
+    if (extended && root->property("topPadding").toDouble() != 0.0)
+        root->setProperty("topPadding", 0.0);
+#endif
+    auto *window = qobject_cast<QWindow *>(root);
+    if (!window)
+        return;
+    auto *view = reinterpret_cast<id>(window->winId());
+    if (!view)
+        return;
+    using MsgId = id (*)(id, SEL);
+    auto *nsWindow = reinterpret_cast<MsgId>(objc_msgSend)(view, sel_registerName("window"));
+    if (!nsWindow)
+        return;
+    // NSWindowTitleHidden = 1 hides the native title beside the traffic lights
+    // while keeping the title in Mission Control and the Window menu.
+    using MsgSetLong = void (*)(id, SEL, long);
+    reinterpret_cast<MsgSetLong>(objc_msgSend)(
+        nsWindow, sel_registerName("setTitleVisibility:"), extended ? 1L : 0L);
+}
+#endif
+
 class DesktopHints final : public QObject {
 public:
     void attach(QObject *root)
@@ -55,8 +93,12 @@ public:
                     QMetaObject::invokeMethod(root, "reopen");
             });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-            // Main reserves room beside the traffic lights, not below the whole titlebar.
-            root->setProperty("topPadding", 0);
+            auto *sync = new QTimer(root);
+            sync->setSingleShot(true);
+            connect(sync, &QTimer::timeout, root, [root] { applyMacTitlebar(root); });
+            QQmlProperty(root, "topPadding").connectNotifySignal(sync, SLOT(start()));
+            QQmlProperty(root, "macTitlebar").connectNotifySignal(sync, SLOT(start()));
+            applyMacTitlebar(root);
 #endif
         }
 #endif
@@ -213,6 +255,13 @@ public:
     bool eventFilter(QObject *window, QEvent *event) override
     {
         switch (event->type()) {
+#ifdef Q_OS_MACOS
+        case QEvent::Expose:
+        case QEvent::Show:
+        case QEvent::WindowStateChange:
+            applyMacTitlebar(window);
+            break;
+#endif
 #ifdef KOPUZ_WAYLAND_FRAME
         case QEvent::Expose:
         case QEvent::Resize:

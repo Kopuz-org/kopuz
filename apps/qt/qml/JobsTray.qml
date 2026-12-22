@@ -63,7 +63,7 @@ Controls.Popup {
             contentHeight: rows.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            property Wheel wheel: Wheel { flick: scroller }
+            property Wheel wheel: Wheel { flick: scroller; inPopup: true }
             Controls.ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainerHigh }
             ColumnLayout {
                 id: rows

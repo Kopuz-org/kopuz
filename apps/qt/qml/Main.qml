@@ -314,6 +314,25 @@ ApplicationWindow {
         modal: true
         focus: true
         padding: 0
+        property bool counted: false
+        onAboutToShow: {
+            if (!counted) {
+                counted = true
+                Nav.openPopups += 1
+            }
+        }
+        onClosed: {
+            if (counted) {
+                counted = false
+                Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+            }
+        }
+        Component.onDestruction: {
+            if (counted) {
+                counted = false
+                Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+            }
+        }
         Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, 0.45) }
         x: scene.x + (contentArea.rightPanel ? scene.width - width - Theme.paneGap : Theme.paneGap)
         y: scene.y + contentArea.y * window.uiScale + Theme.paneGap

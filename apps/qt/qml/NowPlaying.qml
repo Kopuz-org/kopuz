@@ -83,10 +83,10 @@ Rectangle {
             else player.choose(name)
         }
     }
-    Shortcut { sequence: "Ctrl+="; enabled: player.visible; onActivated: Store.setNowPlayingScale(Store.nowPlayingScale + 0.1) }
-    Shortcut { sequence: "Ctrl++"; enabled: player.visible; onActivated: Store.setNowPlayingScale(Store.nowPlayingScale + 0.1) }
-    Shortcut { sequence: "Ctrl+-"; enabled: player.visible; onActivated: Store.setNowPlayingScale(Store.nowPlayingScale - 0.1) }
-    Shortcut { sequence: "Ctrl+0"; enabled: player.visible; onActivated: Store.setNowPlayingScale(1) }
+    Shortcut { sequence: "Ctrl+="; enabled: player.visible && player.stageWindow; onActivated: Store.setNowPlayingScale(Store.nowPlayingScale + 0.1) }
+    Shortcut { sequence: "Ctrl++"; enabled: player.visible && player.stageWindow; onActivated: Store.setNowPlayingScale(Store.nowPlayingScale + 0.1) }
+    Shortcut { sequence: "Ctrl+-"; enabled: player.visible && player.stageWindow; onActivated: Store.setNowPlayingScale(Store.nowPlayingScale - 0.1) }
+    Shortcut { sequence: "Ctrl+0"; enabled: player.visible && player.stageWindow; onActivated: Store.setNowPlayingScale(1) }
 
     MouseArea {
         anchors.fill: parent

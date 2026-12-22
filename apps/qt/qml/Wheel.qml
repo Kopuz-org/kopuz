@@ -1,9 +1,20 @@
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 
 MouseArea {
     id: wheel
     required property Flickable flick
     property bool horizontal: false
+    property bool inPopup: false
+    function insideOverlay() {
+        const overlay = Controls.Overlay.overlay
+        if (!overlay)
+            return false
+        for (let item = flick; item; item = item.parent)
+            if (item === overlay)
+                return true
+        return false
+    }
     readonly property real step: metrics.lineSpacing * Application.styleHints.wheelScrollLines
     readonly property Wheel enclosing: {
         if (horizontal) {
@@ -41,7 +52,7 @@ MouseArea {
     z: -1
     Component.onCompleted: {
         parent = flick
-        flick.interactive = Qt.binding(() => Desktop.touchNavigation)
+        flick.interactive = Qt.binding(() => Desktop.touchNavigation && (wheel.inPopup || Nav.openPopups === 0 || wheel.insideOverlay()))
     }
     Connections {
         target: wheel.flick
@@ -90,6 +101,11 @@ MouseArea {
 
     onWheel: event => route(event)
     function route(event) {
+        if (Nav.openPopups > 0 && !inPopup && !insideOverlay()) {
+            glide.stop()
+            event.accepted = true
+            return
+        }
         const owner = enclosing || wheel
         const phased = event.phase !== Qt.NoScrollPhase
         const pixels = (event.pixelDelta.x || event.pixelDelta.y)

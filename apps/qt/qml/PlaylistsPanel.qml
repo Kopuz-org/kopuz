@@ -32,6 +32,15 @@ PaneSurface {
             UiPrefs.set("panel", false)
     }
     signal navigated()
+    function monogram(text) {
+        const parts = (text || "").trim().split(/\s+/).filter(Boolean)
+        if (!parts.length)
+            return ""
+        if (parts.length > 1)
+            return (Array.from(parts[0])[0] + Array.from(parts[1])[0]).toLocaleUpperCase()
+        return Array.from(parts[0]).slice(0, 2).join("").toLocaleUpperCase()
+    }
+
     function openRow(row) {
         Store.rowOpen(row)
         navigated()
@@ -80,7 +89,10 @@ PaneSurface {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.spacing.small
+        anchors.topMargin: Theme.spacing.small
+        anchors.bottomMargin: Theme.spacing.small
+        anchors.leftMargin: panel.collapsed ? Theme.unit : Theme.spacing.small
+        anchors.rightMargin: anchors.leftMargin
         spacing: Theme.unit
 
         PanelToggle {
@@ -134,12 +146,16 @@ PaneSurface {
             Layout.fillHeight: true
             Layout.minimumHeight: 0
             clip: true
+            spacing: panel.collapsed ? 6 : 0
             boundsBehavior: Flickable.StopAtBounds
             activeFocusOnTab: count > 0
             keyNavigationEnabled: false
             property Wheel wheel: Wheel { flick: list }
             bottomMargin: contentHeight > height ? Theme.spacing.normal : 0
-            Controls.ScrollBar.vertical: ThemedScrollBar { id: panelBar }
+            Controls.ScrollBar.vertical: ThemedScrollBar {
+                id: panelBar
+                policy: panel.collapsed ? Controls.ScrollBar.AlwaysOff : Controls.ScrollBar.AsNeeded
+            }
             model: panel.rows
             Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event)
             Keys.onPressed: event => {
@@ -190,8 +206,12 @@ PaneSurface {
                     : Api.t("playlist_track_count", { count: modelData.playlist.trackKeys?.length || 0 })
                 readonly property bool selected: panel.selected(modelData)
                 readonly property bool covers: UiPrefs.values.playlistCovers
-                readonly property var art: !covers ? null : modelData.playlist?.artwork
-                    || (pin && panel.artwork.get(pin.kind + ":" + pin.id)) || null
+                readonly property var art: (covers || panel.collapsed)
+                    ? modelData.playlist?.artwork || (pin && panel.artwork.get(pin.kind + ":" + pin.id)) || null
+                    : null
+                readonly property string iconName: Store.rowIcon(modelData)
+                readonly property string initials: panel.monogram(title)
+                readonly property bool showInitials: panel.collapsed && !art && !modelData.folder && !pin && iconName === "playlist" && initials.length > 0
                 readonly property string dragKind: pin ? "panel-pin" : "panel-entry"
                 width: list.width
                 Component.onCompleted: if (covers) panel.fetchArt(pin)
@@ -213,20 +233,51 @@ PaneSurface {
                 Rectangle {
                     id: cell
                     objectName: "panelRow." + row.index
-                    width: parent.width
-                    height: Math.max(Theme.navRowHeight, rowContent.implicitHeight + Theme.unit)
-                    radius: Theme.material ? (panel.compactRail ? Theme.rounding.large : height / 2) : Theme.rounding.normal
+                    readonly property real tileSize: Math.min(parent.width, 44)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: panel.collapsed ? tileSize : parent.width
+                    height: panel.collapsed ? tileSize : Math.max(Theme.navRowHeight, rowContent.implicitHeight + Theme.unit)
+                    radius: panel.collapsed
+                        ? (row.pin?.kind === "artist" ? width / 2 : Theme.rounding.normal)
+                        : (Theme.material ? height / 2 : Theme.rounding.normal)
                     readonly property color ink: row.selected && Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     readonly property color detail: row.selected ? ink : Theme.m3onSurfaceVariant
-                    color: row.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : Theme.alpha(Theme.surface, 0)
-                    border.width: Desktop.keyboardNavigation && list.activeFocus && list.currentIndex === row.index ? Theme.unit / 3 : 0
+                    color: row.selected
+                        ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh)
+                        : (panel.collapsed && !row.art ? Theme.surfaceContainerHigh : Theme.alpha(Theme.surface, 0))
+                    border.width: Desktop.keyboardNavigation && list.activeFocus && list.currentIndex === row.index
+                        ? Theme.unit / 3
+                        : (panel.collapsed && row.selected && !!row.art ? 2 : 0)
                     border.color: Theme.primaryIndicator
+                    Cover {
+                        id: tileArt
+                        visible: panel.collapsed && !!row.art
+                        anchors.fill: parent
+                        artwork: row.art
+                        radius: cell.radius
+                    }
+                    AppText {
+                        visible: row.showInitials
+                        anchors.centerIn: parent
+                        text: row.initials
+                        color: row.selected ? cell.ink : Theme.m3onSurfaceVariant
+                        font.pixelSize: Theme.font.normal
+                        font.weight: Font.DemiBold
+                    }
+                    Icon {
+                        visible: panel.collapsed && !row.art && !row.showInitials
+                        anchors.centerIn: parent
+                        name: row.iconName
+                        size: Theme.navIcon
+                        color: row.selected ? cell.ink : Theme.m3onSurfaceVariant
+                    }
                     GridLayout {
                         id: rowContent
+                        visible: !panel.collapsed
                         anchors.fill: parent
-                        anchors.leftMargin: panel.compactRail ? Theme.unit : panel.collapsed ? 0 : Theme.navInset
+                        anchors.leftMargin: Theme.navInset
                         anchors.rightMargin: anchors.leftMargin
-                        columns: panel.compactRail ? 1 : 3
+                        columns: 3
                         columnSpacing: Theme.material ? Theme.spacing.normal : Theme.spacing.smaller
                         rowSpacing: 0
                         Cover {
@@ -241,13 +292,12 @@ PaneSurface {
                         Icon {
                             visible: !row.art
                             Layout.alignment: Qt.AlignHCenter
-                            name: Store.rowIcon(row.modelData)
+                            name: row.iconName
                             size: Theme.navIcon
                             color: cell.detail
                         }
                         ColumnLayout {
                             id: labels
-                            visible: !panel.collapsed
                             Layout.fillWidth: true
                             spacing: 0
                             AppText {
@@ -267,17 +317,7 @@ PaneSurface {
                             }
                         }
                         AppText {
-                            visible: panel.compactRail
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            text: row.title
-                            horizontalAlignment: Text.AlignHCenter
-                            font.pixelSize: Theme.font.smaller
-                            color: cell.ink
-                            elide: Text.ElideRight
-                        }
-                        AppText {
-                            visible: !Theme.material && !panel.collapsed && !row.pin
+                            visible: !Theme.material && !row.pin
                             text: row.modelData.folder?.playlistIds?.length ?? row.modelData.playlist?.trackKeys?.length ?? 0
                             color: cell.detail
                             font.pixelSize: Theme.font.smaller
@@ -297,7 +337,7 @@ PaneSurface {
                         }
                         onClicked: mouse => {
                             if (mouse.button === Qt.RightButton)
-                                Nav.menu(Store.rowMenu(row.modelData), cell, mouse.x, mouse.y, art, row.title)
+                                Nav.menu(Store.rowMenu(row.modelData), cell, mouse.x, mouse.y, panel.collapsed ? tileArt : art, row.title)
                         }
                         onActivated: panel.openRow(row.modelData)
                         Tooltip { shown: (panel.collapsed || !Theme.material) && hover.containsMouse; text: row.title + " · " + row.detail }

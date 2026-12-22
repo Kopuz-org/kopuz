@@ -108,4 +108,21 @@ TestCase {
         findChild(shelf, "shelfBack").clicked()
         compare(list.contentX, start)
     }
+
+    Component { id: popupMenu; Menu {} }
+    function test_popupBlocksBackgroundScroll() {
+        const page = createTemporaryObject(sample, test)
+        const menu = createTemporaryObject(popupMenu, test)
+        waitForRendering(page)
+        const before = page.contentY
+        menu.entries = [{ label: "One", action: () => {} }, { label: "Two", action: () => {} }]
+        menu.open()
+        tryVerify(() => Nav.openPopups > 0)
+        mouseWheel(page, page.width / 2, page.height / 2, 0, -120, Qt.NoButton)
+        compare(page.contentY, before)
+        menu.close()
+        tryVerify(() => Nav.openPopups === 0)
+        mouseWheel(page, page.width / 2, page.height / 2, 0, -120, Qt.NoButton)
+        verify(page.contentY > before)
+    }
 }

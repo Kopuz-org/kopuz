@@ -167,8 +167,9 @@ SettingsPane {
         }
         SettingChoice {
             title: Api.t("interface_scale")
+            subtitle: Api.t("interface_scale_description")
             preference: "scale"
-            readonly property var presets: [80, 90, 100, 110, 125, 140]
+            readonly property var presets: UiPrefs.scaleSteps
             options: (presets.includes(value) ? presets : [value].concat(presets))
                 .map(size => ({ value: size, label: size + "%" }))
         }

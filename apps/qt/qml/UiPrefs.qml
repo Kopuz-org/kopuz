@@ -114,6 +114,17 @@ QtObject {
     function playerHeight(width) {
         return barHeight + (stackedPlayer(width) ? Math.ceil(Theme.spacing.large * 2.5 * barScale) : 0)
     }
+    readonly property var scaleSteps: [80, 90, 100, 110, 125, 140]
+    function stepScale(delta) {
+        if (locked("scale"))
+            return
+        const current = values.scale
+        const target = delta > 0
+            ? scaleSteps.find(step => step > current) ?? scaleSteps[scaleSteps.length - 1]
+            : scaleSteps.slice().reverse().find(step => step < current) ?? scaleSteps[0]
+        if (target !== current)
+            set("scale", target)
+    }
     readonly property int pageLimit: values.pageWidth === "standard" ? 1400 : values.pageWidth === "wide" ? 1920 : 100000
     readonly property string quality: {
         const track = Store.track

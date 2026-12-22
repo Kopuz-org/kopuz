@@ -8,14 +8,14 @@ Rectangle {
     property bool dragWindow: false
     property bool interactive: true
     readonly property bool integrated: Desktop.gnome && Desktop.titlebar === "custom"
-    implicitHeight: integrated ? Math.max(47, Theme.font.larger + 24) : 64
+    implicitHeight: integrated ? Math.max(47, Theme.font.larger + 24) : Desktop.mac ? Math.max(52, Theme.font.larger + 28) : 64
 
     WindowDrag { visible: bar.dragWindow }
 
     RowLayout {
         enabled: bar.interactive
         anchors.fill: parent
-        anchors.leftMargin: 20
+        anchors.leftMargin: Desktop.mac ? 12 : 20
         anchors.rightMargin: 20
         spacing: 4
 

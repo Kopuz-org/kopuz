@@ -139,4 +139,22 @@ TestCase {
         verify(sheet.opened)
         sheet.close()
     }
+    function test_zoom() {
+        Nav.nowPlaying = false
+        compare(UiPrefs.values.scale, 100)
+        Commands.run("view.zoom_in")
+        compare(UiPrefs.values.scale, 110)
+        Commands.run("view.zoom_in")
+        compare(UiPrefs.values.scale, 125)
+        Commands.run("view.zoom_out")
+        compare(UiPrefs.values.scale, 110)
+        Commands.run("view.zoom_reset")
+        compare(UiPrefs.values.scale, 100)
+        Nav.nowPlaying = true
+        Commands.run("view.zoom_in")
+        verify(Store.nowPlayingScale > 1)
+        Commands.run("view.zoom_reset")
+        compare(Store.nowPlayingScale, 1)
+        Nav.nowPlaying = false
+    }
 }

@@ -9,13 +9,13 @@ Popup {
     property int current: -1
     property bool counted: false
     onEntriesChanged: current = -1
-    onOpened: {
+    onAboutToShow: {
         if (!counted) {
             counted = true
             Nav.openPopups += 1
         }
-        scroller.forceActiveFocus()
     }
+    onOpened: scroller.forceActiveFocus()
     onClosed: {
         // Destroy delegates before Qt tears down the popup's window.
         entries = []
@@ -109,7 +109,7 @@ Popup {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
-        property Wheel wheel: Wheel { flick: scroller }
+        property Wheel wheel: Wheel { flick: scroller; inPopup: true }
         ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainer }
         focus: true
         Accessible.role: Accessible.PopupMenu
