@@ -30,6 +30,117 @@ struct Row {
     offset: usize,
 }
 
+/// Whether a byte slice begins with or predominantly uses a right-to-left script
+/// (Arabic, Hebrew, Syriac, Thaana, NKo, or RTL presentation forms).
+fn is_rtl_text(text: &str) -> bool {
+    for ch in text.chars() {
+        let cp = ch as u32;
+        let rtl = matches!(cp, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF);
+        if rtl {
+            return true;
+        }
+        if ch.is_alphabetic() {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether `ch` continues the preceding glyph cluster (combining marks, Indic viramas/matras,
+/// Arabic tashkeel, ZWJ/ZWNJ, variation selectors) so syllable bounds never split a ligature.
+fn is_cluster_continuation(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x0300..=0x036F
+            | 0x0591..=0x05C7
+            | 0x0610..=0x061A
+            | 0x064B..=0x065F
+            | 0x0670
+            | 0x06D6..=0x06ED
+            | 0x0900..=0x0903
+            | 0x093A..=0x094F
+            | 0x0951..=0x0957
+            | 0x0962..=0x0963
+            | 0x0981..=0x0983
+            | 0x09BC..=0x09CD
+            | 0x0A01..=0x0A03
+            | 0x0A3C..=0x0A4D
+            | 0x0A81..=0x0A83
+            | 0x0ABC..=0x0ACD
+            | 0x0AE2..=0x0AE3
+            | 0x0B01..=0x0B03
+            | 0x0B3C..=0x0B4D
+            | 0x0B82..=0x0BCD
+            | 0x0C00..=0x0C04
+            | 0x0C3E..=0x0C4D
+            | 0x0C81..=0x0C83
+            | 0x0CBC..=0x0CCD
+            | 0x0D00..=0x0D03
+            | 0x0D3B..=0x0D4D
+            | 0x0E31
+            | 0x0E34..=0x0E3A
+            | 0x0E47..=0x0E4E
+            | 0x200C..=0x200D
+            | 0xFE00..=0xFE0F
+    )
+}
+
+/// Whether `ch` is an Indic halant / virama or ZWJ that binds to the *following* consonant
+/// to form a conjunct ligature.
+fn binds_following_cluster(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x094D | 0x09CD | 0x0A4D | 0x0ACD | 0x0B4D | 0x0BCD | 0x0C4D | 0x0CCD | 0x0D4D | 0x200D
+    )
+}
+
+/// Snap a syllable byte range to valid UTF-8 and Indic/Arabic/ligature cluster boundaries.
+fn snap_cluster_range(source: &str, range: &Range<usize>) -> Range<usize> {
+    let len = source.len();
+    let mut start = range.start.min(len);
+    let mut end = range.end.min(len);
+    while start > 0 && !source.is_char_boundary(start) {
+        start -= 1;
+    }
+    while end < len && !source.is_char_boundary(end) {
+        end += 1;
+    }
+    while start > 0 {
+        let Some(ch) = source[start..].chars().next() else {
+            break;
+        };
+        let prev_binds = source[..start]
+            .chars()
+            .next_back()
+            .is_some_and(binds_following_cluster);
+        if is_cluster_continuation(ch) || prev_binds {
+            start -= source[..start]
+                .chars()
+                .next_back()
+                .map_or(0, char::len_utf8);
+        } else {
+            break;
+        }
+    }
+    while end < len {
+        let Some(ch) = source[end..].chars().next() else {
+            break;
+        };
+        let prev_binds = source[..end]
+            .chars()
+            .next_back()
+            .is_some_and(binds_following_cluster);
+        if is_cluster_continuation(ch) || prev_binds {
+            end += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    start..end.max(start)
+}
+
 pub struct KaraokeText {
     text: StyledText,
     source: SharedString,
@@ -97,25 +208,74 @@ impl KaraokeText {
         (rows, height)
     }
 
-    /// Where a syllable's glyphs sit, one box per row it spans.
-    fn segments(range: &Range<usize>, rows: &[Row], height: Pixels) -> Vec<Bounds<Pixels>> {
+    /// Where a syllable's glyphs sit, one box per row it spans, plus whether the run flows RTL.
+    fn segments(
+        source: &str,
+        range: &Range<usize>,
+        rows: &[Row],
+        height: Pixels,
+    ) -> (Vec<Bounds<Pixels>>, bool) {
+        let snapped = snap_cluster_range(source, range);
+        let mut rtl = is_rtl_text(&source[snapped.clone()]);
         let mut segments = Vec::new();
         for row in rows {
-            let start = range.start.max(row.range.start);
-            let end = range.end.min(row.range.end);
+            let start = snapped.start.max(row.range.start);
+            let end = snapped.end.min(row.range.end);
             if start >= end {
                 continue;
             }
-            let from = row.shaped.x_for_index(start - row.offset);
-            let to = row.shaped.x_for_index(end - row.offset);
-            if to > from {
+            let rel_start = start - row.offset;
+            let rel_end = end - row.offset;
+            // Scan shaped glyph positions directly so RTL/BiDi runs map to their true visual bounds.
+            let visual_glyphs: Vec<(usize, Pixels)> = row
+                .shaped
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(|g| (g.index, g.position.x)))
+                .collect();
+            let mut min_x: Option<Pixels> = None;
+            let mut max_x: Option<Pixels> = None;
+            let mut prev_matched_idx: Option<usize> = None;
+            for (pos, &(g_idx, gx)) in visual_glyphs.iter().enumerate() {
+                if g_idx >= rel_start && g_idx < rel_end {
+                    let next_x = visual_glyphs
+                        .get(pos + 1)
+                        .map(|&(_, nx)| nx)
+                        .unwrap_or(row.shaped.width);
+                    let (g_left, g_right) = if next_x >= gx {
+                        (gx, next_x)
+                    } else {
+                        (next_x, gx)
+                    };
+                    min_x = Some(min_x.map_or(g_left, |cur| cur.min(g_left)));
+                    max_x = Some(max_x.map_or(g_right, |cur| cur.max(g_right)));
+                    if let Some(prev) = prev_matched_idx
+                        && g_idx < prev
+                    {
+                        rtl = true;
+                    }
+                    prev_matched_idx = Some(g_idx);
+                }
+            }
+            let (left, right) = match (min_x, max_x) {
+                (Some(l), Some(r)) if r > l => (l, r),
+                _ => {
+                    let from = row.shaped.x_for_index(rel_start);
+                    let to = row.shaped.x_for_index(rel_end);
+                    if to < from {
+                        rtl = true;
+                    }
+                    if to >= from { (from, to) } else { (to, from) }
+                }
+            };
+            if right > left {
                 segments.push(Bounds::new(
-                    point(row.x + from - row.left, row.y),
-                    size(to - from, height),
+                    point(row.x + left - row.left, row.y),
+                    size(right - left, height),
                 ));
             }
         }
-        segments
+        (segments, rtl)
     }
 
     /// The lit boxes and the alpha each is painted at: solid up to the wipe's edge, then a stepped feather.
@@ -125,10 +285,10 @@ impl KaraokeText {
             if syllable.fill <= 0. {
                 continue;
             }
-            let segments = Self::segments(&syllable.range, rows, height);
+            let (segments, rtl) = Self::segments(&self.source, &syllable.range, rows, height);
             for (from, to, alpha) in feather(syllable.fill) {
                 masks.extend(
-                    span_segments(&segments, from, to)
+                    span_segments_dir(&segments, from, to, rtl)
                         .into_iter()
                         .map(|mask| (mask, alpha)),
                 );
@@ -171,7 +331,13 @@ fn feather(fill: f32) -> Vec<(f32, f32, f32)> {
 }
 
 /// The part of the row boxes lying between `from` and `to`, as shares of their combined width.
-fn span_segments(segments: &[Bounds<Pixels>], from: f32, to: f32) -> Vec<Bounds<Pixels>> {
+/// When `rtl` is true (Arabic, Hebrew, Syriac, Thaana), fill sweeps from the right edge leftward.
+fn span_segments_dir(
+    segments: &[Bounds<Pixels>],
+    from: f32,
+    to: f32,
+    rtl: bool,
+) -> Vec<Bounds<Pixels>> {
     let total = segments
         .iter()
         .map(|segment| segment.size.width)
@@ -186,13 +352,21 @@ fn span_segments(segments: &[Bounds<Pixels>], from: f32, to: f32) -> Vec<Bounds<
             let left = from.max(start);
             let right = to.min(walked);
             (right > left).then(|| {
-                Bounds::new(
-                    point(segment.origin.x + left - start, segment.origin.y),
-                    size(right - left, segment.size.height),
-                )
+                let width = right - left;
+                let x = if rtl {
+                    segment.origin.x + segment.size.width - (right - start)
+                } else {
+                    segment.origin.x + left - start
+                };
+                Bounds::new(point(x, segment.origin.y), size(width, segment.size.height))
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+fn span_segments(segments: &[Bounds<Pixels>], from: f32, to: f32) -> Vec<Bounds<Pixels>> {
+    span_segments_dir(segments, from, to, false)
 }
 
 #[cfg(test)]
@@ -318,6 +492,36 @@ mod tests {
         assert_eq!(later[1].size.width, px(20.));
         assert!(filled_segments(&rows, 0.).is_empty());
         assert_eq!(filled_segments(&rows, 1.), rows);
+    }
+
+    #[test]
+    fn rtl_arabic_syllables_wipe_right_to_left() {
+        assert!(is_rtl_text("مرحبا بالعالم"));
+        assert!(!is_rtl_text("Hello world"));
+        let seg = [Bounds::new(
+            point(px(10.), px(20.)),
+            size(px(100.), px(24.)),
+        )];
+        let half = span_segments_dir(&seg, 0., 0.5, true);
+        assert_eq!(half.len(), 1);
+        assert_eq!(half[0].origin.x, px(60.));
+        assert_eq!(half[0].size.width, px(50.));
+    }
+
+    #[test]
+    fn indic_conjunct_and_arabic_diacritic_clusters_stay_intact() {
+        // Devanagari "क्ष" (क + ् + ष) must not split across the virama.
+        let hindi = "नमस्ते क्ष";
+        let ksha_start = hindi.find('क').unwrap();
+        let virama_end = ksha_start + 'क'.len_utf8() + '\u{094D}'.len_utf8();
+        let snapped = snap_cluster_range(hindi, &(ksha_start..virama_end));
+        assert_eq!(&hindi[snapped], "क्ष");
+
+        // Arabic base letter + fatha diacritic stays grouped together.
+        let arabic = "سَلام";
+        let base_end = 'س'.len_utf8();
+        let snapped_ar = snap_cluster_range(arabic, &(0..base_end));
+        assert_eq!(&arabic[snapped_ar], "سَ");
     }
 
     #[test]

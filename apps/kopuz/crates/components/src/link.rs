@@ -201,9 +201,12 @@ impl RenderOnce for Link {
         let before = self.before;
         let stop = self.stop;
         let auto_tooltip = self.tooltip.or_else(|| self.label.clone());
+        let a11y_label = auto_tooltip.clone();
         let track_hover = motion::track(pointer);
         div()
             .id(self.id)
+            .when(live, |link| link.role(gpui_kit::Role::Link))
+            .when_some(a11y_label, |link, label| link.aria_label(label))
             .refine_style(&self.style)
             .when_some(ink, |link, ink| link.text_color(ink))
             .when(lit && self.underline, |link| link.underline())
