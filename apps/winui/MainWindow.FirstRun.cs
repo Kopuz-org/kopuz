@@ -1,4 +1,6 @@
+using Grpc.Core;
 using Kopuz.Controls;
+using Kopuz.V1;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
 
@@ -8,12 +10,19 @@ public sealed partial class MainWindow
 {
     private bool _firstRunChecked;
     private bool _firstRunChecking;
+    private bool _logConsentChecked;
+    private bool _logConsentChecking;
     private FirstRun? _firstRun;
 
     /// <summary>Once per launch, after kopuzd answers: setup over the window if it was never done for this app.</summary>
     private async Task CheckFirstRunAsync()
     {
-        if (_firstRunChecked || _firstRunChecking) return;
+        if (_firstRunChecked)
+        {
+            await CheckLogCollectionConsentAsync();
+            return;
+        }
+        if (_firstRunChecking) return;
         _firstRunChecking = true;
         try
         {
@@ -23,10 +32,56 @@ public sealed partial class MainWindow
             if (needed is null) return;
             _firstRunChecked = true;
             if (needed.Value) ShowFirstRun();
+            else await CheckLogCollectionConsentAsync();
         }
         finally
         {
             _firstRunChecking = false;
+        }
+    }
+
+    /// <summary>Once per launch after onboarding: prompt for optional log collection if no choice has been saved yet.</summary>
+    private async Task CheckLogCollectionConsentAsync()
+    {
+        if (_closed || _firstRun is not null || _logConsentChecked || _logConsentChecking) return;
+        _logConsentChecking = true;
+        try
+        {
+            var view = await Session.Daemon.Api.GetConfigAsync(new GetConfigRequest(), cancellationToken: Session.Lifetime);
+            if (_closed || _firstRun is not null || view.Config is not { } cfg) return;
+            if (cfg.HasLogCollectionEnabled || view.Locks.Any(entry => entry.Key == SettingKey.LogCollectionEnabled))
+            {
+                _logConsentChecked = true;
+                return;
+            }
+            var body = new TextBlock { Text = WireText.Key("log_collection_prompt_body"), TextWrapping = TextWrapping.Wrap };
+            var dialog = Dialogs.Create(WireText.Key("log_collection_prompt_title"), body, WireText.Key("log_collection_enable"), "");
+            dialog.SecondaryButtonText = WireText.Key("log_collection_keep_disabled");
+            dialog.DefaultButton = ContentDialogButton.Secondary;
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+            {
+                if (await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = true } }))
+                {
+                    _logConsentChecked = true;
+                    await Session.RefreshConfigAsync();
+                }
+            }
+            else if (result == ContentDialogResult.Secondary)
+            {
+                if (await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = false } }))
+                {
+                    _logConsentChecked = true;
+                    await Session.RefreshConfigAsync();
+                }
+            }
+        }
+        catch (RpcException)
+        {
+        }
+        finally
+        {
+            _logConsentChecking = false;
         }
     }
 
@@ -58,6 +113,7 @@ public sealed partial class MainWindow
             ApplyLayout();
             _ = Session.RefreshAsync();
             Navigate(typeof(Pages.HomePage));
+            _ = CheckLogCollectionConsentAsync();
         });
         Grid.SetRow(_firstRun, 1);
         Grid.SetRowSpan(_firstRun, Math.Max(1, Root.RowDefinitions.Count - 1));

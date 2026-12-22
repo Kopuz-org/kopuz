@@ -725,9 +725,46 @@ private fun JamPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
 @Composable
 private fun AboutPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit) {
     val context = LocalContext.current
+    val view by viewModel.config.collectAsStateWithLifecycle()
     val status by produceState<K.DaemonStatus?>(null) { value = viewModel.fetch { status() } }
     val app = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
+    var editingLogUrl by remember { mutableStateOf(false) }
+    val config = view?.config
+    val enabledLock = view?.locksList?.firstOrNull { it.key == K.SettingKey.SETTING_KEY_LOG_COLLECTION_ENABLED }
+    val urlLock = view?.locksList?.firstOrNull { it.key == K.SettingKey.SETTING_KEY_LOG_COLLECTION_URL }
     ListPage(t("artist_about"), padding, onBack) {
+        if (config != null) {
+            item {
+                SettingsGroup(t("logs")) {
+                    if (enabledLock != null) {
+                        entry(
+                            t("log_collection"),
+                            lockText(enabledLock),
+                            trailing = { Icon(Icons.Rounded.Lock, null) },
+                            enabled = false,
+                        )
+                    } else {
+                        toggle(
+                            t("log_collection"),
+                            config.hasLogCollectionEnabled() && config.logCollectionEnabled,
+                            t("log_collection_description"),
+                        ) { on ->
+                            viewModel.editConfig(
+                                K.ConfigEdit.newBuilder()
+                                    .setLogCollectionEnabled(K.OptionalBool.newBuilder().setValue(on))
+                                    .build(),
+                            )
+                        }
+                    }
+                    val currentUrl = config.logCollectionUrl.ifBlank { "https://logs.kopuz.moe" }
+                    entry(
+                        t("log_collection_url"),
+                        urlLock?.let(::lockText) ?: currentUrl,
+                        enabled = urlLock == null,
+                    ) { editingLogUrl = true }
+                }
+            }
+        }
         item {
             SettingsGroup {
                 entry("Kopuz", app.versionName.orEmpty())
@@ -738,6 +775,61 @@ private fun AboutPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
                 }
             }
         }
+    }
+    if (editingLogUrl) {
+        val scope = rememberCoroutineScope()
+        var text by remember {
+            mutableStateOf(config?.logCollectionUrl?.ifBlank { "https://logs.kopuz.moe" } ?: "https://logs.kopuz.moe")
+        }
+        var saving by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { if (!saving) editingLogUrl = false },
+            title = { Text(t("log_collection_url")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(t("log_collection_url_description"), style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        text,
+                        { text = it; error = null },
+                        singleLine = true,
+                        isError = error != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    error?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !saving,
+                    onClick = {
+                        val value = text.trim().ifEmpty { "https://logs.kopuz.moe" }
+                        scope.launch {
+                            saving = true
+                            error = null
+                            viewModel.submitConfigEdit(K.ConfigEdit.newBuilder().setLogCollectionUrl(value).build())
+                                .onSuccess { outcome ->
+                                    when (outcome.outcomeCase) {
+                                        K.EditOutcome.OutcomeCase.APPLIED -> editingLogUrl = false
+                                        K.EditOutcome.OutcomeCase.INVALID -> error = outcome.invalid.reason.ifBlank { t("invalid_server_url") }
+                                        K.EditOutcome.OutcomeCase.LOCKED -> error = urlLock?.let(::lockText) ?: t("downloader_status_failed")
+                                        else -> error = t("downloader_status_failed")
+                                    }
+                                }
+                                .onFailure { err ->
+                                    error = err.message ?: t("downloader_status_failed")
+                                }
+                            saving = false
+                        }
+                    },
+                ) { Text(t("save")) }
+            },
+            dismissButton = {
+                TextButton(enabled = !saving, onClick = { editingLogUrl = false }) { Text(t("cancel")) }
+            },
+        )
     }
 }
 

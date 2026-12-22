@@ -1281,6 +1281,12 @@ impl Default for Hub {
     }
 }
 
+pub const DEFAULT_LOG_COLLECTION_URL: &str = "https://logs.kopuz.moe";
+
+fn default_log_collection_url() -> String {
+    DEFAULT_LOG_COLLECTION_URL.to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, garde::Validate)]
 #[serde(default)]
 pub struct System {
@@ -1303,6 +1309,14 @@ pub struct System {
     #[serde(default)]
     #[garde(custom(valid_listen_address))]
     pub listen_address: String,
+    /// Opt-in automatic scrubbed log & crash report collection; `None` means the user has not answered yet (disabled until opted in).
+    #[serde(default)]
+    #[garde(skip)]
+    pub log_collection_enabled: Option<bool>,
+    /// HTTPS endpoint receiving scrubbed logs when collection is enabled; empty falls back to `DEFAULT_LOG_COLLECTION_URL`.
+    #[serde(default = "default_log_collection_url")]
+    #[garde(custom(log_collection_endpoint_url))]
+    pub log_collection_url: String,
 }
 
 impl Default for System {
@@ -1313,6 +1327,8 @@ impl Default for System {
             minimize_to_tray: false,
             connectivity_check_urls: default_connectivity_check_urls(),
             listen_address: String::new(),
+            log_collection_enabled: None,
+            log_collection_url: default_log_collection_url(),
         }
     }
 }
@@ -1325,6 +1341,21 @@ impl System {
             return None;
         }
         address.parse().ok()
+    }
+
+    /// Whether optional log collection is explicitly opted in.
+    pub fn log_collection_active(&self) -> bool {
+        self.log_collection_enabled == Some(true)
+    }
+
+    /// Collector URL in effect, falling back to `DEFAULT_LOG_COLLECTION_URL` when left blank.
+    pub fn resolved_log_collection_url(&self) -> &str {
+        let url = self.log_collection_url.trim();
+        if url.is_empty() {
+            DEFAULT_LOG_COLLECTION_URL
+        } else {
+            url
+        }
     }
 }
 
@@ -1357,6 +1388,50 @@ fn http_url(value: &str, _: &()) -> garde::Result {
     match rest {
         Some(host) if !host.is_empty() && !host.starts_with('/') => Ok(()),
         _ => Err(garde::Error::new("not an http(s) address")),
+    }
+}
+
+fn log_collection_endpoint_url(value: &str, _: &()) -> garde::Result {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let parsed =
+        url::Url::parse(trimmed).map_err(|_| garde::Error::new("not a valid http(s) URL"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(garde::Error::new(
+            "log collection URL must not contain embedded credentials",
+        ));
+    }
+    if parsed.host_str().is_none() {
+        return Err(garde::Error::new("log collection URL must include a host"));
+    }
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" if log_collection_transport_allowed(trimmed) => Ok(()),
+        "http" => Err(garde::Error::new(
+            "log collection URL must use https:// unless it is on localhost",
+        )),
+        _ => Err(garde::Error::new("not an http(s) address")),
+    }
+}
+
+pub fn log_collection_transport_allowed(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    match parsed.scheme() {
+        "https" => parsed.host_str().is_some(),
+        "http" => match parsed.host() {
+            Some(url::Host::Domain(name)) => name == "localhost",
+            Some(url::Host::Ipv4(address)) => address.is_loopback(),
+            Some(url::Host::Ipv6(address)) => address.is_loopback(),
+            None => false,
+        },
+        _ => false,
     }
 }
 
@@ -1874,5 +1949,87 @@ mod tests {
             super::music_directory_of(Some(Path::new("/srv/tunes")), Some(home)),
             PathBuf::from("/srv/tunes")
         );
+    }
+
+    #[test]
+    fn log_collection_defaults_to_undecided_and_disabled() {
+        let settings = Settings::default();
+        assert_eq!(settings.system.log_collection_enabled, None);
+        assert!(!settings.system.log_collection_active());
+        assert_eq!(
+            settings.system.resolved_log_collection_url(),
+            super::DEFAULT_LOG_COLLECTION_URL
+        );
+    }
+
+    #[test]
+    fn log_collection_url_requires_https_except_loopback_and_forbids_userinfo() {
+        use garde::Validate;
+        for ok in [
+            "",
+            "https://logs.kopuz.moe",
+            "https://logs.example.org/ingest",
+            "http://localhost:8080/ingest",
+            "http://127.0.0.1:9000",
+            "http://[::1]:9000/v1/logs",
+        ] {
+            let mut settings = Settings::default();
+            settings.system.log_collection_url = ok.into();
+            assert!(settings.system.validate().is_ok(), "should accept {ok:?}");
+        }
+        for bad in [
+            "http://logs.kopuz.moe",
+            "http://192.168.1.50:8080",
+            "https://user:secret@logs.kopuz.moe",
+            "ftp://logs.kopuz.moe",
+            "not-a-url",
+        ] {
+            let mut settings = Settings::default();
+            settings.system.log_collection_url = bad.into();
+            assert!(settings.system.validate().is_err(), "should reject {bad:?}");
+        }
+    }
+
+    #[test]
+    fn log_collection_choice_persists_explicit_false_distinct_from_undecided() {
+        let dir =
+            std::env::temp_dir().join(format!("kopuz-log-consent-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.toml");
+
+        let initial = crate::store::FileLayers::read(&path).settings().unwrap();
+        assert_eq!(initial.system.log_collection_enabled, None);
+
+        let mut declined = initial.clone();
+        declined.system.log_collection_enabled = Some(false);
+        crate::store::save_settings(
+            &path,
+            &declined,
+            &[crate::SettingKey::System(
+                crate::SystemKey::LogCollectionEnabled,
+            )],
+        )
+        .unwrap();
+
+        let reloaded = crate::store::FileLayers::read(&path).settings().unwrap();
+        assert_eq!(reloaded.system.log_collection_enabled, Some(false));
+        assert!(!reloaded.system.log_collection_active());
+
+        let mut accepted = reloaded;
+        accepted.system.log_collection_enabled = Some(true);
+        crate::store::save_settings(
+            &path,
+            &accepted,
+            &[crate::SettingKey::System(
+                crate::SystemKey::LogCollectionEnabled,
+            )],
+        )
+        .unwrap();
+
+        let reloaded = crate::store::FileLayers::read(&path).settings().unwrap();
+        assert_eq!(reloaded.system.log_collection_enabled, Some(true));
+        assert!(reloaded.system.log_collection_active());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

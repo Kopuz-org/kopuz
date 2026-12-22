@@ -1118,6 +1118,53 @@ public sealed partial class SettingsPage : KopuzPage
         Card("\uE7BE", "Run setup again", "Walk through language, music, look, playback, services and privacy again.", setupAgain);
 
         Header("Troubleshooting");
+        var logCollection = new ToggleSwitch
+        {
+            IsOn = config.HasLogCollectionEnabled && config.LogCollectionEnabled,
+            OnContent = WireText.T("On"),
+            OffContent = WireText.T("Off"),
+            MinWidth = 0,
+        };
+        var revertingLogCollection = false;
+        logCollection.Toggled += async (_, _) =>
+        {
+            if (revertingLogCollection) return;
+            var wanted = logCollection.IsOn;
+            logCollection.IsEnabled = false;
+            try
+            {
+                if (await ApplyAsync(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = wanted } })) return;
+                revertingLogCollection = true;
+                logCollection.IsOn = !wanted;
+                revertingLogCollection = false;
+            }
+            finally
+            {
+                logCollection.IsEnabled = !Locked(SettingKey.LogCollectionEnabled);
+            }
+        };
+        Card("", WireText.Key("log_collection"), WireText.Key("log_collection_description"),
+            logCollection, SettingKey.LogCollectionEnabled);
+        var logUrlBox = new TextBox
+        {
+            Width = 260,
+            PlaceholderText = "https://logs.kopuz.moe",
+            Text = config.HasLogCollectionUrl && config.LogCollectionUrl.Length > 0 ? config.LogCollectionUrl : "https://logs.kopuz.moe",
+        };
+        var saveLogUrl = new Button { Content = WireText.T("Save") };
+        saveLogUrl.Click += (_, _) =>
+        {
+            var value = logUrlBox.Text.Trim();
+            if (value.Length == 0)
+            {
+                value = "https://logs.kopuz.moe";
+                logUrlBox.Text = value;
+            }
+            Apply(new ConfigEdit { LogCollectionUrl = value });
+        };
+        Card("", WireText.Key("log_collection_url"), WireText.Key("log_collection_url_description"),
+            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { logUrlBox, saveLogUrl } },
+            SettingKey.LogCollectionUrl);
         Card("", "Detailed logs", "Record more to the log files. Slower; turn it off when you're done.",
             Toggle(config.TracingEnabled, value => new ConfigEdit { TracingEnabled = value }), SettingKey.TracingEnabled);
         var logs = new Button { Content = WireText.T("Open folder") };
