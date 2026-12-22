@@ -272,12 +272,17 @@ public class KopuzPage : Page
     protected static ScrollViewer Column(FrameworkElement body, double max = 1000)
     {
         body.HorizontalAlignment = HorizontalAlignment.Left;
-        body.MaxWidth = double.PositiveInfinity;
+        body.MaxWidth = max;
         var scroller = new ScrollViewer
         {
             HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body,
         };
-        scroller.SizeChanged += (_, args) => body.Width = Math.Min(max, args.NewSize.Width);
+        void SyncWidth(double available)
+        {
+            if (available > 0) body.Width = Math.Min(max, available);
+        }
+        scroller.SizeChanged += (_, args) => SyncWidth(args.NewSize.Width);
+        scroller.Loaded += (_, _) => SyncWidth(scroller.ActualWidth);
         return scroller;
     }
 

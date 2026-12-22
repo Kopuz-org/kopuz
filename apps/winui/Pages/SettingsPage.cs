@@ -15,16 +15,62 @@ public sealed partial class SettingsPage : KopuzPage
     private const string StartupRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string StartupValueName = "Kopuz";
 
-    private readonly StackPanel _body = new() { Spacing = 4, Padding = new Thickness(36, 28, 36, 48), MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly StackPanel _root = new() { Spacing = 4, Padding = new Thickness(36, 28, 36, 48) };
+    private readonly TextBlock _title = new() { Style = Res("PageTitle") };
+    private readonly AutoSuggestBox _searchBox = new()
+    {
+        Width = 220,
+        VerticalAlignment = VerticalAlignment.Bottom,
+        QueryIcon = new SymbolIcon(Symbol.Filter),
+    };
+    private readonly SelectorBar _tabs = new() { Margin = new Thickness(0) };
+    private readonly ScrollViewer _tabScroll;
+    private readonly StackPanel _body = new() { Spacing = 4 };
     private readonly List<DispatcherQueueTimer> _timers = [];
     private ConfigView? _view;
     private string _search = "";
     private bool _subscribed;
+    private bool _syncingTabs;
     private long _ignoreConfigUntilTick;
 
     public SettingsPage()
     {
-        Content = Column(_body);
+        var top = new Grid { ColumnSpacing = 16, Margin = new Thickness(0, 0, 0, 8) };
+        top.ColumnDefinitions.Add(new ColumnDefinition());
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.Children.Add(_title);
+        Grid.SetColumn(_searchBox, 1);
+        top.Children.Add(_searchBox);
+        _searchBox.TextChanged += (_, args) =>
+        {
+            if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+            _search = _searchBox.Text.Trim();
+            ApplySearchFilter();
+        };
+
+        foreach (var category in Categories)
+            _tabs.Items.Add(new SelectorBarItem { Text = WireText.T(category), Tag = category });
+        _tabs.SelectionChanged += (sender, _) =>
+        {
+            if (_syncingTabs || sender.SelectedItem?.Tag is not string chosen || chosen == _category) return;
+            _category = chosen;
+            Reload();
+        };
+        _tabScroll = new ScrollViewer
+        {
+            Content = _tabs,
+            HorizontalScrollMode = ScrollMode.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Disabled,
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        SideScroll.Attach(_tabScroll);
+
+        _root.Children.Add(top);
+        _root.Children.Add(_tabScroll);
+        _root.Children.Add(_body);
+        Content = Column(_root);
         Loaded += (_, _) =>
         {
             if (_subscribed) return;
@@ -40,6 +86,28 @@ public sealed partial class SettingsPage : KopuzPage
             Session.ConfigChanged -= OnExternalConfigChanged;
             Session.PluginsChanged -= OnPluginsChanged;
         };
+    }
+
+    private void SyncChrome(bool connected)
+    {
+        _title.Text = WireText.T("Settings");
+        var filterLabel = WireText.T("Filter settings");
+        _searchBox.PlaceholderText = filterLabel;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_searchBox, filterLabel);
+        _searchBox.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
+        _tabScroll.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
+        _syncingTabs = true;
+        try
+        {
+            foreach (var item in _tabs.Items)
+                if (item.Tag is string cat) item.Text = WireText.T(cat);
+            var target = _tabs.Items.FirstOrDefault(item => (string?)item.Tag == _category) ?? _tabs.Items.FirstOrDefault();
+            if (!ReferenceEquals(_tabs.SelectedItem, target)) _tabs.SelectedItem = target;
+        }
+        finally
+        {
+            _syncingTabs = false;
+        }
     }
 
     public override string? Section => "Settings";
@@ -72,6 +140,7 @@ public sealed partial class SettingsPage : KopuzPage
     private void OnExternalConfigChanged()
     {
         if (Environment.TickCount64 < _ignoreConfigUntilTick) return;
+        if (_view is not null && Session.ConfigView?.Revision == _view.Revision) return;
         Reload();
     }
 
@@ -83,8 +152,8 @@ public sealed partial class SettingsPage : KopuzPage
     protected override void ShowDisconnected()
     {
         StopTimers();
+        SyncChrome(connected: false);
         _body.Children.Clear();
-        _body.Children.Add(new TextBlock { Text = WireText.T("Settings"), Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 16) });
         AddAppearance();
         _body.Children.Add(Disconnected());
     }
@@ -92,8 +161,8 @@ public sealed partial class SettingsPage : KopuzPage
     protected override void ShowError(RpcException error)
     {
         StopTimers();
+        SyncChrome(connected: false);
         _body.Children.Clear();
-        _body.Children.Add(new TextBlock { Text = WireText.T("Settings"), Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 16) });
         _body.Children.Add(Message("\uE783", "Couldn't load settings", Session.DescribeError(error), ("Try again", Reload, true)));
     }
 
@@ -103,52 +172,12 @@ public sealed partial class SettingsPage : KopuzPage
     protected override async Task LoadAsync(CancellationToken token)
     {
         StopTimers();
+        SyncChrome(connected: true);
         _view = await Session.Daemon.Api.GetConfigAsync(new GetConfigRequest(), cancellationToken: token);
+        _ignoreConfigUntilTick = Environment.TickCount64 + 600;
         Session.ApplyConfigView(_view);
         token.ThrowIfCancellationRequested();
         _body.Children.Clear();
-
-        var top = new Grid { ColumnSpacing = 16, Margin = new Thickness(0, 0, 0, 8) };
-        top.ColumnDefinitions.Add(new ColumnDefinition());
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        top.Children.Add(new TextBlock { Text = WireText.T("Settings"), Style = Res("PageTitle") });
-        var searchBox = new AutoSuggestBox
-        {
-            Width = 240,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            QueryIcon = new SymbolIcon(Symbol.Filter),
-            PlaceholderText = WireText.T("Filter settings"),
-            Text = _search,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(searchBox, WireText.T("Filter settings"));
-        searchBox.TextChanged += (_, args) =>
-        {
-            if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
-            _search = searchBox.Text.Trim();
-            ApplySearchFilter();
-        };
-        Grid.SetColumn(searchBox, 1);
-        top.Children.Add(searchBox);
-        _body.Children.Add(top);
-
-        var tabs = new SelectorBar { Margin = new Thickness(-12, 0, 0, 0) };
-        foreach (var category in Categories) tabs.Items.Add(new SelectorBarItem { Text = WireText.T(category), Tag = category });
-        tabs.SelectedItem = tabs.Items.First(item => (string)item.Tag == _category);
-        tabs.SelectionChanged += (sender, _) =>
-        {
-            if (sender.SelectedItem?.Tag is not string chosen || chosen == _category) return;
-            _category = chosen;
-            Reload();
-        };
-        var tabScroll = new ScrollViewer
-        {
-            Content = tabs,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollMode = ScrollMode.Disabled,
-            Margin = new Thickness(0, 0, 0, 4),
-        };
-        _body.Children.Add(tabScroll);
 
         if (_view.Config is not { } config) return;
         switch (_category)
@@ -184,17 +213,61 @@ public sealed partial class SettingsPage : KopuzPage
         ApplySearchFilter();
     }
 
+    private TextBlock? _noMatches;
+
     private void ApplySearchFilter()
     {
         var q = _search;
-        for (var i = 2; i < _body.Children.Count; i++)
+        if (_noMatches is not null)
         {
-            if (_body.Children[i] is Border { Tag: string searchable } card)
+            _body.Children.Remove(_noMatches);
+            _noMatches = null;
+        }
+        TextBlock? currentHeader = null;
+        var headerHasVisible = false;
+        var anyVisible = false;
+        for (var i = 0; i < _body.Children.Count; i++)
+        {
+            var child = _body.Children[i];
+            if (child is TextBlock { Tag: "section-header" } header)
             {
-                card.Visibility = q.Length == 0 || searchable.Contains(q, StringComparison.CurrentCultureIgnoreCase)
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
+                if (currentHeader is not null)
+                    currentHeader.Visibility = q.Length == 0 || headerHasVisible ? Visibility.Visible : Visibility.Collapsed;
+                currentHeader = header;
+                headerHasVisible = false;
+                continue;
             }
+            if (child is Border { Tag: string searchable } card)
+            {
+                var show = q.Length == 0 || searchable.Contains(q, StringComparison.CurrentCultureIgnoreCase);
+                card.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                if (show)
+                {
+                    headerHasVisible = true;
+                    anyVisible = true;
+                }
+            }
+            else if (child is FrameworkElement fe)
+            {
+                if (q.Length > 0) fe.Visibility = Visibility.Collapsed;
+                else
+                {
+                    fe.Visibility = Visibility.Visible;
+                    headerHasVisible = true;
+                }
+            }
+        }
+        if (currentHeader is not null)
+            currentHeader.Visibility = q.Length == 0 || headerHasVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (q.Length > 0 && !anyVisible)
+        {
+            _noMatches = new TextBlock
+            {
+                Text = WireText.T("No matching settings in this section."),
+                Style = Res("Secondary"),
+                Margin = new Thickness(0, 20, 0, 0),
+            };
+            _body.Children.Add(_noMatches);
         }
     }
 
@@ -205,7 +278,7 @@ public sealed partial class SettingsPage : KopuzPage
         text = WireText.T(text);
         var header = new TextBlock
         {
-            Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 28, 0, 8),
+            Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 28, 0, 8), Tag = "section-header",
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHeadingLevel(header, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
         _body.Children.Add(header);

@@ -328,12 +328,12 @@ internal static class Theme
         themed["ToggleButtonForegroundCheckedPressed"] = Brush(Alpha(lit, .85));
         foreach (var key in new[] { "ToggleButtonBorderBrushChecked", "ToggleButtonBorderBrushCheckedPointerOver", "ToggleButtonBorderBrushCheckedPressed" })
             themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
-        foreach (var key in new[] { "NavigationViewSelectionIndicatorForeground", "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush",
-                     "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush", "SelectorBarItemPillFill" })
-            themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
-        themed["SelectorBarItemBackgroundSelected"] = Brush(Alpha(ink, .10));
-        themed["SelectorBarItemBackgroundPointerOver"] = Brush(Alpha(ink, .05));
-        themed["SelectorBarItemBackgroundPressed"] = Brush(Alpha(ink, .04));
+        if (palette is not null)
+        {
+            foreach (var key in new[] { "NavigationViewSelectionIndicatorForeground", "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush",
+                         "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush", "SelectorBarItemPillFill" })
+                themed[key] = Brush(lit);
+        }
     }
 
     private static void Kopuz(ResourceDictionary themed, Palette palette)
