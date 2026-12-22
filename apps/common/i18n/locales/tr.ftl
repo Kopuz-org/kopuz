@@ -1761,3 +1761,14 @@ interface_sheet_controls_policy_description = Tam ekran oynatıcıdaki denetimle
 interface_sheet_controls_always_shown = Her zaman göster
 interface_sheet_controls_automatic = Otomatik
 interface_sheet_controls_always_hidden = Her zaman gizle
+
+block_ai_music = Yapay zekâ müziğini engelle
+block_ai_music_description = Yapay zekâ tarafından üretildiği işaretlenen parçaları sırada ve radyoda otomatik olarak atlar.
+play_count = Çalma sayısı
+yes = Evet
+offline_availability = Çevrimdışı durum
+downloaded = İndirildi
+cached = Önbellekte
+song_credits = Katkıda bulunan sanatçılar
+in_playlists = Bulunduğu çalma listeleri
+start_track_radio = Parça radyosunu başlat

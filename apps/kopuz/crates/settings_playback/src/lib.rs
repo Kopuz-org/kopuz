@@ -511,6 +511,7 @@ impl PlaybackSettings {
         let fading = config.playback.crossfade_seconds > 0;
         let smart_crossfade = config.playback.smart_crossfade;
         let skip_explicit = config.playback.skip_explicit;
+        let block_ai_music = config.playback.block_ai_music;
         let stream_quality = config.playback.stream_quality;
         let pause_history = config.playback.pause_watch_history;
         let gain = config.playback.replay_gain;
@@ -584,6 +585,19 @@ impl PlaybackSettings {
                     .shown(cx),
                 )
             })
+            .children(
+                toggle_row(
+                    "block_ai_music",
+                    t("block_ai_music"),
+                    block_ai_music,
+                    ConfigModel::writer(|on| {
+                        SettingsEdit::Playback(PlaybackEdit::BlockAiMusic(on))
+                    }),
+                )
+                .bind("block_ai_music", cx)
+                .description(t("block_ai_music_description"))
+                .shown(cx),
+            )
             .when(caps.stream_quality || caps.watch_history, |section| {
                 section.children(group(t("settings_group_streaming"), cx))
             })

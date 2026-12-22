@@ -34,6 +34,7 @@ pub enum PlaybackEdit {
     StreamQuality(StreamQuality),
     AutoplayRadio(bool),
     SkipExplicit(bool),
+    BlockAiMusic(bool),
     PauseWatchHistory(bool),
 }
 
@@ -424,6 +425,7 @@ impl Playback {
             PlaybackEdit::StreamQuality(value) => self.stream_quality = value,
             PlaybackEdit::AutoplayRadio(value) => self.autoplay_radio = value,
             PlaybackEdit::SkipExplicit(value) => self.skip_explicit = value,
+            PlaybackEdit::BlockAiMusic(value) => self.block_ai_music = value,
             PlaybackEdit::PauseWatchHistory(value) => self.pause_watch_history = value,
         }
     }
@@ -667,6 +669,7 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Playback(PlaybackEdit::StreamQuality(StreamQuality::Low)),
         SettingsEdit::Playback(PlaybackEdit::AutoplayRadio(true)),
         SettingsEdit::Playback(PlaybackEdit::SkipExplicit(true)),
+        SettingsEdit::Playback(PlaybackEdit::BlockAiMusic(true)),
         SettingsEdit::Playback(PlaybackEdit::PauseWatchHistory(true)),
         SettingsEdit::Ui(UiEdit::Theme("nord".into())),
         SettingsEdit::Ui(UiEdit::LiveThemePath("/tmp/palette.json".into())),

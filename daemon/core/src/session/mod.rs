@@ -1718,7 +1718,11 @@ impl Session {
         state_tx: &watch::Sender<PlayerState>,
     ) -> Result<(), ApiError> {
         let gate = self.offline_gate();
-        let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
+        let playable = playable(
+            self.settings.playback.skip_explicit,
+            self.settings.playback.block_ai_music,
+            gate.as_ref(),
+        );
         if allow_crossfade {
             if let NextOutcome::Play(idx) = self.model.peek_next_where(playable)
                 && !self.start_load(idx, true)
@@ -1769,8 +1773,9 @@ impl Session {
         start: Option<usize>,
     ) -> Result<(Vec<Track>, Option<usize>), ApiError> {
         let skip = self.settings.playback.skip_explicit;
+        let block_ai = self.settings.playback.block_ai_music;
         let gate = self.offline_gate();
-        if (!skip && gate.is_none()) || tracks.is_empty() {
+        if (!skip && !block_ai && gate.is_none()) || tracks.is_empty() {
             return Ok((tracks, start));
         }
         let nothing_offline = gate
@@ -1781,13 +1786,13 @@ impl Session {
             .and_then(|index| tracks.get(index))
             .is_none_or(|track| gate.as_ref().is_none_or(|gate| gate.admits(track)));
         let (kept, start) =
-            crate::queue_model::keep_where(tracks, start, playable(skip, gate.as_ref()));
+            crate::queue_model::keep_where(tracks, start, playable(skip, block_ai, gate.as_ref()));
         if nothing_offline || !chosen_offline {
             return Err(offline_refusal());
         }
         if kept.is_empty() {
             return Err(ApiError::invalid_input(
-                "every track here is explicit, and explicit tracks are skipped",
+                "every track here is filtered out by playback filters",
             ));
         }
         Ok((kept, start))
@@ -1822,7 +1827,9 @@ impl Session {
             return;
         }
         let skip = self.settings.playback.skip_explicit;
-        let NextOutcome::Play(idx) = self.model.peek_next_where(playable(skip, None)) else {
+        let block_ai = self.settings.playback.block_ai_music;
+        let NextOutcome::Play(idx) = self.model.peek_next_where(playable(skip, block_ai, None))
+        else {
             return;
         };
         if idx == self.model.current_position() {
@@ -1950,10 +1957,15 @@ impl Session {
             }
         };
         let skip = self.settings.playback.skip_explicit;
+        let block_ai = self.settings.playback.block_ai_music;
         let tracks: Vec<Track> = page
             .tracks
             .into_iter()
-            .filter(|track| track.id.key() != seed && !(skip && track.explicit))
+            .filter(|track| {
+                track.id.key() != seed
+                    && !(skip && track.explicit)
+                    && !(block_ai && is_ai_generated(track))
+            })
             .collect();
         if tracks.is_empty() {
             return;
@@ -1962,7 +1974,7 @@ impl Session {
         // From here it tops itself up like any radio queue.
         self.set_radio_feed(page.more);
         let mut candidate = self.model.clone();
-        if let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, None))
+        if let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, block_ai, None))
             && let Err(error) = self.start_immediate_load(candidate, idx)
         {
             tracing::warn!(%error, "autoplay radio would not start");
@@ -2215,7 +2227,8 @@ impl Session {
                     self.player
                         .set_device_change_behavior(settings.playback.device_change_behavior);
                 }
-                SettingKey::Playback(PlaybackKey::SkipExplicit) => skip_explicit_changed = true,
+                SettingKey::Playback(PlaybackKey::SkipExplicit)
+                | SettingKey::Playback(PlaybackKey::BlockAiMusic) => skip_explicit_changed = true,
                 _ => {}
             }
         }
@@ -2702,6 +2715,7 @@ impl Session {
         let gate = self.offline_gate();
         let next = self.model.peek_next_where(playable(
             self.settings.playback.skip_explicit,
+            self.settings.playback.block_ai_music,
             gate.as_ref(),
         ));
         let still_next = matches!(next, NextOutcome::Play(next) if next == position)
@@ -2966,12 +2980,64 @@ impl OfflineGate {
     }
 }
 
-/// What the queue may move on to: no explicit track the settings skip, and in offline mode none without a copy that plays offline.
+/// Conservative heuristic detecting tracks explicitly flagged or tagged as
+/// AI-generated (e.g. Suno/Udio tags or explicit `[AI]` / `(AI Generated)` markers),
+/// avoiding false positives on regular artists or titles.
+pub(crate) fn is_ai_generated(track: &Track) -> bool {
+    const BRACKETED: &[&str] = &[
+        "[ai]",
+        "(ai)",
+        "[ai generated]",
+        "(ai generated)",
+        "(ai cover)",
+        "[ai cover]",
+    ];
+    const PHRASES: &[&str] = &[
+        "ai-generated",
+        "ai generated",
+        "suno ai",
+        "made with suno",
+        "udio ai",
+        "made with udio",
+    ];
+    let has_word_bounded = |haystack: &str, needle: &str| {
+        let bytes = haystack.as_bytes();
+        let mut start = 0;
+        while let Some(pos) = haystack[start..].find(needle) {
+            let abs = start + pos;
+            let end = abs + needle.len();
+            let before_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+            let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+            if before_ok && after_ok {
+                return true;
+            }
+            start = abs + 1;
+        }
+        false
+    };
+    let matches_marker = |text: &str| {
+        let lower = text.to_ascii_lowercase();
+        BRACKETED.iter().any(|m| lower.contains(m))
+            || PHRASES.iter().any(|m| has_word_bounded(&lower, m))
+    };
+    matches_marker(&track.title)
+        || matches_marker(&track.artist)
+        || matches_marker(&track.album)
+        || track.artists.iter().any(|a| matches_marker(a))
+        || track.credits.iter().any(|c| matches_marker(&c.name))
+}
+
+/// What the queue may move on to: no explicit or AI-generated track the settings skip,
+/// and in offline mode none without a copy that plays offline.
 fn playable(
     skip_explicit: bool,
+    block_ai_music: bool,
     gate: Option<&OfflineGate>,
 ) -> impl Fn(&Track) -> bool + Copy + '_ {
-    move |track| !(skip_explicit && track.explicit) && gate.is_none_or(|gate| gate.admits(track))
+    move |track| {
+        !(skip_explicit && track.explicit || block_ai_music && is_ai_generated(track))
+            && gate.is_none_or(|gate| gate.admits(track))
+    }
 }
 
 /// Tell clients play history moved, sent after the write so a re-read sees it.
@@ -3021,3 +3087,67 @@ pub use local_api::LocalApi;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod ai_filter_tests {
+    use super::is_ai_generated;
+    use reader::{Track, TrackId};
+
+    fn make_track(title: &str, artist: &str, album: &str) -> Track {
+        Track {
+            id: TrackId::Local("/music/test.flac".into()),
+            cover: None,
+            album_id: "alb".into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            duration: 180,
+            khz: 44_100,
+            bitrate: 1000,
+            bit_depth: 16,
+            bpm: None,
+            track_number: Some(1),
+            disc_number: Some(1),
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: vec![artist.into()],
+            credits: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+            explicit: false,
+            plays: None,
+            counterpart: None,
+        }
+    }
+
+    #[test]
+    fn detects_ai_generated_markers_without_false_positives() {
+        assert!(is_ai_generated(&make_track(
+            "Neon Rain (AI Generated)",
+            "Synth",
+            "Album"
+        )));
+        assert!(is_ai_generated(&make_track(
+            "Midnight",
+            "Suno AI Collective",
+            "EP"
+        )));
+        assert!(is_ai_generated(&make_track(
+            "Classic [AI Cover]",
+            "Someone",
+            "Covers"
+        )));
+        // Real artists / words containing "ai" must never trigger.
+        assert!(!is_ai_generated(&make_track(
+            "Sail Away",
+            "Weird Al Yankovic",
+            "Mainstream"
+        )));
+        assert!(!is_ai_generated(&make_track(
+            "Airmail Special",
+            "Alice in Chains",
+            "Rainier Fog"
+        )));
+    }
+}
