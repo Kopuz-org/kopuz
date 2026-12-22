@@ -12,8 +12,8 @@ use gpui_kit::{
 };
 use store::LayoutModel;
 use store::layout::{
-    Backdrop, HeroSize, LyricsScale, PlayerSize, QueueStyle, Section as Group, SheetTab, Side,
-    TileSize,
+    Backdrop, FullscreenControlsPolicy, HeroSize, LyricsScale, PlayerBarStyle, PlayerSize,
+    QueueStyle, Section as Group, SheetTab, Side, TileSize,
 };
 
 /// Contribute both sections; call once at startup, after `settings_interface::init`.
@@ -66,6 +66,40 @@ impl Render for PlayerSettings {
                                 },
                             ))
                             .shown(cx),
+                    )
+                    .children(
+                        SettingRow::new(t("interface_player_bar_style"))
+                            .description(t("interface_player_bar_style_description"))
+                            .control(choice(
+                                "player-bar-style",
+                                &player.bar_style,
+                                vec![
+                                    (
+                                        PlayerBarStyle::Docked,
+                                        t("interface_player_bar_style_docked"),
+                                    ),
+                                    (
+                                        PlayerBarStyle::FloatingIsland,
+                                        t("interface_player_bar_style_island"),
+                                    ),
+                                ],
+                                |value, cx| {
+                                    LayoutModel::edit(cx, |layout| layout.player.bar_style = value)
+                                },
+                            ))
+                            .shown(cx),
+                    )
+                    .children(
+                        toggle_row(
+                            "player-transparent-bar",
+                            t("interface_player_transparent_bar"),
+                            player.transparent_bar,
+                            |on, cx| {
+                                LayoutModel::edit(cx, |layout| layout.player.transparent_bar = on)
+                            },
+                        )
+                        .description(t("interface_player_transparent_bar_description"))
+                        .shown(cx),
                     )
                     .children(
                         SettingRow::new(t("interface_player_cover"))
@@ -369,6 +403,34 @@ impl Render for SheetSettings {
                                 ],
                                 |value, cx| {
                                     LayoutModel::edit(cx, |layout| layout.sheet.cover = value)
+                                },
+                            ))
+                            .shown(cx),
+                    )
+                    .children(
+                        SettingRow::new(t("interface_sheet_controls_policy"))
+                            .description(t("interface_sheet_controls_policy_description"))
+                            .control(choice(
+                                "sheet-controls-policy",
+                                &sheet.controls_policy,
+                                vec![
+                                    (
+                                        FullscreenControlsPolicy::AlwaysShown,
+                                        t("interface_sheet_controls_always_shown"),
+                                    ),
+                                    (
+                                        FullscreenControlsPolicy::Automatic,
+                                        t("interface_sheet_controls_automatic"),
+                                    ),
+                                    (
+                                        FullscreenControlsPolicy::AlwaysHidden,
+                                        t("interface_sheet_controls_always_hidden"),
+                                    ),
+                                ],
+                                |value, cx| {
+                                    LayoutModel::edit(cx, |layout| {
+                                        layout.sheet.controls_policy = value
+                                    })
                                 },
                             ))
                             .shown(cx),

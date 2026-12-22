@@ -117,6 +117,7 @@ impl Spot {
 #[derive(Clone)]
 pub struct Picture {
     spot: Spot,
+    artwork: ArtworkRef,
     target: ArtworkTarget,
     of: Pictured,
 }
@@ -126,6 +127,7 @@ impl Picture {
     pub fn new(artwork: Option<&ArtworkRef>, of: Pictured) -> Option<Self> {
         artwork.map(|artwork| Self {
             spot: Spot::default(),
+            artwork: artwork.clone(),
             target: artwork.target.clone(),
             of,
         })
@@ -153,13 +155,22 @@ pub fn pictured(menu: Option<Menu>, picture: Option<Picture>) -> Option<Menu> {
 }
 
 fn picture_items(popup: PopupMenu, picture: &Picture, cx: &App) -> PopupMenu {
-    let (copy, save, of) = (
+    let (artwork, copy, save, of, view_of) = (
+        picture.artwork.clone(),
         picture.target.clone(),
         picture.target.clone(),
+        picture.of.clone(),
         picture.of.clone(),
     );
     popup
         .separator()
+        .item(
+            menu_item(t("view_full_cover"), Some(icons::EXPAND))
+                .on_click(move |_, window, cx| {
+                    store::COVER_LIGHTBOX.open((artwork.clone(), view_of.clone()), window, cx)
+                })
+                .build(cx),
+        )
         .item(
             menu_item(t("copy_image"), Some(icons::COPY))
                 .on_click(move |_, _, cx| store::copy_picture(copy.clone(), cx))

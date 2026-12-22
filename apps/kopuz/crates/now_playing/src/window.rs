@@ -14,9 +14,10 @@ use store::Chrome;
 
 use crate::NowPlaying;
 
-// The size the mini player is drawn for; it is geometry, not a preference.
+// The size the mini player is drawn for; expanded height leaves room for Lyrics or Queue tabs.
 const WIDTH: Pixels = px(380.);
 const HEIGHT: Pixels = px(148.);
+const EXPANDED_HEIGHT: Pixels = px(380.);
 const DRAG_STRIP: Pixels = px(10.);
 // How far the overlay sits from the corner it is anchored to.
 #[cfg(target_os = "linux")]
@@ -78,7 +79,8 @@ impl Render for MiniWindow {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.player.clone())
-            .children(self.frameless.then(drag_strip))
+            .children((self.frameless || cfg!(target_os = "linux")).then(drag_strip))
+            .children(Root::render_dialog_layer(window, cx))
             .children(Root::render_notification_layer(window, cx))
     }
 }
@@ -100,11 +102,25 @@ fn dimensions() -> Size<Pixels> {
     size(WIDTH, HEIGHT)
 }
 
+pub(crate) fn resize_mini(window: &mut Window, expanded: bool, cx: &App) {
+    // Only resize when running inside the dedicated mini-player window, never in main-window fallback.
+    if mini_window(cx).is_none_or(|h| h.window_id() != window.window_handle().window_id()) {
+        return;
+    }
+    let target = size(WIDTH, if expanded { EXPANDED_HEIGHT } else { HEIGHT });
+    window.resize(target);
+}
+
 fn options(kind: WindowKind, bounds: Bounds<Pixels>, frameless: bool) -> WindowOptions {
+    let decorations = if frameless || cfg!(target_os = "linux") {
+        WindowDecorations::Client
+    } else {
+        WindowDecorations::Server
+    };
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_background: WindowBackgroundAppearance::Opaque,
-        window_decorations: Some(WindowDecorations::Client),
+        window_decorations: Some(decorations),
         window_min_size: Some(dimensions()),
         app_id: Some(config::flavor::Flavor::current().name().into()),
         titlebar: Some(TitlebarOptions {
@@ -112,7 +128,7 @@ fn options(kind: WindowKind, bounds: Bounds<Pixels>, frameless: bool) -> WindowO
             appears_transparent: frameless,
             ..Default::default()
         }),
-        is_resizable: false,
+        is_resizable: true,
         kind,
         ..Default::default()
     }
@@ -138,12 +154,34 @@ fn overlay() -> WindowKind {
 }
 
 fn open_window(kind: WindowKind, frameless: bool, cx: &mut App) -> Option<AnyWindowHandle> {
-    let bounds = Bounds {
-        origin: point(px(0.), px(0.)),
-        size: dimensions(),
+    let saved = store::layout(cx).window;
+    let mini_size = dimensions();
+    let saved_origin = saved
+        .mini_x
+        .zip(saved.mini_y)
+        .map(|(x, y)| point(px(x), px(y)))
+        .filter(|origin| {
+            let candidate = Bounds {
+                origin: *origin,
+                size: mini_size,
+            };
+            let displays = cx.displays();
+            displays.is_empty() || displays.iter().any(|d| d.bounds().intersects(&candidate))
+        });
+    let bounds = match saved_origin {
+        Some(origin) => Bounds {
+            origin,
+            size: mini_size,
+        },
+        None => Bounds::centered(None, mini_size, cx),
     };
     cx.open_window(options(kind, bounds, frameless), |window, cx| {
-        window.on_window_should_close(cx, |_, cx| {
+        window.on_window_should_close(cx, |window, cx| {
+            let pos = window.bounds().origin;
+            store::LayoutModel::edit(cx, move |layout| {
+                layout.window.mini_x = Some(f32::from(pos.x));
+                layout.window.mini_y = Some(f32::from(pos.y));
+            });
             cx.defer(restore_main);
             true
         });
@@ -200,7 +238,14 @@ pub fn close_mini(cx: &mut App) {
     if let Some(handle) = open {
         // The restore button runs inside the mini window's own update, where GPUI cannot reach that window.
         cx.defer(move |cx| {
-            if let Err(error) = handle.update(cx, |_, window, _| window.remove_window()) {
+            if let Err(error) = handle.update(cx, |_, window, cx| {
+                let pos = window.bounds().origin;
+                store::LayoutModel::edit(cx, move |layout| {
+                    layout.window.mini_x = Some(f32::from(pos.x));
+                    layout.window.mini_y = Some(f32::from(pos.y));
+                });
+                window.remove_window();
+            }) {
                 tracing::warn!(%error, "could not close the mini player window");
             }
         });

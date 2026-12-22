@@ -69,8 +69,8 @@ pub use link::{Link, api};
 pub use nav::{Navigator, Route};
 pub use notices::{DAEMON_GONE, Notice, Notices, Record, Retracted, Undo};
 pub use opener::{
-    ADD_SOURCE_OFFER, BATCH_METADATA, FOLDER_PICKER, NameIntent, Opener, RENAME, Rename, SHORTCUTS,
-    TRACK_METADATA, URL_DOWNLOAD,
+    ADD_SOURCE_OFFER, BATCH_METADATA, COVER_LIGHTBOX, FOLDER_PICKER, NameIntent, Opener, RENAME,
+    Rename, SHORTCUTS, TRACK_METADATA, URL_DOWNLOAD,
 };
 pub use paging::Pager;
 pub use palette::Swatches;
