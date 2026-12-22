@@ -4,6 +4,7 @@
   "auto_fetch_covers": true,
   "autoplay_radio": false,
   "back_behavior": "RewindThenPrev",
+  "block_ai_music": false,
   "channel_mode": "Stereo",
   "connectivity_check_urls": [
     "http://cp.cloudflare.com/generate_204",

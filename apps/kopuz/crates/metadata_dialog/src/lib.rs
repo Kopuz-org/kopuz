@@ -2,24 +2,29 @@
 
 use std::path::PathBuf;
 
-use api::{ArtworkChange, TrackInfo, TrackMetadataPatch};
+use api::{ArtworkChange, StatsView, TrackInfo, TrackMetadataPatch};
 use components::dialogs::{DialogSize, FormDialog, FormFooter};
 use components::format::{duration, t, t_with};
 use components::settings::Toggle;
 use components::{
     EditableCover, EmptyState, FactList, LabeledInput, Loading, TagFieldGrid, icons, motion, style,
 };
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::base::motion::{Easing, Presence, Transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled,
     Subscription, Task, Window, div, px,
 };
-use store::{Link, Notice, Notices};
+use store::{
+    FavoritesModel, Link, Navigator, Notice, Notices, PlaylistsModel, Route, SourcesModel, actions,
+};
 
 // Measured geometry: the `w-24 h-24` cover, its `rounded-lg`, the `max-h-[60vh]` body.
 const COVER_SIZE: Pixels = px(96.);
@@ -133,6 +138,7 @@ struct MetadataDialog {
     editable: bool,
     reveal_exists: bool,
     track: Option<TrackInfo>,
+    stats: Option<StatsView>,
     loaded: Fields,
     read_error: Option<SharedString>,
     editing: bool,
@@ -161,18 +167,24 @@ struct MetadataDialog {
 
 impl MetadataDialog {
     fn fetch(key: String, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
-        let call =
-            Link::global(cx).call(move |api| async move { api.tracks_by_keys(vec![key]).await });
+        let call = Link::global(cx).call(move |api| async move {
+            let rows = api.tracks_by_keys(vec![key]).await?;
+            let stats = api.stats().await.ok();
+            Ok((rows, stats))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let found = call.await;
             this.update_in(cx, |this, window, cx| match found {
-                Ok(rows) => match rows.into_iter().next() {
-                    Some(track) => this.adopt(track, window, cx),
-                    None => {
-                        this.read_error = Some(t("error_code_not_found"));
-                        cx.notify();
+                Ok((rows, stats)) => {
+                    this.stats = stats;
+                    match rows.into_iter().next() {
+                        Some(track) => this.adopt(track, window, cx),
+                        None => {
+                            this.read_error = Some(t("error_code_not_found"));
+                            cx.notify();
+                        }
                     }
-                },
+                }
                 Err(error) => {
                     this.read_error = Some(store::human(&error));
                     cx.notify();
@@ -194,6 +206,8 @@ impl MetadataDialog {
             cx.subscribe(&track_total, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&disc_number, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&disc_total, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.observe(&FavoritesModel::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&PlaylistsModel::global(cx), |_, _, cx| cx.notify()),
         ];
         let reveal_path = PathBuf::from(&key);
         let reveal_exists = editable && reveal_path.is_absolute() && reveal_path.exists();
@@ -202,6 +216,7 @@ impl MetadataDialog {
             editable,
             reveal_exists,
             track: None,
+            stats: None,
             loaded: Fields::default(),
             read_error: None,
             editing: false,
@@ -565,7 +580,144 @@ impl MetadataDialog {
         for (label, id) in ids {
             facts = facts.row(label, id.clone().unwrap_or_default());
         }
-        facts.into_any_element()
+        if let Some(plays) = self
+            .stats
+            .as_ref()
+            .and_then(|s| s.listen_counts.get(&track.uid).copied())
+            .filter(|count| *count > 0)
+        {
+            facts = facts.row(t("play_count"), plays.to_string());
+        }
+        if let Some(stars) = self
+            .stats
+            .as_ref()
+            .and_then(|s| s.ratings.get(&track.key).copied())
+            .filter(|stars| *stars > 0)
+        {
+            facts = facts.row(t("rating"), "★".repeat(usize::from(stars)));
+        }
+        let is_favorite = FavoritesModel::global(cx).read(cx).is_favorite(&track.key);
+        if is_favorite {
+            facts = facts.row(t("favorites"), t("yes").to_string());
+        }
+        if track.offline || track.cached {
+            facts = facts.row(
+                t("offline_availability"),
+                if track.offline {
+                    t("downloaded").to_string()
+                } else {
+                    t("cached").to_string()
+                },
+            );
+        }
+
+        let muted = cx.theme().muted_foreground;
+        let fg = cx.theme().foreground;
+
+        // Clickable credited artists section.
+        let credits: Vec<_> = track
+            .credits
+            .iter()
+            .filter(|credit| !credit.name.trim().is_empty())
+            .cloned()
+            .collect();
+        let credits_section = (!credits.is_empty()).then(|| {
+            v_flex()
+                .w_full()
+                .gap_1p5()
+                .pt_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(muted)
+                        .child(t("song_credits")),
+                )
+                .child(h_flex().w_full().flex_wrap().gap_1p5().children(
+                    credits.into_iter().enumerate().map(|(i, credit)| {
+                        let label = SharedString::from(credit.name);
+                        let artist_key = credit.key;
+                        Button::new(SharedString::from(format!("song-credit-{i}")))
+                            .custom(style::soft_button(fg, cx))
+                            .small()
+                            .disabled(artist_key.is_none())
+                            .label(label)
+                            .on_click(move |_, window, cx| {
+                                if let Some(key) = artist_key.clone() {
+                                    window.close_dialog(cx);
+                                    store::Chrome::global(cx)
+                                        .update(cx, |chrome, cx| chrome.set_sheet(false, cx));
+                                    Navigator::global(cx).update(cx, |nav, cx| {
+                                        nav.go(Route::Artist(key), cx);
+                                    });
+                                }
+                            })
+                    }),
+                ))
+        });
+
+        // Containing playlists section.
+        let containing: Vec<(String, String)> = PlaylistsModel::global(cx)
+            .read(cx)
+            .playlists()
+            .iter()
+            .filter(|pl| pl.track_keys.iter().any(|k| k == &track.key))
+            .map(|pl| (pl.id.clone(), pl.name.clone()))
+            .collect();
+        let playlists_section = (!containing.is_empty()).then(|| {
+            v_flex()
+                .w_full()
+                .gap_1p5()
+                .pt_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(muted)
+                        .child(t("in_playlists")),
+                )
+                .child(h_flex().w_full().flex_wrap().gap_1p5().children(
+                    containing.into_iter().enumerate().map(|(i, (id, name))| {
+                        Button::new(SharedString::from(format!("song-playlist-{i}")))
+                            .custom(style::soft_button(fg, cx))
+                            .small()
+                            .icon(icons::icon(icons::LIST))
+                            .label(SharedString::from(name))
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                store::Chrome::global(cx)
+                                    .update(cx, |chrome, cx| chrome.set_sheet(false, cx));
+                                Navigator::global(cx).update(cx, |nav, cx| {
+                                    nav.go(Route::Playlist(id.clone().into()), cx);
+                                });
+                            })
+                    }),
+                ))
+        });
+
+        let can_radio = SourcesModel::global(cx).read(cx).capabilities().track_radio;
+        let radio_key = track.key.clone();
+        let radio_section = can_radio.then(|| {
+            h_flex().w_full().pt_3().child(
+                Button::new("song-detail-radio")
+                    .outline()
+                    .small()
+                    .icon(icons::icon(icons::RADIO))
+                    .label(t("start_track_radio"))
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        actions::start_track_radio(radio_key.clone(), cx);
+                    }),
+            )
+        });
+
+        v_flex()
+            .w_full()
+            .child(facts)
+            .children(credits_section)
+            .children(playlists_section)
+            .children(radio_section)
+            .into_any_element()
     }
 }
 

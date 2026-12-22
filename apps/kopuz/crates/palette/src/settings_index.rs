@@ -70,6 +70,7 @@ pub static ROWS: &[Entry] = &[
     entry("volume_scroll_step", "player"),
     entry("stream_quality", "player"),
     entry("channel_mode", "player"),
+    entry("block_ai_music", "player"),
     entry("device_change_behavior", "player"),
     entry("output_device", "player"),
     entry("exclusive_output", "player"),

@@ -166,9 +166,10 @@ impl Session {
     /// Whether `prefetch_next` is fetching the track at `idx` into the offline cache.
     fn cache_fetches(&mut self, idx: usize) -> bool {
         let skip = self.settings.playback.skip_explicit;
+        let block_ai = self.settings.playback.block_ai_music;
         self.offline.cache().enabled()
             && matches!(
-                self.model.peek_next_where(playable(skip, None)),
+                self.model.peek_next_where(playable(skip, block_ai, None)),
                 NextOutcome::Play(next) if next == idx
             )
     }

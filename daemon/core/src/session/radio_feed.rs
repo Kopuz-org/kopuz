@@ -114,7 +114,17 @@ impl Session {
             }
         };
         feed.spent.insert(cursor);
-        let fresh = fresh_tracks(self.model.items(), page.tracks);
+        let raw_fresh = fresh_tracks(self.model.items(), page.tracks);
+        let had_raw_fresh = !raw_fresh.is_empty();
+        let skip_explicit = self.settings.playback.skip_explicit;
+        let block_ai_music = self.settings.playback.block_ai_music;
+        let fresh: Vec<_> = raw_fresh
+            .into_iter()
+            .filter(|track| {
+                !(skip_explicit && track.explicit
+                    || block_ai_music && super::is_ai_generated(track))
+            })
+            .collect();
         let next = page.more.filter(|more| !feed.spent.contains(more));
         let resume = std::mem::take(&mut feed.resume);
         tracing::debug!(
@@ -123,12 +133,21 @@ impl Session {
             "radio topped up the queue"
         );
         // A page with nothing new is a source going round in circles.
-        match (next, fresh.is_empty()) {
-            (Some(next), false) => feed.cursor = next,
+        // If every new item was filtered out by skip_explicit / block_ai_music,
+        // keep advancing the cursor and request the next page instead of stalling.
+        match (next, had_raw_fresh) {
+            (Some(next), true) => feed.cursor = next,
             _ => self.set_radio_feed(None),
         }
         if fresh.is_empty() {
-            self.queue_dirty = true;
+            if self.radio_feed.is_some() {
+                if resume && let Some(feed) = self.radio_feed.as_mut() {
+                    feed.resume = true;
+                }
+                self.top_up_radio();
+            } else {
+                self.queue_dirty = true;
+            }
             return;
         }
         self.model.add(fresh);

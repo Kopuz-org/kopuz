@@ -1139,6 +1139,10 @@ pub struct Playback {
     #[serde(default)]
     #[garde(skip)]
     pub skip_explicit: bool,
+    /// Automatically skip tracks flagged or tagged as AI-generated in queues and radio.
+    #[serde(default)]
+    #[garde(skip)]
+    pub block_ai_music: bool,
     #[serde(default)]
     #[garde(skip)]
     pub pause_watch_history: bool,
@@ -1164,6 +1168,7 @@ impl Default for Playback {
             stream_quality: StreamQuality::High,
             autoplay_radio: false,
             skip_explicit: false,
+            block_ai_music: false,
             pause_watch_history: false,
         }
     }
