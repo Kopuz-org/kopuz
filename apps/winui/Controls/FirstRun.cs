@@ -477,7 +477,7 @@ public sealed class FirstRun : Grid
         panel.Children.Add(heading);
         panel.Children.Add(new TextBlock
         {
-            Text = description, TextWrapping = TextWrapping.Wrap, Style = Res("BodyLargeTextBlockStyle"), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left,
+            Text = description, TextWrapping = TextWrapping.Wrap, Style = Res("BodyTextBlockStyle"), FontSize = 15, MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left,
             Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
         });
         return panel;
