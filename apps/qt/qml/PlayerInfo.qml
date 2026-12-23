@@ -90,6 +90,8 @@ RowLayout {
             implicitHeight: title.implicitHeight
             clip: true
             readonly property real distance: Math.max(0, title.implicitWidth - width)
+            // A right-to-left title begins at the right end of its text.
+            readonly property real rest: Api.rtl ? -distance : 0
             readonly property bool walk: distance > 0 && titleLink.containsMouse && Theme.spatial
             AppText {
                 width: parent.width
@@ -114,10 +116,11 @@ RowLayout {
                     running: heading.walk
                     loops: Animation.Infinite
                     onStopped: title.x = 0
+                    PropertyAction { value: heading.rest }
                     PauseAnimation { duration: Theme.anim.large * 2 }
-                    NumberAnimation { to: -heading.distance; duration: Math.max(Theme.anim.large, heading.distance * 22) }
+                    NumberAnimation { from: heading.rest; to: Api.rtl ? 0 : -heading.distance; duration: Math.max(Theme.anim.large, heading.distance * 22) }
                     PauseAnimation { duration: Theme.anim.large * 2 }
-                    NumberAnimation { to: 0; duration: Math.max(Theme.anim.large, heading.distance * 22) }
+                    NumberAnimation { to: heading.rest; duration: Math.max(Theme.anim.large, heading.distance * 22) }
                 }
             }
             StateLayer {

@@ -39,6 +39,10 @@ ColumnLayout {
     readonly property real pageStep: pageWidth + list.spacing
     readonly property bool reversed: list.effectiveLayoutDirection === Qt.RightToLeft
     readonly property int direction: reversed ? -1 : 1
+    onReversedChanged: Qt.callLater(() => {
+        list.forceLayout()
+        list.contentX = start
+    })
     readonly property real start: reversed ? list.wheel.highest : list.wheel.lowest
     readonly property real offset: direction * (list.contentX - start)
     readonly property int currentPage: Math.max(0, Math.round(offset / pageStep))
@@ -92,7 +96,7 @@ ColumnLayout {
         IconButton {
             id: back
             objectName: "shelfBack"
-            visible: shelf.alwaysArrows || list.contentWidth + list.leftMargin + list.rightMargin > list.width
+            visible: shelf.alwaysArrows || shelf.overflows
             disabled: shelf.reversed ? list.atXEnd : list.atXBeginning
             icon: "chevron_left"
             tip: Api.t("discover_scroll_back")
@@ -130,6 +134,8 @@ ColumnLayout {
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: list; horizontal: true }
             onModelChanged: if (shelf.positionKey) shelf.restore.restart()
+            onWidthChanged: Qt.callLater(shelf.measure)
+            onContentWidthChanged: Qt.callLater(shelf.measure)
             onContentXChanged: {
                 if (shelf.positions && shelf.positionKey && !shelf.restore.running && count && contentWidth > 0)
                     shelf.positions.set(shelf.positionKey, shelf.direction * (contentX - shelf.start))

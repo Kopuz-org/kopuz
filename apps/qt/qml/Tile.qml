@@ -91,7 +91,8 @@ Item {
         id: cover
         objectName: "tileThumbnail"
         visible: tile.showArt
-        x: tile.asRow && statusBadge.visible ? statusBadge.width + Theme.spacing.normal : 0
+        anchors.left: parent.left
+        anchors.leftMargin: tile.asRow && statusBadge.visible ? statusBadge.width + Theme.spacing.normal : 0
         y: tile.asRow ? 6 : 0
         width: tile.asRow ? tile.height - 12 : tile.width
         height: width

@@ -229,6 +229,8 @@ Rectangle {
         Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
         background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
         contentItem: ScrollPage {
+            LayoutMirroring.enabled: Api.rtl
+            LayoutMirroring.childrenInherit: true
             scrollEdges.surface: Theme.surfaceContainerHigh
             topPadding: 0
             IntegrationPanels {

@@ -16,7 +16,7 @@ Item {
     Layout.fillWidth: true
     implicitHeight: dialLayout.implicitHeight
 
-    ColumnLayout {
+    Column {
         id: dialLayout
         anchors.left: parent.left
         anchors.right: parent.right
@@ -249,7 +249,7 @@ Item {
     }
 
     Row {
-        Layout.alignment: Qt.AlignHCenter
+        anchors.horizontalCenter: parent.horizontalCenter
         visible: dial.pageCount > 1
         spacing: 6
         Repeater {

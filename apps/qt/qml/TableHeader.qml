@@ -122,7 +122,7 @@ Row {
                 visible: !header.table.fixed
                 width: header.spacing
                 height: parent.height
-                x: cell.width
+                x: LayoutMirroring.enabled ? -width : cell.width
                 hoverEnabled: true
                 cursorShape: Qt.SplitHCursor
                 property real start: 0
@@ -132,7 +132,7 @@ Row {
                 onCanceled: delta = 0
                 onReleased: {
                     if (delta)
-                        header.table.resize(cell.field, cell.width + delta)
+                        header.table.resize(cell.field, cell.width + (LayoutMirroring.enabled ? -delta : delta))
                     delta = 0
                 }
                 Rectangle {
@@ -145,6 +145,7 @@ Row {
             }
             Rectangle {
                 visible: header.target === cell.field
+                anchors.left: parent.left
                 height: parent.height
                 width: Theme.unit / 2
                 color: Theme.primaryIndicator

@@ -113,7 +113,7 @@ QtObject {
     function arrange() {
         if (stacked)
             return [{ id: "title", width: Math.max(0, available - lead - end - gap * 2) }]
-        const base = { title: 200, artist: 150, album: 150, genre: 120, plays: 68, rating: 96, format: 90,
+        const base = { title: 200, artist: 150, album: 150, genre: 120, plays: 96, rating: 96, format: 90,
             khz: 112, bitDepth: 98, bitrate: 102, durationMs: 76 }
         let shown = ordered.filter(id => id === "title" || visibleFields.includes(id))
         const size = id => layout.widths?.[id] || base[id]

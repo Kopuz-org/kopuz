@@ -24,10 +24,14 @@ MouseArea {
         }
         return null
     }
-    readonly property real lowest: horizontal ? flick.originX - flick.leftMargin : flick.originY - flick.topMargin
-    readonly property real highest: Math.max(lowest, horizontal
+    readonly property bool reversed: horizontal && flick.effectiveLayoutDirection === Qt.RightToLeft
+    readonly property real head: horizontal ? flick.originX - flick.leftMargin : flick.originY - flick.topMargin
+    readonly property real tail: horizontal
         ? flick.originX + flick.contentWidth + flick.rightMargin - flick.width
-        : flick.originY + flick.contentHeight + flick.bottomMargin - flick.height)
+        : flick.originY + flick.contentHeight + flick.bottomMargin - flick.height
+    // Content shorter than the view rests against the side reading starts from.
+    readonly property real lowest: reversed ? Math.min(head, tail) : head
+    readonly property real highest: reversed ? tail : Math.max(head, tail)
 
     onHighestChanged: {
         if (horizontal)
