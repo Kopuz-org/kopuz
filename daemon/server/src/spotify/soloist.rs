@@ -67,6 +67,13 @@ pub async fn delete_profile(source: &str) -> std::io::Result<()> {
 }
 
 impl Launcher {
+    /// Stop the Soloist kopuz started. One left running holds its profile, and the next cannot start.
+    pub async fn stop(&mut self) {
+        if let Some((_, mut child)) = self.child.take() {
+            let _ = child.kill().await;
+        }
+    }
+
     pub async fn connect(
         &mut self,
         source: &str,

@@ -101,6 +101,16 @@ impl SpotifySink {
         sink
     }
 
+    /// Stop what plays here for good, as the daemon exits.
+    pub async fn close(&self) {
+        // A Soloist still starting holds the launcher; quitting does not wait for it.
+        if let Ok(mut launcher) =
+            tokio::time::timeout(Duration::from_secs(2), self.launcher.lock()).await
+        {
+            launcher.stop().await;
+        }
+    }
+
     /// The shared handle to this sink, for the paths that spawn work outliving
     /// the call: the trait's methods only take `&self`.
     fn arc(&self) -> Option<Arc<Self>> {
