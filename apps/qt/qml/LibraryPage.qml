@@ -407,7 +407,7 @@ Item {
                 label: Api.t("offline_mode_turn_off"), run: () => Api.call("SetOffline", { offline: false }, reply => Store.network = reply) }
         if (source && source.anonymous && (liked || tab === "playlists"))
             return { title: Api.t(liked ? "source_anon_favorites" : "source_anon_playlists") }
-        const settings = () => { Nav.settings = "sources"; Nav.go("settings") }
+        const settings = () => SettingsIndex.open("sources")
         if (source && (!source.authenticated || source.anonymous))
             return { title: Api.t("library_empty_signed_out"), detail: source.name, label: Api.t("library_sign_in"), run: settings }
         if (liked)

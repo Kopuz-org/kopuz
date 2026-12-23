@@ -70,26 +70,10 @@ Popup {
         field.forceActiveFocus()
     }
 
-    property bool counted: false
-    onAboutToShow: {
-        if (!counted) {
-            counted = true
-            Nav.openPopups += 1
-        }
-    }
+    readonly property PopupCount counter: PopupCount { shown: box.visible }
     onClosed: {
         targetRow = null
         playlistActions = []
-        if (counted) {
-            counted = false
-            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-        }
-    }
-    Component.onDestruction: {
-        if (counted) {
-            counted = false
-            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-        }
     }
 
     function show(seed) {
@@ -127,21 +111,17 @@ Popup {
         { command: "nav.home", label: Api.t("home"), icon: "home", go: () => Nav.go("home") },
         { command: "nav.discover", label: Api.t("discover"), icon: "explore", go: () => Nav.go("discover"), when: () => Store.canDiscover },
         { label: Api.t("search"), icon: "search", go: () => Nav.go("search") },
-        { label: Api.t("search_filter_songs"), icon: "note", go: () => box.library("songs") },
-        { label: Api.t("favorites"), icon: "favorite", go: () => box.library("favorites") },
-        { label: Api.t("albums"), icon: "album", go: () => box.library("albums") },
-        { label: Api.t("artists"), icon: "person", go: () => box.library("artists") },
-        { label: Api.t("playlists"), icon: "playlist", go: () => box.library("playlists") },
-        { label: Api.t("genres"), icon: "category", go: () => box.library("genres") },
-        { label: Api.t("folders"), icon: "folder", go: () => box.library("folders"), when: () => !!Store.capabilities.scanFolders },
+        { label: Api.t("search_filter_songs"), icon: "note", go: () => Nav.openLibrary("songs") },
+        { label: Api.t("favorites"), icon: "favorite", go: () => Nav.openLibrary("favorites") },
+        { label: Api.t("albums"), icon: "album", go: () => Nav.openLibrary("albums") },
+        { label: Api.t("artists"), icon: "person", go: () => Nav.openLibrary("artists") },
+        { label: Api.t("playlists"), icon: "playlist", go: () => Nav.openLibrary("playlists") },
+        { label: Api.t("genres"), icon: "category", go: () => Nav.openLibrary("genres") },
+        { label: Api.t("folders"), icon: "folder", go: () => Nav.openLibrary("folders"), when: () => !!Store.capabilities.scanFolders },
         { command: "nav.radio", label: Api.t("radio"), icon: "radio", go: () => Nav.go("radio") },
         { command: "nav.stats", label: Api.t("listening_show_stats"), icon: "stats", go: () => Nav.go("stats") },
         { command: "nav.downloads", label: Api.t("downloads"), icon: "download", go: () => Nav.go("downloads") }
     ]
-
-    function library(tab) {
-        Nav.openLibrary(tab)
-    }
 
     function score(text, value) {
         const raw = text || ""

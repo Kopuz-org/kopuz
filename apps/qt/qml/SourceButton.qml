@@ -9,7 +9,7 @@ Item {
     implicitWidth: railOnly ? 44 : compact ? line.implicitWidth + 20 : 200
 
     readonly property var active: Store.activeSource
-    readonly property var service: active && active.service ? active.service : null
+    readonly property var service: active?.service ?? null
     readonly property string stateName: Store.switchingTo ? "SOURCE_STATE_CHECKING" : active?.state || ""
     readonly property color stateColor: stateName === "SOURCE_STATE_CHECKING" ? Theme.warning
         : ["SOURCE_STATE_AUTH_EXPIRED", "SOURCE_STATE_OFFLINE"].includes(stateName) ? Theme.error : Theme.success
@@ -48,9 +48,9 @@ Item {
     ServiceIcon {
         visible: button.railOnly
         anchors.centerIn: parent
-        source: button.service ? button.service.icon : null
+        source: button.service?.icon ?? null
         size: 22
-        color: button.service && button.service.accent ? button.service.accent : Theme.primaryIndicator
+        color: button.service?.accent || Theme.primaryIndicator
     }
 
     Dot {
@@ -65,13 +65,13 @@ Item {
         anchors.centerIn: parent
         spacing: 8
         ServiceIcon {
-            source: button.service ? button.service.icon : null
-            color: button.service && button.service.accent ? button.service.accent : Theme.primaryIndicator
+            source: button.service?.icon ?? null
+            color: button.service?.accent || Theme.primaryIndicator
             size: 16
         }
         AppText {
             Layout.maximumWidth: 160
-            text: button.active ? button.active.name : Api.t("mac_no_source")
+            text: area.label
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.normal
             font.weight: Font.DemiBold
@@ -99,8 +99,8 @@ Item {
             color: Theme.surfaceContainerHighest
             ServiceIcon {
                 anchors.centerIn: parent
-                source: button.service ? button.service.icon : null
-                color: button.service && button.service.accent ? button.service.accent : Theme.m3onSurface
+                source: button.service?.icon ?? null
+                color: button.service?.accent || Theme.m3onSurface
                 size: 22
             }
         }
@@ -110,7 +110,7 @@ Item {
             spacing: 1
             AppText {
                 Layout.fillWidth: true
-                text: button.active ? button.active.name : Api.t("mac_no_source")
+                text: area.label
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.normal
                 font.weight: Font.DemiBold

@@ -22,6 +22,7 @@ SettingRow {
     function commit(value) {
         held = NaN
         if (preference) UiPrefs.set(preference, value)
+        else if (setting) Store.queueSetting(setting, value)
         committed(value)
     }
 

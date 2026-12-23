@@ -51,7 +51,7 @@ ListView {
         total: list.total
         active: list.visible
         fetchAll: list.whole ? null : (done, fail) => Api.all(list.call, list.request,
-            reply => ({ items: list.items(reply), total: reply.total || 0 }), done, fail)
+            list.items, done, fail)
         onCursor: index => {
             list.forceActiveFocus()
             list.currentIndex = index
@@ -127,11 +127,17 @@ ListView {
             reset(true)
         }
     }
-    Component.onCompleted: reset()
+    property bool created: false
+    Component.onCompleted: {
+        created = true
+        reset()
+    }
 
     // A refresh reads back as many rows as were shown and keeps the place in them.
     property int held: 0
     function reset(refresh = false) {
+        if (!created)
+            return
         held = refresh ? loadedRows.length : 0
         seekingEnd = false
         if (!refresh)
@@ -161,7 +167,7 @@ ListView {
         if (whole) {
             // FolderRequest cannot carry the other filters or their ordering.
             const prefix = folder.replace(/[\\/]+$/, "") + "/"
-            Api.all(call, request, reply => ({ items: reply.items || [], total: reply.total || 0 }), tracks => {
+            Api.all(call, request, reply => reply.items || [], tracks => {
                 if (!list || mine !== list.serial)
                     return
                 const at = list.contentY - list.originY

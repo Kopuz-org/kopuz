@@ -28,13 +28,9 @@ Rectangle {
     implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : iconsOnly ? 94 : compactWidth
     implicitHeight: railLayout.implicitHeight + Theme.spacing.normal * 2
     Behavior on implicitWidth { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
-    readonly property bool panel: UiPrefs.panelEnabled && UiPrefs.panelOpen
 
-    readonly property var browse: (Store.capabilities.pages || [])
-        .filter(page => !(page.label && page.label.value === "home"))
+    readonly property var browse: Nav.sourcePages
         .map(page => ({ id: "page:" + page.id, icon: Api.glyph(page.icon, "explore"), label: Api.text(page.label), page: page }))
-
-    readonly property bool hideToggleRow: Nav.hasBar
 
     ColumnLayout {
         id: railLayout
@@ -45,27 +41,25 @@ Rectangle {
         anchors.bottomMargin: rail.compactHeight ? 6 : 12
         spacing: 2
 
-        component RailToggle: IconButton {
-            disabled: UiPrefs.locked("railExpanded")
-            objectName: visible ? "toggleRail" : ""
-            Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
-            Layout.leftMargin: rail.expanded ? 4 : 0
-            icon: "menu"
-            tip: rail.expanded ? Api.t("qt_collapse") : Api.t("qt_expand")
-            size: rail.compactHeight && !rail.expanded ? 36 : 44
-            onClicked: UiPrefs.set("railExpanded", !rail.expanded)
-        }
-
         RowLayout {
-            visible: !rail.hideToggleRow
+            visible: !Nav.hasBar
             Layout.fillWidth: rail.expanded
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             spacing: Theme.unit
-            RailToggle { visible: !rail.hideToggleRow }
-            Item { Layout.fillWidth: true; visible: rail.expanded && !Nav.hasBar }
+            IconButton {
+                disabled: UiPrefs.locked("railExpanded")
+                objectName: visible ? "toggleRail" : ""
+                Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
+                Layout.leftMargin: rail.expanded ? 4 : 0
+                icon: "menu"
+                tip: rail.expanded ? Api.t("qt_collapse") : Api.t("qt_expand")
+                size: rail.compactHeight && !rail.expanded ? 36 : 44
+                onClicked: UiPrefs.set("railExpanded", !rail.expanded)
+            }
+            Item { Layout.fillWidth: true; visible: rail.expanded }
             HistoryControls {
                 id: history
-                visible: rail.expanded && !Nav.hasBar
+                visible: rail.expanded
             }
         }
         SearchTrigger {
@@ -80,7 +74,6 @@ Rectangle {
         Flickable {
             id: scroller
             Controls.ScrollBar.vertical: ThemedScrollBar {
-                id: indicator
                 surface: rail.color
                 policy: rail.expanded ? Controls.ScrollBar.AsNeeded : Controls.ScrollBar.AlwaysOff
             }
@@ -239,7 +232,6 @@ Rectangle {
         property alias focusTarget: target
         property bool roving: false
         property string hint: label
-        property var artwork: null
         property string icon
         property string label
         property bool selected: false
@@ -297,10 +289,6 @@ Rectangle {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 label: item.label
                 Tooltip { text: item.hint; shown: item.stacked && (rail.iconsOnly || caption.truncated) && (target.containsMouse || target.activeFocus) }
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton)
-                        item.menu(mouse.x, mouse.y)
-                }
                 onActivated: item.clicked()
                 onMenuRequested: (x, y) => item.menu(x, y)
             }
@@ -312,15 +300,7 @@ Rectangle {
             anchors.leftMargin: Theme.navInset
             anchors.rightMargin: Theme.navInset
             spacing: 12
-            Cover {
-                visible: !!item.artwork
-                artwork: item.artwork
-                Layout.preferredWidth: 28
-                Layout.preferredHeight: 28
-                radius: 5
-            }
             Icon {
-                visible: !item.artwork
                 name: item.icon
                 size: item.small ? 20 : Theme.navIcon
                 color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant

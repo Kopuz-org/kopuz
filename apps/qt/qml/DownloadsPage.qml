@@ -22,9 +22,6 @@ ScrollPage {
     Connections {
         target: Store
         function onPagesRefreshed() { page.loadHistory(); page.loadTracks() }
-    }
-    Connections {
-        target: Store
         function onJobFinished(job) {
             if (job.kind === "JOB_KIND_URL_DOWNLOAD") page.loadHistory()
         }

@@ -3,8 +3,6 @@ import QtQuick
 import Kopuz
 
 QtObject {
-    id: commands
-
     readonly property var fixedKeys: defaults.filter(command => command.fixed).reduce((keys, command) => keys.concat(command.keys), [])
     readonly property var list: defaults.map(command => {
         const keys = UiPrefs.values.shortcuts[command.id]

@@ -18,7 +18,7 @@ GridView {
         rows: grid.rows
         total: grid.total
         fetchAll: grid.call ? (done, fail) => Api.all(grid.call, grid.request,
-            reply => ({ items: grid.items(reply), total: reply.total || 0 }), done, fail) : null
+            grid.items, done, fail) : null
         expand: grid.expand
         singleMenu: item => grid.facet === "albums" ? Nav.albumMenu(item)
             : grid.facet === "artists" ? Nav.artistMenu(item) : item.folder ? Nav.folderMenu(item) : Nav.playlistMenu(item)
@@ -52,7 +52,7 @@ GridView {
             }
             Api.all(albums ? "GetAlbumTracks" : "GetArtistTracks",
                 albums ? { id: items[i].id } : { key: items[i].key },
-                reply => ({ items: reply.items || [], total: reply.total || 0 }), rows => {
+                reply => reply.items || [], rows => {
                     for (const track of rows)
                         tracks.push(track)
                     read(i + 1)
@@ -161,11 +161,17 @@ GridView {
             reset(true)
         }
     }
-    Component.onCompleted: reset()
+    property bool created: false
+    Component.onCompleted: {
+        created = true
+        reset()
+    }
 
     // A refresh reads back as many rows as were shown and keeps the place in them.
     property int held: 0
     function reset(refresh = false) {
+        if (!created)
+            return
         held = refresh ? rows.length : 0
         seekingEnd = false
         if (!refresh)

@@ -105,7 +105,7 @@ ColumnLayout {
         visible: !!jam.room
         readonly property bool canControl: !!jam.room && (jam.room.isHost || jam.room.policy === "JAM_CONTROL_POLICY_EVERYONE")
         readonly property bool canQueue: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
-        readonly property var queue: jam.room && jam.room.playback && jam.room.playback.queue ? jam.room.playback.queue : []
+        readonly property var queue: jam.room?.playback?.queue || []
         title: Api.t("hub_jam_queue")
         footer: jam.room && queue.length === 0 ? Api.t("mac_nothing_queued") : ""
         Repeater {
@@ -114,7 +114,7 @@ ColumnLayout {
                 id: entry
                 required property var modelData
                 required property int index
-                readonly property bool current: !!jam.room && !!jam.room.playback && index === jam.room.playback.currentIndex
+                readonly property bool current: index === jam.room?.playback?.currentIndex
                 title: (current ? "▶  " : "") + modelData.title
                 subtitle: modelData.addedByName ? modelData.artist + "  ·  " + modelData.addedByName : modelData.artist
                 IconButton {

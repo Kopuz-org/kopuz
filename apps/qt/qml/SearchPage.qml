@@ -367,8 +367,7 @@ ScrollPage {
         actionLabel: page.failure ? Api.t(page.signIn ? "library_sign_in" : "update_retry") : ""
         onAction: {
             if (page.signIn) {
-                Nav.settings = "sources"
-                Nav.go("settings")
+                SettingsIndex.open("sources")
             } else {
                 page.run()
             }

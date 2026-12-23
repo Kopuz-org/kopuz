@@ -26,12 +26,12 @@ QtObject {
         { id: "playback", icon: "play", label: Api.t("settings_group_playback"), page: "SettingsPlayback.qml" },
         { id: "sound", icon: "tune", label: Api.t("mac_sound"), page: "SettingsSound.qml" },
         { id: "lyrics", icon: "lyrics", label: Api.t("lyrics"), page: "SettingsLyrics.qml" },
-        { id: "sources", icon: "library", label: Api.t("sources"), page: "SettingsSources.qml" },
+        { id: "sources", first: true, icon: "library", label: Api.t("sources"), page: "SettingsSources.qml" },
         { id: "account", icon: "person", label: Api.t("source_account"), page: "SettingsAccount.qml" },
         { id: "integrations", icon: "link", label: Api.t("mac_integrations"), page: "SettingsIntegrations.qml" },
-        { id: "plugins", icon: "extension", label: Api.t("marketplace"), page: "SettingsPlugins.qml" },
+        { id: "plugins", first: true, icon: "extension", label: Api.t("marketplace"), page: "SettingsPlugins.qml" },
         { id: "advanced", icon: "build", label: Api.t("mac_advanced"), page: "SettingsAdvanced.qml" }
-    ].concat(Hyprland.available ? [{ id: "hyprland", icon: "graphic_eq", label: Api.t("qt_hyprland"), page: "SettingsHyprland.qml" }] : [])
+    ].concat(Hyprland.available ? [{ id: "hyprland", first: true, icon: "graphic_eq", label: Api.t("qt_hyprland"), page: "SettingsHyprland.qml" }] : [])
 
     // The palette can search settings without constructing every page or starting its reads.
     readonly property var labels: ({

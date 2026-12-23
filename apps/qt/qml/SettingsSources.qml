@@ -69,6 +69,15 @@ SettingsPane {
             })
         })), accountSwitch, 0, accountSwitch.height + 4)
     }
+    function remove() {
+        const id = source.id
+        Nav.prompt({ title: Api.t("qt_remove", { name: source.name }), text: Api.t("mac_its_library_goes_with_it_music"),
+            icon: "delete", destructive: true, confirm: Api.t("remove"),
+            done: () => Api.call("DeleteSource", { id }, () => {
+                Store.loadSources()
+                if (pane) pane.selected = Store.activeSource?.id || ""
+            }) })
+    }
     property bool validating: false
     function validate() {
         validating = true
@@ -326,7 +335,7 @@ SettingsPane {
                 kind: "outlined"
                 icon: "delete"
                 text: Api.t("remove")
-                onClicked: removeDialog.open()
+                onClicked: pane.remove()
             }
         }
     }
@@ -381,33 +390,6 @@ SettingsPane {
                 })
             }
         }
-    }
-
-    Dialog {
-        id: removeDialog
-        icon: "delete"
-        title: pane.source ? Api.t("qt_remove", { name: pane.source.name }) : ""
-        AppText {
-            Layout.fillWidth: true
-            text: Api.t("mac_its_library_goes_with_it_music")
-            color: Theme.m3onSurfaceVariant
-            font.pixelSize: Theme.font.larger
-            wrapMode: Text.Wrap
-        }
-        actions: [
-            TextButton { kind: "text"; text: Api.t("cancel"); onClicked: removeDialog.close() },
-            TextButton {
-                text: Api.t("remove")
-                onClicked: {
-                    const id = pane.source.id
-                    removeDialog.close()
-                    Api.call("DeleteSource", { id: id }, () => {
-                        Store.loadSources()
-                        pane.selected = Store.activeSource ? Store.activeSource.id : ""
-                    })
-                }
-            }
-        ]
     }
 
     AddSourceDialog {

@@ -223,10 +223,8 @@ Rectangle {
         onAboutToShow: {
             Nav.pane = ""
             picker.close()
-            Nav.openPopups++
         }
-        onClosed: Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-        Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+        readonly property PopupCount counter: PopupCount { shown: popover.visible }
         background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
         contentItem: ScrollPage {
             LayoutMirroring.enabled: Api.rtl

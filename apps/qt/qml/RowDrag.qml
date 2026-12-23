@@ -7,7 +7,6 @@ DragHandler {
     required property int position
     property var owner: null
     property var collect: null
-    property bool canceled: false
     target: null
     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
     acceptedButtons: Qt.LeftButton
@@ -22,7 +21,6 @@ DragHandler {
     }
 
     onCanceled: {
-        canceled = true
         if (tokenLoader.item)
             tokenLoader.item.Drag.cancel()
         tokenLoader.active = false
@@ -30,13 +28,12 @@ DragHandler {
     onActiveTranslationChanged: if (active) updatePosition()
     onActiveChanged: {
         if (active) {
-            canceled = false
             tokenLoader.active = true
             updatePosition()
             if (tokenLoader.item)
                 tokenLoader.item.Drag.active = true
         } else {
-            if (!canceled && tokenLoader.item && tokenLoader.item.Drag.active)
+            if (tokenLoader.item?.Drag.active)
                 tokenLoader.item.Drag.drop()
             tokenLoader.active = false
         }

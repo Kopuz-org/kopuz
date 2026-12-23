@@ -71,7 +71,6 @@ RowLayout {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onActivated: Nav.nowPlaying = true
             onMenuRequested: (x, y) => info.menu(expand, x, y)
-            onClicked: mouse => { if (mouse.button === Qt.RightButton) info.menu(expand, mouse.x, mouse.y) }
         }
         Tooltip { shown: expand.containsMouse; text: expand.label }
     }
@@ -131,7 +130,6 @@ RowLayout {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onActivated: if (info.song.albumId) Nav.openAlbum(info.song.albumId, info.song.album)
                 onMenuRequested: (x, y) => info.menu(titleLink, x, y)
-                onClicked: mouse => { if (mouse.button === Qt.RightButton) info.menu(titleLink, mouse.x, mouse.y) }
             }
             Tooltip { text: title.text; shown: heading.distance > 0 && titleLink.containsMouse }
         }
@@ -183,7 +181,6 @@ RowLayout {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onActivated: link.clicked()
             onMenuRequested: (x, y) => info.menu(hover, x, y)
-            onClicked: mouse => { if (mouse.button === Qt.RightButton) info.menu(hover, mouse.x, mouse.y) }
         }
     }
 }

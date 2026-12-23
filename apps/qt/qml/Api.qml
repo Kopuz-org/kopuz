@@ -114,16 +114,15 @@ QtObject {
         post(inspect ? "inspect-upload" : "upload", body, done, fail, true)
     }
 
-    function all(name, request, page, done, fail, size) {
-        const limit = size || 500
+    function all(name, request, rows, done, fail) {
         let items = []
         function next(offset) {
-            const range = { offset: offset, limit: limit }
+            const range = { offset, limit: 500 }
             const body = request === null ? range : Object.assign({}, request, { page: range })
             api.call(name, body, function (reply) {
-                const got = page(reply)
-                items = items.concat(got.items)
-                if (got.items.length === 0 || items.length >= got.total)
+                const got = rows(reply)
+                items = items.concat(got)
+                if (got.length === 0 || items.length >= (reply.total || 0))
                     done(items)
                 else
                     next(items.length)
@@ -134,7 +133,7 @@ QtObject {
 
     function queue(done, fail) {
         // GetQueue takes Page itself as the request.
-        api.all("GetQueue", null, reply => ({ items: reply.items || [], total: reply.total || 0 }), done, fail)
+        api.all("GetQueue", null, reply => reply.items || [], done, fail)
     }
 
     function art(ref, hq) {
@@ -157,14 +156,7 @@ QtObject {
         xhr.onreadystatechange = function () {
             if (xhr.readyState !== XMLHttpRequest.DONE)
                 return
-            let colors = null
-            if (xhr.status === 200) {
-                try {
-                    colors = JSON.parse(xhr.responseText)
-                } catch (ignored) {
-                }
-            }
-            done(colors)
+            done(xhr.status === 200 ? api.decode(xhr.responseText) : null)
         }
         xhr.open("GET", Daemon.base + "/palette?q=" + encodeURIComponent(JSON.stringify(ref.target)) + "&v=" + (ref.version || 0))
         xhr.send()

@@ -128,10 +128,8 @@ Controls.Popup {
     onContextKeyChanged: if (visible) Qt.callLater(invalidate)
     onCanPlayOnChanged: if (!canPlayOn && remote) close()
     onRouteChanged: if (!route && !remote) close()
-    onAboutToShow: Nav.openPopups++
     onAboutToHide: cancelPairing()
-    onClosed: Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-    Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+    readonly property PopupCount counter: PopupCount { shown: popup.visible }
 
     component Device: ListItem {
         id: row

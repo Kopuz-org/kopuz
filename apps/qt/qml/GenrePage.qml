@@ -39,7 +39,7 @@ ScrollPage {
                     page.loaded = true
                     return
                 }
-                Api.all("GetGenreTracks", { genre: fields.shift() }, result => ({ items: result.items || [], total: result.total || 0 }), rows => {
+                Api.all("GetGenreTracks", { genre: fields.shift() }, result => result.items || [], rows => {
                     for (const row of rows)
                         gathered.push(row)
                     next()

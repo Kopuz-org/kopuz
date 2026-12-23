@@ -89,11 +89,11 @@ QtObject {
         : Store.config.titlebarMode === "TITLEBAR_MODE_SYSTEM" ? "system"
         : Store.config.titlebarMode === "TITLEBAR_MODE_OFF" ? "off" : "custom"
 
-    // Qt has no generic corner-radius metric. Use a desktop convention unless Hyprland supplies one.
     function shadowMargin(custom, visibility, tiled, compactWindow) {
         return custom && hints.waylandFrame && !tiled && !compactWindow && visibility === Window.Windowed ? 24 : 0
     }
 
+    // Qt has no generic corner-radius metric. Use a desktop convention unless Hyprland supplies one.
     readonly property int windowRadius: gnome ? 15 : radius
     readonly property int radius: gnome ? 12 : plasma ? 5 : -1
 }

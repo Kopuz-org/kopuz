@@ -3,36 +3,16 @@ import QtQuick
 import QtQuick.Controls.Basic as Controls
 import QtQuick.Layouts
 
-Controls.Popup {
+AnchoredPopup {
     id: popup
     objectName: "sourcePopup"
-    focus: true
-    // Its own button closes it, instead of closing and reopening it.
-    closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
-    readonly property Item area: Controls.Overlay.overlay
-    margins: Theme.spacing.normal + (parent?.Window.window?.shadowMargin || 0)
-    x: parent && !Api.rtl ? parent.width - width : 0
-    property bool above: false
-    y: !parent ? 0 : above ? -height - Theme.unit : parent.height + Theme.unit
     padding: Theme.spacing.normal
-    width: Math.min(Theme.minimumPageWidth * 0.65, Math.max(0, ((area?.width || 0) - 2 * margins) / Desktop.uiScale))
-    height: Math.min(implicitHeight, Math.max(0, ((area?.height || 0) - 2 * margins) / Desktop.uiScale))
-    scale: Desktop.uiScale
-    transformOrigin: Controls.Popup.TopLeft
+    wanted: Theme.minimumPageWidth * 0.65
+    onAboutToShow: scroller.contentY = 0
     readonly property var active: Store.activeSource
     readonly property bool waiting: !!active && Store.browserSource === active.id
     readonly property bool checking: !!Store.switchingTo || active?.state === "SOURCE_STATE_CHECKING"
     readonly property bool disconnected: ["SOURCE_STATE_AUTH_EXPIRED", "SOURCE_STATE_OFFLINE"].includes(active?.state)
-    function show(anchor) {
-        parent = anchor
-        above = anchor.mapToItem(area, 0, 0).y > area.height / 2
-        scroller.contentY = 0
-        open()
-    }
-    onAboutToShow: Nav.openPopups += 1
-    onClosed: Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-    Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-    background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
     contentItem: ColumnLayout {
         LayoutMirroring.enabled: Api.rtl
         LayoutMirroring.childrenInherit: true
@@ -171,8 +151,7 @@ Controls.Popup {
             title: Api.t("manage_sources")
             onClicked: {
                 popup.close()
-                Nav.settings = "sources"
-                Nav.go("settings")
+                SettingsIndex.open("sources")
             }
         }
     }

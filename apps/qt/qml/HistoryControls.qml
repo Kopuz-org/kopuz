@@ -1,13 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
 
-GridLayout {
+RowLayout {
     id: history
-    property bool vertical: false
     property bool refresh: true
-    columns: vertical ? 1 : 3
-    rowSpacing: Theme.unit
-    columnSpacing: Theme.unit
+    spacing: Theme.unit
     IconButton {
         objectName: "historyBack"
         icon: "back"

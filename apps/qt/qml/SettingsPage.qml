@@ -265,8 +265,8 @@ Item {
                 required property var modelData
                 required property int index
                 readonly property bool selected: !page.query && page.category === modelData.section.id
-                readonly property bool head: index === 0 || (!page.query && (index === 5 || index === 8 || index === 10))
-                readonly property bool tail: index === list.count - 1 || (!page.query && (index === 4 || index === 7 || index === 9))
+                readonly property bool head: index === 0 || (!page.query && !!modelData.section.first)
+                readonly property bool tail: index === list.count - 1 || (!page.query && !!page.categories[index + 1]?.first)
                 width: list.width - 8
                 height: page.query ? 64 : Math.max(46, Math.min(54, (list.height - 28) / page.categories.length))
                 topInset: head && index > 0 ? 6 : 0

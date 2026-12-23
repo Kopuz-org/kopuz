@@ -139,11 +139,7 @@ QtObject {
         Api.call("GetTopGenre", {}, reply => {
             if (data && token === data.serial) data.genre = reply.genre || ""
         }, Api.diagnostic("GetTopGenre"))
-        if (!UiPrefs.hidden.includes("dial")) {
-            Api.call("GetQuickDial", { limit: 36 }, reply => {
-                if (data && token === data.serial) data.daemonDial = reply.items || []
-            }, Api.diagnostic("GetQuickDial"))
-        }
+        if (dialVisible) readDial()
     }
 
     function read() {
@@ -167,7 +163,7 @@ QtObject {
                 --data.pending
             }
             if (collect)
-                Api.all(method, args, reply => ({ items: reply[collect] || [], total: reply.total || 0 }),
+                Api.all(method, args, reply => reply[collect] || [],
                     result => finish(result), error => finish(null, error))
             else
                 Api.call(method, args, reply => finish(reply), error => finish(null, error))
@@ -188,16 +184,17 @@ QtObject {
             batch.pictures = items
             rankReady()
         }, "artists")
-        if (!UiPrefs.hidden.includes("dial"))
+        if (dialVisible)
             request("GetQuickDial", { limit: 36 }, reply => data.daemonDial = reply.items || [])
     }
 
     readonly property bool dialVisible: !UiPrefs.hidden.includes("dial")
-    onDialVisibleChanged: if (dialVisible && daemonDial === null && serial > 0 && Store.activeSource) {
+    onDialVisibleChanged: if (dialVisible && daemonDial === null && serial > 0 && Store.activeSource) readDial()
+    function readDial() {
         const token = serial
         Api.call("GetQuickDial", { limit: 36 }, reply => {
             if (data && token === data.serial) data.daemonDial = reply.items || []
-        })
+        }, Api.diagnostic("GetQuickDial"))
     }
 
     property int mixSerial: 0
@@ -259,115 +256,39 @@ QtObject {
         if (id) CatalogCache.get("CATALOG_ITEM_PAGE", id, ready, failed)
         else Api.call("GetCatalog", {}, ready, failed)
     }
+    function glyph(kind) {
+        return /artist$/i.test(kind) ? "person" : /playlist$/i.test(kind) ? "playlist" : "album"
+    }
     readonly property var dialItems: {
+        const seen = new Set()
         const out = []
-        const seen = {}
-        const add = (key, entry) => {
-            if (!key || seen[key] || out.length >= 36)
-                return
-            seen[key] = true
-            out.push(entry)
+        function add(kind, key, item, icon, artwork = item.artwork) {
+            if (seen.has(key) || out.length >= 36) return
+            seen.add(key)
+            out.push({ kind, item, icon, title: item.title, artwork: artwork || null, pinned: kind === "pin" })
         }
-        for (const pin of Store.pins || []) {
-            let artwork = null
-            if (pin.kind === "playlist") {
-                const pl = (Store.playlists || []).find(item => item.id === pin.id)
-                artwork = pl ? pl.artwork || null : null
-            } else if (pin.kind === "album") {
-                const al = byId.get(pin.id) || jump.find(item => item.id === pin.id) || added.find(item => item.id === pin.id)
-                artwork = al ? al.artwork || null : null
-            } else if (pin.kind === "artist") {
-                const ar = artists.find(item => item.key === pin.id)
-                artwork = ar ? ar.artwork || null : null
-            }
-            add("p:" + pin.kind + ":" + pin.id, {
-                kind: "pin",
-                title: pin.title,
-                artwork: artwork,
-                icon: pin.kind === "artist" ? "person" : pin.kind === "playlist" ? "playlist" : "album",
-                pinned: true,
-                item: pin
-            })
+        const addAlbum = album => add("album", "a:" + album.id, album, "album")
+        const addTrack = track => add("track", "t:" + track.key, track, "note")
+        const addCatalog = entry => add("catalog", "c:" + entry.kind + ":" + entry.id, entry, glyph(entry.kind))
+        for (const pin of Store.pins) {
+            const match = item => item.id === pin.id
+            const source = pin.kind === "playlist" ? Store.playlists.find(match)
+                : pin.kind === "album" ? byId.get(pin.id) || jump.find(match) || added.find(match)
+                : pin.kind === "artist" ? artists.find(item => item.key === pin.id) : null
+            add("pin", "p:" + pin.kind + ":" + pin.id, pin, glyph(pin.kind), source?.artwork)
         }
         if (daemonDial !== null) {
             for (const entry of daemonDial) {
-                if (entry.album) {
-                    add("a:" + entry.album.id, {
-                        kind: "album",
-                        title: entry.album.title,
-                        artwork: entry.album.artwork || null,
-                        icon: "album",
-                        pinned: false,
-                        item: entry.album
-                    })
-                } else if (entry.track) {
-                    add("t:" + entry.track.key, {
-                        kind: "track",
-                        title: entry.track.title,
-                        artwork: entry.track.artwork || null,
-                        icon: "note",
-                        pinned: false,
-                        item: entry.track
-                    })
-                } else if (entry.catalog) {
-                    const c = entry.catalog
-                    add("c:" + c.kind + ":" + c.id, {
-                        kind: "catalog",
-                        title: c.title,
-                        artwork: c.artwork || null,
-                        icon: c.kind === "CATALOG_ITEM_ARTIST" ? "person" : c.kind === "CATALOG_ITEM_PLAYLIST" ? "playlist" : "album",
-                        pinned: false,
-                        item: c
-                    })
-                }
+                if (entry.album) addAlbum(entry.album)
+                else if (entry.track) addTrack(entry.track)
+                else if (entry.catalog) addCatalog(entry.catalog)
             }
             return out
         }
-        for (const album of jump) {
-            if (!album.id) continue
-            add("a:" + album.id, {
-                kind: "album",
-                title: album.title,
-                artwork: album.artwork || null,
-                icon: "album",
-                pinned: false,
-                item: album
-            })
-        }
-        for (const track of recent) {
-            if (track.albumId && seen["a:" + track.albumId])
-                continue
-            add("t:" + track.key, {
-                kind: "track",
-                title: track.title,
-                artwork: track.artwork || null,
-                icon: "note",
-                pinned: false,
-                item: track
-            })
-        }
-        if (catalog.length > 0) {
-            for (const entry of catalog[0].items || []) {
-                add("c:" + entry.kind + ":" + entry.id, {
-                    kind: "catalog",
-                    title: entry.title,
-                    artwork: entry.artwork || null,
-                    icon: entry.kind === "CATALOG_ITEM_ARTIST" ? "person" : entry.kind === "CATALOG_ITEM_PLAYLIST" ? "playlist" : "album",
-                    pinned: false,
-                    item: entry
-                })
-            }
-        }
-        for (const album of added) {
-            add("a:" + album.id, {
-                kind: "album",
-                title: album.title,
-                artwork: album.artwork || null,
-                icon: "album",
-                pinned: false,
-                item: album
-            })
-        }
+        jump.filter(item => item.id).forEach(addAlbum)
+        recent.filter(track => !track.albumId || !seen.has("a:" + track.albumId)).forEach(addTrack)
+        for (const entry of catalog[0]?.items || []) addCatalog(entry)
+        added.forEach(addAlbum)
         return out
     }
 }

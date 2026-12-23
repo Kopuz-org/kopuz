@@ -90,7 +90,7 @@ Item {
         topRightRadius: topLeftRadius
         bottomLeftRadius: Theme.material && row.last && !row.current ? Theme.corner(18) : radius
         bottomRightRadius: bottomLeftRadius
-        color: Theme.material ? (row.selected || (row.current && Theme.useArtworkAccent) ? Theme.primaryContainer : row.current ? Theme.secondaryContainer : Theme.surfaceContainerLow)
+        color: Theme.material ? row.rowFill
             : row.selected ? Theme.alpha(Theme.primary, 0.2) : row.current ? Theme.alpha(Theme.primary, 0.1) : "transparent"
         Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
         Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }

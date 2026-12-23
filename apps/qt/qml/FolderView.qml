@@ -47,7 +47,7 @@ ScrollPage {
         if (!path)
             return
         const asked = path
-        Api.all("GetFolderTracks", { prefix: asked }, reply => ({ items: reply.items || [], total: reply.total || 0 }), items => {
+        Api.all("GetFolderTracks", { prefix: asked }, reply => reply.items || [], items => {
             if (!page || asked !== page.path)
                 return
             page.tracks = items
@@ -153,10 +153,6 @@ ScrollPage {
                     radius: folder.radius
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     label: page.name(folder.modelData)
-                    onClicked: mouse => {
-                        if (mouse.button === Qt.RightButton)
-                            folder.showMenu(mouse.x, mouse.y)
-                    }
                     onActivated: page.path = folder.modelData
                     onMenuRequested: (x, y) => folder.showMenu(x, y)
                 }
@@ -164,30 +160,12 @@ ScrollPage {
         }
     }
 
-    ColumnLayout {
+    EmptyState {
         Layout.alignment: Qt.AlignHCenter
-        Layout.topMargin: 60
         visible: !page.path && page.roots.length === 0
-        spacing: 8
-        Icon {
-            Layout.alignment: Qt.AlignHCenter
-            name: "folder"
-            size: 48
-            color: Theme.m3onSurfaceVariant
-        }
-        AppText {
-            Layout.alignment: Qt.AlignHCenter
-            text: Api.t("mac_no_music_folders")
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.title
-            font.weight: Font.DemiBold
-        }
-        AppText {
-            Layout.alignment: Qt.AlignHCenter
-            text: Api.t("mac_add_folders_to_this_source_in_settings")
-            color: Theme.m3onSurfaceVariant
-            font.pixelSize: Theme.font.normal
-        }
+        icon: "folder"
+        title: Api.t("mac_no_music_folders")
+        detail: Api.t("mac_add_folders_to_this_source_in_settings")
     }
 
     RowLayout {

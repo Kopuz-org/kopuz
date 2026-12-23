@@ -29,6 +29,8 @@ MouseArea {
     onClicked: mouse => {
         if (mouse.button === Qt.LeftButton)
             stateLayer.activated()
+        else if (mouse.button === Qt.RightButton)
+            stateLayer.menuRequested(mouse.x, mouse.y)
     }
 
     Keys.onShortcutOverride: event => event.accepted = stateLayer.isPress(event)

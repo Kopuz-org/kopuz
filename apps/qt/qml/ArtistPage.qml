@@ -93,26 +93,21 @@ ScrollPage {
         loading = true
         readingTracks = true
         readingAlbums = true
-        let askedSimilar = false
-        if (name) {
-            askedSimilar = true
-            Api.call("GetSimilarArtists", { name: name }, reply => {
+        function readSimilar(artist) {
+            Api.call("GetSimilarArtists", { name: artist }, reply => {
                 if (page && mine === page.serial)
                     page.similar = reply.artists || []
             }, Api.diagnostic("GetSimilarArtists"))
         }
+        if (name)
+            readSimilar(name)
         Api.call("GetArtist", { key: artistKey }, reply => {
             if (!page || mine !== page.serial)
                 return
             page.info = reply.info || null
             page.missing = !page.info
-            if (!askedSimilar && page.info && page.info.name) {
-                askedSimilar = true
-                Api.call("GetSimilarArtists", { name: page.info.name }, sim => {
-                    if (page && mine === page.serial)
-                        page.similar = sim.artists || []
-                }, Api.diagnostic("GetSimilarArtists"))
-            }
+            if (!page.name && page.info?.name)
+                readSimilar(page.info.name)
             page.loading = false
         }, error => {
             if (!page || mine !== page.serial)
@@ -131,7 +126,7 @@ ScrollPage {
                     page.about = reply.about || null
             }, Api.diagnostic("GetArtistInfo"))
         trackFailure = ""
-        Api.all("GetArtistTracks", { key: artistKey }, reply => ({ items: reply.items || [], total: reply.total || 0 }), rows => {
+        Api.all("GetArtistTracks", { key: artistKey }, reply => reply.items || [], rows => {
             if (page && mine === page.serial) {
                 page.raw = rows
                 page.readingTracks = false
@@ -150,7 +145,7 @@ ScrollPage {
         albumFailure = ""
         readingAlbums = true
         Api.all("GetAlbums", { query: { artistKey, sort: criteria } },
-            reply => ({ items: reply.albums || [], total: reply.total || 0 }), items => {
+            reply => reply.albums || [], items => {
                 if (page && mine === page.albumSerial) {
                     page.albums = items
                     page.readingAlbums = false

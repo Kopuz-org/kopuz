@@ -62,6 +62,8 @@ ApplicationWindow {
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
     readonly property bool macTitlebar: !!desktopHints.macTitlebar && !compactWindow.active
     readonly property real trafficLights: macTitlebar && visibility !== Window.FullScreen ? 80 : 0
+    readonly property bool titleRow: customTitle || trafficLights > 0
+    readonly property real titleRowHeight: titleRow ? toolbar.height * uiScale : 0
     readonly property real titlebarHeight: Nav.nowPlaying && full.anchors.topMargin === 0 && full.item
         ? full.item.titlebarHeight : toolbar.height * uiScale
     flags: Qt.Window | (macTitlebar ? Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
@@ -319,25 +321,7 @@ ApplicationWindow {
         modal: true
         focus: true
         padding: 0
-        property bool counted: false
-        onAboutToShow: {
-            if (!counted) {
-                counted = true
-                Nav.openPopups += 1
-            }
-        }
-        onClosed: {
-            if (counted) {
-                counted = false
-                Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-            }
-        }
-        Component.onDestruction: {
-            if (counted) {
-                counted = false
-                Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-            }
-        }
+        readonly property PopupCount counter: PopupCount { shown: libraryPopup.visible }
         Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, 0.45) }
         x: scene.x + (contentArea.rightPanel ? scene.width - width - Theme.paneGap : Theme.paneGap)
         y: scene.y + contentArea.y * window.uiScale + Theme.paneGap
@@ -500,7 +484,7 @@ ApplicationWindow {
             Layout.row: 0
             Layout.column: 0
             spacing: 0
-            visible: window.customTitle || Nav.hasBar || window.trafficLights > 0
+            visible: window.titleRow || Nav.hasBar
             Layout.leftMargin: window.trafficLights / window.uiScale
             // GTK and libadwaita header bars put the end button group at the left in RTL.
             LayoutMirroring.enabled: Desktop.gnome && contentArea.rtl
@@ -515,7 +499,7 @@ ApplicationWindow {
                 visible: Nav.hasBar && (!Theme.material || Nav.preferredPosition === "top")
                 LayoutMirroring.enabled: contentArea.rtl
                 LayoutMirroring.childrenInherit: true
-                dragWindow: window.framelessDrag || window.customTitle || window.trafficLights > 0
+                dragWindow: window.framelessDrag || window.titleRow
             }
             MaterialTopBar {
                 objectName: "materialToolbar"
@@ -526,11 +510,11 @@ ApplicationWindow {
                 visible: Theme.material && Nav.preferredPosition === "left" && Nav.hasBar
                 LayoutMirroring.enabled: contentArea.rtl
                 LayoutMirroring.childrenInherit: true
-                dragWindow: window.framelessDrag || window.customTitle || window.trafficLights > 0
+                dragWindow: window.framelessDrag || window.titleRow
             }
             Rectangle {
                 color: Theme.chrome
-                visible: (window.customTitle || window.trafficLights > 0) && !Nav.hasBar
+                visible: window.titleRow && !Nav.hasBar
                 Layout.fillWidth: true
                 Layout.preferredHeight: 36
                 AppText {
@@ -1042,7 +1026,7 @@ ApplicationWindow {
     }
     Loader {
         anchors.fill: parent
-        anchors.topMargin: toolbar.visible && (window.customTitle || window.trafficLights > 0) ? toolbar.height * window.uiScale : 0
+        anchors.topMargin: window.titleRowHeight
         z: 30
         parent: scene
         active: window.setupOpen
@@ -1315,49 +1299,11 @@ ApplicationWindow {
         }
     }
 
-    Connections {
-        target: Plugins
-        function onAskRequested(action, target) {
-            ask.action = action
-            ask.target = target
-            answer.text = ""
-            ask.open()
-        }
-    }
-
-    Dialog {
-        id: ask
-        property var action: null
-        property var target: null
-        icon: "extension"
-        title: ask.action ? ask.action.label : ""
-        TextInputField {
-            id: answer
-            Layout.fillWidth: true
-            placeholder: ask.action && ask.action.ask ? ask.action.ask : ""
-            onAccepted: if (!send.disabled) send.clicked()
-        }
-        actions: [
-            TextButton { kind: "text"; text: Api.t("cancel"); onClicked: ask.close() },
-            TextButton {
-                id: send
-                text: Api.t("mac_run")
-                disabled: answer.text.length === 0
-                onClicked: {
-                    if (answer.text.length === 0)
-                        return
-                    ask.close()
-                    Plugins.run(ask.action, ask.target, answer.text)
-                }
-            }
-        ]
-    }
-
     ConnectionState {
         waitingForSetup: Store.connected && !window.setupSkipped && !openRequests.ready
         parent: scene
         anchors.fill: parent
-        anchors.topMargin: toolbar.visible && (window.customTitle || window.trafficLights > 0) ? toolbar.height * window.uiScale : 0
+        anchors.topMargin: window.titleRowHeight
         z: 40
     }
 }

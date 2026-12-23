@@ -28,25 +28,7 @@ Popup {
     focus: true
     padding: 24
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    property bool counted: false
-    onAboutToShow: {
-        if (!counted) {
-            counted = true
-            Nav.openPopups += 1
-        }
-    }
-    onClosed: {
-        if (counted) {
-            counted = false
-            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-        }
-    }
-    Component.onDestruction: {
-        if (counted) {
-            counted = false
-            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-        }
-    }
+    readonly property PopupCount counter: PopupCount { shown: dialog.visible }
 
     Overlay.modal: Rectangle {
         color: Theme.alpha(Theme.scrim, 0.45)

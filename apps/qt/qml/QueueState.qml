@@ -137,8 +137,8 @@ QtObject {
         else if (current === next.length)
             current = -1
         tracks = next
-        edit({ remove: { index } }, () => Store.raise(Api.t("removed_from_queue", { title: removed.title }), "NOTICE_LEVEL_INFO",
-            { label: Api.t("undo"), timeout: 6000, run: () => queue.insert(index, [removed]) }))
+        edit({ remove: { index } }, () => Store.raiseUndo(Api.t("removed_from_queue", { title: removed.title }),
+            () => queue.insert(index, [removed])))
     }
     function insert(at, rows) {
         if (!rows.length)
@@ -156,11 +156,10 @@ QtObject {
             return
         const removed = tracks.slice(current + 1)
         tracks = tracks.slice(0, current + 1)
-        edit({ clearUpcoming: {} }, () => Store.raise(Api.t("cleared_upcoming", { count: removed.length }), "NOTICE_LEVEL_INFO",
-            { label: Api.t("undo"), timeout: 6000, run: () => {
-                if (queue.viewers)
-                    queue.tracks = queue.tracks.slice(0, queue.current + 1).concat(removed)
-                queue.edit({ replaceUpcoming: { keys: removed.map(row => row.key) } })
-            } }))
+        edit({ clearUpcoming: {} }, () => Store.raiseUndo(Api.t("cleared_upcoming", { count: removed.length }), () => {
+            if (queue.viewers)
+                queue.tracks = queue.tracks.slice(0, queue.current + 1).concat(removed)
+            queue.edit({ replaceUpcoming: { keys: removed.map(row => row.key) } })
+        }))
     }
 }

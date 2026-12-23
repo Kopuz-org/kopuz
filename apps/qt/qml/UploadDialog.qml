@@ -64,9 +64,10 @@ Dialog {
             confirm: Api.t("discard_changes"), destructive: true, done: () => dialog.close()
         })
     }
+    readonly property var extensions: ["mp3", "m4a", "flac", "wav", "ogg", "opus", "wma", "aiff", "alac", "aac"]
     function paths(urls) {
         return urls.filter(url => /^file:/i.test(url.toString()))
-            .map(url => Api.localPath(url)).filter(path => /\.(mp3|m4a|flac|wav|ogg|opus|wma|aiff|alac|aac)$/i.test(path))
+            .map(url => Api.localPath(url)).filter(path => extensions.includes(path.split(".").pop().toLowerCase()))
     }
     function add(urls) {
         if (busy) return
@@ -286,7 +287,7 @@ Dialog {
         id: picker
         title: Api.t("upload_choose_files")
         fileMode: FileDialog.OpenFiles
-        nameFilters: [Api.t("upload_music") + " (*.mp3 *.m4a *.flac *.wav *.ogg *.opus *.wma *.aiff *.alac *.aac)"]
+        nameFilters: [Api.t("upload_music") + " (*." + dialog.extensions.join(" *.") + ")"]
         onAccepted: dialog.add(selectedFiles)
     }
     actions: [

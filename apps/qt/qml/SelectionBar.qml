@@ -7,6 +7,7 @@ Rectangle {
     readonly property var picked: Nav.selection
     readonly property int count: Nav.selectionCount
     property real zoom: 1
+    readonly property color ink: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
 
     readonly property real expandedWidth: 24 + closeButton.implicitWidth + counter.implicitWidth + 8
         + play.implicitWidth + next.labelWidth + queue.labelWidth + more.implicitWidth
@@ -28,14 +29,14 @@ Rectangle {
             kind: "text"
             icon: verb.icon
             text: verb.tip
-            textColor: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+            textColor: bar.ink
             onClicked: verb.clicked()
         }
         IconButton {
             id: small
             visible: bar.compact
             icon: verb.icon
-            iconColor: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+            iconColor: bar.ink
             tip: verb.tip
             onClicked: verb.clicked()
         }
@@ -62,7 +63,7 @@ Rectangle {
         IconButton {
             id: closeButton
             icon: "close"
-            iconColor: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+            iconColor: bar.ink
             tip: Api.t("cancel")
             onClicked: Nav.clearSelection()
         }
@@ -70,14 +71,14 @@ Rectangle {
             id: counter
             Layout.rightMargin: 8
             text: Api.t("library_selected", { count: bar.count })
-            color: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+            color: bar.ink
             font.pixelSize: Theme.font.normal
             font.weight: Font.DemiBold
         }
         IconButton {
             id: play
             icon: "play"
-            iconColor: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+            iconColor: bar.ink
             tip: Api.t("play")
             onClicked: bar.picked.perform(items => Store.playTracks(items, 0))
         }
@@ -107,7 +108,7 @@ Rectangle {
             id: remove
             visible: !!bar.picked && (bar.picked.canDelete || !!bar.picked.remove)
             icon: bar.picked && bar.picked.remove ? "remove" : "delete"
-            iconColor: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+            iconColor: bar.ink
             tip: Api.t(bar.picked && bar.picked.remove ? "remove_from_playlist" : "delete")
             onClicked: {
                 Nav.menuPoint = remove.mapToItem(null, 0, 0)
@@ -117,7 +118,7 @@ Rectangle {
         IconButton {
             id: more
             icon: "more"
-            iconColor: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+            iconColor: bar.ink
             tip: Api.t("more_options")
             onClicked: bar.picked.showMenu(more, 0, 0)
         }

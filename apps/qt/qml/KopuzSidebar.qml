@@ -25,8 +25,7 @@ Rectangle {
             { id:"settings", icon:"settings", label:Api.t("settings") }
         ].filter(Boolean)
     }
-    readonly property var browse: (Store.capabilities.pages || [])
-        .filter(page => !(page.label && page.label.value === "home"))
+    readonly property var browse: Nav.sourcePages
 
     Rectangle {
         x: sidebar.onRight ? 0 : sidebar.width - 1
@@ -167,10 +166,6 @@ Rectangle {
                 color: row.selected && Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 label: row.label
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton)
-                        row.menu(mouse.x, mouse.y)
-                }
                 onActivated: row.clicked()
                 onMenuRequested: (x, y) => row.menu(x, y)
             }

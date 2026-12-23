@@ -296,7 +296,7 @@ TestCase {
         verify(!view.expanded)
         const narrow = view.width
         findChild(view, "toggleRail").clicked()
-        tryVerify(() => view.width > narrow && view.panel)
+        tryVerify(() => view.width > narrow)
         UiPrefs.load(Api.waiting.pop().request.entries)
         verify(view.expanded)
     }

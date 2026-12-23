@@ -12,11 +12,7 @@ Item {
             return UiPrefs.customStyles[forced]?.base || forced
         if (UiPrefs.activeStyle)
             return UiPrefs.activeStyle.base || "kopuz"
-        if (Store.config.uiStyle === "UI_STYLE_MATERIAL3")
-            return "material"
-        if (Store.config.uiStyle === "UI_STYLE_VAXRY")
-            return "vaxry"
-        return "kopuz"
+        return UiPrefs.builtinStyleKey
     }
     readonly property bool material: activeBase === "material"
     readonly property bool sectioned: activeBase === "vaxry"

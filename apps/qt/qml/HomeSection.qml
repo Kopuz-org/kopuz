@@ -122,7 +122,6 @@ ColumnLayout {
     }
 
     Loader {
-        id: body
         Layout.fillWidth: true
         active: section.visible && section.populated
         visible: active

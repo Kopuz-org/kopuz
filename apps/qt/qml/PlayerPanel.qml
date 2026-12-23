@@ -114,7 +114,7 @@ Item {
 
     Component {
         id: queuePage
-        QueuePane { heading: false }
+        QueuePane {}
     }
     Component {
         id: lyricsPage

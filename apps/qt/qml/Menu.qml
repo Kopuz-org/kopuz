@@ -7,28 +7,12 @@ Popup {
     readonly property int rowHeight: Math.max(Desktop.touchNavigation ? 52 : 42, Theme.font.normal + 22)
     property var entries: []
     property int current: -1
-    property bool counted: false
+    readonly property PopupCount counter: PopupCount { shown: menu.visible }
     onEntriesChanged: current = -1
-    onAboutToShow: {
-        if (!counted) {
-            counted = true
-            Nav.openPopups += 1
-        }
-    }
     onOpened: scroller.forceActiveFocus()
     onClosed: {
         // Destroy delegates before Qt tears down the popup's window.
         entries = []
-        if (counted) {
-            counted = false
-            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-        }
-    }
-    Component.onDestruction: {
-        if (counted) {
-            counted = false
-            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
-        }
     }
 
     function step(by) {

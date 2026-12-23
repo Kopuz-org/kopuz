@@ -63,9 +63,5 @@ Rectangle {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onActivated: Nav.open("GenrePage", { genre: card.genre })
         onMenuRequested: (x, y) => card.menu(x, y)
-        onClicked: mouse => {
-            if (mouse.button === Qt.RightButton)
-                card.menu(mouse.x, mouse.y)
-        }
     }
 }

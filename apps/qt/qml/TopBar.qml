@@ -20,8 +20,7 @@ Rectangle {
         text: bar.sections.map(item => item.label).join(" ")
     }
     readonly property var sections: Nav.visibleDestinations.filter(item => item.id !== "search")
-    readonly property var browse: (Store.capabilities.pages || [])
-        .filter(page => !(page.label && page.label.value === "home"))
+    readonly property var browse: Nav.sourcePages
 
     RowLayout {
         enabled: bar.interactive
@@ -108,6 +107,8 @@ Rectangle {
         property string label
         property bool selected: false
         property bool chevron: false
+        readonly property bool tonal: Theme.material || Theme.system
+        readonly property color ink: selected && tonal ? Theme.m3onSecondaryContainer : Theme.m3onSurface
         signal clicked
 
         implicitWidth: row.implicitWidth + 20
@@ -116,16 +117,15 @@ Rectangle {
         Rectangle {
             anchors.fill: parent
             radius: Theme.material ? height / 2 : Theme.rounding.small
-            color: tab.selected ? (Theme.material || Theme.system ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
+            color: tab.selected ? (tab.tonal ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
             StateLayer {
                 id: tabArea
                 radius: parent.radius
-                color: tab.selected && (Theme.material || Theme.system) ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                color: tab.ink
                 label: tab.label
                 focusable: tab.chevron
                 role: focusable ? Accessible.Button : Accessible.PageTab
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: mouse => { if (mouse.button === Qt.RightButton) Nav.menu(Nav.customizeMenu(), tab, mouse.x, mouse.y) }
                 onMenuRequested: (x,y) => Nav.menu(Nav.customizeMenu(), tab, x, y)
                 Tooltip { text: tab.hint; shown: !bar.labels && (tabArea.containsMouse || tabArea.activeFocus) }
                 onActivated: tab.clicked()
@@ -148,12 +148,12 @@ Rectangle {
             Icon {
                 name: tab.icon
                 size: 16
-                color: tab.selected ? (Theme.material || Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.m3onSurfaceVariant
+                color: tab.selected ? tab.ink : Theme.m3onSurfaceVariant
             }
             AppText {
                 visible: bar.labels
                 text: tab.label
-                color: tab.selected ? (Theme.material || Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.m3onSurfaceVariant
+                color: tab.selected ? tab.ink : Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.normal
                 font.weight: tab.selected ? Font.DemiBold : Font.Normal
             }

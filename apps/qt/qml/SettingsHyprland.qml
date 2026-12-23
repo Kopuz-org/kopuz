@@ -91,35 +91,18 @@ SettingsPane {
             subtitle: Api.t("qt_export")
             preference: "hyprExport"
         }
-        SettingRow {
-            visible: UiPrefs.values.hyprExport
-            title: Api.t("qt_hyprland")
-            subtitle: 'local kopuz = dofile("' + colors.dir + '/hyprland.lua")'
-            TextButton {
-                text: Api.t("copy")
-                kind: "text"
-                onClicked: Nav.copy('local kopuz = dofile("' + colors.dir + '/hyprland.lua")', Api.t("qt_copied"))
-            }
-        }
-        SettingRow {
-            visible: UiPrefs.values.hyprExport
-            title: Api.t("qt_hyprlock")
-            subtitle: "source = " + colors.dir + "/hyprland.conf"
-            TextButton {
-                text: Api.t("copy")
-                kind: "text"
-                onClicked: Nav.copy("source = " + colors.dir + "/hyprland.conf", Api.t("qt_copied"))
-            }
-        }
-        SettingRow {
-            visible: UiPrefs.values.hyprExport
-            title: Api.t("qt_waybar")
-            subtitle: '@import "' + colors.dir + '/colors.css";'
-            TextButton {
-                text: Api.t("copy")
-                kind: "text"
-                onClicked: Nav.copy('@import "' + colors.dir + '/colors.css";', Api.t("qt_copied"))
-            }
+        ConfigLine { title: Api.t("qt_hyprland"); subtitle: 'local kopuz = dofile("' + colors.dir + '/hyprland.lua")' }
+        ConfigLine { title: Api.t("qt_hyprlock"); subtitle: "source = " + colors.dir + "/hyprland.conf" }
+        ConfigLine { title: Api.t("qt_waybar"); subtitle: '@import "' + colors.dir + '/colors.css";' }
+    }
+
+    component ConfigLine: SettingRow {
+        id: line
+        visible: UiPrefs.values.hyprExport
+        TextButton {
+            text: Api.t("copy")
+            kind: "text"
+            onClicked: Nav.copy(line.subtitle, Api.t("qt_copied"))
         }
     }
 }

@@ -36,8 +36,8 @@ Item {
         })
     }
 
-    function enqueue(keys, next) {
-        Api.call("JamEnqueue", { trackKeys: keys, playNext: !!next }, () => {
+    function enqueue(keys) {
+        Api.call("JamEnqueue", { trackKeys: keys, playNext: false }, () => {
             Store.raise(Api.t("mac_added_to_the_jam"))
             hub.loadJam()
         })

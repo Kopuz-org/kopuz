@@ -10,9 +10,7 @@ Platform.MenuBar {
             text: Api.t("settings")
             role: Platform.MenuItem.PreferencesRole
             onTriggered: {
-                if (Nav.mini) Nav.mini = false
-                bar.window.show()
-                bar.window.raise()
+                bar.window.reopen()
                 Nav.go("settings")
             }
         }

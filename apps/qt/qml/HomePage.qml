@@ -108,7 +108,6 @@ ScrollPage {
                 else Nav.openArtistOf(Store.track)
             }
             onMenuRequested: (x, y) => resume.menu(x, y)
-            onClicked: mouse => { if (mouse.button === Qt.RightButton) resume.menu(mouse.x, mouse.y) }
         }
         RowLayout {
             id: info
@@ -149,8 +148,8 @@ ScrollPage {
             IconButton {
                 size: Theme.spacing.extraLarge * 2
                 kind: "filled"
-                icon: Store.playing ? "pause" : "play"
-                tip: Api.t(Store.playing ? "pause" : "play")
+                icon: "play"
+                tip: Api.t("play")
                 onClicked: Store.toggle()
             }
         }

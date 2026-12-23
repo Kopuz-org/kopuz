@@ -77,10 +77,6 @@ Row {
                     }
                     Qt.callLater(() => { if (action) action.moved = false })
                 }
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton)
-                        menuRequested(mouse.x, mouse.y)
-                }
                 onMenuRequested: (x, y) => {
                     if (!header.table.fixed)
                         Nav.menu(header.table.columnMenu(cell.field), action, x, y)

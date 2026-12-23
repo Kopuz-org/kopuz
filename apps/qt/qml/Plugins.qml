@@ -10,7 +10,6 @@ Item {
     property var panels: []
 
     signal catalogChanged()
-    signal askRequested(var action, var target)
 
     function load() {
         Api.retryRead("GetPluginActions", {}, reply => plugins.actions = reply.actions || [])
@@ -47,7 +46,8 @@ Item {
 
     function run(action, target, input) {
         if (action.ask && input === undefined) {
-            askRequested(action, target)
+            Nav.prompt({ title: action.label, icon: "extension", placeholder: action.ask, confirm: Api.t("mac_run"), input: true,
+                done: text => run(action, target, text) })
             return
         }
         const request = { plugin: action.plugin, id: action.id, trackKeys: target.tracks || [] }

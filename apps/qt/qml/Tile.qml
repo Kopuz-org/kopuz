@@ -66,14 +66,10 @@ Item {
             tile.activate(heldModifiers)
             heldModifiers = Qt.NoModifier
         }
-        onMenuRequested: (x, y) => tile.showMenu(x, y)
-        onClicked: mouse => {
-            if (mouse.button === Qt.RightButton) {
-                const overArt = cover.visible && cover.contains(rowArea.mapToItem(cover, mouse.x, mouse.y))
-                tile.menuCover = overArt ? cover : null
-                tile.showMenu(mouse.x, mouse.y)
-                tile.menuCover = null
-            }
+        onMenuRequested: (x, y) => {
+            tile.menuCover = cover
+            tile.showMenu(x, y)
+            tile.menuCover = null
         }
     }
 

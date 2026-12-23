@@ -61,12 +61,8 @@ SettingsPane {
             title: Api.t("crossfade")
             subtitle: Api.t("mac_overlap_the_end_of_one_song")
             setting: "crossfadeSeconds"
-            from: 0
             to: 12
-            step: 1
-            value: Store.config.crossfadeSeconds || 0
             format: value => value === 0 ? Api.t("crossfade_off") : Api.t("qt_seconds", { seconds: value })
-            onCommitted: value => Store.queueSetting("crossfadeSeconds", value)
         }
         SettingSwitch {
             title: Api.t("smart_crossfade")
@@ -93,7 +89,7 @@ SettingsPane {
             visible: !Desktop.touchNavigation
             title: Api.t("volume_scroll_step")
             subtitle: Api.t("volume_scroll_step_description")
-            setting: "volumeScrollStep"
+            lockKey: "volumeScrollStep"
             preferenceLock: "wheelVolumeOff"
             from: 0
             to: 0.5

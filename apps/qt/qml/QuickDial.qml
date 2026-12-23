@@ -82,32 +82,15 @@ Item {
                     }
 
                     function playItem() {
-                        if (modelData.kind === "pin") {
-                            if (modelData.item.kind === "album")
-                                Store.play({ album: { id: modelData.item.id } })
-                            else if (modelData.item.kind === "playlist")
-                                Store.play({ playlist: { id: modelData.item.id } })
-                            else
-                                Store.openPin(modelData.item)
-                        } else if (modelData.kind === "album")
-                            Store.play({ album: { id: modelData.item.id } })
-                        else if (modelData.kind === "playlist")
-                            Store.play({ playlist: { id: modelData.item.id } })
-                        else if (modelData.kind === "track")
-                            Store.playTracks([modelData.item], 0)
-                        else if (modelData.kind === "catalog") {
-                            const entry = modelData.item
-                            if (entry.track)
-                                Store.playTracks([entry.track], 0)
-                            else if (entry.kind === "CATALOG_ITEM_ALBUM")
-                                Store.play({ album: { id: entry.id } })
-                            else if (entry.kind === "CATALOG_ITEM_PLAYLIST")
-                                Store.play({ playlist: { id: entry.id } })
-                            else
-                                Nav.openItem(entry)
-                        } else {
+                        const kind = modelData.kind === "pin" ? item.kind : modelData.kind === "catalog"
+                            ? { CATALOG_ITEM_ALBUM: "album", CATALOG_ITEM_PLAYLIST: "playlist" }[item.kind] : modelData.kind
+                        const track = modelData.kind === "catalog" ? item.track : kind === "track" ? item : null
+                        if (track)
+                            Store.playTracks([track], 0)
+                        else if (kind === "album" || kind === "playlist")
+                            Store.play({ [kind]: { id: item.id } })
+                        else
                             openItem()
-                        }
                     }
 
                     function openMenu(x, y) {
@@ -160,10 +143,6 @@ Item {
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onActivated: tile.openItem()
                         onMenuRequested: (x, y) => tile.openMenu(x, y)
-                        onClicked: mouse => {
-                            if (mouse.button === Qt.RightButton)
-                                tile.openMenu(mouse.x, mouse.y)
-                        }
                     }
 
                     Rectangle {

@@ -6,7 +6,7 @@ SettingsPane {
     property string setupTarget: ""
     signal configureRequested(var plugin)
     property var catalog: null
-    property var busy: ({})
+    property string busy
     property var pending: null
 
     property string failure: ""
@@ -18,7 +18,7 @@ SettingsPane {
         enabled: !pane.setupTarget
         function onThemesChanged() { pane.themes = SettingsIndex.themes }
     }
-    readonly property bool working: Object.keys(busy).length > 0
+    readonly property bool working: !!busy
     readonly property var tabs: [
         {value:false,label:Api.t("plugins")},
         {value:true,label:Api.t("marketplace_themes")}
@@ -58,15 +58,6 @@ SettingsPane {
         return labels
     }
 
-    function mark(id, on) {
-        const next = Object.assign({}, busy)
-        if (on)
-            next[id] = true
-        else
-            delete next[id]
-        busy = next
-    }
-
     // InstallPlugin.network carries both hosts and the grants from PluginInfo::consent().
     readonly property var grants: [
         { key: "$playback:control", field: "controlsPlayback", label: Api.t("mac_controls_playback") },
@@ -100,18 +91,19 @@ SettingsPane {
     }
 
     function submit(request) {
-        if (working) return
-        const id = request.id
-        mark(id, true)
-        Api.call("InstallPlugin", request, () => {
+        if (!working) change("InstallPlugin", request)
+    }
+    function change(method, request) {
+        busy = request.id
+        Api.call(method, request, () => {
             Plugins.load()
             Plugins.catalogChanged()
             if (!pane) return
-            pane.mark(id, false)
+            pane.busy = ""
             pane.load()
-        }, failure => {
-            if (pane) pane.mark(id, false)
-            Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
+        }, error => {
+            if (pane) pane.busy = ""
+            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
         })
     }
 
@@ -122,18 +114,7 @@ SettingsPane {
                     done:() => { if (pane) pane.uninstall(plugin) }})
     }
     function uninstall(plugin) {
-        if (working || !removable(plugin)) return
-        mark(plugin.id, true)
-        Api.call("UninstallPlugin", { id: plugin.id }, () => {
-            Plugins.load()
-            Plugins.catalogChanged()
-            if (!pane) return
-            pane.mark(plugin.id, false)
-            pane.load()
-        }, error => {
-            if (pane) pane.mark(plugin.id, false)
-            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
-        })
+        if (!working && removable(plugin)) change("UninstallPlugin", { id: plugin.id })
     }
 
     function accessLabels(permissions) {
@@ -353,11 +334,11 @@ SettingsPane {
                             columnSpacing: Theme.unit
                             rowSpacing: Theme.unit
                             Loading {
-                                visible: !!pane.busy[row.plugin.id]
+                                visible: pane.busy === row.plugin.id
                                 size: Theme.spacing.extraLarge
                             }
                             TextButton {
-                                visible: !pane.busy[row.plugin.id] && (!!row.plugin.update ||
+                                visible: pane.busy !== row.plugin.id && (!!row.plugin.update ||
                                          (!pane.onDisk(row.plugin) && row.plugin.origin !== "PLUGIN_ORIGIN_OFFICIAL"))
                                 objectName: (row.plugin.update ? "updatePlugin." : "installPlugin.") + row.plugin.id
                                 text: Api.t(row.plugin.update ? "plugin_update" : "plugin_install")
@@ -377,7 +358,7 @@ SettingsPane {
                                 }
                             }
                             TextButton {
-                                visible: !pane.busy[row.plugin.id] && pane.removable(row.plugin)
+                                visible: pane.busy !== row.plugin.id && pane.removable(row.plugin)
                                 kind: "text"
                                 objectName: "removePlugin." + row.plugin.id
                                 text: Api.t("plugin_remove")

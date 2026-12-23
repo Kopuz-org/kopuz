@@ -62,7 +62,7 @@ ScrollPage {
                     page.missing = !page.album
             }
             ids.forEach((id, index) => {
-                Api.all("GetAlbumTracks", { id }, reply => ({ items: reply.items || [], total: reply.total || 0 }), items => {
+                Api.all("GetAlbumTracks", { id }, reply => reply.items || [], items => {
                     editions[index] = items
                     settle()
                 }, reason => {
@@ -83,7 +83,7 @@ ScrollPage {
             }
             // Local album IDs include the directory, even when discs share their tags.
             Api.all("GetAlbums", { query: { artistKey: album.artistKey, search: album.title } },
-                result => ({ items: result.albums || [], total: result.total || 0 }), albums => {
+                result => result.albums || [], albums => {
                     const matches = albums.filter(item => item.title === album.title && item.artistKey === album.artistKey
                         && (item.year || 0) === (album.year || 0))
                     read([...new Set([id].concat(matches.map(item => item.id)))])

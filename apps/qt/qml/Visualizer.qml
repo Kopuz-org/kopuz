@@ -18,8 +18,7 @@ Item {
         if (on === held)
             return
         held = on
-        if (on) Spectrum.acquire()
-        else Spectrum.release()
+        Spectrum.watchers += on ? 1 : -1
     }
     onWatchingChanged: hold(watching)
     Component.onCompleted: hold(watching)

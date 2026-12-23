@@ -18,16 +18,8 @@ QtObject {
     Component.onCompleted: if (Hyprland.available) rebind.restart()
 
     function toggleWindow() {
-        if (!window.visible) {
-            window.show()
-            window.raise()
-            window.requestActivate()
-        } else if (window.active) {
-            window.hide()
-        } else {
-            window.raise()
-            window.requestActivate()
-        }
+        if (window.visible && window.active) window.hide()
+        else window.reopen()
     }
 
     property Connections pressed: Connections {

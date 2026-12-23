@@ -5,7 +5,6 @@ import QtQuick.Layouts
 Item {
     id: queuePane
     readonly property alias scrollEdges: indicator.edges
-    property bool heading: true
     property bool historyOpen: false
     property bool following: true
     readonly property bool sections: UiPrefs.values.queueStyle === "sections" && QueueState.current >= 0
@@ -101,21 +100,6 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         spacing: Theme.spacing.small
-        RowLayout {
-            visible: queuePane.heading
-            Layout.fillWidth: true
-            Layout.leftMargin: Theme.spacing.large
-            Layout.rightMargin: Theme.spacing.small
-            Layout.topMargin: Theme.spacing.normal
-            AppText {
-                Layout.fillWidth: true
-                text: Api.t("up_next")
-                color: Theme.m3onSurface
-                font.pixelSize: Theme.font.title
-                font.weight: Font.Bold
-            }
-        }
-
         RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.normal

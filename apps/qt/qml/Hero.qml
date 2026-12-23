@@ -30,7 +30,6 @@ Item {
         heroRow.implicitHeight + 40 + Theme.spacing.extraLarge)
 
     Item {
-        id: wash
         anchors.fill: parent
         clip: true
         Image {
@@ -104,10 +103,6 @@ Item {
                         hero.pickCover()
                     else
                         menuRequested(width / 2, height / 2)
-                }
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton)
-                        menuRequested(mouse.x, mouse.y)
                 }
                 onMenuRequested: (x, y) => {
                     if (hero.coverMenu)

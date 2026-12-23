@@ -37,7 +37,6 @@ SettingsPane {
             step: 50
             value: disabled ? Math.round(Store.latencyMs) : Store.config.lyricsOffsetMs || 0
             format: value => (!disabled && value > 0 ? "+" : "") + value + " ms"
-            onCommitted: value => Store.queueSetting("lyricsOffsetMs", value)
         }
     }
 
@@ -55,7 +54,6 @@ SettingsPane {
             to: 200
             step: 10
             format: value => value + "%"
-            onCommitted: value => Store.queueSetting("lyricsDepthBlurStrength", value)
         }
     }
 }

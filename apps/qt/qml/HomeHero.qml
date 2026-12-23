@@ -66,9 +66,6 @@ Item {
     readonly property color playFill: Theme.readable(tint, ground, 4.5)
     readonly property color playInk: Theme.readable(Theme.scrim, playFill)
     implicitHeight: grip.pressed ? grip.preview : UiPrefs.values.homeHeroHeight
-    Layout.fillWidth: true
-    Layout.leftMargin: Theme.spacing.extraLarge
-    Layout.rightMargin: Theme.spacing.extraLarge
     onAlbumIdChanged: {
         tracks = []
         const id = albumId
@@ -119,8 +116,7 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             color: hero.ink
             onActivated: Nav.openAlbum(hero.albumId, hero.album.title)
-            onClicked: mouse => { if (mouse.button === Qt.RightButton) hero.menu(mouse.x, mouse.y, true) }
-            onMenuRequested: (x, y) => hero.menu(x, y)
+            onMenuRequested: (x, y) => hero.menu(x, y, true)
         }
     }
 

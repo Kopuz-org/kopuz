@@ -11,7 +11,7 @@ SettingsPane {
     readonly property string usage: cache ? Api.t("offline_cache_used", {
         used: Api.bytes(cache.usedBytes), max: Api.bytes(Store.config.offlineCacheMaxBytes)
     }) : ""
-    property string checking: ""
+    property bool checking: false
 
     readonly property var job: Object.values(Store.jobs)[0] || null
     readonly property var update: Store.update || ({})
@@ -165,7 +165,6 @@ SettingsPane {
             step: 5
             to: 95
             format: value => value + "%"
-            onCommitted: value => Store.queueSetting("coverArtDarkening", value)
         }
         SettingSlider {
             visible: Theme.backdrop
@@ -174,7 +173,6 @@ SettingsPane {
             step: 5
             to: 100
             format: value => value + " px"
-            onCommitted: value => Store.queueSetting("coverArtBlur", value)
         }
         SettingRow {
             visible: !pane.setupSection
@@ -217,14 +215,14 @@ SettingsPane {
                 visible: !pane.update.available && pane.update.ready === undefined && !pane.update.downloading
                 kind: "tonal"
                 text: pane.checking ? Api.t("source_state_checking") : Api.t("mac_check_now")
-                disabled: !!pane.checking
+                disabled: pane.checking
                 onClicked: {
-                    pane.checking = "yes"
+                    pane.checking = true
                     Api.call("CheckForUpdate", {}, reply => {
                         Store.update = reply
-                        pane.checking = ""
+                        pane.checking = false
                     }, error => {
-                        pane.checking = ""
+                        pane.checking = false
                         Store.raise(error.message, "NOTICE_LEVEL_ERROR")
                     })
                 }
@@ -235,7 +233,7 @@ SettingsPane {
     SettingsCard {
         visible: pane.setupSection !== "theme"
         title: Api.t("library")
-        footer: pane.job ? Api.t("qt_status", { label: pane.jobTitle(pane.job.kind), value: pane.job.message || (pane.job.total ? Api.t("first_run_progress", { current: pane.job.current || 0, total: pane.job.total }) : pane.job.phase) }) : ""
+        footer: pane.job ? Api.t("qt_status", { label: Store.jobName(pane.job.kind), value: pane.job.message || (pane.job.total ? Api.t("first_run_progress", { current: pane.job.current || 0, total: pane.job.total }) : pane.job.phase) }) : ""
         SettingSwitch {
             title: Api.t("mac_fetch_missing_artwork_automatically")
             lockKey: "autoFetchCovers"
@@ -384,19 +382,6 @@ SettingsPane {
             title: Api.t("reduce_animations")
             setting: "reduceAnimations"
             subtitle: on ? Api.t("interface_motion_overridden") : Api.t("reduce_animations_description")
-        }
-    }
-
-    function jobTitle(kind) {
-        switch (kind) {
-        case "JOB_KIND_SCAN": return Api.t("job_scan")
-        case "JOB_KIND_LIBRARY_SYNC": return Api.t("job_library_sync")
-        case "JOB_KIND_FAVORITES_SYNC": return Api.t("job_favorites_sync")
-        case "JOB_KIND_PLAYLIST_SYNC": return Api.t("job_playlist_sync")
-        case "JOB_KIND_DOWNLOAD": return Api.t("downloading")
-        case "JOB_KIND_URL_DOWNLOAD": return Api.t("downloading")
-        case "JOB_KIND_AUDIO_RIP": return Api.t("job_audio_rip")
-        default: return Api.t("plugin_working")
         }
     }
 }

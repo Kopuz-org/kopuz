@@ -59,7 +59,6 @@ Rectangle {
                 }
             }
             IconButton {
-                id: restore
                 objectName: "restorePlayer"
                 Layout.alignment: Qt.AlignTop
                 icon: "open_full"

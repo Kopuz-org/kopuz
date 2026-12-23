@@ -81,7 +81,7 @@ ScrollPage {
         readingGenres = librarySearch && !!Store.activeSource
         if (!readingGenres)
             return
-        Api.all("GetAlbums", { query: {} }, reply => ({ items: reply.albums || [], total: reply.total || 0 }), list => {
+        Api.all("GetAlbums", { query: {} }, reply => reply.albums || [], list => {
             if (page.genreSerial !== token) return
             const covers = new Map()
             for (const album of list)
@@ -147,8 +147,7 @@ ScrollPage {
         actionLabel: page.signedOut ? Api.t("library_sign_in") : page.failure ? Api.t("retry") : ""
         onAction: {
             if (page.signedOut) {
-                Nav.settings = "sources"
-                Nav.go("settings")
+                SettingsIndex.open("sources")
             } else {
                 page.reload(true)
             }

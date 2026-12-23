@@ -24,6 +24,7 @@ Item {
     readonly property bool playlist: shownKind === "CATALOG_ITEM_PLAYLIST"
     readonly property bool catalog: ["CATALOG_ITEM_PAGE", "CATALOG_ITEM_MOOD"].includes(kind)
     readonly property bool titleOnly: catalog && !["CATALOG_HEADER_ARTIST", "CATALOG_HEADER_DETAIL"].includes(detail?.header)
+    readonly property var refs: Store.marked(detail?.actions || {})
     readonly property var songs: tracks.length || !artist ? tracks
         : (shelves.find(shelf => shelf.items?.some(item => item.track))?.items || []).filter(item => item.track).map(item => item.track)
     property var picked: null
@@ -187,20 +188,18 @@ Item {
             onClicked: Store.play({ playlistRadio: { id: page.detail.mixRadio } })
         }
         TextButton {
-            readonly property var refs: page.detail ? Store.marked(page.detail.actions || {}) : ({})
-            visible: !!Store.capabilities.save && !!refs.saveRef && !page.playlist
-            text: refs.saved ? Api.t("setting_saved") : Api.t("save")
-            icon: refs.saved ? "check" : "add"
+            visible: !!Store.capabilities.save && !!page.refs.saveRef && !page.playlist
+            text: page.refs.saved ? Api.t("setting_saved") : Api.t("save")
+            icon: page.refs.saved ? "check" : "add"
             kind: "outlined"
-            onClicked: Store.saveItem(refs.saveRef, !refs.saved)
+            onClicked: Store.saveItem(page.refs.saveRef, !page.refs.saved)
         }
         TextButton {
-            readonly property var refs: page.detail ? Store.marked(page.detail.actions || {}) : ({})
-            visible: !!Store.capabilities.follow && !!refs.followRef
-            text: refs.followed ? Api.t("catalog_following") : Api.t("catalog_follow")
+            visible: !!Store.capabilities.follow && !!page.refs.followRef
+            text: page.refs.followed ? Api.t("catalog_following") : Api.t("catalog_follow")
             icon: "person"
             kind: "outlined"
-            onClicked: Store.followArtist(refs.followRef, !refs.followed)
+            onClicked: Store.followArtist(page.refs.followRef, !page.refs.followed)
         }
         IconButton {
             id: options
@@ -311,8 +310,7 @@ Item {
             actionLabel: page.failure ? Api.t(page.signIn ? "library_sign_in" : "update_retry") : ""
             onAction: {
                 if (page.signIn) {
-                    Nav.settings = "sources"
-                    Nav.go("settings")
+                    SettingsIndex.open("sources")
                 } else {
                     page.load(true)
                 }
@@ -368,8 +366,6 @@ Item {
                 AppText { Layout.fillWidth: true; text: page.description; color: Theme.m3onSurfaceVariant; wrapMode: Text.Wrap }
             }
         }
-
-        readonly property string barTitle: heading
     }
 
     readonly property var barPlay: artist && songs.length ? () => play() : null

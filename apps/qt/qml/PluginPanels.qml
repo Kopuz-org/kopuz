@@ -18,17 +18,14 @@ ColumnLayout {
 
     readonly property string stamp: JSON.stringify([target, place, selected, Plugins.panels])
     onStampChanged: render()
-    Component.onCompleted: render()
 
     function render() {
         const asked = ++serial
         const list = Plugins.panelsFor(place).filter(panel => !selected || selected === JSON.stringify([panel.plugin, panel.id]))
         rendered = []
         loading = false
-        if (list.length === 0 || Object.keys(target).length === 0) {
-            rendered = []
+        if (list.length === 0 || Object.keys(target).length === 0)
             return
-        }
         loading = true
         const out = []
         let left = list.length

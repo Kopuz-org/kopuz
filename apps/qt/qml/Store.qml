@@ -239,6 +239,9 @@ Item {
         if ((record.level !== "NOTICE_LEVEL_ERROR" || UiPrefs.values.errors) && !UiPrefs.values.mutedJobs.includes(kind))
             toastRequested(Object.assign({ action: noticeAction }, record))
     }
+    function raiseUndo(text, run) {
+        raise(text, "NOTICE_LEVEL_INFO", { label: Api.t("undo"), timeout: 6000, run })
+    }
     function retryError(error, retry) {
         raise(error.message || Api.t("settings_read_failed"), "NOTICE_LEVEL_ERROR",
             { label: Api.t("retry"), run: retry })
@@ -514,11 +517,10 @@ Item {
                 return
             }
             if (remove) {
-                store.raise(Api.t("radio_registry_removed",{url:entry.url}), "NOTICE_LEVEL_INFO",
-                    {label:Api.t("undo"), timeout:6000, run:() => {
-                        if (!(store.config.radioRegistries || []).some(row => row.url === entry.url))
-                            store.editRegistry(entry,false)
-                    }})
+                store.raiseUndo(Api.t("radio_registry_removed",{url:entry.url}), () => {
+                    if (!(store.config.radioRegistries || []).some(row => row.url === entry.url))
+                        store.editRegistry(entry,false)
+                })
             }
             if (done) done(true)
         }, error => failed(error.message))
@@ -545,8 +547,7 @@ Item {
             Api.call("SetSourceSettings", {id, values:[{key:"directories", value:JSON.stringify(next)}]}, () => {
                 store.loadSources()
                 if (!adding)
-                    store.raise(Api.t("folder_removed", {folder}), "NOTICE_LEVEL_INFO",
-                        {label:Api.t("undo"), timeout:6000, run:() => store.changeFolder(id, folder, true)})
+                    store.raiseUndo(Api.t("folder_removed", {folder}), () => store.changeFolder(id, folder, true))
                 if (complete) complete(true)
             }, failed)
         }, failed)
@@ -721,8 +722,7 @@ Item {
             if (--pending) return
             if (rejected) loadFavorites()
             if (removed.length)
-                raise(Api.t("unfavorited_count", { count: removed.length }), "NOTICE_LEVEL_INFO",
-                      { label: Api.t("undo"), timeout: 6000, run: () => store.setFavorites(removed, true) })
+                raiseUndo(Api.t("unfavorited_count", { count: removed.length }), () => store.setFavorites(removed, true))
         }
         for (const key of changed)
             Api.call("SetFavorite", { key, favorite }, () => complete(key, true), () => complete(key, false))
@@ -791,10 +791,14 @@ Item {
         load("")
     }
 
-    function play(context, index, shuffled) {
+    function dropCatalog() {
         ++catalogSerial
         catalogPending = ""
         catalogPlaying = ""
+    }
+
+    function play(context, index, shuffled) {
+        dropCatalog()
         const request = { mode: "QUEUE_MODE_REPLACE", context: context }
         if (index !== undefined && index !== null)
             request.startIndex = index
@@ -807,14 +811,9 @@ Item {
         const offered = queueLength > 0
         Api.call("SetQueue", request, () => {
             if (offered)
-                raise(Api.t("queue_replaced"), "NOTICE_LEVEL_INFO", {
-                    label: Api.t("undo"), timeout: 6000,
-                    run: () => {
-                        ++store.catalogSerial
-                        store.catalogPending = ""
-                        store.catalogPlaying = ""
-                        Api.call("EditQueue", { undoReplace: {} })
-                    }
+                raiseUndo(Api.t("queue_replaced"), () => {
+                    store.dropCatalog()
+                    Api.call("EditQueue", { undoReplace: {} })
                 })
             if (done) done()
         }, fail)
@@ -971,9 +970,7 @@ Item {
     function resetPanelOrder() {
         const previous = UiPrefs.values.panelOrder
         UiPrefs.set("panelOrder", [])
-        raise(Api.t("panel_order_reset"), "NOTICE_LEVEL_INFO", {
-            label: Api.t("undo"), timeout: 6000, run: () => UiPrefs.set("panelOrder", previous)
-        })
+        raiseUndo(Api.t("panel_order_reset"), () => UiPrefs.set("panelOrder", previous))
     }
 
     function setPins(next) {
@@ -1098,9 +1095,7 @@ Item {
         marks = {}
         songActions = new Map()
         removedHistory = new Set()
-        ++catalogSerial
-        catalogPending = ""
-        catalogPlaying = ""
+        dropCatalog()
     }
 
     function noteSongs(shelves) {
