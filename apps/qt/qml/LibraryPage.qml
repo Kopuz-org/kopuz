@@ -302,6 +302,8 @@ Item {
                 id: browse
                 visible: !page.liked && !page.compact
                 icon: "more"
+                toggle: true
+                checked: page.tab === "genres" || page.tab === "folders"
                 tip: Api.t("library")
                 onClicked: Nav.menu([
                     { label: Api.t("genres"), checked: page.tab === "genres", action: () => Nav.libraryView("genres", {}) }

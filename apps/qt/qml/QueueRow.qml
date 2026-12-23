@@ -32,6 +32,8 @@ Item {
         opacity: drag.active ? 0.4 : 1
         StateLayer {
             focusable: false
+            role: Accessible.ListItem
+            label: [row.track?.title, row.track?.artist].filter(Boolean).join(", ")
             radius: parent.radius
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onActivated: row.pane.play(row.position)

@@ -10,7 +10,10 @@ Item {
     property real height_: Theme.material ? 40 : 36
     property color filledColor: Theme.material || Theme.system ? Theme.primary : Theme.m3onSurface
     property color textColor: "transparent"
+    readonly property bool off: disabled || !enabled
     readonly property color content: {
+        if (off)
+            return Theme.m3onSurface
         if (textColor.a > 0)
             return textColor
         if (!Theme.material && !Theme.system)
@@ -22,7 +25,7 @@ Item {
 
     implicitHeight: Math.max(height_, Theme.font.normal + 14)
     implicitWidth: row.implicitWidth + (icon ? 40 : 48)
-    opacity: enabled && !disabled ? 1 : 0.38
+    opacity: off ? 0.38 : 1
 
     Rectangle {
         id: shape
@@ -30,6 +33,9 @@ Item {
         anchors.fill: parent
         radius: Theme.kopuz ? Theme.rounding.normal : Theme.corner(area.pressed && Theme.material ? height / 4 : height / 2)
         color: {
+            // 12% of the content color once the 38% button opacity applies.
+            if (button.off && (button.kind === "filled" || button.kind === "tonal"))
+                return Theme.alpha(Theme.m3onSurface, 0.32)
             if (!Theme.material && !Theme.system)
                 return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
             return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.secondaryContainer : "transparent"
@@ -49,7 +55,7 @@ Item {
             id: area
             radius: shape.radius
             color: button.content
-            disabled: button.disabled || !button.enabled
+            disabled: button.off
             label: button.text
             onActivated: button.clicked()
         }

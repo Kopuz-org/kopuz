@@ -462,9 +462,11 @@ Popup {
                 background: null
                 color: Theme.m3onSurface
                 placeholderText: Api.t("palette_placeholder")
+                Accessible.name: placeholderText
                 placeholderTextColor: Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.larger
                 selectionColor: Theme.alpha(Theme.primary, 0.4)
+                selectedTextColor: Theme.m3onSurface
                 onTextEdited: box.query = text
                 Keys.onPressed: event => {
                     if ((event.key === Qt.Key_K || event.key === Qt.Key_P) && (event.modifiers & Qt.ControlModifier)) {
@@ -577,6 +579,8 @@ Popup {
                 color: item.selected ? Theme.secondaryContainer : "transparent"
                 StateLayer {
                     focusable: false
+                    label: row.label || ""
+                    Accessible.onPressAction: box.activate(row)
                     radius: parent.radius
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onClicked: mouse => {

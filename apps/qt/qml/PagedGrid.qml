@@ -274,6 +274,9 @@ GridView {
                 color: hit.containsMouse ? Theme.primaryText : Theme.m3onSurfaceVariant
                 font.pixelSize: Math.min(Theme.font.small, height - 2)
                 font.weight: Font.DemiBold
+                Accessible.role: Accessible.Button
+                Accessible.name: text
+                Accessible.onPressAction: grid.jump(modelData.offset || 0)
                 MouseArea {
                     id: hit
                     anchors.fill: parent

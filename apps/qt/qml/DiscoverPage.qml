@@ -100,6 +100,7 @@ ScrollPage {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
+        spacing: Theme.spacing.normal
         AppText {
             objectName: "discoverTitle"
             Layout.fillWidth: true

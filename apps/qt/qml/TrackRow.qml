@@ -98,6 +98,9 @@ Item {
         StateLayer {
             id: area
             focusable: false
+            role: Accessible.ListItem
+            label: [row.track?.title, row.track?.artist].filter(Boolean).join(", ")
+            Accessible.onPressAction: row.play()
             radius: parent.radius
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             pressAndHoldInterval: 600

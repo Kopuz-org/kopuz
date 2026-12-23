@@ -36,6 +36,7 @@ Rectangle {
             background: null
             color: Theme.m3onSurface
             placeholderText: field.placeholder
+            Accessible.name: field.placeholder
             placeholderTextColor: Theme.m3onSurfaceVariant
             selectionColor: Theme.alpha(Theme.primary, 0.4)
             selectedTextColor: Theme.m3onSurface
