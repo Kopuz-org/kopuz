@@ -403,6 +403,50 @@ pub fn romanize_scripts_from_proto(value: Option<&RomanizeScripts>) -> config::R
     }
 }
 
+pub fn discord_name_template_to_proto(value: config::DiscordNameTemplate) -> DiscordNameTemplate {
+    match value {
+        config::DiscordNameTemplate::Kopuz => DiscordNameTemplate::Kopuz,
+        config::DiscordNameTemplate::Provider => DiscordNameTemplate::Provider,
+        config::DiscordNameTemplate::Music => DiscordNameTemplate::Music,
+        config::DiscordNameTemplate::TrackTitle => DiscordNameTemplate::TrackTitle,
+        config::DiscordNameTemplate::Artist => DiscordNameTemplate::Artist,
+        config::DiscordNameTemplate::AlbumArtist => DiscordNameTemplate::AlbumArtist,
+        config::DiscordNameTemplate::ArtistTitle => DiscordNameTemplate::ArtistTitle,
+    }
+}
+
+pub fn discord_name_template_from_proto(value: i32) -> config::DiscordNameTemplate {
+    match DiscordNameTemplate::try_from(value).unwrap_or(DiscordNameTemplate::Unspecified) {
+        DiscordNameTemplate::Kopuz => config::DiscordNameTemplate::Kopuz,
+        DiscordNameTemplate::Provider => config::DiscordNameTemplate::Provider,
+        DiscordNameTemplate::Music => config::DiscordNameTemplate::Music,
+        DiscordNameTemplate::TrackTitle => config::DiscordNameTemplate::TrackTitle,
+        DiscordNameTemplate::Artist => config::DiscordNameTemplate::Artist,
+        DiscordNameTemplate::AlbumArtist => config::DiscordNameTemplate::AlbumArtist,
+        DiscordNameTemplate::ArtistTitle => config::DiscordNameTemplate::ArtistTitle,
+        DiscordNameTemplate::Unspecified => config::DiscordNameTemplate::default(),
+    }
+}
+
+pub fn discord_small_badge_to_proto(value: config::DiscordSmallBadge) -> DiscordSmallBadge {
+    match value {
+        config::DiscordSmallBadge::Off => DiscordSmallBadge::Off,
+        config::DiscordSmallBadge::ProviderIcon => DiscordSmallBadge::ProviderIcon,
+        config::DiscordSmallBadge::ArtistPhoto => DiscordSmallBadge::ArtistPhoto,
+        config::DiscordSmallBadge::KopuzIcon => DiscordSmallBadge::KopuzIcon,
+    }
+}
+
+pub fn discord_small_badge_from_proto(value: i32) -> config::DiscordSmallBadge {
+    match DiscordSmallBadge::try_from(value).unwrap_or(DiscordSmallBadge::Unspecified) {
+        DiscordSmallBadge::Off => config::DiscordSmallBadge::Off,
+        DiscordSmallBadge::ProviderIcon => config::DiscordSmallBadge::ProviderIcon,
+        DiscordSmallBadge::ArtistPhoto => config::DiscordSmallBadge::ArtistPhoto,
+        DiscordSmallBadge::KopuzIcon => config::DiscordSmallBadge::KopuzIcon,
+        DiscordSmallBadge::Unspecified => config::DiscordSmallBadge::default(),
+    }
+}
+
 pub fn config_to_proto(value: &config::Settings) -> Config {
     let config::Settings {
         playback,
@@ -507,6 +551,18 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
             values: lyrics.lyrics_providers.clone(),
         }),
         romanize_scripts: Some(romanize_scripts_to_proto(lyrics.romanize_scripts)),
+        discord_presence_name_template: discord_name_template_to_proto(
+            integrations.discord_presence_name_template,
+        ) as i32,
+        discord_presence_small_badge: discord_small_badge_to_proto(
+            integrations.discord_presence_small_badge,
+        ) as i32,
+        discord_presence_show_album: Some(integrations.discord_presence_show_album),
+        discord_presence_hide_details: Some(integrations.discord_presence_hide_details),
+        discord_presence_hide_remote: Some(integrations.discord_presence_hide_remote),
+        discord_presence_provider_links: Some(integrations.discord_presence_provider_links),
+        discord_presence_own_cover_only: Some(integrations.discord_presence_own_cover_only),
+        discord_presence_cover_server: Some(integrations.discord_presence_cover_server.clone()),
     }
 }
 
@@ -591,6 +647,21 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
             discord_presence_source: value.discord_presence_source,
             discord_presence_upload_cover: value.discord_presence_upload_cover,
             discord_presence_listen_button: value.discord_presence_listen_button,
+            discord_presence_name_template: discord_name_template_from_proto(
+                value.discord_presence_name_template,
+            ),
+            discord_presence_small_badge: discord_small_badge_from_proto(
+                value.discord_presence_small_badge,
+            ),
+            discord_presence_show_album: value.discord_presence_show_album.unwrap_or(true),
+            discord_presence_hide_details: value.discord_presence_hide_details.unwrap_or(false),
+            discord_presence_hide_remote: value.discord_presence_hide_remote.unwrap_or(false),
+            discord_presence_provider_links: value.discord_presence_provider_links.unwrap_or(true),
+            discord_presence_own_cover_only: value.discord_presence_own_cover_only.unwrap_or(false),
+            discord_presence_cover_server: value
+                .discord_presence_cover_server
+                .clone()
+                .unwrap_or_default(),
             radio_registries: value
                 .radio_registries
                 .iter()

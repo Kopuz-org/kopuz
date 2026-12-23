@@ -15,7 +15,10 @@ pub fn source_cover_art_url(track: &Track) -> Option<String> {
     let service = track.id.service()?;
     if !matches!(
         service,
-        config::MusicService::YtMusic | config::MusicService::SoundCloud
+        config::MusicService::YtMusic
+            | config::MusicService::SoundCloud
+            | config::MusicService::Spotify
+            | config::MusicService::AppleMusic
     ) {
         return None;
     }
