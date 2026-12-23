@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use api::{ApiError, JobKind, JobRef, Page, QueueContext, Table, TrackFilter, TrackPage};
 use reader::Track;
@@ -38,6 +39,36 @@ pub struct LibraryService {
     plugins: OnceLock<std::sync::Weak<crate::plugin_integrations::PluginIntegrations>>,
     /// Held across a rating's source and store writes; see `rate_track`.
     rating: tokio::sync::Mutex<()>,
+    /// The last album listed whole, so its page, its queue and a reload share one lookup.
+    listed_album: tokio::sync::Mutex<Option<ListedAlbum>>,
+}
+
+struct ListedAlbum {
+    source: config::Source,
+    id: String,
+    tracks: Vec<Track>,
+}
+
+/// How long an album waits for its source before it settles for the saved songs.
+const ALBUM_LISTING_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// The source's listing with the library's own rows in place, and any the listing lacks at the end.
+fn whole_album(listed: Vec<Track>, mut held: Vec<Track>) -> Vec<Track> {
+    let mut tracks: Vec<Track> = listed
+        .into_iter()
+        .map(|track| {
+            let same = held.iter().position(|row| row.id == track.id).or_else(|| {
+                held.iter()
+                    .position(|row| row.title.eq_ignore_ascii_case(&track.title))
+            });
+            match same {
+                Some(index) => held.remove(index),
+                None => track,
+            }
+        })
+        .collect();
+    tracks.append(&mut held);
+    tracks
 }
 
 /// Tracks that exist but the database has never seen: a browse shelf, a
@@ -234,6 +265,7 @@ impl LibraryService {
             photo_sweeps: std::sync::Mutex::default(),
             plugins: OnceLock::new(),
             rating: tokio::sync::Mutex::default(),
+            listed_album: tokio::sync::Mutex::default(),
         }
     }
 
@@ -281,6 +313,52 @@ impl LibraryService {
             .get()
             .map(Arc::as_ref)
             .ok_or_else(|| ApiError::unsupported("this daemon runs without a catalog service"))
+    }
+
+    /// An album's songs. One the library knows only from saved songs is listed whole by its
+    /// source, or keeps to those songs when the source cannot answer.
+    async fn album_rows(&self, id: &str) -> Result<Vec<Track>, ApiError> {
+        let source = self.query_source();
+        let held = self.db.album_tracks(&source, id).await.map_err(db_error)?;
+        if held.is_empty()
+            || self.offline_reads()
+            || !self
+                .db
+                .album_is_derived(&source, id)
+                .await
+                .map_err(db_error)?
+        {
+            return Ok(held);
+        }
+        let Ok(catalog) = self.catalog_service() else {
+            return Ok(held);
+        };
+        let mut last = self.listed_album.lock().await;
+        if let Some(album) = last
+            .as_ref()
+            .filter(|album| album.source == source && album.id == id)
+        {
+            return Ok(whole_album(album.tracks.clone(), held));
+        }
+        let listed = match tokio::time::timeout(ALBUM_LISTING_TIMEOUT, catalog.album_tracks(id))
+            .await
+        {
+            Ok(Ok(tracks)) => tracks,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "the source did not list the album; only its saved songs are");
+                return Ok(held);
+            }
+            Err(_) => {
+                tracing::debug!("listing the album timed out; only its saved songs are");
+                return Ok(held);
+            }
+        };
+        *last = Some(ListedAlbum {
+            source,
+            id: id.to_string(),
+            tracks: listed.clone(),
+        });
+        Ok(whole_album(listed, held))
     }
 
     /// The library's own rows for `keys`, in their order, each once, leaving out any it does
@@ -845,11 +923,7 @@ impl QueueMaterializer for LibraryService {
                     .collect())
             }
             QueueContext::Album { id } => {
-                let tracks = self
-                    .db
-                    .album_tracks(&self.query_source(), id)
-                    .await
-                    .map_err(db_error)?;
+                let tracks = self.album_rows(id).await?;
                 if !tracks.is_empty() {
                     return Ok(tracks);
                 }
@@ -1598,13 +1672,60 @@ mod tests {
             })
             .await
             .expect("album the library holds");
-        assert_eq!(held.len(), 2, "the library's own album is not looked up");
+        assert_eq!(
+            held.len(),
+            2,
+            "an album its source cannot list keeps its own songs"
+        );
 
         let missing = library
             .materialize(&QueueContext::Album { id: "nope".into() })
             .await
             .expect_err("a source that cannot look it up has no such album");
         assert_eq!(missing.code, api::ErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn an_album_known_from_one_saved_song_plays_whole() {
+        let (_dir, library) = library_with_catalog().await;
+        let saved = Track {
+            title: "remote a2, saved".into(),
+            album_id: "MPREalbum".into(),
+            ..remote("a2")
+        };
+        library
+            .db
+            .upsert_tracks(&library.query_source(), &[saved])
+            .await
+            .expect("save one song");
+
+        let queued = library
+            .materialize(&QueueContext::Album {
+                id: "MPREalbum".into(),
+            })
+            .await
+            .expect("album");
+        assert_eq!(titles(&queued), ["remote a1", "remote a2, saved"]);
+
+        let page = Page {
+            offset: 0,
+            limit: 10,
+        };
+        let shown = library
+            .album_tracks("MPREalbum", page)
+            .await
+            .expect("album page");
+        assert_eq!(shown.total, 2, "the page lists what the queue plays");
+    }
+
+    #[test]
+    fn a_saved_song_under_another_id_is_not_listed_twice() {
+        let saved = Track {
+            title: "REMOTE a1".into(),
+            ..remote("other-pressing")
+        };
+        let tracks = whole_album(vec![remote("a1"), remote("a2")], vec![saved, remote("a3")]);
+        assert_eq!(titles(&tracks), ["REMOTE a1", "remote a2", "remote a3"]);
     }
 
     #[tokio::test]

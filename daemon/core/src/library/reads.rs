@@ -217,11 +217,7 @@ impl LibraryService {
 
     pub async fn album_tracks(&self, id: &str, page: Page) -> Result<TrackPage, ApiError> {
         let offline = self.offline();
-        let mut rows = self
-            .db
-            .album_tracks(&self.query_source(), id)
-            .await
-            .map_err(db_error)?;
+        let mut rows = self.album_rows(id).await?;
         self.keep_offline(&mut rows);
         let (total, items) = window(&rows, page);
         Ok(TrackPage {

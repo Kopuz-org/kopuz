@@ -322,6 +322,14 @@ impl ReadStore for Native {
         queries::album(&self.pool(), source, album_id).await
     }
 
+    async fn album_is_derived(
+        &self,
+        source: &crate::Source,
+        album_id: &str,
+    ) -> Result<bool, DbError> {
+        queries::album_is_derived(&self.pool(), source, album_id).await
+    }
+
     async fn artist_images(&self) -> Result<crate::ArtistImages, DbError> {
         dump::artist_images(&self.pool()).await
     }

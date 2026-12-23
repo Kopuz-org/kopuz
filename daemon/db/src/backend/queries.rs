@@ -887,6 +887,20 @@ pub async fn album(
     Ok(row.map(Into::into))
 }
 
+pub async fn album_is_derived(
+    pool: &SqlitePool,
+    source: &Source,
+    album_id: &str,
+) -> Result<bool, DbError> {
+    let derived: Option<bool> =
+        sqlx::query_scalar("SELECT derived FROM albums WHERE source = ?1 AND source_album_id = ?2")
+            .bind(source.as_str())
+            .bind(album_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(derived.unwrap_or(false))
+}
+
 pub async fn albums(pool: &SqlitePool, source: &Source) -> Result<Vec<Album>, DbError> {
     let rows = sqlx::query_as::<_, AlbumRow>(
         "SELECT al.source_album_id, al.title, al.artist, al.genre, al.year, al.cover_path, \

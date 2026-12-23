@@ -467,6 +467,9 @@ pub trait ReadStore: Send + Sync {
         album_id: &str,
     ) -> Result<Option<reader::Album>, DbError>;
 
+    /// Whether an album is known only through tracks filed under it, so it may be missing the rest.
+    async fn album_is_derived(&self, source: &Source, album_id: &str) -> Result<bool, DbError>;
+
     /// Per-artist images: `(overrides, photos)` — see [`ArtistImages`].
     async fn artist_images(&self) -> Result<ArtistImages, DbError>;
 
