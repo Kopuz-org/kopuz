@@ -811,6 +811,7 @@ impl ExternalDeviceController for HubRemoteSink {
                 kind: format_platform_kind(&device.platform),
                 id: format!("{HUB_DEVICE_PREFIX}{}", device.device_id),
                 output: None,
+                picker: None,
             })
             .collect())
     }

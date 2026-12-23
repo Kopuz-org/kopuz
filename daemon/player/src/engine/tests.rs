@@ -29,6 +29,16 @@ struct FakeShared {
     /// The device the last open() landed on, as the real sink reports it.
     opened_on: Option<String>,
     exclusive: bool,
+    flush_calls: usize,
+    /// What the sink reports holding ahead of the speakers.
+    latency_micros: Arc<std::sync::atomic::AtomicU64>,
+    output_drained: Option<bool>,
+    drain_queries: usize,
+    drain_now: Option<Instant>,
+    confirm_gapless_advance: bool,
+    audible_gapless_token: Option<u64>,
+    audible_gapless_on_freeze: Option<u64>,
+    gapless_tail_latency: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Default for FakeShared {
@@ -47,6 +57,15 @@ impl Default for FakeShared {
             device: None,
             opened_on: None,
             exclusive: false,
+            flush_calls: 0,
+            latency_micros: Arc::default(),
+            output_drained: None,
+            drain_queries: 0,
+            drain_now: None,
+            confirm_gapless_advance: false,
+            audible_gapless_token: None,
+            audible_gapless_on_freeze: None,
+            gapless_tail_latency: Arc::default(),
         }
     }
 }
@@ -149,6 +168,55 @@ impl AudioSink for FakeSink {
         shared.callback = None;
         shared.opened = None;
         shared.playing = false;
+    }
+
+    fn flush(&mut self) {
+        self.0.0.lock().unwrap().flush_calls += 1;
+    }
+
+    fn output_latency_micros(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        self.0.0.lock().unwrap().latency_micros.clone()
+    }
+
+    fn output_drained(&self) -> Option<bool> {
+        let mut shared = self.0.0.lock().unwrap();
+        shared.drain_queries += 1;
+        shared.output_drained
+    }
+
+    fn confirms_gapless_advance(&self) -> bool {
+        self.0.0.lock().unwrap().confirm_gapless_advance
+    }
+
+    fn audible_gapless_token(&self) -> Option<u64> {
+        self.0.0.lock().unwrap().audible_gapless_token
+    }
+
+    fn gapless_tail_latency_micros(&self) -> Option<Arc<std::sync::atomic::AtomicU64>> {
+        Some(self.0.0.lock().unwrap().gapless_tail_latency.clone())
+    }
+
+    fn drain_now(&self) -> Instant {
+        self.0
+            .0
+            .lock()
+            .unwrap()
+            .drain_now
+            .unwrap_or_else(Instant::now)
+    }
+
+    fn freeze_for_move(&mut self) -> FreezeResult {
+        let mut shared = self.0.0.lock().unwrap();
+        if !shared.confirm_gapless_advance {
+            return FreezeResult::Unsupported;
+        }
+        shared.playing = false;
+        if let Some(token) = shared.audible_gapless_on_freeze.take() {
+            shared.audible_gapless_token = Some(token);
+        }
+        FreezeResult::Confirmed(Duration::from_micros(
+            shared.latency_micros.load(Ordering::Relaxed),
+        ))
     }
 
     fn set_device(&mut self, device: Option<String>) {
@@ -405,6 +473,44 @@ fn double_speed_covers_two_seconds_of_track_per_second_played() {
         engine.status().speed_permille == 500
     });
 
+    engine.shutdown();
+}
+
+#[test]
+fn changing_speed_restarts_from_the_buffered_sinks_audible_position() {
+    let (sink, engine) = spawn_engine();
+    sink.0.lock().unwrap().confirm_gapless_advance = true;
+    engine.send(Command::SetSpeed(1.5));
+    let (factory, duration) = wav_factory(8.0);
+    load(&engine, 1, factory, duration);
+    wait_until("some audio reaches the sink", || {
+        sink.pull(4410);
+        engine.status().position() >= Duration::from_secs(2)
+    });
+    let submitted = engine.status().position();
+    sink.0
+        .lock()
+        .unwrap()
+        .latency_micros
+        .store(500_000, Ordering::Relaxed);
+
+    engine.send(Command::SetSpeed(0.75));
+    wait_until("the internal seek resumes playback", || {
+        engine.status().speed_permille == 750 && sink.is_playing()
+    });
+    assert_eq!(
+        engine.status().position(),
+        submitted - Duration::from_millis(750),
+        "the buffered half-second was rendered at the old 1.5x speed",
+    );
+
+    engine.send(Command::Seek {
+        position: Duration::from_secs(4),
+        token: Some(1),
+    });
+    wait_until("the explicit seek lands", || {
+        engine.status().position() == Duration::from_secs(4)
+    });
     engine.shutdown();
 }
 
@@ -2349,6 +2455,198 @@ fn gapless_load_starts_on_the_sample_after_the_last_one() {
 }
 
 #[test]
+fn a_buffered_gapless_handoff_feeds_ahead_but_switches_once_at_the_audible_boundary() {
+    let (sink, engine) = spawn_engine();
+    sink.0.lock().unwrap().confirm_gapless_advance = true;
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = segments_factory(&[(0.1, 10_000)]);
+    load(&engine, 1, factory_a, duration_a);
+    let (factory_b, duration_b) = segments_factory(&[(0.1, -10_000)]);
+    assert!(load_with(&engine, 2, factory_b, duration_b, Transition::Gapless).gapless);
+
+    wait_until("B reaches the renderer queue", || {
+        sink.pull(4096).iter().any(|sample| *sample < -0.1)
+    });
+    drain_events(&mut events, &mut seen);
+    assert_eq!(engine.status().token, 1);
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, Event::TrackSwitched { .. }))
+    );
+
+    sink.0.lock().unwrap().audible_gapless_token = Some(2);
+    wait_until("B takes over and ends", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Ended { token: 2 })
+    });
+    let switches = seen
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::TrackSwitched {
+                    token: 2,
+                    from_token: 1
+                }
+            )
+        })
+        .count();
+    assert_eq!(switches, 1);
+    assert!(!seen.contains(&Event::Ended { token: 1 }));
+    engine.shutdown();
+}
+
+#[test]
+fn moving_before_a_buffered_gapless_boundary_restarts_the_audible_track_at_its_tail() {
+    let (sink, engine) = spawn_engine();
+    {
+        let mut shared = sink.0.lock().unwrap();
+        shared.confirm_gapless_advance = true;
+        // The total includes B. Only A's remaining 80 ms belongs in A's seek.
+        shared.latency_micros.store(240_000, Ordering::Relaxed);
+        shared.gapless_tail_latency.store(80_000, Ordering::Relaxed);
+    }
+    let mut events = engine_subscribe(&engine);
+    let (factory_a, duration_a) = segments_factory(&[(0.5, 10_000)]);
+    load(&engine, 1, factory_a, duration_a);
+    let (factory_b, duration_b) = segments_factory(&[(0.5, -10_000)]);
+    assert!(load_with(&engine, 2, factory_b, duration_b, Transition::Gapless).gapless);
+
+    wait_until("audio from B already queued but still unheard", || {
+        sink.pull(4096).iter().any(|sample| *sample < -0.1)
+    });
+    let (target, _) = send_to_target(&engine, "cast:other");
+    let status = engine.status();
+    assert_eq!(status.token, 1);
+    assert_eq!(status.base_micros, 420_000);
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    assert!(seen.contains(&Event::Unqueued { token: 2 }));
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, Event::TrackSwitched { .. }))
+    );
+    wait_until("the remaining tail of A plays on the new sink", || {
+        target.pull(4096).iter().any(|sample| *sample > 0.1)
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn moving_from_a_buffered_sink_preserves_the_unheard_tail_without_a_successor() {
+    let (sink, engine) = spawn_engine();
+    {
+        let mut shared = sink.0.lock().unwrap();
+        shared.confirm_gapless_advance = true;
+        shared.output_drained = Some(false);
+        shared.latency_micros.store(80_000, Ordering::Relaxed);
+    }
+    let (factory, duration) = segments_factory(&[(0.5, 10_000)]);
+    load(&engine, 1, factory, duration);
+    wait_until("the callback submits the whole track", || {
+        sink.pull(4096);
+        engine.status().position() == Duration::from_millis(500)
+    });
+
+    let (target, _) = send_to_target(&engine, "cast:other");
+    let status = engine.status();
+    assert_eq!(status.token, 1);
+    assert_eq!(status.base_micros, 420_000);
+    wait_until("the unheard tail plays on the new sink", || {
+        target.pull(4096).iter().any(|sample| *sample > 0.1)
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn a_boundary_reached_during_the_freeze_moves_the_incoming_track() {
+    for move_home in [false, true] {
+        let (local, engine) = spawn_engine();
+        let (sink, _) = send_to_target(&engine, "airplay:old");
+        {
+            let mut shared = sink.0.lock().unwrap();
+            shared.confirm_gapless_advance = true;
+            shared.latency_micros.store(240_000, Ordering::Relaxed);
+            shared.audible_gapless_on_freeze = Some(2);
+        }
+        let mut events = engine_subscribe(&engine);
+        let (factory_a, duration_a) = segments_factory(&[(0.5, 10_000)]);
+        load(&engine, 1, factory_a, duration_a);
+        let (factory_b, duration_b) = segments_factory(&[(0.5, -10_000)]);
+        assert!(load_with(&engine, 2, factory_b, duration_b, Transition::Gapless).gapless);
+
+        wait_until("the old sink submits B", || {
+            sink.pull(4096).iter().any(|sample| *sample < -0.1)
+        });
+        assert_eq!(engine.status().token, 1);
+
+        let next = if move_home {
+            engine.send(Command::PlayHere);
+            wait_until("the local sink holds the output", || {
+                on_target(&engine, "fake:default")
+            });
+            local
+        } else {
+            send_to_target(&engine, "cast:other").0
+        };
+
+        assert_eq!(engine.status().token, 2);
+        assert_eq!(engine.status().base_micros, 0);
+        let mut seen = Vec::new();
+        drain_events(&mut events, &mut seen);
+        assert!(seen.contains(&Event::TrackSwitched {
+            token: 2,
+            from_token: 1,
+        }));
+        assert!(!seen.contains(&Event::Unqueued { token: 2 }));
+        wait_until("B plays on the new sink", || {
+            next.pull(4096).iter().any(|sample| *sample < -0.1)
+        });
+        engine.shutdown();
+    }
+}
+
+#[test]
+fn an_empty_buffered_successor_does_not_replace_the_outgoing_track() {
+    let (sink, engine) = spawn_engine();
+    sink.0.lock().unwrap().confirm_gapless_advance = true;
+    sink.0.lock().unwrap().output_drained = Some(false);
+    let mut events = engine_subscribe(&engine);
+    let (factory_a, duration_a) = wav_factory(0.1);
+    load(&engine, 1, factory_a, duration_a);
+    let (factory_b, _) = wav_factory(0.0);
+    assert!(load_with(&engine, 2, factory_b, Duration::ZERO, Transition::Gapless).gapless);
+
+    let mut seen = Vec::new();
+    wait_until("the empty successor fails", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|event| matches!(event, Event::Error { token: 2, .. }))
+    });
+    assert_eq!(engine.status().token, 1);
+    assert!(!seen.contains(&Event::Ended { token: 1 }));
+
+    sink.0.lock().unwrap().output_drained = Some(true);
+    wait_until("the outgoing tail finishes", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Ended { token: 1 })
+    });
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, Event::TrackSwitched { .. }))
+    );
+    engine.shutdown();
+}
+
+#[test]
 fn a_cancelled_gapless_load_lets_the_current_track_end() {
     let (sink, engine) = spawn_engine();
     let mut events = engine_subscribe(&engine);
@@ -3101,6 +3399,67 @@ fn a_plan_cancelled_after_the_incoming_deck_is_installed_does_not_mix() {
 }
 
 #[test]
+fn cancelling_a_buffered_live_mix_restores_the_audible_outgoing_deck() {
+    let (sink, engine) = spawn_engine();
+    sink.0.lock().unwrap().confirm_gapless_advance = true;
+
+    let (factory_a, duration_a) = wav_factory(10.0);
+    load(&engine, 1, factory_a, duration_a);
+    let mix_length = Duration::from_secs(2);
+    let mut curves = mix::flat_curves(2);
+    curves.speed = vec![2.0, 2.0];
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: DeckMix::new(curves, mix::TEST_FILTERS, mix_length, mix_length).expect("valid mix"),
+    });
+    let (factory_b, duration_b) = wav_factory(10.0);
+    let outcome = load_mixed_with(&engine, 2, factory_b, duration_b, 1, flat_mix(mix_length))
+        .expect("mixed load");
+    assert!(outcome.mixed);
+
+    wait_until("the sink queues part of the mix", || {
+        sink.pull(4096);
+        engine.status().fading.as_ref().is_some_and(|fading| {
+            fading.played_samples.load(Ordering::Acquire) >= samples_at(3.5) as u64
+        })
+    });
+    let status = engine.status();
+    let played = status
+        .fading
+        .as_ref()
+        .expect("outgoing deck")
+        .played_samples
+        .load(Ordering::Acquire);
+    assert_eq!(status.token, 2);
+    let render_cursor = Duration::from_micros(
+        played * 1_000_000 / (u64::from(TEST_CONFIG.sample_rate) * TEST_CONFIG.channels as u64),
+    );
+    assert!(
+        status.fading_position().expect("outgoing source position")
+            >= render_cursor + Duration::from_millis(250)
+    );
+
+    // The renderer has consumed PCM only up to before the mix starts. Its
+    // heard position on A has none of the speed drift already visible above.
+    sink.0
+        .lock()
+        .unwrap()
+        .latency_micros
+        .store(750_000, Ordering::Relaxed);
+    engine.send(Command::CancelPlan { token: 1 });
+    wait_until("A resumes without the incoming deck", || {
+        let status = engine.status();
+        status.token == 1 && status.fading.is_none() && sink.is_playing()
+    });
+    assert_eq!(
+        engine.status().position(),
+        render_cursor - Duration::from_millis(750),
+    );
+    engine.shutdown();
+}
+
+#[test]
 fn a_plan_whose_incoming_deck_never_arrives_does_not_cut_the_track() {
     let (sink, engine) = spawn_engine();
 
@@ -3843,6 +4202,25 @@ fn a_slow_target_resumes_where_the_old_output_stopped() {
 }
 
 #[test]
+fn a_seek_drops_what_the_sink_queued_ahead() {
+    let (sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let flushed = sink.0.lock().unwrap().flush_calls;
+
+    engine.send(Command::Seek {
+        position: Duration::from_secs(10),
+        token: Some(1),
+    });
+    wait_until("the queued audio is dropped", || {
+        sink.pull(4096);
+        sink.0.lock().unwrap().flush_calls > flushed
+    });
+    engine.shutdown();
+}
+
+#[test]
 fn a_slow_target_does_not_let_the_old_output_move_on_to_the_queued_track() {
     let (local, engine) = spawn_engine();
     let mut events = engine_subscribe(&engine);
@@ -3975,5 +4353,98 @@ fn a_slow_move_during_a_crossfade_lands_on_the_incoming_track() {
         .filter(|e| matches!(e, Event::TrackSwitched { token: 2, .. }))
         .count();
     assert_eq!(switches, 1, "{seen:?}");
+    engine.shutdown();
+}
+
+fn wait_for_tail(sink: &FakeSinkHandle, engine: &EngineHandle) {
+    wait_until("the actor observes the queued tail", || {
+        sink.pull(4096);
+        sink.0.lock().unwrap().drain_queries > 0
+    });
+    engine.drain_barrier();
+}
+
+#[test]
+fn a_track_ends_once_the_sink_has_played_what_it_queued() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let at = Instant::now();
+    {
+        let mut shared = sink.0.lock().unwrap();
+        shared.drain_now = Some(at);
+        shared.latency_micros.store(500_000, Ordering::Relaxed);
+    }
+    let (factory, duration) = wav_factory(0.1);
+    load(&engine, 1, factory, duration);
+    wait_for_tail(&sink, &engine);
+    let mut seen = Vec::new();
+    sink.0.lock().unwrap().drain_now = Some(at + Duration::from_millis(499));
+    engine.drain_barrier();
+    drain_events(&mut events, &mut seen);
+    assert!(!seen.contains(&Event::Ended { token: 1 }));
+
+    sink.0.lock().unwrap().drain_now = Some(at + Duration::from_millis(500));
+    engine.drain_barrier();
+    drain_events(&mut events, &mut seen);
+    assert!(seen.contains(&Event::Ended { token: 1 }));
+    engine.shutdown();
+}
+
+#[test]
+fn the_sinks_playback_clock_can_hold_an_end_after_the_last_callback() {
+    let (sink, engine) = spawn_engine();
+    sink.0.lock().unwrap().output_drained = Some(false);
+    let mut events = engine_subscribe(&engine);
+    let (factory, duration) = wav_factory(0.1);
+    load(&engine, 1, factory, duration);
+    wait_for_tail(&sink, &engine);
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    assert!(!seen.contains(&Event::Ended { token: 1 }));
+
+    sink.0.lock().unwrap().output_drained = Some(true);
+    engine.drain_barrier();
+    drain_events(&mut events, &mut seen);
+    assert!(seen.contains(&Event::Ended { token: 1 }));
+    engine.shutdown();
+}
+
+#[test]
+fn a_paused_tail_waits_for_the_resume_to_end() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let at = Instant::now();
+    {
+        let mut shared = sink.0.lock().unwrap();
+        shared.drain_now = Some(at);
+        shared.latency_micros.store(10_000_000, Ordering::Relaxed);
+    }
+    let (factory, duration) = wav_factory(0.1);
+    load(&engine, 1, factory, duration);
+    wait_for_tail(&sink, &engine);
+    engine.send(Command::Pause);
+    wait_until("paused", || engine.status().phase == Phase::Paused);
+    let resumed_at = at + Duration::from_secs(20);
+    {
+        let mut shared = sink.0.lock().unwrap();
+        shared.drain_now = Some(resumed_at);
+        shared.latency_micros.store(400_000, Ordering::Relaxed);
+    }
+    engine.drain_barrier();
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    assert!(!seen.contains(&Event::Ended { token: 1 }));
+
+    engine.send(Command::Resume);
+    engine.drain_barrier();
+    sink.0.lock().unwrap().drain_now = Some(resumed_at + Duration::from_millis(399));
+    engine.drain_barrier();
+    drain_events(&mut events, &mut seen);
+    assert!(!seen.contains(&Event::Ended { token: 1 }));
+
+    sink.0.lock().unwrap().drain_now = Some(resumed_at + Duration::from_millis(400));
+    engine.drain_barrier();
+    drain_events(&mut events, &mut seen);
+    assert!(seen.contains(&Event::Ended { token: 1 }));
     engine.shutdown();
 }
