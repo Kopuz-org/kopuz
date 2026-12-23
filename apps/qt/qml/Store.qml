@@ -555,8 +555,10 @@ Item {
     property string playlistsError: ""
     property int playlistRead: 0
     property bool playlistsLoaded: false
+    property string playlistSource: ""
     function loadPlaylists() {
         const mine = ++playlistRead
+        const source = sourceId
         playlistsError = ""
         Api.call("GetPlaylists", {}, reply => {
             if (mine !== playlistRead)
@@ -564,9 +566,17 @@ Item {
             playlists = reply.playlists || []
             playlistFolders = reply.folders || []
             playlistsLoaded = true
+            playlistSource = source
         }, error => {
-            if (mine === playlistRead)
-                playlistsError = error.message || Api.t("library_read_failed")
+            if (mine !== playlistRead)
+                return
+            playlistsError = error.message || Api.t("library_read_failed")
+            // Never leave another source's playlists standing in for these.
+            if (playlistsLoaded && playlistSource !== source) {
+                playlists = []
+                playlistFolders = []
+                playlistsLoaded = false
+            }
         })
     }
 
@@ -807,6 +817,16 @@ Item {
                 })
             if (done) done()
         }, fail)
+    }
+
+    // The queue keeps its own copy of a list, so an index is only good while both still agree.
+    function jumpOr(index, key, start) {
+        Api.call("GetQueueSnapshot", {}, reply => {
+            if (reply.items?.[index]?.key === key)
+                Api.call("EditQueue", { jumpPhysical: { index } })
+            else
+                start()
+        }, start)
     }
 
     function playTracks(tracks, index, shuffled) {
@@ -1065,7 +1085,12 @@ Item {
     readonly property string sourceId: activeSource?.id || ""
     property var songActions: new Map()
     property var removedHistory: new Set()
+    property string shownSource: ""
     onSourceIdChanged: {
+        if (sourceId && shownSource && sourceId !== shownSource)
+            Nav.leaveSource()
+        if (sourceId)
+            shownSource = sourceId
         ++downloadRead
         DownloadBatch.clear()
         downloads = new Set()

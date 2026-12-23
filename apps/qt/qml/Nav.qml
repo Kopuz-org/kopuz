@@ -1084,6 +1084,18 @@ QtObject {
         replaceRequested(page, properties || {})
     }
 
+    // Ids in open detail pages belong to the source that listed them.
+    function leaveSource() {
+        previousSections = previousSections.map(entry => Object.assign({}, entry, { trail: [] }))
+        ahead = []
+        if (trail.length) {
+            trail = []
+            sectionReset()
+        }
+        if (section.startsWith("page:"))
+            go("home")
+    }
+
     function backOrParent() {
         if (canGoBack) {
             back()

@@ -92,7 +92,8 @@ ScrollPage {
         if (keys.length === 0) {
             tracks = []
             positions = []
-            loaded = !!playlist || Store.playlistsLoaded
+            loaded = !!playlist || Store.playlistsLoaded || !!Store.playlistsError
+            if (!playlist) failure = Store.playlistsError
             return
         }
         Api.call("GetTracksByKeys", { keys: keys }, reply => {
@@ -132,7 +133,7 @@ ScrollPage {
         title: page.failure !== "" ? Api.t("qt_playlist_load") : Api.t("playlist_not_found")
         detail: page.failure !== "" ? page.failure : Api.t("qt_missing")
         actionLabel: page.failure !== "" ? Api.t("update_retry") : Api.t("go_back")
-        onAction: page.failure !== "" ? page.load() : Nav.back()
+        onAction: page.failure === "" ? Nav.back() : page.playlist ? page.load() : Store.loadPlaylists()
     }
 
     LoadingHero { visible: !page.loaded && !page.playlist }

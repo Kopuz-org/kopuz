@@ -33,6 +33,7 @@ ColumnLayout {
             column.move(index)
         }
     }
+    onVisibleChanged: if (!visible) selection.clear()
     onActiveFocusChanged: if (activeFocus && selectable) Nav.listFocus = selection
     Keys.onShortcutOverride: event => event.accepted = selectable && selection.handles(event)
     property int current: 0
@@ -98,7 +99,7 @@ ColumnLayout {
         if (searchRadio && catalogItems[index]?.kind !== "CATALOG_ITEM_EPISODE")
             Store.play({ trackRadio: { key: tracks[index].key } })
         else if (samePlaylist)
-            Api.call("EditQueue", { jumpPhysical: { index } })
+            Store.jumpOr(index, tracks[index].key, () => Store.play(column.context, index))
         else if (column.context)
             Store.play(column.context, index)
         else

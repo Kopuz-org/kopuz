@@ -129,7 +129,10 @@ ListView {
     }
     Component.onCompleted: reset()
 
+    // A refresh reads back as many rows as were shown and keeps the place in them.
+    property int held: 0
     function reset(refresh = false) {
+        held = refresh ? loadedRows.length : 0
         seekingEnd = false
         if (!refresh)
             selection.clear()
@@ -140,6 +143,14 @@ ListView {
         failure = ""
         total = 0
         more()
+    }
+
+    function keepPlace(at) {
+        if (done || held)
+            contentY = wheel.clamp(originY + at)
+        else
+            positionViewAtBeginning()
+        held = 0
     }
 
     function more() {
@@ -153,9 +164,10 @@ ListView {
             Api.all(call, request, reply => ({ items: reply.items || [], total: reply.total || 0 }), tracks => {
                 if (!list || mine !== list.serial)
                     return
+                const at = list.contentY - list.originY
                 list.loadedRows = !list.folder ? tracks : tracks.filter(track => track.key.replace(/\\/g, "/").startsWith(prefix.replace(/\\/g, "/")))
                 list.total = list.loadedRows.length
-                list.positionViewAtBeginning()
+                list.keepPlace(at)
                 list.loading = false
                 list.done = true
                 list.selection.retain()
@@ -168,18 +180,15 @@ ListView {
             })
             return
         }
-        const body = Object.assign({}, request, { page: { offset: done ? rows.length : 0, limit: pageSize } })
+        const body = Object.assign({}, request, { page: { offset: done ? rows.length : 0, limit: done ? pageSize : Math.max(pageSize, held) } })
         Api.call(call, body, reply => {
             if (!list || mine !== list.serial)
                 return
             const got = list.items(reply)
             list.total = reply.total || 0
-            const at = list.contentY
+            const at = list.contentY - list.originY
             list.loadedRows = list.done ? list.loadedRows.concat(got) : got
-            if (list.done)
-                list.contentY = list.wheel.clamp(at)
-            else
-                list.positionViewAtBeginning()
+            list.keepPlace(at)
             list.loading = false
             list.done = true
             list.failure = ""

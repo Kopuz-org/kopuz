@@ -90,12 +90,11 @@ Item {
     }
 
     function play(index, shuffled) {
+        const start = () => whole ? Store.playTracks(view.rows, index, shuffled) : Store.play({ filter: songFilter }, index, shuffled)
         if (queued && !shuffled)
-            Api.call("EditQueue", { jumpPhysical: { index } })
-        else if (whole)
-            Store.playTracks(view.rows, index, shuffled)
+            Store.jumpOr(index, view.rows[index]?.key, start)
         else
-            Store.play({ filter: songFilter }, index, shuffled)
+            start()
     }
 
     readonly property var sortOptions: ({

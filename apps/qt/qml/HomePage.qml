@@ -30,7 +30,7 @@ ScrollPage {
         return anyPopulated
     }
     readonly property bool empty: {
-        if (editing || !library.loaded || (resume && !Store.offlineReads)) return false
+        if (editing || !library.loaded || !Store.activeSource || (homePage.resume && !Store.offlineReads)) return false
         for (let i = 0; i < sections.count; ++i) {
             const row = sections.itemAt(i) as HomeSection
             if (row && row.shown && row.populated) return false

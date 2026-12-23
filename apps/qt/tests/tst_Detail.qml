@@ -238,7 +238,11 @@ TestCase {
         compare(Api.waiting.pop().name, "SetQueue")
         Store.queueContext = { playlist: { id: "mix" } }
         column.playAt(2)
+        Api.waiting.pop().done({ items: column.tracks })
         compare(Api.waiting.pop().request.jumpPhysical.index, 2)
+        column.playAt(2)
+        Api.waiting.pop().done({ items: column.tracks.slice(1) })
+        compare(Api.waiting.pop().request.startIndex, 2)
         Nav.open("PlaylistPage", { playlistId: "mix" })
         Nav.depth = 2
         const before = Api.waiting.length

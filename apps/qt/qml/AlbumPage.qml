@@ -23,6 +23,16 @@ ScrollPage {
 
     readonly property real totalMs: tracks.reduce((sum, track) => sum + (track.durationMs || 0), 0)
 
+    // Nav.replace swaps whichever page is on screen, so a late answer waits for this one.
+    property bool redirect: false
+    onRedirectChanged: follow()
+    onVisibleChanged: follow()
+    function follow() {
+        if (!redirect || !visible) return
+        redirect = false
+        Nav.replace("CatalogPage", { kind: "CATALOG_ITEM_ALBUM", itemId: albumId, title })
+    }
+
     function load() {
         const mine = ++serial
         missing = false
@@ -47,7 +57,7 @@ ScrollPage {
                 if (error)
                     page.failure = error
                 else if (!page.album && page.albumId && !Store.offlineReads && Store.capabilities.discover)
-                    Nav.replace("CatalogPage", { kind: "CATALOG_ITEM_ALBUM", itemId: page.albumId, title: page.title })
+                    page.redirect = true
                 else
                     page.missing = !page.album
             }

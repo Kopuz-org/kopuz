@@ -17,7 +17,7 @@ ScrollPage {
 
     function load() {
         const mine = ++serial
-        loaded = false
+        if (!raw.length) loaded = false
         failure = ""
         function failed(error) {
             if (page && mine === page.serial) {

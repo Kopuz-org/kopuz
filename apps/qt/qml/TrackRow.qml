@@ -31,7 +31,9 @@ Item {
         enabled: !!row.reorder
         keys: ["tracks"]
         z: 4
+        // Reordering moves one row. Refuse a multi-selection instead of dropping part of it.
         accepts: source => !!row.reorder && source.owner === row.selection && source.position !== row.position
+            && !(row.selection?.count > 1 && row.selection.has(row.selection.idFor(row.selection.rows[source.position])))
         onPlaced: (source, after) => {
             const slot = row.position + Number(after)
             const to = slot > source.position ? slot - 1 : slot

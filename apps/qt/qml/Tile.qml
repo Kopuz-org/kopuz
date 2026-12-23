@@ -32,6 +32,13 @@ Item {
             play()
     }
 
+    function showMenu(x, y) {
+        if (selected && selection.count > 1)
+            selection.showMenu(tile, x, y)
+        else
+            menu(x, y)
+    }
+
     readonly property bool showArt: !asRow || Store.config.showRowImages !== false
 
     signal open
@@ -59,12 +66,12 @@ Item {
             tile.activate(heldModifiers)
             heldModifiers = Qt.NoModifier
         }
-        onMenuRequested: (x, y) => tile.menu(x, y)
+        onMenuRequested: (x, y) => tile.showMenu(x, y)
         onClicked: mouse => {
             if (mouse.button === Qt.RightButton) {
                 const overArt = cover.visible && cover.contains(rowArea.mapToItem(cover, mouse.x, mouse.y))
                 tile.menuCover = overArt ? cover : null
-                tile.menu(mouse.x, mouse.y)
+                tile.showMenu(mouse.x, mouse.y)
                 tile.menuCover = null
             }
         }
@@ -163,7 +170,7 @@ Item {
         Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
         onClicked: {
             const at = moreButton.mapToItem(tile, 0, moreButton.height + 4)
-            tile.menu(at.x, at.y)
+            tile.showMenu(at.x, at.y)
         }
     }
 

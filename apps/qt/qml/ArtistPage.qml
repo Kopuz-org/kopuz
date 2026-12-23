@@ -73,8 +73,11 @@ ScrollPage {
         })
     }
 
-    onBrokenChanged: {
-        if (broken && failure === "" && Store.capabilities.discover)
+    onBrokenChanged: follow()
+    onVisibleChanged: follow()
+    // Nav.replace swaps whichever page is on screen, so a late answer waits for this one.
+    function follow() {
+        if (visible && broken && failure === "" && Store.capabilities.discover)
             Nav.replace("CatalogPage", { kind: "CATALOG_ITEM_ARTIST", itemId: artistKey, title: info ? info.name : name })
     }
 

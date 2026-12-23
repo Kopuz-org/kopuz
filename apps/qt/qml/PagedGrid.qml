@@ -163,7 +163,10 @@ GridView {
     }
     Component.onCompleted: reset()
 
+    // A refresh reads back as many rows as were shown and keeps the place in them.
+    property int held: 0
     function reset(refresh = false) {
+        held = refresh ? rows.length : 0
         seekingEnd = false
         if (!refresh)
             selection.clear()
@@ -198,18 +201,19 @@ GridView {
             return
         loading = true
         const mine = serial
-        const body = Object.assign({}, request, { page: { offset: done ? rows.length : 0, limit: pageSize } })
+        const body = Object.assign({}, request, { page: { offset: done ? rows.length : 0, limit: done ? pageSize : Math.max(pageSize, held) } })
         Api.call(call, body, reply => {
             if (!grid || mine !== grid.serial)
                 return
             const got = grid.items(reply)
             grid.total = reply.total || 0
-            const at = grid.contentY
+            const at = grid.contentY - grid.originY
             grid.rows = grid.done ? grid.rows.concat(got) : got
-            if (grid.done)
-                grid.contentY = grid.wheel.clamp(at)
+            if (grid.done || grid.held)
+                grid.contentY = grid.wheel.clamp(grid.originY + at)
             else
                 grid.positionViewAtBeginning()
+            grid.held = 0
             grid.loading = false
             grid.done = true
             grid.failure = ""

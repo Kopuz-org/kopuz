@@ -82,6 +82,7 @@ ScrollPage {
     }
     onVisibleChanged: {
         if (visible && bar.text !== Nav.query) bar.text = Nav.query
+        else if (visible && loading) delay.restart()
         else if (!visible) {
             delay.stop()
             suggestDelay.stop()

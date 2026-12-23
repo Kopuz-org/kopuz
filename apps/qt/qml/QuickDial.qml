@@ -57,6 +57,15 @@ Item {
                     readonly property bool collection: modelData.kind === "album" || modelData.kind === "playlist" || modelData.kind === "artist"
                         || (modelData.kind === "catalog" && modelData.item && modelData.item.kind !== "CATALOG_ITEM_TRACK")
 
+                    readonly property var item: modelData.item
+                    readonly property bool playing: {
+                        const kind = modelData.kind === "pin" ? item.kind : modelData.kind
+                        if (kind === "album") return Store.playingAlbum(item.id)
+                        if (kind === "playlist") return Store.queueContext.playlist?.id === item.id
+                        if (kind === "track") return !!Store.track && Store.track.key === item.key
+                        return false
+                    }
+
                     function openItem() {
                         if (modelData.kind === "pin")
                             Store.openPin(modelData.item)
@@ -195,7 +204,7 @@ Item {
                         }
                         Icon {
                             anchors.centerIn: parent
-                            name: "play"
+                            name: tile.playing && Store.playing ? "pause" : "play"
                             size: 18
                             color: Theme.m3onPrimaryContainer
                         }
@@ -204,7 +213,7 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: tile.playItem()
+                            onClicked: tile.playing ? Store.toggle() : tile.playItem()
                         }
                     }
 
