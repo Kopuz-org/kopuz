@@ -192,8 +192,9 @@ Popup {
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
                 spacing: 12
-                Icon {
+                ServiceIcon {
                     visible: !!option.icon
+                    source: option.service || null
                     name: option.icon || ""
                     size: 20
                     color: option.checked ? Theme.m3onSecondaryContainer : option.destructive ? Theme.error : Theme.m3onSurfaceVariant

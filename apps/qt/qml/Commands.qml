@@ -67,7 +67,7 @@ QtObject {
         { id: "go.open_link", group: Api.t("interface_nav"), label: Api.t("qt_open_link") + "…", icon: "link", keys: [], run: () => Nav.prompt({ title: Api.t("qt_open_link"), icon: "link", placeholder: "kopuz://", confirm: Api.t("palette_hint_open"), input: true, done: text => { if (text.trim()) Api.call("OpenListenLink", { link: text.trim() }) } }) },
         { id: "downloads.add_url", group: Api.t("library"), label: Api.t("downloader_add_url"), icon: "download", keys: [], run: () => Nav.downloadUrl() },
         { id: "network.offline", group: Api.t("library"), label: Api.t("offline_mode"), icon: "wifi_off", keys: [], run: () => Store.toggleOffline() },
-        { id: "source.switch", group: Api.t("library"), label: Api.t("qt_switch_source") + "…", icon: "cloud", keys: [], palette: false, when: () => switchable.length > 0, run: () => Nav.submenu(switchable.map(source => ({ label: source.name || source.id, icon: "cloud", checked: !!source.active, action: () => Store.selectSource(source.id) }))) },
+        { id: "source.switch", group: Api.t("library"), label: Api.t("qt_switch_source") + "…", icon: "cloud", keys: [], palette: false, when: () => switchable.length > 0, run: () => Nav.submenu(switchable.map(source => ({ label: source.name || source.id, icon: "cloud", service: source.service?.icon, checked: !!source.active, action: () => Store.selectSource(source.id) }))) },
         { id: "app.setup", group: Api.t("library"), label: Api.t("add_source"), icon: "build", keys: [], when: () => Nav.setupDecided, run: () => Nav.setupRequested() }
     ]
 

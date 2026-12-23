@@ -240,6 +240,13 @@ TestCase {
         compare(view.svgPath, Icons.paths.library)
     }
 
+    function test_service_mark_replaces_the_fallback() {
+        const view = createTemporaryObject(service, test, { name: "cloud" })
+        compare(view.svgPath, Icons.paths.cloud)
+        view.source = { kind: "ICON_KIND_SVG", value: "M0 0h24v24H0z" }
+        compare(view.svgPath, "M0 0h24v24H0z")
+    }
+
     function test_font() {
         const view = createTemporaryObject(rail, test)
         const label = findChild(view, "railLabel")

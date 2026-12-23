@@ -222,7 +222,7 @@ Popup {
             .map(command => ({ label: command.dynamicLabel ? command.dynamicLabel() : command.label, detail: command.group, icon: command.icon,
                 hint: command.keys.length ? Commands.keyLabel(command.keys[0]) : "", run: command.run, key: "c:" + command.id }))
         for (const source of Commands.switchable)
-            commands.push({ label: Api.t("switch_to_source", { source: source.name || source.id }), icon: "cloud",
+            commands.push({ label: Api.t("switch_to_source", { source: source.name || source.id }), icon: "cloud", service: source.service?.icon,
                 run: () => Store.selectSource(source.id), key: "c:source.switch:" + source.id })
         const destinations = places.filter(place => !place.when || place.when())
             .map(place => {
@@ -606,9 +606,10 @@ Popup {
                         artwork: row.art || null
                         radius: 6
                     }
-                    Icon {
+                    ServiceIcon {
                         anchors.centerIn: parent
                         visible: !row.art
+                        source: row.service || null
                         name: row.icon || "note"
                         size: 20
                         color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant

@@ -913,7 +913,7 @@ fn discord(config: &config::Settings, paused: bool) -> IntegrationInfo {
     IntegrationInfo {
         id: DISCORD.to_string(),
         name: Text::key("discord_presence"),
-        icon: Icon::Class("fa-brands fa-discord".into()),
+        icon: Icon::Svg(crate::marks::DISCORD.into()),
         configured: presence,
         connect: ConnectKind::None,
         fields: vec![
@@ -958,7 +958,7 @@ fn listenbrainz(credentials: &Credentials) -> IntegrationInfo {
     IntegrationInfo {
         id: LISTENBRAINZ.to_string(),
         name: Text::key("listenbrainz"),
-        icon: Icon::Class("fa-solid fa-compact-disc".into()),
+        icon: Icon::Svg(crate::marks::LISTENBRAINZ.into()),
         configured: !credentials.musicbrainz_token.trim().is_empty(),
         // Android has no desktop browser profile to take a session from.
         connect: if cfg!(target_os = "android") {
