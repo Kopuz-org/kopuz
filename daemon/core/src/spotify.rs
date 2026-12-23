@@ -457,6 +457,11 @@ impl SpotifySink {
                 Ok(None) => return,
                 Err(error) => {
                     self.fail_local(generation, error);
+                    // Left running, it would play on with nothing here able to stop it.
+                    let mut launcher = self.launcher.lock().await;
+                    if self.with_state(|state| state.local.is_none()) {
+                        launcher.stop().await;
+                    }
                     return;
                 }
             }
@@ -464,6 +469,7 @@ impl SpotifySink {
     }
 
     fn fail_local(&self, generation: u64, error: &str) {
+        tracing::warn!(error, "Soloist playback ended");
         self.with_state(|state| {
             if state.generation == generation {
                 state.local = None;
@@ -484,8 +490,9 @@ impl SpotifySink {
 
     fn report(&self, report: ExternalReport) {
         if let Some(track) = report.track.as_ref() {
-            let key = track.id.key().into_owned();
-            self.with_state(|state| state.playing_key = Some(key));
+            // A finished track is no longer playing, so asking for it again starts it.
+            let key = (!report.completed).then(|| track.id.key().into_owned());
+            self.with_state(|state| state.playing_key = key);
         }
         self.session.report_external(report);
     }
