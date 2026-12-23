@@ -2983,6 +2983,7 @@ impl Session {
                     ..
                 } = intent
                     && from_token != 0
+                    && self.phase != ApiPhase::Ended
                     && self.player.session_token() == from_token
                 {
                     self.player.stop_for_transition();
