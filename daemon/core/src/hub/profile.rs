@@ -97,7 +97,8 @@ portable! {
     }
     lyrics Lyrics LyricsEdit {
         prefer_local_lyrics => PreferLocalLyrics, romanize_lyrics => RomanizeLyrics,
-        prefer_word_synced_lyrics => PreferWordSyncedLyrics, lyrics_offset_ms => LyricsOffsetMs,
+        romanize_scripts => RomanizeScripts, prefer_word_synced_lyrics => PreferWordSyncedLyrics,
+        lyrics_providers => LyricsProviders, lyrics_offset_ms => LyricsOffsetMs,
         lyrics_offset_auto => LyricsOffsetAuto, lyrics_depth_blur => LyricsDepthBlur,
         lyrics_depth_blur_strength => LyricsDepthBlurStrength,
     }

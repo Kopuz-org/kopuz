@@ -29,6 +29,8 @@ pub struct LyricsRequest {
     pub prefer_local: bool,
     /// Word-timed lyrics are wanted; a stored line-timed answer is worth asking about again.
     pub prefer_word_sync: bool,
+    /// Ordered external lyrics providers to query (defaults to `config::default_lyrics_providers`).
+    pub providers: Vec<String>,
     /// Ask the providers even when an answer is cached; the new answer replaces it.
     pub refresh: bool,
     /// Optional Apple Music auth for the lyrics provider. When present and the
@@ -54,6 +56,7 @@ impl LyricsRequest {
             server: None,
             prefer_local: false,
             prefer_word_sync: false,
+            providers: config::default_lyrics_providers(),
             refresh: false,
             apple_music_auth: None,
         }
@@ -83,6 +86,11 @@ impl LyricsRequest {
         self
     }
 
+    pub fn providers(mut self, providers: Vec<String>) -> Self {
+        self.providers = providers;
+        self
+    }
+
     pub fn refresh(mut self) -> Self {
         self.refresh = true;
         self
@@ -101,6 +109,7 @@ impl LyricsRequest {
             self.duration,
             &self.track_path,
             self.prefer_word_sync,
+            &self.providers,
         )
     }
 }

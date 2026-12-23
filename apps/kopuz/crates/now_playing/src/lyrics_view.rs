@@ -12,10 +12,10 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, point, px, relative,
-    rems,
+    Animation, AnimationExt as _, App, AppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, ease_out_quint,
+    point, px, relative, rems,
 };
 use store::{ConfigModel, PlayerModel, Playhead};
 
@@ -329,6 +329,7 @@ fn line_syllables(chunks: &[Chunk], time: f64) -> Vec<components::Syllable> {
     fills
 }
 
+#[derive(PartialEq)]
 enum Lyrics {
     /// A station, or nothing to ask about yet.
     Idle,
@@ -345,11 +346,13 @@ enum Lyrics {
 }
 
 /// The settings the daemon answers a lookup under, so changing one asks for the words again.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Ask {
     romanize: bool,
+    romanize_scripts: config::RomanizeScripts,
     prefer_local: bool,
     word_sync: bool,
+    providers: Vec<String>,
 }
 
 impl Ask {
@@ -357,8 +360,10 @@ impl Ask {
         let lyrics = &config.config().lyrics;
         Self {
             romanize: lyrics.romanize_lyrics,
+            romanize_scripts: lyrics.romanize_scripts,
             prefer_local: lyrics.prefer_local_lyrics,
             word_sync: lyrics.prefer_word_synced_lyrics,
+            providers: lyrics.lyrics_providers.clone(),
         }
     }
 }
@@ -376,6 +381,8 @@ pub struct LyricsView {
     lyrics: Lyrics,
     key: Option<String>,
     generation: u64,
+    /// Bumped when higher-fidelity lyrics replace an existing view on the same track, driving a fade-in.
+    upgrade_gen: u64,
     /// The settings the words on show were asked for under.
     ask: Ask,
     /// The last lookup failed because the daemon was gone, so a reconnect asks again.
@@ -404,11 +411,18 @@ impl LyricsView {
         let player = PlayerModel::global(cx);
         let playhead = Playhead::global(cx);
         let config = ConfigModel::global(cx);
+        let layout = store::LayoutModel::global(cx);
         let subscriptions = vec![
             cx.observe(&player, |this, player, cx| this.track_changed(&player, cx)),
             cx.observe(&playhead, |this, _, cx| this.on_playhead(cx)),
             cx.observe(&config, |this, config, cx| {
                 this.config_changed(&config, cx);
+                cx.notify();
+            }),
+            cx.observe(&layout, |this, _, cx| {
+                for clock in this.clocks.values() {
+                    clock.update(cx, |_, cx| cx.notify());
+                }
                 cx.notify();
             }),
             cx.observe(&link::Link::connection(cx), |this, connection, cx| {
@@ -422,6 +436,7 @@ impl LyricsView {
             lyrics: Lyrics::Idle,
             key: None,
             generation: 0,
+            upgrade_gen: 0,
             ask,
             stranded: false,
             scroll: ScrollHandle::new(),
@@ -443,20 +458,47 @@ impl LyricsView {
 
     /// A tick only matters here once the sung line changes, or the list has drifted off its parking spot.
     fn on_playhead(&mut self, cx: &mut Context<Self>) {
-        let Lyrics::Synced { lines, main } = &self.lyrics else {
-            return;
-        };
-        let time = lyric_time(cx);
-        let active = active_main_index(lines, main, time);
-        let lit = active_secondary(lines, main, time, active);
-        let drifted = self.auto_sync
-            && self.slide.is_none()
-            && active
-                .and_then(|index| self.comfort_offset(index))
-                .is_some_and(|target| (target - self.scroll.offset().y).abs() > REPARK_DRIFT);
-        if active != self.active || lit != self.lit || drifted {
-            cx.notify();
+        match &self.lyrics {
+            Lyrics::Synced { lines, main } => {
+                let time = lyric_time(cx);
+                let active = active_main_index(lines, main, time);
+                let lit = active_secondary(lines, main, time, active);
+                let drifted = self.auto_sync
+                    && self.slide.is_none()
+                    && active
+                        .and_then(|index| self.comfort_offset(index))
+                        .is_some_and(|target| {
+                            (target - self.scroll.offset().y).abs() > REPARK_DRIFT
+                        });
+                if active != self.active || lit != self.lit || drifted {
+                    cx.notify();
+                }
+            }
+            Lyrics::Plain(_) | Lyrics::Read(_) if self.auto_sync => {
+                if let Some(target) = self.plain_scroll_target(cx)
+                    && (target - self.scroll.offset().y).abs() > px(4.)
+                {
+                    cx.notify();
+                }
+            }
+            _ => {}
         }
+    }
+
+    /// Scroll offset for unsynced plain lyrics, mapped smoothly across the track's duration.
+    fn plain_scroll_target(&self, cx: &App) -> Option<Pixels> {
+        let player = PlayerModel::global(cx).read(cx);
+        let duration_ms = player
+            .track()
+            .and_then(|t| t.duration_ms)
+            .filter(|&d| d > 0)?;
+        let max_y = self.scroll.max_offset().y;
+        if max_y <= px(0.) {
+            return None;
+        }
+        let ratio = player.position_ms() as f32 / duration_ms as f32;
+        let fraction = ((ratio - 0.05) / 0.90).clamp(0.0, 1.0);
+        Some(-max_y * fraction)
     }
 
     fn track_changed(&mut self, player: &Entity<PlayerModel>, cx: &mut Context<Self>) {
@@ -470,6 +512,7 @@ impl LyricsView {
         self.key = key.clone();
         self.stranded = false;
         self.auto_sync = true;
+        self.upgrade_gen = 0;
         self.active = None;
         self.lit.clear();
         self.clocks.clear();
@@ -529,7 +572,22 @@ impl LyricsView {
                     return;
                 }
                 this.clocks.clear();
-                this.lyrics = match answer {
+                let quality_of = |l: &Lyrics| -> u8 {
+                    match l {
+                        Lyrics::Synced { lines, .. } => {
+                            if lines.iter().any(|line| line.chunks.len() > 1) {
+                                3
+                            } else {
+                                2
+                            }
+                        }
+                        Lyrics::Read(_) => 1,
+                        Lyrics::Plain(text) if text != &t("lyrics_not_found") => 1,
+                        _ => 0,
+                    }
+                };
+                let prev_quality = quality_of(&this.lyrics);
+                let next = match answer {
                     Ok(view) => adopt(view),
                     Err(error) => {
                         this.stranded = error.code == api::ErrorCode::DaemonGone;
@@ -542,6 +600,10 @@ impl LyricsView {
                         }
                     }
                 };
+                if prev_quality > 0 && quality_of(&next) > prev_quality {
+                    this.upgrade_gen += 1;
+                }
+                this.lyrics = next;
                 cx.notify();
             })
             .ok();
@@ -569,7 +631,15 @@ impl LyricsView {
 
     fn rearm(&mut self, cx: &mut Context<Self>) {
         self.auto_sync = true;
-        self.start_slide(cx);
+        match &self.lyrics {
+            Lyrics::Synced { .. } => self.start_slide(cx),
+            Lyrics::Plain(_) | Lyrics::Read(_) => {
+                if let Some(target) = self.plain_scroll_target(cx) {
+                    self.slide_to(target, cx);
+                }
+            }
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -667,7 +737,7 @@ impl LyricsView {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .on_scroll_wheel(cx.listener(|this, _, _, cx| {
-                if this.auto_sync {
+                if this.auto_sync && this.scroll.max_offset().y > px(0.) {
                     this.auto_sync = false;
                     this.slide = None;
                     cx.notify();
@@ -780,8 +850,13 @@ impl Render for LineClock {
         let time = lyric_time(cx);
         let line = &self.line;
         let seek = self.seek.clone();
+        let scale = if self.look.large {
+            store::layout(cx).sheet.lyrics.scale()
+        } else {
+            store::layout(cx).sheet.panel_lyrics.scale()
+        };
         let mut row = LyricLine::new(self.index, start_ms(line), line.text.clone())
-            .scale(store::layout(cx).sheet.lyrics.scale())
+            .scale(scale)
             .reading(line.reading.clone())
             .ink(sung_ink(window, cx))
             .lit(true)
@@ -798,6 +873,9 @@ impl Render for LineClock {
                 0.0
             };
             row = row.interlude(progress);
+            if PlayerModel::global(cx).read(cx).is_playing() {
+                window.request_animation_frame();
+            }
         } else {
             let fills = line_syllables(&line.chunks, time);
             row = row.karaoke(fills);
@@ -885,11 +963,40 @@ impl Render for LyricsView {
             // A pause between lines keeps the focus where it was rather than snapping every line sharp.
             anchor = depth_anchor(lines, main, time, &lit);
         }
-        let settling = self.follow(active, cx);
+        let settling = match &self.lyrics {
+            Lyrics::Synced { .. } => self.follow(active, cx),
+            Lyrics::Plain(_) | Lyrics::Read(_) if self.auto_sync => {
+                if let Some(target) = self.plain_scroll_target(cx) {
+                    if let Some(slide) = &self.slide {
+                        let progress = (slide.started.elapsed().as_secs_f64()
+                            / slide.duration.as_secs_f64())
+                        .min(1.0);
+                        let eased = 1.0 - (1.0 - progress).powi(3);
+                        let y = slide.from + (slide.to - slide.from) * eased as f32;
+                        self.scroll.set_offset(point(self.scroll.offset().x, y));
+                        if progress >= 1.0 {
+                            self.slide = None;
+                        }
+                        true
+                    } else {
+                        self.scroll
+                            .set_offset(point(self.scroll.offset().x, target));
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
         // The sung words wear the cover's colour, clamped until it is legible on the background.
         let sung = sung_ink(window, cx);
         let large = self.large && (!theme::mobile::is_compact(cx) || theme::mobile::is_tablet(cx));
-        let scale = store::layout(cx).sheet.lyrics.scale();
+        let scale = if large {
+            store::layout(cx).sheet.lyrics.scale()
+        } else {
+            store::layout(cx).sheet.panel_lyrics.scale()
+        };
         // `text-lg` on the sheet, `text-sm` in the panel, times the reader's size.
         let words_size = if large { 1.125 } else { 0.875 } * scale;
         let ramp = match large {
@@ -1016,14 +1123,35 @@ impl Render for LyricsView {
         self.lit = lit;
 
         // The glide is the only thing here that moves between lines; a fill redraws its own line.
-        if matches!(self.lyrics, Lyrics::Synced { .. }) && settling {
+        if settling {
             window.request_animation_frame();
         }
 
-        let scrollable = matches!(
-            self.lyrics,
-            Lyrics::Plain(_) | Lyrics::Read(_) | Lyrics::Synced { .. }
-        );
+        let is_not_found =
+            matches!(&self.lyrics, Lyrics::Plain(text) if text == &t("lyrics_not_found"));
+        let scrollable = !is_not_found
+            && matches!(
+                self.lyrics,
+                Lyrics::Plain(_) | Lyrics::Read(_) | Lyrics::Synced { .. }
+            );
+        let has_overflow = self.scroll.max_offset().y > px(0.);
+        let body =
+            match motion::span(Duration::from_millis(240), cx).filter(|_| self.upgrade_gen > 0) {
+                Some(duration) => div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(body)
+                    .with_animation(
+                        ("lyrics-upgrade", self.upgrade_gen as usize),
+                        Animation::new(duration).with_easing(ease_out_quint()),
+                        |el, delta| el.opacity(0.35 + 0.65 * delta),
+                    )
+                    .into_any_element(),
+                None => body,
+            };
         v_flex()
             .relative()
             .size_full()
@@ -1031,15 +1159,12 @@ impl Render for LyricsView {
             .when(scrollable, |panel| {
                 panel.child(components::scroll::bar("lyrics-scrollbar", &self.scroll))
             })
-            .when(
-                matches!(self.lyrics, Lyrics::Synced { .. }) && !self.auto_sync,
-                |panel| {
-                    panel.child(
-                        components::FollowButton::new("lyrics-sync")
-                            .on_click(cx.listener(|this, _, _, cx| this.rearm(cx))),
-                    )
-                },
-            )
+            .when(scrollable && has_overflow && !self.auto_sync, |panel| {
+                panel.child(
+                    components::FollowButton::new("lyrics-sync")
+                        .on_click(cx.listener(|this, _, _, cx| this.rearm(cx))),
+                )
+            })
     }
 }
 
