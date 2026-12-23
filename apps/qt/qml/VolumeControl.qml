@@ -12,7 +12,7 @@ RowLayout {
     WheelHandler {
         target: null
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        enabled: Store.volumeStep > 0
+        enabled: Store.volumeStep > 0 && Nav.openPopups === 0
         onWheel: event => {
             event.accepted = true
             // The volume follows the fingers, and stops when they lift.

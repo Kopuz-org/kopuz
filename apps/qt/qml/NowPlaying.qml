@@ -134,6 +134,15 @@ Rectangle {
         }
     }
 
+    Item {
+        visible: !player.stageWindow && Desktop.mac
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: player.titlebarHeight
+        WindowDrag {}
+    }
+
     IconButton {
         id: closeButton
         x: Api.rtl ? player.width - width - player.inset - player.leadingInset : player.inset + player.leadingInset

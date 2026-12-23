@@ -323,17 +323,23 @@ ApplicationWindow {
         padding: 0
         readonly property PopupCount counter: PopupCount { shown: libraryPopup.visible }
         Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, 0.45) }
-        x: scene.x + (contentArea.rightPanel ? scene.width - width - Theme.paneGap : Theme.paneGap)
-        y: scene.y + contentArea.y * window.uiScale + Theme.paneGap
-        width: Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth)
-        height: contentArea.height * window.uiScale - Theme.paneGap * 2
+        x: scene.x + (contentArea.rightPanel ? scene.width - width - Theme.paneGap * window.uiScale : Theme.paneGap * window.uiScale)
+        y: scene.y + contentArea.y * window.uiScale + Theme.paneGap * window.uiScale
+        width: Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) * window.uiScale
+        height: contentArea.height * window.uiScale - Theme.paneGap * 2 * window.uiScale
         background: null
         contentItem: Loader {
             active: libraryPopup.visible
-            sourceComponent: PlaylistsPanel {
-                onRight: contentArea.rightPanel
-                floating: true
-                onNavigated: libraryPopup.close()
+            sourceComponent: Item {
+                PlaylistsPanel {
+                    width: parent.width / window.uiScale
+                    height: parent.height / window.uiScale
+                    transformOrigin: Item.TopLeft
+                    scale: window.uiScale
+                    onRight: contentArea.rightPanel
+                    floating: true
+                    onNavigated: libraryPopup.close()
+                }
             }
         }
     }
@@ -935,15 +941,30 @@ ApplicationWindow {
         normalGeometry = saved
         // The compositor sizes a tile. Asking for another size draws past its edge.
         if (tiled) return
-        const screenWidth = Screen.desktopAvailableWidth || 1920
-        const screenHeight = Screen.desktopAvailableHeight || 1080
+        const screens = Application.screens
+        let targetScreen = null
+        if (saved.x !== undefined && saved.y !== undefined) {
+            for (const item of screens) {
+                if (saved.x + 80 >= item.virtualX && saved.x <= item.virtualX + item.width - 80
+                        && saved.y + 80 >= item.virtualY && saved.y <= item.virtualY + item.height - 80) {
+                    targetScreen = item
+                    break
+                }
+            }
+        }
+        const screenWidth = targetScreen?.width || Screen.desktopAvailableWidth || 1920
+        const screenHeight = targetScreen?.height || Screen.desktopAvailableHeight || 1080
         if (saved.width > 0 && saved.height > 0) {
             width = Math.max(minimumWidth, Math.min(saved.width, screenWidth) + 2 * shadowMargin)
             height = Math.max(minimumHeight, Math.min(saved.height, screenHeight) + 2 * shadowMargin)
         }
-        if (saved.x !== undefined && saved.y !== undefined && saved.x < screenWidth - 80 && saved.y < screenHeight - 80) {
-            x = Math.max(0, saved.x)
-            y = Math.max(0, saved.y)
+        if (targetScreen) {
+            x = Math.max(targetScreen.virtualX, Math.min(saved.x, targetScreen.virtualX + targetScreen.width - 80))
+            y = Math.max(targetScreen.virtualY, Math.min(saved.y, targetScreen.virtualY + targetScreen.height - 80))
+        } else if (saved.x !== undefined && saved.y !== undefined && saved.x >= 0 && saved.y >= 0
+                && saved.x < screenWidth - 80 && saved.y < screenHeight - 80) {
+            x = saved.x
+            y = saved.y
         }
         if (saved.maximized)
             showMaximized()
@@ -1248,7 +1269,9 @@ ApplicationWindow {
         scale: window.uiScale
         transformOrigin: Nav.nowPlaying ? Item.Top : Item.Bottom
         anchors.top: Nav.nowPlaying ? parent.top : undefined
-        anchors.topMargin: Theme.spacing.larger + (window.topPlayer && Store.config.fullscreenUsePlayerBar ? full.anchors.topMargin : 0)
+        anchors.topMargin: Theme.spacing.larger
+            + (window.topPlayer && Store.config.fullscreenUsePlayerBar ? full.anchors.topMargin
+                : window.trafficLights > 0 ? window.titlebarHeight : 0)
         anchors.bottom: Nav.nowPlaying ? undefined : parent.bottom
         anchors.bottomMargin: window.bottomInset + Theme.spacing.larger + window.floatingInset * window.uiScale
         anchors.horizontalCenter: parent.horizontalCenter

@@ -59,7 +59,7 @@ Item {
     readonly property bool supportsBackdrop: source !== "live" && source !== "desktop"
     readonly property bool backdrop: supportsBackdrop && (!!Store.config.coverArtBackground || !!Store.config.customBackgroundPath)
     readonly property var families: Qt.fontFamilies()
-    readonly property string materialFont: ["Roboto Flex", "Roboto", "Noto Sans", "Segoe UI", "Helvetica Neue", "DejaVu Sans"]
+    readonly property string materialFont: (Desktop.mac ? ["Roboto Flex", "Roboto"] : ["Roboto Flex", "Roboto", "Noto Sans", "Segoe UI", "Helvetica Neue", "DejaVu Sans"])
         .find(name => families.includes(name)) || Desktop.family
     readonly property string preferredFamily: UiPrefs.values.font.toLowerCase()
     readonly property string namedFont: preferredFamily ? Qt.fontFamilies().find(name => name.toLowerCase() === preferredFamily) || "" : ""

@@ -19,6 +19,11 @@ Rectangle {
         darkening: 0.72
     }
     HoverHandler { id: hover }
+    DragHandler {
+        target: null
+        enabled: UiPrefs.values.miniFrameless || Desktop.mac
+        onActiveChanged: if (active) mini.Window.window.startSystemMove()
+    }
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: Theme.spacing.normal
@@ -112,12 +117,5 @@ Rectangle {
             Layout.fillHeight: false
             remaining: true
         }
-    }
-    MouseArea {
-        width: parent.width
-        height: 10
-        visible: UiPrefs.values.miniFrameless
-        cursorShape: Qt.SizeAllCursor
-        onPressed: mini.Window.window.startSystemMove()
     }
 }

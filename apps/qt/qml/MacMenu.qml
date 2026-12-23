@@ -24,6 +24,13 @@ Platform.MenuBar {
     }
     Platform.Menu {
         title: Api.t("view")
+        Platform.MenuItem { text: Api.t("command_palette"); enabled: Store.connected; onTriggered: Commands.run("app.palette") }
+        Platform.MenuSeparator {}
+        Platform.MenuItem { text: Api.t("mac_show_up_next"); enabled: Store.connected; onTriggered: Commands.run("view.queue") }
+        Platform.MenuItem { text: Api.t("mac_show_lyrics"); enabled: Store.connected; onTriggered: Commands.run("view.lyrics") }
+        Platform.MenuItem { text: Api.t("now_playing"); enabled: Store.connected; onTriggered: Commands.run("view.fullscreen") }
+        Platform.MenuItem { text: Api.t("mini_player"); enabled: Store.connected; onTriggered: Commands.run("view.mini_player") }
+        Platform.MenuSeparator {}
         Platform.MenuItem { text: Api.t("zoom_in"); enabled: !UiPrefs.locked(Nav.nowPlaying ? "playerZoom" : "scale"); onTriggered: Commands.run("view.zoom_in") }
         Platform.MenuItem { text: Api.t("zoom_out"); enabled: !UiPrefs.locked(Nav.nowPlaying ? "playerZoom" : "scale"); onTriggered: Commands.run("view.zoom_out") }
         Platform.MenuItem { text: Api.t("zoom_reset"); enabled: !UiPrefs.locked(Nav.nowPlaying ? "playerZoom" : "scale"); onTriggered: Commands.run("view.zoom_reset") }

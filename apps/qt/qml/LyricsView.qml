@@ -105,8 +105,8 @@ Item {
         model: view.trackingOnly ? [] : view.synced ? view.lines : LyricTimeline.plain
         clip: true
         spacing: view.synced ? Theme.unit : Theme.spacing.normal
-        topMargin: view.synced && contentHeight > height ? height * 0.42 : Theme.spacing.large
-        bottomMargin: view.synced && contentHeight > height ? Math.max(height * 0.58, sync.height + Theme.spacing.large * 2) : Theme.spacing.large
+        topMargin: view.synced ? height * 0.42 : Theme.spacing.large
+        bottomMargin: view.synced ? Math.max(height * 0.58, sync.height + Theme.spacing.large * 2) : Theme.spacing.large
         onHeightChanged: Qt.callLater(view.follow)
         onWidthChanged: Qt.callLater(view.follow)
         onVisibleChanged: if (visible) Qt.callLater(view.rearm)

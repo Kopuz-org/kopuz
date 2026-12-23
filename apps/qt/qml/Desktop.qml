@@ -70,7 +70,7 @@ QtObject {
         : portal["button-layout"] || "appmenu:close"
     readonly property string doubleClick: gnome ? portal["action-double-click-titlebar"] || "toggle-maximize" : "toggle-maximize"
 
-    readonly property string rightClick: gnome ? portal["action-right-click-titlebar"] || "menu" : "menu"
+    readonly property string rightClick: mac ? "none" : gnome ? portal["action-right-click-titlebar"] || "menu" : "menu"
     readonly property string middleClick: gnome ? portal["action-middle-click-titlebar"] || "none" : "none"
 
     function decoration(session, hyprland) {
