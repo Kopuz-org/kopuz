@@ -48,7 +48,7 @@ Rectangle {
     Timer {
         interval: 1000
         repeat: true
-        running: picture.visible
+        running: picture.visible && Desktop.showing(picture.Window.window)
         onTriggered: picture.follow()
     }
 

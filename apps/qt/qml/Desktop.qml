@@ -29,6 +29,11 @@ QtObject {
         : hints.pixels > 0 ? hints.pixels : 14
     readonly property real spacing: hints.spacing > 0 ? Math.max(4, Math.min(10, hints.spacing)) : 6
 
+    // Items stay visible inside a hidden or minimized window.
+    function showing(host) {
+        return !host || host.visible && host.visibility !== Window.Minimized
+    }
+
     function accent(palette) {
         if (plasma && hints.kdeAccent)
             return Qt.color(hints.kdeAccent)

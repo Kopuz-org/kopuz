@@ -16,7 +16,7 @@ RowLayout {
         ? "-" + Api.clock(Math.max(0, Store.durationMs - readingSec * 1000)) : Api.clock(Store.durationMs)
     Layout.fillWidth: true
     spacing: Theme.spacing.small * factor
-    Playhead { id: playhead; active: row.visible }
+    Playhead { id: playhead; active: row.visible && Desktop.showing(row.Window.window) }
     TextMetrics {
         id: metrics
         font: elapsed.font

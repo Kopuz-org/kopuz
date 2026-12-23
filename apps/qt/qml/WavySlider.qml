@@ -100,7 +100,7 @@ Item {
         id: waveTimer
         interval: 33
         repeat: true
-        running: slider.visible && !slider.scanning && slider.amplitude > 0.01
+        running: slider.visible && Desktop.showing(slider.Window.window) && !slider.scanning && slider.amplitude > 0.01
         onTriggered: {
             slider.phase = (slider.phase + interval / 1000 * Math.PI * 2 / 1.6) % (Math.PI * 2)
             wave.requestPaint()

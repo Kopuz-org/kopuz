@@ -55,7 +55,7 @@ Item {
     Timer {
         interval: 3000
         repeat: true
-        running: !!hub.room
+        running: !!hub.room && Store.connected
         onTriggered: hub.loadJam()
     }
 }

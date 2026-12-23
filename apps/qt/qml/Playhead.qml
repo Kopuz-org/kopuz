@@ -20,7 +20,11 @@ QtObject {
         ms = Store.positionMs()
     }
 
-    property FrameAnimation frames: FrameAnimation {
+    // The bar moves less than a pixel per tick. Redrawing it every display frame
+    // kept the whole window rendering at 120 Hz on ProMotion screens.
+    property Timer ticks: Timer {
+        interval: 100
+        repeat: true
         running: playhead.active && Store.playing && !Store.opening
         onTriggered: {
             const target = Store.positionMs()
@@ -29,8 +33,8 @@ QtObject {
                 playhead.ms = target
                 return
             }
-            const step = Math.min(0.1, frameTime) * 1000 * (Store.speed > 0 ? Store.speed : 1)
-            const next = playhead.ms + step + error * Math.min(1, frameTime * 2)
+            const step = interval * (Store.speed > 0 ? Store.speed : 1)
+            const next = playhead.ms + step + (error - step) * 0.2
             playhead.ms = Store.durationMs > 0 ? Math.min(next, Store.durationMs) : next
         }
     }

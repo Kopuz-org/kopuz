@@ -12,7 +12,7 @@ Item {
     property bool live: true
 
     readonly property bool watching: live && visible && mode !== "off" && UiPrefs.values.motion !== "off"
-        && (!Window.window || Window.window.visible)
+        && Desktop.showing(Window.window)
     property bool held: false
     onWatchingChanged: {
         if (watching && !held) {
