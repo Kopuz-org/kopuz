@@ -192,7 +192,8 @@ pub struct Shell {
     // Painted bounds of `content_frame` so wheel events in its side margins forward into the page.
     page_frame_bounds: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
     log_consent_open: bool,
-    log_consent_saving: bool,
+    // Read by the open dialog while the shell renders, when the shell itself cannot be read.
+    log_consent_saving: std::rc::Rc<std::cell::Cell<bool>>,
     // On its own timer: GPUI only renders on a change, and an idle app is when covers want releasing.
     _heartbeat: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -395,7 +396,7 @@ impl Shell {
             toasts_at: (px(0.), false),
             page_frame_bounds: std::rc::Rc::new(std::cell::Cell::new(gpui_kit::Bounds::default())),
             log_consent_open: false,
-            log_consent_saving: false,
+            log_consent_saving: std::rc::Rc::default(),
             _heartbeat: Self::heartbeat(window, cx),
             _subscriptions: subscriptions,
         }
@@ -1086,9 +1087,10 @@ impl Shell {
             return;
         }
         self.log_consent_open = true;
+        let saving = self.log_consent_saving.clone();
         let shell = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
-            open_log_consent_dialog(shell, window, cx);
+            open_log_consent_dialog(shell, saving, window, cx);
         });
     }
 }
@@ -1102,10 +1104,10 @@ fn save_log_consent(
     use gpui_kit::component::WindowExt as _;
     let started = shell
         .update(cx, |this, cx| {
-            if !this.log_consent_open || this.log_consent_saving {
+            if !this.log_consent_open || this.log_consent_saving.get() {
                 return false;
             }
-            this.log_consent_saving = true;
+            this.log_consent_saving.set(true);
             cx.notify();
             true
         })
@@ -1129,7 +1131,7 @@ fn save_log_consent(
                     ConfigModel::global(cx).update(cx, |model, cx| model.adopt(report.view, cx));
                     let should_close = shell
                         .update(cx, |this, cx| {
-                            this.log_consent_saving = false;
+                            this.log_consent_saving.set(false);
                             let was_open = this.log_consent_open;
                             if settled {
                                 this.log_consent_open = false;
@@ -1148,7 +1150,7 @@ fn save_log_consent(
             Err(error) => {
                 let _ = cx.update(|_, cx| {
                     let _ = shell.update(cx, |this, cx| {
-                        this.log_consent_saving = false;
+                        this.log_consent_saving.set(false);
                         cx.notify();
                     });
                     store::Notices::failed(&error, cx);
@@ -1160,6 +1162,7 @@ fn save_log_consent(
 
 fn open_log_consent_dialog(
     shell: gpui_kit::WeakEntity<Shell>,
+    saving: std::rc::Rc<std::cell::Cell<bool>>,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) {
@@ -1179,9 +1182,7 @@ fn open_log_consent_dialog(
         } else {
             ((viewport.height - px(260.)) * 0.42).max(px(72.))
         };
-        let saving = shell
-            .upgrade()
-            .is_some_and(|entity| entity.read(cx).log_consent_saving);
+        let saving = saving.get();
         let shell_decline = shell.clone();
         let shell_accept = shell.clone();
         let shell_close = shell.clone();
@@ -1194,7 +1195,7 @@ fn open_log_consent_dialog(
             .on_close(move |_, _, cx| {
                 let _ = shell_close.update(cx, |this, cx| {
                     this.log_consent_open = false;
-                    this.log_consent_saving = false;
+                    this.log_consent_saving.set(false);
                     cx.notify();
                 });
             })
