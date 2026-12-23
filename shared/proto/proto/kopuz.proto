@@ -2271,7 +2271,7 @@ message ConfigEdit {
     float volume_scroll_step = 40;
     uint32 crossfade_seconds = 41;
     bool smart_crossfade = 93;
-    bool soft_switch = 99;
+    bool soft_switch = 101;
     BackBehavior back_behavior = 43;
     ChannelMode channel_mode = 44;
     EqualizerSettings equalizer = 45;
@@ -2284,7 +2284,7 @@ message ConfigEdit {
     StreamQuality stream_quality = 72;
     bool autoplay_radio = 73;
     bool skip_explicit = 74;
-    bool skip_sponsors = 98;
+    bool skip_sponsors = 100;
     bool pause_watch_history = 75;
     string theme = 8;
     string live_theme_path = 9;
@@ -2336,6 +2336,7 @@ message ConfigEdit {
     bool hub_public_remote_control_enabled = 97;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
+  reserved 98, 99; // log collection, on master
 }
 
 // One member of custom_themes, by the name it is stored under.
@@ -2437,6 +2438,7 @@ enum SettingKey {
   SETTING_KEY_RADIO_REGISTRIES = 61;
   SETTING_KEY_PREFER_LOCAL_LYRICS = 63;
   reserved 64; // was SETTING_KEY_ENABLE_MUSIXMATCH_LYRICS: Musixmatch was dropped
+  reserved 98, 99; // log collection, on master
   SETTING_KEY_ROMANIZE_LYRICS = 89;
   SETTING_KEY_LYRICS_OFFSET_MS = 65;
   SETTING_KEY_LYRICS_OFFSET_AUTO = 66;
@@ -2447,10 +2449,10 @@ enum SettingKey {
   SETTING_KEY_STREAM_QUALITY = 72;
   SETTING_KEY_AUTOPLAY_RADIO = 73;
   SETTING_KEY_SKIP_EXPLICIT = 74;
-  SETTING_KEY_SKIP_SPONSORS = 98;
+  SETTING_KEY_SKIP_SPONSORS = 100;
   SETTING_KEY_PAUSE_WATCH_HISTORY = 75;
   SETTING_KEY_SMART_CROSSFADE = 93;
-  SETTING_KEY_SOFT_SWITCH = 99;
+  SETTING_KEY_SOFT_SWITCH = 101;
   SETTING_KEY_SYNC_INTERVAL_MINUTES = 78;
   SETTING_KEY_DISCORD_PRESENCE = 79;
   SETTING_KEY_DISCORD_PRESENCE_SOURCE = 80;
@@ -2772,6 +2774,7 @@ message Config {
   repeated RegistryEntry radio_registries = 61;
   bool prefer_local_lyrics = 63;
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
+  reserved 98, 99; // log collection, on master
   bool romanize_lyrics = 89;
   int32 lyrics_offset_ms = 65;
   bool lyrics_offset_auto = 66;
@@ -2782,10 +2785,10 @@ message Config {
   StreamQuality stream_quality = 72;
   bool autoplay_radio = 73;
   bool skip_explicit = 74;
-  bool skip_sponsors = 98;
+  bool skip_sponsors = 100;
   bool pause_watch_history = 75;
   optional bool smart_crossfade = 93;
-  optional bool soft_switch = 99;
+  optional bool soft_switch = 101;
   // Absent from a peer that predates it, which must not read as 0 (never).
   optional uint32 sync_interval_minutes = 78;
   optional bool discord_presence = 79;
