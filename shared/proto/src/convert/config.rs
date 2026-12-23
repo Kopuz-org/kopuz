@@ -563,6 +563,8 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         discord_presence_provider_links: Some(integrations.discord_presence_provider_links),
         discord_presence_own_cover_only: Some(integrations.discord_presence_own_cover_only),
         discord_presence_cover_server: Some(integrations.discord_presence_cover_server.clone()),
+        stay_awake: system.stay_awake,
+        launch_at_login: system.launch_at_login,
     }
 }
 
@@ -711,6 +713,8 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
                 .log_collection_url
                 .clone()
                 .unwrap_or_else(|| config::DEFAULT_LOG_COLLECTION_URL.to_string()),
+            stay_awake: value.stay_awake,
+            launch_at_login: value.launch_at_login,
         },
     }
 }

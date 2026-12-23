@@ -222,6 +222,30 @@ impl AppearanceSettings {
                 .description(t("minimize_to_tray_description")),
                 cx,
             );
+            push(
+                &mut rows,
+                toggle_row(
+                    "stay_awake",
+                    t("stay_awake"),
+                    cfg.system.stay_awake,
+                    ConfigModel::writer(|on| SettingsEdit::System(SystemEdit::StayAwake(on))),
+                )
+                .bind("stay_awake", cx)
+                .description(t("stay_awake_description")),
+                cx,
+            );
+            push(
+                &mut rows,
+                toggle_row(
+                    "launch_at_login",
+                    t("launch_at_login"),
+                    cfg.system.launch_at_login,
+                    ConfigModel::writer(|on| SettingsEdit::System(SystemEdit::LaunchAtLogin(on))),
+                )
+                .bind("launch_at_login", cx)
+                .description(t("launch_at_login_description")),
+                cx,
+            );
         }
         push(
             &mut rows,
