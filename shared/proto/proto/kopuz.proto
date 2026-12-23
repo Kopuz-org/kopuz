@@ -285,12 +285,8 @@ message SpectrumFrame {
   repeated float bands = 1;
   // Normalized -1..1 downsampled time-domain waveform points.
   repeated float waveform = 2;
-  // Overall RMS level in 0..1.
-  float level = 3;
-  // Low-frequency energy in 0..1.
-  float bass = 4;
   // True while audio energy is flowing or decaying.
-  bool active = 5;
+  bool active = 3;
 }
 
 message Seek {

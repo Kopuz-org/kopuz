@@ -13,8 +13,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 /// Samples analyzed per FFT window (power of two).
 pub const FFT_SIZE: usize = 1024;
 
-/// Ring capacity (power of two, larger than `FFT_SIZE` to avoid tearing).
-const RING_SIZE: usize = 2048;
+/// Ring capacity (power of two). The slack beyond `FFT_SIZE` must exceed one
+/// callback, which overwrites the oldest samples before it publishes `write_pos`.
+const RING_SIZE: usize = 16_384;
 const RING_MASK: usize = RING_SIZE - 1;
 
 /// Minimum and maximum band counts accepted from callers.
@@ -25,13 +26,15 @@ pub const DEFAULT_BANDS: usize = 32;
 /// Number of points emitted in the time-domain oscilloscope waveform.
 pub const WAVEFORM_POINTS: usize = 32;
 
+/// Large callbacks arrive further apart than frames are drawn, so hold the
+/// bars this many ticks before treating the gap as a pause.
+const HOLD_TICKS: u32 = 6;
+
 /// Analyzed frame ready to stream to a visualizer client.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SpectrumSnapshot {
     pub bands: Vec<f32>,
     pub waveform: Vec<f32>,
-    pub level: f32,
-    pub bass: f32,
     pub active: bool,
 }
 
@@ -82,20 +85,17 @@ impl AudioSpectrum {
         self.write_pos.load(Ordering::Acquire)
     }
 
-    /// Copy the latest `FFT_SIZE` mono samples into `out`, returning `(write_pos, sample_rate)`.
-    pub fn snapshot(&self, out: &mut [f32; FFT_SIZE]) -> (u64, u32) {
+    /// Copy the latest `FFT_SIZE` mono samples written after `since` into `out`,
+    /// padding the front with silence, and return `(write_pos, sample_rate)`.
+    pub fn snapshot(&self, out: &mut [f32; FFT_SIZE], since: u64) -> (u64, u32) {
         let pos = self.write_pos.load(Ordering::Acquire);
-        let rate = self.sample_rate.load(Ordering::Relaxed).max(8_000);
-        if pos == 0 {
-            out.fill(0.0);
-            return (0, rate);
-        }
-        let available = (pos as usize).min(FFT_SIZE);
+        let rate = self.sample_rate.load(Ordering::Relaxed);
+        let available = pos.saturating_sub(since).min(FFT_SIZE as u64) as usize;
         let pad = FFT_SIZE - available;
         out[..pad].fill(0.0);
-        let start = pos - available as u64;
+        let first = pos - available as u64;
         for (i, slot) in out[pad..].iter_mut().enumerate() {
-            let idx = ((start + i as u64) as usize) & RING_MASK;
+            let idx = ((first + i as u64) as usize) & RING_MASK;
             *slot = f32::from_bits(self.ring[idx].load(Ordering::Relaxed));
         }
         (pos, rate)
@@ -151,6 +151,8 @@ impl SpectrumTap {
         let mut pos = self.spectrum.write_pos.load(Ordering::Relaxed);
         for frame in samples.chunks_exact(channels) {
             let mono = frame.iter().sum::<f32>() * inv_channels;
+            // One NaN would stay in the smoothed bands for good.
+            let mono = if mono.is_finite() { mono } else { 0.0 };
             let idx = (pos as usize) & RING_MASK;
             self.spectrum.ring[idx].store(mono.to_bits(), Ordering::Relaxed);
             pos = pos.wrapping_add(1);
@@ -169,13 +171,15 @@ pub struct SpectrumAnalyzer {
     smoothed: Vec<f32>,
     waveform: Vec<f32>,
     level: f32,
-    bass: f32,
+    /// Where this watcher joined; earlier samples belong to audio it never saw.
+    since: u64,
     last_pos: u64,
     stale_ticks: u32,
 }
 
 impl SpectrumAnalyzer {
-    pub fn new(band_count: usize) -> Self {
+    pub fn new(band_count: usize, spectrum: &AudioSpectrum) -> Self {
+        let since = spectrum.write_pos();
         let band_count = band_count.clamp(MIN_BANDS, MAX_BANDS);
         let mut window = [0.0_f32; FFT_SIZE];
         for (i, w) in window.iter_mut().enumerate() {
@@ -190,28 +194,25 @@ impl SpectrumAnalyzer {
             smoothed: vec![0.0; band_count],
             waveform: vec![0.0; WAVEFORM_POINTS],
             level: 0.0,
-            bass: 0.0,
-            last_pos: 0,
+            since,
+            last_pos: since,
             stale_ticks: 0,
         }
     }
 
     /// Analyze the latest audio ring snapshot, or smoothly decay toward silence if paused.
     pub fn step(&mut self, spectrum: &AudioSpectrum) -> SpectrumSnapshot {
-        let (pos, sample_rate) = spectrum.snapshot(&mut self.pcm);
-        let flowing = pos != 0 && pos != self.last_pos;
-        if flowing {
-            self.last_pos = pos;
-            self.stale_ticks = 0;
-        } else {
+        let (pos, sample_rate) = spectrum.snapshot(&mut self.pcm, self.since);
+        if pos == self.last_pos {
             self.stale_ticks = self.stale_ticks.saturating_add(1);
+            if self.stale_ticks > HOLD_TICKS {
+                self.decay();
+            }
+            return self.frame();
         }
+        self.last_pos = pos;
+        self.stale_ticks = 0;
 
-        if !flowing {
-            return self.decay_step();
-        }
-
-        // Compute RMS level and downsampled oscilloscope waveform from the latest PCM.
         let mut sq = 0.0_f32;
         for &s in &self.pcm {
             sq += s * s;
@@ -234,7 +235,6 @@ impl SpectrumAnalyzer {
             *dst += (target - *dst) * 0.65;
         }
 
-        // Apply Hann window and run in-place radix-2 FFT.
         for i in 0..FFT_SIZE {
             self.re[i] = self.pcm[i] * self.window[i];
             self.im[i] = 0.0;
@@ -258,7 +258,7 @@ impl SpectrumAnalyzer {
             let hi_hz = lo_hz * ratio;
             let mut lo_bin = ((lo_hz / bin_hz).floor() as usize).clamp(1, max_bin);
             let mut hi_bin = ((hi_hz / bin_hz).ceil() as usize).clamp(lo_bin, max_bin);
-            if lo_bin < prev_bin && prev_bin <= max_bin {
+            if lo_bin < prev_bin {
                 lo_bin = prev_bin;
                 hi_bin = hi_bin.max(lo_bin);
             }
@@ -278,8 +278,9 @@ impl SpectrumAnalyzer {
             // Blend peak and RMS so narrow tones and broadband music both read cleanly.
             let mag = peak_mag * 0.65 + rms_mag * 0.35;
 
-            // Gentle pink tilt (+2.5 dB/oct above 200 Hz) so highs match perceived loudness.
-            let center_hz = (lo_hz * hi_hz).sqrt();
+            // 2.4 dB/oct around 200 Hz, flat below 50 Hz, so highs match perceived loudness.
+            // Taken from the bins in use: the lowest bands are pushed up to a free one.
+            let center_hz = bin_hz * ((lo_bin * hi_bin) as f32).sqrt();
             let tilt_db = ((center_hz / 200.0).max(0.25).log2()) * 2.4;
             let db = 20.0 * (mag + 1e-6).log10() + tilt_db;
             // Map [-56 dB .. -4 dB] -> [0 .. 1] with slight punch curve.
@@ -288,54 +289,35 @@ impl SpectrumAnalyzer {
             self.smoothed[band] = smooth(self.smoothed[band], mapped, 0.72, 0.24);
         }
 
-        let bass_count = (self.band_count / 6).max(2);
-        let raw_bass = self.smoothed[..bass_count].iter().sum::<f32>() / bass_count as f32;
-        self.bass = smooth(self.bass, raw_bass, 0.7, 0.25);
+        self.frame()
+    }
 
-        let any_energy = self.level > 0.002 || self.smoothed.iter().any(|&v| v > 0.004);
+    fn frame(&self) -> SpectrumSnapshot {
         SpectrumSnapshot {
             bands: self.smoothed.clone(),
             waveform: self.waveform.clone(),
-            level: self.level,
-            bass: self.bass,
-            active: any_energy,
+            active: self.level > 0.002
+                || self.smoothed.iter().any(|&v| v > 0.004)
+                || self.waveform.iter().any(|&v| v != 0.0),
         }
     }
 
-    fn decay_step(&mut self) -> SpectrumSnapshot {
-        let mut any = false;
+    fn decay(&mut self) {
         for v in &mut self.smoothed {
             *v *= 0.76;
             if *v < 0.003 {
                 *v = 0.0;
-            } else {
-                any = true;
             }
         }
         for v in &mut self.waveform {
             *v *= 0.72;
             if v.abs() < 0.003 {
                 *v = 0.0;
-            } else {
-                any = true;
             }
         }
         self.level *= 0.76;
         if self.level < 0.002 {
             self.level = 0.0;
-        } else {
-            any = true;
-        }
-        self.bass *= 0.76;
-        if self.bass < 0.002 {
-            self.bass = 0.0;
-        }
-        SpectrumSnapshot {
-            bands: self.smoothed.clone(),
-            waveform: self.waveform.clone(),
-            level: self.level,
-            bass: self.bass,
-            active: any,
         }
     }
 }
@@ -427,7 +409,7 @@ mod tests {
         let spectrum = AudioSpectrum::new();
         let _guard = spectrum.watch();
         let mut tap = SpectrumTap::new(Arc::clone(&spectrum), 2, RATE);
-        let mut analyzer = SpectrumAnalyzer::new(32);
+        let mut analyzer = SpectrumAnalyzer::new(32, &spectrum);
 
         tap.push(&sine(100.0, 0.7, 2048));
         let low_snap = analyzer.step(&spectrum);
@@ -441,7 +423,7 @@ mod tests {
             .unwrap();
         assert!(low_peak < 8, "expected low band peak, got {low_peak}");
 
-        let mut high_analyzer = SpectrumAnalyzer::new(32);
+        let mut high_analyzer = SpectrumAnalyzer::new(32, &spectrum);
         tap.push(&sine(6_000.0, 0.7, 2048));
         let high_snap = high_analyzer.step(&spectrum);
         let high_peak = high_snap
@@ -459,12 +441,14 @@ mod tests {
         let spectrum = AudioSpectrum::new();
         let _guard = spectrum.watch();
         let mut tap = SpectrumTap::new(Arc::clone(&spectrum), 2, RATE);
-        let mut analyzer = SpectrumAnalyzer::new(16);
+        let mut analyzer = SpectrumAnalyzer::new(16, &spectrum);
 
         tap.push(&sine(440.0, 0.8, 2048));
         let playing = analyzer.step(&spectrum);
         assert!(playing.active);
-        assert!(playing.level > 0.2);
+        for _ in 0..HOLD_TICKS {
+            assert_eq!(analyzer.step(&spectrum), playing);
+        }
 
         let mut last = playing;
         for _ in 0..40 {
@@ -473,5 +457,28 @@ mod tests {
         assert!(!last.active);
         assert!(last.bands.iter().all(|&v| v == 0.0));
         assert!(last.waveform.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn a_new_watcher_does_not_see_audio_from_before_it_joined() {
+        let spectrum = AudioSpectrum::new();
+        let _guard = spectrum.watch();
+        let mut tap = SpectrumTap::new(Arc::clone(&spectrum), 2, RATE);
+        tap.push(&sine(440.0, 0.8, 2048));
+        let mut late = SpectrumAnalyzer::new(16, &spectrum);
+        assert!(!late.step(&spectrum).active);
+        tap.push(&sine(440.0, 0.8, 2048));
+        assert!(late.step(&spectrum).active);
+    }
+
+    #[test]
+    fn a_nan_sample_does_not_poison_the_bands() {
+        let spectrum = AudioSpectrum::new();
+        let _guard = spectrum.watch();
+        let mut tap = SpectrumTap::new(Arc::clone(&spectrum), 1, RATE);
+        let mut analyzer = SpectrumAnalyzer::new(16, &spectrum);
+        tap.push(&[f32::NAN; 64]);
+        let snap = analyzer.step(&spectrum);
+        assert!(snap.bands.iter().all(|v| v.is_finite()));
     }
 }

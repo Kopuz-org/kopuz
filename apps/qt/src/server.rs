@@ -14,7 +14,7 @@ use crate::palette;
 pub async fn start(link: &'static Link) -> std::io::Result<String> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
-    let token = token();
+    let token = token()?;
     let base = format!("http://127.0.0.1:{port}/{token}");
     let prefix = format!("/{token}/");
     tokio::spawn(async move {
@@ -29,23 +29,21 @@ pub async fn start(link: &'static Link) -> std::io::Result<String> {
                         }
                     });
                 }
-                Err(error) => tracing::warn!(%error, "the local endpoint stopped accepting"),
+                Err(error) => {
+                    // Running out of file descriptors fails every accept until one closes.
+                    tracing::warn!(%error, "the local endpoint could not accept");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
             }
         }
     });
     Ok(base)
 }
 
-fn token() -> String {
+fn token() -> std::io::Result<String> {
     let mut bytes = [0u8; 16];
-    if getrandom::fill(&mut bytes).is_err() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|time| time.as_nanos())
-            .unwrap_or_default();
-        bytes = nanos.to_le_bytes();
-    }
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    getrandom::fill(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 struct Request {
@@ -191,7 +189,7 @@ async fn video(link: &'static Link, request: &Request) -> Result<Response, Failu
         .as_deref()
         .and_then(|range| range.strip_prefix("bytes="))
         .and_then(|range| range.split_once('-'))
-        .map(|(start, end)| (start.parse::<u64>().unwrap_or(0), end.parse::<u64>().ok()))
+        .and_then(|(start, end)| Some((start.parse::<u64>().ok()?, end.parse::<u64>().ok())))
         .unwrap_or((0, None));
     if end.is_some_and(|end| end < start) {
         return Ok(Response {

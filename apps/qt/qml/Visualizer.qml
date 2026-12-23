@@ -14,30 +14,19 @@ Item {
     readonly property bool watching: live && visible && mode !== "off" && UiPrefs.values.motion !== "off"
         && Desktop.showing(Window.window)
     property bool held: false
-    onWatchingChanged: {
-        if (watching && !held) {
-            held = true
-            Spectrum.acquire()
-        } else if (!watching && held) {
-            held = false
-            Spectrum.release()
-        }
+    function hold(on) {
+        if (on === held)
+            return
+        held = on
+        if (on) Spectrum.acquire()
+        else Spectrum.release()
     }
-    Component.onCompleted: {
-        if (watching && !held) {
-            held = true
-            Spectrum.acquire()
-        }
-    }
-    Component.onDestruction: {
-        if (held) {
-            held = false
-            Spectrum.release()
-        }
-    }
+    onWatchingChanged: hold(watching)
+    Component.onCompleted: hold(watching)
+    Component.onDestruction: hold(false)
 
     readonly property string effectiveMode: compact && mode === "radial" ? "mirror" : mode
-    readonly property int bandCount: 32
+    readonly property int bandCount: Spectrum.bandCount
     readonly property real strength: intensity * (compact ? 0.42 : 0.72)
 
     function bandValue(idx) {
@@ -65,7 +54,6 @@ Item {
         }
     }
 
-    // Mode 1: Crisp rounded vertical spectrum bars.
     Loader {
         anchors.fill: parent
         active: viz.effectiveMode === "bars"
@@ -90,7 +78,6 @@ Item {
         }
     }
 
-    // Mode 2: Center-out symmetrical capsule mirror equalizer.
     Loader {
         anchors.fill: parent
         active: viz.effectiveMode === "mirror"
@@ -119,7 +106,6 @@ Item {
         }
     }
 
-    // Mode 3: Circular radial halo radiating around artwork in Now Playing.
     Loader {
         anchors.fill: parent
         active: viz.effectiveMode === "radial"
@@ -137,7 +123,6 @@ Item {
                 model: radialRoot.rays
                 delegate: Item {
                     required property int index
-                    // Mirror spectrum around left & right halves of the circle.
                     readonly property real halfFrac: {
                         const half = radialRoot.rays / 2
                         const pos = index < half ? index : (radialRoot.rays - 1 - index)
@@ -162,7 +147,6 @@ Item {
         }
     }
 
-    // Mode 4: Smooth oscilloscope waveform curve (repaints strictly on fresh frames).
     Loader {
         anchors.fill: parent
         active: viz.effectiveMode === "wave"
@@ -224,7 +208,6 @@ Item {
                 ctx.strokeStyle = grad
                 ctx.stroke()
 
-                // Soft translucent ribbon back to centerline.
                 ctx.lineTo(width, midY)
                 ctx.lineTo(0, midY)
                 ctx.closePath()

@@ -113,8 +113,6 @@ pub mod qobject {
             self: Pin<&mut Daemon>,
             bands: QList_f64,
             waveform: QList_f64,
-            level: f32,
-            bass: f32,
             active: bool,
         );
 
@@ -556,8 +554,12 @@ impl qobject::Daemon {
                 match link.watch_spectrum(bands, fps).await {
                     Ok(mut stream) => {
                         while let Some(item) = stream.next().await {
-                            let Ok(frame) = item else {
-                                break;
+                            let frame = match item {
+                                Ok(frame) => frame,
+                                Err(status) => {
+                                    tracing::debug!(%status, "spectrum stream ended");
+                                    break;
+                                }
                             };
                             let mut qbands = QList::<f64>::default();
                             qbands.reserve(frame.bands.len() as isize);
@@ -569,14 +571,10 @@ impl qobject::Daemon {
                             for v in frame.waveform {
                                 qwave.append(f64::from(v));
                             }
-                            let level = frame.level;
-                            let bass = frame.bass;
                             let active = frame.active;
                             if thread
                                 .queue(move |mut daemon| {
-                                    daemon
-                                        .as_mut()
-                                        .spectrum_frame(qbands, qwave, level, bass, active);
+                                    daemon.as_mut().spectrum_frame(qbands, qwave, active);
                                 })
                                 .is_err()
                             {

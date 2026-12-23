@@ -545,7 +545,7 @@ TestCase {
             verify(!radialViz.active)
             verify(Daemon.watchingSpectrum)
 
-            Daemon.spectrumFrame([0.2, 0.8, 0.4], [-0.5, 0.5, -0.2], 0.6, 0.7, true)
+            Daemon.spectrumFrame([0.2, 0.8, 0.4], [-0.5, 0.5, -0.2], true)
             verify(Spectrum.active)
             compare(Spectrum.bands.length, 3)
 
@@ -567,6 +567,7 @@ TestCase {
             UiPrefs.set("visualizer", "off")
             verify(!Daemon.watchingSpectrum)
             verify(!Spectrum.active)
+            tryCompare(Spectrum, "watchers", 0)
         } finally {
             UiPrefs.load([])
             Daemon.connected = wasConnected
