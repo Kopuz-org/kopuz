@@ -223,7 +223,10 @@ SettingsPane {
                     Api.call("CheckForUpdate", {}, reply => {
                         Store.update = reply
                         pane.checking = ""
-                    }, () => pane.checking = "")
+                    }, error => {
+                        pane.checking = ""
+                        Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+                    })
                 }
             }
         }

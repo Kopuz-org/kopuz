@@ -92,7 +92,7 @@ TestCase {
         verify(!!host)
         host.run("SetIntegrationSettings", {id:integration.id, values:[{key:"provider",value:"Ab"}]})
         last("SetIntegrationSettings").fail({message:"Denied"})
-        compare(input.text,"A")
+        compare(input.text,"Ab")
         compare(Store.notice,"Denied")
         host.stage("provider","B")
         host.run("SetIntegrationSettings", {id:integration.id, values:[{key:"provider",value:"B"}]})

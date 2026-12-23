@@ -34,7 +34,6 @@ SettingsCard {
             Store.raise(error.message, "NOTICE_LEVEL_ERROR")
             if (!card) return
             card.saving = false
-            card.answers = card.saved
         })
     }
 

@@ -11,9 +11,10 @@ Popup {
 
     function reveal(item) {
         const y = item.mapToItem(scroller.contentItem, 0, 0).y
-        scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height,
-            Math.max(y + item.height + Theme.spacing.small - scroller.height,
-                Math.min(scroller.contentY, y - Theme.spacing.small))))
+        const top = y - Theme.spacing.small
+        // The top wins when the item is taller than the view.
+        scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height, top,
+            Math.max(y + item.height + Theme.spacing.small - scroller.height, scroller.contentY)))
     }
 
     parent: Overlay.overlay

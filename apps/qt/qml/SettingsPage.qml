@@ -82,6 +82,8 @@ Item {
     }
 
     function choose(entry) {
+        // Fields save when they lose focus, and the old pane is about to go.
+        page.forceActiveFocus()
         category = entry.section.id
         if (entry.card) entry.card.collapsed = false
         search.text = ""
@@ -199,6 +201,7 @@ Item {
                     readonly property bool current: modelData.id === page.current.id
                     objectName: current ? "settingsPane" : ""
                     anchors.fill: parent
+                    readonly property bool tight: page.compact
                     readonly property bool filtering: !!page.query || (current && !!page.destination)
                     onLoaded: if (current && page.destination) Qt.callLater(page.locate)
                     Connections {
@@ -304,7 +307,7 @@ Item {
                             Layout.fillWidth: true
                             text: entry.modelData.label
                             color: entry.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
-                            font.pixelSize: 14
+                            font.pixelSize: Theme.font.normal
                             font.weight: entry.selected ? Font.Bold : Font.Medium
                             elide: Text.ElideRight
                         }

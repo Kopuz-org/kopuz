@@ -608,8 +608,9 @@ Item {
         if ("outputDevice" in values) values.outputDevice = values.outputDevice.value || ""
         configView = Object.assign({}, configView, {config:Object.assign({}, configView.config || {}, values)})
         Api.call("EditConfig", { edits }, report => {
-            if (report.view) configView = report.view
             --pendingConfigEdits
+            // An older answer would undo the edits still on their way.
+            if (report.view && !pendingConfigEdits) configView = report.view
             for (const [index, outcome] of (report.outcomes || []).entries()) {
                 if (outcome.applied !== undefined) configSaved(names[index])
                 else if (outcome.locked !== undefined)

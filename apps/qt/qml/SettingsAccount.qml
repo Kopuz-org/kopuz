@@ -12,6 +12,8 @@ SettingsPane {
     property var sync: null
     property var key: null
     property string keyError
+    // A string only notifies when the address itself changes, so unrelated updates keep a half-typed one.
+    readonly property string hubAddress: Store.config.hubUrl || Hub.status?.hubUrl || ""
     property var passkeys: []
     property string recovery
     property bool exporting: false
@@ -30,6 +32,7 @@ SettingsPane {
     readonly property string syncSummary: !Store.config.hubSyncEnabled ? Api.t("hub_sync_status_off")
         : !Hub.signedIn ? Api.t("source_signed_out") : !key?.present ? Api.t("hub_key_needed")
         : sync?.syncing ? Api.t("hub_sync_status_syncing")
+        : sync?.lastError ? Api.t("settings_read_failed")
         : sync?.pendingOps > 0 ? Api.t("hub_sync_status_pending",{count:Number(sync.pendingOps)})
         : Api.t("hub_sync_status_synced")
 
@@ -175,7 +178,7 @@ SettingsPane {
                 id: address
                 Layout.preferredWidth: Theme.font.normal * 16
                 Layout.fillWidth: true
-                text: Store.config.hubUrl || Hub.status?.hubUrl || ""
+                text: pane.hubAddress
                 placeholder: Api.t("hub_server_url")
             }
             TextButton {
@@ -183,7 +186,7 @@ SettingsPane {
                 disabled: !address.text.trim() || address.text.trim() === Store.config.hubUrl || pane.working
                 onClicked: {
                     Store.setConfig("hubUrl",address.text.trim())
-                    address.text = Qt.binding(() => Store.config.hubUrl || Hub.status?.hubUrl || "")
+                    address.text = Qt.binding(() => pane.hubAddress)
                 }
             }
         }

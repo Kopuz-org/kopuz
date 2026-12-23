@@ -109,9 +109,12 @@ SettingsPane {
     }
 
     function test() {
+        const id = source.id
         testing = true
-        Api.call("TestSourceConnection", { id: source.id }, reply => {
+        Api.call("TestSourceConnection", { id }, reply => {
+            if (!pane) return
             pane.testing = false
+            if (id !== pane.selected) return
             pane.report = (reply.checks || []).map(check => ({
                 passed: check.outcome === "CHECK_OUTCOME_PASSED",
                 failed: check.outcome === "CHECK_OUTCOME_FAILED",
@@ -126,6 +129,7 @@ SettingsPane {
         }, error => {
             if (!pane) return
             pane.testing = false
+            if (id !== pane.selected) return
             Store.retryError(error, () => { if (pane && pane.source) pane.test() })
         })
     }
@@ -365,10 +369,17 @@ SettingsPane {
         }
         TextButton {
             text: Api.t("save")
-            onClicked: Api.call("SetSourceSettings", {
-                id: pane.source.id,
-                values: Api.formValues(pane.fields, pane.answers, false).concat(Api.formValues(pane.fields, pane.answers, true))
-            }, () => Store.loadSources())
+            onClicked: {
+                const id = pane.source.id
+                Api.call("SetSourceSettings", {
+                    id, values: Api.formValues(pane.fields, pane.answers, false).concat(Api.formValues(pane.fields, pane.answers, true))
+                }, reply => {
+                    // Secrets are never sent back, so comparing with a reload would stay dirty.
+                    if (pane && pane.selected === id)
+                        pane.saved = pane.answers = Api.formAnswers(reply.settings)
+                    Store.loadSources()
+                })
+            }
         }
     }
 

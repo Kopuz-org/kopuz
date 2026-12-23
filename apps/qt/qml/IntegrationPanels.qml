@@ -128,7 +128,7 @@ ColumnLayout {
                                 SettingSlider {
                                     title: field.entry.label
                                     from: field.entry.kind.min || 0
-                                    to: field.entry.kind.max || 1
+                                    to: field.entry.kind.max ?? 1
                                     step: field.entry.kind.step || 0.01
                                     value: field.entry.value || 0
                                     onCommitted: value => panels.act(panel.modelData, section.modelData, field.entry, value)
