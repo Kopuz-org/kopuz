@@ -70,7 +70,7 @@ TestCase {
             verify(!view.libraryVisible)
             const button = findChild(view.contentItem, "libraryToggle")
             verify(button && button.visible)
-            tryVerify(() => page.width >= width - (Theme.material ? rail.width + Theme.paneGap * 2
+            tryVerify(() => page.width >= width - (Theme.material ? rail.width + Theme.paneGap * 3
                 : button.width + Theme.spacing.small * 2))
             view.toggleLibrary()
             tryVerify(() => findChild(view.contentItem, "libraryPopup").visible)
@@ -135,9 +135,18 @@ TestCase {
         const rail = findChild(view.contentItem, "navigationRail")
         const panel = findChild(view.contentItem, "playlistPanel")
         const button = findChild(rail, "libraryToggle")
-        tryVerify(() => panel.visible && button.visible && button.height > 0)
+        tryVerify(() => button.visible && button.height > 0)
         tryVerify(() => button.mapToItem(rail, 0, button.height).y <= rail.height)
+        const popup = findChild(view.contentItem, "libraryPopup")
+        verify(!panel.visible && !button.checked)
+        button.clicked()
+        tryVerify(() => popup.visible)
+        view.height = 900
+        tryVerify(() => !popup.visible && panel.visible)
         verify(panel.compactRail)
+        compare(panel.mapToItem(rail, panel.width / 2, 0).x, rail.width / 2)
+        view.height = view.minimumHeight
+        tryVerify(() => !panel.visible)
         UiPrefs.set("panelAlwaysVisible", true)
         UiPrefs.set("railExpanded", true)
         tryVerify(() => !button.visible && !panel.collapsed && panel.width >= rail.minimumExpandedWidth)

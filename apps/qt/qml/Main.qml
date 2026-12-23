@@ -604,14 +604,16 @@ ApplicationWindow {
             readonly property real dockSize: !Nav.pane ? 0
                 : Nav.paired && Nav.canPair ? UiPrefs.values.queueWidth + UiPrefs.values.lyricsWidth + Theme.paneGap
                 : Nav.pane === "lyrics" ? UiPrefs.values.lyricsWidth : UiPrefs.values.queueWidth
-            readonly property real room: frame.width - (dockSize ? dockSize + Theme.paneGap : 0) - Theme.minimumPageWidth - inset * 2
-            readonly property bool fitsLibrary: compactRail || playlists.desired + (merged ? 0 : Theme.paneGap) <= room
+            readonly property real room: frame.width - (dockSize ? dockSize + Theme.paneGap : 0) - Theme.minimumPageWidth - inset * 3
+            // Below this the merged list is a sliver that shows less than two rows.
+            readonly property bool roomy: !merged || height - navMaxHeight >= 2 * Theme.navRowHeight + 4 * Theme.spacing.normal
+            readonly property bool fitsLibrary: roomy && (compactRail || playlists.desired + (merged ? 0 : Theme.paneGap) <= room)
             onFitsLibraryChanged: if (fitsLibrary && window.hasLibraryRows && UiPrefs.panelOpen && libraryPopup.visible) libraryPopup.close()
             readonly property real navWidth: {
                 const preferred = librarySlot.open && !compactRail ? playlists.desired
                     : Theme.material ? rail.implicitWidth : sidebar.implicitWidth
                 const minimum = rail.visible && rail.expanded ? rail.minimumExpandedWidth : 0
-                return Math.min(preferred, Math.max(minimum, frame.width - Theme.minimumPageWidth - inset * 2))
+                return Math.min(preferred, Math.max(minimum, frame.width - Theme.minimumPageWidth - inset * 3))
             }
             rowSpacing: 0
             columnSpacing: 0
@@ -628,6 +630,8 @@ ApplicationWindow {
                 Layout.fillHeight: !librarySlot.visible
                 Layout.maximumHeight: Layout.fillHeight ? Infinity : contentArea.navMaxHeight
                 Layout.preferredWidth: contentArea.navWidth
+                Layout.leftMargin: onRight ? 0 : contentArea.inset
+                Layout.rightMargin: onRight ? contentArea.inset : 0
                 visible: Theme.material && Nav.railVisible
             }
             KopuzSidebar {
