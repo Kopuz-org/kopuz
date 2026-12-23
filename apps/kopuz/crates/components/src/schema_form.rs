@@ -229,6 +229,24 @@ impl SchemaForm {
         self.values.get(key).map(String::as_str)
     }
 
+    /// Clear a secret input after a successful save so plaintext does not linger in memory.
+    pub fn clear_secret(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.inputs.get(key) else {
+            return;
+        };
+        if !matches!(input.kind, FieldKind::Secret) {
+            return;
+        }
+        input
+            .state
+            .update(cx, |state, cx| state.set_value(String::new(), window, cx));
+        self.values.insert(key.to_string(), String::new());
+        if !self.saved.iter().any(|saved| saved == key) {
+            self.saved.push(key.to_string());
+        }
+        cx.notify();
+    }
+
     /// The daemon refused the answer to `key`: show what it last said it holds again.
     pub fn revert(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(spec) = self.specs.iter().find(|spec| spec.key == key) else {

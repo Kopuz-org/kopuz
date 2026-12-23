@@ -2254,6 +2254,9 @@ message ConfigEdit {
     bool hub_public_remote_control_enabled = 97;
     OptionalBool log_collection_enabled = 98;
     string log_collection_url = 99;
+    uint32 scrobble_threshold_percent = 100;
+    bool scrobble_four_minute_rule = 101;
+    StringList scrobble_skip_providers = 102;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2391,6 +2394,9 @@ enum SettingKey {
   SETTING_KEY_HUB_PUBLIC_REMOTE_CONTROL_ENABLED = 97;
   SETTING_KEY_LOG_COLLECTION_ENABLED = 98;
   SETTING_KEY_LOG_COLLECTION_URL = 99;
+  SETTING_KEY_SCROBBLE_THRESHOLD_PERCENT = 100;
+  SETTING_KEY_SCROBBLE_FOUR_MINUTE_RULE = 101;
+  SETTING_KEY_SCROBBLE_SKIP_PROVIDERS = 102;
 }
 
 message GetFrontendPrefsRequest {
@@ -2732,6 +2738,9 @@ message Config {
   // Absent means the user has not chosen yet (disabled until opted in).
   optional bool log_collection_enabled = 98;
   optional string log_collection_url = 99;
+  optional uint32 scrobble_threshold_percent = 100;
+  optional bool scrobble_four_minute_rule = 101;
+  StringList scrobble_skip_providers = 102;
 }
 
 message DownloaderOptions {
