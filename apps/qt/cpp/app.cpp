@@ -139,9 +139,14 @@ public:
         if (QApplication::platformName() == "cocoa") {
             QApplication::setQuitOnLastWindowClosed(false);
             // Cocoa forces this signal for a Dock reopen even when already active.
+            // Activating the app through its mini player must not swap it for this window.
             connect(qApp, &QGuiApplication::applicationStateChanged, root, [root](Qt::ApplicationState state) {
-                if (state == Qt::ApplicationActive && !root->property("visible").toBool())
-                    QMetaObject::invokeMethod(root, "reopen");
+                if (state != Qt::ApplicationActive)
+                    return;
+                for (const auto *window : QGuiApplication::topLevelWindows())
+                    if (window->isVisible() && window->type() == Qt::Window)
+                        return;
+                QMetaObject::invokeMethod(root, "reopen");
             });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
             auto *sync = new QTimer(root);
