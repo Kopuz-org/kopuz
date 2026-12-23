@@ -611,6 +611,25 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         preset: crate::EqPreset::Custom,
         bands: [1.0, -2.0, 3.0, 0.0, 0.5, 0.0, 0.0, -1.0, 2.0, 4.0],
         preamp_db: -3.0,
+        parametric_mode: true,
+        parametric_bands: vec![crate::ParametricBand {
+            enabled: true,
+            kind: crate::EqFilterKind::LowShelf,
+            frequency: 105.0,
+            gain_db: 3.5,
+            q: 0.71,
+        }],
+        auto_preamp: false,
+        limiter: true,
+        bass_db: 2.0,
+        treble_db: -1.0,
+        profiles: vec![crate::EqProfile {
+            name: "Headphones".into(),
+            preamp_db: -3.0,
+            bands: vec![crate::ParametricBand::default()],
+        }],
+        active_profile: Some("Headphones".into()),
+        device_profiles: HashMap::from([("alsa:hw:CARD=0,DEV=0".into(), "Headphones".into())]),
     };
     let replay_gain = ReplayGainSettings {
         mode: crate::ReplayGainMode::Album,
