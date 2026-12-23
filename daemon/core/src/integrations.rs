@@ -427,7 +427,10 @@ async fn uploaded_server_cover(
         "{}|{cover:?}",
         server.map_or("", |server| server.url.as_str())
     );
-    match artwork.fetch_cover(server, cover, false).await {
+    match artwork
+        .fetch_cover(server, cover, api::ArtworkSize::Thumb)
+        .await
+    {
         Ok(payload) => {
             discord_presence::cover_upload::uploaded_cover_url_for_bytes(&cover_key, payload.bytes)
                 .await

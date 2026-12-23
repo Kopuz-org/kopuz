@@ -31,7 +31,7 @@ pub use sources::{
     UploadTargets,
 };
 
-pub use artwork::{ArtworkData, ArtworkRef, ArtworkRequest, ArtworkTarget};
+pub use artwork::{ArtworkData, ArtworkRef, ArtworkRequest, ArtworkSize, ArtworkTarget};
 pub use catalog::{
     CatalogActions, CatalogChip, CatalogDetail, CatalogDetailRequest, CatalogHeader, CatalogItem,
     CatalogItemKind, CatalogPage, CatalogShelf, DiscoverRows, ForYou, ForYouUnavailable, QuickDial,

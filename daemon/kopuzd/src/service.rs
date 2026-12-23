@@ -1916,7 +1916,7 @@ impl Kopuz for KopuzGrpc {
             Status::invalid_argument("pass one of track, album, artist, playlist, catalog, station")
         })?;
         let payload = service
-            .fetch(&request.target, request.hq)
+            .fetch(&request.target, request.size)
             .await
             .map_err(failed)?;
         let content_type = payload.content_type.to_string();

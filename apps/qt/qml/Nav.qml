@@ -695,7 +695,7 @@ QtObject {
         if (!artwork?.target) return []
         function exportImage(path) {
             const xhr = new XMLHttpRequest()
-            xhr.open("GET", Api.art(artwork, true))
+            xhr.open("GET", Api.art(artwork, true, true))
             xhr.responseType = "arraybuffer"
             xhr.onreadystatechange = () => {
                 if (xhr.readyState !== XMLHttpRequest.DONE) return

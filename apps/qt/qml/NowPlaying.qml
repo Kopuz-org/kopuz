@@ -230,6 +230,15 @@ Rectangle {
                         artwork: player.song?.artwork || null
                         hq: true
                         radius: Theme.rounding.extraLarge
+                        // The page-sized cover is often cached. Show it until the large one arrives.
+                        Cover {
+                            objectName: "fullArtwork"
+                            anchors.fill: parent
+                            opacity: ready ? 1 : 0
+                            artwork: parent.artwork
+                            full: true
+                            radius: parent.radius
+                        }
                     }
                     MouseArea {
                         anchors.fill: parent

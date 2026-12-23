@@ -2342,7 +2342,7 @@ async fn artwork_agrees_across_transports() {
 
     let missing = api::ArtworkRequest {
         target: api::ArtworkTarget::Track("/lib/seed-0.flac".into()),
-        hq: false,
+        size: api::ArtworkSize::Thumb,
     };
     let local = pair.local.artwork(missing.clone()).await;
     let wire = pair.wire.artwork(missing).await;
@@ -2355,7 +2355,7 @@ async fn artwork_agrees_across_transports() {
 
     let unknown = api::ArtworkRequest {
         target: api::ArtworkTarget::Album("no-such-album".into()),
-        hq: true,
+        size: api::ArtworkSize::Hq,
     };
     assert_eq!(
         pair.local
@@ -3052,7 +3052,7 @@ async fn artwork_refs_agree_across_transports() {
 
     let request = api::ArtworkRequest {
         target: api::ArtworkTarget::Track("/lib/seed-0.flac".into()),
-        hq: false,
+        size: api::ArtworkSize::Thumb,
     };
     assert_eq!(
         pair.local
@@ -3100,7 +3100,7 @@ async fn artwork_refs_agree_across_transports() {
 
     let request = api::ArtworkRequest {
         target: art.target.clone(),
-        hq: false,
+        size: api::ArtworkSize::Thumb,
     };
     let bytes = pair
         .wire
@@ -3273,7 +3273,7 @@ async fn an_account_picture_is_absent_identically_without_an_account() {
     let active = local.iter().find(|s| s.active).expect("an active source");
     let request = api::ArtworkRequest {
         target: api::ArtworkTarget::Account(active.id.clone()),
-        hq: false,
+        size: api::ArtworkSize::Thumb,
     };
     let local = pair.local.artwork(request.clone()).await.err();
     let wire = pair.wire.artwork(request).await.err();

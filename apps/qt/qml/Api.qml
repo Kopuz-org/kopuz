@@ -136,12 +136,15 @@ QtObject {
         api.all("GetQueue", null, reply => reply.items || [], done, fail)
     }
 
-    function art(ref, hq) {
+    // hq suits a page header. full is the largest the source has and is fetched again each time.
+    function art(ref, hq, full = false) {
         if (!ref || !ref.target || !Daemon.base)
             return ""
         const query = Object.assign({}, ref.target)
-        if (hq)
+        if (hq || full)
             query.hq = true
+        if (full)
+            query.full = true
         return Daemon.base + "/art?q=" + encodeURIComponent(JSON.stringify(query)) + "&v=" + (ref.version || 0)
     }
 

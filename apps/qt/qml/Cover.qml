@@ -5,13 +5,14 @@ Item {
     id: cover
     property var artwork: null
     property bool hq: false
+    property bool full: false
     property bool clipSoftware: false
     property real radius: Theme.rounding.normal
     property string icon: "note"
 
     readonly property real pixels: Math.max(width, height) * Screen.devicePixelRatio
     readonly property int bucket: pixels <= 0 ? 0 : pixels <= 64 ? 64 : pixels <= 128 ? 128 : pixels <= 256 ? 256 : pixels <= 512 ? 512 : Math.pow(2, Math.ceil(Math.log(pixels) / Math.LN2))
-    property string source: cover.visible && bucket > 0 ? Api.art(artwork, hq || bucket > 256) : ""
+    property string source: cover.visible && bucket > 0 ? Api.art(artwork, hq || bucket > 256, full) : ""
     readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
     readonly property bool ready: image.status === Image.Ready
     readonly property bool failed: image.status === Image.Error

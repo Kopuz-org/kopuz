@@ -1057,7 +1057,7 @@ impl api::ArtworkApi for LocalApi {
                 "this daemon runs without an artwork service",
             ));
         };
-        let payload = artwork.fetch(&request.target, request.hq).await?;
+        let payload = artwork.fetch(&request.target, request.size).await?;
         Ok(api::ArtworkData {
             content_type: payload.content_type.to_string(),
             bytes: payload.bytes,

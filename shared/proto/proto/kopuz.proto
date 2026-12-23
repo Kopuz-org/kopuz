@@ -2987,6 +2987,8 @@ message ArtworkRequest {
     string account = 9;
   }
   bool hq = 4;
+  // The largest picture the source has, for a view that fills the window. Send hq with it.
+  bool full = 10;
 }
 
 // The picture follows the playing cut's position anchor one to one.
