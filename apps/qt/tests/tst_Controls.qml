@@ -40,6 +40,24 @@ TestCase {
         }
     }
 
+    Component { id: sheet; Dialog { title: "Scaled"; width: 200 } }
+
+    function test_dialogScale_data() { return [{tag: "small", zoom: 0.8}, {tag: "normal", zoom: 1}, {tag: "large", zoom: 1.4}] }
+    function test_dialogScale(data) {
+        Desktop.uiScale = data.zoom
+        const popup = createTemporaryObject(sheet, test)
+        popup.open()
+        tryCompare(popup, "opened", true)
+        for (const zoom of [data.zoom, 1.25]) {
+            Desktop.uiScale = zoom
+            const corner = popup.contentItem.mapToItem(popup.parent, -popup.padding, 0).x
+            fuzzyCompare(corner, (popup.parent.width - popup.width * zoom) / 2, 1)
+        }
+        popup.close()
+        tryVerify(() => !popup.visible)
+        Desktop.uiScale = 1
+    }
+
     function test_toggle_data() { return [{tag: "kopuz"}, {tag: "material"}] }
     function test_toggle(data) {
         Theme.forced = data.tag

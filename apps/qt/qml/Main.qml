@@ -14,6 +14,7 @@ ApplicationWindow {
     Binding { target: Desktop; property: "touchNavigation"; value: window.touchNavigation }
     property var desktopHints: ({})
     Binding { target: Desktop; property: "hints"; value: window.desktopHints }
+    Binding { target: Desktop; property: "uiScale"; value: window.uiScale }
     readonly property bool wayland: Qt.platform.pluginName.startsWith("wayland")
     signal windowMenuRequested()
     readonly property string iconTheme: Desktop.portal["icon-theme"] || ""
@@ -47,16 +48,16 @@ ApplicationWindow {
     readonly property bool framelessDrag: Desktop.titlebar !== "system" && Desktop.frame !== "off" && visibility !== Window.FullScreen
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
     readonly property int playerHeight: UiPrefs.playerHeight(scene.width / uiScale)
-    readonly property real uiScale: scene.width > 0 && scene.height > 0
+    readonly property real uiScale: scene.width > 0 && scene.height > 0 && !compactWindow.active
         ? Math.min(scene.width / 720, scene.height / 480, UiPrefs.values.scale / 100) : 1
     readonly property real floatingInset: Nav.nowPlaying || !picked.visible ? 0
-        : Math.ceil((picked.height + picked.anchors.bottomMargin - bottomInset) / uiScale)
+        : Math.ceil(picked.height + (picked.anchors.bottomMargin - bottomInset) / uiScale)
     Binding {
         target: Nav
         property: "floatingInset"
         value: window.floatingInset + (!Nav.nowPlaying && toasts.height > 0
-            ? (toasts.height + Theme.spacing.larger) / window.uiScale
-            : tips.active ? (tips.height + Theme.spacing.larger) / window.uiScale : 0)
+            ? toasts.height + Theme.spacing.larger / window.uiScale
+            : tips.active ? tips.height + Theme.spacing.larger / window.uiScale : 0)
     }
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
     readonly property bool macTitlebar: !!desktopHints.macTitlebar && !compactWindow.active
@@ -149,8 +150,8 @@ ApplicationWindow {
             const host = stage.active && stage.visible ? stage : window
             const popup = host === stage ? stage.popup : menu
             popup.entries = entries
-            popup.x = Math.max(8, Math.min(point.x, host.width - popup.width - 8))
-            const tall = Math.min(entries.reduce((sum, entry) => sum + (entry.divider ? 9 : popup.rowHeight), 16), host.height - 16)
+            popup.x = Math.max(8, Math.min(Api.rtl ? point.x - popup.width * Desktop.uiScale : point.x, host.width - popup.width * Desktop.uiScale - 8))
+            const tall = Math.min(entries.reduce((sum, entry) => sum + (entry.divider ? 9 : popup.rowHeight), 16) * Desktop.uiScale, host.height - 16)
             const below = host.height - point.y - 8
             popup.y = below >= tall ? Math.max(8, point.y) : Math.max(8, Math.min(point.y - tall, host.height - tall - 8))
             popup.open()
@@ -1229,6 +1230,8 @@ ApplicationWindow {
         LayoutMirroring.enabled: Api.rtl
         LayoutMirroring.childrenInherit: true
         parent: scene
+        zoom: window.uiScale
+        transformOrigin: Item.Bottom
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: window.bottomInset + 16
@@ -1242,6 +1245,8 @@ ApplicationWindow {
             && !Nav.nowPlaying && !Nav.mini && !Nav.selectionCount && !toasts.height
         anchors.right: parent.right
         anchors.rightMargin: Theme.spacing.larger
+        scale: window.uiScale
+        transformOrigin: Item.BottomRight
         anchors.bottom: parent.bottom
         anchors.bottomMargin: window.bottomInset + Theme.spacing.larger
         z: 16
@@ -1250,6 +1255,8 @@ ApplicationWindow {
     Toast {
         id: toasts
         parent: scene
+        scale: window.uiScale
+        transformOrigin: Nav.nowPlaying ? Item.Top : Item.Bottom
         anchors.top: Nav.nowPlaying ? parent.top : undefined
         anchors.topMargin: Theme.spacing.larger + (window.topPlayer && Store.config.fullscreenUsePlayerBar ? full.anchors.topMargin : 0)
         anchors.bottom: Nav.nowPlaying ? undefined : parent.bottom
@@ -1260,6 +1267,7 @@ ApplicationWindow {
 
     Menu {
         id: menu
+        objectName: "contextMenu"
         parent: Overlay.overlay
         margins: window.shadowMargin + 8
     }

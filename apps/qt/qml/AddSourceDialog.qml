@@ -3,7 +3,7 @@ import QtQuick
 Dialog {
     id: dialog
     signal added(string id)
-    width: Math.min(680, (parent ? parent.width : 700) - 48)
+    width: Math.min(680, (parent ? parent.width / Desktop.uiScale : 700) - 48)
     title: form.service ? Api.t("qt_add", { name: Api.text(form.service.name) }) : Api.t("mac_add_a_source")
     function startOffer(offer) {
         if (visible) {

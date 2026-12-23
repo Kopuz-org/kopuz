@@ -6,10 +6,12 @@ import Kopuz
 Popup {
     id: box
     parent: Overlay.overlay
-    x: Math.round((parent.width - width) / 2)
+    scale: Desktop.uiScale
+    transformOrigin: Popup.TopLeft
+    x: Math.round((parent.width - width * scale) / 2)
     y: Math.round(parent.height * 0.12)
-    width: Math.min(620, parent.width - 48)
-    height: Math.min(implicitHeight, parent.height * 0.76)
+    width: Math.min(620, parent.width / Desktop.uiScale - 48)
+    height: Math.min(implicitHeight, parent.height * 0.76 / Desktop.uiScale)
     modal: true
     focus: true
     padding: 0
@@ -106,7 +108,7 @@ Popup {
 
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
-        NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
+        NumberAnimation { property: "scale"; from: 0.96 * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
     }
     exit: Transition {
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }

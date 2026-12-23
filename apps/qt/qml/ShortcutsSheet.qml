@@ -6,7 +6,7 @@ Dialog {
     id: sheet
     icon: "key"
     title: Api.t("keyboard_shortcuts")
-    width: Math.min(760, (parent ? parent.width : 800) - 48)
+    width: Math.min(760, (parent ? parent.width / Desktop.uiScale : 800) - 48)
     closePolicy: recording ? Controls.Popup.NoAutoClose : Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
 
     property string recording: ""

@@ -6,7 +6,7 @@ import QtQuick.Layouts
 Dialog {
     id: gallery
     title: Api.t("settings_group_theme")
-    width: Math.min(1080, (parent ? parent.width : 760) - 48)
+    width: Math.min(1080, (parent ? parent.width / Desktop.uiScale : 760) - 48)
     readonly property var names: Palettes.order.concat(Object.keys(Store.config.customThemes || {}).sort((a, b) => label(a).localeCompare(label(b))))
     function label(name) { return Palettes.label(name) }
     signal picked()
@@ -28,7 +28,7 @@ Dialog {
         id: grid
         objectName: "themeChoices"
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, (gallery.parent ? gallery.parent.height : 700) - 240)
+        Layout.preferredHeight: Math.min(contentHeight, (gallery.parent ? gallery.parent.height / Desktop.uiScale : 700) - 240)
         clip: true
         cellWidth: Math.floor(width / Math.max(2, Math.min(6, Math.floor(width / 168))))
         cellHeight: 94

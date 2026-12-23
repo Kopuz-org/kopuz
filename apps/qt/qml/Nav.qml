@@ -451,7 +451,7 @@ QtObject {
     }
 
     function menu(entries, item, x, y, cover = item.menuCover, name = item.pictureName) {
-        menuPoint = item.mapToItem(null, x, y)
+        menuPoint = item.mapToItem(null, Api.rtl && x === 0 ? item.width : x, y)
         if (cover?.ready && cover.visible && cover.opacity > 0) {
             const point = cover.mapFromItem(item, x, y)
             const radius = Math.min(cover.radius, cover.width / 2, cover.height / 2)

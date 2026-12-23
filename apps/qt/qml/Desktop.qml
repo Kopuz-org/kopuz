@@ -7,6 +7,7 @@ QtObject {
     property bool keyboardNavigation: false
     property bool touchNavigation: false
     property var hints: ({})
+    property real uiScale: 1
     readonly property SystemPalette colors: SystemPalette { colorGroup: SystemPalette.Active }
     readonly property var portal: JSON.parse(Daemon.portal || "{}")
     readonly property bool gnome: frame === "custom"

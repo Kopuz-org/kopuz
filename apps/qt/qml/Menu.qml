@@ -71,7 +71,8 @@ Popup {
         font.family: Theme.interfaceFont
         font.pixelSize: Theme.font.normal
     }
-    width: Math.min(Overlay.overlay ? Overlay.overlay.width - 2 * margins : 440, Desktop.touchNavigation ? 240 : 440,
+    scale: Desktop.uiScale
+    width: Math.min(Overlay.overlay ? (Overlay.overlay.width - 2 * margins) / Desktop.uiScale : 440, Desktop.touchNavigation ? 240 : 440,
         Math.max(248, ...entries.map(item => Math.ceil(metrics.advanceWidth(item.label || "")) + 48
             + (item.icon ? 32 : 0) + (item.checked ? 30 : 0) + (item.submenu ? 30 : 0))))
     padding: 8
@@ -81,11 +82,11 @@ Popup {
     transformOrigin: Popup.TopLeft
 
     enter: Transition {
-        NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
+        NumberAnimation { property: "scale"; from: 0.96 * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.effects }
     }
     exit: Transition {
-        NumberAnimation { property: "scale"; to: 0.98; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standardAccel }
+        NumberAnimation { property: "scale"; to: 0.98 * Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standardAccel }
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }
     }
 
@@ -96,7 +97,7 @@ Popup {
         border.color: Theme.alpha(Theme.outlineVariant, 0.6)
     }
 
-    property real maxHeight: Overlay.overlay ? Overlay.overlay.height - 2 * margins : 600
+    property real maxHeight: Overlay.overlay ? (Overlay.overlay.height - 2 * margins) / Desktop.uiScale : 600
     margins: 8
     height: Math.min(implicitHeight, maxHeight)
 

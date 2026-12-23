@@ -8,7 +8,7 @@ Dialog {
     id: editor
     objectName: "themeEditor"
     title: Api.t("theme_editor") + (draft.dirty ? " •" : "")
-    width: Math.min(Theme.font.normal * 76, (parent?.width || 0) - Theme.spacing.extraLarge * 2)
+    width: Math.min(Theme.font.normal * 76, (parent?.width || 0) / Desktop.uiScale - Theme.spacing.extraLarge * 2)
     closePolicy: draft.dirty || ThemeLibrary.busy ? Controls.Popup.NoAutoClose
                                                 : Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
     readonly property alias model: draft

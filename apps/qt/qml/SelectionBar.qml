@@ -6,12 +6,13 @@ Rectangle {
     id: bar
     readonly property var picked: Nav.selection
     readonly property int count: Nav.selectionCount
+    property real zoom: 1
 
     readonly property real expandedWidth: 24 + closeButton.implicitWidth + counter.implicitWidth + 8
         + play.implicitWidth + next.labelWidth + queue.labelWidth + more.implicitWidth
         + (Store.canEditPlaylists ? add.labelWidth + row.spacing : 0)
         + (remove.visible ? remove.implicitWidth + row.spacing : 0) + 5 * row.spacing
-    readonly property bool compact: Desktop.touchNavigation || !parent || expandedWidth > parent.width - 32
+    readonly property bool compact: Desktop.touchNavigation || !parent || expandedWidth > parent.width / zoom - 32
 
     component Verb: Item {
         id: verb
@@ -49,7 +50,7 @@ Rectangle {
     opacity: count > 0 ? 1 : 0
     visible: opacity > 0
     enabled: count > 0
-    scale: count > 0 ? 1 : 0.9
+    scale: zoom * (count > 0 ? 1 : 0.9)
     Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
     Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
 

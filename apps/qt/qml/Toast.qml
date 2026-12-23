@@ -6,7 +6,7 @@ Column {
     id: stack
     LayoutMirroring.enabled: Api.rtl
     LayoutMirroring.childrenInherit: true
-    width: Math.min(Theme.minimumPageWidth, parent.width - Theme.spacing.large * 2)
+    width: Math.min(Theme.minimumPageWidth, parent.width / scale - Theme.spacing.large * 2)
     spacing: Theme.spacing.small
     property var records: []
 

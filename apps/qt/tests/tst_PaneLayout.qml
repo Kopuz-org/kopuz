@@ -143,6 +143,26 @@ TestCase {
         tryVerify(() => !button.visible && !panel.collapsed && panel.width >= rail.minimumExpandedWidth)
     }
 
+    function test_popupScale_data() {
+        return [{ tag: "small", scale: 80 }, { tag: "normal", scale: 100 }, { tag: "large", scale: 140 }]
+    }
+
+    function test_popupScale(data) {
+        Theme.forced = "material"
+        Daemon.page = "nosetup,nav:left,library:songs"
+        const view = createTemporaryObject(shell, test, { width: 1400, height: 900 })
+        UiPrefs.set("scale", data.scale)
+        const zoom = data.scale / 100
+        Nav.menuRequested([{ label: "One" }, { label: "Two" }], Qt.point(view.width - 10, view.height - 10))
+        const menu = findChild(view.contentItem, "contextMenu")
+        tryCompare(menu, "opened", true)
+        compare(menu.scale, zoom)
+        verify(menu.x + menu.width * zoom <= view.width - 8)
+        verify(menu.y + menu.height * zoom <= view.height - 8)
+        menu.close()
+        tryVerify(() => !menu.visible)
+    }
+
     function test_supportingPane(data) {
         Theme.forced = data.tag
         const view = createTemporaryObject(shell, test)

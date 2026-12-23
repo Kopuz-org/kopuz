@@ -214,8 +214,10 @@ Rectangle {
         x: Api.rtl ? 0 : quickButton.width - width
         y: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP" ? quickButton.height + bar.edge : -height - bar.edge
         focus: true
+        scale: Desktop.uiScale
+        transformOrigin: Controls.Popup.TopLeft
         width: Math.min(bar.width - bar.edge * 2, Theme.font.normal * 34)
-        height: Math.min((Controls.Overlay.overlay?.height || bar.height * 5) * 0.6, integration.implicitHeight + padding * 2)
+        height: Math.min((Controls.Overlay.overlay?.height / Desktop.uiScale || bar.height * 5) * 0.6, integration.implicitHeight + padding * 2)
         margins: bar.edge
         padding: Theme.spacing.larger
         onAboutToShow: {

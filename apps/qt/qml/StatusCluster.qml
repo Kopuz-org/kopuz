@@ -40,7 +40,7 @@ GridLayout {
         size: Theme.toolbarButton
         icon: "sync"
         tip: Api.t("activity") + (cluster.running ? " (" + cluster.running + ")" : "")
-        onClicked: activity.show(jobs)
+        onClicked: activity.visible ? activity.close() : activity.show(jobs)
         Count { count: cluster.running }
     }
     IconButton {

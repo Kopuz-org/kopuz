@@ -6,7 +6,7 @@ Dialog {
     id: sheet
     icon: "key"
     title: Api.t("keyboard_shortcuts")
-    width: Math.min(840, (parent ? parent.width : 900) - 48)
+    width: Math.min(840, (parent ? parent.width / Desktop.uiScale : 900) - 48)
     readonly property var groups: [Api.t("shortcuts_playback"), Api.t("shortcuts_queue"), Api.t("library"),
         Api.t("interface_nav"), Api.t("view"), Api.t("shortcuts_app")].map((title, index) => ({
             title, commands: Commands.list.filter(command => Commands.groupIndex(command) === index && command.keys.length)

@@ -17,9 +17,12 @@ Popup {
     }
 
     parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(560, (parent ? parent.width : 600) - 48)
-    height: Math.min(implicitHeight, (parent ? parent.height : 600) - 48)
+    // anchors.centerIn keeps the scale from when the popup opened.
+    x: Math.round(((parent?.width || 0) - width) / 2)
+    y: Math.round(((parent?.height || 0) - height) / 2)
+    scale: Desktop.uiScale
+    width: Math.min(560, (parent ? parent.width / Desktop.uiScale : 600) - 48)
+    height: Math.min(implicitHeight, (parent ? parent.height / Desktop.uiScale : 600) - 48)
     modal: true
     focus: true
     padding: 24
@@ -50,11 +53,11 @@ Popup {
     }
 
     enter: Transition {
-        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial }
+        NumberAnimation { property: "scale"; from: 0.97 * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial }
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
     }
     exit: Transition {
-        NumberAnimation { property: "scale"; to: 0.98; duration: Theme.anim.fastSpatial }
+        NumberAnimation { property: "scale"; to: 0.98 * Desktop.uiScale; duration: Theme.anim.fastSpatial }
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }
     }
 
@@ -79,6 +82,8 @@ Popup {
             edges: indicator.edges
             Layout.fillWidth: true
             visible: dialog.title.length > 0
+            Layout.leftMargin: -padding
+            Layout.rightMargin: -padding
             padding: Theme.spacing.small
             AppText {
                 Layout.fillWidth: true
@@ -86,7 +91,7 @@ Popup {
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.title
                 font.weight: Font.DemiBold
-                horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : (Api.rtl ? Text.AlignRight : Text.AlignLeft)
+                horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : Text.AlignLeft
                 wrapMode: Text.Wrap
             }
         }
@@ -110,6 +115,9 @@ Popup {
             id: buttons
             Layout.alignment: Qt.AlignRight
             Layout.maximumWidth: parent.width
+            // Flow keeps its first implicit width, and would wrap an action shown later.
+            Layout.preferredWidth: Array.from(children).filter(item => item.visible)
+                .reduce((sum, item) => sum + item.implicitWidth + spacing, -spacing)
             spacing: 8
         }
     }
