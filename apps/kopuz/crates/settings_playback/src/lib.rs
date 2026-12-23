@@ -15,11 +15,13 @@ use components::{
     phone, style,
 };
 use config::{
-    ChannelMode, DEFAULT_LYRICS_PROVIDERS, DeviceChangeBehavior, LYRICS_OFFSET_LIMIT_MS,
-    LibraryEdit, LyricsEdit, OfflineQuality, PlaybackEdit, ReplayGainMode, RomanizeScripts,
-    SampleRateMode, SettingsEdit, StreamQuality, SystemEdit,
+    AUDIO_BUFFER_FRAMES_OPTIONS, ChannelMode, DEFAULT_LYRICS_PROVIDERS, DeviceChangeBehavior,
+    FIXED_SAMPLE_RATES, LYRICS_OFFSET_LIMIT_MS, LibraryEdit, LyricsEdit, OfflineQuality,
+    PlaybackEdit, ReplayGainMode, RomanizeScripts, SampleRateMode, SettingsEdit, StreamQuality,
+    SystemEdit,
 };
 use equalizer::Equalizer;
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::slider::SliderState;
@@ -482,6 +484,8 @@ impl PlaybackSettings {
         let channel_mode = config.playback.channel_mode;
         let device_change = config.playback.device_change_behavior;
         let sample_rate = config.playback.sample_rate_mode;
+        let fixed_sample_rate = config.playback.fixed_sample_rate;
+        let audio_buffer_frames = config.playback.audio_buffer_frames;
         let output_device = config.playback.output_device.clone();
         let devices_failed = self.output_devices.read(cx).error().is_some();
         let listed = self
@@ -493,9 +497,14 @@ impl PlaybackSettings {
         let exclusive = config.playback.exclusive_output;
         // Only a device the daemon can hold alone offers it; one left on stays so it can be turned off.
         let offers_exclusive = exclusive
-            || listed
-                .iter()
-                .any(|device| device.exclusive && Some(&device.id) == output_device.as_ref());
+            || listed.iter().any(|device| {
+                device.exclusive
+                    && match output_device.as_ref() {
+                        Some(id) => &device.id == id,
+                        None => device.is_default,
+                    }
+            });
+        let signal_path = PlayerModel::global(cx).read(cx).state().signal_path.clone();
         let autoplay_radio = config.playback.autoplay_radio;
         let fading = config.playback.crossfade_seconds > 0;
         let smart_crossfade = config.playback.smart_crossfade;
@@ -693,6 +702,48 @@ impl PlaybackSettings {
                     )
                     .shown(cx),
             )
+            .when(sample_rate == SampleRateMode::Fixed, |section| {
+                section.children(
+                    SettingRow::new(t("fixed_sample_rate"))
+                        .bind("fixed_sample_rate", cx)
+                        .description(t("fixed_sample_rate_description"))
+                        .setting(
+                            Choice::listed(
+                                "fixed_sample_rate",
+                                fixed_sample_rate,
+                                FIXED_SAMPLE_RATES.iter().copied(),
+                                format_khz,
+                            )
+                            .on_change(ConfigModel::writer(|rate| {
+                                SettingsEdit::Playback(PlaybackEdit::FixedSampleRate(rate))
+                            })),
+                        )
+                        .shown(cx),
+                )
+            })
+            .children(
+                SettingRow::new(t("audio_buffer_frames"))
+                    .bind("audio_buffer_frames", cx)
+                    .description(t("audio_buffer_frames_description"))
+                    .setting(
+                        Choice::listed(
+                            "audio_buffer_frames",
+                            audio_buffer_frames,
+                            AUDIO_BUFFER_FRAMES_OPTIONS.iter().copied(),
+                            format_buffer_frames,
+                        )
+                        .on_change(ConfigModel::writer(|frames| {
+                            SettingsEdit::Playback(PlaybackEdit::AudioBufferFrames(frames))
+                        })),
+                    )
+                    .shown(cx),
+            )
+            .when_some(signal_path, |section, path| {
+                section.children(components::settings::when_unfiltered(
+                    gutter(div().py_2(), cx).child(signal_path_card(&path, cx)),
+                    cx,
+                ))
+            })
             .children(self.replay_gain(gain, cx))
             .children(
                 SettingRow::new(t("equalizer"))
@@ -963,7 +1014,167 @@ fn sample_rate_label(mode: SampleRateMode) -> SharedString {
     t(match mode {
         SampleRateMode::System => "sample_rate_mode_system",
         SampleRateMode::Source => "sample_rate_mode_source",
+        SampleRateMode::Fixed => "sample_rate_mode_fixed",
     })
+}
+
+fn format_khz(rate: u32) -> SharedString {
+    if rate.is_multiple_of(1_000) {
+        SharedString::from(format!("{} kHz", rate / 1_000))
+    } else {
+        SharedString::from(format!("{:.1} kHz", f64::from(rate) / 1_000.0))
+    }
+}
+
+fn format_buffer_frames(frames: u32) -> SharedString {
+    if frames == 0 {
+        t("audio_buffer_auto")
+    } else {
+        SharedString::from(format!("{frames} frames"))
+    }
+}
+
+fn output_mode_label(mode: api::OutputMode) -> SharedString {
+    t(match mode {
+        api::OutputMode::Shared => "output_mode_shared",
+        api::OutputMode::WasapiExclusive => "output_mode_wasapi_exclusive",
+        api::OutputMode::CoreAudioHog => "output_mode_coreaudio_hog",
+        api::OutputMode::AlsaHardware => "output_mode_alsa_hardware",
+        api::OutputMode::AndroidExclusive => "output_mode_android_exclusive",
+    })
+}
+
+fn signal_path_card(path: &api::SignalPath, cx: &App) -> impl IntoElement {
+    let fg = cx.theme().foreground;
+    let muted = cx.theme().muted_foreground;
+    let border = cx.theme().border;
+    let surface = cx.theme().muted;
+    let badge_color = if path.bit_perfect {
+        cx.theme().success
+    } else if path.resampled_to.is_none() && !path.eq_active {
+        cx.theme().primary
+    } else {
+        muted
+    };
+    let badge_label = if path.bit_perfect {
+        t("signal_path_bit_perfect")
+    } else if path.resampled_to.is_none() && !path.eq_active {
+        t("signal_path_lossless")
+    } else {
+        t("signal_path_processed")
+    };
+
+    let source_bits = path
+        .source_bit_depth
+        .map(|bits| format!("{bits}-bit · "))
+        .unwrap_or_default();
+    let source_summary = format!(
+        "{} · {}{} · {} ch",
+        if path.source_codec.is_empty() {
+            "Audio"
+        } else {
+            &path.source_codec
+        },
+        source_bits,
+        format_khz(path.source_sample_rate),
+        path.source_channels.max(1)
+    );
+
+    let resampler_summary = match path.resampled_to {
+        Some(target) => format!(
+            "Kaiser Sinc ({} → {})",
+            format_khz(path.source_sample_rate),
+            format_khz(target)
+        ),
+        None => t("signal_path_bypassed").to_string(),
+    };
+
+    let mut dsp_parts = Vec::new();
+    if path.eq_active {
+        dsp_parts.push("EQ".to_string());
+    }
+    if let Some(db) = path.replay_gain_db {
+        dsp_parts.push(format!("ReplayGain {db:+.1} dB"));
+    }
+    if path.channel_mode != ChannelMode::Stereo {
+        dsp_parts.push(channel_mode_label(path.channel_mode).to_string());
+    }
+    if (path.speed - 1.0).abs() >= 1e-3 {
+        dsp_parts.push(format!("{:.2}x", path.speed));
+    }
+    if (path.volume - 1.0).abs() >= 1e-3 {
+        dsp_parts.push(format!(
+            "Volume {:.0}%",
+            (path.volume * 100.0).clamp(0.0, 100.0)
+        ));
+    }
+    let dsp_summary = if dsp_parts.is_empty() {
+        t("signal_path_bypassed").to_string()
+    } else {
+        dsp_parts.join(" · ")
+    };
+
+    let mut out_parts = Vec::new();
+    if !path.output_device.is_empty() {
+        out_parts.push(path.output_device.clone());
+    }
+    out_parts.push(output_mode_label(path.output_mode).to_string());
+    if !path.output_format.is_empty() {
+        out_parts.push(path.output_format.clone());
+    }
+    if path.output_sample_rate > 0 {
+        out_parts.push(format_khz(path.output_sample_rate).to_string());
+    }
+    if path.buffer_frames > 0 {
+        out_parts.push(format!("{} frames", path.buffer_frames));
+    }
+    let output_summary = out_parts.join(" · ");
+
+    let stage = |label: SharedString, value: String| {
+        h_flex()
+            .w_full()
+            .justify_between()
+            .gap_3()
+            .child(div().text_xs().text_color(muted).child(label))
+            .child(div().text_xs().text_color(fg).truncate().child(value))
+    };
+
+    v_flex()
+        .w_full()
+        .gap_1p5()
+        .p_3()
+        .rounded_lg()
+        .bg(surface.opacity(0.4))
+        .border_1()
+        .border_color(border)
+        .child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(fg)
+                        .child(t("signal_path")),
+                )
+                .child(
+                    div()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_md()
+                        .bg(badge_color.opacity(0.16))
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(badge_color)
+                        .child(badge_label),
+                ),
+        )
+        .child(stage(t("signal_path_source"), source_summary))
+        .child(stage(t("signal_path_resampler"), resampler_summary))
+        .child(stage(t("signal_path_dsp"), dsp_summary))
+        .child(stage(t("signal_path_output"), output_summary))
 }
 
 fn lyrics_provider_label(id: &str) -> SharedString {

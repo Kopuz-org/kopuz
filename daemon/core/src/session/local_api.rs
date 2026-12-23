@@ -687,10 +687,15 @@ impl api::PlayerApi for LocalApi {
     }
 
     async fn output_devices(&self) -> Result<Vec<api::OutputDevice>, ApiError> {
+        let chosen = match &self.config {
+            Some(service) => service.snapshot().await.playback.output_device.clone(),
+            None => None,
+        };
         // Enumeration probes sound cards, so it stays off the async workers.
-        let devices = tokio::task::spawn_blocking(player::output_devices)
-            .await
-            .map_err(|error| ApiError::internal(format!("listing output devices: {error}")))?;
+        let devices =
+            tokio::task::spawn_blocking(move || player::output_devices(chosen.as_deref()))
+                .await
+                .map_err(|error| ApiError::internal(format!("listing output devices: {error}")))?;
         Ok(devices
             .into_iter()
             .map(|device| api::OutputDevice {

@@ -1,12 +1,31 @@
+use cpal::Sample as _;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+use crate::output::OutputMode;
 use crate::player::PlayerInitError;
 
-/// Channel count and sample rate of an opened output stream.
+/// Channel count, sample rate, format, buffer size and hardware mode of an opened output stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SinkConfig {
     pub channels: usize,
     pub sample_rate: u32,
+    pub bit_depth: Option<u32>,
+    pub sample_format: &'static str,
+    pub buffer_frames: u32,
+    pub mode: OutputMode,
+}
+
+impl SinkConfig {
+    pub const fn basic(channels: usize, sample_rate: u32) -> Self {
+        Self {
+            channels,
+            sample_rate,
+            bit_depth: Some(32),
+            sample_format: "F32",
+            buffer_frames: 0,
+            mode: OutputMode::Shared,
+        }
+    }
 }
 
 pub type DataCallback = Box<dyn FnMut(&mut [f32]) + Send + 'static>;
@@ -14,7 +33,7 @@ pub type DataCallback = Box<dyn FnMut(&mut [f32]) + Send + 'static>;
 /// Builds the data callback once the final stream config is known — the device
 /// may not honor the desired rate, and the callback's state (scratch buffers,
 /// EQ) is sized from what was actually opened.
-pub type DataCallbackFactory = Box<dyn FnOnce(SinkConfig) -> DataCallback>;
+pub type DataCallbackFactory = Box<dyn FnOnce(SinkConfig) -> DataCallback + Send>;
 
 /// Minimal seam over the audio backend so the actor's state machine can run
 /// headless in tests. The real implementation is [`CpalSink`].
@@ -42,6 +61,11 @@ pub trait AudioSink: Send {
     fn set_device(&mut self, _device: Option<String>) {}
     /// Whether the next `open` should hold its device alone.
     fn set_exclusive(&mut self, _exclusive: bool) {}
+    /// Preferred output buffer size in frames (`0` = backend default).
+    fn set_buffer_frames(&mut self, _frames: u32) {}
+    /// Bit depth hint of the next track so exclusive hardware sinks can pick a
+    /// matching lossless integer format.
+    fn set_source_bit_depth(&mut self, _bits: Option<u32>) {}
     /// The next `open` holds a hardware device alone, so it must run at the source's rate.
     fn exclusive(&self) -> bool {
         false
@@ -70,10 +94,7 @@ impl NullSink {
 
 impl AudioSink for NullSink {
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
-        Ok(SinkConfig {
-            channels: 2,
-            sample_rate: desired_sample_rate.unwrap_or(44_100),
-        })
+        Ok(SinkConfig::basic(2, desired_sample_rate.unwrap_or(44_100)))
     }
 
     fn open(
@@ -81,10 +102,7 @@ impl AudioSink for NullSink {
         desired_sample_rate: Option<u32>,
         make_cb: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
-        let config = SinkConfig {
-            channels: 2,
-            sample_rate: desired_sample_rate.unwrap_or(44_100),
-        };
+        let config = SinkConfig::basic(2, desired_sample_rate.unwrap_or(44_100));
         drop(make_cb(config));
         self.config = Some(config);
         Ok(config)
@@ -159,8 +177,16 @@ pub struct CpalSink {
     preferred: Option<String>,
     /// Hold the preferred device's raw hardware path alone instead of sharing it.
     exclusive: bool,
+    /// User-configured output buffer size in frames (`0` = automatic).
+    buffer_frames: u32,
+    /// Bit depth hint of the track being opened, used to prefer lossless integer PCM.
+    source_bit_depth: Option<u32>,
     caps: Option<DeviceCaps>,
     stream: Option<cpal::Stream>,
+    #[cfg(target_os = "windows")]
+    wasapi_exclusive: Option<super::wasapi_exclusive::WasapiExclusiveStream>,
+    #[cfg(target_os = "macos")]
+    coreaudio_hog: Option<super::coreaudio_exclusive::CoreAudioExclusiveHold>,
     /// Whether the stream was last started, so a second start does not reach AAudio, which refuses it.
     running: bool,
     config: Option<SinkConfig>,
@@ -199,8 +225,14 @@ impl CpalSink {
             device,
             preferred,
             exclusive,
+            buffer_frames: 0,
+            source_bit_depth: None,
             caps: None,
             stream: None,
+            #[cfg(target_os = "windows")]
+            wasapi_exclusive: None,
+            #[cfg(target_os = "macos")]
+            coreaudio_hog: None,
             running: false,
             config: None,
             on_event,
@@ -212,19 +244,30 @@ impl CpalSink {
 
     fn preferred_stream_config(
         supported_config: &cpal::SupportedStreamConfig,
-    ) -> cpal::StreamConfig {
+        requested_buffer_frames: u32,
+    ) -> (cpal::StreamConfig, u32) {
         let mut stream_config = supported_config.config();
-        stream_config.buffer_size = match supported_config.buffer_size() {
+        let chosen_frames = match supported_config.buffer_size() {
             cpal::SupportedBufferSize::Range { min, max } => {
                 #[cfg(target_os = "android")]
-                let target = 2048u32.clamp(*min, *max);
+                let default_target = 2048u32;
                 #[cfg(not(target_os = "android"))]
-                let target = 512u32.clamp(*min, *max);
-                cpal::BufferSize::Fixed(target)
+                let default_target = 512u32;
+                let desired = if requested_buffer_frames > 0 {
+                    requested_buffer_frames
+                } else {
+                    default_target
+                };
+                let target = desired.clamp(*min, *max);
+                stream_config.buffer_size = cpal::BufferSize::Fixed(target);
+                target
             }
-            cpal::SupportedBufferSize::Unknown => cpal::BufferSize::Default,
+            cpal::SupportedBufferSize::Unknown => {
+                stream_config.buffer_size = cpal::BufferSize::Default;
+                requested_buffer_frames
+            }
         };
-        stream_config
+        (stream_config, chosen_frames)
     }
 
     fn caps(&mut self) -> Result<DeviceCaps, String> {
@@ -288,19 +331,49 @@ fn convertible(format: cpal::SampleFormat) -> bool {
 /// lists wider ranges. Keeping `default` lets the worker resample instead of failing.
 const SHARED_MODE_ONLY: bool = cfg!(target_os = "windows");
 
-/// The config to open: the default's channels, f32 when the device takes it
-/// (else its own format, converted), at the rate nearest `desired_sample_rate`.
+fn sample_format_meta(format: cpal::SampleFormat) -> (Option<u32>, &'static str) {
+    use cpal::SampleFormat as F;
+    match format {
+        F::I8 => (Some(8), "S8"),
+        F::I16 => (Some(16), "S16"),
+        F::I24 => (Some(24), "S24"),
+        F::I32 => (Some(32), "S32"),
+        F::I64 => (Some(64), "S64"),
+        F::U8 => (Some(8), "U8"),
+        F::U16 => (Some(16), "U16"),
+        F::U24 => (Some(24), "U24"),
+        F::U32 => (Some(32), "U32"),
+        F::U64 => (Some(64), "U64"),
+        F::F32 => (Some(32), "F32"),
+        F::F64 => (Some(64), "F64"),
+        _ => (None, "PCM"),
+    }
+}
+
+/// The config to open: the default's channels, native integer PCM in exclusive
+/// mode (matching or exceeding `source_bit_depth`) or f32 in shared mode, at
+/// the rate nearest `desired_sample_rate`.
 fn choose_config(
     caps: &DeviceCaps,
     desired_sample_rate: Option<u32>,
+    exclusive: bool,
+    source_bit_depth: Option<u32>,
 ) -> Result<cpal::SupportedStreamConfig, String> {
-    choose_config_for(caps, desired_sample_rate, SHARED_MODE_ONLY)
+    choose_config_for(
+        caps,
+        desired_sample_rate,
+        SHARED_MODE_ONLY,
+        exclusive,
+        source_bit_depth,
+    )
 }
 
 fn choose_config_for(
     caps: &DeviceCaps,
     desired_sample_rate: Option<u32>,
     shared_mode_only: bool,
+    exclusive: bool,
+    source_bit_depth: Option<u32>,
 ) -> Result<cpal::SupportedStreamConfig, String> {
     let default = caps.default;
     if shared_mode_only {
@@ -313,13 +386,7 @@ fn choose_config_for(
         return Ok(default);
     }
     let channels = default.channels();
-    let format = if caps.ranges.iter().any(|range| {
-        range.channels() == channels && range.sample_format() == cpal::SampleFormat::F32
-    }) {
-        cpal::SampleFormat::F32
-    } else {
-        default.sample_format()
-    };
+    let format = pick_preferred_format(caps, channels, exclusive, source_bit_depth);
     if !convertible(format) {
         return Err(format!("output device only takes {format} samples"));
     }
@@ -327,49 +394,186 @@ fn choose_config_for(
         return Ok(default);
     }
     let target = desired_sample_rate.unwrap_or(default.sample_rate());
+    let format_order = preferred_format_order(exclusive, source_bit_depth, default.sample_format());
 
     let mut best_config = None;
-    let mut best_distance = u32::MAX;
+    let mut best_key: Option<(u32, usize)> = None;
     for range in &caps.ranges {
-        if range.channels() != channels || range.sample_format() != format {
+        if range.channels() != channels || !convertible(range.sample_format()) {
             continue;
         }
+        let rank = format_order
+            .iter()
+            .position(|&fmt| fmt == range.sample_format())
+            .unwrap_or(format_order.len());
         let sample_rate = target.clamp(range.min_sample_rate(), range.max_sample_rate());
         let Some(config) = range.try_with_sample_rate(sample_rate) else {
             continue;
         };
-        let distance = sample_rate.abs_diff(target);
-        if distance < best_distance {
-            best_distance = distance;
+        let key = (sample_rate.abs_diff(target), rank);
+        if best_key.is_none_or(|best| key < best) {
+            best_key = Some(key);
             best_config = Some(config);
         }
     }
     Ok(best_config.unwrap_or(default))
 }
 
+fn preferred_format_order(
+    exclusive: bool,
+    source_bit_depth: Option<u32>,
+    default_format: cpal::SampleFormat,
+) -> Vec<cpal::SampleFormat> {
+    use cpal::SampleFormat as F;
+    let mut order = if exclusive {
+        match source_bit_depth {
+            Some(bits) if bits <= 16 => vec![F::I16, F::I24, F::I32, F::F32],
+            Some(bits) if bits <= 24 => vec![F::I24, F::I32, F::F32, F::I16],
+            _ => vec![F::I32, F::I24, F::F32, F::I16],
+        }
+    } else {
+        vec![F::F32]
+    };
+    if !order.contains(&default_format) {
+        order.push(default_format);
+    }
+    order
+}
+
+fn pick_preferred_format(
+    caps: &DeviceCaps,
+    channels: u16,
+    exclusive: bool,
+    source_bit_depth: Option<u32>,
+) -> cpal::SampleFormat {
+    let has = |fmt: cpal::SampleFormat| {
+        caps.ranges
+            .iter()
+            .any(|range| range.channels() == channels && range.sample_format() == fmt)
+    };
+    for fmt in preferred_format_order(exclusive, source_bit_depth, caps.default.sample_format()) {
+        if has(fmt) {
+            return fmt;
+        }
+    }
+    caps.default.sample_format()
+}
+
+/// Bit-exact symmetric `f32 -> i16` conversion matching Symphonia's `x as f32 / 32768.0`.
+#[inline]
+pub(crate) fn f32_to_i16_exact(sample: f32) -> i16 {
+    let s = if sample.is_finite() {
+        sample.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    (f64::from(s) * 32_768.0)
+        .round()
+        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+}
+
+/// Bit-exact symmetric `f32 -> i24` conversion matching Symphonia's `x as f32 / 8388608.0`.
+#[inline]
+pub(crate) fn f32_to_i24_exact(sample: f32) -> i32 {
+    let s = if sample.is_finite() {
+        sample.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    (f64::from(s) * 8_388_608.0)
+        .round()
+        .clamp(-8_388_608.0, 8_388_607.0) as i32
+}
+
+/// Bit-exact symmetric `f32 -> i32` conversion matching Symphonia's `x as f32 / 2147483648.0`.
+#[inline]
+pub(crate) fn f32_to_i32_exact(sample: f32) -> i32 {
+    let s = if sample.is_finite() {
+        sample.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    (f64::from(s) * 2_147_483_648.0)
+        .round()
+        .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
+}
+
 /// Write the engine's f32 samples into a device buffer of another format.
 fn write_converted(data: &mut cpal::Data, samples: &[f32]) {
-    fn fill<T: cpal::SizedSample + cpal::FromSample<f32>>(data: &mut cpal::Data, samples: &[f32]) {
+    fn fill_clamped<T: cpal::SizedSample + cpal::FromSample<f32>>(
+        data: &mut cpal::Data,
+        samples: &[f32],
+    ) {
         if let Some(out) = data.as_slice_mut::<T>() {
-            for (out, sample) in out.iter_mut().zip(samples) {
-                *out = T::from_sample(*sample);
+            for (out, &sample) in out.iter_mut().zip(samples) {
+                let s = if sample.is_finite() {
+                    sample.clamp(-1.0, 0.999_999_94)
+                } else {
+                    0.0
+                };
+                *out = T::from_sample(s);
             }
         }
     }
     use cpal::SampleFormat as F;
     match data.sample_format() {
-        F::I8 => fill::<i8>(data, samples),
-        F::I16 => fill::<i16>(data, samples),
-        F::I24 => fill::<cpal::I24>(data, samples),
-        F::I32 => fill::<i32>(data, samples),
-        F::I64 => fill::<i64>(data, samples),
-        F::U8 => fill::<u8>(data, samples),
-        F::U16 => fill::<u16>(data, samples),
-        F::U24 => fill::<cpal::U24>(data, samples),
-        F::U32 => fill::<u32>(data, samples),
-        F::U64 => fill::<u64>(data, samples),
-        F::F32 => fill::<f32>(data, samples),
-        F::F64 => fill::<f64>(data, samples),
+        F::I8 => fill_clamped::<i8>(data, samples),
+        F::I16 => {
+            if let Some(out) = data.as_slice_mut::<i16>() {
+                for (out, &sample) in out.iter_mut().zip(samples) {
+                    *out = f32_to_i16_exact(sample);
+                }
+            }
+        }
+        F::I24 => {
+            if let Some(out) = data.as_slice_mut::<cpal::I24>() {
+                for (out, &sample) in out.iter_mut().zip(samples) {
+                    let v = f32_to_i24_exact(sample);
+                    *out = cpal::I24::new(v).unwrap_or(cpal::I24::EQUILIBRIUM);
+                }
+            }
+        }
+        F::I32 => {
+            if let Some(out) = data.as_slice_mut::<i32>() {
+                for (out, &sample) in out.iter_mut().zip(samples) {
+                    *out = f32_to_i32_exact(sample);
+                }
+            }
+        }
+        F::I64 => fill_clamped::<i64>(data, samples),
+        F::U8 => fill_clamped::<u8>(data, samples),
+        F::U16 => fill_clamped::<u16>(data, samples),
+        F::U24 => {
+            if let Some(out) = data.as_slice_mut::<cpal::U24>() {
+                for (out, &sample) in out.iter_mut().zip(samples) {
+                    let s = if sample.is_finite() {
+                        sample.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let v = ((f64::from(s) + 1.0) * 8_388_608.0)
+                        .round()
+                        .clamp(0.0, 16_777_215.0) as i32;
+                    *out = cpal::U24::new(v).unwrap_or(cpal::U24::EQUILIBRIUM);
+                }
+            }
+        }
+        F::U32 => fill_clamped::<u32>(data, samples),
+        F::U64 => fill_clamped::<u64>(data, samples),
+        F::F32 => {
+            if let Some(out) = data.as_slice_mut::<f32>() {
+                for (out, &sample) in out.iter_mut().zip(samples) {
+                    *out = sample;
+                }
+            }
+        }
+        F::F64 => {
+            if let Some(out) = data.as_slice_mut::<f64>() {
+                for (out, &sample) in out.iter_mut().zip(samples) {
+                    *out = f64::from(sample);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -394,11 +598,53 @@ impl AudioSink for CpalSink {
 
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
         let caps = self.caps()?;
-        let supported = choose_config(&caps, desired_sample_rate)?;
-        let stream_config = Self::preferred_stream_config(&supported);
+        let supported = choose_config(
+            &caps,
+            desired_sample_rate,
+            self.exclusive(),
+            self.source_bit_depth,
+        )?;
+        let sample_format = supported.sample_format();
+        let (stream_config, buffer_frames) =
+            Self::preferred_stream_config(&supported, self.buffer_frames);
+        let (bit_depth, format_label) = sample_format_meta(sample_format);
+        let mode = if self.exclusive() {
+            #[cfg(target_os = "windows")]
+            {
+                OutputMode::WasapiExclusive
+            }
+            #[cfg(target_os = "macos")]
+            {
+                OutputMode::CoreAudioHog
+            }
+            #[cfg(target_os = "android")]
+            {
+                // cpal::aaudio opens AAUDIO_SHARING_MODE_SHARED; never misreport shared as exclusive.
+                OutputMode::Shared
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
+            {
+                OutputMode::AlsaHardware
+            }
+        } else {
+            OutputMode::Shared
+        };
+        #[cfg(target_os = "windows")]
+        let sample_rate = if self.exclusive() {
+            desired_sample_rate.unwrap_or(stream_config.sample_rate)
+        } else {
+            stream_config.sample_rate
+        };
+        #[cfg(not(target_os = "windows"))]
+        let sample_rate = stream_config.sample_rate;
+
         Ok(SinkConfig {
             channels: stream_config.channels as usize,
-            sample_rate: stream_config.sample_rate,
+            sample_rate,
+            bit_depth,
+            sample_format: format_label,
+            buffer_frames,
+            mode,
         })
     }
 
@@ -407,13 +653,142 @@ impl AudioSink for CpalSink {
         desired_sample_rate: Option<u32>,
         make_cb: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
-        let (caps, pick) = self.reacquire()?;
-        let supported = choose_config(&caps, desired_sample_rate)?;
+        #[cfg(target_os = "windows")]
+        {
+            if self.wasapi_exclusive.take().is_some() || self.exclusive() {
+                // Gone before the open below can fail, so a failure must not report it as live.
+                self.stream = None;
+                self.config = None;
+                self.running = false;
+            }
+            if self.exclusive() {
+                let (device, pick) = crate::output::pick_device(self.preferred.as_deref(), false)
+                    .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
+                let endpoint = (!pick.follows_default())
+                    .then(|| {
+                        device
+                            .id()
+                            .ok()
+                            .and_then(|id| id.id().strip_prefix("wasapi:").map(str::to_string))
+                    })
+                    .flatten();
+                self.device = device;
+                self.latency_micros
+                    .store(0, std::sync::atomic::Ordering::Relaxed);
+                match super::wasapi_exclusive::WasapiExclusiveStream::open(
+                    endpoint,
+                    desired_sample_rate,
+                    self.source_bit_depth,
+                    self.buffer_frames,
+                    make_cb,
+                    self.on_event.clone(),
+                    self.latency_micros.clone(),
+                ) {
+                    Ok((stream, config)) => {
+                        self.wasapi_exclusive = Some(stream);
+                        self.running = true;
+                        self.config = Some(config);
+                        self.route = crate::output::OutputRoute::of(&self.device, pick);
+                        self.pick = pick;
+                        return Ok(config);
+                    }
+                    Err(error) => {
+                        return Err(format!(
+                            "WASAPI exclusive open failed ({error}); disable exclusive output to share the device"
+                        ));
+                    }
+                }
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            self.stream = None;
+            self.coreaudio_hog = None;
+            if self.exclusive()
+                && let Some((device, _)) =
+                    crate::output::pick_device(self.preferred.as_deref(), false)
+                && let Ok(id) = device.id()
+            {
+                match super::coreaudio_exclusive::CoreAudioExclusiveHold::acquire(
+                    id.id(),
+                    desired_sample_rate,
+                ) {
+                    Ok(hold) => {
+                        self.coreaudio_hog = Some(hold);
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            "CoreAudio hog mode unavailable; sharing the chosen output"
+                        );
+                    }
+                }
+            }
+        }
+
+        let (caps, pick) = match self.reacquire() {
+            Ok(v) => v,
+            Err(err) => {
+                #[cfg(target_os = "macos")]
+                {
+                    self.coreaudio_hog = None;
+                }
+                return Err(err);
+            }
+        };
+        let effective_exclusive = pick == crate::output::Pick::Exclusive || {
+            #[cfg(target_os = "macos")]
+            {
+                self.coreaudio_hog.is_some()
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                false
+            }
+        };
+        let supported = match choose_config(
+            &caps,
+            desired_sample_rate,
+            effective_exclusive,
+            self.source_bit_depth,
+        ) {
+            Ok(v) => v,
+            Err(err) => {
+                #[cfg(target_os = "macos")]
+                {
+                    self.coreaudio_hog = None;
+                }
+                return Err(err);
+            }
+        };
         let sample_format = supported.sample_format();
-        let stream_config = Self::preferred_stream_config(&supported);
+        let (stream_config, buffer_frames) =
+            Self::preferred_stream_config(&supported, self.buffer_frames);
+        let (bit_depth, format_label) = sample_format_meta(sample_format);
+        let mode = if pick == crate::output::Pick::Exclusive {
+            OutputMode::AlsaHardware
+        } else {
+            #[cfg(target_os = "macos")]
+            {
+                if self.coreaudio_hog.is_some() {
+                    OutputMode::CoreAudioHog
+                } else {
+                    OutputMode::Shared
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                OutputMode::Shared
+            }
+        };
         let config = SinkConfig {
             channels: stream_config.channels as usize,
             sample_rate: stream_config.sample_rate,
+            bit_depth,
+            sample_format: format_label,
+            buffer_frames,
+            mode,
         };
 
         let mut data_cb = make_cb(config);
@@ -423,61 +798,72 @@ impl AudioSink for CpalSink {
 
         self.latency_micros
             .store(0, std::sync::atomic::Ordering::Relaxed);
-        let stream = self
-            .device
-            .build_output_stream_raw(
-                stream_config,
-                sample_format,
-                move |data: &mut cpal::Data, info: &cpal::OutputCallbackInfo| {
-                    let stamps = info.timestamp();
-                    if let Some(ahead) = stamps.playback.checked_duration_since(stamps.callback) {
-                        let sample = ahead.as_micros() as u64;
-                        let prior = latency_micros.load(std::sync::atomic::Ordering::Relaxed);
-                        let next = if prior == 0 {
-                            sample
-                        } else {
-                            (prior * 7 + sample) / 8
-                        };
-                        latency_micros.store(next, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    if let Some(out) = data.as_slice_mut::<f32>() {
-                        data_cb(out);
+        let stream = self.device.build_output_stream_raw(
+            stream_config,
+            sample_format,
+            move |data: &mut cpal::Data, info: &cpal::OutputCallbackInfo| {
+                let stamps = info.timestamp();
+                if let Some(ahead) = stamps.playback.checked_duration_since(stamps.callback) {
+                    let sample = ahead.as_micros() as u64;
+                    let prior = latency_micros.load(std::sync::atomic::Ordering::Relaxed);
+                    let next = if prior == 0 {
+                        sample
+                    } else {
+                        (prior * 7 + sample) / 8
+                    };
+                    latency_micros.store(next, std::sync::atomic::Ordering::Relaxed);
+                }
+                if let Some(out) = data.as_slice_mut::<f32>() {
+                    data_cb(out);
+                    return;
+                }
+                let len = data.len();
+                if scratch.len() < len {
+                    scratch.resize(len, 0.0);
+                }
+                let samples = &mut scratch[..len];
+                data_cb(samples);
+                write_converted(data, samples);
+            },
+            move |err: cpal::Error| {
+                let event = match err.kind() {
+                    cpal::ErrorKind::DeviceNotAvailable => SinkEvent::DeviceLost,
+
+                    cpal::ErrorKind::Xrun => {
+                        tracing::warn!("audio buffer underrun (recovered in place)");
                         return;
                     }
-                    let len = data.len();
-                    if scratch.len() < len {
-                        scratch.resize(len, 0.0);
+
+                    cpal::ErrorKind::DeviceChanged => {
+                        tracing::info!("audio stream rerouted by the backend");
+                        on_event(SinkEvent::Rerouted);
+                        return;
                     }
-                    let samples = &mut scratch[..len];
-                    data_cb(samples);
-                    write_converted(data, samples);
-                },
-                move |err: cpal::Error| {
-                    let event = match err.kind() {
-                        cpal::ErrorKind::DeviceNotAvailable => SinkEvent::DeviceLost,
 
-                        cpal::ErrorKind::Xrun => {
-                            tracing::warn!("audio buffer underrun (recovered in place)");
-                            return;
-                        }
-
-                        cpal::ErrorKind::DeviceChanged => {
-                            tracing::info!("audio stream rerouted by the backend");
-                            on_event(SinkEvent::Rerouted);
-                            return;
-                        }
-
-                        _ => SinkEvent::StreamStalled,
-                    };
-                    tracing::error!(error = %err, "cpal stream error");
-                    on_event(event);
-                },
-                None,
-            )
-            .map_err(|e| PlayerInitError::OutputStream(e).to_string())?;
-        stream
-            .play()
-            .map_err(|e| PlayerInitError::OutputStream(e).to_string())?;
+                    _ => SinkEvent::StreamStalled,
+                };
+                tracing::error!(error = %err, "cpal stream error");
+                on_event(event);
+            },
+            None,
+        );
+        let stream = match stream {
+            Ok(s) => s,
+            Err(e) => {
+                #[cfg(target_os = "macos")]
+                {
+                    self.coreaudio_hog = None;
+                }
+                return Err(PlayerInitError::OutputStream(e).to_string());
+            }
+        };
+        if let Err(e) = stream.play() {
+            #[cfg(target_os = "macos")]
+            {
+                self.coreaudio_hog = None;
+            }
+            return Err(PlayerInitError::OutputStream(e).to_string());
+        }
 
         self.stream = Some(stream);
         self.running = true;
@@ -492,6 +878,14 @@ impl AudioSink for CpalSink {
     }
 
     fn play(&mut self) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        if let Some(stream) = &self.wasapi_exclusive {
+            if !self.running {
+                stream.play()?;
+                self.running = true;
+            }
+            return Ok(());
+        }
         match &self.stream {
             Some(_) if self.running => Ok(()),
             Some(stream) => {
@@ -504,6 +898,12 @@ impl AudioSink for CpalSink {
     }
 
     fn pause(&mut self) {
+        #[cfg(target_os = "windows")]
+        if let Some(stream) = &self.wasapi_exclusive {
+            stream.pause();
+            self.running = false;
+            return;
+        }
         if let Some(stream) = &self.stream {
             let _ = stream.pause();
         }
@@ -512,6 +912,14 @@ impl AudioSink for CpalSink {
 
     fn close(&mut self) {
         self.stream = None;
+        #[cfg(target_os = "windows")]
+        {
+            self.wasapi_exclusive = None;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.coreaudio_hog = None;
+        }
         self.running = false;
         self.config = None;
     }
@@ -524,13 +932,16 @@ impl AudioSink for CpalSink {
         self.exclusive = exclusive;
     }
 
+    fn set_buffer_frames(&mut self, frames: u32) {
+        self.buffer_frames = frames;
+    }
+
+    fn set_source_bit_depth(&mut self, bits: Option<u32>) {
+        self.source_bit_depth = bits;
+    }
+
     fn exclusive(&self) -> bool {
-        self.exclusive
-            && self
-                .preferred
-                .as_deref()
-                .and_then(crate::output::exclusive_target)
-                .is_some()
+        self.exclusive && crate::output::can_open_exclusive(self.preferred.as_deref())
     }
 }
 
@@ -613,8 +1024,11 @@ mod tests {
             cpal::SampleFormat::F32,
             vec![range(2, 8_000, 192_000, cpal::SampleFormat::F32)],
         );
-        assert_eq!(choose_config_for(&caps, None, false).unwrap(), caps.default);
-        let at_source = choose_config_for(&caps, Some(44_100), false).unwrap();
+        assert_eq!(
+            choose_config_for(&caps, None, false, false, None).unwrap(),
+            caps.default
+        );
+        let at_source = choose_config_for(&caps, Some(44_100), false, false, None).unwrap();
         assert_eq!(at_source.sample_rate(), 44_100);
         assert_eq!(at_source.sample_format(), cpal::SampleFormat::F32);
     }
@@ -631,14 +1045,45 @@ mod tests {
                 range(2, 96_000, 96_000, cpal::SampleFormat::I32),
             ],
         );
-        let chosen = choose_config_for(&caps, Some(96_000), false).unwrap();
+        let chosen = choose_config_for(&caps, Some(96_000), false, true, Some(24)).unwrap();
         assert_eq!(chosen.sample_format(), cpal::SampleFormat::I32);
         assert_eq!(chosen.sample_rate(), 96_000);
         assert_eq!(
-            choose_config_for(&caps, Some(88_200), false)
+            choose_config_for(&caps, Some(88_200), false, true, Some(24))
                 .unwrap()
                 .sample_rate(),
             96_000
+        );
+    }
+
+    #[test]
+    fn exclusive_mode_prefers_native_integer_format_over_float() {
+        let caps = caps(
+            cpal::SampleFormat::F32,
+            vec![
+                range(2, 44_100, 192_000, cpal::SampleFormat::F32),
+                range(2, 44_100, 192_000, cpal::SampleFormat::I24),
+                range(2, 44_100, 192_000, cpal::SampleFormat::I32),
+                range(2, 44_100, 192_000, cpal::SampleFormat::I16),
+            ],
+        );
+        assert_eq!(
+            choose_config_for(&caps, Some(44_100), false, true, Some(16))
+                .unwrap()
+                .sample_format(),
+            cpal::SampleFormat::I16
+        );
+        assert_eq!(
+            choose_config_for(&caps, Some(96_000), false, true, Some(24))
+                .unwrap()
+                .sample_format(),
+            cpal::SampleFormat::I24
+        );
+        assert_eq!(
+            choose_config_for(&caps, Some(96_000), false, false, Some(24))
+                .unwrap()
+                .sample_format(),
+            cpal::SampleFormat::F32
         );
     }
 
@@ -649,11 +1094,11 @@ mod tests {
             vec![range(2, 8_000, 384_000, cpal::SampleFormat::F32)],
         );
         assert_eq!(
-            choose_config_for(&float_caps, Some(96_000), true).unwrap(),
+            choose_config_for(&float_caps, Some(96_000), true, false, None).unwrap(),
             float_caps.default
         );
         assert_eq!(
-            choose_config_for(&float_caps, Some(44_100), true).unwrap(),
+            choose_config_for(&float_caps, Some(44_100), true, false, None).unwrap(),
             float_caps.default
         );
 
@@ -665,7 +1110,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            choose_config_for(&pcm_caps, None, true).unwrap(),
+            choose_config_for(&pcm_caps, None, true, false, None).unwrap(),
             pcm_caps.default
         );
     }
@@ -676,7 +1121,49 @@ mod tests {
             cpal::SampleFormat::DsdU32,
             vec![range(2, 44_100, 44_100, cpal::SampleFormat::DsdU32)],
         );
-        assert!(choose_config_for(&caps, None, false).is_err());
-        assert!(choose_config_for(&caps, None, true).is_err());
+        assert!(choose_config_for(&caps, None, false, false, None).is_err());
+        assert!(choose_config_for(&caps, None, true, false, None).is_err());
+    }
+
+    #[test]
+    fn exclusive_mode_prioritizes_exact_sample_rate_over_narrower_format() {
+        let caps = caps(
+            cpal::SampleFormat::F32,
+            vec![
+                range(2, 44_100, 48_000, cpal::SampleFormat::I24),
+                range(2, 44_100, 192_000, cpal::SampleFormat::I32),
+            ],
+        );
+        let chosen = choose_config_for(&caps, Some(96_000), false, true, Some(24)).unwrap();
+        assert_eq!(chosen.sample_rate(), 96_000);
+        assert_eq!(chosen.sample_format(), cpal::SampleFormat::I32);
+    }
+
+    #[test]
+    fn pcm_conversion_round_trips_every_16bit_and_24bit_sample_bit_exactly() {
+        // Exhaustive check across all 65,536 16-bit PCM samples.
+        for sample in i16::MIN..=i16::MAX {
+            let decoded_f32 = f32::from(sample) / 32_768.0;
+            assert_eq!(f32_to_i16_exact(decoded_f32), sample);
+            assert_eq!(f32_to_i32_exact(decoded_f32) >> 16, i32::from(sample));
+        }
+        // Representative + boundary 24-bit PCM samples (IEEE 754 f32 represents all 24-bit ints exactly).
+        for sample in [
+            -8_388_608_i32,
+            -8_388_607,
+            -4_194_304,
+            -123_456,
+            -1,
+            0,
+            1,
+            123_456,
+            4_194_304,
+            8_388_606,
+            8_388_607,
+        ] {
+            let decoded_f32 = (sample as f32) / 8_388_608.0;
+            assert_eq!(f32_to_i24_exact(decoded_f32), sample);
+            assert_eq!(f32_to_i32_exact(decoded_f32) >> 8, sample);
+        }
     }
 }

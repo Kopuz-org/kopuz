@@ -26,6 +26,8 @@ pub enum PlaybackEdit {
     ReplayGain(ReplayGainSettings),
     DeviceChangeBehavior(DeviceChangeBehavior),
     SampleRateMode(SampleRateMode),
+    FixedSampleRate(u32),
+    AudioBufferFrames(u32),
     OutputDevice(Option<String>),
     ExclusiveOutput(bool),
     StreamQuality(StreamQuality),
@@ -413,6 +415,8 @@ impl Playback {
             PlaybackEdit::ReplayGain(value) => self.replay_gain = value,
             PlaybackEdit::DeviceChangeBehavior(value) => self.device_change_behavior = value,
             PlaybackEdit::SampleRateMode(value) => self.sample_rate_mode = value,
+            PlaybackEdit::FixedSampleRate(value) => self.fixed_sample_rate = value,
+            PlaybackEdit::AudioBufferFrames(value) => self.audio_buffer_frames = value,
             PlaybackEdit::OutputDevice(value) => self.output_device = value,
             PlaybackEdit::ExclusiveOutput(value) => self.exclusive_output = value,
             PlaybackEdit::StreamQuality(value) => self.stream_quality = value,
@@ -631,7 +635,9 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Playback(PlaybackEdit::DeviceChangeBehavior(
             DeviceChangeBehavior::Resume,
         )),
-        SettingsEdit::Playback(PlaybackEdit::SampleRateMode(SampleRateMode::Source)),
+        SettingsEdit::Playback(PlaybackEdit::SampleRateMode(SampleRateMode::Fixed)),
+        SettingsEdit::Playback(PlaybackEdit::FixedSampleRate(96_000)),
+        SettingsEdit::Playback(PlaybackEdit::AudioBufferFrames(512)),
         SettingsEdit::Playback(PlaybackEdit::OutputDevice(Some(
             "alsa:hw:CARD=0,DEV=0".into(),
         ))),
@@ -870,6 +876,9 @@ mod tests {
     fn validation_rejects_out_of_range_values() {
         for edit in [
             SettingsEdit::Playback(PlaybackEdit::CrossfadeSeconds(13)),
+            SettingsEdit::Playback(PlaybackEdit::FixedSampleRate(12_345)),
+            SettingsEdit::Playback(PlaybackEdit::AudioBufferFrames(64)),
+            SettingsEdit::Playback(PlaybackEdit::AudioBufferFrames(8192)),
             SettingsEdit::Playback(PlaybackEdit::VolumeScrollStep(0.0)),
             SettingsEdit::Playback(PlaybackEdit::VolumeScrollStep(0.75)),
             SettingsEdit::Playback(PlaybackEdit::VolumeScrollStep(f32::NAN)),

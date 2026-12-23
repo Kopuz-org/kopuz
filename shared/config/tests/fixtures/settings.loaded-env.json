@@ -1,4 +1,5 @@
 {
+  "audio_buffer_frames": 0,
   "auto_check_updates": true,
   "auto_fetch_covers": true,
   "autoplay_radio": false,
@@ -62,6 +63,7 @@
     "preset": "Custom"
   },
   "exclusive_output": false,
+  "fixed_sample_rate": 48000,
   "fullscreen_use_player_bar": false,
   "hub_remote_control_enabled": true,
   "hub_public_remote_control_enabled": false,

@@ -7,6 +7,7 @@
 //! callback owns its own state and never takes a lock (see `rt.rs`).
 
 mod actor;
+mod coreaudio_exclusive;
 mod deck;
 mod filter;
 mod mix;
@@ -14,6 +15,7 @@ mod rt;
 mod sink;
 #[cfg(test)]
 mod tests;
+mod wasapi_exclusive;
 mod worker;
 
 pub(crate) use actor::ActorMsg;
@@ -213,6 +215,10 @@ pub enum Command {
     },
     SetDeviceChangeBehavior(config::DeviceChangeBehavior),
     SetSampleRateMode(config::SampleRateMode),
+    /// Fixed output sample rate in Hz used when `SampleRateMode::Fixed` is active.
+    SetFixedSampleRate(u32),
+    /// Preferred output buffer size in frames (`0` = automatic).
+    SetAudioBufferFrames(u32),
     /// Move output to this cpal device id (`None`: the system default), rebuilding a live stream there.
     SetOutputDevice(Option<String>),
     /// Hold the chosen device's hardware path alone at each track's rate, rebuilding a live stream.
@@ -279,6 +285,8 @@ pub enum Event {
     },
     /// The sink moved to another device, or the one it holds was described anew.
     OutputChanged,
+    /// The live audio signal path changed (DSP, rate, buffer, volume, or mode).
+    SignalPathChanged,
     /// Moving the output cut off a live stream that cannot seek back in, so the
     /// controller loads it again, playing if `resume`.
     Interrupted {
@@ -348,6 +356,46 @@ pub struct FadingStatus {
     pub(crate) drift_micros: Arc<MixDrift>,
 }
 
+/// Live snapshot of every stage in the active audio pipeline.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SignalPath {
+    pub source_codec: String,
+    pub source_sample_rate: u32,
+    pub source_bit_depth: Option<u32>,
+    pub source_channels: u32,
+    pub resampled_to: Option<u32>,
+    pub replay_gain_db: Option<f32>,
+    pub eq_active: bool,
+    pub channel_mode: ChannelMode,
+    pub speed: f32,
+    pub volume: f32,
+    pub output_device: String,
+    pub output_mode: crate::output::OutputMode,
+    pub output_sample_rate: u32,
+    pub output_bit_depth: Option<u32>,
+    pub output_format: String,
+    pub buffer_frames: u32,
+    pub bit_perfect: bool,
+}
+
+impl SignalPath {
+    /// True only when audio reaches hardware in exclusive mode at the track's
+    /// exact native sample rate with no resampling, EQ, channel fold, speed
+    /// change, ReplayGain scaling, or software volume attenuation.
+    pub fn compute_bit_perfect(&self) -> bool {
+        self.output_mode.is_exclusive()
+            && self.source_sample_rate > 0
+            && self.output_sample_rate == self.source_sample_rate
+            && self.resampled_to.is_none()
+            && !self.eq_active
+            && self.channel_mode == ChannelMode::Stereo
+            && (self.speed - 1.0).abs() < 1e-4
+            && (self.volume - 1.0).abs() < 1e-4
+            && self.replay_gain_db.is_none_or(|db| db.abs() < 0.01)
+            && self.output_bit_depth.unwrap_or(32) >= self.source_bit_depth.unwrap_or(16)
+    }
+}
+
 /// Snapshot published by the actor; only a mix's drift takes a short lock. Position is exact on demand:
 /// `base` is set at load/seek time and `played` is advanced by the audio
 /// callback, so readers don't see tick-rate quantization.
@@ -371,6 +419,7 @@ pub struct EngineStatus {
     pub(crate) speed_permille: u32,
     pub(crate) output_latency_micros: Arc<AtomicU64>,
     pub(crate) output: Option<Arc<crate::output::OutputRoute>>,
+    pub(crate) signal_path: Option<Arc<SignalPath>>,
 }
 
 pub(crate) const SPEED_NORMAL: u32 = 1_000;
@@ -421,12 +470,18 @@ impl EngineStatus {
             speed_permille: SPEED_NORMAL,
             output_latency_micros: Arc::new(AtomicU64::new(0)),
             output: None,
+            signal_path: None,
         }
     }
 
     /// Where the sink plays now; `None` until it first resolves a device.
     pub fn output(&self) -> Option<&crate::output::OutputRoute> {
         self.output.as_deref()
+    }
+
+    /// Active audio pipeline stages for the currently loaded track, if any.
+    pub fn signal_path(&self) -> Option<&SignalPath> {
+        self.signal_path.as_deref()
     }
 
     /// Output buffer plus device latency, zero when the backend won't say.
@@ -469,5 +524,75 @@ impl EngineStatus {
             self.speed_permille,
             fading.duration,
         ))
+    }
+}
+
+#[cfg(test)]
+mod signal_path_tests {
+    use super::*;
+    use crate::output::OutputMode;
+
+    fn pure_path() -> SignalPath {
+        SignalPath {
+            source_codec: "FLAC".into(),
+            source_sample_rate: 96_000,
+            source_bit_depth: Some(24),
+            source_channels: 2,
+            resampled_to: None,
+            replay_gain_db: None,
+            eq_active: false,
+            channel_mode: ChannelMode::Stereo,
+            speed: 1.0,
+            volume: 1.0,
+            output_device: "USB DAC".into(),
+            output_mode: OutputMode::AlsaHardware,
+            output_sample_rate: 96_000,
+            output_bit_depth: Some(24),
+            output_format: "S24".into(),
+            buffer_frames: 512,
+            bit_perfect: false,
+        }
+    }
+
+    #[test]
+    fn bit_perfect_requires_exclusive_native_rate_and_untouched_dsp() {
+        let pure = pure_path();
+        assert!(pure.compute_bit_perfect());
+
+        for mode in [
+            OutputMode::WasapiExclusive,
+            OutputMode::CoreAudioHog,
+            OutputMode::AlsaHardware,
+            OutputMode::AndroidExclusive,
+        ] {
+            let mut p = pure.clone();
+            p.output_mode = mode;
+            assert!(p.compute_bit_perfect(), "{mode:?}");
+        }
+
+        let mut shared = pure.clone();
+        shared.output_mode = OutputMode::Shared;
+        assert!(!shared.compute_bit_perfect());
+
+        let mut resampled = pure.clone();
+        resampled.output_sample_rate = 48_000;
+        resampled.resampled_to = Some(48_000);
+        assert!(!resampled.compute_bit_perfect());
+
+        let mut attenuated = pure.clone();
+        attenuated.volume = 0.8;
+        assert!(!attenuated.compute_bit_perfect());
+
+        let mut with_eq = pure.clone();
+        with_eq.eq_active = true;
+        assert!(!with_eq.compute_bit_perfect());
+
+        let mut with_rg = pure.clone();
+        with_rg.replay_gain_db = Some(-3.5);
+        assert!(!with_rg.compute_bit_perfect());
+
+        let mut truncated = pure.clone();
+        truncated.output_bit_depth = Some(16);
+        assert!(!truncated.compute_bit_perfect());
     }
 }

@@ -341,6 +341,14 @@ impl Player {
         self.engine.send(Command::SetExclusiveOutput(exclusive));
     }
 
+    pub fn set_fixed_sample_rate(&self, rate: u32) {
+        self.engine.send(Command::SetFixedSampleRate(rate));
+    }
+
+    pub fn set_audio_buffer_frames(&self, frames: u32) {
+        self.engine.send(Command::SetAudioBufferFrames(frames));
+    }
+
     pub fn update_metadata(&mut self, token: u64, meta: NowPlayingMeta) {
         if let Some((_, incoming)) = self
             .incoming
@@ -390,6 +398,11 @@ impl Player {
     /// The device audio goes to now; [`crate::engine::Event::OutputChanged`] marks a move.
     pub fn output_route(&self) -> Option<crate::output::OutputRoute> {
         self.status().output().cloned()
+    }
+
+    /// Active audio signal path for the loaded track, including bit-perfect status.
+    pub fn signal_path(&self) -> Option<crate::engine::SignalPath> {
+        self.status().signal_path().cloned()
     }
 
     /// The outgoing (fading) session's live position during a crossfade, if one

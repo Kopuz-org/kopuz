@@ -262,8 +262,10 @@ impl RtState {
                 ramp_frames,
             );
             let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
-            for sample in data[..read].iter_mut() {
-                *sample *= volume;
+            if (volume - 1.0).abs() > f32::EPSILON {
+                for sample in data[..read].iter_mut() {
+                    *sample *= volume;
+                }
             }
         }
         data[read..].fill(0.0);

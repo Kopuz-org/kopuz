@@ -16,10 +16,7 @@ use crate::wire::track_info;
 
 mod ahead;
 
-const TEST_CONFIG: SinkConfig = SinkConfig {
-    channels: 2,
-    sample_rate: 44_100,
-};
+const TEST_CONFIG: SinkConfig = SinkConfig::basic(2, 44_100);
 
 #[derive(Default)]
 struct FakeSinkState {
@@ -53,10 +50,10 @@ struct FakeSink(FakeSinkHandle);
 
 impl AudioSink for FakeSink {
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
-        Ok(SinkConfig {
-            channels: TEST_CONFIG.channels,
-            sample_rate: desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
-        })
+        Ok(SinkConfig::basic(
+            TEST_CONFIG.channels,
+            desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
+        ))
     }
 
     fn open(

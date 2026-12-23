@@ -194,6 +194,9 @@ struct Session {
     duration: Duration,
     seekable: bool,
     source_sample_rate: Option<u32>,
+    source_codec: String,
+    source_bit_depth: Option<u32>,
+    source_channels: Option<u32>,
     eof: bool,
     ended: bool,
     /// Ring generation, bumped on every seek. The worker echoes it on `Eof`
@@ -230,6 +233,9 @@ struct Pending {
 
 struct Probed {
     source_sample_rate: Option<u32>,
+    source_codec: String,
+    source_bit_depth: Option<u32>,
+    source_channels: Option<u32>,
     seekable: bool,
     replay_gain: ReplayGainInfo,
     at: Instant,
@@ -303,6 +309,8 @@ struct Actor {
     channel_mode: ChannelMode,
     device_change_behavior: config::DeviceChangeBehavior,
     sample_rate_mode: config::SampleRateMode,
+    fixed_sample_rate: u32,
+    audio_buffer_frames: u32,
 
     rt_tx: Option<Sender<RtCmd>>,
     retire_rx: Option<Receiver<Retired>>,
@@ -335,6 +343,8 @@ struct Actor {
     /// the rebuild on the next tick past it instead of dropping the signal.
     /// Carries the strongest `device_lost` seen while deferred.
     pending_device_rebuild: Option<bool>,
+    /// Whether the coalesced rebuild was asked for, not suffered.
+    pending_rebuild_deliberate: bool,
     /// Generation of the most recently started crossfade; a `FadeComplete`
     /// carrying an older one raced the start of this fade and is ignored
     /// (the ring epoch's analogue for fades).
@@ -367,6 +377,8 @@ impl Actor {
             channel_mode: ChannelMode::Stereo,
             device_change_behavior: config::DeviceChangeBehavior::Resume,
             sample_rate_mode: config::SampleRateMode::System,
+            fixed_sample_rate: config::DEFAULT_FIXED_SAMPLE_RATE,
+            audio_buffer_frames: 0,
             rt_tx: None,
             retire_rx: None,
             current: None,
@@ -382,6 +394,7 @@ impl Actor {
             last_output_rebuild: None,
             rt_rings_outstanding: 0,
             pending_device_rebuild: None,
+            pending_rebuild_deliberate: false,
             fade_generation: 0,
             shutting_down: false,
         }
@@ -502,15 +515,21 @@ impl Actor {
                 let gain = volume_gain(volume);
                 self.volume
                     .store(super::rt::volume_bits(gain), Ordering::Relaxed);
+                self.publish();
             }
-            Command::SetSpeed(speed) => self.handle_speed(speed),
+            Command::SetSpeed(speed) => {
+                self.handle_speed(speed);
+                self.publish();
+            }
             Command::SetChannelMode(mode) => {
                 self.channel_mode = mode;
                 self.send_rt(RtCmd::SetChannelMode(mode));
+                self.publish();
             }
             Command::SetEqualizer(settings) => {
                 self.eq_settings = settings.clone();
                 self.send_rt(RtCmd::SetEqualizer(settings));
+                self.publish();
             }
             Command::SetReplayGain(settings) => {
                 self.replay_gain_settings = settings;
@@ -535,6 +554,7 @@ impl Actor {
                         Ordering::Relaxed,
                     );
                 }
+                self.publish();
             }
             Command::SetAlbumContext {
                 token,
@@ -566,6 +586,7 @@ impl Actor {
                         Ordering::Relaxed,
                     );
                 }
+                self.publish();
             }
             Command::SetDeviceChangeBehavior(behavior) => {
                 self.device_change_behavior = behavior;
@@ -574,6 +595,30 @@ impl Actor {
                 // Takes effect on the next track start or stream rebuild; the
                 // live stream keeps its rate to avoid an audible glitch now.
                 self.sample_rate_mode = mode;
+            }
+            Command::SetFixedSampleRate(rate) => {
+                let changed = self.fixed_sample_rate != rate;
+                self.fixed_sample_rate = rate;
+                if changed
+                    && self.sample_rate_mode == config::SampleRateMode::Fixed
+                    && self.parked.is_none()
+                    && self.sink.config().is_some()
+                {
+                    self.reopen_for_settings();
+                }
+            }
+            Command::SetAudioBufferFrames(frames) => {
+                let changed = self.audio_buffer_frames != frames;
+                self.audio_buffer_frames = frames;
+                match &mut self.parked {
+                    Some(parked) => parked.set_buffer_frames(frames),
+                    None => {
+                        self.sink.set_buffer_frames(frames);
+                        if changed && self.sink.config().is_some() {
+                            self.reopen_for_settings();
+                        }
+                    }
+                }
             }
             Command::SetOutputDevice(device) => {
                 // Picking one of this machine's outputs brings the output home from a target.
@@ -678,6 +723,9 @@ impl Actor {
             WorkerMsg::Ready {
                 token,
                 source_sample_rate,
+                source_codec,
+                source_bit_depth,
+                source_channels,
                 seekable,
                 replay_gain,
             } => {
@@ -691,6 +739,9 @@ impl Actor {
                 };
                 pending.probed = Some(Probed {
                     source_sample_rate,
+                    source_codec,
+                    source_bit_depth,
+                    source_channels,
                     seekable,
                     replay_gain,
                     at: Instant::now(),
@@ -797,12 +848,6 @@ impl Actor {
 
     /// A probed source is ready: decide crossfade vs immediate and start it.
     fn start_session(&mut self, pending: Pending, probed: Probed) {
-        let Probed {
-            source_sample_rate,
-            seekable,
-            replay_gain,
-            ..
-        } = probed;
         let Pending { plan, reply, .. } = pending;
         if let Some(mix) = plan.mix.as_ref()
             && self.mix_ready(mix).is_none()
@@ -813,7 +858,7 @@ impl Actor {
         }
         let token = plan.token;
 
-        match self.try_start_session(plan, source_sample_rate, seekable, replay_gain) {
+        match self.try_start_session(plan, probed) {
             Ok(outcome) => {
                 // Publish before resolving the reply so a caller that reads
                 // status right after awaiting sees the new session.
@@ -851,10 +896,17 @@ impl Actor {
     fn try_start_session(
         &mut self,
         plan: StartPlan,
-        source_sample_rate: Option<u32>,
-        seekable: bool,
-        replay_gain: ReplayGainInfo,
+        probed: Probed,
     ) -> Result<LoadOutcome, String> {
+        let Probed {
+            source_sample_rate,
+            source_codec,
+            source_bit_depth,
+            source_channels,
+            seekable,
+            replay_gain,
+            ..
+        } = probed;
         let StartPlan {
             token,
             worker,
@@ -936,6 +988,7 @@ impl Actor {
             // start leaves the prior track playing (matching the failed-load
             // contract) instead of half-torn-down state under a stale status.
             let desired_rate = self.desired_output_rate(source_sample_rate);
+            self.sink.set_source_bit_depth(source_bit_depth);
             let desired_config = match self.sink.probe_config(desired_rate) {
                 Ok(config) => config,
                 Err(e) => return Err(self.abort_start(worker, e)),
@@ -1012,6 +1065,9 @@ impl Actor {
             duration,
             seekable,
             source_sample_rate,
+            source_codec,
+            source_bit_depth,
+            source_channels,
             eof: false,
             ended: false,
             ring_epoch: 0,
@@ -1437,6 +1493,11 @@ impl Actor {
         gone.close();
     }
 
+    /// Reopen the output for a changed setting: a live stream reloads, as on a move, instead of failing.
+    fn reopen_for_settings(&mut self) {
+        self.handle_device_error(false, true);
+    }
+
     /// The output stream died (device unplugged, format lost), or is `moving`
     /// to another sink. Rebuild it and resume the current session at its last
     /// position via the seek protocol. False when a target refused to open,
@@ -1452,9 +1513,11 @@ impl Actor {
         {
             self.pending_device_rebuild =
                 Some(self.pending_device_rebuild.unwrap_or(false) | device_lost);
+            self.pending_rebuild_deliberate |= moving;
             return true;
         }
         self.pending_device_rebuild = None;
+        self.pending_rebuild_deliberate = false;
         self.last_output_rebuild = Some(Instant::now());
 
         let was_playing = self.current.is_some() && !self.paused.load(Ordering::Relaxed);
@@ -1564,7 +1627,7 @@ impl Actor {
                 .last_output_rebuild
                 .is_none_or(|at| at.elapsed() >= Duration::from_millis(500))
         {
-            self.handle_device_error(device_lost, false);
+            self.handle_device_error(device_lost, self.pending_rebuild_deliberate);
         }
         self.reap_rt_retired();
         self.start_probed();
@@ -1819,23 +1882,64 @@ impl Actor {
             self.output = route.map(Arc::new);
         }
         let output = self.output.clone();
+        let speed_permille = self.speed.load(Ordering::Relaxed);
         let status = match &self.current {
-            Some(current) => EngineStatus {
-                token: current.token,
-                phase,
-                paused,
-                duration: current.duration,
-                pending_token,
-                fading,
-                base_micros: current.base_micros,
-                played_samples: current.played.clone(),
-                drift_micros: current.drift.clone(),
-                channels,
-                sample_rate,
-                speed_permille: self.speed.load(Ordering::Relaxed),
-                output_latency_micros,
-                output,
-            },
+            Some(current) => {
+                let source_rate = current.source_sample_rate.unwrap_or(sample_rate);
+                let effective_src =
+                    ((u64::from(source_rate) * u64::from(speed_permille)) / 1_000) as u32;
+                let resampled_to =
+                    (sample_rate > 0 && effective_src > 0 && effective_src != sample_rate)
+                        .then_some(sample_rate);
+                let linear_rg = f32::from_bits(current.gain.load(Ordering::Relaxed));
+                let replay_gain_db = (linear_rg > 0.0 && (linear_rg - 1.0).abs() >= 1e-4)
+                    .then(|| 20.0 * linear_rg.log10());
+                let linear_vol = f32::from_bits(self.volume.load(Ordering::Relaxed));
+                let mut signal = super::SignalPath {
+                    source_codec: current.source_codec.clone(),
+                    source_sample_rate: source_rate,
+                    source_bit_depth: current.source_bit_depth,
+                    source_channels: current.source_channels.unwrap_or(channels),
+                    resampled_to,
+                    replay_gain_db,
+                    eq_active: self.eq_settings.enabled,
+                    channel_mode: self.channel_mode,
+                    speed: speed_permille as f32 / 1000.0,
+                    volume: linear_vol,
+                    output_device: output
+                        .as_ref()
+                        .map(|route| route.name.clone())
+                        .unwrap_or_default(),
+                    output_mode: config.map(|c| c.mode).unwrap_or_default(),
+                    output_sample_rate: sample_rate,
+                    output_bit_depth: config.and_then(|c| c.bit_depth),
+                    output_format: config
+                        .map(|c| c.sample_format.to_string())
+                        .unwrap_or_default(),
+                    buffer_frames: config.map(|c| c.buffer_frames).unwrap_or(0),
+                    bit_perfect: false,
+                };
+                signal.bit_perfect = signal.compute_bit_perfect()
+                    && signal.source_channels == channels
+                    && self.fading.is_none();
+                EngineStatus {
+                    token: current.token,
+                    phase,
+                    paused,
+                    duration: current.duration,
+                    pending_token,
+                    fading,
+                    base_micros: current.base_micros,
+                    played_samples: current.played.clone(),
+                    drift_micros: current.drift.clone(),
+                    channels,
+                    sample_rate,
+                    speed_permille,
+                    output_latency_micros,
+                    output,
+                    signal_path: Some(Arc::new(signal)),
+                }
+            }
             None => EngineStatus {
                 token: self.last_token,
                 phase,
@@ -1848,9 +1952,10 @@ impl Actor {
                 drift_micros: Arc::default(),
                 channels: 0,
                 sample_rate: 0,
-                speed_permille: self.speed.load(Ordering::Relaxed),
+                speed_permille,
                 output_latency_micros,
                 output,
+                signal_path: None,
             },
         };
         self.status.store(Arc::new(status));
@@ -1900,8 +2005,9 @@ impl Actor {
         }
     }
 
-    /// The rate to ask the sink for: the source's native rate in Source mode,
-    /// `None` (device default) in System mode, where the worker resamples.
+    /// The rate to ask the sink for: the source's native rate in exclusive or
+    /// Source mode, `fixed_sample_rate` in Fixed mode, or `None` (device
+    /// default) in System mode, where the worker resamples.
     fn desired_output_rate(&self, source_sample_rate: Option<u32>) -> Option<u32> {
         // Nothing mixes behind a held hardware device, so it plays each track at its own rate.
         if self.sink.exclusive() {
@@ -1909,6 +2015,7 @@ impl Actor {
         }
         match self.sample_rate_mode {
             config::SampleRateMode::Source => source_sample_rate,
+            config::SampleRateMode::Fixed => Some(self.fixed_sample_rate),
             config::SampleRateMode::System => None,
         }
     }
@@ -2013,6 +2120,9 @@ fn volume_gain(volume: f32) -> f32 {
     let v = volume.clamp(0.0, 1.0);
     if v <= 0.0 {
         return 0.0;
+    }
+    if v >= 1.0 {
+        return 1.0;
     }
     const RANGE_DB: f32 = 30.0;
     let base = 10.0_f32.powf(RANGE_DB / 20.0);
