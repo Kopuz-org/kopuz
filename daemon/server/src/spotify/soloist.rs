@@ -525,7 +525,11 @@ impl Updates {
                         Some("playback_changed" | "track_changed" | "position_sync" | "device_changed") => {
                             self.send(json!({"command":"get_state"})).await?;
                         }
-                        Some("queue_changed") => self.set_picks(autoplay_picks(&event)),
+                        Some("queue_changed") => {
+                            self.set_picks(autoplay_picks(&event));
+                            // The report this brings is what tells the session to look at them.
+                            self.send(json!({"command":"get_state"})).await?;
+                        }
                         Some("playback_state") => {
                             if self.finished
                                 && self.playback.is_none()
@@ -891,10 +895,10 @@ mod tests {
             ] {
                 ws.send(Message::text(event.to_string())).await.unwrap();
             }
-            for _ in 0..2 {
+            for expected in ["get_state", "pause", "pause"] {
                 assert_eq!(
                     receive(ws.next().await).unwrap().unwrap()["command"],
-                    "pause"
+                    expected
                 );
             }
             // Once it is paused, what someone picks on another device plays.

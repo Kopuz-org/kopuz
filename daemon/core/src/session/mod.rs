@@ -2100,12 +2100,7 @@ impl Session {
             .map(|track| track.id.key().into_owned())
             .collect();
         let recent = played[played.len().saturating_sub(RADIO_RECENT)..].to_vec();
-        let mut picks = self
-            .external
-            .as_ref()
-            .map(|external| external.player.picks())
-            .unwrap_or_default();
-        picks.retain(|track| !played.iter().any(|key| *key == track.id.key()));
+        let picks = self.unplayed_picks();
         let materializer = self.materializer.clone();
         let tx = self.cmd_tx.clone();
         let queue_rev = self.queue_rev;
@@ -2147,7 +2142,31 @@ impl Session {
         }));
     }
 
-    /// Dropped when the queue changed or something started playing meanwhile.
+    /// Queue an integration's picks while its last track still plays, so they show as up next.
+    fn autoplay_ahead(&mut self) {
+        if !self.settings.playback.autoplay_radio || self.radio_feed.is_some() {
+            return;
+        }
+        let gate = self.offline_gate();
+        let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
+        if self.model.peek_next_where(playable) == NextOutcome::EndOfQueue
+            && !self.unplayed_picks().is_empty()
+        {
+            self.start_autoplay();
+        }
+    }
+
+    fn unplayed_picks(&self) -> Vec<Track> {
+        let Some(external) = self.external.as_ref() else {
+            return Vec::new();
+        };
+        let mut picks = external.player.picks();
+        picks.retain(|pick| !self.model.items().iter().any(|track| track.id == pick.id));
+        picks
+    }
+
+    /// Dropped when the queue changed meanwhile, or the engine started something. An
+    /// integration still on its last track only gets the songs queued behind it.
     fn handle_autoplay_radio(
         &mut self,
         queue_rev: u64,
@@ -2156,8 +2175,9 @@ impl Session {
         state_tx: &watch::Sender<PlayerState>,
     ) {
         self.autoplay_task = None;
+        let ended = self.intent == PlaybackIntent::Stopped;
         if queue_rev != self.queue_rev
-            || self.intent != PlaybackIntent::Stopped
+            || (!ended && self.external.is_none())
             || self
                 .model
                 .current_track()
@@ -2187,7 +2207,8 @@ impl Session {
         // From here it tops itself up like any radio queue.
         self.set_radio_feed(page.more);
         let mut candidate = self.model.clone();
-        if let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, None))
+        if ended
+            && let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, None))
             && let Err(error) = self.start_immediate_load(candidate, idx)
         {
             tracing::warn!(%error, "autoplay radio would not start");
@@ -2500,6 +2521,9 @@ impl Session {
             } else if let Err(error) = self.play_next(false, state_tx) {
                 tracing::warn!(%error, "advancing after an external track failed");
             }
+        }
+        if report.playing && !report.completed {
+            self.autoplay_ahead();
         }
         self.push_external_now_playing();
         self.publish(state_tx, false);

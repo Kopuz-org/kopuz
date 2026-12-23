@@ -3003,24 +3003,31 @@ async fn a_run_out_queue_goes_on_with_what_the_integration_would_play() {
         .player_command(PlayerCommand::Play)
         .await
         .expect("command accepted");
-    for completed in [false, true] {
-        harness.api.session.report_external(crate::ExternalReport {
-            track: Some(external_track("remote")),
-            position_ms: 1000,
-            playing: !completed,
-            completed,
-            ..Default::default()
-        });
-    }
+    let report = |completed: bool| crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: !completed,
+        completed,
+        ..Default::default()
+    };
+    harness.api.session.report_external(report(false));
+    let state = wait_state(&harness.api, "the picks up next", |state| {
+        state.queue.length == 3
+    })
+    .await;
+    assert_eq!(state.queue.index, Some(0), "the song keeps playing");
+    assert_eq!(
+        queue_titles(&harness.api).await,
+        ["remote", "picked-1", "picked-2"],
+        "the playing song is not queued again"
+    );
+    assert!(!stub.calls().iter().any(|call| call == "load:picked-1"));
+
+    harness.api.session.report_external(report(true));
     wait_state(&harness.api, "the first pick", |state| {
         state.queue.index == Some(1)
     })
     .await;
-    assert_eq!(
-        queue_titles(&harness.api).await,
-        ["remote", "picked-1", "picked-2"],
-        "the song that ended is not queued again"
-    );
     assert!(stub.calls().iter().any(|call| call == "load:picked-1"));
 }
 
