@@ -25,7 +25,7 @@ FocusScope {
         }
     }
     function step(event) {
-        if (event.modifiers !== Qt.NoModifier) return 0
+        if (!Nav.plain(event)) return 0
         if (vertical) return event.key === Qt.Key_Up ? -1 : event.key === Qt.Key_Down ? 1 : 0
         const dir = LayoutMirroring.enabled ? -1 : 1
         return event.key === Qt.Key_Left ? -dir : event.key === Qt.Key_Right ? dir : 0

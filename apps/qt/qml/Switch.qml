@@ -17,6 +17,7 @@ Loader {
             palette.buttonText: Theme.m3onSurface
             checked: control.checked
             Accessible.name: control.label
+            Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Space
             onToggled: {
                 const next = checked
                 checked = Qt.binding(() => control.checked)

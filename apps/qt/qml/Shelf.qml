@@ -131,7 +131,7 @@ ColumnLayout {
             highlight: FocusHighlight { view: list }
             Accessible.role: Accessible.List
             Accessible.name: shelf.title
-            Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || event.modifiers === Qt.NoModifier &&
+            Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || Nav.plain(event) &&
                 [Qt.Key_Left, Qt.Key_Right, Qt.Key_Return, Qt.Key_Enter].includes(event.key)
             Keys.onReturnPressed: event => Nav.activateRow(currentItem, event.modifiers)
             Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)

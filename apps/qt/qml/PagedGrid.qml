@@ -121,7 +121,7 @@ GridView {
         else
             Nav.activateRow(currentItem, modifiers)
     }
-    Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || printable(event) || (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers === Qt.NoModifier
+    Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || printable(event) || (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && Nav.plain(event)
     Keys.onReturnPressed: event => grid.activate(event.modifiers)
     Keys.onEnterPressed: event => grid.activate(event.modifiers)
     Keys.onMenuPressed: Nav.rowMenu(currentItem)

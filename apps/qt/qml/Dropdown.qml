@@ -54,6 +54,7 @@ Item {
             palette.highlight: Theme.primaryIndicator
             text: menuButton.text
             Accessible.role: Accessible.ComboBox
+            Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Space
             leftPadding: LayoutMirroring.enabled ? 32 : 12
             rightPadding: LayoutMirroring.enabled ? 12 : 32
             contentItem: AppText {

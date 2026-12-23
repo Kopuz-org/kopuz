@@ -81,9 +81,9 @@ Item {
                     Accessible.onIncreaseAction: bands.adjust(band.index, band.gain + 0.5)
                     Accessible.onDecreaseAction: bands.adjust(band.index, band.gain - 0.5)
                     Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event)
-                        || (event.modifiers === Qt.NoModifier && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key))
+                        || (Nav.plain(event) && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key))
                     Keys.onPressed: event => {
-                        if (event.modifiers !== Qt.NoModifier) return
+                        if (!Nav.plain(event)) return
                         if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
                             const forward = (event.key === Qt.Key_Right) !== LayoutMirroring.enabled
                             const next = Math.max(0, Math.min(9, band.index + (forward ? 1 : -1)))

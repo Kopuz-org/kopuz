@@ -48,9 +48,9 @@ Rectangle {
                         focusable: segment.selected || (!segment.index && !group.options.some(item => item.value === group.value))
                         Accessible.checked: segment.selected
                         Keys.onShortcutOverride: event => event.accepted = isPress(event) || Nav.boundary(event)
-                            || (event.modifiers === Qt.NoModifier && [Qt.Key_Left, Qt.Key_Right].includes(event.key))
+                            || (Nav.plain(event) && [Qt.Key_Left, Qt.Key_Right].includes(event.key))
                         Keys.onPressed: event => {
-                            if (event.modifiers !== Qt.NoModifier) return
+                            if (!Nav.plain(event)) return
                             let next = segment.index
                             const direction = LayoutMirroring.enabled ? -1 : 1
                             if (event.key === Qt.Key_Left) next -= direction

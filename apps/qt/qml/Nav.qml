@@ -320,8 +320,13 @@ QtObject {
         })
     }
 
+    // macOS reports its arrow keys as keypad keys.
+    function plain(event) {
+        return (event.modifiers & ~Qt.KeypadModifier) === 0
+    }
+
     function boundary(event) {
-        return event.modifiers === Qt.NoModifier && (event.key === Qt.Key_Home || event.key === Qt.Key_End)
+        return plain(event) && (event.key === Qt.Key_Home || event.key === Qt.Key_End)
     }
 
     function jump(view, last) {

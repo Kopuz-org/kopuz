@@ -45,7 +45,7 @@ MouseArea {
             stateLayer.activated()
     }
     function isPress(event) {
-        return (event.modifiers & ~Qt.KeypadModifier) === 0 &&
+        return Nav.plain(event) &&
             ((event.key === Qt.Key_Space && role !== Accessible.PageTab) || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
     }
 

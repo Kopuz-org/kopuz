@@ -277,13 +277,15 @@ ApplicationWindow {
         model: Commands.list
         delegate: Shortcut {
             required property var modelData
-            sequences: modelData.keys
+            // Qt leaves Cmd with an arrow to the app, but in a field it moves the cursor.
+            sequences: window.typing ? modelData.keys.filter(key => !["Ctrl+Left", "Ctrl+Right"].includes(key)) : modelData.keys
+            autoRepeat: /^(player\.(seek|volume)|view\.zoom)/.test(modelData.id)
             context: Qt.ApplicationShortcut
-            enabled: Store.connected && !window.setupOpen && !shortcutsSheet.recording && modelData.keys.length > 0 && (modelData.typing !== false || (!window.typing && !window.popupOpen)) && !commandPalette.opened
+            enabled: Store.connected && !window.setupOpen && !shortcutsSheet.recording && modelData.keys.length > 0 && (modelData.typing !== false || !window.typing) && (!window.popupOpen || modelData.typing !== false && /^(player\.|view\.zoom|app\.palette)/.test(modelData.id)) && !commandPalette.opened
             onActivated: Commands.run(modelData.id)
         }
     }
-    readonly property bool popupOpen: Nav.openPopups > 0 || libraryPopup.opened || menu.opened || editor.opened || ask.opened || shortcutsSheet.opened || uploader.opened || playlistDetails.opened
+    readonly property bool popupOpen: Nav.openPopups > 0
 
     Shortcut {
         sequence: "Ctrl+B"

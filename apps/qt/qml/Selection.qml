@@ -228,6 +228,7 @@ QtObject {
     function handles(event) {
         return (event.key === Qt.Key_D && event.modifiers === Qt.ControlModifier)
             || (event.key === Qt.Key_Delete && (canDelete || !!remove))
+            || (event.key === Qt.Key_Backspace && !!remove)
     }
 
     function key(event, index) {

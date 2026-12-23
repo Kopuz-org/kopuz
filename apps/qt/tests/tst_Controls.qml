@@ -11,6 +11,7 @@ TestCase {
     height: 560
 
     Component { id: options; Menu {} }
+    Component { id: spy; SignalSpy { signalName: "moved" } }
     Component { id: slider; WavySlider { wavy: true } }
 
 
@@ -92,6 +93,18 @@ TestCase {
         area.disabled = true
         mouseClick(area, 20, 20, Qt.LeftButton)
         compare(area.activations, 2)
+    }
+
+    function test_arrowKeys() {
+        const view = createTemporaryObject(slider, test, { value: 0.5 })
+        const moves = createTemporaryObject(spy, test, { target: view })
+        view.forceActiveFocus()
+        // Cocoa marks the arrows as keypad keys.
+        keyClick(Qt.Key_Right, Qt.KeypadModifier)
+        compare(moves.count, 1)
+        verify(moves.signalArguments[0][0] > 0.5)
+        keyClick(Qt.Key_Right, Qt.ControlModifier | Qt.KeypadModifier)
+        compare(moves.count, 1)
     }
 
     function test_reduced_motion() {

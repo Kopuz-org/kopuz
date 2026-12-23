@@ -40,9 +40,9 @@ Item {
         committed(bounded)
     }
 
-    Keys.onShortcutOverride: event => event.accepted = event.modifiers === Qt.NoModifier && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown].indexOf(event.key) >= 0
+    Keys.onShortcutOverride: event => event.accepted = Nav.plain(event) && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown].indexOf(event.key) >= 0
     Keys.onPressed: event => {
-        if (slider.disabled || event.modifiers !== Qt.NoModifier)
+        if (slider.disabled || !Nav.plain(event))
             return
         const now = Math.max(0, Math.min(1, slider.value))
         let next

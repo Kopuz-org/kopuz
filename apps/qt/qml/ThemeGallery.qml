@@ -43,7 +43,7 @@ Dialog {
             event.accepted = true
             Nav.jump(grid, event.key === Qt.Key_End)
         }
-        Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || event.modifiers === Qt.NoModifier &&
+        Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || Nav.plain(event) &&
             [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)
         Keys.onReturnPressed: gallery.choose(currentIndex)
         Keys.onEnterPressed: gallery.choose(currentIndex)
