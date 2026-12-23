@@ -9,7 +9,6 @@ Flickable {
     property real gap: 32
     property alias scrollEdges: indicator.edges
     property alias headerInset: indicator.headerInset
-    readonly property bool scrolledUnder: indicator.edges.before
     readonly property real controls: Nav.floatingInset
 
     contentWidth: width

@@ -365,7 +365,6 @@ Item {
     property color secondaryContainer: scheme.secondaryContainer || "#4a4458"
     property color m3onSecondaryContainer: readable(scheme.onSecondaryContainer || "#e8def8", secondaryContainer)
     property color tertiary: scheme.tertiary || "#efb8c8"
-    property color m3onTertiary: readable(scheme.onTertiary || "#492532", tertiary)
     property color tertiaryContainer: scheme.tertiaryContainer || "#633b48"
     property color m3onTertiaryContainer: readable(scheme.onTertiaryContainer || "#ffd8e4", tertiaryContainer)
     readonly property color warning: readable("#efad42", textGround, 3)
@@ -485,7 +484,6 @@ Item {
     readonly property Curves curve: Curves {}
     component Curves: QtObject {
         readonly property var emphasized: [0.05, 0, 2 / 15, 0.06, 1 / 6, 0.4, 5 / 24, 0.82, 0.25, 1, 1, 1]
-        readonly property var emphasizedAccel: [0.3, 0, 0.8, 0.15, 1, 1]
         readonly property var emphasizedDecel: [0.05, 0.7, 0.1, 1, 1, 1]
         readonly property var standard: [0.2, 0, 0, 1, 1, 1]
         readonly property var standardAccel: [0.3, 0, 1, 1, 1, 1]

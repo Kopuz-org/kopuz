@@ -101,6 +101,7 @@ ColumnLayout {
     }
 
     SettingsCard {
+        id: queueCard
         visible: !!jam.room
         readonly property bool canControl: !!jam.room && (jam.room.isHost || jam.room.policy === "JAM_CONTROL_POLICY_EVERYONE")
         readonly property bool canQueue: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
@@ -108,7 +109,7 @@ ColumnLayout {
         title: Api.t("hub_jam_queue")
         footer: jam.room && queue.length === 0 ? Api.t("mac_nothing_queued") : ""
         Repeater {
-            model: jam.room && jam.room.playback && jam.room.playback.queue ? jam.room.playback.queue : []
+            model: queueCard.queue
             delegate: SettingRow {
                 id: entry
                 required property var modelData
@@ -117,14 +118,14 @@ ColumnLayout {
                 title: (current ? "▶  " : "") + modelData.title
                 subtitle: modelData.addedByName ? modelData.artist + "  ·  " + modelData.addedByName : modelData.artist
                 IconButton {
-                    visible: !!jam.room && (jam.room.isHost || jam.room.policy === "JAM_CONTROL_POLICY_EVERYONE")
+                    visible: queueCard.canControl
                     icon: "play"
                     size: 36
                     tip: Api.t("play")
                     onClicked: Api.call("JamSetPlayback", { currentIndex: entry.index, playing: true, positionMs: 0 }, () => Hub.loadJam())
                 }
                 IconButton {
-                    visible: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
+                    visible: queueCard.canQueue
                     icon: "close"
                     size: 36
                     tip: Api.t("remove")
@@ -133,7 +134,7 @@ ColumnLayout {
             }
         }
         SettingRow {
-            visible: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
+            visible: queueCard.canQueue
             title: Api.t("hub_jam_add_current")
             TextButton {
                 kind: "tonal"
