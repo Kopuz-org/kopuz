@@ -144,17 +144,27 @@ impl SpotifySink {
         })
     }
 
+    /// The Connect devices that are this app: its browser player and its Soloist.
+    async fn own_devices(&self) -> Vec<String> {
+        let browser = self.with_state(|state| state.device.clone());
+        let soloist = match self.session.sources().active.server_id() {
+            Some(source) => server::spotify::soloist::device_id(source).await,
+            None => None,
+        };
+        browser.into_iter().chain(soloist).collect()
+    }
+
     /// The devices the account can play on, for a picker.
     pub async fn devices(&self) -> Result<Vec<ExternalDevice>, ApiError> {
         let access = self.require_access()?;
-        let own = self.with_state(|state| state.device.clone());
+        let own = self.own_devices().await;
         let selected = self.with_state(|state| state.selected.clone());
         let devices = server::spotify::api::devices(&access)
             .await
             .map_err(crate::sources::source_error)?;
         Ok(devices
             .into_iter()
-            .filter(|device| Some(&device.id) != own.as_ref())
+            .filter(|device| !own.contains(&device.id))
             .map(|device| ExternalDevice {
                 active: selected.as_deref() == Some(device.id.as_str()) || device.is_active,
                 id: device.id,
@@ -809,11 +819,11 @@ impl SpotifySink {
                 let Some(access) = sink.access() else {
                     continue;
                 };
-                let own = sink.with_state(|state| state.device.clone());
+                let own = sink.own_devices().await;
                 if let Ok(Some(state)) = server::spotify::api::player_state(&access).await
                     && state.is_playing
                     && let Some(device) = state.device_id
-                    && Some(&device) != own.as_ref()
+                    && !own.contains(&device)
                 {
                     sink.adopt(device);
                 }

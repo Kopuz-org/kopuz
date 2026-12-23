@@ -66,6 +66,14 @@ pub async fn delete_profile(source: &str) -> std::io::Result<()> {
     }
 }
 
+/// The Connect device the Soloist kopuz runs for `source` appears as, once it has run.
+pub async fn device_id(source: &str) -> Option<String> {
+    let id = tokio::fs::read_to_string(profile(source).join(".device_id"))
+        .await
+        .ok()?;
+    Some(id.trim().to_owned()).filter(|id| !id.is_empty())
+}
+
 impl Launcher {
     /// Stop the Soloist kopuz started. One left running holds its profile, and the next cannot start.
     pub async fn stop(&mut self) {
