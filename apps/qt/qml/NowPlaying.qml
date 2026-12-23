@@ -277,6 +277,8 @@ Rectangle {
                 spacing: Theme.unit
                 Link {
                     objectName: "sheetArtist"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
                     horizontalAlignment: Text.AlignRight
                     text: player.song?.artist || ""
                     onOpen: Nav.openArtistOf(player.song)
@@ -288,6 +290,8 @@ Rectangle {
                 }
                 Link {
                     objectName: "sheetAlbum"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
                     clickable: !!player.song?.albumId
                     text: player.song?.album || ""
                     onOpen: if (player.song?.albumId) Nav.openAlbum(player.song.albumId, player.song.album)
@@ -382,6 +386,7 @@ Rectangle {
                 anchors.fill: parent
                 kind: player.side
                 sheet: true
+                cornerRadius: pane.radius
                 stacked: player.stacked
                 onLeft: player.onLeft
                 lyricSize: Theme.font.headline * player.zoom

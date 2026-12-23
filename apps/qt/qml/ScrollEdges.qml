@@ -13,6 +13,7 @@ Item {
     property real barInset: 0
     property real leadingInset: 0
     property real sideInset: 0
+    property real endRadius: 0
     readonly property string policy: Theme.material ? "material"
         : Theme.system && Desktop.plasma ? "breeze"
         : Theme.system && Desktop.gnome ? "adwaita" : "kopuz"
@@ -50,6 +51,8 @@ Item {
         x: end ? parent.width - width : 0
         y: end ? parent.height - height : 0
         rotation: end ? 180 : 0
+        topLeftRadius: end ? edges.endRadius : 0
+        topRightRadius: topLeftRadius
         gradient: Gradient {
             orientation: edges.horizontal ? Gradient.Horizontal : Gradient.Vertical
             GradientStop { position: 0; color: edges.surface }

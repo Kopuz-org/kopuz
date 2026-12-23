@@ -8,6 +8,7 @@ Item {
     LayoutMirroring.childrenInherit: true
     required property string kind
     property bool sheet: false
+    property real cornerRadius: 0
     property bool onLeft: false
     property bool stacked: false
     property real lyricSize: Theme.font.title
@@ -15,6 +16,12 @@ Item {
     readonly property var current: kind === "lyrics" ? words.item : kind === "panels" ? plugins.item : queue.item
     signal chosen(string tab)
     signal fold()
+    Binding {
+        target: panel.current?.scrollEdges ?? null
+        property: "endRadius"
+        value: panel.cornerRadius
+        when: !!panel.current?.scrollEdges
+    }
     readonly property var pluginTabs: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").map(panel => ({
         label: panel.title, value: JSON.stringify([panel.plugin, panel.id])
     }))

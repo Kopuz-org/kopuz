@@ -68,6 +68,7 @@ PaneSlot {
         PlayerPanel {
             anchors.fill: parent
             kind: side.kind
+            cornerRadius: side.standalone ? surface.radius : 0
             onChosen: tab => Nav.openDock(tab)
         }
     }

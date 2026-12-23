@@ -47,6 +47,15 @@ TestCase {
         compare(LyricTimeline.cursor(line, 775), 5.5)
         compare(LyricTimeline.cursor(line, 2000), 7)
     }
+    function test_missing() {
+        Store.track = { key: "instrumental" }
+        const view = createTemporaryObject(panel, test)
+        tryVerify(() => calls().length === 1)
+        calls()[0].fail({ code: 5, message: "no lyrics found" })
+        compare(LyricTimeline.failure, "")
+        verify(!LyricTimeline.loading)
+        verify(!view.lines.length)
+    }
     function test_reconnect() {
         Store.track = { kind: "TRACK_KIND_RADIO", key: "station" }
         const view = createTemporaryObject(panel, test)

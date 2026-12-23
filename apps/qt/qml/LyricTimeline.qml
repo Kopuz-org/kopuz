@@ -59,7 +59,8 @@ QtObject {
             timeline.loading = false
         }, error => {
             if (serial !== timeline.generation) return
-            timeline.failure = error.message || Api.t("lyrics_load_failed")
+            // NOT_FOUND is the normal answer for a song without lyrics.
+            timeline.failure = error.code === 5 ? "" : error.message || Api.t("lyrics_load_failed")
             timeline.loading = false
             timeline.stranded = !timeline.connected || error.code === 14
             timeline.lines = []
