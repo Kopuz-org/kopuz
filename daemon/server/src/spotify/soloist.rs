@@ -1,4 +1,5 @@
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -20,6 +21,8 @@ const EXPIRED: &str = "Spotify Soloist expired. Install the latest version.";
 const EXPIRED_CODE: i32 = 10;
 /// How long after a track ends another one starting is Spotify's autoplay, not someone's choice.
 const AUTOPLAY_GUARD: Duration = Duration::from_secs(10);
+/// How early Spotify may move on to a track of its own, the longest crossfade it offers.
+const CROSSFADE_LIMIT: Duration = Duration::from_secs(12);
 const CLOSED: &str = "Lost the connection to Spotify Soloist. Try playing again.";
 
 type Socket = WebSocketStream<TcpStream>;
@@ -27,7 +30,11 @@ type Socket = WebSocketStream<TcpStream>;
 #[derive(Clone)]
 pub struct Soloist {
     commands: mpsc::Sender<Value>,
+    picks: Picks,
 }
+
+/// What Spotify would play once kopuz's track ends, in its order.
+type Picks = Arc<Mutex<Vec<Track>>>;
 
 pub struct Updates {
     socket: Socket,
@@ -35,6 +42,9 @@ pub struct Updates {
     playback: Option<Playback>,
     /// The track that just ended, and when. Spotify follows it with one of its own choosing.
     ended: Option<(String, Instant)>,
+    /// A track has ended here, so one that plays unasked was picked in Spotify and is worth showing.
+    finished: bool,
+    picks: Picks,
     pub paired: bool,
 }
 
@@ -255,13 +265,19 @@ async fn handshake(stream: TcpStream) -> Result<(Soloist, Updates), &'static str
     }
     let paired = hello["logged_in"].as_bool().ok_or(SETUP)?;
     let (tx, commands) = mpsc::channel(32);
+    let picks = Picks::default();
     Ok((
-        Soloist { commands: tx },
+        Soloist {
+            commands: tx,
+            picks: picks.clone(),
+        },
         Updates {
             socket,
             commands,
             playback: None,
             ended: None,
+            finished: false,
+            picks,
             paired,
         },
     ))
@@ -289,6 +305,13 @@ impl Soloist {
 
     pub async fn play(&self, uri: &str) -> Result<(), &'static str> {
         self.send(json!({"command":"play","uri":uri})).await
+    }
+
+    pub fn picks(&self) -> Vec<Track> {
+        match self.picks.lock() {
+            Ok(picks) => picks.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
     }
 
     pub async fn activate(&self) -> Result<(), &'static str> {
@@ -426,11 +449,30 @@ impl Updates {
         Ok(true)
     }
 
+    fn set_picks(&self, tracks: Vec<Track>) {
+        match self.picks.lock() {
+            Ok(mut picks) => *picks = tracks,
+            Err(poisoned) => *poisoned.into_inner() = tracks,
+        }
+    }
+
+    /// The pick Spotify already moved on to has left its queue, so it goes back in front.
+    fn restore_first_pick(&self, event: &Value, ended: &Track) {
+        let Some(first) = parse_entry(&event["item"]).filter(|track| track.id != ended.id) else {
+            return;
+        };
+        match self.picks.lock() {
+            Ok(mut picks) => picks.insert(0, first),
+            Err(poisoned) => poisoned.into_inner().insert(0, first),
+        }
+    }
+
     async fn dispatch(&mut self, command: Value) -> Result<(), &'static str> {
         if command["command"] == "activate" || command["command"] == "play" {
             self.ended = None;
         }
         if let Some(uri) = command["uri"].as_str() {
+            self.set_picks(Vec::new());
             self.playback = Some(Playback {
                 requested: Some((uri.to_string(), Instant::now())),
                 ..Default::default()
@@ -483,10 +525,20 @@ impl Updates {
                         Some("playback_changed" | "track_changed" | "position_sync" | "device_changed") => {
                             self.send(json!({"command":"get_state"})).await?;
                         }
+                        Some("queue_changed") => self.set_picks(autoplay_picks(&event)),
                         Some("playback_state") => {
+                            if self.finished
+                                && self.playback.is_none()
+                                && self.ended.is_none()
+                                && event["status"] == "playing"
+                            {
+                                self.playback = Some(Playback::default());
+                            }
                             if let Some(update) = self.playback.as_mut().and_then(|playback| playback.snapshot(&event)) {
                                 if update.completed {
                                     self.playback = None;
+                                    self.finished = true;
+                                    self.restore_first_pick(&event, &update.track);
                                     self.ended = Some((
                                         format!("spotify:track:{}", update.track.id.key()),
                                         Instant::now(),
@@ -533,9 +585,12 @@ impl Playback {
             .current
             .as_ref()
             .is_some_and(|t| Some(t.id.key().as_ref()) != id);
-        let near_end = self
-            .end
-            .is_some_and(|end| end <= Instant::now() + Duration::from_millis(700));
+        // Kopuz asks for one track at a time, so a change it did not ask for this late is Spotify moving on.
+        let margin = match changed {
+            true => CROSSFADE_LIMIT,
+            false => Duration::from_millis(700),
+        };
+        let near_end = self.end.is_some_and(|end| end <= Instant::now() + margin);
         let duration = item["decorations"]["playback"]["duration_ms"]
             .as_u64()
             .unwrap_or_default();
@@ -570,6 +625,20 @@ impl Playback {
             completed: false,
         })
     }
+}
+
+fn autoplay_picks(event: &Value) -> Vec<Track> {
+    event["upcoming"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["source"] == "autoplay")
+        .filter_map(|entry| parse_entry(&entry["item"]))
+        .collect()
+}
+
+fn parse_entry(item: &Value) -> Option<Track> {
+    parse_item(item, item["uri"].as_str()?.strip_prefix("spotify:track:")?)
 }
 
 fn parse_item(item: &Value, id: &str) -> Option<Track> {
@@ -652,6 +721,26 @@ mod tests {
         assert!(playback.snapshot(&idle).is_none());
     }
 
+    #[test]
+    fn spotify_moving_on_during_its_crossfade_ends_the_track() {
+        let mut playback = Playback::default();
+        let long = |id: &str, ms: u64| {
+            let mut event = state(id, "playing", ms);
+            event["item"]["decorations"]["playback"]["duration_ms"] = json!(200_000);
+            event
+        };
+        playback.snapshot(&long("asked", 192_000)).unwrap();
+        let done = playback.snapshot(&long("spotifys-own", 0)).unwrap();
+        assert!(done.completed);
+        assert_eq!(done.track.id.key(), "asked");
+
+        let mut playback = Playback::default();
+        playback.snapshot(&long("asked", 60_000)).unwrap();
+        let picked = playback.snapshot(&long("picked-elsewhere", 0)).unwrap();
+        assert!(!picked.completed);
+        assert_eq!(picked.track.id.key(), "picked-elsewhere");
+    }
+
     async fn peer(logged_in: bool) -> (Socket, Result<(Soloist, Updates), &'static str>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let stream = TcpStream::connect(listener.local_addr().unwrap())
@@ -711,12 +800,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_song_picked_after_spotify_went_idle_is_left_alone() {
+    async fn a_song_picked_after_spotify_went_idle_is_shown_and_left_alone() {
         let (mut ws, connection) = peer(true).await;
         let (local, mut updates) = connection.unwrap();
         let task = tokio::spawn(async move {
             assert!(!updates.next().await.unwrap().unwrap().completed);
             assert!(updates.next().await.unwrap().unwrap().completed);
+            let picked = updates.next().await.unwrap().unwrap();
+            assert_eq!(picked.track.id.key(), "picked");
             let _ = updates.next().await;
         });
         local.play("spotify:track:last").await.unwrap();
@@ -744,6 +835,7 @@ mod tests {
         timeout(Duration::from_secs(5), async {
             let (mut ws, connection) = peer(true).await;
             let (local, mut updates) = connection.unwrap();
+            let listener = local.clone();
             let task = tokio::spawn(async move {
                 let first = updates.next().await.unwrap().unwrap();
                 assert_eq!(first.track.id.key(), "wanted");
@@ -751,6 +843,12 @@ mod tests {
                 let done = updates.next().await.unwrap().unwrap();
                 assert!(done.completed);
                 assert_eq!(done.track.id.key(), "wanted");
+                let picks = listener.picks();
+                let keys: Vec<_> = picks.iter().map(|track| track.id.key()).collect();
+                assert_eq!(keys, ["autoplay", "second"]);
+                let chosen = updates.next().await.unwrap().unwrap();
+                assert_eq!(chosen.track.id.key(), "chosen");
+                assert!(chosen.playing);
                 assert_eq!(updates.next().await.err(), Some(CLOSED));
             });
             ws.send(Message::text(state("old", "playing", 10).to_string()))
@@ -782,6 +880,10 @@ mod tests {
             // Spotify announces its next track as buffering, and may play it despite the first pause.
             for event in [
                 state("wanted", "playing", 9900),
+                json!({"type":"queue_changed", "upcoming":[
+                    {"source":"autoplay", "item":state("second", "", 0)["item"]},
+                    {"source":"queue", "item":state("queued-in-spotify", "", 0)["item"]}
+                ]}),
                 state("autoplay", "buffering", 0),
                 state("autoplay", "playing", 0),
                 state("autoplay", "paused", 0),

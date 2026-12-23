@@ -1007,6 +1007,14 @@ impl ExternalPlayer for SpotifySink {
         Ok(())
     }
 
+    fn picks(&self) -> Vec<Track> {
+        self.with_state(|state| {
+            let local = state.local.as_ref().filter(|_| state.selected.is_none())?;
+            Some(local.picks())
+        })
+        .unwrap_or_default()
+    }
+
     async fn stop(&self) -> Result<(), ApiError> {
         let local = self.with_state(|state| {
             state.pending_uri = None;

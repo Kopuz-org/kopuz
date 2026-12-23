@@ -117,8 +117,8 @@ pub trait QueueMaterializer: Send + Sync {
         false
     }
 
-    /// Make a restored queue's rows addressable by key, since some were listed once and never stored.
-    fn register_restored(&self, _tracks: &[Track]) {}
+    /// Make queue rows addressable by key when no listing served them: a restored queue's, or an integration's picks.
+    fn register_unlisted(&self, _tracks: &[Track]) {}
 }
 
 /// Durable playback bookkeeping: recents on commit, listen counts once a
@@ -1781,7 +1781,7 @@ impl Session {
             playing,
         } = *replaced;
         snapshot.progress_secs = position_ms / 1000;
-        self.materializer.register_restored(&snapshot.queue);
+        self.materializer.register_unlisted(&snapshot.queue);
         let mut ack = self.handle_restore(snapshot, state_tx)?;
         if let Some(pending) = self.pending_resume.as_mut() {
             pending.position_ms = position_ms;
@@ -1947,6 +1947,14 @@ impl Session {
                 self.pending_transition = None;
                 self.set_intent(PlaybackIntent::Stopped);
                 self.player.pause();
+                // One still mid-track would play on past the end of the queue.
+                if self
+                    .external
+                    .as_ref()
+                    .is_some_and(|external| external.completed_key.is_none())
+                {
+                    self.dispatch_external(PlayerCommand::Pause);
+                }
                 if self.phase != ApiPhase::Ended {
                     self.phase = ApiPhase::Paused;
                 }
@@ -2055,7 +2063,8 @@ impl Session {
 
     /// The mix is a network round trip, so it is fetched off the actor and
     /// lands as a command. A plugin that provides radio is asked first, since
-    /// the person turned it on; the source's own radio is the fallback.
+    /// the person turned it on; then what an integration would play next, and
+    /// last the source's own radio.
     fn start_autoplay(&mut self) {
         let radio = self
             .active_source
@@ -2091,16 +2100,29 @@ impl Session {
             .map(|track| track.id.key().into_owned())
             .collect();
         let recent = played[played.len().saturating_sub(RADIO_RECENT)..].to_vec();
+        let mut picks = self
+            .external
+            .as_ref()
+            .map(|external| external.player.picks())
+            .unwrap_or_default();
+        picks.retain(|track| !played.iter().any(|key| *key == track.id.key()));
         let materializer = self.materializer.clone();
         let tx = self.cmd_tx.clone();
         let queue_rev = self.queue_rev;
         self.autoplay_task = Some(tokio::spawn(async move {
             let from_plugin = materializer.plugin_radio(&seed, &recent).await;
-            if !from_plugin.is_empty() || !radio {
+            let picked = match from_plugin.is_empty() {
+                true => {
+                    materializer.register_unlisted(&picks);
+                    picks
+                }
+                false => from_plugin,
+            };
+            if !picked.is_empty() || !radio {
                 let _ = tx.send(SessionCmd::AutoplayRadio {
                     queue_rev,
                     seed,
-                    result: Ok(RadioPage::last(from_plugin)),
+                    result: Ok(RadioPage::last(picked)),
                 });
                 return;
             }
@@ -2761,7 +2783,7 @@ impl Session {
             }
             None => (db::QueueSnapshot::default(), false),
         };
-        self.materializer.register_restored(&resumed.queue);
+        self.materializer.register_unlisted(&resumed.queue);
         let _ = self.handle_restore(resumed, state_tx);
         self.queue_unread = unread;
     }

@@ -1064,7 +1064,7 @@ impl QueueMaterializer for LibraryService {
             .is_some_and(|plugins| plugins.transitions_read_audio())
     }
 
-    fn register_restored(&self, tracks: &[Track]) {
+    fn register_unlisted(&self, tracks: &[Track]) {
         self.register_transient(tracks);
     }
 }

@@ -2789,6 +2789,12 @@ impl crate::external::ExternalPlayer for StubExternal {
         self.record("stop");
         Ok(())
     }
+
+    fn picks(&self) -> Vec<Track> {
+        ["remote", "picked-1", "picked-2"]
+            .map(external_track)
+            .into()
+    }
 }
 
 fn external_track(title: &str) -> Track {
@@ -2976,6 +2982,84 @@ async fn playing_after_an_integration_finished_starts_the_queues_track_again() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(loads(), before);
     assert!(stub.calls().iter().any(|call| call == "resume"));
+}
+
+#[tokio::test]
+async fn a_run_out_queue_goes_on_with_what_the_integration_would_play() {
+    let harness = harness(|config| config.playback.autoplay_radio = true);
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    for completed in [false, true] {
+        harness.api.session.report_external(crate::ExternalReport {
+            track: Some(external_track("remote")),
+            position_ms: 1000,
+            playing: !completed,
+            completed,
+            ..Default::default()
+        });
+    }
+    wait_state(&harness.api, "the first pick", |state| {
+        state.queue.index == Some(1)
+    })
+    .await;
+    assert_eq!(
+        queue_titles(&harness.api).await,
+        ["remote", "picked-1", "picked-2"],
+        "the song that ended is not queued again"
+    );
+    assert!(stub.calls().iter().any(|call| call == "load:picked-1"));
+}
+
+#[tokio::test]
+async fn skipping_the_last_song_pauses_the_integration() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    harness.api.session.report_external(crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: true,
+        ..Default::default()
+    });
+    wait_state(&harness.api, "playing", |state| {
+        state.phase == ApiPhase::Playing
+    })
+    .await;
+    harness
+        .api
+        .player_command(PlayerCommand::Next)
+        .await
+        .expect("command accepted");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(stub.calls().iter().any(|call| call == "pause"));
 }
 
 /// An integration has no mute of its own: muting sends volume zero, unmuting the level back.
