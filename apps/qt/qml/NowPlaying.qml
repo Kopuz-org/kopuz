@@ -122,9 +122,10 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.leftMargin: player.inset
-        anchors.rightMargin: player.inset
-        anchors.bottomMargin: player.inset
+        readonly property real beside: player.stacked ? 0 : layout.extent
+        anchors.leftMargin: player.inset + (player.onLeft ? beside : 0)
+        anchors.rightMargin: player.inset + (player.onLeft ? 0 : beside)
+        anchors.bottomMargin: player.inset + (player.stacked ? layout.extent : 0)
         height: Math.min(220, Math.max(88, player.height * 0.26))
         active: player.showVisualizer && !player.radialVisualizer && player.visible
         sourceComponent: Visualizer {
