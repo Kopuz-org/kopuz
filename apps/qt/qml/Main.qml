@@ -61,6 +61,8 @@ ApplicationWindow {
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
     readonly property bool macTitlebar: !!desktopHints.macTitlebar && !compactWindow.active
     readonly property real trafficLights: macTitlebar && visibility !== Window.FullScreen ? 80 : 0
+    readonly property real titlebarHeight: Nav.nowPlaying && full.anchors.topMargin === 0 && full.item
+        ? full.item.titlebarHeight : toolbar.height * uiScale
     flags: Qt.Window | (macTitlebar ? Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
         : Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
     font.family: Theme.interfaceFont
@@ -474,14 +476,6 @@ ApplicationWindow {
         height: toolbar.height * window.uiScale
         color: Theme.material ? stack.currentItem?.scrollEdges?.headerTone ?? Theme.surface : Theme.surface
         Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
-        Rectangle {
-            visible: !Theme.material && !(Desktop.gnome && window.customTitle)
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 1
-            color: Theme.outlineVariant
-        }
     }
 
     GridLayout {
@@ -933,7 +927,7 @@ ApplicationWindow {
     property var normalGeometry: null
     function restoreGeometry(pref) {
         geometryRestored = true
-        if (shot.path || compactWindow.saved) return
+        if (shot.path || compactWindow.saved || Daemon.page.split(",").includes("minimum")) return
         if (!pref) {
             if (!wayland && screen) {
                 x = screen.virtualX + Math.max(0, Math.round((screen.width - width) / 2))

@@ -31,6 +31,7 @@ Rectangle {
     readonly property real artLimit: ({ small: 260, medium: 380, large: 520, xl: 740 })[UiPrefs.values.heroSize] || Infinity
     readonly property real zoom: Store.nowPlayingScale * Math.max(1, Math.min(1.4, height / 900))
     readonly property real inset: Math.min(Theme.spacing.large, width / 40)
+    readonly property real titlebarHeight: 2 * closeButton.y + closeButton.height
     readonly property bool tight: column.height < Theme.font.normal * 43
     readonly property real buttonSize: tight ? Theme.toolbarButton : Theme.spacing.large * 2
     readonly property bool showVisualizer: UiPrefs.values.visualizer !== "off"

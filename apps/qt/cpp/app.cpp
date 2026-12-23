@@ -6,6 +6,7 @@
 #include <QtCore/QTimer>
 #include <QtGui/QWindow>
 #include <QtQml/QQmlProperty>
+#include <CoreGraphics/CGGeometry.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #endif
@@ -48,6 +49,54 @@ namespace {
 QQmlApplicationEngine *g_engine = nullptr;
 
 #ifdef Q_OS_MACOS
+CGRect nativeFrame(id object)
+{
+#ifdef __x86_64__
+    CGRect frame;
+    reinterpret_cast<void (*)(CGRect *, id, SEL)>(objc_msgSend_stret)(&frame, object, sel_registerName("frame"));
+    return frame;
+#else
+    return reinterpret_cast<CGRect (*)(id, SEL)>(objc_msgSend)(object, sel_registerName("frame"));
+#endif
+}
+
+// AppKit pins the traffic lights to the top of a standard titlebar. Grow their
+// container to the height of our own bar so they sit on its center line.
+void centerTrafficLights(id nsWindow, double height)
+{
+    if (height <= 0)
+        return;
+    using MsgId = id (*)(id, SEL);
+    auto parent = [](id view) {
+        return reinterpret_cast<MsgId>(objc_msgSend)(view, sel_registerName("superview"));
+    };
+    id container = nil;
+    for (long button = 0; button < 3; ++button) {
+        auto *view = reinterpret_cast<id (*)(id, SEL, long)>(objc_msgSend)(
+            nsWindow, sel_registerName("standardWindowButton:"), button);
+        if (!view)
+            return;
+        if (!container) {
+            container = parent(view) ? parent(parent(view)) : nil;
+            if (!container)
+                return;
+            auto frame = nativeFrame(container);
+            const auto window = nativeFrame(nsWindow);
+            if (frame.size.height != height || frame.origin.y != window.size.height - height) {
+                frame.origin.y = window.size.height - height;
+                frame.size.height = height;
+                reinterpret_cast<void (*)(id, SEL, CGRect)>(objc_msgSend)(
+                    container, sel_registerName("setFrame:"), frame);
+            }
+        }
+        const auto frame = nativeFrame(view);
+        const double y = qRound((height - frame.size.height) / 2);
+        if (frame.origin.y != y)
+            reinterpret_cast<void (*)(id, SEL, CGPoint)>(objc_msgSend)(
+                view, sel_registerName("setFrameOrigin:"), CGPointMake(frame.origin.x, y));
+    }
+}
+
 void applyMacTitlebar(QObject *root)
 {
     if (QApplication::platformName() != "cocoa")
@@ -75,6 +124,8 @@ void applyMacTitlebar(QObject *root)
     using MsgSetLong = void (*)(id, SEL, long);
     reinterpret_cast<MsgSetLong>(objc_msgSend)(
         nsWindow, sel_registerName("setTitleVisibility:"), extended ? 1L : 0L);
+    if (extended && !window->windowStates().testFlag(Qt::WindowFullScreen))
+        centerTrafficLights(nsWindow, root->property("titlebarHeight").toDouble());
 }
 #endif
 
@@ -98,6 +149,7 @@ public:
             connect(sync, &QTimer::timeout, root, [root] { applyMacTitlebar(root); });
             QQmlProperty(root, "topPadding").connectNotifySignal(sync, SLOT(start()));
             QQmlProperty(root, "macTitlebar").connectNotifySignal(sync, SLOT(start()));
+            QQmlProperty(root, "titlebarHeight").connectNotifySignal(sync, SLOT(start()));
             applyMacTitlebar(root);
 #endif
         }
@@ -257,6 +309,7 @@ public:
         switch (event->type()) {
 #ifdef Q_OS_MACOS
         case QEvent::Expose:
+        case QEvent::Resize:
         case QEvent::Show:
         case QEvent::WindowStateChange:
             applyMacTitlebar(window);
