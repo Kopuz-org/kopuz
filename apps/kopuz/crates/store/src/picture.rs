@@ -146,8 +146,13 @@ fn full_size(
     target: ArtworkTarget,
     cx: &App,
 ) -> impl Future<Output = Result<ArtworkData, PictureError>> + Send + 'static + use<> {
-    let call = Link::global(cx)
-        .call(move |api| async move { api.artwork(ArtworkRequest { target, size: ArtworkSize::Full }).await });
+    let call = Link::global(cx).call(move |api| async move {
+        api.artwork(ArtworkRequest {
+            target,
+            size: ArtworkSize::Full,
+        })
+        .await
+    });
     async move { call.await.map_err(PictureError::Fetch) }
 }
 

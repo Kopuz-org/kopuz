@@ -44,7 +44,11 @@ impl Asset for ArtworkBytes {
         let call = Link::global(cx).call(move |api| async move {
             api.artwork(ArtworkRequest {
                 target: source.target,
-                size: if source.hq { ArtworkSize::Hq } else { ArtworkSize::Thumb },
+                size: if source.hq {
+                    ArtworkSize::Hq
+                } else {
+                    ArtworkSize::Thumb
+                },
             })
             .await
         });
@@ -78,8 +82,13 @@ pub(crate) fn thumbnail_bytes(
         .map(|image| image.bytes.clone());
     let call = resident.is_none().then(|| {
         let target = key.target.clone();
-        Link::global(cx)
-            .call(move |api| async move { api.artwork(ArtworkRequest { target, size: ArtworkSize::Thumb }).await })
+        Link::global(cx).call(move |api| async move {
+            api.artwork(ArtworkRequest {
+                target,
+                size: ArtworkSize::Thumb,
+            })
+            .await
+        })
     });
     async move {
         match resident {
