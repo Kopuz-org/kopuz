@@ -33,6 +33,20 @@ TestCase {
         Theme.forced = "kopuz"
     }
 
+    function test_a_tile_keeps_its_size() {
+        Daemon.page = "nosetup"
+        const view = createTemporaryObject(shell, test, { width: 1260, height: 900 })
+        const saved = { key: "window", value: JSON.stringify({ x: 0, y: 0, width: 800, height: 600, maximized: true }) }
+        view.tiled = true
+        view.restoreGeometry(saved)
+        compare(view.width, 1260)
+        compare(view.height, 900)
+        compare(view.normalGeometry.width, 800)
+        view.tiled = false
+        view.restoreGeometry({ key: "window", value: JSON.stringify({ x: 0, y: 0, width: 800, height: 600 }) })
+        compare(view.width, 800)
+    }
+
     function test_button_layout() {
         Daemon.page = "nosetup"
         const view = createTemporaryObject(shell, test, { desktopHints: { session: "GNOME" } })

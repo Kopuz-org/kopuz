@@ -947,6 +947,9 @@ ApplicationWindow {
         } catch (ignored) {
             return
         }
+        normalGeometry = saved
+        // The compositor sizes a tile. Asking for another size draws past its edge.
+        if (tiled) return
         const screenWidth = Screen.desktopAvailableWidth || 1920
         const screenHeight = Screen.desktopAvailableHeight || 1080
         if (saved.width > 0 && saved.height > 0) {
@@ -963,8 +966,6 @@ ApplicationWindow {
     function noteGeometry() {
         if (!geometryRestored || compactWindow.saved || tiled)
             return
-        if (visibility === Window.Windowed)
-            normalGeometry = { x: x, y: y, width: width - 2 * shadowMargin, height: height - 2 * shadowMargin }
         if (visibility === Window.Windowed || visibility === Window.Maximized)
             geometrySave.restart()
     }
@@ -981,7 +982,11 @@ ApplicationWindow {
         id: geometrySave
         interval: 800
         onTriggered: {
-            const value = Object.assign({}, window.normalGeometry || { width: window.width, height: window.height }, { maximized: window.visibility === Window.Maximized })
+            // The tiled state arrives after the resize it came with.
+            if (window.tiled || compactWindow.saved) return
+            if (window.visibility === Window.Windowed)
+                window.normalGeometry = { x: window.x, y: window.y, width: window.width - 2 * window.shadowMargin, height: window.height - 2 * window.shadowMargin }
+            const value = Object.assign({}, window.normalGeometry, { maximized: window.visibility === Window.Maximized })
             UiPrefs.write([{ key: "window", value: JSON.stringify(value) }])
         }
     }
