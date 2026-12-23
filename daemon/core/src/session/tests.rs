@@ -2538,6 +2538,34 @@ async fn transport_commands_reach_the_integration_that_owns_playback() {
     );
 }
 
+#[tokio::test]
+async fn correcting_the_position_follows_the_integration_not_the_idle_engine() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .session
+        .attach_external(Arc::new(StubExternal::default()));
+    harness.api.session.report_external(crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 42_000,
+        playing: true,
+        ..Default::default()
+    });
+    wait_state(&harness.api, "external track shown", |state| {
+        state.external.is_some()
+    })
+    .await;
+
+    // A speed change republishes the position the way the periodic correction does.
+    harness
+        .api
+        .player_command(PlayerCommand::SetSpeed { speed: 1.5 })
+        .await
+        .expect("command accepted");
+    let position = harness.api.session.state().position.expect("a position");
+    assert!((42_000..60_000).contains(&position.ms), "{}", position.ms);
+}
+
 /// An integration has no mute of its own: muting sends volume zero, unmuting the level back.
 #[tokio::test]
 async fn muting_an_integration_zeroes_its_volume_and_unmuting_restores_it() {
