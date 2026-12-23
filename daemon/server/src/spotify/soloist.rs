@@ -15,6 +15,9 @@ use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 const ADDRESS: &str = "127.0.0.1:9090";
 const SETUP: &str = "Could not start Soloist. Check your Soloist API key or choose browser playback in Spotify settings.";
 const PAIR: &str = "Soloist is not paired. Open Spotify and select Kopuz in the device picker.";
+const EXPIRED: &str = "Spotify Soloist expired. Install the latest version.";
+/// How Soloist exits once its build is 90 days old.
+const EXPIRED_CODE: i32 = 10;
 const CLOSED: &str = "Lost the connection to Spotify Soloist. Try playing again.";
 
 type Socket = WebSocketStream<TcpStream>;
@@ -73,15 +76,23 @@ impl Launcher {
             return Err("Select a Spotify Connect device for playback on Android.");
         }
         let key = key.or_else(|| std::env::var("SOLOIST_API_KEY").ok());
-        timeout(Duration::from_secs(75), self.open(source, key.as_deref()))
+        let limit = Duration::from_secs(75);
+        match timeout(limit, self.open(source, key.as_deref(), false))
             .await
             .map_err(|_| SETUP)?
+        {
+            Err(EXPIRED) => timeout(limit, self.open(source, key.as_deref(), true))
+                .await
+                .map_err(|_| SETUP)?,
+            result => result,
+        }
     }
 
     async fn open(
         &mut self,
         source: &str,
         key: Option<&str>,
+        replace_expired: bool,
     ) -> Result<Option<(Soloist, Updates)>, &'static str> {
         let Some(key) = key.map(str::trim).filter(|s| !s.is_empty()) else {
             self.child = None;
@@ -113,7 +124,7 @@ impl Launcher {
                 let _ =
                     tokio::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).await;
             }
-            let executable = super::install::executable().await?;
+            let executable = super::install::executable(replace_expired).await?;
             let mut setup = Command::new(&executable)
                 .args(["setup-api-key", "--data-dir"])
                 .arg(&data)
@@ -125,10 +136,15 @@ impl Launcher {
                 .spawn()
                 .map_err(|_| SETUP)?;
             let mut input = setup.stdin.take().ok_or(SETUP)?;
-            input.write_all(key.as_bytes()).await.map_err(|_| SETUP)?;
-            input.write_all(b"\n").await.map_err(|_| SETUP)?;
+            let written = input.write_all(format!("{key}\n").as_bytes()).await;
             drop(input);
-            if !setup.wait().await.map_err(|_| SETUP)?.success() {
+            let status = setup.wait().await.map_err(|_| SETUP)?;
+            if status.code() == Some(EXPIRED_CODE) {
+                // It may have quit before it read the key.
+                return Err(EXPIRED);
+            }
+            written.map_err(|_| SETUP)?;
+            if !status.success() {
                 return Err(
                     "Soloist did not accept your API key. Check the key and update Soloist if needed.",
                 );
@@ -169,8 +185,8 @@ impl Launcher {
             match child.try_wait() {
                 Err(_) => break Err(SETUP),
                 Ok(Some(status)) => {
-                    break Err(if status.code() == Some(10) {
-                        "Spotify Soloist expired. Install the latest version."
+                    break Err(if status.code() == Some(EXPIRED_CODE) {
+                        EXPIRED
                     } else {
                         "Spotify Soloist could not start. Check your Soloist API key and installation."
                     });
