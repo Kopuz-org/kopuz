@@ -2,7 +2,6 @@ using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace Kopuz.Controls;
 
@@ -10,12 +9,12 @@ namespace Kopuz.Controls;
 public sealed class DebugOverlay : Grid
 {
     private readonly Border _card = new();
-    private readonly TextBlock _body = new()
+    private readonly TextBlock _body = UiText.Skip(new TextBlock
     {
         Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
         TextWrapping = TextWrapping.Wrap,
         IsTextSelectionEnabled = true,
-    };
+    });
 
     private readonly DispatcherQueueTimer _timer;
 
@@ -34,13 +33,10 @@ public sealed class DebugOverlay : Grid
         _card.BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush");
         _card.BorderThickness = new Thickness(1);
 
-        var copy = new Button { Content = "Copy", Padding = new Thickness(10, 4, 10, 4) };
+        var copy = new Button { Content = WireText.T("Copy"), Padding = new Thickness(10, 4, 10, 4) };
         copy.Click += (_, _) =>
         {
-            var pkg = new DataPackage();
-            pkg.SetText(_body.Text);
-            Clipboard.SetContent(pkg);
-            Session.Notify("Copied diagnostics");
+            if (Actions.TryCopyText(_body.Text)) Session.Notify("Copied diagnostics", InfoBarSeverity.Success);
         };
         var close = new Button { Style = (Style)Application.Current.Resources["SubtleButton"], Padding = new Thickness(6), Content = new FontIcon { Glyph = "\uE711", FontSize = 12 } };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, WireText.T("Close debug overlay"));
@@ -50,7 +46,7 @@ public sealed class DebugOverlay : Grid
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = "Debug overlay", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(new TextBlock { Text = WireText.T("Debug overlay"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], VerticalAlignment = VerticalAlignment.Center });
         Grid.SetColumn(copy, 1);
         Grid.SetColumn(close, 2);
         header.Children.Add(copy);
@@ -63,8 +59,14 @@ public sealed class DebugOverlay : Grid
         _timer.Interval = TimeSpan.FromMilliseconds(500);
         _timer.Tick += (_, _) => Refresh();
         Loaded += (_, _) => { global::Kopuz.Theme.Changed += ApplyThemeBrushes; ApplyThemeBrushes(); };
-        Unloaded += (_, _) => global::Kopuz.Theme.Changed -= ApplyThemeBrushes;
+        Unloaded += (_, _) =>
+        {
+            _timer.Stop();
+            global::Kopuz.Theme.Changed -= ApplyThemeBrushes;
+        };
     }
+
+    public void SetTopOffset(double top) => Margin = new Thickness(0, Math.Max(16, top), 16, 0);
 
     private void ApplyThemeBrushes()
     {
@@ -80,8 +82,7 @@ public sealed class DebugOverlay : Grid
 
     public void Show()
     {
-        _card.Background = global::Kopuz.Theme.Brush("SolidBackgroundFillColorTertiaryBrush");
-        _card.BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush");
+        ApplyThemeBrushes();
         Visibility = Visibility.Visible;
         Refresh();
         _timer.Start();
@@ -111,9 +112,18 @@ public sealed class DebugOverlay : Grid
             sb.AppendLine($"External: {ext.Kind} -> {ext.Device}");
         sb.AppendLine($"Playback: {(daemon.Playing ? "playing" : "paused")} @ {Format.Duration(daemon.PositionMs)} | speed {state?.Speed ?? 1.0f:0.##}x");
         if (track is not null)
-            sb.AppendLine($"Track: {track.Title} [{track.Key}] ({track.Format}, {track.BitDepth}b/{track.Khz}Hz, {track.Bitrate}kbps)");
+        {
+            var specs = Format.Join(
+                track.HasFormat ? track.Format : null,
+                track.BitDepth > 0 ? $"{track.BitDepth}-bit" : null,
+                track.Khz > 0 ? $"{track.Khz / 1000.0:0.#} kHz" : null,
+                track.Bitrate > 0 ? $"{track.Bitrate} kbps" : null);
+            sb.AppendLine(specs.Length > 0 ? $"Track: {track.Title} [{track.Key}] ({specs})" : $"Track: {track.Title} [{track.Key}]");
+        }
         else
+        {
             sb.AppendLine("Track: none");
+        }
         _body.Text = sb.ToString().TrimEnd();
     }
 }

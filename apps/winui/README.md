@@ -87,48 +87,37 @@ field numbers, so the wire is unchanged.
 
 ## Frontend coverage
 
-- Library has native Tracks, Albums, Artists, and Playlists selectors, with paged tracks and
-  album and artist detail views. The native library supports filtering, sorting, and
-  selecting tracks for queue or playlist actions. Home shows recently added albums.
-- The player provides seek, volume, shuffle, repeat, queue reordering, and plain or synced
-  lyrics. Select the current cover or track title to open Now Playing with a larger cover,
-  album navigation, favorites, lyrics, and queue controls. The daemon
-  supplies Windows media keys and its system media session.
-- Search offers suggestions and source-specific filters. Search and Discover can follow
-  catalog entries and continuation tokens. The native Radio view offers station search,
-  pins, and stream selection.
-- Music sources can be added, configured, selected, tested, and signed in from daemon-provided
-  forms. The native setup and source manager can add a folder directly with the Windows
-  folder picker. Library commands expose refresh,
-  background jobs, downloads, and offline mode.
-- You can create, rename, and delete playlists, and add tracks to them from the context menu.
-  The native library supports playlist folders and moving or removing individual playlist
-  entries. Playback settings use typed daemon edits, expose Windows audio output selection,
-  and identify the layer managing a locked setting.
-- Ctrl+K opens the command palette, as in the GPUI app: transport and queue commands, places, playlists, and
-  library search in one box. A leading `>`, `@`, `#` or `:` narrows it to commands, artists, albums or
-  playlists. Recent commands and searches are kept in `%LOCALAPPDATA%\Kopuz\WinUI\palette.json`. Ctrl+E still
-  focuses the search box.
-- The track details editor supports metadata and cover art on sources that allow tag editing.
-  Listening history shows the last 30 days of plays and top tracks.
-
-The remaining parity work includes Home customization, more advanced library filters,
-GPUI's fullscreen modes, the rest of Settings,
-downloader search and history, plugin panels, advanced statistics, Hub/Jam, and themes.
-See the [GPUI parity checklist](../kopuz/docs/PARITY.md) for the individual flows.
+- Library has native Songs, Albums, Artists, Genres, Favorites, and Playlists views (grid and
+  list layouts), with paged feeds, filtering, sorting, and multi-select bulk actions. Home
+  supports customizable section ordering, featured hero height, and source catalog feeds.
+- The player provides pointer-scrubbable seeking with buffered-range and SponsorBlock markers,
+  volume with compact popout, shuffle, repeat, sleep timer, playback speed, queue reordering,
+  quick integration controls, and plain, synced, word-synced, or romanized lyrics.
+- Now Playing supports fullscreen, ambient mode, visualizer, cover-art or custom backgrounds,
+  and side tabs for lyrics, queue, and plugin panels.
+- Search offers suggestions, recent history, source-specific filters, and continuation paging.
+  Discover and Radio support catalog shelves, station directory search, pins, and stream selection.
+- Music sources can be added, configured (including secret fields and remote folder browsing),
+  selected, tested, signed in/out, and uploaded to directly from the Sources view.
+- Playlists support folders, breadcrumbs, drag-and-drop and keyboard reordering, cover art,
+  and M3U/CSV/link imports.
+- Settings exposes typed daemon edits across Appearance (including custom, community, system,
+  album-art, and live file themes), Playback (EQ, ReplayGain, crossfade, SponsorBlock), Lyrics,
+  Library, Integrations (including live integration controls), Plugins, and General (updates,
+  startup, shortcuts, Hub/network settings, and log export).
+- Ctrl+K opens the command palette with `>`, `@`, `#`, and `:` prefixes, match highlighting,
+  and recent history in `%LOCALAPPDATA%\Kopuz\WinUI\palette.json`.
+- Activity shows live background tasks, offline downloads, chronological listening history,
+  and multi-span listening recaps. Hub supports account sign-in, E2EE sync, device management,
+  and real-time Jam sessions with shared queue controls.
+- Downloader supports URL downloads, search, format selection, active download queues, and history.
 
 ## i18n
 
-Translations live in `apps/common/i18n/locales/*.ftl`. WinUI resolves simple daemon-provided
-labels from the embedded English baseline. Localized app strings and full Fluent formatting
-are still to port.
-
-## Open questions
-
-- Packaging: MSIX or the current unpackaged build with an installer, and how CI supplies
-  `KopuzDaemonPath` for each architecture.
-- How this relates to the GPUI app on Windows: replace it or sit beside it.
-- Whether to share the Rust client through FFI later instead of a second gRPC client.
+Shared translations live in `apps/common/i18n/locales/*.ftl` and WinUI-specific keys live in
+`apps/winui/locales/*.ftl` (verified for key parity by `scripts/check_winui_locales.ps1`).
+WinUI supports all 28 locales with live language switching, RTL mirroring (`ar`, `he`), and
+Fluent variable/plural formatting.
 
 ## Window diagnostics
 
@@ -139,5 +128,6 @@ it rotates to `winui.previous.log`, replacing the previous copy.
 
 Set `KOPUZ_WINDOW_LOG=0` before launch to disable this trace or `KOPUZ_WINDOW_LOG=1`
 to enable it on stable under `%LOCALAPPDATA%\kopuz\logs`. Managed exception details
-are kept separately in `WinUI\crash.log` under the channel directory. Native crashes
-can bypass that handler. Match the process ID and timestamp with Windows Event Viewer.
+are kept in `logs\crash.log` under the channel directory (`%LOCALAPPDATA%\kopuz\logs\crash.log`
+or `%LOCALAPPDATA%\kopuz-nightly\logs\crash.log`). Native crashes can bypass that handler.
+Match the process ID and timestamp with Windows Event Viewer.

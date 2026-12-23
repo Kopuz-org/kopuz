@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -22,10 +23,6 @@ internal static partial class WireText
         return reverse;
     }
 
-    /// <summary>
-    /// The best of GPUI's translations for this English text. One English word can sit under several keys, such as
-    /// "Songs" the heading and "songs" the count; prefer one worded with the same capitals, and only ones translated.
-    /// </summary>
     private static string? Shared(string english)
     {
         if (!ReverseEnglish.Value.TryGetValue(Normal(english), out var keys)) return null;
@@ -43,7 +40,7 @@ internal static partial class WireText
         return fallback ?? otherCase;
     }
 
-    // These single-line Fluent messages have one named variable. Substitute it once so names stay literal.
+    /// <summary>Single-variable Fluent substitution.</summary>
     public static string F(string template, string value)
     {
         var start = template.IndexOf("{ $", StringComparison.Ordinal);
@@ -55,7 +52,55 @@ internal static partial class WireText
         return (local.Contains(variable, StringComparison.Ordinal) ? local : template).Replace(variable, value);
     }
 
-    /// <summary>Whether a translation starts with a capital where the English does, in scripts that have capitals.</summary>
+    /// <summary>Multi-variable Fluent substitution with inline plural/select block support.</summary>
+    public static string Format(string template, IReadOnlyDictionary<string, object?> args)
+    {
+        var resolved = T(template);
+        // Resolve basic Fluent select expressions: { $var -> [one] ... *[other] ... }
+        resolved = SelectRegex().Replace(resolved, match =>
+        {
+            var varName = match.Groups[1].Value;
+            var body = match.Groups[2].Value;
+            args.TryGetValue(varName, out var rawVal);
+            var key = rawVal switch
+            {
+                int i => i == 1 ? "one" : i.ToString(),
+                long l => l == 1 ? "one" : l.ToString(),
+                uint u => u == 1 ? "one" : u.ToString(),
+                ulong ul => ul == 1 ? "one" : ul.ToString(),
+                string s => s,
+                _ => rawVal?.ToString() ?? "",
+            };
+            string? defaultBranch = null;
+            foreach (Match branch in VariantRegex().Matches(body))
+            {
+                var isDefault = branch.Groups[1].Value == "*";
+                var label = branch.Groups[2].Value.Trim();
+                var text = branch.Groups[3].Value.Trim();
+                if (label.Equals(key, StringComparison.OrdinalIgnoreCase) ||
+                    (rawVal is int or long or uint or ulong && label == rawVal.ToString()))
+                    return text;
+                if (isDefault) defaultBranch = text;
+            }
+            return defaultBranch ?? "";
+        });
+
+        foreach (var (name, value) in args)
+        {
+            var text = value?.ToString() ?? "";
+            resolved = resolved
+                .Replace($"{{ ${name} }}", text, StringComparison.Ordinal)
+                .Replace($"{{${name}}}", text, StringComparison.Ordinal);
+        }
+        return resolved;
+    }
+
+    [GeneratedRegex(@"\{\s*\$([A-Za-z0-9_-]+)\s*->\s*([\s\S]*?)\}", RegexOptions.CultureInvariant)]
+    private static partial Regex SelectRegex();
+
+    [GeneratedRegex(@"(\*?)\[([^\]]+)\]\s*([^\r\n\[]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex VariantRegex();
+
     private static bool SameCase(string local, string english)
     {
         var first = local.FirstOrDefault(char.IsLetter);
@@ -70,39 +115,19 @@ internal static partial class WireText
 
     private static readonly Dictionary<string, Dictionary<string, string>> OwnCache = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// The WinUI app's own Fluent files (apps/winui/locales), for text GPUI does not show: English wording to the active
-    /// language's, through the shared keys of locales/en.ftl, the same way GPUI's files are read.
-    /// </summary>
     private static Dictionary<string, string> Own()
     {
         if (OwnCache.TryGetValue(ActiveLocale, out var cached)) return cached;
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var local = ReadFtl($"Kopuz.winui.{ActiveLocale}.ftl");
-        foreach (var (key, english) in ReadFtl("Kopuz.winui.en.ftl"))
+        var local = ParseFtlResource($"Kopuz.winui.{ActiveLocale}.ftl");
+        foreach (var (key, english) in ParseFtlResource("Kopuz.winui.en.ftl"))
             if (local.TryGetValue(key, out var translated) && translated.Length > 0) map.TryAdd(Normal(english), translated);
         OwnCache[ActiveLocale] = map;
         return map;
     }
 
-    private static Dictionary<string, string> ReadFtl(string resource)
-    {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        using var stream = typeof(WireText).Assembly.GetManifestResourceStream(resource);
-        if (stream is null) return values;
-        using var reader = new StreamReader(stream);
-        while (reader.ReadLine() is { } line)
-        {
-            if (line.Length == 0 || !char.IsLetter(line[0])) continue;
-            var separator = line.IndexOf(" = ", StringComparison.Ordinal);
-            if (separator < 1) continue;
-            values.TryAdd(line[..separator], line[(separator + 3)..].Trim().Replace("{\"{\"}", "{"));
-        }
-        return values;
-    }
-
     /// <summary>
-    /// The active language's wording for an interface string, when GPUI has the same English text; else the string as
+    /// The active language's wording for an interface string, when GPUI or WinUI has the same English text; else the string as
     /// written. A trailing "…" or ":" is kept, since it says something about the control rather than the words.
     /// </summary>
     public static string T(string english)
@@ -111,7 +136,6 @@ internal static partial class WireText
         var local = Own().GetValueOrDefault(Normal(english)) ?? Shared(english);
         if (local is null)
         {
-            // Prefer a complete translation before splitting off a keyboard hint.
             var gap = english.IndexOf("   ", StringComparison.Ordinal);
             if (gap > 0) return T(english[..gap]) + english[gap..];
             var shortcut = english.LastIndexOf(" (", StringComparison.Ordinal);
@@ -139,17 +163,13 @@ internal sealed partial class UiText : DependencyObject
 
     public static bool Active => !WireText.ActiveLocale.Equals("en", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Once any non-English locale has painted the tree, switching back to English still needs one pass to restore originals.</summary>
     private static bool _everTranslated;
 
-    // Controls can survive several language changes. Keep the source per property, since
-    // translating the last rendered string back to English is ambiguous.
     private sealed class Originals
     {
         public Dictionary<string, (string Source, string Rendered)> Values { get; } = new();
     }
 
-    // Keep the originals on the native XAML object, even when WinRT replaces its managed wrapper.
     private static readonly DependencyProperty OriginalsProperty = DependencyProperty.RegisterAttached(
         "Originals", typeof(object), typeof(UiText), new PropertyMetadata(null));
 
@@ -188,14 +208,33 @@ internal sealed partial class UiText : DependencyObject
     {
         if (root is null) return;
         if (Active) _everTranslated = true;
-        else if (!_everTranslated) return;
+        else if (!_everTranslated)
+        {
+            // Still propagate AutoSuggestBox accessibility names to their inner TextBox in English.
+            SyncAutoSuggestAccessibility(root);
+            return;
+        }
         Walk(root);
+    }
+
+    private static void SyncAutoSuggestAccessibility(DependencyObject element)
+    {
+        if (element is SelectorItem or ItemsStackPanel or ItemsWrapGrid or ItemsRepeater or Controls.Shelf) return;
+        if (element is AutoSuggestBox search)
+        {
+            if (search.FindName("TextBox") is TextBox input && AutomationProperties.GetName(search) is { Length: > 0 } nameForInput)
+                AutomationProperties.SetName(input, nameForInput);
+            return;
+        }
+        var count = VisualTreeHelper.GetChildrenCount(element);
+        for (var i = 0; i < count; i++) SyncAutoSuggestAccessibility(VisualTreeHelper.GetChild(element, i));
     }
 
     private static void Walk(DependencyObject element)
     {
         if (element.GetValue(SkipProperty) is true) return;
-        if (element is SelectorItem) return;
+        if (element is ItemsStackPanel or ItemsWrapGrid) return;
+        if (element is SelectorItem && element is not ComboBoxItem) return;
         if (element is FrameworkElement { Name: { Length: > 0 } name } && DataNames.Contains(name)) return;
         if (element is NavigationViewItem { Tag: string tag } && tag.StartsWith("playlist:", StringComparison.Ordinal)) return;
         Translate(element);
@@ -206,8 +245,9 @@ internal sealed partial class UiText : DependencyObject
                 AutomationProperties.SetName(input, nameForInput);
             return;
         }
-        if (element is NavigationViewItem or NavigationViewItemHeader or TextBox or ComboBox
-            or SelectorBarItem or ToggleSwitch or ContentControl { Content: string }) return;
+        if (element is NavigationViewItem or NavigationViewItemHeader or TextBox or PasswordBox or NumberBox
+            or ComboBox or ComboBoxItem or InfoBar or SelectorBarItem or ToggleSwitch
+            or ContentControl { Content: string }) return;
         var count = VisualTreeHelper.GetChildrenCount(element);
         for (var i = 0; i < count; i++) Walk(VisualTreeHelper.GetChild(element, i));
     }
@@ -228,11 +268,26 @@ internal sealed partial class UiText : DependencyObject
                 if (box.Header is string boxHeader) box.Header = Localize(element, "Header", boxHeader);
                 box.PlaceholderText = Localize(element, "PlaceholderText", box.PlaceholderText);
                 break;
+            case PasswordBox password:
+                if (password.Header is string pwHeader) password.Header = Localize(element, "Header", pwHeader);
+                password.PlaceholderText = Localize(element, "PlaceholderText", password.PlaceholderText);
+                break;
+            case NumberBox number:
+                if (number.Header is string numHeader) number.Header = Localize(element, "Header", numHeader);
+                number.PlaceholderText = Localize(element, "PlaceholderText", number.PlaceholderText);
+                break;
             case AutoSuggestBox suggest:
                 suggest.PlaceholderText = Localize(element, "PlaceholderText", suggest.PlaceholderText);
                 break;
+            case InfoBar bar:
+                if (bar.Title.Length > 0) bar.Title = Localize(element, "Title", bar.Title);
+                if (bar.Message.Length > 0) bar.Message = Localize(element, "Message", bar.Message);
+                break;
             case ComboBox combo when combo.Header is string comboHeader:
                 combo.Header = Localize(element, "Header", comboHeader);
+                break;
+            case ComboBoxItem item when item.Content is string itemLabel:
+                item.Content = Localize(element, "Content", itemLabel);
                 break;
             case SelectorBarItem tab:
                 tab.Text = Localize(element, "Text", tab.Text);

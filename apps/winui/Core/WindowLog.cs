@@ -13,6 +13,8 @@ internal static class WindowLog
         _ => App.Channel == "kopuz-nightly",
     };
 
+    public static bool IsEnabled => Enabled;
+
     public static void Write(string message)
     {
         if (!Enabled) return;

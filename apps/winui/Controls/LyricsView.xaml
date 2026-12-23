@@ -7,6 +7,7 @@
     IsTabStop="False">
     <Grid>
         <ListView x:Name="Synced" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnLineClick" Visibility="Collapsed"
+                  ItemsPanel="{StaticResource TrackListPanel}"
                   Padding="0,24,0,160" AutomationProperties.Name="Synced lyrics">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
@@ -20,12 +21,22 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
+        <Button x:Name="ResumeSyncButton" Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,16"
+                Click="OnResumeSync" AutomationProperties.Name="Resume lyric sync">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <FontIcon Glyph="&#xE768;" FontSize="12" />
+                <TextBlock x:Name="ResumeSyncText" Text="Resume sync" />
+            </StackPanel>
+        </Button>
         <ScrollViewer x:Name="PlainScroller" Visibility="Collapsed" Padding="16,16,16,48">
             <TextBlock x:Name="Plain" TextWrapping="Wrap" IsTextSelectionEnabled="True" LineHeight="28" />
         </ScrollViewer>
         <StackPanel x:Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Padding="24">
-            <FontIcon Glyph="&#xE8BD;" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            <ProgressRing x:Name="LoadingRing" Width="28" Height="28" IsActive="False" Visibility="Collapsed" />
+            <FontIcon x:Name="EmptyGlyph" Glyph="&#xE8BD;" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             <TextBlock x:Name="EmptyText" TextAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Secondary}" TextTrimming="None" />
+            <Button x:Name="RetryButton" Content="Retry" HorizontalAlignment="Center" Visibility="Collapsed" Click="OnRetry" />
         </StackPanel>
     </Grid>
 </UserControl>

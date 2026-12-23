@@ -5,7 +5,6 @@ using Kopuz.Pages;
 using Kopuz.V1;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 
 namespace Kopuz;
 
@@ -15,13 +14,13 @@ namespace Kopuz;
 /// </summary>
 public sealed partial class MainWindow
 {
-    private const int RecentLimit = 5;
+    private const int RecentLimit = 6;
     private static string PalettePath => Path.Combine(SettingsDirectory, "palette.json");
 
     private CommandPalette? _palette;
     private PaletteRecents? _recents;
 
-    private sealed record PaletteRecents(List<string> Commands, List<string> Searches);
+    private sealed record PaletteRecents(List<string>? Commands, List<string>? Searches);
 
     /// <summary>What the daemon found for one query, each part empty when it was not asked or failed.</summary>
     private sealed record Found(List<string> Suggestions, List<TrackInfo> Tracks, List<Tile> Albums, List<Tile> Artists);
@@ -30,7 +29,7 @@ public sealed partial class MainWindow
 
     internal void TogglePalette()
     {
-        if (MiniPlayer.Visibility == Visibility.Visible) return;
+        if (MiniPlayer.Visibility == Visibility.Visible || _firstRun is not null || Dialogs.IsOpen) return;
         if (_palette?.IsOpen == true)
         {
             _palette.Close();
@@ -90,11 +89,11 @@ public sealed partial class MainWindow
                 sections.Add(new("Albums", found?.Albums.Select(tile => FromTile(tile)).ToList() ?? []));
                 break;
             case PaletteMode.Everything when !searching:
-                var known = commands.Concat(places).Where(item => item.Id is not null).ToDictionary(item => item.Id!);
+                var known = commands.Concat(places).Where(item => item.Id is not null).GroupBy(item => item.Id!).ToDictionary(g => g.Key, g => g.First());
                 var recents = Recents();
-                sections.Add(new("Recent", recents.Commands.Select(id => known.GetValueOrDefault(id)).OfType<PaletteItem>().ToList()));
-                sections.Add(new("Recent searches", recents.Searches.Select(text =>
-                    new PaletteItem(text, "", () => { }) { Fill = text }).ToList()));
+                sections.Add(new("Recent", recents.Commands!.Select(id => known.GetValueOrDefault(id)).OfType<PaletteItem>().ToList()));
+                sections.Add(new("Recent searches", recents.Searches!.Select(text =>
+                    new PaletteItem(text, "\uE81C", () => { }) { Fill = text }).ToList()));
                 sections.Add(new("Go to", places));
                 sections.Add(new("Commands", commands));
                 break;
@@ -104,16 +103,22 @@ public sealed partial class MainWindow
                 {
                     sections.Add(new("Suggestions", found.Suggestions
                         .Where(text => !string.Equals(text, query, StringComparison.CurrentCultureIgnoreCase))
-                        .Select(text => new PaletteItem(text, "", () => { }) { Fill = text }).ToList()));
+                        .Select(text => new PaletteItem(text, "\uE721", () => { }) { Fill = text }).ToList()));
                     sections.Add(new("Songs", found.Tracks.Select(SongItem).ToList()));
                     sections.Add(new("Albums", found.Albums.Select(tile => FromTile(tile)).ToList()));
                     sections.Add(new("Artists", found.Artists.Select(tile => FromTile(tile)).ToList()));
                 }
                 sections.Add(new("Playlists", Ranked(PalettePlaylists(), query, 4)));
                 sections.Add(new("Go to", Ranked(places, query, 4)));
-                sections.Add(new("Search", [new PaletteItem(WireText.F("Search for “{ $query }”", query), "", () => Navigate(typeof(SearchPage), query))
+                sections.Add(new("Search", [new PaletteItem(WireText.F("Search for “{ $query }”", query), "\uE721", () =>
                 {
-                    Subtitle = "All results", Hint = Shortcuts.Text("search"),
+                    RememberSearch(query);
+                    Navigate(typeof(SearchPage), query);
+                })
+                {
+                    Id = "search-fallback",
+                    Subtitle = WireText.T("All results"),
+                    Hint = Shortcuts.Text("search"),
                 }]));
                 break;
         }
@@ -199,15 +204,19 @@ public sealed partial class MainWindow
         if (daemon.CanTransport)
         {
             yield return new(daemon.Playing ? "Pause" : "Play", daemon.ToggleGlyph, daemon.Toggle) { Id = "toggle", Hint = Shortcuts.Text("toggle") };
-            yield return new("Next song", "", daemon.Next) { Id = "next", Hint = Shortcuts.Text("next") };
-            yield return new("Previous song", "", daemon.Previous) { Id = "previous", Hint = Shortcuts.Text("previous") };
+            yield return new("Next song", "\uE893", daemon.Next) { Id = "next", Hint = Shortcuts.Text("next") };
+            yield return new("Previous song", "\uE892", daemon.Previous) { Id = "previous", Hint = Shortcuts.Text("previous") };
+            yield return new("Skip ahead 10 seconds", "\uED3C", () => daemon.Seek(daemon.PositionMs + 10_000)) { Id = "seek-forward", Hint = Shortcuts.Text("forward") };
+            yield return new("Skip back 10 seconds", "\uED3B", () => daemon.Seek(daemon.PositionMs > 10_000 ? daemon.PositionMs - 10_000 : 0)) { Id = "seek-back", Hint = Shortcuts.Text("back10") };
         }
         if (daemon.Connected)
         {
+            var muted = daemon.State?.Muted == true;
+            yield return new(muted ? "Unmute" : "Mute", muted ? "\uE767" : "\uE74F", () => daemon.SetMuted(!muted)) { Id = "mute", Hint = Shortcuts.Text("mute") };
             yield return new("Open a shared link…", "\uE71B", () => _ = Extras.AskListenLinkAsync()) { Id = "listen-link" };
             var shuffle = daemon.State?.Queue?.Shuffle == true;
-            yield return new(shuffle ? "Turn shuffle off" : "Turn shuffle on", "",
-                () => daemon.SetMode(new SetMode { Shuffle = !shuffle })) { Id = "shuffle" };
+            yield return new(shuffle ? "Turn shuffle off" : "Turn shuffle on", "\uE8B1",
+                () => daemon.SetMode(new SetMode { Shuffle = !shuffle })) { Id = "shuffle", Hint = Shortcuts.Text("shuffle") };
             var loop = daemon.State?.Queue?.Loop ?? LoopMode.None;
             var (label, next) = loop switch
             {
@@ -215,90 +224,95 @@ public sealed partial class MainWindow
                 LoopMode.Track => ("Turn repeat off", LoopMode.None),
                 _ => ("Repeat all", LoopMode.Queue),
             };
-            yield return new(label, loop == LoopMode.Queue ? "" : "", () => daemon.SetMode(new SetMode { Loop = next })) { Id = "repeat" };
+            yield return new(label, loop == LoopMode.Queue ? "\uE8ED" : "\uE8EE", () => daemon.SetMode(new SetMode { Loop = next })) { Id = "repeat", Hint = Shortcuts.Text("repeat") };
         }
         if (daemon.Connected && daemon.Track is { } track)
         {
             if (Session.FavoritesKnown)
             {
                 var favorite = Session.IsFavorite(track.Key);
-                yield return new(favorite ? "Remove from favorites" : "Add to favorites", favorite ? "" : "",
-                    () => Session.SetFavorite(track.Key, !favorite)) { Id = "favorite", Subtitle = track.Title };
+                yield return new(favorite ? "Remove from favorites" : "Add to favorites", favorite ? "\uEB52" : "\uEB51",
+                    () => Session.SetFavorite(track.Key, !favorite)) { Id = "favorite", Subtitle = track.Title, Hint = Shortcuts.Text("like") };
             }
-            yield return new("Open now playing", "", () => ShowNowPlaying(true)) { Id = "now-playing" };
+            yield return new("Open now playing", "\uE740", () => ShowNowPlaying(true)) { Id = "now-playing", Hint = Shortcuts.Text("now-playing") };
         }
-        yield return new(_pane == SidePane.Queue ? "Hide queue" : "Show queue", "",
-            () => SetPane(_pane == SidePane.Queue ? SidePane.None : SidePane.Queue)) { Id = "queue" };
-        yield return new(_pane == SidePane.Lyrics ? "Hide lyrics" : "Show lyrics", "",
-            () => SetPane(_pane == SidePane.Lyrics ? SidePane.None : SidePane.Lyrics)) { Id = "lyrics" };
-        yield return new("Mini player", "", EnterMiniPlayer) { Id = "mini", Hint = Shortcuts.Text("mini") };
-        if (ContentFrame.CanGoBack) yield return new("Go back", "", GoBack) { Id = "back", Hint = "Alt+Left" };
-        if (ContentFrame.CanGoForward) yield return new("Go forward", "", () => ContentFrame.GoForward()) { Id = "forward" };
-        if (Session.CanEditPlaylists) yield return new("New playlist", "", () => _ = NewPlaylistAsync()) { Id = "new-playlist" };
+        yield return new(_pane == SidePane.Queue ? "Hide queue" : "Show queue", "\uE90B",
+            () => SetPane(_pane == SidePane.Queue ? SidePane.None : SidePane.Queue)) { Id = "queue", Hint = Shortcuts.Text("queue") };
+        yield return new(_pane == SidePane.Lyrics ? "Hide lyrics" : "Show lyrics", "\uE8BD",
+            () => SetPane(_pane == SidePane.Lyrics ? SidePane.None : SidePane.Lyrics)) { Id = "lyrics", Hint = Shortcuts.Text("lyrics") };
+        yield return new("Mini player", "\uE944", EnterMiniPlayer) { Id = "mini", Hint = Shortcuts.Text("mini") };
+        if (ContentFrame.CanGoBack) yield return new("Go back", "\uE72B", GoBack) { Id = "back", Hint = Shortcuts.Text("back") };
+        if (ContentFrame.CanGoForward) yield return new("Go forward", "\uE72A", GoForward) { Id = "forward", Hint = Shortcuts.Text("go-forward") };
+        if (Session.CanEditPlaylists) yield return new("New playlist", "\uE710", () => _ = NewPlaylistAsync()) { Id = "new-playlist" };
         var capabilities = Session.Capabilities;
         if (daemon.Connected && (capabilities.ScanFolders || capabilities.Sync))
-            yield return new(capabilities.ScanFolders ? "Scan music folders" : "Sync library", "",
+            yield return new(capabilities.ScanFolders ? "Scan music folders" : "Sync library", "\uE72C",
                 () => _ = Actions.RefreshLibraryAsync()) { Id = "refresh" };
         if (daemon.Connected)
         {
             var offline = Session.Network is { } network && network.OfflineMode != OfflineMode.Off;
-            yield return new(offline ? "Leave offline mode" : "Go offline", "",
+            yield return new(offline ? "Leave offline mode" : "Go offline", "\uE871",
                 () => _ = SetOfflineAsync(!offline)) { Id = "offline" };
         }
         foreach (var source in Session.Sources.Where(source => !source.Active))
-            yield return new(WireText.F("Switch to { $source }", source.Name), "", () => _ = SelectSourceAsync(source.Id))
+            yield return new(WireText.F("Switch to { $source }", source.Name), "\uE8AB", () => _ = SelectSourceAsync(source.Id))
             {
                 Id = $"source:{source.Id}", Subtitle = WireText.T("Source"),
             };
         yield return _look == Look.Kopuz
-            ? new("Use the Windows layout", "", () => Look = Look.Windows) { Id = "look" }
-            : new("Use the Kopuz layout", "", () => Look = Look.Kopuz) { Id = "look" };
+            ? new("Use the Windows layout", "\uE771", () => Look = Look.Windows) { Id = "look" }
+            : new("Use the Kopuz layout", "\uE771", () => Look = Look.Kopuz) { Id = "look" };
         if (_look == Look.Windows)
         {
-            if (_theme != ElementTheme.Light) yield return new("Use light theme", "", () => Theme = ElementTheme.Light) { Id = "theme-light" };
-            if (_theme != ElementTheme.Dark) yield return new("Use dark theme", "", () => Theme = ElementTheme.Dark) { Id = "theme-dark" };
-            if (_theme != ElementTheme.Default) yield return new("Follow the Windows theme", "", () => Theme = ElementTheme.Default) { Id = "theme-system" };
+            if (_theme != ElementTheme.Light) yield return new("Use light theme", "\uE706", () => Theme = ElementTheme.Light) { Id = "theme-light" };
+            if (_theme != ElementTheme.Dark) yield return new("Use dark theme", "\uE708", () => Theme = ElementTheme.Dark) { Id = "theme-dark" };
+            if (_theme != ElementTheme.Default) yield return new("Follow the Windows theme", "\uE7F4", () => Theme = ElementTheme.Default) { Id = "theme-system" };
         }
-        yield return new("Search the library", "", FocusSearch) { Id = "search", Hint = Shortcuts.Text("search") };
+        yield return new("Debug overlay", "\uEBE8", ToggleDebugOverlay) { Id = "debug", Hint = Shortcuts.Text("debug") };
+        yield return new("Search the library", "\uE721", FocusSearch) { Id = "search", Hint = Shortcuts.Text("search") };
+        var recents = Recents();
+        if (recents.Commands!.Count > 0 || recents.Searches!.Count > 0)
+            yield return new("Clear recent history", "\uE74D", ClearRecents) { Id = "clear-recents" };
     }
 
     private IEnumerable<PaletteItem> PalettePlaces()
     {
-        (string Tag, string Label, string Glyph, bool Shown)[] places =
+        (string Tag, string Label, string Glyph, bool Shown, string? Hint)[] places =
         [
-            ("Home", "Home", "", true),
-            ("Discover", "Discover", "", Session.Capabilities.Discover),
-            ("Radio", "Radio", "", true),
-            ("Songs", "Songs", "", true),
-            ("Albums", "Albums", "", true),
-            ("Artists", "Artists", "", true),
-            ("Genres", "Genres", "", Session.HasGenres),
-            ("Favorites", "Favorites", "", true),
-            ("Playlists", "Playlists", "", true),
-            ("Downloader", "Downloads", "", true),
-            ("Activity", "Activity", "", true),
-            ("Sources", "Music sources", "", true),
-            ("Settings", "Settings", "", true),
+            ("Home", "Home", "\uE80F", true, null),
+            ("Discover", "Discover", "\uE734", Session.Capabilities.Discover, null),
+            ("Radio", "Radio", "\uEC05", true, null),
+            ("Songs", "Songs", "\uEC4F", true, null),
+            ("Albums", "Albums", "\uE93C", true, null),
+            ("Artists", "Artists", "\uE77B", true, null),
+            ("Genres", "Genres", "\uE8EC", Session.HasGenres, null),
+            ("Favorites", "Favorites", "\uEB51", true, null),
+            ("Playlists", "Playlists", "\uE90B", true, null),
+            ("Downloader", "Downloads", "\uE896", true, null),
+            ("Activity", "Activity", "\uE9D9", true, null),
+            ("Hub", "Hub", "\uE774", true, null),
+            ("Sources", "Music sources", "\uE8F1", true, null),
+            ("Settings", "Settings", "\uE713", true, Shortcuts.Text("settings")),
         ];
         return places.Where(place => place.Shown)
-            .Select(place => new PaletteItem(WireText.T(place.Label), place.Glyph, () => NavigateTo(place.Tag)) { Id = $"go:{place.Tag}" });
+            .Select(place => new PaletteItem(WireText.T(place.Label), place.Glyph, () => NavigateTo(place.Tag)) { Id = $"go:{place.Tag}", Hint = place.Hint });
     }
 
     private IEnumerable<PaletteItem> PalettePlaylists() => Session.Playlists.Playlists.Select(playlist =>
-        FromTile(Tiles.Playlist(playlist)) with { Glyph = "" });
+        FromTile(Tiles.Playlist(playlist)) with { Glyph = "\uE90B" });
 
     private PaletteItem? CurrentTrackItem() => Daemon.Connected && Daemon.Track is { } track
-        ? new PaletteItem(track.Title, "", () => ShowNowPlaying(true))
+        ? new PaletteItem(track.Title, "\uE8D6", () => ShowNowPlaying(true))
         {
-            Subtitle = Format.Join(Daemon.Playing ? "Playing" : "Paused", track.Artist), ArtKey = Art.For(track),
+            Subtitle = Format.Join(WireText.T(Daemon.Playing ? "Playing" : "Paused"), track.Artist), ArtKey = Art.For(track),
         }
         : null;
 
-    private PaletteItem SongItem(TrackInfo track) => new(track.Title, "", () => Daemon.Play(Session.Capabilities.SearchRadio
+    private PaletteItem SongItem(TrackInfo track) => new(track.Title, "\uE8D6", () => Daemon.Play(Session.Capabilities.SearchRadio
         ? new QueueContext { TrackRadio = new QueueContext.Types.Key { Key_ = track.Key } }
         : new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } }))
     {
-        Subtitle = Format.Join("Song", track.Artist), ArtKey = Art.For(track),
+        Subtitle = Format.Join(WireText.T("Song"), track.Artist), ArtKey = Art.For(track),
     };
 
     private static PaletteItem FromTile(Tile tile) => new(tile.Title, tile.Glyph, () => tile.Open?.Invoke())
@@ -318,7 +332,7 @@ public sealed partial class MainWindow
             .ToList();
     }
 
-    /// <summary>How well <paramref name="query"/> matches: a word start beats a substring beats letters in order; -1 for no match.</summary>
+    /// <summary>How well <paramref name="query"/> matches: a word start beats a substring beats word initials beats tight letters; -1 for no match.</summary>
     private static int Score(string text, string query)
     {
         if (query.Length == 0) return 0;
@@ -327,6 +341,16 @@ public sealed partial class MainWindow
         {
             var wordStart = at == 0 || !char.IsLetterOrDigit(text[at - 1]);
             return (wordStart ? 1000 : 600) - at - (text.Length - query.Length);
+        }
+        // Match word initials (e.g. "np" -> "Now playing").
+        var initials = new List<char>();
+        for (var i = 0; i < text.Length; i++)
+            if (char.IsLetterOrDigit(text[i]) && (i == 0 || !char.IsLetterOrDigit(text[i - 1])))
+                initials.Add(char.ToLowerInvariant(text[i]));
+        if (initials.Count >= query.Length)
+        {
+            var initialString = new string(initials.ToArray());
+            if (initialString.Contains(query.ToLowerInvariant(), StringComparison.Ordinal)) return 450;
         }
         var gaps = 0;
         var next = 0;
@@ -347,7 +371,9 @@ public sealed partial class MainWindow
         if (_recents is not null) return _recents;
         try
         {
-            _recents = JsonSerializer.Deserialize<PaletteRecents>(File.ReadAllText(PalettePath));
+            var parsed = JsonSerializer.Deserialize<PaletteRecents>(File.ReadAllText(PalettePath));
+            if (parsed is not null)
+                _recents = new PaletteRecents(parsed.Commands ?? [], parsed.Searches ?? []);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -355,26 +381,64 @@ public sealed partial class MainWindow
         return _recents ??= new PaletteRecents([], []);
     }
 
-    private void Remember(PaletteItem item, string typed)
+    internal void RememberSearch(string query)
+    {
+        var trimmed = query.Trim();
+        if (trimmed.Length == 0) return;
+        var recents = Recents();
+        PushRecent(recents.Searches!, trimmed);
+        SaveRecents(recents);
+    }
+
+    private void ClearRecents()
     {
         var recents = Recents();
+        var prevCommands = recents.Commands!.ToList();
+        var prevSearches = recents.Searches!.ToList();
+        recents.Commands!.Clear();
+        recents.Searches!.Clear();
+        if (SaveRecents(recents))
+        {
+            Session.Notify("Cleared recent history");
+        }
+        else
+        {
+            recents.Commands.AddRange(prevCommands);
+            recents.Searches.AddRange(prevSearches);
+            Session.Notify("Something went wrong", InfoBarSeverity.Error, "Try again", ClearRecents);
+        }
+    }
+
+    private void Remember(PaletteItem item, string typed)
+    {
+        if (item.Id == "clear-recents") return;
+        var recents = Recents();
         var (mode, query) = ParsePalette(typed);
-        if (item.Id is { } id) Push(recents.Commands, id);
-        else if (mode == PaletteMode.Everything && query.Length > 0) Push(recents.Searches, query);
+        if (item.Id is { } id && id != "search-fallback") PushRecent(recents.Commands!, id);
+        else if (mode == PaletteMode.Everything && query.Length > 0) PushRecent(recents.Searches!, query);
+        SaveRecents(recents);
+    }
+
+    private static void PushRecent(List<string> list, string value)
+    {
+        list.RemoveAll(existing => string.Equals(existing, value, StringComparison.CurrentCultureIgnoreCase));
+        list.Insert(0, value);
+        if (list.Count > RecentLimit) list.RemoveRange(RecentLimit, list.Count - RecentLimit);
+    }
+
+    private static bool SaveRecents(PaletteRecents recents)
+    {
         try
         {
             Directory.CreateDirectory(SettingsDirectory);
-            File.WriteAllText(PalettePath, JsonSerializer.Serialize(recents));
+            var tmp = PalettePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(recents));
+            File.Move(tmp, PalettePath, overwrite: true);
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-        }
-
-        static void Push(List<string> list, string value)
-        {
-            list.RemoveAll(existing => string.Equals(existing, value, StringComparison.CurrentCultureIgnoreCase));
-            list.Insert(0, value);
-            if (list.Count > RecentLimit) list.RemoveRange(RecentLimit, list.Count - RecentLimit);
+            return false;
         }
     }
 

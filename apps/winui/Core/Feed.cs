@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Grpc.Core;
 using Microsoft.UI.Dispatching;
@@ -20,7 +21,11 @@ internal interface IResumableFeed
 internal interface IIncrementalFeed : IResumableFeed
 {
     bool HasMoreItems { get; }
+    bool IsLoading { get; }
+    string? LastError { get; }
+    event Action? LoadingChanged;
     Task<uint> LoadNextAsync();
+    Task<uint> RetryAsync();
 }
 
 /// <summary>A list that reads its next page from the daemon when the view scrolls near its end.</summary>
@@ -42,23 +47,34 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
     }
 
     public bool HasMoreItems { get; private set; } = true;
+    public bool IsLoading { get; private set; }
+    public string? LastError { get; private set; }
 
     /// <summary>Leaving the page cancelled the old token; a revisit reads the remaining pages with this one.</summary>
     void IResumableFeed.Resume(CancellationToken token)
     {
+        var wasLoading = IsLoading;
         _token = token;
         _generation++;
         // An old visit's read may still be settling; let the resumed visit read without waiting on it.
         _inFlight = null;
-        if (!_cutShort) return;
+        IsLoading = false;
+        if (!_cutShort)
+        {
+            if (wasLoading) LoadingChanged?.Invoke();
+            return;
+        }
         _cutShort = false;
+        LastError = null;
         HasMoreItems = true;
+        LoadingChanged?.Invoke();
     }
 
     /// <summary>The total the daemon reported, when it reports one.</summary>
     public uint? Total { get; set; }
 
     public event Action? PageLoaded;
+    public event Action? LoadingChanged;
     public event Action<RpcException>? Failed;
 
     public IAsyncOperation<LoadMoreItemsResult> LoadMoreItemsAsync(uint count) =>
@@ -88,7 +104,9 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
             return Task.FromResult(0u);
         }
         _cutShort = false;
+        LastError = null;
         HasMoreItems = true;
+        LoadingChanged?.Invoke();
         return LoadNextAsync();
     }
 
@@ -104,6 +122,8 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
                 {
                     _cutShort = true;
                     _inFlight = null;
+                    IsLoading = false;
+                    LoadingChanged?.Invoke();
                 }
                 return 0u;
             });
@@ -111,21 +131,30 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
         }
         try
         {
-            var offset = await RunOnUiAsync(() => (uint)Count);
-            var (items, more) = await _read(offset, token);
+            var offset = await RunOnUiAsync(() =>
+            {
+                IsLoading = true;
+                LastError = null;
+                LoadingChanged?.Invoke();
+                return (uint)Count;
+            });
+            var (items, more) = await _read(offset, token).ConfigureAwait(false);
             return await RunOnUiAsync(() =>
             {
                 if (generation != _generation) return 0u;
+                IsLoading = false;
                 if (token.IsCancellationRequested)
                 {
                     HasMoreItems = false;
                     _cutShort = true;
                     _inFlight = null;
+                    LoadingChanged?.Invoke();
                     return 0u;
                 }
                 foreach (var item in items) Add(item);
                 HasMoreItems = more && items.Count > 0;
                 _inFlight = null;
+                LoadingChanged?.Invoke();
                 PageLoaded?.Invoke();
                 return (uint)items.Count;
             });
@@ -135,10 +164,20 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
             await RunOnUiAsync(() =>
             {
                 if (generation != _generation) return 0u;
+                IsLoading = false;
                 HasMoreItems = false;
                 _cutShort = true;
                 _inFlight = null;
-                if (!token.IsCancellationRequested) Failed?.Invoke(error);
+                if (!token.IsCancellationRequested)
+                {
+                    LastError = Session.DescribeError(error);
+                    LoadingChanged?.Invoke();
+                    Failed?.Invoke(error);
+                }
+                else
+                {
+                    LoadingChanged?.Invoke();
+                }
                 return 0u;
             });
             return 0;
@@ -148,9 +187,11 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
             await RunOnUiAsync(() =>
             {
                 if (generation != _generation) return 0u;
+                IsLoading = false;
                 HasMoreItems = false;
                 _cutShort = true;
                 _inFlight = null;
+                LoadingChanged?.Invoke();
                 return 0u;
             });
             return 0;
@@ -159,18 +200,25 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
         {
             await RunOnUiAsync(() =>
             {
-                if (generation == _generation) _inFlight = null;
+                if (generation == _generation)
+                {
+                    IsLoading = false;
+                    _inFlight = null;
+                    LoadingChanged?.Invoke();
+                }
                 return 0u;
             });
             throw;
         }
     }
 
-    private Task<TResult> RunOnUiAsync<TResult>(Func<TResult> action)
+    private Task<TResult> RunOnUiAsync<TResult>(Func<TResult> action, DispatcherQueuePriority priority = DispatcherQueuePriority.Normal)
     {
-        if (_ui is null || _ui.HasThreadAccess) return Task.FromResult(action());
+        if (priority == DispatcherQueuePriority.Normal && (_ui is null || _ui.HasThreadAccess))
+            return Task.FromResult(action());
+        if (_ui is null) return Task.FromResult(action());
         var done = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_ui.TryEnqueue(() =>
+        if (!_ui.TryEnqueue(priority, () =>
         {
             try { done.SetResult(action()); }
             catch (Exception error) { done.SetException(error); }
@@ -185,8 +233,12 @@ public sealed class Feed<T> : ObservableCollection<T>, ISupportIncrementalLoadin
 /// <summary>Watches a ListView or GridView's internal ScrollViewer so paged feeds always load as the user scrolls.</summary>
 internal static class FeedScroll
 {
+    private static readonly ConditionalWeakTable<ListViewBase, object> Attached = new();
+
     public static void Attach(ListViewBase list)
     {
+        if (Attached.TryGetValue(list, out _)) return;
+        Attached.Add(list, new object());
         ScrollViewer? scroller = null;
 
         void TryLoadMore()
@@ -207,7 +259,11 @@ internal static class FeedScroll
             });
         }
 
-        void OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs args) => TryLoadMore();
+        void OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs args)
+        {
+            ScrollActivity.Mark();
+            TryLoadMore();
+        }
 
         void Bind()
         {
@@ -236,10 +292,10 @@ internal static class FeedScroll
     {
         if (scroller.ViewportHeight <= 0) return false;
         var remaining = scroller.ScrollableHeight - scroller.VerticalOffset;
-        return remaining <= Math.Max(scroller.ViewportHeight * 1.5, 400);
+        return remaining <= Math.Max(scroller.ViewportHeight * 2.5, 600);
     }
 
-    private static ScrollViewer? FindScrollViewer(DependencyObject root)
+    public static ScrollViewer? FindScrollViewer(DependencyObject root)
     {
         var count = VisualTreeHelper.GetChildrenCount(root);
         for (var index = 0; index < count; index++)

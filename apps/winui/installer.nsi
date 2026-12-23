@@ -24,26 +24,26 @@ RequestExecutionLevel user
   !define OUTFILE "Kopuz-WinUI-${VERSION}-${ARCH}-setup.exe"
 !endif
 
-; Nightly installs beside stable, under its own name, folder, shortcuts and uninstall entry.
+; Nightly installs beside stable, under its own name, folder, shortcuts, AppUserModelId and uninstall entry.
 !ifdef NIGHTLY
   !define NAME "Kopuz WinUI Nightly"
+  !define AUMID "moe.kopuz.kopuz.winui.nightly"
   !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUINightly"
+  !define OTHER_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
 !else
   !define NAME "Kopuz WinUI"
+  !define AUMID "moe.kopuz.kopuz.winui"
   !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
+  !define OTHER_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUINightly"
 !endif
 
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "WinVer.nsh"
+!include "FileFunc.nsh"
 !include "StrFunc.nsh"
 ${Using:StrFunc} StrStr
 ${Using:StrFunc} UnStrStr
-
-!ifdef NIGHTLY
-  !define OTHER_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
-!else
-  !define OTHER_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUINightly"
-!endif
 
 Name "${NAME}"
 OutFile "${OUTFILE}"
@@ -73,19 +73,18 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "temidaradev"
 VIAddVersionKey "LegalCopyright" "temidaradev"
 
-; A running copy holds its files open, so close this install's app and daemon first. Only processes started from
-; this folder are stopped; the main Kopuz app and its kopuzd elsewhere are left alone. The folder reaches PowerShell
-; through the environment, not its source, so a path with a quote in it cannot break the command.
+; Gracefully ask this install's Kopuz window to close first, then stop any remaining Kopuz / kopuzd / kopuzctl
+; processes running from $INSTDIR. Only processes started from this folder are touched.
 !macro StopRunning
   System::Call 'Kernel32::SetEnvironmentVariable(t "KOPUZ_INSTDIR", t "$INSTDIR") i'
   retry_stop:
-  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$d = [IO.Path]::GetFullPath($$env:KOPUZ_INSTDIR).TrimEnd('\') + '\'; $$p = @(Get-Process -Name Kopuz, kopuzd -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, 'OrdinalIgnoreCase') }); if ($$p.Count -gt 0) { $$p | Stop-Process -Force -ErrorAction Stop }; exit 0"`
+  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$d = [IO.Path]::GetFullPath($$env:KOPUZ_INSTDIR).TrimEnd('\') + '\'; $$p = @(Get-Process -Name Kopuz, kopuzd, kopuzctl -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, 'OrdinalIgnoreCase') }); if ($$p.Count -gt 0) { $$p | Where-Object { $$_.MainWindowHandle -ne 0 } | ForEach-Object { $$_.CloseMainWindow() | Out-Null }; Start-Sleep -Milliseconds 600; $$left = @(Get-Process -Name Kopuz, kopuzd, kopuzctl -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, 'OrdinalIgnoreCase') }); if ($$left.Count -gt 0) { $$left | Stop-Process -Force -ErrorAction Stop } }; exit 0"`
   Pop $0
   ${If} $0 != 0
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NAME} is still running and could not be closed. Close it, then retry." IDRETRY retry_stop
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NAME} is still running and could not be closed. Close it, then retry." /SD IDCANCEL IDRETRY retry_stop
     Abort
   ${EndIf}
-  Sleep 500
+  Sleep 400
 !macroend
 
 ; Uninstall removes exactly what install put down, listed from the published folder when this script compiles.
@@ -93,15 +92,26 @@ VIAddVersionKey "LegalCopyright" "temidaradev"
 !system 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${__FILEDIR__}\installer-files.ps1" -Publish "${PUBLISH}" -Out "${UNINSTALL_LIST}"' = 0
 
 Function .onInit
+  SetRegView 64
+  ${IfNot} ${AtLeastBuild} 17763
+    MessageBox MB_ICONSTOP "${NAME} needs Windows 10 (1809) or later." /SD IDOK
+    Abort
+  ${EndIf}
 !if "${ARCH}" == "arm64"
   ${IfNot} ${IsNativeARM64}
     MessageBox MB_ICONSTOP "${NAME} needs Windows on ARM64. Use the x64 installer on Intel or AMD PCs." /SD IDOK
+    Abort
+  ${EndIf}
 !else
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "${NAME} needs 64-bit Windows 10 (1809) or later." /SD IDOK
-!endif
     Abort
   ${EndIf}
+!endif
+FunctionEnd
+
+Function un.onInit
+  SetRegView 64
 FunctionEnd
 
 Section "Install"
@@ -113,7 +123,21 @@ Section "Install"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\Kopuz.exe" "" "$INSTDIR\Kopuz.ico"
-  CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\Kopuz.exe" "" "$INSTDIR\Kopuz.ico"
+  ; Stamp System.AppUserModel.ID onto the Start Menu shortcut so Windows App Notifications resolve reliably.
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\set-aumid.ps1 "${__FILEDIR__}\set-aumid.ps1"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\set-aumid.ps1" -ShortcutPath "$SMPROGRAMS\${NAME}.lnk" -Aumid "${AUMID}"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Warning: failed to stamp AppUserModelID onto Start Menu shortcut (exit $0)."
+  ${EndIf}
+
+  IfSilent skip_desktop_shortcut
+    CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\Kopuz.exe" "" "$INSTDIR\Kopuz.ico"
+  skip_desktop_shortcut:
+
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  IntFmt $0 "0x%08X" $0
 
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
@@ -122,6 +146,8 @@ Section "Install"
   ReadRegStr $1 HKCU "${UNINSTALL_KEY}" "InstallLocation"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" "$0"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
 

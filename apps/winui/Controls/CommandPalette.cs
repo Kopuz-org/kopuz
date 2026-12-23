@@ -1,7 +1,9 @@
 using System.Numerics;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -40,12 +42,14 @@ internal sealed class CommandPalette : Grid
     private readonly DispatcherQueueTimer _debounce;
     private CancellationTokenSource? _search;
     private UIElement? _focusBefore;
+    private Windows.Foundation.Point? _lastPointerPos;
     private int _selected;
 
     public CommandPalette()
     {
         Visibility = Visibility.Collapsed;
         Canvas.SetZIndex(this, 20);
+        TabFocusNavigation = KeyboardNavigationMode.Cycle;
 
         _scrim = new Rectangle { Fill = global::Kopuz.Theme.Brush("SmokeFillColorDefaultBrush") };
         _scrim.Tapped += (_, _) => Close();
@@ -61,7 +65,7 @@ internal sealed class CommandPalette : Grid
         _input.TextChanged += (_, _) => Refresh();
         _input.PreviewKeyDown += OnInputKey;
 
-        _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed, Margin = new Thickness(12, 0, 12, 0) };
+        _busy = new ProgressBar { IsIndeterminate = false, Visibility = Visibility.Collapsed, Margin = new Thickness(12, 0, 12, 0) };
         _list = new StackPanel { Padding = new Thickness(6, 2, 6, 6) };
         _scroll = new ScrollViewer { Content = _list, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
@@ -95,6 +99,7 @@ internal sealed class CommandPalette : Grid
             Child = layout, Width = PanelWidth, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
             Shadow = shadow, Translation = new Vector3(0, 0, 32),
+            TabFocusNavigation = KeyboardNavigationMode.Cycle,
         };
         Children.Add(_panel);
 
@@ -134,6 +139,7 @@ internal sealed class CommandPalette : Grid
             return;
         }
         _focusBefore = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as UIElement;
+        _lastPointerPos = null;
         ApplyThemeBrushes();
         Visibility = Visibility.Visible;
         Place();
@@ -147,6 +153,7 @@ internal sealed class CommandPalette : Grid
         if (!IsOpen) return;
         _debounce.Stop();
         _search?.Cancel();
+        _busy.IsIndeterminate = false;
         _busy.Visibility = Visibility.Collapsed;
         Visibility = Visibility.Collapsed;
         if (restoreFocus && _focusBefore is { XamlRoot: not null } before) before.Focus(FocusState.Programmatic);
@@ -165,6 +172,7 @@ internal sealed class CommandPalette : Grid
     {
         _debounce.Stop();
         _search?.Cancel();
+        _busy.IsIndeterminate = false;
         _busy.Visibility = Visibility.Collapsed;
         Show(Immediate?.Invoke(_input.Text) ?? [], keep: false);
         _debounce.Start();
@@ -180,6 +188,7 @@ internal sealed class CommandPalette : Grid
         {
             var pending = Search(typed, request.Token);
             if (pending is null) return;
+            _busy.IsIndeterminate = true;
             _busy.Visibility = Visibility.Visible;
             var sections = await pending;
             if (!request.IsCancellationRequested && IsOpen && typed == _input.Text) Show(sections, keep: true);
@@ -195,16 +204,26 @@ internal sealed class CommandPalette : Grid
             if (ReferenceEquals(_search, request))
             {
                 _search = null;
+                _busy.IsIndeterminate = false;
                 _busy.Visibility = Visibility.Collapsed;
             }
             request.Dispose();
         }
     }
 
+    private string CurrentHighlightTerm()
+    {
+        var trimmed = _input.Text.TrimStart();
+        if (trimmed.Length > 0 && trimmed[0] is '>' or '@' or '#' or ':') return trimmed[1..].Trim();
+        return trimmed.Trim();
+    }
+
     /// <summary>Draws the sections; with <paramref name="keep"/>, the highlight stays on the row it was on when that row is still there.</summary>
     private void Show(IReadOnlyList<PaletteSection> sections, bool keep)
     {
         var was = keep && _selected < _rows.Count ? _rows[_selected].Item : null;
+        if (was?.Id == "search-fallback") was = null;
+        var highlight = CurrentHighlightTerm();
         _list.Children.Clear();
         _rows.Clear();
         foreach (var section in sections)
@@ -215,7 +234,7 @@ internal sealed class CommandPalette : Grid
                 Text = WireText.T(section.Title), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                 Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"), Margin = new Thickness(10, 10, 0, 4),
             });
-            foreach (var item in section.Items) _list.Children.Add(Row(item));
+            foreach (var item in section.Items) _list.Children.Add(Row(item, highlight));
         }
         if (_rows.Count == 0)
             _list.Children.Add(new TextBlock
@@ -227,7 +246,25 @@ internal sealed class CommandPalette : Grid
         Select(Math.Max(0, again), scroll: again <= 0);
     }
 
-    private Border Row(PaletteItem item)
+    private static TextBlock BuildTitleBlock(string title, string query)
+    {
+        var block = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+        if (query.Length > 0)
+        {
+            var at = title.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+            if (at >= 0 && at + query.Length <= title.Length)
+            {
+                if (at > 0) block.Inlines.Add(new Run { Text = title[..at] });
+                block.Inlines.Add(new Run { Text = title.Substring(at, query.Length), FontWeight = FontWeights.SemiBold });
+                if (at + query.Length < title.Length) block.Inlines.Add(new Run { Text = title[(at + query.Length)..] });
+                return block;
+            }
+        }
+        block.Text = title;
+        return block;
+    }
+
+    private Border Row(PaletteItem item, string highlight)
     {
         var index = _rows.Count;
         var grid = new Grid { ColumnSpacing = 12 };
@@ -251,7 +288,7 @@ internal sealed class CommandPalette : Grid
         });
 
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = item.Title, TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(BuildTitleBlock(item.Title, highlight));
         if (item.Subtitle is { Length: > 0 } subtitle)
             text.Children.Add(new TextBlock
             {
@@ -279,7 +316,13 @@ internal sealed class CommandPalette : Grid
 
         var row = new Border { Child = grid, Padding = new Thickness(8, 5, 10, 5), CornerRadius = new CornerRadius(4), Background = Transparent };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, Spoken(item));
-        row.PointerMoved += (_, _) => { if (_selected != index) Select(index, scroll: false); };
+        row.PointerMoved += (_, args) =>
+        {
+            var pos = args.GetCurrentPoint(this).Position;
+            if (_lastPointerPos is { } prev && Math.Abs(pos.X - prev.X) < 1 && Math.Abs(pos.Y - prev.Y) < 1) return;
+            _lastPointerPos = pos;
+            if (_selected != index) Select(index, scroll: false);
+        };
         row.Tapped += (_, args) =>
         {
             args.Handled = true;
@@ -342,11 +385,26 @@ internal sealed class CommandPalette : Grid
             case Windows.System.VirtualKey.Up:
                 if (_rows.Count > 0) Select((_selected + _rows.Count - 1) % _rows.Count);
                 break;
+            case Windows.System.VirtualKey.Home when _rows.Count > 0 && _input.SelectionStart == 0 && _input.SelectionLength == 0:
+                Select(0);
+                break;
+            case Windows.System.VirtualKey.End when _rows.Count > 0 && _input.SelectionLength == 0 && _input.SelectionStart == _input.Text.Length:
+                Select(_rows.Count - 1);
+                break;
             case Windows.System.VirtualKey.PageDown:
                 Select(_selected + 8);
                 break;
             case Windows.System.VirtualKey.PageUp:
                 Select(_selected - 8);
+                break;
+            case Windows.System.VirtualKey.Tab:
+                // Trap Tab inside the palette instead of focusing controls hidden behind the scrim.
+                if (_rows.Count > 0)
+                {
+                    var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
+                        .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+                    Select(shift ? (_selected + _rows.Count - 1) % _rows.Count : (_selected + 1) % _rows.Count);
+                }
                 break;
             case Windows.System.VirtualKey.Enter:
                 Pick(_selected);

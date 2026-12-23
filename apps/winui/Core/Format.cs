@@ -4,7 +4,7 @@ internal static class Format
 {
     public static string Duration(ulong milliseconds)
     {
-        var seconds = milliseconds / 1000;
+        var seconds = (milliseconds + 500) / 1000;
         return seconds >= 3600
             ? $"{seconds / 3600}:{seconds / 60 % 60:00}:{seconds % 60:00}"
             : $"{seconds / 60}:{seconds % 60:00}";
@@ -14,8 +14,10 @@ internal static class Format
     public static string Length(ulong milliseconds)
     {
         var minutes = (milliseconds + 30_000) / 60_000;
-        if (minutes < 60) return $"{minutes} min";
-        return minutes % 60 == 0 ? $"{minutes / 60} hr" : $"{minutes / 60} hr {minutes % 60} min";
+        var min = WireText.T("min");
+        var hr = WireText.T("hr");
+        if (minutes < 60) return $"{minutes} {min}";
+        return minutes % 60 == 0 ? $"{minutes / 60} {hr}" : $"{minutes / 60} {hr} {minutes % 60} {min}";
     }
 
     public static string Count(long count, string one, string? many = null)
@@ -44,12 +46,12 @@ internal static class Format
     public static string Greeting()
     {
         var hour = DateTime.Now.Hour;
-        return hour switch
+        return WireText.T(hour switch
         {
             < 5 => "Good night",
             < 12 => "Good morning",
             < 18 => "Good afternoon",
             _ => "Good evening",
-        };
+        });
     }
 }

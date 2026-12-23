@@ -1,8 +1,9 @@
+using System.Runtime.InteropServices;
 using Grpc.Core;
 using Kopuz.Controls;
 using Kopuz.V1;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace Kopuz;
 
@@ -26,13 +27,15 @@ public sealed partial class MainWindow
         _firstRunChecking = true;
         try
         {
-            _ = Extras.DrainListenLinksAsync();
             await Session.RefreshAsync();
             var needed = await FirstRun.NeededAsync();
             if (needed is null) return;
             _firstRunChecked = true;
-            if (needed.Value) ShowFirstRun();
+            if (needed.Value) ShowFirstRun(revisit: false);
             else await CheckLogCollectionConsentAsync();
+        }
+        catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException)
+        {
         }
         finally
         {
@@ -44,6 +47,7 @@ public sealed partial class MainWindow
     private async Task CheckLogCollectionConsentAsync()
     {
         if (_closed || _firstRun is not null || _logConsentChecked || _logConsentChecking) return;
+        if (Root.XamlRoot is null) return;
         _logConsentChecking = true;
         try
         {
@@ -58,25 +62,19 @@ public sealed partial class MainWindow
             var dialog = Dialogs.Create(WireText.Key("log_collection_prompt_title"), body, WireText.Key("log_collection_enable"), "");
             dialog.SecondaryButtonText = WireText.Key("log_collection_keep_disabled");
             dialog.DefaultButton = ContentDialogButton.Secondary;
-            var result = await dialog.ShowAsync();
+            var result = await Dialogs.ShowAsync(dialog);
             if (result == ContentDialogResult.Primary)
             {
-                if (await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = true } }))
-                {
-                    _logConsentChecked = true;
-                    await Session.RefreshConfigAsync();
-                }
+                _logConsentChecked = true;
+                await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = true } });
             }
             else if (result == ContentDialogResult.Secondary)
             {
-                if (await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = false } }))
-                {
-                    _logConsentChecked = true;
-                    await Session.RefreshConfigAsync();
-                }
+                _logConsentChecked = true;
+                await Session.Edit(new ConfigEdit { LogCollectionEnabled = new OptionalBool { Value = false } });
             }
         }
-        catch (RpcException)
+        catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException or COMException)
         {
         }
         finally
@@ -90,34 +88,44 @@ public sealed partial class MainWindow
     {
         if (_closed) return;
         AppWindow.Show();
-        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter) presenter.Restore();
+        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore();
+        try { SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)); }
+        catch { }
         Activate();
     }
 
     /// <summary>Opens setup from its first step; Settings uses it to run it again.</summary>
-    internal void ShowFirstRun()
+    internal void ShowFirstRun(bool revisit = true)
     {
         if (_closed || _firstRun is not null) return;
-        // Below the title bar, which keeps the app's name and the caption buttons; search and the source picker wait.
         var hidden = new (UIElement Element, Visibility Was)[] { (SearchBox, SearchBox.Visibility) };
         foreach (var (element, _) in hidden) element.Visibility = Visibility.Collapsed;
         SourceButton.Visibility = Visibility.Collapsed;
         BackButton.Visibility = Visibility.Collapsed;
+        Nav.IsEnabled = false;
+        Player.IsEnabled = false;
         _firstRun = new FirstRun(() =>
         {
             Root.Children.Remove(_firstRun);
             _firstRun = null;
+            Nav.IsEnabled = true;
+            Player.IsEnabled = true;
             foreach (var (element, was) in hidden) element.Visibility = was;
             ApplyShell();
             BackButton.Visibility = _look == Look.Kopuz ? Visibility.Collapsed : Visibility.Visible;
             ApplyLayout();
+            UpdateDragRegions();
             _ = Session.RefreshAsync();
-            Navigate(typeof(Pages.HomePage));
-            _ = CheckLogCollectionConsentAsync();
-        });
+            if (!revisit) Navigate(typeof(Pages.HomePage));
+            // Do not immediately re-prompt log collection right after the user saw or skipped Privacy step.
+            _logConsentChecked = true;
+            Nav.Focus(FocusState.Programmatic);
+        }, revisit);
         Grid.SetRow(_firstRun, 1);
         Grid.SetRowSpan(_firstRun, Math.Max(1, Root.RowDefinitions.Count - 1));
         Grid.SetColumnSpan(_firstRun, Math.Max(1, Root.ColumnDefinitions.Count));
         Root.Children.Add(_firstRun);
+        UpdateDragRegions();
     }
 }

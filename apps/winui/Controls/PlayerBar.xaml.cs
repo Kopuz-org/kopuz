@@ -1,7 +1,9 @@
 using Kopuz.V1;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 
 namespace Kopuz.Controls;
 
@@ -10,12 +12,18 @@ public enum SidePane { None, Queue, Lyrics }
 /// <summary>The bar under every page: what plays, the transport, volume, and the side pane and player toggles.</summary>
 public sealed partial class PlayerBar : UserControl
 {
+    private readonly DispatcherQueueTimer _sleepClock;
     private bool _kopuz;
     private bool _subscribed;
+    private int _quickGeneration;
+    private CancellationTokenSource? _quickLoad;
 
     public PlayerBar()
     {
         InitializeComponent();
+        _sleepClock = DispatcherQueue.CreateTimer();
+        _sleepClock.Interval = TimeSpan.FromSeconds(1);
+        _sleepClock.Tick += (_, _) => UpdatePills();
         Loaded += (_, _) =>
         {
             if (!_subscribed)
@@ -26,14 +34,23 @@ public sealed partial class PlayerBar : UserControl
                 Session.FavoritesChanged += UpdateFavorite;
                 Session.SourceChanged += UpdateDevices;
                 Session.Daemon.StateChanged += OnStateChanged;
+                Session.PluginsChanged += OnPluginsChanged;
+                SleepTimer.Changed += UpdatePills;
+                Shortcuts.Changed += UpdateShortcutTooltips;
                 global::Kopuz.Theme.Changed += OnThemeChanged;
             }
             ApplyLook(_kopuz);
             Update();
             UpdateDevices();
+            UpdatePills();
+            UpdateShortcutTooltips();
+            _ = RefreshQuickAvailabilityAsync();
         };
         Unloaded += (_, _) =>
         {
+            _sleepClock.Stop();
+            _quickGeneration++;
+            _quickLoad?.Cancel();
             if (!_subscribed) return;
             _subscribed = false;
             Session.Daemon.TrackChanged -= Update;
@@ -41,6 +58,9 @@ public sealed partial class PlayerBar : UserControl
             Session.FavoritesChanged -= UpdateFavorite;
             Session.SourceChanged -= UpdateDevices;
             Session.Daemon.StateChanged -= OnStateChanged;
+            Session.PluginsChanged -= OnPluginsChanged;
+            SleepTimer.Changed -= UpdatePills;
+            Shortcuts.Changed -= UpdateShortcutTooltips;
             global::Kopuz.Theme.Changed -= OnThemeChanged;
         };
         SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
@@ -50,18 +70,25 @@ public sealed partial class PlayerBar : UserControl
 
     private void OnDaemonPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(Daemon.Connected)) Update();
+        if (args.PropertyName == nameof(Daemon.Connected))
+        {
+            Update();
+            UpdateDevices();
+            _ = RefreshQuickAvailabilityAsync();
+        }
     }
+
+    private void OnPluginsChanged() => _ = RefreshQuickAvailabilityAsync();
 
     private void OnStateChanged()
     {
         Update();
         UpdateDevices();
+        UpdatePills();
     }
 
     private void OnThemeChanged() => ApplyLook(_kopuz);
 
-    /// <summary>The divider faces the page: on top when the bar sits at the bottom, below when it sits at the top.</summary>
     /// <summary>The Kopuz look draws the bar flat on the page with an outlined play button, as the GPUI app does.</summary>
     public void ApplyLook(bool kopuz)
     {
@@ -84,16 +111,34 @@ public sealed partial class PlayerBar : UserControl
 
     private void ApplyWidth(double width)
     {
-        Volume.Visibility = width < 980 ? Visibility.Collapsed : Visibility.Visible;
-        MiniButton.Visibility = width < 760 ? Visibility.Collapsed : Visibility.Visible;
-        FavoriteButton.Visibility = width < 640 || !Session.FavoritesKnown ? Visibility.Collapsed : Visibility.Visible;
-        LeftColumn.MinWidth = width < 700 ? 120 : 200;
+        if (width <= 0) return;
+        Volume.Compact = width < 1040;
+        MiniButton.Visibility = width < 780 ? Visibility.Collapsed : Visibility.Visible;
+        FavoriteButton.Visibility = width < 660 || !Session.FavoritesKnown ? Visibility.Collapsed : Visibility.Visible;
+        LeftColumn.MinWidth = width < 760 ? 130 : 180;
+        RightColumn.Width = width < 860 ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        UpdatePills();
     }
 
     internal void RefreshLanguage()
     {
         Update();
         UpdateDevices();
+        UpdatePills();
+        UpdateShortcutTooltips();
+        TransportBar.RefreshLanguage();
+        Volume.RefreshLanguage();
+    }
+
+    private static string WithShortcut(string label, string id) =>
+        Shortcuts.Text(id) is { Length: > 0 } key ? $"{label} ({key})" : label;
+
+    private void UpdateShortcutTooltips()
+    {
+        ToolTipService.SetToolTip(LyricsToggle, WithShortcut(WireText.T("Lyrics"), "lyrics"));
+        ToolTipService.SetToolTip(QueueToggle, WithShortcut(WireText.T("Up next"), "queue"));
+        ToolTipService.SetToolTip(MiniButton, WithShortcut(WireText.T("Mini player"), "mini"));
+        ToolTipService.SetToolTip(ExpandButton, WithShortcut(WireText.T("Now playing"), "now-playing"));
     }
 
     private void Update()
@@ -102,10 +147,66 @@ public sealed partial class PlayerBar : UserControl
         TitleText.Text = track?.Title ?? WireText.T("Nothing playing");
         ArtistText.Text = track?.Artist ?? (Session.Daemon.Connected ? "" : WireText.T("Not connected"));
         ArtistLink.IsEnabled = track?.Credits.Any(credit => credit.HasKey) == true;
-        TitleLink.IsEnabled = MoreButton.IsEnabled = track is not null;
+        TitleLink.IsEnabled = MoreButton.IsEnabled = CoverButton.IsEnabled = ExpandButton.IsEnabled = track is not null;
         Art.SetKey(Cover, Art.For(track));
         ToolTipService.SetToolTip(TitleText, track?.Title);
+        ToolTipService.SetToolTip(ArtistText, track?.Artist);
         UpdateFavorite();
+    }
+
+    private void UpdatePills()
+    {
+        var narrow = ActualWidth > 0 && ActualWidth < 900;
+        var armed = SleepTimer.Armed;
+        SleepPill.Visibility = armed && !narrow ? Visibility.Visible : Visibility.Collapsed;
+        if (armed)
+        {
+            SleepPillText.Text = SleepTimer.ShortLabel;
+            ToolTipService.SetToolTip(SleepPill, SleepTimer.Label);
+            AutomationProperties.SetName(SleepPill, SleepTimer.Label);
+            if (!_sleepClock.IsRunning && SleepTimer.Left is not null) _sleepClock.Start();
+            else if (_sleepClock.IsRunning && SleepTimer.Left is null) _sleepClock.Stop();
+        }
+        else if (_sleepClock.IsRunning)
+        {
+            _sleepClock.Stop();
+        }
+
+        var speed = Session.Daemon.Connected ? Session.Daemon.Speed : 1f;
+        var customSpeed = Math.Abs(speed - 1f) >= 0.01f;
+        SpeedPill.Visibility = customSpeed && !narrow ? Visibility.Visible : Visibility.Collapsed;
+        if (customSpeed)
+        {
+            SpeedPillText.Text = $"{speed:0.##}×";
+            var tip = $"{WireText.T("Playback speed")} · {speed:0.##}×";
+            ToolTipService.SetToolTip(SpeedPill, tip);
+            AutomationProperties.SetName(SpeedPill, tip);
+        }
+    }
+
+    private async Task RefreshQuickAvailabilityAsync()
+    {
+        var generation = ++_quickGeneration;
+        if (!Session.Daemon.Connected)
+        {
+            QuickControlsButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var has = await PluginPanels.HasQuickControlsAsync(Session.Lifetime);
+        if (generation != _quickGeneration || !IsLoaded || !Session.Daemon.Connected) return;
+        QuickControlsButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OnQuickControlsOpening(object? sender, object args)
+    {
+        var generation = ++_quickGeneration;
+        _quickLoad?.Cancel();
+        _quickLoad?.Dispose();
+        _quickLoad = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
+        var count = await PluginPanels.PopulateQuickControlsAsync(QuickControlsHost, _quickLoad.Token);
+        if (generation != _quickGeneration || !IsLoaded || !Session.Daemon.Connected) return;
+        if (count == 0)
+            QuickControlsButton.Visibility = Visibility.Collapsed;
     }
 
     private void UpdateFavorite()
@@ -114,14 +215,42 @@ public sealed partial class PlayerBar : UserControl
         var favorite = track is not null && Session.IsFavorite(track.Key);
         FavoriteButton.IsEnabled = track is not null && Session.FavoritesKnown;
         FavoriteButton.IsChecked = favorite;
-        FavoriteGlyph.Glyph = favorite ? "" : "";
+        FavoriteGlyph.Glyph = favorite ? "\uEB52" : "\uEB51";
         var label = WireText.T(favorite ? "Remove from favorites" : "Add to favorites");
         AutomationProperties.SetName(FavoriteButton, label);
-        ToolTipService.SetToolTip(FavoriteButton, label);
+        ToolTipService.SetToolTip(FavoriteButton, WithShortcut(label, "like"));
         ApplyWidth(ActualWidth);
     }
 
-    private void OnMoreOpening(object? sender, object args) => Actions.PlayingMenu(MoreMenu);
+    private void OnTrackContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (Session.Daemon.Track is null) return;
+        Actions.PlayingMenu(MoreMenu);
+        UiText.Apply(MoreMenu);
+        if (args.TryGetPosition(sender, out var point))
+            MoreMenu.ShowAt(sender, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
+        else if (sender is FrameworkElement target)
+            MoreMenu.ShowAt(target);
+        args.Handled = true;
+    }
+
+    private void OnMoreOpening(object? sender, object args)
+    {
+        Actions.PlayingMenu(MoreMenu);
+        UiText.Apply(MoreMenu);
+    }
+
+    private void OnSleepMenuOpening(object? sender, object args)
+    {
+        Actions.PopulateSleepTimerMenu(SleepMenu);
+        UiText.Apply(SleepMenu);
+    }
+
+    private void OnSpeedMenuOpening(object? sender, object args)
+    {
+        Actions.PopulateSpeedMenu(SpeedMenu);
+        UiText.Apply(SpeedMenu);
+    }
 
     private static string OutputGlyph(OutputKind kind) => kind switch
     {
@@ -160,7 +289,7 @@ public sealed partial class PlayerBar : UserControl
         var opening = ++_devicesOpening;
         DevicesMenu.Items.Clear();
         if (!Session.Daemon.Connected) return;
-        var loading = new MenuFlyoutItem { Text = "Loading audio outputs…", IsEnabled = false };
+        var loading = new MenuFlyoutItem { Text = WireText.T("Loading audio outputs…"), IsEnabled = false };
         DevicesMenu.Items.Add(loading);
         try
         {
@@ -190,7 +319,7 @@ public sealed partial class PlayerBar : UserControl
             var homeSource = external is not null ? listedFor : Session.Source?.Id;
             var sysDefault = new RadioMenuFlyoutItem
             {
-                Text = "System default",
+                Text = WireText.T("System default"),
                 GroupName = "output",
                 IsChecked = string.IsNullOrEmpty(configuredDevice) && (activeRoute is null || activeRoute.SystemDefault),
             };
@@ -212,7 +341,7 @@ public sealed partial class PlayerBar : UserControl
             if (external is not null && listedFor is { } sourceId)
             {
                 DevicesMenu.Items.Add(new MenuFlyoutSeparator());
-                var here = new RadioMenuFlyoutItem { Text = "This PC", GroupName = "target", IsChecked = external.Devices.All(device => !device.Active) };
+                var here = new RadioMenuFlyoutItem { Text = WireText.T("This PC"), GroupName = "target", IsChecked = external.Devices.All(device => !device.Active) };
                 here.Click += (_, _) => _ = SelectDeviceAsync(sourceId, null);
                 DevicesMenu.Items.Add(here);
                 foreach (var device in external.Devices)
@@ -228,10 +357,14 @@ public sealed partial class PlayerBar : UserControl
                     DevicesMenu.Items.Add(item);
                 }
             }
+            UiText.Apply(DevicesMenu);
         }
         catch (Grpc.Core.RpcException error)
         {
-            if (opening == _devicesOpening) loading.Text = error.Status.Detail;
+            if (opening == _devicesOpening) loading.Text = Session.DescribeError(error);
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
