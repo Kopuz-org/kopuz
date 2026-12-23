@@ -242,6 +242,8 @@ impl Updater {
         plan: &InstallPlan,
         app_pid: Option<u32>,
     ) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        verify_windows_requester(&plan.kind, app_pid)?;
         let client = http_client(Duration::from_secs(30 * 60))?;
         let checksum = client
             .get(&plan.checksum_url)
@@ -557,6 +559,60 @@ fn download_path(plan: &InstallPlan) -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "windows")]
+fn verify_windows_requester(kind: &InstallKind, app_pid: Option<u32>) -> Result<(), String> {
+    let install_dir = match kind {
+        InstallKind::Nsis { dir, .. } | InstallKind::Msi { dir } => dir,
+        _ => return Ok(()),
+    };
+    let Some(pid) = app_pid else {
+        return Ok(());
+    };
+    let Some(app_exe) = windows_process_exe(pid) else {
+        return Ok(());
+    };
+    let Some(app_dir) = app_exe.parent() else {
+        return Ok(());
+    };
+    let same_dir = app_dir
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .eq_ignore_ascii_case(install_dir.to_string_lossy().trim_end_matches(['\\', '/']));
+    if !same_dir {
+        return Err(
+            "this background service belongs to a different Kopuz installation; restart the app before updating"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_process_exe(pid: u32) -> Option<PathBuf> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+
+    // SAFETY: standard Win32 handle open/query/close with bounded stack buffer.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = vec![0u16; 32768];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        ok.then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn stage(kind: &InstallKind, download: &Path, pids: &[u32]) -> Result<(), String> {
     use base64::Engine as _;
     use std::os::windows::process::CommandExt;
@@ -649,8 +705,9 @@ fn windows_apply_script(
         "Wait-Process -Id {pids} -Timeout 60 -ErrorAction SilentlyContinue\n\
          {run}\n\
          Remove-Item -LiteralPath {} -ErrorAction SilentlyContinue\n\
-         if ($ok) {{ Start-Process -FilePath {} }}\n",
+         if ($ok -or (Test-Path -LiteralPath {})) {{ Start-Process -FilePath {} }}\n",
         quote(&installer),
+        quote(&app),
         quote(&app),
     ))
 }

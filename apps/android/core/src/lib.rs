@@ -14,6 +14,7 @@ use jni::objects::{JClass, JObject};
 use jni::sys::jstring;
 
 static SOCKET: OnceLock<PathBuf> = OnceLock::new();
+static LOG_GUARD: OnceLock<kopuzd::LogGuard> = OnceLock::new();
 
 /// `KopuzCore.nativeStart(context)`: start the core once and answer the socket path, or null.
 #[unsafe(no_mangle)]
@@ -60,6 +61,9 @@ fn start(env: &mut JNIEnv, context: &JObject) -> Result<PathBuf, String> {
         );
     }
     let dir = prepare_environment()?;
+    if let Some(guard) = kopuzd::init_embedded_logging(dir.join("logs")) {
+        let _ = LOG_GUARD.set(guard);
+    }
     init_tls();
 
     let socket = dir.join("kopuzd.sock");

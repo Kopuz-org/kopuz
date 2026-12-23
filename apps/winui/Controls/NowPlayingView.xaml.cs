@@ -12,11 +12,16 @@ namespace Kopuz.Controls;
 public sealed partial class NowPlayingView : UserControl
 {
     private const int VisualizerBars = 24;
+    private const double VisualizerMaxHeight = 36.0;
     private static string _side = "Lyrics";
+    private string _preAmbientSide = "Lyrics";
     private bool _choosing;
     private bool _ambient;
     private bool _visualizer;
+    private bool _windowVisible = true;
     private readonly Rectangle[] _bars = new Rectangle[VisualizerBars];
+    private readonly Microsoft.UI.Xaml.Media.ScaleTransform[] _barScales = new Microsoft.UI.Xaml.Media.ScaleTransform[VisualizerBars];
+    private readonly double[] _barHeights = new double[VisualizerBars];
     private readonly DispatcherQueueTimer _vizTimer;
     private double _vizPhase;
 
@@ -24,6 +29,7 @@ public sealed partial class NowPlayingView : UserControl
     {
         InitializeComponent();
         Queue.HeaderVisible = false;
+        BottomTransport.Active = false;
         BuildVisualizer();
         _vizTimer = DispatcherQueue.CreateTimer();
         _vizTimer.Interval = TimeSpan.FromMilliseconds(33);
@@ -31,8 +37,11 @@ public sealed partial class NowPlayingView : UserControl
         Loaded += (_, _) =>
         {
             Session.Daemon.TrackChanged += Update;
+            Session.Daemon.StateChanged += SyncVisualizerTimer;
             Session.FavoritesChanged += UpdateFavorite;
             Session.ConfigChanged += Update;
+            Session.PluginsChanged += OnPluginsChanged;
+            global::Kopuz.Theme.Changed += OnThemeChanged;
             Update();
             ApplySide();
         };
@@ -40,8 +49,11 @@ public sealed partial class NowPlayingView : UserControl
         {
             _vizTimer.Stop();
             Session.Daemon.TrackChanged -= Update;
+            Session.Daemon.StateChanged -= SyncVisualizerTimer;
             Session.FavoritesChanged -= UpdateFavorite;
             Session.ConfigChanged -= Update;
+            Session.PluginsChanged -= OnPluginsChanged;
+            global::Kopuz.Theme.Changed -= OnThemeChanged;
         };
         SizeChanged += (_, args) => ApplySize(args.NewSize);
         KeyDown += OnKeyDown;
@@ -50,59 +62,168 @@ public sealed partial class NowPlayingView : UserControl
     private void BuildVisualizer()
     {
         VisualizerHost.ColumnSpacing = 4;
+        var fill = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush", dark: true);
         for (var i = 0; i < VisualizerBars; i++)
         {
             VisualizerHost.ColumnDefinitions.Add(new ColumnDefinition());
+            var scale = new Microsoft.UI.Xaml.Media.ScaleTransform { ScaleY = 4.0 / VisualizerMaxHeight };
             var bar = new Rectangle
             {
-                Height = 4,
+                Height = VisualizerMaxHeight,
                 RadiusX = 2,
                 RadiusY = 2,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Fill = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush"),
+                RenderTransformOrigin = new Windows.Foundation.Point(0.5, 1.0),
+                RenderTransform = scale,
+                Fill = fill,
                 Opacity = 0.85,
             };
             Grid.SetColumn(bar, i);
             VisualizerHost.Children.Add(bar);
             _bars[i] = bar;
+            _barScales[i] = scale;
+            _barHeights[i] = 4.0;
+        }
+    }
+
+    private void OnThemeChanged()
+    {
+        var fill = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush", dark: true);
+        foreach (var bar in _bars) bar.Fill = fill;
+        ApplyHighContrast();
+        SyncVisualizerTimer();
+    }
+
+    private void ApplyHighContrast()
+    {
+        var hc = global::Kopuz.Theme.HighContrast;
+        RequestedTheme = hc ? ElementTheme.Default : ElementTheme.Dark;
+        Backdrop.Visibility = BackdropAcrylic.Visibility = BackdropScrim.Visibility = Darken.Visibility =
+            hc ? Visibility.Collapsed : Visibility.Visible;
+        Root.Background = hc
+            ? global::Kopuz.Theme.Brush("ApplicationPageBackgroundThemeBrush")
+            : new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 11, 11, 11));
+    }
+
+    private void SyncVisualizerTimer()
+    {
+        var shouldRun = _active && _windowVisible && _visualizer && Session.Daemon.Playing && !global::Kopuz.Theme.ReduceAnimations;
+        if (shouldRun)
+        {
+            if (!_vizTimer.IsRunning) _vizTimer.Start();
+        }
+        else
+        {
+            if (_vizTimer.IsRunning) _vizTimer.Stop();
+            if (_visualizer)
+            {
+                for (var i = 0; i < VisualizerBars; i++)
+                {
+                    _barHeights[i] = 4.0;
+                    _barScales[i].ScaleY = 4.0 / VisualizerMaxHeight;
+                }
+            }
         }
     }
 
     private void StepVisualizer()
     {
-        if (!_visualizer || Visibility != Visibility.Visible) return;
+        if (!_visualizer || !_active || !_windowVisible || Visibility != Visibility.Visible) return;
         var playing = Session.Daemon.Playing;
-        _vizPhase += playing ? 0.24 : 0.04;
+        if (!playing)
+        {
+            SyncVisualizerTimer();
+            return;
+        }
+        _vizPhase += 0.24;
         for (var i = 0; i < VisualizerBars; i++)
         {
-            var target = playing
-                ? 6 + 28 * Math.Abs(Math.Sin(_vizPhase * (0.7 + (i % 5) * 0.18) + i * 0.55) * Math.Cos(_vizPhase * 0.41 + i * 0.27))
-                : 4;
-            _bars[i].Height = _bars[i].Height * 0.55 + target * 0.45;
+            var target = 6 + 28 * Math.Abs(Math.Sin(_vizPhase * (0.7 + (i % 5) * 0.18) + i * 0.55) * Math.Cos(_vizPhase * 0.41 + i * 0.27));
+            _barHeights[i] = _barHeights[i] * 0.55 + target * 0.45;
+            _barScales[i].ScaleY = _barHeights[i] / VisualizerMaxHeight;
         }
     }
 
+    private bool _active;
+    private int _activationGeneration;
+
     public void Activate()
     {
+        _active = true;
+        _activationGeneration++;
+        BottomTransport.Active = true;
+        ApplyHighContrast();
+        Update();
         ApplySide();
         Lyrics.Active = _side == "Lyrics";
-        if (_visualizer) _vizTimer.Start();
+        Lyrics.SetWindowVisible(_windowVisible);
+        SyncVisualizerTimer();
         UpdateFullscreenIcon();
-        _ = LoadPluginPanelsAsync();
-        Focus(FocusState.Programmatic);
+        CloseButton.Focus(FocusState.Programmatic);
     }
 
     public void Deactivate()
     {
+        _active = false;
+        _activationGeneration++;
         _vizTimer.Stop();
+        BottomTransport.Active = false;
         Lyrics.Active = false;
         Queue.Show(SidePane.None);
+        // Release large 840px/1280px surfaces while Now Playing is closed so they don't pin RAM/VRAM.
+        Art.SetKey(Cover, null);
+        Art.SetKey(Backdrop, null);
+        Backdrop.Source = null;
         if (Session.Window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
             Session.Window.AppWindow.SetPresenter(AppWindowPresenterKind.Default);
     }
 
+    public void SetWindowVisible(bool visible)
+    {
+        _windowVisible = visible;
+        Lyrics.SetWindowVisible(visible);
+        SyncVisualizerTimer();
+    }
+
+    public void SelectSide(SidePane pane)
+    {
+        _side = pane switch
+        {
+            SidePane.Queue => "Queue",
+            SidePane.Lyrics => "Lyrics",
+            _ => "None",
+        };
+        ExitAmbientIfSideVisible();
+        ApplySide();
+    }
+
+    private void ExitAmbientIfSideVisible()
+    {
+        if (_side == "None" || !_ambient) return;
+        _ambient = false;
+        AmbientToggle.IsChecked = false;
+        AlbumLink.Visibility = Session.Daemon.Track?.Album.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        QualityText.Visibility = Visibility.Visible;
+    }
+
+    public void ToggleFullscreen() => OnToggleFullscreen(this, new RoutedEventArgs());
+
+    public void RefreshLanguage()
+    {
+        Update();
+        BottomTransport.RefreshLanguage();
+        BottomVolume.RefreshLanguage();
+        Queue.RefreshLanguage();
+    }
+
+    private void OnPluginsChanged()
+    {
+        if (_active) _ = LoadPluginPanelsAsync();
+    }
+
     private void Update()
     {
+        if (!_active) return;
         var track = Session.Daemon.Track;
         TitleText.Text = track?.Title ?? WireText.T("Nothing playing");
         UpdateFullscreenIcon();
@@ -111,20 +232,24 @@ public sealed partial class NowPlayingView : UserControl
         ArtistLink.IsEnabled = track?.Credits.Any(credit => credit.HasKey) == true;
         AlbumLink.Visibility = !_ambient && track?.Album.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         AlbumLink.IsEnabled = track?.AlbumId.Length > 0;
+        MoreButton.IsEnabled = track is not null;
         QualityText.Text = Quality(track);
         var key = Art.For(track);
         Art.SetKey(Cover, key);
         ApplyBackground(key);
         UpdateFavorite();
-        if (Visibility == Visibility.Visible) _ = LoadPluginPanelsAsync();
+        SyncVisualizerTimer();
+        if (_active) _ = LoadPluginPanelsAsync();
     }
 
     private async Task LoadPluginPanelsAsync()
     {
+        if (!_active) return;
+        var generation = _activationGeneration;
         var key = Session.Daemon.Track?.Key;
         var count = await PluginPanels.PopulateAsync(PluginsHost, PanelPlace.NowPlaying, key is not null ? new RenderPluginPanelRequest { TrackKey = key } : null);
-        // A newer track's load owns the host and the tab now.
-        if (count == PluginPanels.Superseded) return;
+        // A newer track's load or a deactivation superseded this visit.
+        if (!_active || generation != _activationGeneration || count == PluginPanels.Superseded) return;
         PluginsTab.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (count == 0 && _side == "Plugins")
         {
@@ -136,12 +261,14 @@ public sealed partial class NowPlayingView : UserControl
     /// <summary>The cover, a picture of the user's own, or nothing behind the player, darkened as the settings say.</summary>
     private void ApplyBackground(string? key)
     {
+        ApplyHighContrast();
+        if (global::Kopuz.Theme.HighContrast) return;
         var config = Session.Config;
         var custom = config?.CustomBackgroundPath is { Length: > 0 } path && File.Exists(path) ? path : null;
-        if (custom is not null)
+        if (custom is not null && Uri.TryCreate(custom, UriKind.Absolute, out var uri))
         {
             Art.SetKey(Backdrop, null);
-            Backdrop.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(custom)) { DecodePixelWidth = 1280 };
+            Backdrop.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri) { DecodePixelWidth = 1280 };
         }
         else
         {
@@ -166,20 +293,41 @@ public sealed partial class NowPlayingView : UserControl
         var track = Session.Daemon.Track;
         var favorite = track is not null && Session.IsFavorite(track.Key);
         FavoriteButton.Visibility = Session.FavoritesKnown ? Visibility.Visible : Visibility.Collapsed;
+        FavoriteButton.IsEnabled = track is not null && Session.FavoritesKnown;
         FavoriteButton.IsChecked = favorite;
         var label = WireText.T(favorite ? "Remove from favorites" : "Add to favorites");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FavoriteButton, label);
         ToolTipService.SetToolTip(FavoriteButton, label);
-        FavoriteGlyph.Glyph = favorite ? "" : "";
+        FavoriteGlyph.Glyph = favorite ? "\uEB52" : "\uEB51";
     }
 
     private void ApplySize(Windows.Foundation.Size size)
     {
+        if (size.Width <= 0 || size.Height <= 0) return;
         var wide = size.Width >= 960;
-        SideColumn.Width = wide && _side != "None" ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        SideHost.Visibility = wide && _side != "None" ? Visibility.Visible : Visibility.Collapsed;
-        SideTabs.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        var room = Math.Min(wide && _side != "None" ? size.Width / 2 - 80 : size.Width - 96, size.Height - 330);
+        var showSide = _side != "None";
+        SideTabs.Visibility = Visibility.Visible;
+        BottomVolume.Compact = size.Width < 760;
+
+        if (wide)
+        {
+            Stage.ColumnSpacing = showSide ? 48 : 0;
+            ArtColumn.Width = new GridLength(1, GridUnitType.Star);
+            SideColumn.Width = showSide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            ArtStack.Visibility = Visibility.Visible;
+            SideHost.Visibility = showSide ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else
+        {
+            // Below 960px, switch full-width between Artwork and the selected side tab so Lyrics/Queue stay reachable.
+            Stage.ColumnSpacing = 0;
+            ArtColumn.Width = showSide ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            SideColumn.Width = showSide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            ArtStack.Visibility = showSide ? Visibility.Collapsed : Visibility.Visible;
+            SideHost.Visibility = showSide ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        var room = Math.Min(wide && showSide ? size.Width / 2 - 80 : size.Width - 96, size.Height - 330);
         var cover = Math.Clamp(room, 160, 520);
         CoverFrame.Width = CoverFrame.Height = cover;
         ArtStack.MaxWidth = Math.Max(cover, 320);
@@ -199,8 +347,8 @@ public sealed partial class NowPlayingView : UserControl
         Lyrics.Visibility = _side == "Lyrics" ? Visibility.Visible : Visibility.Collapsed;
         Queue.Visibility = _side == "Queue" ? Visibility.Visible : Visibility.Collapsed;
         PluginsScroll.Visibility = _side == "Plugins" ? Visibility.Visible : Visibility.Collapsed;
-        Lyrics.Active = _side == "Lyrics" && Visibility == Visibility.Visible;
-        Queue.Show(_side == "Queue" ? SidePane.Queue : SidePane.None);
+        Lyrics.Active = _active && _side == "Lyrics";
+        Queue.Show(_active && _side == "Queue" ? SidePane.Queue : SidePane.None);
         ApplySize(new Windows.Foundation.Size(ActualWidth, ActualHeight));
     }
 
@@ -208,8 +356,7 @@ public sealed partial class NowPlayingView : UserControl
     {
         _visualizer = VisualizerToggle.IsChecked == true;
         VisualizerHost.Visibility = _visualizer ? Visibility.Visible : Visibility.Collapsed;
-        if (_visualizer) _vizTimer.Start();
-        else _vizTimer.Stop();
+        SyncVisualizerTimer();
     }
 
     private void OnToggleAmbient(object sender, RoutedEventArgs args)
@@ -217,9 +364,18 @@ public sealed partial class NowPlayingView : UserControl
         _ambient = AmbientToggle.IsChecked == true;
         AlbumLink.Visibility = !_ambient && Session.Daemon.Track?.Album.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         QualityText.Visibility = _ambient ? Visibility.Collapsed : Visibility.Visible;
-        if (_ambient && _side != "None")
+        if (_ambient)
         {
-            _side = "None";
+            if (_side != "None")
+            {
+                _preAmbientSide = _side;
+                _side = "None";
+                ApplySide();
+            }
+        }
+        else if (_side == "None" && _preAmbientSide != "None")
+        {
+            _side = _preAmbientSide;
             ApplySide();
         }
     }
@@ -245,10 +401,15 @@ public sealed partial class NowPlayingView : UserControl
     {
         if (_choosing || sender.SelectedItem?.Tag is not string tag) return;
         _side = tag;
+        ExitAmbientIfSideVisible();
         ApplySide();
     }
 
-    private void OnMoreOpening(object? sender, object args) => Actions.PlayingMenu(MoreMenu);
+    private void OnMoreOpening(object? sender, object args)
+    {
+        Actions.PlayingMenu(MoreMenu);
+        UiText.Apply(MoreMenu);
+    }
 
     private void OnClose(object sender, RoutedEventArgs args) => Session.Window.ShowNowPlaying(false);
 

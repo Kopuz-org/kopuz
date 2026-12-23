@@ -560,6 +560,10 @@ impl Session {
         if self.external.is_none() {
             self.attach_external_now(sink.clone());
         }
+        // The same track may play again, and its next end counts too.
+        if let Some(external) = self.external.as_mut() {
+            external.completed_key = None;
+        }
         let artwork = server::cover::track(self.sources.server.as_ref(), &track, 800)
             .map(|cover| cover.as_ref().to_string());
         tokio::spawn(async move {

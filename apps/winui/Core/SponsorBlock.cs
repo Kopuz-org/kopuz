@@ -1,13 +1,13 @@
 using Grpc.Core;
 using Kopuz.V1;
+using Microsoft.UI.Xaml.Controls;
 
 namespace Kopuz;
 
 /// <summary>Opt-in SponsorBlock skipping for non-music segments on supported sources.</summary>
 internal static class SponsorBlock
 {
-    private static readonly string FlagPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "sponsorblock");
+    private static readonly string FlagPath = Path.Combine(App.SettingsPath, "sponsorblock");
 
     private static string? _trackKey;
     private static List<SponsorSegments.Types.Segment> _segments = [];
@@ -17,6 +17,12 @@ internal static class SponsorBlock
     private static CancellationTokenSource? _fetch;
     private static long _generation;
     private static bool? _enabled;
+
+    public static event Action? SegmentsChanged;
+
+    public static IReadOnlyList<SponsorSegments.Types.Segment> Segments => _segments;
+
+    public static string? TrackKey => _trackKey;
 
     private static bool ReadFlag()
     {
@@ -38,15 +44,17 @@ internal static class SponsorBlock
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                Session.Notify("Kopuz couldn't save the SponsorBlock choice; it holds until you close the app.", Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning);
+                Session.Notify("Kopuz couldn't save the SponsorBlock choice; it holds until you close the app.", InfoBarSeverity.Warning);
             }
             if (!value)
             {
                 // A fetch still in flight would bring the segments back.
-                _fetch?.Cancel();
+                var previous = Interlocked.Exchange(ref _fetch, null);
+                try { previous?.Cancel(); } catch (ObjectDisposedException) { }
                 _segments = [];
                 Skipped.Clear();
                 Pending.Clear();
+                SegmentsChanged?.Invoke();
             }
             else if (Session.Daemon.Track is { } track)
             {
@@ -58,13 +66,13 @@ internal static class SponsorBlock
     public static async Task LoadAsync(TrackInfo? track)
     {
         Interlocked.Increment(ref _generation);
-        _fetch?.Cancel();
-        _fetch?.Dispose();
-        _fetch = null;
+        var previous = Interlocked.Exchange(ref _fetch, null);
+        try { previous?.Cancel(); } catch (ObjectDisposedException) { }
         _segments = [];
         Skipped.Clear();
         Pending.Clear();
         _trackKey = track?.Key;
+        SegmentsChanged?.Invoke();
         if (!Enabled || track is null || !Session.Daemon.Connected) return;
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
@@ -75,7 +83,8 @@ internal static class SponsorBlock
             if (!cts.IsCancellationRequested && Enabled && _trackKey == track.Key)
             {
                 Interlocked.Increment(ref _generation);
-                _segments = result.Items.OrderBy(s => s.StartMs).ToList();
+                _segments = MergeSegments(result.Items);
+                SegmentsChanged?.Invoke();
             }
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException)
@@ -83,36 +92,64 @@ internal static class SponsorBlock
         }
         finally
         {
-            if (ReferenceEquals(_fetch, cts)) _fetch = null;
+            Interlocked.CompareExchange(ref _fetch, null, cts);
             cts.Dispose();
         }
+    }
+
+    private static List<SponsorSegments.Types.Segment> MergeSegments(IEnumerable<SponsorSegments.Types.Segment> items)
+    {
+        var ordered = items
+            .Where(s => s.EndMs > s.StartMs + 250)
+            .OrderBy(s => s.StartMs)
+            .ThenByDescending(s => s.EndMs)
+            .ToList();
+        var merged = new List<SponsorSegments.Types.Segment>(ordered.Count);
+        foreach (var seg in ordered)
+        {
+            if (merged.Count == 0 || seg.StartMs > merged[^1].EndMs)
+            {
+                merged.Add(new SponsorSegments.Types.Segment { StartMs = seg.StartMs, EndMs = seg.EndMs });
+            }
+            else if (seg.EndMs > merged[^1].EndMs)
+            {
+                merged[^1].EndMs = seg.EndMs;
+            }
+        }
+        return merged;
     }
 
     public static void Tick(Daemon daemon)
     {
         if (!Enabled || !daemon.Connected || !daemon.Playing || _segments.Count == 0) return;
-        if (daemon.Track?.Key != _trackKey) return;
+        if (daemon.Track is not { } track || track.Key != _trackKey || !track.Seekable) return;
         var pos = daemon.PositionMs;
+        var duration = track.HasDurationMs ? track.DurationMs : 0;
         foreach (var seg in _segments)
         {
-            if (seg.EndMs <= seg.StartMs + 250) continue;
-            if (pos >= seg.StartMs && pos + 250 < seg.EndMs && !Skipped.Contains(seg.StartMs) && Pending.Add(seg.StartMs))
+            var end = duration > 0 ? Math.Min(seg.EndMs, duration > 300 ? duration - 300 : duration) : seg.EndMs;
+            if (end <= seg.StartMs + 250) continue;
+            if (pos >= seg.StartMs && pos + 250 < end && !Skipped.Contains(seg.StartMs) && Pending.Add(seg.StartMs))
             {
-                _ = SkipAsync(daemon, seg, _trackKey, Volatile.Read(ref _generation), daemon.PositionToken);
+                _ = SkipAsync(daemon, seg.StartMs, end, _trackKey, Volatile.Read(ref _generation), daemon.PositionToken);
                 return;
             }
         }
     }
 
-    /// <summary>Records and announces a skip only once the seek lands; a failed one is retried on a later tick.</summary>
-    private static async Task SkipAsync(Daemon daemon, SponsorSegments.Types.Segment seg, string? trackKey, long generation, ulong? playbackToken)
+    /// <summary>Records and announces a skip once the seek lands, offering an Undo button back to the segment start.</summary>
+    private static async Task SkipAsync(Daemon daemon, ulong startMs, ulong targetEndMs, string? trackKey, long generation, ulong? playbackToken)
     {
         var landed = playbackToken is { } token
-            ? await daemon.TrySeekAsync(seg.EndMs, token)
-            : await daemon.TrySeekAsync(seg.EndMs);
-        if (generation != Volatile.Read(ref _generation) || trackKey != _trackKey || !Pending.Remove(seg.StartMs)) return;
+            ? await daemon.TrySeekAsync(targetEndMs, token)
+            : await daemon.TrySeekAsync(targetEndMs);
+        if (generation != Volatile.Read(ref _generation) || trackKey != _trackKey || !Pending.Remove(startMs)) return;
         if (!landed) return;
-        Skipped.Add(seg.StartMs);
-        Session.Notify("Skipped non-music segment");
+        Skipped.Add(startMs);
+        Session.Notify("Skipped non-music segment", InfoBarSeverity.Informational, "Undo", () =>
+        {
+            if (daemon.Connected && daemon.Track?.Key == trackKey)
+                _ = daemon.TrySeekAsync(startMs, daemon.PositionToken, reportError: true);
+        });
     }
 }

@@ -197,6 +197,9 @@ fn drain_stderr(mut stderr: impl Read) -> Vec<u8> {
     kept
 }
 
+/// Cap decoded 32-bit float PCM WAV output so a small compressed file cannot exhaust temp storage.
+const MAX_WAV_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Transcode a seekable media source to a temporary 32-bit float PCM WAV file.
 ///
 /// The input is spooled to a private temp file rather than piped, because some
@@ -281,6 +284,14 @@ pub(crate) fn transcode_to_wav(
                 MAX_TRANSCODE_TIME.as_secs()
             )));
         }
+        if std::fs::metadata(&guard.0).is_ok_and(|meta| meta.len() > MAX_WAV_BYTES) {
+            let _ = child.kill();
+            let _ = child.wait();
+            join_stderr(stderr);
+            return Err(FallbackError::Failed(format!(
+                "decoded wav exceeded the {MAX_WAV_BYTES}-byte ffmpeg fallback limit"
+            )));
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => std::thread::sleep(POLL),
@@ -293,6 +304,11 @@ pub(crate) fn transcode_to_wav(
         }
     };
     let stderr = join_stderr(stderr);
+    if std::fs::metadata(&guard.0).is_ok_and(|meta| meta.len() > MAX_WAV_BYTES) {
+        return Err(FallbackError::Failed(format!(
+            "decoded wav exceeded the {MAX_WAV_BYTES}-byte ffmpeg fallback limit"
+        )));
+    }
     drop(input);
 
     if !status.success() {

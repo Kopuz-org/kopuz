@@ -101,6 +101,16 @@ impl SpotifySink {
         sink
     }
 
+    /// Stop what plays here for good, as the daemon exits.
+    pub async fn close(&self) {
+        // A Soloist still starting holds the launcher; quitting does not wait for it.
+        if let Ok(mut launcher) =
+            tokio::time::timeout(Duration::from_secs(2), self.launcher.lock()).await
+        {
+            launcher.stop().await;
+        }
+    }
+
     /// The shared handle to this sink, for the paths that spawn work outliving
     /// the call: the trait's methods only take `&self`.
     fn arc(&self) -> Option<Arc<Self>> {
@@ -134,17 +144,27 @@ impl SpotifySink {
         })
     }
 
+    /// The Connect devices that are this app: its browser player and its Soloist.
+    async fn own_devices(&self) -> Vec<String> {
+        let browser = self.with_state(|state| state.device.clone());
+        let soloist = match self.session.sources().active.server_id() {
+            Some(source) => server::spotify::soloist::device_id(source).await,
+            None => None,
+        };
+        browser.into_iter().chain(soloist).collect()
+    }
+
     /// The devices the account can play on, for a picker.
     pub async fn devices(&self) -> Result<Vec<ExternalDevice>, ApiError> {
         let access = self.require_access()?;
-        let own = self.with_state(|state| state.device.clone());
+        let own = self.own_devices().await;
         let selected = self.with_state(|state| state.selected.clone());
         let devices = server::spotify::api::devices(&access)
             .await
             .map_err(crate::sources::source_error)?;
         Ok(devices
             .into_iter()
-            .filter(|device| Some(&device.id) != own.as_ref())
+            .filter(|device| !own.contains(&device.id))
             .map(|device| ExternalDevice {
                 active: selected.as_deref() == Some(device.id.as_str()) || device.is_active,
                 id: device.id,
@@ -438,6 +458,11 @@ impl SpotifySink {
                 Ok(None) => return,
                 Err(error) => {
                     self.fail_local(generation, error);
+                    // Left running, it would play on with nothing here able to stop it.
+                    let mut launcher = self.launcher.lock().await;
+                    if self.with_state(|state| state.local.is_none()) {
+                        launcher.stop().await;
+                    }
                     return;
                 }
             }
@@ -445,6 +470,7 @@ impl SpotifySink {
     }
 
     fn fail_local(&self, generation: u64, error: &str) {
+        tracing::warn!(error, "Soloist playback ended");
         self.with_state(|state| {
             if state.generation == generation {
                 state.local = None;
@@ -465,8 +491,9 @@ impl SpotifySink {
 
     fn report(&self, report: ExternalReport) {
         if let Some(track) = report.track.as_ref() {
-            let key = track.id.key().into_owned();
-            self.with_state(|state| state.playing_key = Some(key));
+            // A finished track is no longer playing, so asking for it again starts it.
+            let key = (!report.completed).then(|| track.id.key().into_owned());
+            self.with_state(|state| state.playing_key = key);
         }
         self.session.report_external(report);
     }
@@ -800,11 +827,11 @@ impl SpotifySink {
                 let Some(access) = sink.access() else {
                     continue;
                 };
-                let own = sink.with_state(|state| state.device.clone());
+                let own = sink.own_devices().await;
                 if let Ok(Some(state)) = server::spotify::api::player_state(&access).await
                     && state.is_playing
                     && let Some(device) = state.device_id
-                    && Some(&device) != own.as_ref()
+                    && !own.contains(&device)
                 {
                     sink.adopt(device);
                 }

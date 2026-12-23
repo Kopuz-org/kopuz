@@ -2868,6 +2868,116 @@ async fn transport_commands_reach_the_integration_that_owns_playback() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn correcting_the_position_follows_the_integration_not_the_idle_engine() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .session
+        .attach_external(Arc::new(StubExternal::default()));
+    harness.api.session.report_external(crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 42_000,
+        playing: true,
+        ..Default::default()
+    });
+    wait_state(&harness.api, "external track shown", |state| {
+        state.external.is_some() && state.phase == ApiPhase::Playing
+    })
+    .await;
+
+    let mut events = harness.api.session.subscribe();
+    let corrected = tokio::time::timeout(POSITION_CORRECTION_INTERVAL * 3, async {
+        loop {
+            if let Ok(envelope) = events.recv().await
+                && let ApiEvent::PlayerPosition { position_ms, .. } = envelope
+            {
+                return position_ms;
+            }
+        }
+    })
+    .await
+    .expect("the position is corrected while it plays");
+    assert!(corrected >= 42_000, "{corrected}");
+}
+
+/// Once the queue's track ended, resuming the integration would start whatever it picked next.
+#[tokio::test]
+async fn playing_after_an_integration_finished_starts_the_queues_track_again() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    let loads = || {
+        stub.calls()
+            .iter()
+            .filter(|call| *call == "load:remote")
+            .count()
+    };
+    let report = |completed: bool| crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: !completed,
+        completed,
+        ..Default::default()
+    };
+    for round in 1..=2 {
+        harness.api.session.report_external(report(false));
+        wait_state(&harness.api, "playing", |state| {
+            state.phase == ApiPhase::Playing
+        })
+        .await;
+        assert_eq!(loads(), round);
+        harness.api.session.report_external(report(true));
+        wait_state(&harness.api, "the queue ended", |state| {
+            state.phase != ApiPhase::Playing
+        })
+        .await;
+        harness
+            .api
+            .player_command(PlayerCommand::Toggle)
+            .await
+            .expect("command accepted");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(loads(), round + 1);
+    }
+    assert!(!stub.calls().iter().any(|call| call == "resume"));
+
+    // Started again on the device itself, it is there to resume.
+    harness.api.session.report_external(report(true));
+    harness.api.session.report_external(report(false));
+    harness.api.session.report_external(crate::ExternalReport {
+        playing: false,
+        ..report(false)
+    });
+    wait_state(&harness.api, "paused on the device", |state| {
+        state.phase == ApiPhase::Paused
+    })
+    .await;
+    let before = loads();
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(loads(), before);
+    assert!(stub.calls().iter().any(|call| call == "resume"));
+}
+
 /// An integration has no mute of its own: muting sends volume zero, unmuting the level back.
 #[tokio::test]
 async fn muting_an_integration_zeroes_its_volume_and_unmuting_restores_it() {

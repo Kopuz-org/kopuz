@@ -2600,3 +2600,12 @@ visualizer_place = காட்சிப்படுத்தியைக் க
 visualizer_place_bar = இயக்கிப் பட்டை
 visualizer_place_both = இரண்டும்
 visualizer_intensity = காட்சிப்படுத்தி தீவிரம்
+
+log_collection = Diagnostic log collection
+log_collection_description = Optionally send scrubbed warning, error, and crash logs over HTTPS to help improve Kopuz. Credentials, emails, home-directory paths, and private LAN IPs are stripped before upload.
+log_collection_url = Log collector endpoint
+log_collection_url_description = HTTPS endpoint for diagnostic logs (defaults to https://logs.kopuz.moe; plain HTTP is allowed on localhost only).
+log_collection_prompt_title = Help improve Kopuz with diagnostic logs?
+log_collection_prompt_body = Kopuz can optionally send recent warning and error logs plus crash reports over HTTPS to help diagnose bugs. This is off by default, and credentials, tokens, emails, home-directory paths, and private LAN IPs are automatically redacted before anything leaves your device. You can change this anytime in Settings.
+log_collection_enable = Enable log collection
+log_collection_keep_disabled = Keep disabled

@@ -35,40 +35,69 @@ public sealed class TrackItem : Observable
 {
     private bool _playing;
     private bool _favorite;
+    private int _index;
+    private string _number;
+    private readonly string? _artKey;
+    private string? _duration;
 
     public TrackItem(TrackInfo track, TrackSet owner, int index)
     {
         Track = track;
         Owner = owner;
-        Index = index;
+        _index = index;
         _favorite = Session.IsFavorite(track.Key);
         _playing = Session.Daemon.Track?.Key == track.Key;
+        _artKey = Art.For(track);
+        _number = owner.Columns.Number && track.HasTrackNumber ? track.TrackNumber.ToString() : (index + 1).ToString();
+        var hasArtistKey = false;
+        var credits = track.Credits;
+        for (var i = 0; i < credits.Count; i++)
+        {
+            if (credits[i].HasKey)
+            {
+                hasArtistKey = true;
+                break;
+            }
+        }
+        HasArtistKey = hasArtistKey;
     }
 
     internal TrackInfo Track { get; }
     internal TrackSet Owner { get; }
-    public int Index { get; }
+    internal bool HasArtistKey { get; }
+    public int Index => _index;
     /// <summary>Where this row sits in a playlist, for remove and reorder.</summary>
-    internal uint? PlaylistIndex { get; init; }
+    internal uint? PlaylistIndex { get; set; }
     /// <summary>Where this row sits in the queue's play order, for jump, move and remove.</summary>
     internal uint? QueuePosition { get; set; }
     internal string? Trailing { get; init; }
+
+    internal void SetIndex(int index)
+    {
+        if (_index == index) return;
+        _index = index;
+        _number = Owner.Columns.Number && Track.HasTrackNumber ? Track.TrackNumber.ToString() : (index + 1).ToString();
+        Changed(nameof(Index));
+        Changed(nameof(Number));
+    }
+
+    internal void RefreshFavorite() => Favorite = Session.IsFavorite(Key);
 
     public string Title => Track.Title;
     public string Artist => Track.Artist;
     public string Album => Track.Album;
     public string Key => Track.Key;
-    public string? ArtKey => Art.For(Track);
+    public string? ArtKey => _artKey;
     public bool Explicit => Track.Explicit;
     public bool Offline => Track.Offline;
     public TrackColumns Columns => Owner.Columns;
-    public string Number => Owner.Columns.Number && Track.HasTrackNumber ? Track.TrackNumber.ToString() : (Index + 1).ToString();
-    public string Duration => Trailing ?? (Track.HasDurationMs ? Format.Duration(Track.DurationMs) : "");
+    public string Number => _number;
+    public string Duration => _duration ??= Trailing ?? (Track.HasDurationMs && Track.DurationMs > 0 ? Format.Duration(Track.DurationMs) : "");
 
     public bool Playing { get => _playing; set => Set(ref _playing, value); }
     public bool Favorite { get => _favorite; set => Set(ref _favorite, value); }
 
-    public override string ToString() => Title;
+    public override string ToString() => Format.Join(Title, Artist, Album, Duration);
 }
 
 /// <summary>A list of tracks and how to play from it: by its own context when it has one, else by its keys.</summary>
@@ -101,23 +130,17 @@ public class TrackSet
             OnPlay(item);
             return;
         }
-        Play(item.Index);
+        var index = Context is not null
+            ? (item.PlaylistIndex is { } playlistIndex ? (int)playlistIndex : item.Index)
+            : Items.IndexOf(item);
+        Play(index >= 0 ? index : item.Index);
     }
 
-    internal void Play(int index = 0, bool shuffle = false)
+    internal void Play(int? index = null, bool? shuffle = null)
     {
         if (Items.Count == 0 && Context is null) return;
-        if (shuffle)
-        {
-            Session.Daemon.SetMode(new SetMode { Shuffle = true });
-            if (index == 0 && Items.Count > 1) index = Random.Shared.Next(Items.Count);
-        }
-        if (Context is not null)
-        {
-            Session.Daemon.Play(Context(), (uint)Math.Max(0, index));
-            return;
-        }
-        Session.Daemon.Play(new QueueContext { Tracks = Keys() }, (uint)Math.Max(0, index));
+        var target = Context is not null ? Context() : new QueueContext { Tracks = Keys() };
+        Session.Daemon.Play(target, index is { } i ? (uint)Math.Max(0, i) : null, shuffle: shuffle);
     }
 
     internal void Enqueue(QueueMode mode)
@@ -142,6 +165,17 @@ public class TrackSet
             item.Favorite = Session.IsFavorite(item.Key);
         }
     }
+
+    internal void RefreshPlaying()
+    {
+        var playing = Session.Daemon.Track?.Key;
+        foreach (var item in Items) item.Playing = item.Key == playing;
+    }
+
+    internal void RefreshFavorites()
+    {
+        foreach (var item in Items) item.Favorite = Session.IsFavorite(item.Key);
+    }
 }
 
 /// <summary>A card in a grid or shelf: an album, artist, playlist, station, genre or catalog entry.</summary>
@@ -150,7 +184,7 @@ public sealed class Tile
     public string Title { get; init; } = "";
     public string Subtitle { get; init; } = "";
     public string? ArtKey { get; init; }
-    public string Glyph { get; init; } = "";
+    public string Glyph { get; init; } = "\uE8D6";
     public bool Round { get; init; }
     /// <summary>A genre card's colour, with no cover.</summary>
     public Windows.UI.Color? Wash { get; init; }
@@ -160,7 +194,7 @@ public sealed class Tile
     internal Action<MenuFlyout>? Menu { get; init; }
 
     public Visibility SubtitleVisibility => Subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public override string ToString() => Title;
+    public override string ToString() => Format.Join(Title, Subtitle);
 }
 
 public sealed class LyricItem : Observable
@@ -188,6 +222,8 @@ public sealed class LyricItem : Observable
     public bool Past { get => _past; set => Set(ref _past, value); }
     /// <summary>The playhead, while this line is current, so its words can fill as they are sung.</summary>
     public long Position { get => _position; set => Set(ref _position, value); }
+
+    public override string ToString() => Text;
 }
 
 public static class LyricStyle
@@ -195,20 +231,24 @@ public static class LyricStyle
     public static double Opacity(bool current, bool past) => current ? 1 : past ? .45 : .6;
 }
 
-/// <summary>A line under the search box: a suggested query, or a song that plays when picked.</summary>
+/// <summary>A line under the search box: a recent query, a suggested query, or a song that plays when picked.</summary>
 public sealed class SearchHit
 {
-    internal SearchHit(string text, TrackInfo? track = null)
+    internal SearchHit(string text, TrackInfo? track = null, bool fromHistory = false)
     {
         Text = text;
         Track = track;
+        FromHistory = fromHistory;
     }
 
     internal TrackInfo? Track { get; }
+    public bool FromHistory { get; }
     public string Text { get; }
-    public string Subtitle => Track is null ? "" : Format.Join("Song", Track.Artist);
+    public string Subtitle => Track is not null
+        ? Format.Join(WireText.T("Song"), Track.Artist)
+        : FromHistory ? WireText.T("Recent") : "";
     public string? ArtKey => Art.For(Track);
-    public string Glyph => Track is null ? "" : "";
-    public Visibility SubtitleVisibility => Track is null ? Visibility.Collapsed : Visibility.Visible;
+    public string Glyph => Track is not null ? "\uE8D6" : FromHistory ? "\uE81C" : "\uE721";
+    public Visibility SubtitleVisibility => Subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public override string ToString() => Text;
 }

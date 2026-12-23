@@ -30,60 +30,87 @@
 
         <Grid Grid.Row="1" Padding="36,16,36,8" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel x:Name="PlayCommands" Orientation="Horizontal" Spacing="8">
-                <Button x:Name="PlayAllButton" Style="{StaticResource AccentButtonStyle}" Click="OnPlayAll">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xF5B0;" FontSize="14" />
-                        <TextBlock Text="Play all" />
+            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                <Grid>
+                    <StackPanel x:Name="PlayCommands" Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="PlayAllButton" Style="{StaticResource AccentButtonStyle}" Click="OnPlayAll">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xF5B0;" FontSize="14" />
+                                <TextBlock Text="Play all" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ShuffleAllButton" Click="OnShuffleAll">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8B1;" FontSize="14" />
+                                <TextBlock Text="Shuffle" />
+                            </StackPanel>
+                        </Button>
+                        <DropDownButton x:Name="SortButton" AutomationProperties.Name="Sort">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8CB;" FontSize="14" />
+                                <TextBlock x:Name="SortLabel" Text="Sort: Default" />
+                            </StackPanel>
+                            <DropDownButton.Flyout>
+                                <MenuFlyout x:Name="SortMenu" Placement="BottomEdgeAlignedLeft" />
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
+                        <ToggleButton x:Name="DownloadedFilterButton" Click="OnDownloadedFilter">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE896;" FontSize="13" />
+                                <TextBlock Text="Downloaded" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <DropDownButton x:Name="GenreFilterButton" Visibility="Collapsed" AutomationProperties.Name="Filter by genre">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8EC;" FontSize="13" />
+                                <TextBlock x:Name="GenreFilterLabel" Text="Genre" />
+                            </StackPanel>
+                            <DropDownButton.Flyout>
+                                <MenuFlyout x:Name="GenreMenu" Placement="BottomEdgeAlignedLeft" Opening="OnGenreMenuOpening" />
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
+                        <Button x:Name="JumpPlayingButton" Style="{StaticResource SubtleButton}" Click="OnJumpPlaying" Visibility="Collapsed"
+                                AutomationProperties.Name="Jump to playing song" ToolTipService.ToolTip="Jump to playing song">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE995;" FontSize="13" />
+                                <TextBlock Text="Playing" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
-                </Button>
-                <Button x:Name="ShuffleAllButton" Click="OnShuffleAll">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE8B1;" FontSize="14" />
-                        <TextBlock Text="Shuffle" />
+                    <StackPanel x:Name="SelectionCommands" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                        <TextBlock x:Name="SelectionText" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,0,8,0" />
+                        <Button Click="OnPlaySelection" Style="{StaticResource AccentButtonStyle}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xF5B0;" FontSize="14" />
+                                <TextBlock Text="Play" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="OnQueueSelection">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                <TextBlock Text="Add to queue" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PlaylistSelectionButton" Click="OnPlaylistSelection">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8F4;" FontSize="14" />
+                                <TextBlock Text="Add to playlist" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="MoreSelectionButton" Click="OnMoreSelection" AutomationProperties.Name="More actions" ToolTipService.ToolTip="More actions">
+                            <FontIcon Glyph="&#xE712;" FontSize="14" />
+                        </Button>
+                        <Button Style="{StaticResource SubtleButton}" Click="OnClearSelection" AutomationProperties.Name="Clear selection"
+                                ToolTipService.ToolTip="Clear selection (Esc)">
+                            <FontIcon Glyph="&#xE711;" FontSize="14" />
+                        </Button>
                     </StackPanel>
-                </Button>
-                <DropDownButton x:Name="SortButton" AutomationProperties.Name="Sort">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE8CB;" FontSize="14" />
-                        <TextBlock x:Name="SortLabel" Text="Sort: Default" />
-                    </StackPanel>
-                    <DropDownButton.Flyout>
-                        <MenuFlyout x:Name="SortMenu" Placement="BottomEdgeAlignedLeft" />
-                    </DropDownButton.Flyout>
-                </DropDownButton>
-            </StackPanel>
-            <StackPanel x:Name="SelectionCommands" Grid.ColumnSpan="3" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
-                <TextBlock x:Name="SelectionText" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,0,8,0" />
-                <Button Click="OnPlaySelection" Style="{StaticResource AccentButtonStyle}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xF5B0;" FontSize="14" />
-                        <TextBlock Text="Play" />
-                    </StackPanel>
-                </Button>
-                <Button Click="OnQueueSelection">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE710;" FontSize="14" />
-                        <TextBlock Text="Add to queue" />
-                    </StackPanel>
-                </Button>
-                <Button x:Name="PlaylistSelectionButton" Click="OnPlaylistSelection">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE8F4;" FontSize="14" />
-                        <TextBlock Text="Add to playlist" />
-                    </StackPanel>
-                </Button>
-                <Button Style="{StaticResource SubtleButton}" Click="OnClearSelection" AutomationProperties.Name="Clear selection"
-                        ToolTipService.ToolTip="Clear selection (Esc)">
-                    <FontIcon Glyph="&#xE711;" FontSize="14" />
-                </Button>
-            </StackPanel>
-            <Button x:Name="RefreshButton" Grid.Column="3" Style="{StaticResource SubtleButton}" Click="OnRefreshLibrary" Visibility="Collapsed"
+                </Grid>
+            </ScrollViewer>
+            <Button x:Name="RefreshButton" Grid.Column="1" Style="{StaticResource SubtleButton}" Click="OnRefreshLibrary" Visibility="Collapsed"
                     AutomationProperties.Name="Refresh library" ToolTipService.ToolTip="Refresh library">
                 <FontIcon Glyph="&#xE72C;" FontSize="16" />
             </Button>
@@ -92,7 +119,9 @@
         <controls:TrackHeader x:Name="Header" Grid.Row="2" />
 
         <ListView x:Name="List" Grid.Row="3" SelectionMode="Extended" IsItemClickEnabled="False"
-                  ItemContainerStyle="{StaticResource TrackListItem}" SelectionChanged="OnSelectionChanged"
+                  ShowsScrollingPlaceholders="False"
+                  ItemContainerStyle="{StaticResource TrackListItem}" ItemsPanel="{StaticResource TrackListPanel}"
+                  SelectionChanged="OnSelectionChanged"
                   Padding="0,4,0,24" KeyDown="OnListKeyDown" AutomationProperties.Name="Songs">
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="kopuz:TrackItem">

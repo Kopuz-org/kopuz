@@ -16,8 +16,11 @@ public class KopuzPage : Page
     private readonly List<TrackSet> _sets = [];
     private readonly List<IResumableFeed> _feeds = [];
     private long _loaded = -1;
+    private long _loadedPlaylists = -1;
     private string? _loadedLocale;
+    private Look? _styledLook;
     private bool _styled;
+    private bool _active;
 
     /// <summary>The Kopuz look sets page titles heavy and large, as the GPUI app does; Windows keeps Segoe's title ramp.</summary>
     private static void StyleTitles(DependencyObject root)
@@ -27,6 +30,8 @@ public class KopuzPage : Page
         for (var index = 0; index < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); index++)
         {
             var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, index);
+            if (child is ItemsStackPanel or ItemsWrapGrid or ItemsRepeater or Controls.Shelf or Microsoft.UI.Xaml.Controls.Primitives.SelectorItem)
+                continue;
             if (child is TextBlock block && ReferenceEquals(block.Style, title))
             {
                 block.FontWeight = kopuz ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;
@@ -38,6 +43,8 @@ public class KopuzPage : Page
 
     protected object? Parameter { get; private set; }
 
+    protected bool IsActivePage => _active;
+
     /// <summary>The nav item this page belongs under, so the pane can mark it.</summary>
     public virtual string? Section => null;
 
@@ -47,28 +54,41 @@ public class KopuzPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs args)
     {
         base.OnNavigatedTo(args);
+        _active = true;
         if (!_styled)
         {
             _styled = true;
             Loading += (_, _) => UiText.Apply(this);
-            Loaded += (_, _) => { StyleTitles(this); UiText.Apply(this); };
+            Loaded += (_, _) =>
+            {
+                if (_styledLook != Session.Window.Look)
+                {
+                    _styledLook = Session.Window.Look;
+                    StyleTitles(this);
+                }
+                UiText.Apply(this);
+            };
         }
-        var revisit = args.NavigationMode == NavigationMode.Back && Parameter is not null && Equals(Parameter, args.Parameter);
+        var revisit = _loaded >= 0 && Equals(Parameter, args.Parameter);
         Parameter = args.Parameter;
         _visit?.Cancel();
         _visit?.Dispose();
         _visit = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
         Session.LibraryChanged += OnLibraryChanged;
         Session.PlaylistsChanged += OnPlaylistsChanged;
-        Session.FavoritesChanged += RefreshRows;
-        Session.Daemon.TrackChanged += RefreshRows;
+        Session.FavoritesChanged += RefreshFavorites;
+        Session.Daemon.TrackChanged += RefreshPlaying;
         Session.Daemon.PropertyChanged += OnDaemonChanged;
-        if (revisit && NavigationCacheMode != NavigationCacheMode.Disabled && _loaded == Session.LibraryGeneration && _loadedLocale == WireText.ActiveLocale)
+        var currentLibrary = !ReloadsOnLibrary || _loaded == Session.LibraryGeneration;
+        var currentPlaylists = !ReloadsOnPlaylists || _loadedPlaylists == Session.PlaylistsGeneration;
+        if (revisit && Session.Daemon.Connected && NavigationCacheMode != NavigationCacheMode.Disabled
+            && currentLibrary && currentPlaylists && _loadedLocale == WireText.ActiveLocale)
         {
             // The kept feeds' token died with the last visit; give them this visit's so they can page on.
             var resumed = CancellationTokenSource.CreateLinkedTokenSource(_visit.Token);
             _load = resumed;
             foreach (var feed in _feeds) feed.Resume(resumed.Token);
+            OnResumed(resumed.Token);
             RefreshRows();
             return;
         }
@@ -78,10 +98,11 @@ public class KopuzPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs args)
     {
         base.OnNavigatedFrom(args);
+        _active = false;
         Session.LibraryChanged -= OnLibraryChanged;
         Session.PlaylistsChanged -= OnPlaylistsChanged;
-        Session.FavoritesChanged -= RefreshRows;
-        Session.Daemon.TrackChanged -= RefreshRows;
+        Session.FavoritesChanged -= RefreshFavorites;
+        Session.Daemon.TrackChanged -= RefreshPlaying;
         Session.Daemon.PropertyChanged -= OnDaemonChanged;
         _visit?.Cancel();
         _visit?.Dispose();
@@ -92,8 +113,17 @@ public class KopuzPage : Page
     private void OnDaemonChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName != nameof(Daemon.Connected)) return;
-        if (!Session.Daemon.Connected) ShowDisconnected();
-        else if (ReloadsOnReconnect) Reload();
+        if (!Session.Daemon.Connected)
+        {
+            DropLoad();
+            _loaded = -1;
+            ShowDisconnected();
+        }
+        else if (ReloadsOnReconnect || ReloadsOnLibrary) Reload();
+    }
+
+    protected virtual void OnResumed(CancellationToken token)
+    {
     }
 
     /// <summary>A page that ignores library refreshes still reloads when the daemon comes back.</summary>
@@ -123,11 +153,12 @@ public class KopuzPage : Page
 
     internal void RefreshLanguage()
     {
-        if (_visit is not null && !_visit.IsCancellationRequested) Reload();
+        if (_active && _visit is not null && !_visit.IsCancellationRequested) Reload();
     }
 
     protected void Reload()
     {
+        if (!_active) return;
         DropLoad();
         // What shows is being replaced; until the new load finishes, a revisit must load again rather than keep it.
         _loaded = -1;
@@ -149,11 +180,13 @@ public class KopuzPage : Page
             _sets.Clear();
             _feeds.Clear();
             var generation = Session.LibraryGeneration;
+            var playlists = Session.PlaylistsGeneration;
             await LoadAsync(load.Token);
             if (!load.IsCancellationRequested)
             {
                 UiText.Apply(this);
                 _loaded = generation;
+                _loadedPlaylists = playlists;
                 _loadedLocale = WireText.ActiveLocale;
             }
         }
@@ -198,6 +231,18 @@ public class KopuzPage : Page
         OnRowsRefreshed();
     }
 
+    private void RefreshPlaying()
+    {
+        foreach (var set in _sets) set.RefreshPlaying();
+        OnRowsRefreshed();
+    }
+
+    private void RefreshFavorites()
+    {
+        foreach (var set in _sets) set.RefreshFavorites();
+        OnRowsRefreshed();
+    }
+
     protected virtual void OnRowsRefreshed()
     {
     }
@@ -229,17 +274,22 @@ public class KopuzPage : Page
     protected static ScrollViewer Column(FrameworkElement body, double max = 1000)
     {
         body.HorizontalAlignment = HorizontalAlignment.Left;
-        body.MaxWidth = double.PositiveInfinity;
+        body.MaxWidth = max;
         var scroller = new ScrollViewer
         {
             HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body,
         };
-        scroller.SizeChanged += (_, args) => body.Width = Math.Min(max, args.NewSize.Width);
+        void SyncWidth(double available)
+        {
+            if (available > 0) body.Width = Math.Min(max, available);
+        }
+        scroller.SizeChanged += (_, args) => SyncWidth(args.NewSize.Width);
+        scroller.Loaded += (_, _) => SyncWidth(scroller.ActualWidth);
         return scroller;
     }
 
     protected static StackPanel Disconnected() =>
-        Message("", "Connecting to Kopuz…", "Your music will appear as soon as the Kopuz service answers.");
+        Message("\uE8CD", "Connecting to Kopuz…", "Your music will appear as soon as the Kopuz service answers.");
 
     /// <summary>A centered progress indicator with context text for screen readers and sighted users.</summary>
     protected static StackPanel LoadingView(string text = "Loading…")
@@ -259,5 +309,43 @@ public class KopuzPage : Page
                 new TextBlock { Text = text, Style = (Style)Application.Current.Resources["Secondary"], TextAlignment = TextAlignment.Center },
             },
         };
+    }
+
+    /// <summary>A compact footer showing incremental loading progress or an inline Retry button when a page fetch fails.</summary>
+    internal static StackPanel FeedFooter(IIncrementalFeed feed)
+    {
+        var ring = new ProgressRing { Width = 20, Height = 20, IsActive = false, Visibility = Visibility.Collapsed };
+        var errorText = new TextBlock
+        {
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        var retry = new Button { Content = WireText.T("Try again"), Visibility = Visibility.Collapsed };
+        retry.Click += (_, _) => _ = feed.RetryAsync();
+        var host = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 12, 0, 20),
+            Visibility = Visibility.Collapsed,
+            Children = { ring, errorText, retry },
+        };
+        void Sync()
+        {
+            var loading = feed.IsLoading;
+            var hasError = !loading && feed.LastError is { Length: > 0 };
+            ring.IsActive = loading;
+            ring.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+            errorText.Text = feed.LastError ?? "";
+            errorText.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
+            retry.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
+            host.Visibility = loading || hasError ? Visibility.Visible : Visibility.Collapsed;
+        }
+        feed.LoadingChanged += Sync;
+        Sync();
+        return host;
     }
 }

@@ -12,6 +12,8 @@
             <!-- An on toggle (shuffle, repeat, favorite, the pane toggles) reads as a lit icon, the way Media Player shows it. -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#0FFFFFFF" />
                     <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#15FFFFFF" />
                     <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#0AFFFFFF" />
@@ -23,6 +25,8 @@
                     <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="Transparent" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#0A000000" />
                     <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#10000000" />
                     <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#06000000" />
@@ -41,8 +45,6 @@
             <CornerRadius x:Key="SmallCoverRadius">4</CornerRadius>
 
             <!-- Navigation pane sits on Mica like Settings and File Explorer. -->
-            <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
-            <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
             <Thickness x:Key="NavigationViewContentGridBorderThickness">0</Thickness>
             <CornerRadius x:Key="NavigationViewContentGridCornerRadius">0</CornerRadius>
             <Thickness x:Key="NavigationViewContentMargin">0</Thickness>
@@ -52,8 +54,8 @@
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Padding" Value="8" />
-                <Setter Property="MinWidth" Value="0" />
-                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="MinWidth" Value="36" />
+                <Setter Property="MinHeight" Value="36" />
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
             </Style>
 
@@ -62,8 +64,8 @@
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Padding" Value="8" />
-                <Setter Property="MinWidth" Value="0" />
-                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="MinWidth" Value="36" />
+                <Setter Property="MinHeight" Value="36" />
             </Style>
 
             <Style x:Key="PlayButton" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
@@ -101,7 +103,7 @@
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="Padding" Value="8,0,4,0" />
                 <Setter Property="MinHeight" Value="56" />
-                <Setter Property="Margin" Value="28,0,28,0" />
+                <Setter Property="Margin" Value="28,0,32,0" />
             </Style>
 
             <Style x:Key="PaneListItem" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
@@ -120,11 +122,15 @@
             </DataTemplate>
 
             <ItemsPanelTemplate x:Key="TileWrapPanel">
-                <ItemsWrapGrid Orientation="Horizontal" />
+                <ItemsWrapGrid Orientation="Horizontal" CacheLength="2.0" />
             </ItemsPanelTemplate>
 
             <ItemsPanelTemplate x:Key="TileStackPanel">
-                <ItemsStackPanel />
+                <ItemsStackPanel CacheLength="2.0" />
+            </ItemsPanelTemplate>
+
+            <ItemsPanelTemplate x:Key="TrackListPanel">
+                <ItemsStackPanel CacheLength="2.0" />
             </ItemsPanelTemplate>
 
             <Style x:Key="TileRowItem" TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">

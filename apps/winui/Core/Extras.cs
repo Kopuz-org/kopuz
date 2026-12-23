@@ -30,7 +30,7 @@ internal static class Extras
     public static async Task RefreshArtistArtworkAsync(string key)
     {
         if (!await Session.Try(token => Session.Daemon.Api.RefreshArtistArtworkAsync(new RefreshArtistArtworkRequest { Keys = { key }, Force = true }, cancellationToken: token).ResponseAsync)) return;
-        Art.Clear();
+        Art.Clear($"artist:{key}");
         Session.Notify("Looking for new artwork…");
     }
 
@@ -41,11 +41,15 @@ internal static class Extras
         private readonly SourceInfo _source;
         private readonly TextBlock _where = new() { TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] };
         private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, MaxHeight = 340, MinWidth = 420 };
-        private readonly Button _up = new() { Content = new FontIcon { Glyph = "", FontSize = 14 } };
+        private readonly Button _up = new() { Content = new FontIcon { Glyph = "\uE74A", FontSize = 14 } };
+        private readonly ProgressRing _ring = new() { Width = 16, Height = 16, IsActive = false, Visibility = Visibility.Collapsed };
         private readonly TextBlock _status = new() { Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") };
         private int _generation;
 
         public string Path { get; private set; } = "";
+        public bool Loading { get; private set; }
+        public bool HasError { get; private set; }
+        public event Action? StateChanged;
         public FrameworkElement View { get; }
 
         public SourceFolderBrowser(SourceInfo source, string start = "")
@@ -67,28 +71,55 @@ internal static class Extras
             Grid.SetColumn(_where, 1);
             _where.VerticalAlignment = VerticalAlignment.Center;
             top.Children.Add(_where);
-            View = new StackPanel { Spacing = 10, Children = { top, _list, _status } };
+            var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _ring, _status } };
+            View = new StackPanel { Spacing = 10, Children = { top, _list, statusRow } };
             _ = Open(start);
         }
 
         private async Task Open(string target)
         {
             var mine = ++_generation;
-            _status.Text = "Loading…";
+            Loading = true;
+            HasError = false;
+            _ring.IsActive = true;
+            _ring.Visibility = Visibility.Visible;
+            StateChanged?.Invoke();
+            _status.Text = WireText.T("Loading…");
             _list.ItemsSource = null;
             try
             {
                 var folders = await Session.Daemon.Api.BrowseSourceAsync(new BrowseSourceRequest { Id = _source.Id, Path = target }, cancellationToken: Session.Lifetime);
                 if (mine != _generation) return;
                 Path = target;
-                _where.Text = Path.Length == 0 ? _source.Name : Path;
+                Loading = false;
+                _ring.IsActive = false;
+                _ring.Visibility = Visibility.Collapsed;
+                _where.Text = Path.Length == 0 ? $"{_source.Name} (/)" : Path;
                 _list.ItemsSource = folders.Entries.Select(entry => new Choice<SourceFolderEntry>(entry.Name, entry)).ToList();
-                _status.Text = folders.Entries.Count == 0 ? "No folders inside." : "";
+                _status.Text = folders.Entries.Count == 0 ? WireText.T("No folders inside.") : "";
                 _up.IsEnabled = Path.Length > 0;
+                StateChanged?.Invoke();
             }
             catch (RpcException error)
             {
-                if (mine == _generation) _status.Text = error.Status.Detail;
+                if (mine == _generation)
+                {
+                    Loading = false;
+                    HasError = true;
+                    _ring.IsActive = false;
+                    _ring.Visibility = Visibility.Collapsed;
+                    _status.Text = Session.DescribeError(error);
+                    StateChanged?.Invoke();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (mine == _generation)
+                {
+                    Loading = false;
+                    _ring.IsActive = false;
+                    _ring.Visibility = Visibility.Collapsed;
+                }
             }
         }
     }
@@ -97,7 +128,18 @@ internal static class Extras
     {
         var browser = new SourceFolderBrowser(source, start);
         var dialog = Dialogs.Create($"Choose a folder on {source.Name}", browser.View, "Use this folder");
-        return await dialog.ShowAsync() == ContentDialogResult.Primary && browser.Path.Length > 0 ? browser.Path : null;
+        void SyncAccept() => dialog.IsPrimaryButtonEnabled = !browser.Loading && !browser.HasError;
+        browser.StateChanged += SyncAccept;
+        SyncAccept();
+        try
+        {
+            if (await Dialogs.ShowAsync(dialog) != ContentDialogResult.Primary || browser.Loading || browser.HasError) return null;
+            return browser.Path.Length == 0 ? "/" : browser.Path;
+        }
+        finally
+        {
+            browser.StateChanged -= SyncAccept;
+        }
     }
 
     // ---- Community themes ----
@@ -135,15 +177,15 @@ internal static class Extras
                     });
             row.Children.Add(swatches);
             var text = new StackPanel { Spacing = 1 };
-            text.Children.Add(new TextBlock { Text = theme.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            text.Children.Add(new TextBlock
+            text.Children.Add(UiText.Skip(new TextBlock { Text = theme.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold }));
+            text.Children.Add(UiText.Skip(new TextBlock
             {
                 Text = Format.Join(theme.Author.Length > 0 ? WireText.F("by { $author }", theme.Author) : null, theme.Description), TextWrapping = TextWrapping.Wrap,
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
-            });
+            }));
             Grid.SetColumn(text, 1);
             row.Children.Add(text);
-            var use = new Button { Content = "Use", VerticalAlignment = VerticalAlignment.Center };
+            var use = new Button { Content = WireText.T("Use"), VerticalAlignment = VerticalAlignment.Center };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(use, $"Use {theme.Name}");
             use.Click += async (_, _) =>
             {
@@ -162,29 +204,26 @@ internal static class Extras
             row.Children.Add(use);
             list.Children.Add(row);
         }
-        if (catalog.Themes.Count == 0) list.Children.Add(new TextBlock { Text = "No community themes yet." });
+        if (catalog.Themes.Count == 0) list.Children.Add(new TextBlock { Text = WireText.T("No community themes yet.") });
         var dialog = Dialogs.Create("Community themes", new ScrollViewer { Content = list, MaxHeight = 480, Padding = new Thickness(0, 0, 16, 0) }, "");
-        dialog.CloseButtonText = "Done";
-        try
-        {
-            await dialog.ShowAsync();
-        }
-        catch (System.Runtime.InteropServices.COMException error)
-        {
-            Session.Notify(error.Message, InfoBarSeverity.Warning);
-        }
+        dialog.CloseButtonText = WireText.T("Done");
+        await Dialogs.ShowAsync(dialog);
     }
 
     /// <summary>Shares one of your themes with everyone, after asking for a credit and a line about it.</summary>
     public static async Task SubmitThemeAsync(CustomTheme theme)
     {
-        var author = new TextBox { Header = "Your name", PlaceholderText = "Shown as the theme's author" };
-        var description = new TextBox { Header = "Description", PlaceholderText = "Optional", AcceptsReturn = false };
-        var body = new StackPanel { Spacing = 12, MinWidth = 380, Children =
+        var author = new TextBox { Header = WireText.T("Your name"), PlaceholderText = WireText.T("Shown as the theme's author") };
+        var description = new TextBox { Header = WireText.T("Description"), PlaceholderText = WireText.T("Optional"), AcceptsReturn = false };
+        var body = new StackPanel
         {
-            new TextBlock { Text = $"“{theme.Name}” will be listed in the community themes for anyone to use.", TextWrapping = TextWrapping.Wrap },
-            author, description,
-        } };
+            Spacing = 12, MinWidth = 380,
+            Children =
+            {
+                new TextBlock { Text = $"“{theme.Name}” will be listed in the community themes for anyone to use.", TextWrapping = TextWrapping.Wrap },
+                author, description,
+            },
+        };
         if (!await Dialogs.EditAsync("Share theme", body, async token =>
             {
                 if (author.Text.Trim().Length == 0) return "Enter a name to credit.";
@@ -201,47 +240,62 @@ internal static class Extras
     /// <summary>Uploads picked files as one album, under a title and artist the user gives.</summary>
     public static async Task UploadAlbumAsync(SourceInfo source)
     {
-        var picker = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.MusicLibrary };
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(Session.Window));
-        foreach (var extension in new[] { ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma" }) picker.FileTypeFilter.Add(extension);
-        var files = await picker.PickMultipleFilesAsync();
-        if (files.Count == 0) return;
-        var title = new TextBox { Header = "Album title", Text = Path.GetFileName(Path.GetDirectoryName(files[0].Path)) ?? "" };
-        var artist = new TextBox { Header = "Artist", PlaceholderText = "Optional" };
+        var files = await Dialogs.PickFilesAsync(".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma");
+        if (files is null || files.Count == 0) return;
+        var title = new TextBox { Header = WireText.T("Album title"), Text = Path.GetFileName(Path.GetDirectoryName(files[0].Path)) ?? "" };
+        var artist = new TextBox { Header = WireText.T("Artist"), PlaceholderText = WireText.T("Optional") };
         var body = new StackPanel { Spacing = 12, MinWidth = 360, Children = { new TextBlock { Text = Format.Count(files.Count, "file") }, title, artist } };
-        if (await Dialogs.Create($"Upload an album to {source.Name}", body, "Upload").ShowAsync() != ContentDialogResult.Primary) return;
+        if (await Dialogs.ShowAsync(Dialogs.Create($"Upload an album to {source.Name}", body, "Upload")) != ContentDialogResult.Primary) return;
         if (title.Text.Trim().Length == 0)
         {
             Session.Notify("An album needs a title.", InfoBarSeverity.Warning);
             return;
         }
-        Session.Notify($"Uploading {title.Text.Trim()}…");
+        using var uploadCts = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
+        var settled = false;
+        Session.Notify($"Uploading {title.Text.Trim()}…", InfoBarSeverity.Informational, "Cancel", () =>
+        {
+            if (settled) return;
+            try { uploadCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }, persistent: true);
         try
         {
             var sizes = new List<ulong>(files.Count);
             foreach (var file in files) sizes.Add((await file.GetBasicPropertiesAsync()).Size);
             var combined = (ulong)sizes.Sum(size => (decimal)size);
-            using var call = Session.Daemon.Api.UploadAlbum(cancellationToken: Session.Lifetime);
+            using var call = Session.Daemon.Api.UploadAlbum(cancellationToken: uploadCts.Token);
             var header = new AlbumUploadChunk { SourceId = source.Id, Title = title.Text.Trim(), TotalBytes = combined };
             if (artist.Text.Trim().Length > 0) header.Artist = artist.Text.Trim();
-            await call.RequestStream.WriteAsync(header);
+            await call.RequestStream.WriteAsync(header, uploadCts.Token);
             var buffer = new byte[256 * 1024];
             for (var index = 0; index < files.Count; index++)
             {
                 var file = files[index];
                 using var stream = await file.OpenStreamForReadAsync();
-                await call.RequestStream.WriteAsync(new AlbumUploadChunk { Filename = file.Name, TotalBytes = sizes[index] });
+                await call.RequestStream.WriteAsync(new AlbumUploadChunk { Filename = file.Name, TotalBytes = sizes[index] }, uploadCts.Token);
                 int read;
-                while ((read = await stream.ReadAsync(buffer)) > 0)
-                    await call.RequestStream.WriteAsync(new AlbumUploadChunk { Content = ByteString.CopyFrom(buffer, 0, read) });
+                while ((read = await stream.ReadAsync(buffer, uploadCts.Token)) > 0)
+                    await call.RequestStream.WriteAsync(new AlbumUploadChunk { Content = ByteString.CopyFrom(buffer, 0, read) }, uploadCts.Token);
             }
             await call.RequestStream.CompleteAsync();
             await call.ResponseAsync;
-            Session.Notify($"Uploaded {title.Text.Trim()}.", InfoBarSeverity.Success);
+            settled = true;
+            Session.Notify($"Uploaded {title.Text.Trim()} ({Format.Count(files.Count, "file")}).", InfoBarSeverity.Success);
+        }
+        catch (OperationCanceledException)
+        {
+            settled = true;
+            Session.Notify("Upload cancelled.", InfoBarSeverity.Informational);
         }
         catch (Exception error) when (error is RpcException or IOException or UnauthorizedAccessException)
         {
-            Session.Notify($"Upload failed: {(error is RpcException rpc ? rpc.Status.Detail : error.Message)}", InfoBarSeverity.Error);
+            settled = true;
+            Session.Notify($"Upload failed: {(error is RpcException rpc ? Session.DescribeError(rpc) : error.Message)}", InfoBarSeverity.Error);
+        }
+        finally
+        {
+            settled = true;
         }
     }
 
@@ -268,8 +322,8 @@ internal static class Extras
     public static void AddJamItems(MenuFlyout menu, IReadOnlyList<string> keys)
     {
         if (!InJam || keys.Count == 0) return;
-        Actions.Add(menu, "Add to Jam", "", () => _ = AddToJamAsync(keys, next: false));
-        Actions.Add(menu, "Play next in Jam", "", () => _ = AddToJamAsync(keys, next: true));
+        Actions.Add(menu, "Add to Jam", "\uE902", () => _ = AddToJamAsync(keys, next: false));
+        Actions.Add(menu, "Play next in Jam", "\uE902", () => _ = AddToJamAsync(keys, next: true));
     }
 
     private static async Task AddToJamAsync(IReadOnlyList<string> keys, bool next)
@@ -318,18 +372,37 @@ internal static class Extras
                 link = PendingLinks.Peek();
             }
             if (!Session.Daemon.Connected) return;
-            var opened = await Session.Try(token => Session.Daemon.Api.OpenListenLinkAsync(new OpenListenLinkRequest { Link = link }, cancellationToken: token).ResponseAsync);
-            lock (LinksLock)
+            try
             {
-                if (PendingLinks.Count > 0 && PendingLinks.Peek() == link) PendingLinks.Dequeue();
+                await Session.Daemon.Api.OpenListenLinkAsync(new OpenListenLinkRequest { Link = link }, cancellationToken: Session.Lifetime);
+                lock (LinksLock)
+                {
+                    if (PendingLinks.Count > 0 && PendingLinks.Peek() == link) PendingLinks.Dequeue();
+                }
             }
-            if (!opened && Session.Daemon.Connected) return;
+            catch (RpcException error) when (error.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded or StatusCode.Cancelled || !Session.Daemon.Connected)
+            {
+                // Transient transport error: keep the link queued so reconnect retries it.
+                return;
+            }
+            catch (RpcException error)
+            {
+                Session.Error(error);
+                lock (LinksLock)
+                {
+                    if (PendingLinks.Count > 0 && PendingLinks.Peek() == link) PendingLinks.Dequeue();
+                }
+                return;
+            }
         }
     }
 
     public static bool IsListenLink(string? text) =>
         text is not null && (text.StartsWith("kopuz://", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("kopuz.moe/l/", StringComparison.OrdinalIgnoreCase) || text.Contains("/listen/", StringComparison.OrdinalIgnoreCase));
+            || text.Contains("kopuz.moe/j#", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("kopuz.moe/jam/", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("kopuz.moe/l/", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("/listen/", StringComparison.OrdinalIgnoreCase));
 
     public static async Task OpenListenLinkAsync(string link)
     {
@@ -340,7 +413,7 @@ internal static class Extras
     /// <summary>Asks for a link someone shared, with the clipboard's text filled in when it looks like one.</summary>
     public static async Task AskListenLinkAsync()
     {
-        var box = new TextBox { Header = "Kopuz link", PlaceholderText = "kopuz://…", MinWidth = 420 };
+        var box = new TextBox { Header = WireText.T("Kopuz link"), PlaceholderText = "kopuz://…", MinWidth = 420 };
         try
         {
             var clip = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
@@ -350,7 +423,7 @@ internal static class Extras
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
         {
         }
-        if (await Dialogs.Create("Open a shared link", new StackPanel { Children = { box } }, "Open").ShowAsync() == ContentDialogResult.Primary
+        if (await Dialogs.ShowAsync(Dialogs.Create("Open a shared link", new StackPanel { Children = { box } }, "Open")) == ContentDialogResult.Primary
             && box.Text.Trim().Length > 0)
             await OpenListenLinkAsync(box.Text);
     }

@@ -3,12 +3,35 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsTabStop="False">
-    <StackPanel Orientation="Horizontal" Spacing="4">
-        <Button x:Name="MuteButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnMute"
-                AutomationProperties.AutomationId="VolumeMuteButton" AutomationProperties.Name="Mute" ToolTipService.ToolTip="Mute">
-            <FontIcon x:Name="VolumeGlyph" Glyph="&#xE767;" FontSize="16" />
+    <Grid Background="Transparent">
+        <StackPanel x:Name="InlinePanel" Orientation="Horizontal" Spacing="4" Background="Transparent">
+            <Button x:Name="MuteButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnMute"
+                    AutomationProperties.AutomationId="VolumeMuteButton" AutomationProperties.Name="Mute" ToolTipService.ToolTip="Mute">
+                <FontIcon x:Name="VolumeGlyph" Glyph="&#xE767;" FontSize="16" />
+            </Button>
+            <Slider x:Name="VolumeSlider" Width="96" Maximum="100" SmallChange="2" LargeChange="10"
+                    IsThumbToolTipEnabled="True" VerticalAlignment="Center"
+                    ValueChanged="OnVolumeChanged" AutomationProperties.AutomationId="VolumeSlider" AutomationProperties.Name="Volume" />
+        </StackPanel>
+        <Button x:Name="CompactButton" Style="{StaticResource SubtleButton}" Padding="8" Visibility="Collapsed"
+                AutomationProperties.AutomationId="VolumeCompactButton" AutomationProperties.Name="Volume" ToolTipService.ToolTip="Volume">
+            <FontIcon x:Name="CompactGlyph" Glyph="&#xE767;" FontSize="16" />
+            <Button.Flyout>
+                <Flyout Placement="Top">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button x:Name="FlyoutMuteButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnMute"
+                                AutomationProperties.Name="Mute" ToolTipService.ToolTip="Mute">
+                            <FontIcon x:Name="FlyoutGlyph" Glyph="&#xE767;" FontSize="16" />
+                        </Button>
+                        <Slider x:Name="FlyoutSlider" Width="132" Maximum="100" SmallChange="2" LargeChange="10"
+                                IsThumbToolTipEnabled="True" VerticalAlignment="Center"
+                                ValueChanged="OnFlyoutVolumeChanged" AutomationProperties.Name="Volume" />
+                        <TextBlock x:Name="FlyoutPercent" Width="36" TextAlignment="Right" VerticalAlignment="Center"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Flyout>
+            </Button.Flyout>
         </Button>
-        <Slider x:Name="VolumeSlider" Width="96" Maximum="100" VerticalAlignment="Center"
-                ValueChanged="OnVolumeChanged" AutomationProperties.AutomationId="VolumeSlider" AutomationProperties.Name="Volume" />
-    </StackPanel>
+    </Grid>
 </UserControl>

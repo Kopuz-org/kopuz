@@ -25,7 +25,7 @@
                     AutomationProperties.Name="Queue options" ToolTipService.ToolTip="Queue options">
                 <FontIcon Glyph="&#xE712;" FontSize="14" />
                 <Button.Flyout>
-                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                    <MenuFlyout x:Name="QueueMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="OnQueueMenuOpening">
                         <MenuFlyoutItem Text="Shuffle upcoming" Click="OnShuffleUpcoming">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B1;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
@@ -42,7 +42,7 @@
                     </MenuFlyout>
                 </Button.Flyout>
             </Button>
-            <Button Grid.Column="2" Style="{StaticResource SubtleButton}" VerticalAlignment="Center" Click="OnClose"
+            <Button x:Name="CloseButton" Grid.Column="2" Style="{StaticResource SubtleButton}" VerticalAlignment="Center" Click="OnClose"
                     AutomationProperties.Name="Close pane" ToolTipService.ToolTip="Close">
                 <FontIcon Glyph="&#xE711;" FontSize="14" />
             </Button>
@@ -53,20 +53,35 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <Grid x:Name="Summary" Padding="16,4,8,4" Visibility="Collapsed">
-                <TextBlock x:Name="SummaryText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                <HyperlinkButton x:Name="JumpButton" Content="Jump to current song" HorizontalAlignment="Right" Padding="4,2" Click="OnJumpToCurrent" />
+            <Grid x:Name="Summary" Padding="16,4,8,4" ColumnSpacing="8" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SummaryText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <HyperlinkButton x:Name="JumpButton" Grid.Column="1" Content="Jump to current song" Padding="4,2" Click="OnJumpToCurrent" />
             </Grid>
             <ListView x:Name="QueueList" Grid.Row="1" DragOver="OnQueueDragOver" Drop="OnQueueDrop" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnQueueClick"
-                      CanDragItems="True" CanReorderItems="True" AllowDrop="True" DragItemsCompleted="OnDragCompleted"
-                      ItemContainerStyle="{StaticResource PaneListItem}" Padding="0,4,0,16" AutomationProperties.Name="Up next">
+                      ShowsScrollingPlaceholders="False"
+                      CanDragItems="True" CanReorderItems="True" AllowDrop="True" DragItemsStarting="OnDragStarting" DragItemsCompleted="OnDragCompleted"
+                      ItemContainerStyle="{StaticResource PaneListItem}" ItemsPanel="{StaticResource TrackListPanel}" Padding="0,4,0,16" AutomationProperties.Name="Up next">
+                <ListView.Header>
+                    <Button x:Name="LoadEarlierButton" Content="Load earlier songs" HorizontalAlignment="Center" Margin="0,4,0,8"
+                            Visibility="Collapsed" Click="OnLoadEarlier" />
+                </ListView.Header>
+                <ListView.Footer>
+                    <Button x:Name="LoadMoreButton" Content="Load more songs" HorizontalAlignment="Center" Margin="0,8,0,8"
+                            Visibility="Collapsed" Click="OnLoadMore" />
+                </ListView.Footer>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="local:TrackItem">
                         <controls:TrackRow />
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
-            <StackPanel x:Name="QueueEmpty" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Padding="24" Visibility="Collapsed">
+            <StackPanel x:Name="QueueEmpty" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Padding="24"
+                        IsHitTestVisible="False" Visibility="Collapsed">
                 <FontIcon Glyph="&#xE90B;" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                 <TextBlock x:Name="QueueEmptyText" Text="Nothing's queued yet." TextAlignment="Center" TextWrapping="Wrap"
                            Style="{StaticResource Secondary}" TextTrimming="None" />

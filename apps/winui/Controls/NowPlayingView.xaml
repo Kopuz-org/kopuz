@@ -4,17 +4,18 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Kopuz"
     xmlns:controls="using:Kopuz.Controls"
+    IsTabStop="True"
     RequestedTheme="Dark">
 
-    <Grid x:Name="Root" Background="#FF0B0B0B">
+    <Grid x:Name="Root" Background="#FF0B0B0B" TabFocusNavigation="Cycle">
         <Image x:Name="Backdrop" Stretch="UniformToFill" local:Art.Size="96" Opacity="0.9" AutomationProperties.AccessibilityView="Raw" />
-        <Rectangle>
+        <Rectangle x:Name="BackdropAcrylic">
             <Rectangle.Fill>
                 <AcrylicBrush TintColor="#000000" TintOpacity="0.45" TintLuminosityOpacity="0.35" FallbackColor="#E0101010" />
             </Rectangle.Fill>
         </Rectangle>
         <Rectangle x:Name="Darken" Fill="Black" Opacity="0" />
-        <Rectangle>
+        <Rectangle x:Name="BackdropScrim">
             <Rectangle.Fill>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                     <GradientStop Color="#33000000" Offset="0" />
@@ -30,12 +31,16 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <Grid>
-                <Button Style="{StaticResource SubtleButton}" Click="OnClose" Padding="8"
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="CloseButton" Style="{StaticResource SubtleButton}" Click="OnClose" Padding="8"
                         AutomationProperties.AutomationId="NowPlayingCloseButton" AutomationProperties.Name="Close now playing" ToolTipService.ToolTip="Back (Esc)">
                     <FontIcon Glyph="&#xE70D;" FontSize="16" />
                 </Button>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" VerticalAlignment="Center">
                     <ToggleButton x:Name="VisualizerToggle" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnToggleVisualizer"
                                   AutomationProperties.AutomationId="NowPlayingVisualizerToggle" AutomationProperties.Name="Visualizer" ToolTipService.ToolTip="Visualizer">
                         <FontIcon Glyph="&#xE9D9;" FontSize="16" />
@@ -96,16 +101,16 @@
 
             <Grid Grid.Row="2" ColumnSpacing="16" MaxWidth="1100">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="3*" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Top" Margin="0,4,0,0">
                     <ToggleButton x:Name="FavoriteButton" Style="{StaticResource SubtleToggle}" Padding="8"
                                   Click="OnFavorite" AutomationProperties.Name="Add to favorites" ToolTipService.ToolTip="Add to favorites">
                         <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="18" />
                     </ToggleButton>
-                    <Button Style="{StaticResource SubtleButton}" Padding="8"
+                    <Button x:Name="MoreButton" Style="{StaticResource SubtleButton}" Padding="8" IsEnabled="False"
                             AutomationProperties.Name="More options for this song" ToolTipService.ToolTip="More options">
                         <FontIcon Glyph="&#xE712;" FontSize="18" />
                         <Button.Flyout>
@@ -113,8 +118,8 @@
                         </Button.Flyout>
                     </Button>
                 </StackPanel>
-                <controls:Transport Grid.Column="1" />
-                <controls:VolumeControl Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,0,0" />
+                <controls:Transport x:Name="BottomTransport" Grid.Column="1" />
+                <controls:VolumeControl x:Name="BottomVolume" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,0,0" />
             </Grid>
         </Grid>
     </Grid>

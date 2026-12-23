@@ -204,6 +204,10 @@ pub(crate) async fn play(
         if switched
             && let Some(previous) = previous.as_deref()
             && previous != source.id
+            && sources
+                .sources()
+                .await
+                .is_ok_and(|list| list.iter().any(|s| s.active && s.id == source.id))
         {
             let _ = sources.switch_source(previous).await;
         }
@@ -226,9 +230,14 @@ pub(crate) async fn play(
         .await
         .map_err(|error| Refusal::new("listen_link_failed", error))?;
     if link.at.position_ms(utils::unix_now() as u64) > 0 {
-        let expected = match session.state().intent {
-            Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
-            Intent::Stopped => None,
+        let state = session.state();
+        let expected = if state.track.as_ref().is_some_and(|track| track.key == first) {
+            match state.intent {
+                Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
+                Intent::Stopped => None,
+            }
+        } else {
+            None
         };
         catch_up(session, &mut events, &first, link.at, expected).await;
     }
@@ -246,32 +255,39 @@ async fn catch_up(
     at: At,
     expected: Option<u64>,
 ) {
-    let sounding = |state: &PlayerState| {
-        state.track.as_ref().is_some_and(|track| track.key == key)
-            && state.phase == Phase::Playing
-            && match state.intent {
-                Intent::Committed { token } => expected.is_none_or(|expected| token == expected),
-                _ => false,
+    let sounding_token = |state: &PlayerState| -> Option<u64> {
+        if state.track.as_ref().is_none_or(|track| track.key != key)
+            || state.phase != Phase::Playing
+        {
+            return None;
+        }
+        match state.intent {
+            Intent::Committed { token } if expected.is_none_or(|expected| token == expected) => {
+                Some(token)
             }
+            _ => None,
+        }
     };
-    let started = tokio::time::timeout(SEEK_PATIENCE, async {
-        while !sounding(&session.state()) {
+    let committed = tokio::time::timeout(SEEK_PATIENCE, async {
+        loop {
+            if let Some(token) = sounding_token(&session.state()) {
+                return Some(token);
+            }
             if let Err(broadcast::error::RecvError::Closed) = events.recv().await {
-                return false;
+                return None;
             }
         }
-        true
     })
     .await;
-    if started != Ok(true) {
+    let Ok(Some(committed_token)) = committed else {
         tracing::debug!("the shared song never started; it plays from the top");
         return;
-    }
+    };
     let position_ms = at.position_ms(utils::unix_now() as u64);
     if let Err(error) = session
         .player_command(PlayerCommand::Seek {
             position_ms,
-            expected_token: expected,
+            expected_token: Some(committed_token),
         })
         .await
     {

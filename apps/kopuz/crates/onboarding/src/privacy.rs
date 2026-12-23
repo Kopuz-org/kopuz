@@ -29,6 +29,14 @@ impl FirstRun {
                         |on| SettingsEdit::System(SystemEdit::AutoCheckUpdates(on)),
                         cx,
                     ))
+                    .child(toggle(
+                        "log_collection_enabled",
+                        "log_collection",
+                        "log_collection_description",
+                        settings.system.log_collection_active(),
+                        |on| SettingsEdit::System(SystemEdit::LogCollectionEnabled(Some(on))),
+                        cx,
+                    ))
                     .when(history, |card| {
                         card.child(toggle(
                             "pause_watch_history",

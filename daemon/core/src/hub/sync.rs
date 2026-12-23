@@ -533,19 +533,19 @@ impl HubSyncService {
         op: &EncryptedOp,
     ) -> Result<(), ApiError> {
         let aad = op_aad(user_id, &op.namespace, &op.device_id, op.client_seq);
-        let payload: SyncOpPayload = match crypto::decrypt_json(
-            key,
-            &aad,
-            &op.ciphertext,
-            &op.nonce,
-        ) {
+        let plaintext = match crypto::decrypt_bytes(key, &aad, &op.ciphertext, &op.nonce) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                // Skip undecryptable ops so a mixed-key op never wedges the sync cursor for compatible ops.
+                tracing::warn!(%error, seq = op.server_seq, "skipping sync op that did not decrypt with this key");
+                return Ok(());
+            }
+        };
+        let payload: SyncOpPayload = match serde_json::from_slice(&plaintext) {
             Ok(payload) => payload,
             Err(error) => {
-                tracing::debug!(%error, seq = op.server_seq, "sync op did not decrypt with this key");
-                return Err(ApiError::new(
-                    ErrorCode::Conflict,
-                    "a synced change could not be decrypted with this device's encryption key",
-                ));
+                tracing::debug!(%error, seq = op.server_seq, "skipping undecodable sync op payload");
+                return Ok(());
             }
         };
         match payload {
@@ -1320,8 +1320,7 @@ mod tests {
         }
 
         sync_b.hub.save_account_key(&[2; 32], true).await.unwrap();
-        let error = sync_b.pull_all().await.unwrap_err();
-        assert_eq!(error.code, ErrorCode::Conflict);
+        sync_b.pull_all().await.unwrap();
         assert!(
             !db_b
                 .is_favorite(local.as_str(), "secret-track-key")

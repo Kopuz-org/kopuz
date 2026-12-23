@@ -2557,3 +2557,12 @@ visualizer_place = Görselleştirici konumu
 visualizer_place_bar = Oynatıcı çubuğu
 visualizer_place_both = Her ikisi
 visualizer_intensity = Görselleştirici yoğunluğu
+
+log_collection = Tanılama günlüğü toplama
+log_collection_description = Kopuz'u geliştirmeye yardımcı olmak için temizlenmiş uyarı, hata ve çökme günlüklerini HTTPS üzerinden isteğe bağlı olarak gönderin. Kimlik bilgileri, e-postalar, kullanıcı dizini yolları ve özel yerel ağ IP'leri yüklemeden önce silinir.
+log_collection_url = Günlük toplama sunucusu
+log_collection_url_description = Tanılama günlükleri için HTTPS uç noktası (varsayılan: https://logs.kopuz.moe; düz HTTP yalnızca localhost için izin verilir).
+log_collection_prompt_title = Tanılama günlükleriyle Kopuz'u geliştirmeye yardım etmek ister misiniz?
+log_collection_prompt_body = Kopuz, hataları tespit etmeye yardımcı olmak için son uyarı ve hata günlüklerini ile çökme raporlarını HTTPS üzerinden isteğe bağlı olarak gönderebilir. Bu özellik varsayılan olarak kapalıdır ve kimlik bilgileri, belirteçler, e-postalar, kullanıcı dizini yolları ve özel yerel ağ IP adresleri cihazınızdan çıkmadan önce otomatik olarak sansürlenir. Bunu Ayarlar'dan istediğiniz zaman değiştirebilirsiniz.
+log_collection_enable = Günlük toplamayı etkinleştir
+log_collection_keep_disabled = Kapalı kalsın

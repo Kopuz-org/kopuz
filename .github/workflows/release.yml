@@ -330,6 +330,7 @@ jobs:
           ASSET: ${{ steps.version.outputs.asset }}
           FLAVOR: ${{ steps.version.outputs.flavor }}
         run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
           $numeric = $env:VERSION -replace '-.*$', ''
           $publish = Join-Path $PWD 'apps\winui\bin\publish\win-x64'
           $daemon = Join-Path $PWD 'target\release'
@@ -338,11 +339,15 @@ jobs:
 
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
           if (!$makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (!(Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
           if (!(Test-Path $makensis)) { throw "makensis not found" }
 
           $out = Join-Path $PWD "dist\$($env:ASSET)-WinUI_$($env:VERSION)_x64-setup.exe"
           $channel = if ($env:FLAVOR -eq 'nightly') { '-DNIGHTLY' } else { '-DSTABLE' }
-          & $makensis -V2 $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" apps/winui/installer.nsi
+          & $makensis -V2 "-DARCH=x64" $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" (Resolve-Path apps/winui/installer.nsi).Path
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
       - name: Create Windows checksums
@@ -417,7 +422,7 @@ jobs:
 
           $out = Join-Path $PWD "dist\$($env:ASSET)-WinUI_$($env:VERSION)_arm64-setup.exe"
           $channel = if ($env:FLAVOR -eq 'nightly') { '-DNIGHTLY' } else { '-DSTABLE' }
-          & $makensis -V2 $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" apps/winui/installer.nsi
+          & $makensis -V2 "-DARCH=arm64" $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" (Resolve-Path apps/winui/installer.nsi).Path
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
           Get-ChildItem dist -File -Filter *.exe | ForEach-Object {
@@ -609,6 +614,19 @@ jobs:
           pattern: ${{ contains(github.ref_name, '-nightly.') && 'kopuz-nightly-*' || 'kopuz-release-*' }}
           path: dist
           merge-multiple: true
+
+      - name: Verify both WinUI installers before publishing
+        working-directory: dist
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          prefix=Kopuz
+          if [[ "$version" == *-nightly.* ]]; then prefix=Kopuz-Nightly; fi
+          for arch in x64 arm64; do
+            file="${prefix}-WinUI_${version}_${arch}-setup.exe"
+            test -s "$file"
+            # PowerShell writes Windows line endings.
+            tr -d '\r' < "$file.sha256" | cmp - <(sha256sum "$file")
+          done
 
       - name: Upload Kopuz Nightly as a pre-release
         if: contains(github.ref_name, '-nightly.')

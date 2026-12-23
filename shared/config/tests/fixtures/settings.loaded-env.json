@@ -63,6 +63,8 @@
   "language": "tr",
   "listen_address": "",
   "live_theme_path": "",
+  "log_collection_enabled": null,
+  "log_collection_url": "https://logs.kopuz.moe",
   "local_sources": [
     {
       "directories": [

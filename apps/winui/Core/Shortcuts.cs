@@ -21,10 +21,38 @@ internal readonly record struct KeyChord(VirtualKey Key, VirtualKeyModifiers Mod
 
     public static string KeyName(VirtualKey key) => key switch
     {
-        VirtualKey.Left => "Left", VirtualKey.Right => "Right", VirtualKey.Up => "Up", VirtualKey.Down => "Down",
-        VirtualKey.Space => "Space", VirtualKey.Enter => "Enter", VirtualKey.Escape => "Esc",
-        (VirtualKey)0xBF => "/", (VirtualKey)0xBC => ",", (VirtualKey)0xBE => ".", (VirtualKey)0xBB => "=", (VirtualKey)0xBD => "-",
+        VirtualKey.Left => "Left",
+        VirtualKey.Right => "Right",
+        VirtualKey.Up => "Up",
+        VirtualKey.Down => "Down",
+        VirtualKey.Space => "Space",
+        VirtualKey.Enter => "Enter",
+        VirtualKey.Escape => "Esc",
+        VirtualKey.Tab => "Tab",
+        VirtualKey.Back => "Backspace",
+        VirtualKey.Delete => "Del",
+        VirtualKey.Insert => "Ins",
+        VirtualKey.Home => "Home",
+        VirtualKey.End => "End",
+        VirtualKey.PageUp => "PgUp",
+        VirtualKey.PageDown => "PgDn",
+        VirtualKey.Add => "Num+",
+        VirtualKey.Subtract => "Num-",
+        VirtualKey.Multiply => "Num*",
+        VirtualKey.Divide => "Num/",
+        (VirtualKey)0xBA => ";",
+        (VirtualKey)0xBB => "=",
+        (VirtualKey)0xBC => ",",
+        (VirtualKey)0xBD => "-",
+        (VirtualKey)0xBE => ".",
+        (VirtualKey)0xBF => "/",
+        (VirtualKey)0xC0 => "`",
+        (VirtualKey)0xDB => "[",
+        (VirtualKey)0xDC => "\\",
+        (VirtualKey)0xDD => "]",
+        (VirtualKey)0xDE => "'",
         >= VirtualKey.Number0 and <= VirtualKey.Number9 => ((int)key - (int)VirtualKey.Number0).ToString(),
+        >= VirtualKey.NumberPad0 and <= VirtualKey.NumberPad9 => $"Num{(int)key - (int)VirtualKey.NumberPad0}",
         _ => key.ToString(),
     };
 
@@ -50,20 +78,21 @@ internal sealed record Shortcut(string Id, string Group, string Label, KeyChord 
 /// </summary>
 internal static class Shortcuts
 {
-    private static readonly string StorePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "shortcuts.json");
+    private static readonly string StorePath = Path.Combine(App.SettingsPath, "shortcuts.json");
 
     private static readonly List<Shortcut> Registered = [];
     private static UIElement? _host;
+    private static Func<Shortcut, bool>? _canRun;
 
     public static IReadOnlyList<Shortcut> All => Registered;
 
     public static event Action? Changed;
 
     /// <summary>Registers the commands and puts their accelerators on <paramref name="host"/>.</summary>
-    public static void Install(UIElement host, IEnumerable<Shortcut> shortcuts)
+    public static void Install(UIElement host, IEnumerable<Shortcut> shortcuts, Func<Shortcut, bool>? canRun = null)
     {
         _host = host;
+        _canRun = canRun;
         Registered.Clear();
         Registered.AddRange(shortcuts);
         var saved = Load();
@@ -102,11 +131,12 @@ internal static class Shortcuts
         {
             if (shortcut.Key is not { } chord) continue;
             var accelerator = new KeyboardAccelerator { Key = chord.Key, Modifiers = chord.Modifiers };
-            var run = shortcut.Run;
+            var entry = shortcut;
             accelerator.Invoked += (_, args) =>
             {
+                if (_canRun is not null && !_canRun(entry)) return;
                 args.Handled = true;
-                run();
+                entry.Run();
             };
             _host.KeyboardAccelerators.Add(accelerator);
         }
@@ -127,7 +157,9 @@ internal static class Shortcuts
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(StorePath)!);
-            File.WriteAllText(StorePath, JsonSerializer.Serialize(changed));
+            var tmp = StorePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(changed));
+            File.Move(tmp, StorePath, overwrite: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

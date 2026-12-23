@@ -3,7 +3,8 @@
 
 use serde::Deserialize;
 
-pub const SUPPORTED_API: &[&str] = &["0.2"];
+/// The versions a plugin may be built against. An older one keeps working, without what later ones added.
+pub const SUPPORTED_API: &[&str] = &["0.1", "0.2"];
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]

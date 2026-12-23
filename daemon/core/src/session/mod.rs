@@ -1442,6 +1442,17 @@ impl Session {
                 }
                 return Ok(self.publish(state_tx, shuffle.is_some()));
             }
+            // The integration has nothing of the queue's left to resume once its track ended.
+            let ended = self
+                .external
+                .as_ref()
+                .is_some_and(|external| external.completed_key.is_some());
+            if matches!(command, PlayerCommand::Play)
+                && ended
+                && self.start_load(self.model.current_position(), false)
+            {
+                return Ok(self.publish(state_tx, false));
+            }
             let command = match command {
                 PlayerCommand::SetVolume { volume } => {
                     self.set_volume(volume);
@@ -2406,6 +2417,10 @@ impl Session {
             return;
         }
         external.device = report.device;
+        // Playing again after its end, the track has a new end to reach.
+        if report.playing && !report.completed {
+            external.completed_key = None;
+        }
         // The tab reports only what its SDK knows (no album id, sometimes no art); when it is the track kopuz queued, show the library's row.
         let reported = report.track.map(|track| match self.model.current_track() {
             Some(queued) if queued.id.uid() == track.id.uid() => queued.clone(),

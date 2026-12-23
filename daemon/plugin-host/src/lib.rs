@@ -15,6 +15,7 @@ mod plugin;
 mod registry;
 mod session;
 pub mod transition;
+mod v01;
 
 pub use bridge::{Answer, Bridge, MAX_EXCERPT_SECONDS, MAX_PAGE};
 pub use host::{Decryption, Opener};

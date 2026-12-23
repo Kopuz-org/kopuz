@@ -412,6 +412,8 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
             values: system.connectivity_check_urls.clone(),
         }),
         listen_address: system.listen_address.clone(),
+        log_collection_enabled: system.log_collection_enabled,
+        log_collection_url: Some(system.log_collection_url.clone()),
         show_source_toggle: ui.show_source_toggle,
         show_row_images: ui.show_row_images,
         volume_scroll_step: playback.volume_scroll_step,
@@ -586,6 +588,11 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
                 None => config::System::default().connectivity_check_urls,
             },
             listen_address: value.listen_address.clone(),
+            log_collection_enabled: value.log_collection_enabled,
+            log_collection_url: value
+                .log_collection_url
+                .clone()
+                .unwrap_or_else(|| config::DEFAULT_LOG_COLLECTION_URL.to_string()),
         },
     }
 }

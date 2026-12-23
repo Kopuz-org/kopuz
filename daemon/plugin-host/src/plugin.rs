@@ -11,6 +11,7 @@ use crate::bindings::SourcePlugin;
 use crate::host::State;
 use crate::integration_bindings::IntegrationPlugin;
 use crate::manifest::{Manifest, Permissions};
+use crate::v01::Modern;
 use crate::{PluginError, wit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,11 +62,18 @@ impl std::fmt::Debug for Plugin {
 pub(crate) enum Source {
     Current(SourcePlugin),
     Legacy(crate::legacy::LegacySource),
+    V01(crate::v01::SourcePlugin),
 }
 
 pub(crate) struct Instance<B = Source> {
     pub(crate) store: Store<State>,
     pub(crate) bindings: B,
+}
+
+fn built_for_v01(component: &Component) -> bool {
+    component
+        .get_export_index(None, crate::v01::SOURCE)
+        .is_some()
 }
 
 fn legacy_uploads(component: &Component) -> bool {
@@ -96,6 +104,9 @@ fn runtime() -> Result<&'static Runtime, PluginError> {
                 let mut linker = Linker::new(&engine);
                 wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
                 SourcePlugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
+                crate::v01::SourcePlugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| {
+                    state
+                })?;
                 let mut integration_linker = Linker::new(&engine);
                 wasmtime_wasi::p2::add_to_linker_async(&mut integration_linker)?;
                 IntegrationPlugin::add_to_linker::<_, HasSelf<_>>(
@@ -220,7 +231,15 @@ impl Plugin {
         let mut store = self.store(runtime, server_url, folders);
         let started = self
             .starting("instantiating", async {
-                if legacy_uploads(component) {
+                if built_for_v01(component) {
+                    crate::v01::SourcePlugin::instantiate_async(
+                        &mut store,
+                        component,
+                        &runtime.linker,
+                    )
+                    .await
+                    .map(Source::V01)
+                } else if legacy_uploads(component) {
                     crate::legacy::LegacySource::instantiate_async(
                         &mut store,
                         component,
@@ -326,6 +345,14 @@ impl Plugin {
                         .call_login(&mut instance.store, &guest, username, password)
                         .await
                 }
+                Source::V01(source) => {
+                    let guest = crate::v01::connection(&guest);
+                    source
+                        .kopuz_plugin_source()
+                        .call_login(&mut instance.store, &guest, username, password)
+                        .await
+                        .map(Modern::modern)
+                }
             }
         };
         match tokio::time::timeout(crate::session::CALL_LIMIT, login).await {
@@ -381,10 +408,13 @@ mod tests {
             account: None,
             folders: Vec::new(),
         };
-        let legacy = legacy_uploads(plugin.component().await.unwrap());
+        let component = plugin.component().await.unwrap();
+        let v01 = built_for_v01(component);
+        assert_eq!(v01, plugin.manifest().api == "0.1");
+        let older = v01 || legacy_uploads(component);
         let session = crate::Session::new(plugin, connection);
         let targets = session.upload_targets().await.unwrap().unwrap();
-        if legacy {
+        if older {
             assert!(targets.albums.is_empty());
             assert!(!targets.new_albums);
             assert!(matches!(
@@ -396,6 +426,27 @@ mod tests {
                     .upload_track("test", &[], Some("album"))
                     .await
                     .unwrap(),
+                Err(wit::SourceError::Unsupported(_))
+            ));
+        }
+        if v01 {
+            assert!(matches!(
+                session.set_rating("test", 5).await.unwrap(),
+                Err(wit::SourceError::Unsupported(_))
+            ));
+            assert!(matches!(
+                session
+                    .start_mix(wit::MixSeed::Album, &["test".into()])
+                    .await
+                    .unwrap(),
+                Err(wit::SourceError::Unsupported(_))
+            ));
+            assert!(matches!(
+                session.fetch_artist_info("test").await.unwrap(),
+                Err(wit::SourceError::Unsupported(_))
+            ));
+            assert!(matches!(
+                session.fetch_radio_stations().await.unwrap(),
                 Err(wit::SourceError::Unsupported(_))
             ));
         }
