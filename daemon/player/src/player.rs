@@ -341,6 +341,11 @@ impl Player {
         self.engine.send(Command::SetExclusiveOutput(exclusive));
     }
 
+    /// Route macOS shared playback through AVAudioEngine so Spatialize Stereo works.
+    pub fn set_spatialize_stereo(&self, enabled: bool) {
+        self.engine.send(Command::SetSpatializeStereo(enabled));
+    }
+
     pub fn set_fixed_sample_rate(&self, rate: u32) {
         self.engine.send(Command::SetFixedSampleRate(rate));
     }

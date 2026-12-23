@@ -1724,3 +1724,7 @@ eq_delete_profile = Profili sil
 eq_current_device = Geçerli çıkış
 eq_device_rule_for = { $device } için otomatik profil
 eq_device_rule_fallback = Diğer tüm çıkışlar için yedek profil
+
+
+spatialize_stereo = Stereoyu Uzamsallaştır (macOS)
+spatialize_stereo_description = macOS Denetim Merkezi'nin AirPods ve uyumlu kulaklıklarda Stereoyu Uzamsallaştır özelliğini açabilmesi için oynatmayı AVAudioEngine üzerinden yönlendirir. Özel mod veya belirli bir çıkış aygıtı etkinken kullanılamaz.

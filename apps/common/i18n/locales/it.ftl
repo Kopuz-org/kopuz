@@ -1760,3 +1760,7 @@ eq_delete_profile = Delete profile
 eq_current_device = Current output
 eq_device_rule_for = Auto profile for { $device }
 eq_device_rule_fallback = Fallback profile for other devices
+
+
+spatialize_stereo = Spatialize Stereo (macOS)
+spatialize_stereo_description = Route playback through AVAudioEngine so macOS Control Center can enable Spatialize Stereo on AirPods and compatible headphones. Unavailable while exclusive mode or a specific output device is active.

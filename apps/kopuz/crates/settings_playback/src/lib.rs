@@ -495,6 +495,8 @@ impl PlaybackSettings {
             .map_or(&[][..], Vec::as_slice);
         let devices = output_device_options(listed, output_device.as_deref());
         let exclusive = config.playback.exclusive_output;
+        let spatialize_stereo = config.playback.spatialize_stereo;
+        let spatialize_disabled = exclusive || output_device.is_some();
         // Only a device the daemon can hold alone offers it; one left on stays so it can be turned off.
         let offers_exclusive = exclusive
             || listed.iter().any(|device| {
@@ -683,6 +685,25 @@ impl PlaybackSettings {
                     .bind("exclusive_output", cx)
                     .description(t("exclusive_output_description"))
                     .shown(cx),
+                )
+            })
+            .when(cfg!(target_os = "macos"), |section| {
+                section.children(
+                    SettingRow::new(t("spatialize_stereo"))
+                        .bind("spatialize_stereo", cx)
+                        .description(t("spatialize_stereo_description"))
+                        .setting(
+                            Toggle::new("spatialize_stereo")
+                                .label(t("spatialize_stereo"))
+                                .enabled(spatialize_stereo)
+                                .disabled(spatialize_disabled)
+                                .on_change(|on, _, cx| {
+                                    ConfigModel::writer(|on| {
+                                        SettingsEdit::Playback(PlaybackEdit::SpatializeStereo(on))
+                                    })(*on, cx);
+                                }),
+                        )
+                        .shown(cx),
                 )
             })
             .children(

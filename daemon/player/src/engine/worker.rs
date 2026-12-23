@@ -269,6 +269,28 @@ impl MediaSource for ReclaimableSource {
     }
 }
 
+/// Lend the source under an open pipeline to `convert`, then put it back where the pipeline had read to, so it can play on.
+fn borrow_source<T>(
+    handle: &SharedMediaSource,
+    convert: impl FnOnce(&mut dyn MediaSource) -> Result<T, crate::ffmpeg::FallbackError>,
+) -> Result<T, crate::ffmpeg::FallbackError> {
+    use crate::ffmpeg::FallbackError::Failed;
+    let mut guard = handle
+        .lock()
+        .map_err(|_| Failed("media source lock poisoned".to_string()))?;
+    let source = guard
+        .as_mut()
+        .ok_or_else(|| Failed("media source reclaimed".to_string()))?;
+    let read_to = source
+        .stream_position()
+        .map_err(|error| Failed(format!("source position unknown: {error}")))?;
+    let converted = convert(&mut **source);
+    if let Err(error) = source.seek(SeekFrom::Start(read_to)) {
+        tracing::warn!(%error, "could not rewind the source after converting it");
+    }
+    converted
+}
+
 struct OpenedPipeline {
     format: Box<dyn FormatReader>,
     track_id: u32,
@@ -279,6 +301,7 @@ struct OpenedPipeline {
     kind: crate::decoder::DecoderKind,
 }
 
+#[derive(Debug)]
 struct ProbeFailure {
     message: String,
     try_ffmpeg: bool,
@@ -365,8 +388,86 @@ fn run(
         (source, None)
     };
 
+    let mut source_codec_override: Option<String> = None;
+    let mut source_bit_depth_override: Option<u32> = None;
+    let mut primary_replay_gain = config::ReplayGainInfo::default();
+
     let opened = match probe_and_open(probe_source, &hint) {
-        Ok(opened) => opened,
+        Ok(mut opened) => {
+            primary_replay_gain = replaygain::from_format(opened.format.as_mut());
+            // Two formats Symphonia 0.6 probes cleanly but cannot decode accurately:
+            // 1) 32-bit stereo FLAC with LeftSide/MidSide/RightSide decorrelation uses 33-bit
+            //    side subframes that exceed Symphonia's `read_bits_leq32` bit reader.
+            // 2) Backwards-compatible HE-AAC streams (base AAC-LC <= 24 kHz carrying implicit
+            //    EXT_SBR_DATA in ID_FIL) where Symphonia discards the SBR high-frequency band.
+            let upgrade = if is_32bit_stereo_flac(&opened.audio_params) {
+                Some((crate::ffmpeg::PcmCodec::S32Le, "FLAC", Some(32)))
+            } else if is_implicit_sbr_aac(&opened.audio_params) {
+                Some((crate::ffmpeg::PcmCodec::F32Le, "HE-AAC", None))
+            } else {
+                None
+            };
+            if let Some((pcm_codec, label, bits)) = upgrade
+                && crate::ffmpeg::is_available()
+                && let Some(reclaim_handle) = reclaim.as_ref()
+            {
+                let original_rate = opened.source_sample_rate;
+                let cancelled = || {
+                    matches!(
+                        cmd_rx.try_recv(),
+                        Ok(WorkerCmd::Stop) | Err(TryRecvError::Disconnected)
+                    )
+                };
+                let converted = borrow_source(reclaim_handle, |source| {
+                    crate::ffmpeg::transcode_to_wav_with_codec(source, pcm_codec, &cancelled)
+                });
+                match converted {
+                    Ok((wav_source, wav_hint)) => match probe_and_open(wav_source, &wav_hint) {
+                        Ok(upgraded) => {
+                            hint = wav_hint;
+                            let effective_label = if label == "HE-AAC"
+                                && upgraded.source_sample_rate <= original_rate
+                            {
+                                "AAC"
+                            } else {
+                                label
+                            };
+                            source_codec_override = Some(effective_label.to_string());
+                            source_bit_depth_override = bits;
+                            tracing::info!(
+                                token,
+                                codec = effective_label,
+                                sample_rate = ?upgraded.source_sample_rate,
+                                "upgraded stream via lossless ffmpeg decode path"
+                            );
+                            upgraded
+                        }
+                        Err(wav_err) => {
+                            tracing::warn!(
+                                token,
+                                error = %wav_err.message,
+                                "ffmpeg {label} decode upgrade did not open; keeping the original stream"
+                            );
+                            opened
+                        }
+                    },
+                    Err(crate::ffmpeg::FallbackError::Cancelled) => {
+                        tracing::debug!(token, "ffmpeg decode upgrade cancelled");
+                        return;
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            token,
+                            error = %err,
+                            "ffmpeg {label} decode upgrade failed; keeping the original stream"
+                        );
+                        opened
+                    }
+                }
+            } else {
+                opened
+            }
+        }
         Err(primary_err) => {
             if !primary_err.try_ffmpeg {
                 return fail(Failure::from(primary_err.message));
@@ -430,10 +531,18 @@ fn run(
         }
     };
 
-    let source_codec = codec_label(audio_params.codec);
-    let source_bit_depth = audio_params.bits_per_sample;
+    let source_codec = source_codec_override.unwrap_or_else(|| codec_label(audio_params.codec));
+    let source_bit_depth = source_bit_depth_override.or(audio_params.bits_per_sample);
     let source_channels = audio_params.channels.as_ref().map(|c| c.count() as u32);
 
+    let wav_rg = replaygain::from_format(format.as_mut());
+    let replay_gain = config::ReplayGainInfo {
+        track_gain_db: wav_rg.track_gain_db.or(primary_replay_gain.track_gain_db),
+        track_peak: wav_rg.track_peak.or(primary_replay_gain.track_peak),
+        album_gain_db: wav_rg.album_gain_db.or(primary_replay_gain.album_gain_db),
+        album_peak: wav_rg.album_peak.or(primary_replay_gain.album_peak),
+        loudness_db: wav_rg.loudness_db.or(primary_replay_gain.loudness_db),
+    };
     send(WorkerMsg::Ready {
         token,
         source_sample_rate,
@@ -441,7 +550,7 @@ fn run(
         source_bit_depth,
         source_channels,
         seekable,
-        replay_gain: replaygain::from_format(format.as_mut()),
+        replay_gain,
     });
 
     let mut output = match cmd_rx.recv() {
@@ -1166,6 +1275,63 @@ pub(crate) fn audio_params_for_track(track: &Track) -> Option<AudioCodecParamete
     Some(audio_params)
 }
 
+/// Inspect an ISO/IEC 14496-3 MPEG-4 `AudioSpecificConfig` buffer for HE-AAC
+/// (SBR / Parametric Stereo) signaling: AOT 5 (SBR), AOT 29 (PS), or an explicit
+/// `0x2b7` SBR sync extension following an AAC-LC header.
+pub(crate) fn is_he_aac_extra_data(extra: &[u8]) -> bool {
+    if extra.len() < 2 {
+        return false;
+    }
+    let aot = extra[0] >> 3;
+    if matches!(aot, 5 | 29) {
+        return true;
+    }
+    if aot != 2 {
+        return false;
+    }
+    // Check explicit backward-compatible SBR syncExtensionType (11 bits = 0x2b7)
+    // when extra_data extends beyond the 2-byte AAC-LC AudioSpecificConfig.
+    let sfi = ((extra[0] & 0x07) << 1) | (extra[1] >> 7);
+    let mut bit_pos = if sfi == 15 { 5 + 4 + 24 + 4 } else { 5 + 4 + 4 };
+    // GASpecificConfig minimum is 3 bits (frameLengthFlag, dependsOnCoreCoder, extensionFlag).
+    bit_pos += 3;
+    let total_bits = extra.len() * 8;
+    while bit_pos + 11 <= total_bits {
+        let mut sync = 0u16;
+        for b in 0..11 {
+            let idx = (bit_pos + b) / 8;
+            let shift = 7 - ((bit_pos + b) % 8);
+            sync = (sync << 1) | u16::from((extra[idx] >> shift) & 1);
+        }
+        if sync == 0x2b7 {
+            return true;
+        }
+        bit_pos += 1;
+    }
+    false
+}
+
+/// 32-bit stereo FLAC frames with LeftSide/MidSide/RightSide channel coding use
+/// 33-bit side subframes that overflow Symphonia 0.6's 32-bit `read_bits_leq32`.
+fn is_32bit_stereo_flac(params: &AudioCodecParameters) -> bool {
+    params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_FLAC
+        && params.bits_per_sample == Some(32)
+        && params.channels.as_ref().is_some_and(|c| c.count() >= 2)
+}
+
+/// Backwards-compatible HE-AAC streams signal AAC-LC at half rate (<= 24 kHz)
+/// and carry SBR extension payloads inside `ID_FIL` that Symphonia 0.6 ignores.
+fn is_implicit_sbr_aac(params: &AudioCodecParameters) -> bool {
+    if params.codec != symphonia::core::codecs::audio::well_known::CODEC_ID_AAC {
+        return false;
+    }
+    params
+        .extra_data
+        .as_deref()
+        .is_some_and(is_he_aac_extra_data)
+        || params.sample_rate.is_some_and(|rate| rate <= 24_000)
+}
+
 fn codec_label(codec: symphonia::core::codecs::audio::AudioCodecId) -> String {
     use symphonia::core::codecs::audio::well_known as wk;
     if codec == wk::CODEC_ID_FLAC {
@@ -1344,5 +1510,137 @@ mod tests {
 
         assert_eq!(second.mark(), MixMark::Refused);
         assert!(output.mix.is_none(), "the actor tracks no plan any more");
+    }
+
+    #[test]
+    fn audio_specific_config_detects_he_aac_and_lc() {
+        use super::is_he_aac_extra_data;
+
+        // AAC-LC (AOT=2), 44.1 kHz (idx=4), stereo (2): 00010_010 0_0010_000 = 0x12 0x10
+        assert!(!is_he_aac_extra_data(&[0x12, 0x10]));
+        // HE-AAC SBR (AOT=5), 24 kHz base -> 48 kHz: 00101_011 0_0010_000 = 0x2B 0x10
+        assert!(is_he_aac_extra_data(&[0x2B, 0x10]));
+        // HE-AACv2 PS (AOT=29): 11101_011 0_0001_000 = 0xEB 0x08
+        assert!(is_he_aac_extra_data(&[0xEB, 0x08]));
+        // Backwards-compatible AAC-LC + explicit 0x2b7 SBR sync extension:
+        // 0x13 0x10 (AOT=2, 24kHz, stereo) + 0x56 0xE5 0x00 (0x2b7 = 010_1011_0111 shifted)
+        assert!(is_he_aac_extra_data(&[0x13, 0x10, 0x56, 0xE5, 0x00]));
+    }
+
+    #[test]
+    fn a_failed_conversion_leaves_the_source_where_it_was() {
+        use std::io::{Cursor, Read, Seek, SeekFrom};
+
+        let (mut wrapped, handle) =
+            super::ReclaimableSource::new(Box::new(Cursor::new(vec![1u8, 2, 3, 4])));
+        wrapped.seek(SeekFrom::Start(2)).unwrap();
+        let failed: Result<(), _> = super::borrow_source(&handle, |source| {
+            let mut all = Vec::new();
+            source.seek(SeekFrom::Start(0)).unwrap();
+            source.read_to_end(&mut all).unwrap();
+            assert_eq!(all, [1, 2, 3, 4]);
+            Err(crate::ffmpeg::FallbackError::Failed("no".to_string()))
+        });
+        assert!(failed.is_err());
+        let mut rest = Vec::new();
+        wrapped.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest, [3, 4]);
+    }
+
+    #[test]
+    fn flags_32bit_stereo_flac_and_implicit_sbr_aac() {
+        use super::{is_32bit_stereo_flac, is_implicit_sbr_aac};
+        use symphonia::core::audio::Channels;
+        use symphonia::core::codecs::audio::AudioCodecParameters;
+        use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_FLAC};
+
+        let mut flac32_stereo = AudioCodecParameters::new();
+        flac32_stereo
+            .for_codec(CODEC_ID_FLAC)
+            .with_bits_per_sample(32)
+            .with_channels(Channels::Discrete(2));
+        assert!(is_32bit_stereo_flac(&flac32_stereo));
+
+        let mut flac24_stereo = AudioCodecParameters::new();
+        flac24_stereo
+            .for_codec(CODEC_ID_FLAC)
+            .with_bits_per_sample(24)
+            .with_channels(Channels::Discrete(2));
+        assert!(!is_32bit_stereo_flac(&flac24_stereo));
+
+        let mut flac32_mono = AudioCodecParameters::new();
+        flac32_mono
+            .for_codec(CODEC_ID_FLAC)
+            .with_bits_per_sample(32)
+            .with_channels(Channels::Discrete(1));
+        assert!(!is_32bit_stereo_flac(&flac32_mono));
+
+        let mut aac_24k = AudioCodecParameters::new();
+        aac_24k.for_codec(CODEC_ID_AAC).with_sample_rate(24_000);
+        assert!(is_implicit_sbr_aac(&aac_24k));
+
+        let mut aac_48k = AudioCodecParameters::new();
+        aac_48k.for_codec(CODEC_ID_AAC).with_sample_rate(48_000);
+        assert!(!is_implicit_sbr_aac(&aac_48k));
+    }
+
+    #[test]
+    fn decodes_32bit_stereo_flac_via_s32le_ffmpeg_when_present() {
+        if !crate::ffmpeg::is_available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("kopuz-flac32-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("stereo32.flac");
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=0.2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=880:sample_rate=48000:duration=0.2",
+                "-filter_complex",
+                "[0:a][1:a]amerge=inputs=2[a]",
+                "-map",
+                "[a]",
+                "-c:a",
+                "flac",
+                "-sample_fmt",
+                "s32",
+                "-bits_per_raw_sample",
+                "32",
+            ])
+            .arg(&path)
+            .status();
+        if !status.is_ok_and(|s| s.success()) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let mut source: Box<dyn symphonia::core::io::MediaSource> =
+            Box::new(std::fs::File::open(&path).expect("open flac"));
+        let (wav, hint) = crate::ffmpeg::transcode_to_wav_with_codec(
+            &mut *source,
+            crate::ffmpeg::PcmCodec::S32Le,
+            &|| false,
+        )
+        .expect("transcode 32-bit stereo flac to s32le wav");
+        let mut opened = super::probe_and_open(wav, &hint).expect("probe s32le wav");
+        assert_eq!(opened.source_sample_rate, Some(48_000));
+        assert_eq!(opened.audio_params.bits_per_sample, Some(32));
+        let packet = opened
+            .format
+            .next_packet()
+            .expect("read packet")
+            .expect("first packet");
+        let decoded = opened.decoder.decode(&packet).expect("decode s32le packet");
+        assert!(decoded.frames() > 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

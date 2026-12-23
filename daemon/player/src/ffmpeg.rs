@@ -85,6 +85,28 @@ fn ffmpeg_program() -> OsString {
     }
 }
 
+pub(crate) fn is_available() -> bool {
+    resolve_ffmpeg().is_some()
+}
+
+/// PCM encoding used by the temporary WAV written by FFmpeg fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PcmCodec {
+    /// 32-bit IEEE float PCM: preserves full dynamic headroom for lossy codecs (HE-AAC, AC-3, etc.).
+    F32Le,
+    /// 32-bit signed integer PCM: preserves every bit of lossless 32-bit integer sources (e.g. 32-bit FLAC).
+    S32Le,
+}
+
+impl PcmCodec {
+    const fn ffmpeg_name(self) -> &'static str {
+        match self {
+            Self::F32Le => "pcm_f32le",
+            Self::S32Le => "pcm_s32le",
+        }
+    }
+}
+
 fn resolve_ffmpeg() -> Option<PathBuf> {
     let program = PathBuf::from(ffmpeg_program());
     let has_separator = program
@@ -210,6 +232,14 @@ pub(crate) fn transcode_to_wav(
     mut source: Box<dyn MediaSource>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Box<dyn MediaSource>, Hint), FallbackError> {
+    transcode_to_wav_with_codec(&mut *source, PcmCodec::F32Le, cancelled)
+}
+
+pub(crate) fn transcode_to_wav_with_codec(
+    source: &mut dyn MediaSource,
+    pcm_codec: PcmCodec,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Box<dyn MediaSource>, Hint), FallbackError> {
     if !source.is_seekable() {
         return Err(FallbackError::Failed(
             "source is not seekable for ffmpeg fallback".to_string(),
@@ -232,9 +262,8 @@ pub(crate) fn transcode_to_wav(
 
     let (mut input_file, input) = reserve_temp("in")
         .map_err(|e| FallbackError::Failed(format!("failed to create temp input: {e}")))?;
-    spool(&mut *source, &mut input_file, cancelled)?;
+    spool(source, &mut input_file, cancelled)?;
     drop(input_file);
-    drop(source);
 
     let guard = reserve_temp_wav()
         .map_err(|e| FallbackError::Failed(format!("failed to create temp wav: {e}")))?;
@@ -242,7 +271,15 @@ pub(crate) fn transcode_to_wav(
     let mut cmd = Command::new(program);
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
         .arg(&input.0)
-        .args(["-map", "0:a:0", "-vn", "-f", "wav", "-acodec", "pcm_f32le"])
+        .args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-f",
+            "wav",
+            "-acodec",
+            pcm_codec.ffmpeg_name(),
+        ])
         .arg(&guard.0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
