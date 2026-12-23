@@ -204,6 +204,14 @@ TestCase {
         dialog.save()
         compare(Api.waiting.filter(c => c.name === "RenamePlaylist").length, 1)
         tryCompare(dialog, "visible", false)
+        dialog.start({ id: "sidebar", name: "Road" })
+        findChild(dialog.contentItem, "playlistName").text = "Road trip"
+        dialog.save()
+        compare(last("RenamePlaylist").request, { id: "sidebar", name: "Road trip" })
+        dialog.start({ id: "other", name: "Other" })
+        last("RenamePlaylist").done({})
+        verify(dialog.visible)
+        dialog.close()
     }
     function test_tile_menu() {
         const card = createTemporaryObject(tile, test)

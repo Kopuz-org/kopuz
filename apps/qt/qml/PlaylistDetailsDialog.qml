@@ -8,7 +8,7 @@ Dialog {
     title: Api.t("playlist_edit_details")
 
     property var playlist: null
-    property string privacy: "PLAYLIST_PRIVACY_PRIVATE"
+    property string privacy: ""
     property bool sending: false
     property string error: ""
 
@@ -17,7 +17,7 @@ Dialog {
         playlist = item
         name.text = item.name || ""
         description.text = item.description || ""
-        privacy = item.privacy && item.privacy !== "PLAYLIST_PRIVACY_UNSPECIFIED" ? item.privacy : "PLAYLIST_PRIVACY_PRIVATE"
+        privacy = item.privacy && item.privacy !== "PLAYLIST_PRIVACY_UNSPECIFIED" ? item.privacy : ""
         error = ""
         sending = false
         open()
@@ -31,26 +31,36 @@ Dialog {
             name.focusInput()
             return
         }
-        if (title === playlist.name && description.text.trim() === (playlist.description || "") && privacy === playlist.privacy) {
+        const about = description.text.trim()
+        if (title === playlist.name && about === (playlist.description || "") && privacy === (playlist.privacy || "")) {
             close()
             return
         }
+        // The sidebar does not know a playlist's description or privacy, so leave out what was not filled in.
+        const edit = { id: playlist.id, name: title }
+        if (about || playlist.privacy) edit.description = about
+        if (privacy) edit.privacy = privacy
         sending = true
-        const edit = { id: playlist.id, name: title, description: description.text.trim(), privacy }
+        const mine = playlist
         const source = Store.sourceId
         Api.call("RenamePlaylist", edit, () => {
             if (source === Store.sourceId)
-                Store.mark("details:" + edit.id, edit)
-            dialog.sending = false
+                Store.mark("details:" + edit.id, Object.assign({}, Store.marks["details:" + edit.id], edit))
             Store.reload()
+            if (dialog.playlist !== mine) return
+            dialog.sending = false
             dialog.close()
         }, failure => {
+            if (dialog.playlist !== mine) {
+                Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
+                return
+            }
             dialog.sending = false
             dialog.error = failure.message
         })
     }
 
-    TextInputField { id: name; Layout.fillWidth: true; placeholder: Api.t("source_name"); onAccepted: dialog.save() }
+    TextInputField { id: name; objectName: "playlistName"; Layout.fillWidth: true; placeholder: Api.t("source_name"); onAccepted: dialog.save() }
     Controls.TextArea {
         id: description
         objectName: "playlistDescription"
@@ -58,12 +68,13 @@ Dialog {
         Layout.minimumHeight: Theme.font.normal * 5
         wrapMode: TextEdit.Wrap
         placeholderText: Api.t("playlist_description")
+        Accessible.name: placeholderText
         font.pixelSize: Theme.font.normal
         font.family: Theme.interfaceFont
         color: Theme.m3onSurface
         placeholderTextColor: Theme.m3onSurfaceVariant
-        selectionColor: Theme.primary
-        selectedTextColor: Theme.m3onPrimary
+        selectionColor: Theme.alpha(Theme.primary, 0.4)
+        selectedTextColor: Theme.m3onSurface
         padding: Theme.spacing.normal
         background: Rectangle {
             radius: Theme.rounding.small
