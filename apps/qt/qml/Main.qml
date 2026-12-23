@@ -708,7 +708,7 @@ ApplicationWindow {
                     Rectangle {
                         anchors.fill: parent
                         radius: parent.radius
-                        visible: Theme.wash.a > 0
+                        visible: Theme.wash.a > 0 && !Theme.flat
                         opacity: Theme.wash.a
                         gradient: Gradient {
                             GradientStop { position: 0; color: Theme.alpha(Theme.wash, 0.16) }

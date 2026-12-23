@@ -359,7 +359,7 @@ Item {
             Layout.rightMargin: Theme.spacing.large
             Layout.preferredHeight: table.end
             Layout.bottomMargin: page.compact ? -Theme.unit : -Theme.spacing.normal
-            color: page.scrollEdges?.headerTone ?? Theme.surface
+            color: page.scrollEdges?.before ? page.scrollEdges.headerTone : Theme.alpha(Theme.surface, 0)
             radius: Theme.rounding.normal
             Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
             TableHeader {

@@ -11,7 +11,7 @@ Controls.Control {
     padding: 0
     contentItem: RowLayout { id: row; spacing: header.spacing }
     background: Rectangle {
-        color: header.edges?.headerTone ?? Theme.surface
+        color: header.edges?.before ? header.edges.headerTone : Theme.alpha(Theme.surface, 0)
         radius: Theme.rounding.normal
         Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
     }

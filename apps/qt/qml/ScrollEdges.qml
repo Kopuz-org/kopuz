@@ -8,7 +8,7 @@ Item {
     required property Flickable viewport
     required property bool horizontal
     property bool divider: policy === "breeze" || policy === "adwaita"
-    property real fadeDepth: divider ? Theme.spacing.normal : Theme.spacing.extraLarge
+    property real fadeDepth: divider ? Theme.spacing.normal : Theme.spacing.large
     property color surface: Theme.surface
     property real barInset: 0
     property real leadingInset: 0
@@ -19,7 +19,9 @@ Item {
     readonly property bool before: !!viewport && !(horizontal ? viewport.atXBeginning : viewport.atYBeginning)
     readonly property bool after: !!viewport && !(horizontal ? viewport.atXEnd : viewport.atYEnd)
     readonly property color headerTone: policy !== "material" || !before ? surface
-        : surface === Theme.surface ? Theme.surfaceContainer : Theme.surfaceContainerHighest
+        : surface === Theme.surface ? Theme.washed(Theme.surfaceContainer) : Theme.surfaceContainerHighest
+    // A flat fade would show as a band over a page that is not one colour.
+    readonly property bool paints: Theme.flat || surface !== Theme.surface
     parent: viewport
     anchors.fill: parent
     anchors.topMargin: leadingInset + barInset
@@ -32,8 +34,8 @@ Item {
         radius: edges.policy === "kopuz" ? 0
             : Math.max(0, Math.min(Theme.rounding.normal, width / 2, height / 2))
         fill: edges.surface
-        leading: edges.before
-        trailing: edges.after
+        leading: edges.paints && edges.before
+        trailing: edges.paints && edges.after
         horizontal: edges.horizontal
     }
 
@@ -42,7 +44,7 @@ Item {
         objectName: end ? "edgeEnd" : "edgeStart"
         readonly property real depth: Math.max(0, Math.min(edges.fadeDepth,
             (edges.horizontal ? edges.width : edges.height) / 4))
-        visible: end ? edges.after : edges.before
+        visible: edges.paints && (end ? edges.after : edges.before)
         width: edges.horizontal ? depth : parent.width
         height: edges.horizontal ? parent.height : depth
         x: end ? parent.width - width : 0

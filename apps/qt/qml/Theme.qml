@@ -376,7 +376,10 @@ Item {
     property color errorContainer: scheme.errorContainer || "#8c1d18"
     property color m3onErrorContainer: readable(scheme.onErrorContainer || "#f9dedc", errorContainer)
     readonly property color chrome: material ? surfaceContainer : surface
-    property color surface: scheme.surface || "#141218"
+    // The tint is part of the surface, so whatever paints over a page matches it.
+    // Glow and a backdrop picture vary across the page and are drawn on top of it.
+    readonly property bool flat: !backdrop && ambient !== "glow"
+    property color surface: washed(scheme.surface || "#141218")
     property color surfaceDim: scheme.surfaceDim || "#141218"
     property color surfaceBright: scheme.surfaceBright || "#3b383e"
     property color m3onSurface: readable(scheme.onSurface || "#e6e0e9", textGround)
@@ -396,6 +399,10 @@ Item {
 
     function alpha(color, opacity) {
         return Qt.rgba(color.r, color.g, color.b, opacity)
+    }
+
+    function washed(base) {
+        return flat && wash.a > 0 ? tint(Qt.color(base), wash, 0.12 * wash.a) : base
     }
 
     function tint(base, over, opacity) {

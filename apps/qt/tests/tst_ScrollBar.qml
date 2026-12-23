@@ -76,7 +76,7 @@ TestCase {
         waitForRendering(page, 100)
         const image = grabImage(page)
         const x = Math.floor(image.width / 2)
-        const inset = Math.round((divider ? 3 : data.policy === "material" ? 9 : 0) * image.height / page.height)
+        const inset = Math.round((divider ? 3 : data.policy === "material" ? 5 : 0) * image.height / page.height)
         const edge = image.pixel(x, image.height - 1 - inset)
         verify(Theme.contrast(edge, edges.surface) < 1.05)
         if (divider)
