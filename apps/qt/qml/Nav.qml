@@ -9,6 +9,8 @@ QtObject {
     property string pane: ""
     property real floatingInset: 0
     property int openPopups: 0
+    property Wheel scroller: null
+    onOpenPopupsChanged: if (openPopups > 0) scroller = null
     property bool canPair: false
     property bool paired: false
     onPaneChanged: {

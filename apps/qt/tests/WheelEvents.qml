@@ -114,6 +114,8 @@ TestCase {
         const page = createTemporaryObject(sample, test)
         const menu = createTemporaryObject(popupMenu, test)
         waitForRendering(page)
+        function flick(phase) { wheelInput.send(page, Qt.point(0, -20), Qt.point(0, -40), phase, Qt.NoModifier) }
+        flick(Qt.ScrollBegin)
         const before = page.contentY
         menu.entries = [{ label: "One", action: () => {} }, { label: "Two", action: () => {} }]
         menu.open()
@@ -122,6 +124,11 @@ TestCase {
         compare(page.contentY, before)
         menu.close()
         tryVerify(() => Nav.openPopups === 0)
+        flick(Qt.ScrollMomentum)
+        compare(page.contentY, before)
+        flick(Qt.ScrollBegin)
+        flick(Qt.ScrollMomentum)
+        compare(page.contentY, before + 40)
         mouseWheel(page, page.width / 2, page.height / 2, 0, -120, Qt.NoButton)
         verify(page.contentY > before)
     }

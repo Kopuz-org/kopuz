@@ -197,7 +197,7 @@ Item {
             onDraggingChanged: if (dragging) queuePane.following = false
             property Wheel wheel: Wheel {
                 flick: list
-                onWheel: queuePane.following = false
+                onWheel: event => { if (scrolls(event)) queuePane.following = false }
             }
             ScrollBar.vertical: ThemedScrollBar {
                 id: indicator

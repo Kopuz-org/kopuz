@@ -98,7 +98,7 @@ Item {
         property Wheel wheel: Wheel {
             id: wheel
             flick: list
-            onWheel: if (view.synced && timedBar.overflow) view.browse()
+            onWheel: event => { if (scrolls(event) && view.synced && timedBar.overflow) view.browse() }
         }
         anchors.fill: parent
         visible: !view.trackingOnly && count > 0

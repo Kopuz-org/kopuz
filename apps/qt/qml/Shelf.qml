@@ -9,6 +9,12 @@ ColumnLayout {
     property bool lead: false
     property bool alwaysArrows: false
     property bool fadeEdges: true
+    property bool scrollBar: true
+    // Measured after the layout pass. The arrows sit in the layout that sizes the list.
+    property bool overflows: false
+    function measure() {
+        overflows = list.contentWidth + list.leftMargin + list.rightMargin > list.width
+    }
     property var positions: null
     property string positionKey
     function restorePosition() {
@@ -113,7 +119,10 @@ ColumnLayout {
             Behavior on opacity { NumberAnimation { duration: Theme.anim.effects } }
             anchors.fill: parent
             orientation: ListView.Horizontal
-            Controls.ScrollBar.horizontal: ThemedScrollBar { fadeEdges: shelf.fadeEdges }
+            Controls.ScrollBar.horizontal: ThemedScrollBar {
+                fadeEdges: shelf.fadeEdges
+                policy: shelf.scrollBar ? Controls.ScrollBar.AsNeeded : Controls.ScrollBar.AlwaysOff
+            }
             spacing: 18
             leftMargin: Theme.spacing.extraLarge
             rightMargin: Theme.spacing.extraLarge

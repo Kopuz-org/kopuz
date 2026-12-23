@@ -99,6 +99,12 @@ MouseArea {
         onTriggered: wheel.axis = 0
     }
 
+    function owns(event) {
+        return event.phase !== Qt.ScrollMomentum && event.phase !== Qt.ScrollEnd || Nav.scroller === (enclosing || wheel)
+    }
+    function scrolls(event) {
+        return (event.pixelDelta.y || event.angleDelta.y) && owns(event) && (Nav.openPopups === 0 || inPopup || insideOverlay())
+    }
     onWheel: event => route(event)
     function route(event) {
         if (Nav.openPopups > 0 && !inPopup && !insideOverlay()) {
@@ -108,6 +114,12 @@ MouseArea {
         }
         const owner = enclosing || wheel
         const phased = event.phase !== Qt.NoScrollPhase
+        if (!owns(event)) {
+            // The gesture began in a view that has since closed or been covered.
+            event.accepted = true
+            return
+        }
+        Nav.scroller = owner
         const pixels = (event.pixelDelta.x || event.pixelDelta.y)
             && (phased || !event.angleDelta.x && !event.angleDelta.y
                 || event.device?.type === PointerDevice.TouchPad)

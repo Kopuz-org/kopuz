@@ -24,7 +24,8 @@ Item {
 
     Shelf {
         id: shelf
-        Layout.fillWidth: true
+        width: parent.width
+        scrollBar: false
         title: Api.t("qt_dial")
         fadeEdges: false
         rowHeight: tileWidth * dial.rows + Theme.spacing.normal * (dial.rows - 1)

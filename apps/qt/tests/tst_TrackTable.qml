@@ -89,7 +89,8 @@ TestCase {
         const sort = findChild(page, "sort_title")
         compare(list.mapToItem(page, 0, 0).y, sort.mapToItem(page, 0, sort.height).y)
         const thumb = findChild(list, "scrollThumb")
-        verify(thumb.mapToItem(list, thumb.width, 0).x < list.width - list.rightMargin)
+        // Rows end in a button, so the bar and its hit area stay in the margin.
+        verify(thumb.mapToItem(list, 0, 0).x >= list.width - list.rightMargin)
         Theme.forced = ""
     }
 

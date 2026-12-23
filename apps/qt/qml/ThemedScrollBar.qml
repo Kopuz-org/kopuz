@@ -18,7 +18,6 @@ Controls.ScrollBar {
         sideInset: bar.sideInset
     }
     z: 3
-    transform: Translate { x: bar.vertical ? (bar.mirrored ? bar.sideInset : -bar.sideInset) : 0 }
     readonly property bool engaged: hovered || pressed
     readonly property bool persistent: policy === Controls.ScrollBar.AlwaysOn || Desktop.persistentScrollbars
     readonly property real endInset: Math.min((horizontal ? width : height) / 4, Theme.paneRadius || Theme.unit)
@@ -48,7 +47,10 @@ Controls.ScrollBar {
 
         Rectangle {
             objectName: "scrollThumb"
-            anchors.centerIn: parent
+            // Hug the outer edge, or the thumb covers the end of the rows beside it.
+            readonly property real inset: Theme.unit / 3
+            x: bar.horizontal ? 0 : bar.mirrored ? inset : parent.width - width - inset
+            y: bar.horizontal ? parent.height - height - inset : 0
             property real thickness: bar.engaged ? Theme.unit : Math.max(2, Math.round(Theme.unit / 2))
             width: bar.horizontal ? parent.width : thickness
             height: bar.horizontal ? thickness : parent.height

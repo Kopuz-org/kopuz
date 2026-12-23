@@ -86,8 +86,9 @@ GridView {
 
     model: rows
     clip: true
-    leftMargin: Theme.spacing.large
-    rightMargin: Theme.spacing.large
+    readonly property real gutter: letters.length > 1 ? Theme.spacing.larger : 0
+    leftMargin: Theme.spacing.large + (Api.rtl ? gutter : 0)
+    rightMargin: Theme.spacing.large + (Api.rtl ? 0 : gutter)
     readonly property real controls: Nav.floatingInset
     readonly property alias scrollEdges: edgeBar.edges
     bottomMargin: (contentHeight > height ? Theme.spacing.large : 0) + controls
@@ -253,7 +254,7 @@ GridView {
         parent: grid
         visible: grid.letters.length > 1
         anchors.right: parent.right
-        anchors.rightMargin: 14
+        anchors.rightMargin: edgeBar.width
         anchors.verticalCenter: parent.verticalCenter
         z: 3
         spacing: 0

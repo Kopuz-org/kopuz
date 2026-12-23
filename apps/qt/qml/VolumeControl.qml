@@ -14,15 +14,18 @@ RowLayout {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         enabled: Store.volumeStep > 0
         onWheel: event => {
-            const delta = event.pixelDelta.y && (event.phase !== Qt.NoScrollPhase || !event.angleDelta.y)
-                ? event.pixelDelta.y / 60 : event.angleDelta.y / 120
+            event.accepted = true
+            // The volume follows the fingers, and stops when they lift.
+            if (event.phase === Qt.ScrollMomentum)
+                return
+            const delta = (event.inverted ? -1 : 1) * (event.pixelDelta.y && (event.phase !== Qt.NoScrollPhase || !event.angleDelta.y)
+                ? event.pixelDelta.y / 60 : event.angleDelta.y / 120)
             control.notches = Math.max(-3, Math.min(3, control.notches + delta))
             const step = Math.trunc(control.notches)
             if (step) {
                 control.notches -= step
                 Store.setVolume(Store.volume + step * Store.volumeStep)
             }
-            event.accepted = true
         }
     }
     IconButton {

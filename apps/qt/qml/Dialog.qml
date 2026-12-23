@@ -102,12 +102,16 @@ Popup {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: body.implicitHeight
+            // Run the scrollbar through the dialog's padding, clear of the controls.
+            readonly property real gutter: Theme.spacing.larger
+            Layout.rightMargin: -gutter
             contentHeight: body.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ColumnLayout {
                 id: body
-                width: parent.width
+                x: Api.rtl ? scroller.gutter : 0
+                width: parent.width - scroller.gutter
                 spacing: 12
             }
         }
