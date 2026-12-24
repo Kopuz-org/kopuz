@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use api::schema::FieldValue;
-use api::{BrowserProfile, ConnectKind, IntegrationInfo, IntegrationPanel, Table};
+use api::{AlbumInfo, BrowserProfile, ConnectKind, IntegrationInfo, IntegrationPanel, Table};
 use components::format::{t, t_with, text};
 use components::settings::Choice;
 use components::{
@@ -92,6 +92,9 @@ pub struct Integrations {
     collapsed: bool,
     /// The integrations whose folded form is open.
     opened: HashSet<String>,
+    /// The playing song's album, whose artist the Discord preview can name.
+    album: Entity<Query<Option<AlbumInfo>>>,
+    album_id: Option<String>,
     panels: Entity<Query<Vec<IntegrationPanel>>>,
     views: HashMap<String, Entity<IntegrationPanelView>>,
     /// Runs while the page draws; each tick asks for a draw, so one that brings none means the page is hidden.
@@ -114,6 +117,7 @@ impl Integrations {
         });
         let panels =
             cx.new(|cx| Query::new(&[], |api| async move { api.integration_panels().await }, cx));
+        let album = cx.new(|cx| Query::held(&[Table::Albums], None, cx));
         let subscriptions = vec![
             cx.observe_in(&panels, window, |this, _, window, cx| {
                 this.sync_panels(window, cx)
@@ -125,11 +129,18 @@ impl Integrations {
                 this.query.update(cx, |query, cx| query.refresh(cx));
                 this.sync_forms(window, cx);
             }),
-            cx.observe(&player, |_, _, cx| cx.notify()),
+            cx.observe(&player, |this, _, cx| {
+                this.follow_album(cx);
+                cx.notify();
+            }),
+            cx.observe(&album, |_, _, cx| cx.notify()),
             cx.observe(&sources, |_, _, cx| cx.notify()),
         ];
         // The listing may already be cached, in which case no observer would ever fire.
-        cx.defer_in(window, |this, window, cx| this.sync_forms(window, cx));
+        cx.defer_in(window, |this, window, cx| {
+            this.sync_forms(window, cx);
+            this.follow_album(cx);
+        });
         Self {
             query,
             forms: HashMap::new(),
@@ -139,12 +150,37 @@ impl Integrations {
             heading: "connectivity",
             collapsed: false,
             opened: HashSet::new(),
+            album,
+            album_id: None,
             panels,
             views: HashMap::new(),
             poll: None,
             drawn: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Read the playing song's album again when the song moves to another one.
+    fn follow_album(&mut self, cx: &mut Context<Self>) {
+        let playing = PlayerModel::global(cx)
+            .read(cx)
+            .track()
+            .map(|track| track.album_id.clone())
+            .filter(|id| !id.is_empty());
+        if playing == self.album_id {
+            return;
+        }
+        self.album_id = playing.clone();
+        self.album.update(cx, |album, cx| match playing {
+            Some(id) => album.set_fetch(
+                move |api| {
+                    let id = id.clone();
+                    async move { api.album(id).await }
+                },
+                cx,
+            ),
+            None => album.hold(None, cx),
+        });
     }
 
     fn listed(&self, cx: &App) -> Vec<IntegrationInfo> {
@@ -471,7 +507,12 @@ impl Integrations {
             .w_full()
             .gap_2()
             .when(id == "discord", |row| {
-                row.child(discord_preview(show_paused, cx))
+                let album = self.album.read(cx).value().and_then(Option::as_ref);
+                let album_artist = album
+                    .filter(|album| Some(&album.id) == self.album_id.as_ref())
+                    .map(|album| album.artist.as_str())
+                    .filter(|artist| !artist.trim().is_empty());
+                row.child(discord_preview(show_paused, album_artist, cx))
             })
             .children(self.forms.get(&id).map(|held| held.form.clone()))
             .children(
@@ -613,7 +654,11 @@ impl Render for Integrations {
 }
 
 /// Live preview of how the Discord Rich Presence card renders with the current settings.
-fn discord_preview(show_paused: bool, cx: &App) -> impl IntoElement {
+fn discord_preview(
+    show_paused: bool,
+    album_artist: Option<&str>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let cfg = ConfigModel::global(cx)
         .read(cx)
         .config()
@@ -629,27 +674,40 @@ fn discord_preview(show_paused: bool, cx: &App) -> impl IntoElement {
     let enabled =
         cfg.discord_presence.unwrap_or(true) && !suppressed_remote && (playing || show_paused);
     let show_source = cfg.discord_presence_source.unwrap_or(true);
-    let listen_button = cfg.discord_presence_listen_button.unwrap_or(true);
 
-    let title = track
-        .map(|t| t.title.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Time");
-    let artist = track
-        .map(|t| t.artist.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Pink Floyd");
-    let album = track
-        .map(|t| t.album.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("The Dark Side of the Moon");
+    // With nothing playing a sample song stands in; a playing one's blank tags read as they do on the card.
+    let shown = |sample: &'static str, tag: fn(&api::TrackInfo) -> &str, blank: &'static str| {
+        track.map_or(sample, |track| match tag(track).trim() {
+            "" => blank,
+            tag => tag,
+        })
+    };
+    let title = shown("Time", |t| &t.title, "Listening to music");
+    let artist = shown("Pink Floyd", |t| &t.artist, "Kopuz");
+    let album = shown("The Dark Side of the Moon", |t| &t.album, "");
     let sources = store::SourcesModel::global(cx).read(cx);
-    let source_name_owned = sources
+    // The daemon names the service in English on the card, and a folder library "Local".
+    let service = sources
         .active()
-        .map(|src| components::format::text(&src.service.name).to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| t("music").to_string());
-    let source_name = source_name_owned.as_str();
+        .and_then(|source| config::MusicService::from_id(&source.service.id));
+    let source_name = service.map_or("Local", |service| service.display_name());
+    let named_artist = match cfg.discord_presence_name_template {
+        config::DiscordNameTemplate::AlbumArtist => album_artist.unwrap_or(artist),
+        _ => artist,
+    };
+    let provider_button = track
+        .and_then(|track| track.uid.split_once(':'))
+        .zip(service)
+        .filter(|((prefix, id), service)| {
+            cfg.discord_presence_provider_links
+                && prefix.eq_ignore_ascii_case(service.id())
+                && service.song_url(id).is_some()
+        })
+        .map(|(_, service)| format!("Open on {}", service.display_name()));
+    // Only YouTube Music's songs can be sent to another install.
+    let listen_button = cfg.discord_presence_listen_button.unwrap_or(true)
+        && track.is_some()
+        && service == Some(config::MusicService::YtMusic);
 
     let header = if cfg.discord_presence_hide_details {
         match cfg.discord_presence_name_template {
@@ -671,7 +729,7 @@ fn discord_preview(show_paused: bool, cx: &App) -> impl IntoElement {
             config::DiscordNameTemplate::Music => "Listening to Music".to_string(),
             config::DiscordNameTemplate::TrackTitle => format!("Listening to {title}"),
             config::DiscordNameTemplate::Artist | config::DiscordNameTemplate::AlbumArtist => {
-                format!("Listening to {artist}")
+                format!("Listening to {named_artist}")
             }
             config::DiscordNameTemplate::ArtistTitle => format!("Listening to {artist} - {title}"),
         }
@@ -693,8 +751,8 @@ fn discord_preview(show_paused: bool, cx: &App) -> impl IntoElement {
     } else {
         format!("{artist} • Paused")
     };
-    let line3 = (!cfg.discord_presence_hide_details && cfg.discord_presence_show_album)
-        .then(|| album.to_string());
+    let show_album = cfg.discord_presence_show_album && !album.is_empty();
+    let line3 = (!cfg.discord_presence_hide_details && show_album).then(|| album.to_string());
     let badge_label = if cfg.discord_presence_hide_details {
         matches!(
             cfg.discord_presence_small_badge,
@@ -783,8 +841,7 @@ fn discord_preview(show_paused: bool, cx: &App) -> impl IntoElement {
                 ),
         )
         .when(
-            !cfg.discord_presence_hide_details
-                && (listen_button || cfg.discord_presence_provider_links),
+            !cfg.discord_presence_hide_details && (listen_button || provider_button.is_some()),
             |card| {
                 card.child(
                     h_flex()
@@ -801,18 +858,16 @@ fn discord_preview(show_paused: bool, cx: &App) -> impl IntoElement {
                                     .child("Listen on Kopuz"),
                             )
                         })
-                        .when(cfg.discord_presence_provider_links, |row| {
-                            row.child(
-                                div()
-                                    .px_2p5()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(surface)
-                                    .text_xs()
-                                    .text_color(fg)
-                                    .child(t("discord_presence_open_provider_preview")),
-                            )
-                        }),
+                        .children(provider_button.map(|label| {
+                            div()
+                                .px_2p5()
+                                .py_1()
+                                .rounded_md()
+                                .bg(surface)
+                                .text_xs()
+                                .text_color(fg)
+                                .child(label)
+                        })),
                 )
             },
         )

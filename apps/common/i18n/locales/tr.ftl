@@ -1666,7 +1666,6 @@ discord_presence_cover_server = Özel kapak yükleme siteleri
 discord_presence_cover_server_placeholder = https://sunucu1.example/upload, https://sunucu2.example/upload
 discord_presence_cover_server_help = Yerleşik sunuculardan önce sırayla denenecek isteğe bağlı virgül veya boşlukla ayrılmış yükleme adresleri. Bağlantıya sahip herkes kapağı görebileceğinden geçici yükleme siteleri önerilir.
 discord_presence_preview = Canlı önizleme
-discord_presence_open_provider_preview = Sağlayıcıda aç
 stay_awake = Çalarken uyanık tut
 stay_awake_description = Müzik çalarken bilgisayarın uykuya geçmesini, tam ekrandayken ekranın kapanmasını önle.
 launch_at_login = Oturum açıldığında başlat
