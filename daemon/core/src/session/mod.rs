@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use api::{
@@ -355,6 +356,7 @@ pub struct SessionHandle {
     offline: crate::offline::OfflineIndex,
     meter: Arc<player::meter::AudioMeter>,
     epoch: Instant,
+    audible: Arc<AtomicU64>,
 }
 
 impl SessionHandle {
@@ -453,6 +455,7 @@ impl SessionHandle {
             remote_writer,
             recorder: services.recorder,
             published: None,
+            audible: Default::default(),
             scrobbler: services.scrobbler,
             last_recent_key: None,
             external: None,
@@ -475,6 +478,7 @@ impl SessionHandle {
         session.remote_loaded = Some(session.remote_mark());
         let (state_tx, state_rx) = watch::channel(session.build_state());
         let epoch = session.epoch;
+        let audible = session.audible.clone();
         tokio::spawn(session.run(cmd_rx, engine_events, state_tx));
         Self {
             cmd_tx,
@@ -486,6 +490,7 @@ impl SessionHandle {
             offline: services.offline,
             meter,
             epoch,
+            audible,
         }
     }
 
@@ -511,6 +516,11 @@ impl SessionHandle {
         let mut state = self.state_rx.borrow().clone();
         state.now_ms = self.epoch.elapsed().as_millis() as u64;
         state
+    }
+
+    /// [`Self::state`] with the token of the play being heard, which a preload or a fade leaves behind the intent's.
+    pub(crate) fn heard(&self) -> (PlayerState, u64) {
+        (self.state(), self.audible.load(Ordering::Acquire))
     }
 
     /// Resolve a track the database has never seen: live search results live
@@ -933,6 +943,8 @@ struct Session {
     recorder: Option<Arc<dyn PlaybackRecorder>>,
     /// What the session last published, for listen watchers that outlive a command.
     published: Option<watch::Receiver<PlayerState>>,
+    /// The token of the play being heard, set as each state is built.
+    audible: Arc<AtomicU64>,
     scrobbler: Option<Arc<crate::scrobbler::Scrobbler>>,
     last_recent_key: Option<String>,
     /// Set while an integration the engine cannot drive owns playback.
@@ -2445,10 +2457,10 @@ impl Session {
         let threshold = crate::scrobbler::listen_threshold(track.duration);
         let events = self.events.clone();
         let source = self.active_source.clone();
+        let audible = self.audible.clone();
         tokio::spawn(async move {
-            let state = || published.borrow().clone();
-            let uid = track.id.uid();
-            if !crate::scrobbler::accumulate_playtime(state, threshold, token, &uid).await {
+            let heard = || (published.borrow().clone(), audible.load(Ordering::Acquire));
+            if !crate::scrobbler::accumulate_playtime(heard, threshold, token).await {
                 return;
             }
             recorder.bump_listen_count(source.as_ref(), &track).await;

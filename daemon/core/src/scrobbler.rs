@@ -101,41 +101,38 @@ pub(crate) fn is_provider_skipped(
     }
 }
 
-/// Accumulate playing time until `threshold`, or give up once the track is no
-/// longer the one being heard. Paused stretches do not count.
+/// Accumulate how much of the track was played until `threshold`, or give up
+/// once play `token` is no longer the one being heard. Paused stretches do not count.
 ///
 /// A gapless preload or a crossfade publishes the next track's token while
-/// this one is still playing, so the track also stays live as long as the
-/// queue sits at the position it was heard at with the same track there.
+/// this one is still playing, so `heard` answers the audible play's token
+/// beside the state.
 pub(crate) async fn accumulate_playtime(
-    state: impl Fn() -> api::PlayerState,
+    heard: impl Fn() -> (api::PlayerState, u64),
     threshold: Duration,
     token: u64,
-    uid: &str,
 ) -> bool {
-    let tick = Duration::from_secs(1);
+    const TICK: Duration = Duration::from_secs(1);
+    const SHORTEST_TICK: Duration = Duration::from_millis(100);
     let mut played = Duration::ZERO;
-    let mut heard_at = None;
+    let mut rate = crate::integrations::heard_rate(&heard().0);
     while played < threshold {
-        tokio::time::sleep(tick).await;
-        let state = state();
+        let left = (threshold - played).div_f32(rate);
+        let began = tokio::time::Instant::now();
+        tokio::time::sleep(left.clamp(SHORTEST_TICK, TICK)).await;
+        let (state, audible) = heard();
         let current = matches!(
             state.intent,
             Intent::Committed { token: current } | Intent::Loading { token: current, .. }
                 if current == token
         );
-        let same_track = state.track.as_ref().is_some_and(|track| track.uid == uid);
-        // A preload can land before the first check, so the first sighting of the
-        // track itself also marks where it is heard.
-        if current || (heard_at.is_none() && same_track) {
-            heard_at = state.queue.index;
-        }
-        let still_heard = heard_at.is_some() && state.queue.index == heard_at && same_track;
-        if !current && !still_heard {
+        if !current && audible != token {
             return false;
         }
+        rate = crate::integrations::heard_rate(&state);
         if state.phase == Phase::Playing {
-            played += tick;
+            // Capped, or a computer waking from sleep would count the night.
+            played += began.elapsed().min(TICK * 2).mul_f32(rate);
         }
     }
     true
@@ -368,13 +365,8 @@ impl Scrobbler {
         session.state().phase == Phase::Playing
     }
 
-    async fn wait_for_playtime(
-        session: &SessionHandle,
-        threshold: Duration,
-        token: u64,
-        uid: &str,
-    ) -> bool {
-        accumulate_playtime(|| session.state(), threshold, token, uid).await
+    async fn wait_for_playtime(session: &SessionHandle, threshold: Duration, token: u64) -> bool {
+        accumulate_playtime(|| session.heard(), threshold, token).await
     }
 
     /// Called by the session on every committed track.
@@ -500,7 +492,7 @@ impl Scrobbler {
             let (Some(source), Some(id)) = (&source, item_id.as_deref()) else {
                 return;
             };
-            if !Self::wait_for_playtime(&session, native_threshold, token, &track.id.uid()).await
+            if !Self::wait_for_playtime(&session, native_threshold, token).await
                 || session.offline().offline_mode()
             {
                 return;
@@ -515,7 +507,7 @@ impl Scrobbler {
             if !has_librefm && !has_listenbrainz {
                 return;
             }
-            if !Self::wait_for_playtime(&session, threshold, token, &track.id.uid()).await {
+            if !Self::wait_for_playtime(&session, threshold, token).await {
                 tracing::info!(
                     "scrobble skipped: track changed before {}s: {} - {}",
                     threshold.as_secs(),
@@ -772,6 +764,48 @@ mod tests {
         assert_eq!(scrobble_threshold(0, 75, true), Duration::from_secs(30));
         assert_eq!(native_scrobble_threshold(600), Duration::from_secs(240));
         assert_eq!(native_scrobble_threshold(200), Duration::from_secs(100));
+    }
+
+    /// A 30-second track playing as `intent`'s token.
+    fn playing(intent: Intent, speed: f32) -> api::PlayerState {
+        api::PlayerState {
+            phase: Phase::Playing,
+            intent,
+            speed,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn double_speed_reaches_the_threshold_before_the_track_ends() {
+        let began = tokio::time::Instant::now();
+        let state = playing(Intent::Committed { token: 1 }, 2.0);
+        let threshold = scrobble_threshold(30, 100, true);
+        assert!(accumulate_playtime(|| (state.clone(), 1), threshold, 1).await);
+        let took = began.elapsed().as_secs_f32();
+        assert!((14.4..15.0).contains(&took), "{took}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_play_counts_through_a_preload_but_not_into_a_restart() {
+        let began = tokio::time::Instant::now();
+        // The next track is queued from 10 s on; this one is heard until `cut`.
+        let heard = |cut: u64| {
+            move || {
+                let at = began.elapsed().as_secs();
+                let intent = Intent::Committed {
+                    token: if at < 10 { 1 } else { 2 },
+                };
+                (playing(intent, 1.0), if at < cut { 1 } else { 2 })
+            }
+        };
+        let threshold = Duration::from_secs(15);
+        let (heard_out, restarted) = tokio::join!(
+            accumulate_playtime(heard(30), threshold, 1),
+            accumulate_playtime(heard(12), threshold, 1),
+        );
+        assert!(heard_out);
+        assert!(!restarted);
     }
 
     #[test]

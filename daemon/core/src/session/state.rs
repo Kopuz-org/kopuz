@@ -184,6 +184,7 @@ impl Session {
     }
 
     pub(super) fn build_state(&self) -> PlayerState {
+        self.audible.store(self.visible_token(), Ordering::Release);
         let shown = match self.external.as_ref() {
             Some(external) => external.track.as_ref(),
             None => self.model.current_track(),
