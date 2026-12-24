@@ -1542,23 +1542,18 @@ impl DiscordNameTemplate {
 pub enum DiscordSmallBadge {
     #[default]
     Off,
-    ProviderIcon,
     ArtistPhoto,
+    /// The dropped provider icon always drew this one, so a setting saved with it still loads.
+    #[serde(alias = "ProviderIcon")]
     KopuzIcon,
 }
 
 impl DiscordSmallBadge {
-    pub const ALL: &'static [Self] = &[
-        Self::Off,
-        Self::ProviderIcon,
-        Self::ArtistPhoto,
-        Self::KopuzIcon,
-    ];
+    pub const ALL: &'static [Self] = &[Self::Off, Self::ArtistPhoto, Self::KopuzIcon];
 
     pub const fn value_str(self) -> &'static str {
         match self {
             Self::Off => "off",
-            Self::ProviderIcon => "provider",
             Self::ArtistPhoto => "artist",
             Self::KopuzIcon => "kopuz",
         }
@@ -1566,7 +1561,6 @@ impl DiscordSmallBadge {
 
     pub fn from_value_str(value: &str) -> Self {
         match value {
-            "provider" => Self::ProviderIcon,
             "artist" => Self::ArtistPhoto,
             "kopuz" => Self::KopuzIcon,
             _ => Self::Off,
@@ -2139,6 +2133,16 @@ mod tests {
         assert!(hub.remote_control_enabled());
         hub.hub_remote_control_enabled = false;
         assert!(!hub.remote_control_enabled());
+    }
+
+    #[test]
+    fn a_saved_discord_provider_icon_loads_as_the_icon_it_drew() {
+        let settings: Settings = toml::from_str("discord_presence_small_badge = \"ProviderIcon\"")
+            .expect("existing settings still load");
+        assert_eq!(
+            settings.integrations.discord_presence_small_badge,
+            super::DiscordSmallBadge::KopuzIcon
+        );
     }
 
     #[test]

@@ -531,7 +531,6 @@ pub fn discord_name_template_from_proto(value: i32) -> config::DiscordNameTempla
 pub fn discord_small_badge_to_proto(value: config::DiscordSmallBadge) -> DiscordSmallBadge {
     match value {
         config::DiscordSmallBadge::Off => DiscordSmallBadge::Off,
-        config::DiscordSmallBadge::ProviderIcon => DiscordSmallBadge::ProviderIcon,
         config::DiscordSmallBadge::ArtistPhoto => DiscordSmallBadge::ArtistPhoto,
         config::DiscordSmallBadge::KopuzIcon => DiscordSmallBadge::KopuzIcon,
     }
@@ -540,7 +539,6 @@ pub fn discord_small_badge_to_proto(value: config::DiscordSmallBadge) -> Discord
 pub fn discord_small_badge_from_proto(value: i32) -> config::DiscordSmallBadge {
     match DiscordSmallBadge::try_from(value).unwrap_or(DiscordSmallBadge::Unspecified) {
         DiscordSmallBadge::Off => config::DiscordSmallBadge::Off,
-        DiscordSmallBadge::ProviderIcon => config::DiscordSmallBadge::ProviderIcon,
         DiscordSmallBadge::ArtistPhoto => config::DiscordSmallBadge::ArtistPhoto,
         DiscordSmallBadge::KopuzIcon => config::DiscordSmallBadge::KopuzIcon,
         DiscordSmallBadge::Unspecified => config::DiscordSmallBadge::default(),

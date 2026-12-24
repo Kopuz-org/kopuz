@@ -1665,7 +1665,6 @@ discord_name_album_artist = Album artist
 discord_name_artist_title = Artist - Title
 discord_presence_small_badge = Small badge icon
 discord_badge_off = Off
-discord_badge_provider = Provider icon
 discord_badge_artist = Artist photo
 discord_badge_kopuz = Kopuz icon
 discord_presence_show_album = Show album line

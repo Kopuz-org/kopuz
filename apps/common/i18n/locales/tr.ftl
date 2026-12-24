@@ -1654,7 +1654,6 @@ discord_name_album_artist = Albüm sanatçısı
 discord_name_artist_title = Sanatçı - Parça
 discord_presence_small_badge = Küçük rozet simgesi
 discord_badge_off = Kapalı
-discord_badge_provider = Kaynak simgesi
 discord_badge_artist = Sanatçı fotoğrafı
 discord_badge_kopuz = Kopuz simgesi
 discord_presence_show_album = Albüm adını göster

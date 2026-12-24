@@ -928,7 +928,6 @@ fn provider_link(
 
 fn small_badge_asset(
     badge: config::DiscordSmallBadge,
-    service: Option<config::MusicService>,
     artist: &str,
     artist_photo: Option<&str>,
     hide_details: bool,
@@ -943,12 +942,6 @@ fn small_badge_asset(
     match badge {
         B::Off => (None, None),
         B::KopuzIcon => (Some(KOPUZ_ICON_URL.to_string()), Some("Kopuz".to_string())),
-        B::ProviderIcon => {
-            let label = service
-                .map_or("Local", |service| service.display_name())
-                .to_string();
-            (Some(KOPUZ_ICON_URL.to_string()), Some(label))
-        }
         B::ArtistPhoto => match artist_photo {
             Some(url) => (
                 Some(url.to_string()),
@@ -1089,7 +1082,6 @@ fn project_at(
     );
     let (small_image, small_text) = small_badge_asset(
         options.small_badge,
-        service,
         &artist,
         discord.artist_photo.as_deref(),
         options.hide_details,
@@ -1425,10 +1417,6 @@ fn discord(config: &config::Settings, paused: bool) -> IntegrationInfo {
         choice_option(
             config::DiscordSmallBadge::Off.value_str(),
             "discord_badge_off",
-        ),
-        choice_option(
-            config::DiscordSmallBadge::ProviderIcon.value_str(),
-            "discord_badge_provider",
         ),
         choice_option(
             config::DiscordSmallBadge::ArtistPhoto.value_str(),

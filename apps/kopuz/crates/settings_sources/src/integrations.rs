@@ -704,7 +704,6 @@ fn discord_preview(show_paused: bool, cx: &App) -> impl IntoElement {
     } else {
         match cfg.discord_presence_small_badge {
             config::DiscordSmallBadge::Off => None,
-            config::DiscordSmallBadge::ProviderIcon => Some(t("discord_badge_provider")),
             config::DiscordSmallBadge::ArtistPhoto => Some(t("discord_badge_artist")),
             config::DiscordSmallBadge::KopuzIcon => Some(t("discord_badge_kopuz")),
         }

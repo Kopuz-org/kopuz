@@ -736,7 +736,7 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
             DiscordNameTemplate::ArtistTitle,
         )),
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceSmallBadge(
-            DiscordSmallBadge::ProviderIcon,
+            DiscordSmallBadge::ArtistPhoto,
         )),
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceShowAlbum(false)),
         SettingsEdit::Integrations(IntegrationsEdit::DiscordPresenceHideDetails(true)),

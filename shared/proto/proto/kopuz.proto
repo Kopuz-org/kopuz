@@ -2922,7 +2922,7 @@ enum DiscordNameTemplate {
 enum DiscordSmallBadge {
   DISCORD_SMALL_BADGE_UNSPECIFIED = 0;
   DISCORD_SMALL_BADGE_OFF = 1;
-  DISCORD_SMALL_BADGE_PROVIDER_ICON = 2;
+  reserved 2; // was the provider icon, which had no picture of its own
   DISCORD_SMALL_BADGE_ARTIST_PHOTO = 3;
   DISCORD_SMALL_BADGE_KOPUZ_ICON = 4;
 }
