@@ -334,7 +334,12 @@ impl Voice {
         self.chunks.push(LyricChunk { start_time, text });
     }
 
-    fn into_line(self, parent_line_index: Option<usize>, background: bool) -> Option<LyricLine> {
+    fn into_line(
+        self,
+        parent_line_index: Option<usize>,
+        background: bool,
+        opposite_turn: bool,
+    ) -> Option<LyricLine> {
         let start_time = self.chunks.first()?.start_time;
         Some(LyricLine {
             start_time,
@@ -347,7 +352,7 @@ impl Voice {
             chunks: self.chunks,
             parent_line_index,
             background,
-            opposite_turn: false,
+            opposite_turn,
         })
     }
 }
@@ -366,10 +371,19 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
     let mut span_depth = 0usize;
     // How deep the span holding the backing vocals is, while inside it.
     let mut backing_depth: Option<usize> = None;
+    // The singers after the first; a group or a crowd sings from the first one's side.
+    let mut singers: Vec<String> = Vec::new();
+    let mut opposite = false;
     let mut buf = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
+                if qname_local_eq(e.name(), b"agent")
+                    && get_attr_value(e, b"type").as_deref() == Some("person") =>
+            {
+                singers.extend(get_attr_value(e, b"id"));
+            }
             Ok(Event::Start(ref e)) => {
                 if qname_local_eq(e.name(), b"p") {
                     in_p = true;
@@ -378,6 +392,8 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                         ..Voice::default()
                     };
                     backing = Voice::default();
+                    opposite = get_attr_value(e, b"agent")
+                        .is_some_and(|agent| singers.iter().skip(1).any(|other| *other == agent));
                     span_depth = 0;
                     backing_depth = None;
                 } else if qname_local_eq(e.name(), b"span") && in_p {
@@ -433,11 +449,11 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                     span_depth = span_depth.saturating_sub(1);
                 } else if qname_local_eq(e.name(), b"p") && in_p {
                     let mut parent = None;
-                    if let Some(line) = std::mem::take(&mut main).into_line(None, false) {
+                    if let Some(line) = std::mem::take(&mut main).into_line(None, false, opposite) {
                         parent = Some(lines.len());
                         lines.push(line);
                     }
-                    lines.extend(std::mem::take(&mut backing).into_line(parent, true));
+                    lines.extend(std::mem::take(&mut backing).into_line(parent, true, opposite));
                     in_p = false;
                 }
             }
@@ -625,6 +641,26 @@ mod tests {
         assert_eq!(lines[1].start_time, 12.5);
         assert_eq!(lines[1].end_time, Some(16.0));
         assert_eq!(lines[1].chunks.len(), 3);
+    }
+
+    #[test]
+    fn the_second_singer_of_a_duet_takes_the_opposite_side() {
+        let line = |agent: &str, at: u32| {
+            format!(
+                r#"<p begin="{at}.0" end="{at}.9" ttm:agent="{agent}"><span begin="{at}.0" end="{at}.9">la</span><span ttm:role="x-bg"><span begin="{at}.5" end="{at}.9">oh</span></span></p>"#
+            )
+        };
+        let ttml = format!(
+            r#"<tt itunes:timing="Word"><head><metadata><ttm:agent type="person" xml:id="v1"/><ttm:agent type="other" xml:id="v2000"/><ttm:agent type="person" xml:id="v2"><ttm:name type="full">B</ttm:name></ttm:agent></metadata></head><body><div>{}{}{}</div></body></tt>"#,
+            line("v1", 1),
+            line("v2", 2),
+            line("v2000", 3)
+        );
+        let Some(Lyrics::Synced(lines)) = parse_ttml(&ttml) else {
+            panic!("expected synced lyrics");
+        };
+        let sides: Vec<_> = lines.iter().map(|line| line.opposite_turn).collect();
+        assert_eq!(sides, [false, false, true, true, false, false]);
     }
 
     #[test]
