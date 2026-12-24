@@ -1748,6 +1748,7 @@ eq_redo = Redo
 eq_import_apo = Import APO
 eq_export_apo = Export APO
 eq_apo_imported = Imported Equalizer APO profile: { $name }
+eq_apo_imported_partly = Equalizer APO சுயவிவரம் இறக்குமதி செய்யப்பட்டது: { $name }. ஆதரிக்கப்படாததால் விடப்பட்ட வரிகள்: { $count }
 eq_apo_exported = Exported Equalizer APO profile
 eq_auto_preamp = Auto preamp
 eq_limiter = Output limiter

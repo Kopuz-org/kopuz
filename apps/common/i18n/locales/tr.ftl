@@ -1699,6 +1699,7 @@ eq_redo = Yinele
 eq_import_apo = APO İçe Aktar
 eq_export_apo = APO Dışa Aktar
 eq_apo_imported = Equalizer APO profili içe aktarıldı: { $name }
+eq_apo_imported_partly = Equalizer APO profili içe aktarıldı: { $name }. Desteklenmediği için atlanan satır sayısı: { $count }
 eq_apo_exported = Equalizer APO profili dışa aktarıldı
 eq_auto_preamp = Otomatik ön amplifikatör
 eq_limiter = Çıkış sınırlayıcı

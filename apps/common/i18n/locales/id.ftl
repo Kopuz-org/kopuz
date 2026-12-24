@@ -1703,6 +1703,7 @@ eq_redo = Redo
 eq_import_apo = Import APO
 eq_export_apo = Export APO
 eq_apo_imported = Imported Equalizer APO profile: { $name }
+eq_apo_imported_partly = Profil Equalizer APO diimpor: { $name }. Baris tak didukung yang dilewati: { $count }
 eq_apo_exported = Exported Equalizer APO profile
 eq_auto_preamp = Auto preamp
 eq_limiter = Output limiter

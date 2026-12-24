@@ -1740,6 +1740,7 @@ eq_redo = Redo
 eq_import_apo = Import APO
 eq_export_apo = Export APO
 eq_apo_imported = Imported Equalizer APO profile: { $name }
+eq_apo_imported_partly = Equalizer APO-profil importerad: { $name }. Rader som inte stöds och utelämnades: { $count }
 eq_apo_exported = Exported Equalizer APO profile
 eq_auto_preamp = Auto preamp
 eq_limiter = Output limiter

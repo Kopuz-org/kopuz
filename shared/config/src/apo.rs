@@ -309,60 +309,117 @@ pub fn frequency_response_db(
 pub struct ApoProfile {
     pub preamp_db: f32,
     pub bands: Vec<ParametricBand>,
+    /// Lines that shape the sound but were left out: unknown filters, per-channel sections, bands past the limit.
+    pub skipped: usize,
 }
+
+/// Commands that change the sound in ways these settings cannot hold.
+const APO_UNSUPPORTED: [&str; 6] = [
+    "Include:",
+    "GraphicEQ:",
+    "Convolution:",
+    "Copy:",
+    "Delay:",
+    "LoudnessCorrection:",
+];
 
 /// Parse an Equalizer APO / AutoEQ / REW `.txt` configuration string.
 pub fn parse_equalizer_apo(text: &str) -> Result<ApoProfile, String> {
     let mut preamp_db = 0.0_f32;
     let mut bands = Vec::new();
-    let text = text.trim_start_matches('\u{FEFF}');
+    let mut skipped = 0;
+    let mut found = false;
+    let mut all_channels = true;
 
-    for raw_line in text.lines() {
+    for raw_line in text.trim_start_matches('\u{FEFF}').lines() {
         let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        if let Some(rest) = strip_prefix_ci(line, "Preamp:") {
-            let tokens: Vec<&str> = rest.split_whitespace().collect();
-            if let Some(val) = tokens.first().and_then(|t| t.parse::<f32>().ok())
-                && val.is_finite()
-            {
-                preamp_db = val.clamp(-24.0, 24.0);
+        if let Some(rest) = strip_prefix_ci(line, "Channel:") {
+            all_channels = rest.trim().eq_ignore_ascii_case("all");
+        } else if let Some(rest) = strip_prefix_ci(line, "Preamp:") {
+            match rest.split_whitespace().next().and_then(apo_number) {
+                // Equalizer APO adds up every preamp line.
+                Some(value) if all_channels => {
+                    preamp_db += value;
+                    found = true;
+                }
+                _ => skipped += 1,
             }
-            continue;
-        }
-
-        if let Some(rest) = strip_prefix_ci(line, "Filter") {
-            let Some((_, body)) = rest.split_once(':') else {
+        } else if let Some((_, body)) =
+            strip_prefix_ci(line, "Filter").and_then(|rest| rest.split_once(':'))
+        {
+            if body
+                .split_whitespace()
+                .nth(1)
+                .is_none_or(|kind| kind.eq_ignore_ascii_case("None"))
+            {
                 continue;
-            };
-            if let Some(band) = parse_apo_filter(body)
-                && bands.len() < EQ_MAX_PARAMETRIC_BANDS
-            {
-                bands.push(band);
             }
+            match parse_apo_filter(body) {
+                Some(band) if all_channels => {
+                    bands.push(band);
+                    found = true;
+                }
+                _ => skipped += 1,
+            }
+        } else if APO_UNSUPPORTED
+            .iter()
+            .any(|command| strip_prefix_ci(line, command).is_some())
+        {
+            skipped += 1;
         }
     }
 
-    if bands.is_empty() && preamp_db == 0.0 {
+    if !found {
         return Err("no Equalizer APO preamp or filter lines found".to_string());
     }
-    Ok(ApoProfile { preamp_db, bands })
+    // A filter that is off must not push out one that is on.
+    if bands.len() > EQ_MAX_PARAMETRIC_BANDS {
+        bands.retain(|band: &ParametricBand| band.enabled);
+        skipped += bands.len().saturating_sub(EQ_MAX_PARAMETRIC_BANDS);
+        bands.truncate(EQ_MAX_PARAMETRIC_BANDS);
+    }
+    Ok(ApoProfile {
+        preamp_db: preamp_db.clamp(-24.0, 24.0),
+        bands,
+        skipped,
+    })
+}
+
+/// A number as APO, REW or Peace writes it: `-6.4`, `-6,4`, `1,000.5`, or with its unit glued on (`-6.4dB`).
+fn apo_number(token: &str) -> Option<f32> {
+    let digits = ["db", "hz"]
+        .iter()
+        .find_map(|unit| {
+            let (number, tail) = token.split_at_checked(token.len().checked_sub(2)?)?;
+            tail.eq_ignore_ascii_case(unit).then_some(number)
+        })
+        .unwrap_or(token);
+    let plain = match digits.contains('.') {
+        true => digits.replace(',', ""),
+        false => digits.replace(',', "."),
+    };
+    plain.parse::<f32>().ok().filter(|value| value.is_finite())
+}
+
+/// A frequency, where `12,500` groups thousands unless that lies past any audible one, as in `63,500`.
+fn apo_frequency(token: &str) -> Option<f32> {
+    let grouped = token
+        .split_once(',')
+        .filter(|(_, rest)| rest.bytes().take_while(u8::is_ascii_digit).count() == 3)
+        .and_then(|_| apo_number(&token.replace(',', "")))
+        .filter(|hz| *hz <= 24_000.0);
+    grouped.or_else(|| apo_number(token))
 }
 
 fn parse_apo_filter(body: &str) -> Option<ParametricBand> {
     let tokens: Vec<&str> = body.split_whitespace().collect();
-    if tokens.len() < 3 {
-        return None;
-    }
-    let enabled = match tokens[0].to_ascii_uppercase().as_str() {
+    let enabled = match tokens.first()?.to_ascii_uppercase().as_str() {
         "ON" => true,
         "OFF" => false,
         _ => return None,
     };
-    let kind = match tokens[1].to_ascii_uppercase().as_str() {
-        "PK" | "PEQ" => EqFilterKind::Peak,
+    let kind = match tokens.get(1)?.to_ascii_uppercase().as_str() {
+        "PK" | "PEQ" | "MODAL" => EqFilterKind::Peak,
         "LS" | "LSC" | "LSQ" => EqFilterKind::LowShelf,
         "HS" | "HSC" | "HSQ" => EqFilterKind::HighShelf,
         "LP" | "LPQ" => EqFilterKind::LowPass,
@@ -372,60 +429,52 @@ fn parse_apo_filter(body: &str) -> Option<ParametricBand> {
         "AP" => EqFilterKind::AllPass,
         _ => return None,
     };
-
-    let mut frequency: Option<f32> = None;
-    let mut gain_db = 0.0_f32;
-    let mut q = match kind {
-        EqFilterKind::LowShelf
-        | EqFilterKind::HighShelf
-        | EqFilterKind::LowPass
-        | EqFilterKind::HighPass => TONE_SHELF_Q,
-        _ => 1.41,
+    // Any parameter that is present must read as a number, so a bad one drops the filter instead of changing it.
+    let value = |key: &str, read: fn(&str) -> Option<f32>| {
+        let at = tokens
+            .iter()
+            .rposition(|token| token.eq_ignore_ascii_case(key))?;
+        Some(tokens.get(at + 1).copied().and_then(read))
     };
-
-    let mut i = 2;
-    while i < tokens.len() {
-        let key = tokens[i].to_ascii_uppercase();
-        if key == "FC" && i + 1 < tokens.len() {
-            if let Ok(val) = tokens[i + 1].parse::<f32>()
-                && val.is_finite()
-            {
-                frequency = Some(val.clamp(10.0, 24_000.0));
-            }
-            i += 2;
-        } else if key == "GAIN" && i + 1 < tokens.len() {
-            if let Ok(val) = tokens[i + 1].parse::<f32>()
-                && val.is_finite()
-            {
-                gain_db = val.clamp(-24.0, 24.0);
-            }
-            i += 2;
-        } else if key == "Q" && i + 1 < tokens.len() {
-            if let Ok(val) = tokens[i + 1].parse::<f32>()
-                && val.is_finite()
-            {
-                q = val.clamp(0.1, 24.0);
-            }
-            i += 2;
-        } else if key == "BW" && i + 2 < tokens.len() && tokens[i + 1].eq_ignore_ascii_case("OCT") {
-            if let Ok(oct) = tokens[i + 2].parse::<f32>()
-                && oct.is_finite()
-            {
-                q = q_from_bandwidth_octaves(oct);
-            }
-            i += 3;
-        } else {
-            i += 1;
-        }
-    }
-
+    let frequency = value("Fc", apo_frequency)??;
+    let gain_db = match value("Gain", apo_number) {
+        Some(value) => value?,
+        None => 0.0,
+    };
+    let bandwidth = tokens
+        .windows(3)
+        .find(|w| w[0].eq_ignore_ascii_case("BW") && w[1].eq_ignore_ascii_case("Oct"))
+        .map(|w| apo_number(w[2]));
+    // `LSC 10.8 dB` and `LS 6dB` give the shelf's slope in dB per octave between the type and Fc.
+    let slope = matches!(kind, EqFilterKind::LowShelf | EqFilterKind::HighShelf)
+        .then(|| tokens.get(2).copied().and_then(apo_number))
+        .flatten();
+    let q = match (value("Q", apo_number), bandwidth, slope) {
+        (Some(q), _, _) => q?,
+        (None, Some(octaves), _) => q_from_bandwidth_octaves(octaves?),
+        (None, None, Some(slope)) => shelf_q_from_slope(slope, gain_db),
+        _ => match kind {
+            EqFilterKind::Peak
+            | EqFilterKind::Notch
+            | EqFilterKind::BandPass
+            | EqFilterKind::AllPass => 1.41,
+            _ => TONE_SHELF_Q,
+        },
+    };
     Some(ParametricBand {
         enabled,
         kind,
-        frequency: frequency?,
-        gain_db,
-        q,
+        frequency: frequency.clamp(10.0, 24_000.0),
+        gain_db: gain_db.clamp(-24.0, 24.0),
+        q: q.clamp(0.1, 24.0),
     })
+}
+
+/// The RBJ cookbook's shelf slope as a Q, where 12 dB per octave is the steepest slope without a bump.
+fn shelf_q_from_slope(db_per_octave: f32, gain_db: f32) -> f32 {
+    let a = 10.0_f32.powf(gain_db / 40.0);
+    let s = (db_per_octave / 12.0).clamp(0.05, 1.0);
+    ((a + 1.0 / a) * (1.0 / s - 1.0) + 2.0).sqrt().recip()
 }
 
 fn strip_prefix_ci<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
@@ -543,6 +592,82 @@ Filter 6: ON NO Fc 60 Hz Q 10.0
         assert_eq!(parsed.bands[3].kind, EqFilterKind::HighShelf);
         assert_eq!(parsed.bands[4].kind, EqFilterKind::HighPass);
         assert_eq!(parsed.bands[5].kind, EqFilterKind::Notch);
+    }
+
+    fn parse(text: &str) -> ApoProfile {
+        parse_equalizer_apo(text).expect("valid APO")
+    }
+
+    #[test]
+    fn reads_the_numbers_other_locales_and_tools_write() {
+        let parsed = parse(
+            "Preamp: -3,5dB\n\
+             Filter 1: ON PK Fc 63,5 Hz Gain -5,5 dB Q 4,20\n\
+             Filter 2: ON PK Fc 1,000.5 Hz Gain 2.0dB Q 1.41\n\
+             Filter 3: ON PK Fc 12,500 Hz Gain 1 dB Q 1\n\
+             Filter 4: ON Modal Fc 63,500 Hz Gain -1 dB Q 1\n",
+        );
+        assert_eq!(parsed.preamp_db, -3.5);
+        assert_eq!(parsed.skipped, 0);
+        let first = &parsed.bands[0];
+        assert_eq!((first.frequency, first.gain_db, first.q), (63.5, -5.5, 4.2));
+        assert_eq!(
+            (parsed.bands[1].frequency, parsed.bands[1].gain_db),
+            (1_000.5, 2.0)
+        );
+        assert_eq!(parsed.bands[2].frequency, 12_500.0);
+        assert_eq!(parsed.bands[3].frequency, 63.5);
+        assert_eq!(parsed.bands[3].kind, EqFilterKind::Peak);
+    }
+
+    #[test]
+    fn preamp_lines_add_up() {
+        assert_eq!(parse("Preamp: -3 dB\nPreamp: -2 dB\n").preamp_db, -5.0);
+    }
+
+    #[test]
+    fn counts_what_it_leaves_out() {
+        let parsed = parse(
+            "Preamp: -2 dB\n\
+             Filter 1: ON PK Fc 100 Hz Gain x dB Q 1\n\
+             Filter 2: ON None\n\
+             Include: other.txt\n\
+             Channel: L\n\
+             Filter 3: ON PK Fc 200 Hz Gain 1 dB Q 1\n\
+             Channel: all\n\
+             Filter 4: ON PK Fc 300 Hz Gain 1 dB Q 1\n",
+        );
+        assert_eq!(parsed.bands.len(), 1);
+        assert_eq!(parsed.bands[0].frequency, 300.0);
+        assert_eq!(parsed.skipped, 3);
+    }
+
+    #[test]
+    fn filters_that_are_off_make_room_for_those_that_are_on() {
+        let line =
+            |state: &str, hz: usize| format!("Filter: {state} PK Fc {hz} Hz Gain 1 dB Q 1\n");
+        let text: String = (0..14)
+            .map(|n| line("OFF", 100 + n))
+            .chain((0..17).map(|n| line("ON", 1_000 + n)))
+            .collect();
+        let parsed = parse(&text);
+        assert_eq!(parsed.bands.len(), 17);
+        assert!(parsed.bands.iter().all(|band| band.enabled));
+        assert_eq!(parsed.skipped, 0);
+
+        let text: String = (0..22).map(|n| line("ON", 1_000 + n)).collect();
+        let parsed = parse(&text);
+        assert_eq!((parsed.bands.len(), parsed.skipped), (20, 2));
+    }
+
+    #[test]
+    fn a_shelf_slope_sets_its_q() {
+        let parsed = parse(
+            "Filter 1: ON LSC 12 dB Fc 100 Hz Gain 6 dB\n\
+             Filter 2: ON LS 6dB Fc 100 Hz Gain 6 dB\n",
+        );
+        assert!((parsed.bands[0].q - TONE_SHELF_Q).abs() < 1e-3);
+        assert!(parsed.bands[1].q < 0.6, "{}", parsed.bands[1].q);
     }
 
     #[test]

@@ -250,8 +250,9 @@ impl Equalizer {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let content = match std::fs::read_to_string(&path) {
-                Ok(text) => text,
+            let content = match std::fs::read(&path) {
+                // An older tool may write a comment in a local code page; the numbers are ASCII all the same.
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(error) => {
                     cx.update(|cx| {
                         Notices::error(format!("Could not read APO file: {error}"), cx);
@@ -278,6 +279,9 @@ impl Equalizer {
                         next.parametric_mode = true;
                         next.preamp_db = profile.preamp_db;
                         next.parametric_bands = profile.bands.clone();
+                        // The file is the whole curve; an export carries these shelves as filters.
+                        next.bass_db = 0.0;
+                        next.treble_db = 0.0;
                         next.active_profile = Some(name.clone());
                         upsert_profile(
                             &mut next.profiles,
@@ -288,7 +292,14 @@ impl Equalizer {
                             },
                         );
                         this.commit(next, cx);
-                        Notices::info(t_with("eq_apo_imported", &[("name", name.into())]), cx);
+                        let notice = match profile.skipped {
+                            0 => t_with("eq_apo_imported", &[("name", name.into())]),
+                            skipped => t_with(
+                                "eq_apo_imported_partly",
+                                &[("name", name.into()), ("count", skipped.into())],
+                            ),
+                        };
+                        Notices::info(notice, cx);
                     })
                     .ok();
                 }
