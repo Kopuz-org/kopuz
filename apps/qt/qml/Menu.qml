@@ -13,6 +13,16 @@ Popup {
     onClosed: {
         // Destroy delegates before Qt tears down the popup's window.
         entries = []
+        flush()
+    }
+    // Closing hands focus back to the item behind the menu, so a dialog opened any earlier loses it.
+    property var pending: null
+    onAboutToShow: flush()
+    function flush() {
+        const action = pending
+        pending = null
+        if (action)
+            Qt.callLater(action)
     }
 
     function step(by) {
@@ -44,10 +54,8 @@ Popup {
         const option = entries[index]
         if (!option || option.divider || option.disabled)
             return
-        const action = option.action
+        pending = option.action || null
         menu.close()
-        if (action)
-            Qt.callLater(action)
     }
 
     FontMetrics {
