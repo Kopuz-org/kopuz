@@ -1634,6 +1634,16 @@ impl Session {
                 "queue materialization timed out",
             )
         })??;
+        // A mix's first song is the source's pick, so only a listing's start names one.
+        if !request.context.is_mix()
+            && self.settings.playback.block_ai_music
+            && let Some(chosen) = request.start_index
+            && tracks.get(chosen as usize).is_some_and(is_ai_generated)
+        {
+            return Err(ApiError::invalid_input(
+                "this track is marked as AI-generated, which playback settings block",
+            ));
+        }
         let (tracks, start_index) =
             self.allowed(tracks, request.start_index.map(|index| index as usize))?;
         let origin = request

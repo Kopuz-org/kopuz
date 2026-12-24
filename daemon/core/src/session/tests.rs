@@ -4756,6 +4756,27 @@ async fn skipping_explicit_tracks_leaves_them_out_of_a_new_queue() {
 }
 
 #[tokio::test]
+async fn starting_a_blocked_ai_track_is_refused_rather_than_moved_on() {
+    let harness = harness(|config| config.playback.block_ai_music = true);
+    let keys = ["track-0", "track-1 [AI]", "track-2"];
+    let mut request = replace(&keys);
+    request.start_index = Some(1);
+    let refused = harness
+        .api
+        .set_queue(request)
+        .await
+        .expect_err("the chosen track is blocked");
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert!(refused.message.contains("AI-generated"));
+    assert!(queue_titles(&harness.api).await.is_empty());
+
+    let mut request = replace(&["track-1 [AI]", "track-2"]);
+    request.start_index = None;
+    harness.api.set_queue(request).await.expect("no row picked");
+    assert_eq!(queue_titles(&harness.api).await, ["track-2"]);
+}
+
+#[tokio::test]
 async fn skipping_explicit_tracks_steps_over_ones_already_queued() {
     let PlaybackSettingsHarness {
         harness, session, ..
