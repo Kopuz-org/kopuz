@@ -622,7 +622,10 @@ fn discord_preview(show_paused: bool, cx: &App) -> impl IntoElement {
     let player = PlayerModel::global(cx).read(cx);
     let track = player.track();
     let playing = player.is_playing();
-    let suppressed_remote = cfg.discord_presence_hide_remote && player.state().external.is_some();
+    let elsewhere = player
+        .external()
+        .is_some_and(|external| external.device.is_some());
+    let suppressed_remote = cfg.discord_presence_hide_remote && elsewhere;
     let enabled =
         cfg.discord_presence.unwrap_or(true) && !suppressed_remote && (playing || show_paused);
     let show_source = cfg.discord_presence_source.unwrap_or(true);

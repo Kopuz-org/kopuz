@@ -1008,7 +1008,11 @@ fn project_at(
     session: Option<&SessionHandle>,
     cover_tx: &tokio::sync::mpsc::UnboundedSender<(String, Found)>,
 ) {
-    let suppressed_remote = options.hide_remote && state.external.is_some();
+    let elsewhere = state
+        .external
+        .as_ref()
+        .is_some_and(|it| it.device.is_some());
+    let suppressed_remote = options.hide_remote && elsewhere;
     let enabled = options.enabled && !suppressed_remote;
     let paused_enabled = options.paused;
     let provider_name = service.map_or("Local", |service| service.display_name());
@@ -2796,6 +2800,35 @@ mod tests {
             sent_timestamps(&sink, &mut discord, &state, 1002),
             Some((1002, Some(1602)))
         );
+    }
+
+    #[tokio::test]
+    async fn hiding_remote_playback_keeps_spotify_on_this_computer() {
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        for (device, shown) in [(None, true), (Some("Kitchen".to_string()), false)] {
+            let (_dir, mut discord) = test_discord_state().await;
+            state.external = Some(api::ExternalPlayback {
+                kind: "spotify".into(),
+                device,
+            });
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            project_at(
+                &sink,
+                &PresenceOptions {
+                    hide_remote: true,
+                    ..test_options(true)
+                },
+                None,
+                &state,
+                Instant::now(),
+                1000,
+                &mut discord,
+                None,
+                &tx,
+            );
+            assert_eq!(!sink.take().is_empty(), shown);
+        }
     }
 
     #[tokio::test]
