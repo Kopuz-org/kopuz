@@ -311,31 +311,82 @@ fn parse_word_timed(ttml: &str) -> Option<Lyrics> {
     Some(Lyrics::Synced(lines))
 }
 
+/// The timed words of one voice in a `<p>`: the line itself, or the backing vocals inside it.
+#[derive(Default)]
+struct Voice {
+    chunks: Vec<LyricChunk>,
+    end: Option<f64>,
+    pending_space: bool,
+}
+
+impl Voice {
+    fn push(&mut self, start_time: f64, end: Option<f64>, word: &str) {
+        let text = if self.pending_space && !self.chunks.is_empty() {
+            format!(" {word}")
+        } else {
+            word.to_string()
+        };
+        self.pending_space = false;
+        self.end = match (self.end, end) {
+            (Some(held), Some(end)) => Some(held.max(end)),
+            (held, end) => held.or(end),
+        };
+        self.chunks.push(LyricChunk { start_time, text });
+    }
+
+    fn into_line(self, parent_line_index: Option<usize>, background: bool) -> Option<LyricLine> {
+        let start_time = self.chunks.first()?.start_time;
+        Some(LyricLine {
+            start_time,
+            end_time: self.end,
+            text: self
+                .chunks
+                .iter()
+                .map(|chunk| chunk.text.as_str())
+                .collect(),
+            chunks: self.chunks,
+            parent_line_index,
+            background,
+            opposite_turn: false,
+        })
+    }
+}
+
 fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
     let mut reader = Reader::from_str(ttml);
     let mut lines = Vec::new();
 
     let mut in_p = false;
     let mut in_span = false;
-    let mut p_end: Option<f64> = None;
     let mut span_begin: Option<String> = None;
     let mut span_end: Option<String> = None;
     let mut current_text = String::new();
-    let mut line_words: Vec<(f64, String)> = Vec::new();
-    let mut line_text_parts: Vec<String> = Vec::new();
-    let mut pending_space = false;
+    let mut main = Voice::default();
+    let mut backing = Voice::default();
+    let mut span_depth = 0usize;
+    // How deep the span holding the backing vocals is, while inside it.
+    let mut backing_depth: Option<usize> = None;
     let mut buf = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+            Ok(Event::Start(ref e)) => {
                 if qname_local_eq(e.name(), b"p") {
                     in_p = true;
-                    p_end = get_attr_value(e, b"end").as_deref().and_then(parse_am_time);
-                    line_words.clear();
-                    line_text_parts.clear();
-                    pending_space = false;
+                    main = Voice {
+                        end: get_attr_value(e, b"end").as_deref().and_then(parse_am_time),
+                        ..Voice::default()
+                    };
+                    backing = Voice::default();
+                    span_depth = 0;
+                    backing_depth = None;
                 } else if qname_local_eq(e.name(), b"span") && in_p {
+                    span_depth += 1;
+                    if backing_depth.is_none()
+                        && get_attr_value(e, b"role").as_deref() == Some("x-bg")
+                    {
+                        backing_depth = Some(span_depth);
+                    }
                     in_span = true;
                     span_begin = get_attr_value(e, b"begin");
                     span_end = get_attr_value(e, b"end");
@@ -353,52 +404,40 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                     && e.unescape()
                         .is_ok_and(|t| t.chars().any(char::is_whitespace)) =>
             {
-                pending_space = true;
+                let voice = match backing_depth {
+                    Some(_) => &mut backing,
+                    None => &mut main,
+                };
+                voice.pending_space = true;
             }
             Ok(Event::End(ref e)) => {
-                if qname_local_eq(e.name(), b"span") && in_span {
-                    let text = current_text.trim().to_string();
-                    if !text.is_empty()
+                if qname_local_eq(e.name(), b"span") && in_p {
+                    let text = current_text.trim();
+                    if in_span
+                        && !text.is_empty()
                         && let (Some(begin), Some(end)) = (&span_begin, &span_end)
                         && let Some(start) = parse_am_time(begin)
                     {
-                        if let Some(end) = parse_am_time(end) {
-                            p_end = Some(p_end.map_or(end, |prev: f64| prev.max(end)));
-                        }
-
-                        let text = if pending_space && !line_words.is_empty() {
-                            format!(" {text}")
-                        } else {
-                            text
+                        let voice = match backing_depth {
+                            Some(_) => &mut backing,
+                            None => &mut main,
                         };
-                        pending_space = false;
-                        line_words.push((start, text.clone()));
-                        line_text_parts.push(text);
+                        voice.push(start, parse_am_time(end), text);
                     }
                     in_span = false;
                     span_begin = None;
                     span_end = None;
-                } else if qname_local_eq(e.name(), b"p") && in_p {
-                    if !line_words.is_empty() {
-                        let line_text = line_text_parts.concat();
-                        let start_time = line_words.first().map(|w| w.0).unwrap_or(0.0);
-                        let chunks: Vec<LyricChunk> = line_words
-                            .iter()
-                            .map(|(t, text)| LyricChunk {
-                                start_time: *t,
-                                text: text.clone(),
-                            })
-                            .collect();
-                        lines.push(LyricLine {
-                            start_time,
-                            end_time: p_end,
-                            text: line_text,
-                            chunks,
-                            parent_line_index: None,
-                            background: false,
-                            opposite_turn: false,
-                        });
+                    if backing_depth == Some(span_depth) {
+                        backing_depth = None;
                     }
+                    span_depth = span_depth.saturating_sub(1);
+                } else if qname_local_eq(e.name(), b"p") && in_p {
+                    let mut parent = None;
+                    if let Some(line) = std::mem::take(&mut main).into_line(None, false) {
+                        parent = Some(lines.len());
+                        lines.push(line);
+                    }
+                    lines.extend(std::mem::take(&mut backing).into_line(parent, true));
                     in_p = false;
                 }
             }
@@ -561,6 +600,31 @@ mod tests {
             }
             _ => panic!("expected word-synced lyrics"),
         }
+    }
+
+    #[test]
+    fn backing_vocals_are_a_line_of_their_own() {
+        let ttml = r#"<tt itunes:timing="Word"><body><div><p begin="0:10.000" end="0:16.000"><span begin="0:10.000" end="0:11.000">Main</span> <span begin="0:11.000" end="0:12.000">li</span><span begin="0:12.000" end="0:13.000">ne</span><span ttm:role="x-bg"><span begin="0:12.500" end="0:14.000">Ec</span><span begin="0:14.000" end="0:15.000">ho</span> <span begin="0:15.000" end="0:16.000">back</span></span> <span begin="0:13.500" end="0:14.500">ends</span></p><p begin="0:20.000" end="0:22.000"><span ttm:role="x-bg"><span begin="0:20.000" end="0:22.000">Alone</span></span></p><p begin="0:23.000" end="0:24.000"><span begin="0:23.000" end="0:24.000">Next</span></p></div></body></tt>"#;
+        let Some(Lyrics::Synced(lines)) = parse_ttml(ttml) else {
+            panic!("expected synced lyrics");
+        };
+        let rows: Vec<_> = lines
+            .iter()
+            .map(|line| (line.text.as_str(), line.background, line.parent_line_index))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Main line ends", false, None),
+                ("Echo back", true, Some(0)),
+                ("Alone", true, None),
+                ("Next", false, None),
+            ]
+        );
+        assert_eq!(lines[0].end_time, Some(16.0));
+        assert_eq!(lines[1].start_time, 12.5);
+        assert_eq!(lines[1].end_time, Some(16.0));
+        assert_eq!(lines[1].chunks.len(), 3);
     }
 
     #[test]
