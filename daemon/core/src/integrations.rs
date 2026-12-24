@@ -434,6 +434,8 @@ struct DiscordState {
     cover_task: Option<tokio::task::JoinHandle<()>>,
     /// The song and what follows it, when the active source can put them in a link.
     listen: Option<Listen>,
+    /// Who the song's album is billed to, when the library files that album.
+    album_artist: Option<String>,
     db: db::Db,
     sources: watch::Receiver<Arc<server::sources::Sources>>,
     /// Fetches a server track's cover (signed, within the source's hosts) for upload.
@@ -448,7 +450,10 @@ enum Found {
         cover: Option<String>,
         artist_photo: Option<String>,
     },
-    Listen(Option<Listen>),
+    Song {
+        listen: Option<Listen>,
+        album_artist: Option<String>,
+    },
 }
 
 impl DiscordState {
@@ -607,6 +612,7 @@ pub fn spawn_discord_presence(
             cover_lookup_attempted: false,
             cover_task: None,
             listen: None,
+            album_artist: None,
             db,
             sources: sources.clone(),
             artwork: Some(artwork),
@@ -674,7 +680,13 @@ pub fn spawn_discord_presence(
                                 discord.artist_photo = artist_photo;
                                 discord.cover_sent = false;
                             }
-                            Found::Listen(listen) => discord.listen = listen,
+                            Found::Song {
+                                listen,
+                                album_artist,
+                            } => {
+                                discord.listen = listen;
+                                discord.album_artist = album_artist;
+                            }
                         }
                         if let Some((state, received)) = &last_state {
                             let service = sources.borrow().active_service();
@@ -1017,6 +1029,7 @@ fn project_at(
         discord.artist_photo = None;
         discord.cover_sent = false;
         discord.listen = None;
+        discord.album_artist = None;
     }
     let wants_card = enabled && (playing || (paused_enabled && !title.is_empty()));
     if !wants_card {
@@ -1060,12 +1073,18 @@ fn project_at(
         .then(|| provider_link(track_uid, service))
         .flatten();
 
+    let named_artist = match options.name_template {
+        config::DiscordNameTemplate::AlbumArtist => {
+            discord.album_artist.as_deref().unwrap_or(&artist)
+        }
+        _ => artist.as_str(),
+    };
     let activity_name = format_activity_name(
         options.name_template,
         options.source,
         provider_name,
         &title,
-        &artist,
+        named_artist,
         options.hide_details,
     );
     let (small_image, small_text) = small_badge_asset(
@@ -1118,6 +1137,7 @@ fn project_at(
             let (artist_c, album_c) = (artist.clone(), album.clone());
             let session = session.clone();
             let key = track.map(|t| t.key.clone()).unwrap_or_default();
+            let album_id = track.map(|t| t.album_id.clone()).unwrap_or_default();
             let upload_cover = options.upload_cover;
             let own_cover_only = options.own_cover_only;
             let cover_server =
@@ -1127,7 +1147,17 @@ fn project_at(
             discord.cover_task = Some(tokio::spawn(async move {
                 let mirror = session.queue_mirror().await;
                 let listen = listen_queue(db.clone(), &sources, &mirror, &key);
-                let _ = tx.send((song_key.clone(), Found::Listen(listen)));
+                let album = db.album(&sources.active, &album_id).await.ok().flatten();
+                let album_artist = album
+                    .map(|album| album.artist)
+                    .filter(|artist| !artist.trim().is_empty());
+                let _ = tx.send((
+                    song_key.clone(),
+                    Found::Song {
+                        listen,
+                        album_artist,
+                    },
+                ));
                 let track = mirror
                     .tracks
                     .into_iter()
@@ -2311,6 +2341,7 @@ mod tests {
     #[derive(Default)]
     struct MockPresence {
         events: std::sync::Mutex<Vec<RecordedPresence>>,
+        name: std::sync::Mutex<Option<String>>,
     }
 
     impl MockPresence {
@@ -2321,6 +2352,7 @@ mod tests {
 
     impl PresenceSink for MockPresence {
         fn set_activity(&self, update: discord_presence::ActivityUpdate<'_>) {
+            *self.name.lock().expect("lock") = update.name.map(str::to_string);
             self.events
                 .lock()
                 .expect("lock")
@@ -2361,6 +2393,7 @@ mod tests {
             cover_lookup_attempted: false,
             cover_task: None,
             listen: None,
+            album_artist: None,
             db: database,
             sources,
             artwork: None,
@@ -2813,6 +2846,28 @@ mod tests {
                 &tx,
             );
             assert_eq!(!sink.take().is_empty(), shown);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_album_artist_name_falls_back_to_the_tracks_artist() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = MockPresence::default();
+        let state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        let options = PresenceOptions {
+            name_template: config::DiscordNameTemplate::AlbumArtist,
+            ..test_options(true)
+        };
+        for (album_artist, name) in [(None, "Pink Floyd"), (Some("Various"), "Various")] {
+            let send = |discord: &mut DiscordState| {
+                let now = Instant::now();
+                project_at(&sink, &options, None, &state, now, 1000, discord, None, &tx)
+            };
+            send(&mut discord);
+            discord.album_artist = album_artist.map(String::from);
+            send(&mut discord);
+            assert_eq!(sink.name.lock().expect("lock").as_deref(), Some(name));
         }
     }
 
