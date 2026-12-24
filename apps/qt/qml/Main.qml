@@ -859,6 +859,7 @@ ApplicationWindow {
         opacity: Nav.nowPlaying ? 1 : 0
         sourceComponent: NowPlaying {
             leadingInset: Store.config.fullscreenUsePlayerBar && window.topPlayer ? 0 : window.trafficLights
+            host: full.anchors.topMargin > 0 ? null : window
             flightLayer: scene
             barCover: barLoader.item?.coverSlot ?? null
             progress: full.opacity

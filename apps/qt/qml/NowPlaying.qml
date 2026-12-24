@@ -8,6 +8,8 @@ Rectangle {
     LayoutMirroring.childrenInherit: true
     property var stageWindow: null
     property real leadingInset: 0
+    // Set while the sheet covers the window's own header.
+    property var host: null
     property Item flightLayer: null
     property Item barCover: null
     property real progress: 1
@@ -143,7 +145,7 @@ Rectangle {
     }
 
     Item {
-        visible: !player.stageWindow && Desktop.mac
+        visible: !player.stageWindow && (Desktop.mac || !!player.host?.customTitle)
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
@@ -151,9 +153,25 @@ Rectangle {
         WindowDrag {}
     }
 
+    component HeaderButtons: Loader {
+        id: group
+        required property int side
+        // GTK header bars put the end buttons at the left in RTL. KDE does not.
+        readonly property bool atRight: (side === 1) !== (Desktop.gnome && Api.rtl)
+        readonly property real room: active && item?.visible ? width + Theme.spacing.small : 0
+        active: !!player.host
+        x: atRight ? player.width - width - player.inset : player.inset
+        y: closeButton.y + (closeButton.height - height) / 2
+        z: 1
+        sourceComponent: WindowButtons { side: group.side; host: player.host }
+    }
+    HeaderButtons { id: startButtons; side: 0 }
+    HeaderButtons { id: endButtons; side: 1; objectName: "sheetWindowButtons" }
+
     IconButton {
         id: closeButton
-        x: Api.rtl ? player.width - width - player.inset - player.leadingInset : player.inset + player.leadingInset
+        readonly property real beside: player.leadingInset + (startButtons.atRight === Api.rtl ? startButtons.room : endButtons.room)
+        x: Api.rtl ? player.width - width - player.inset - beside : player.inset + beside
         y: player.inset
         icon: "expand_more"
         kind: "tonal"
