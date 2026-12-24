@@ -838,6 +838,8 @@ mod tests {
             "Kopuz_1.0.0_x64-setup.exe.sha256",
             "Kopuz_1.0.0_x64.msi",
             "Kopuz_1.0.0_x64.msi.sha256",
+            "Kopuz_1.0.0_arm64-setup.exe",
+            "Kopuz_1.0.0_arm64-setup.exe.sha256",
             "Kopuz_1.0.0_x86_64.AppImage",
             "Kopuz_1.0.0_x86_64.AppImage.sha256",
             "Kopuz-Legacy-1.0.0-aarch64.dmg",
@@ -945,7 +947,11 @@ mod tests {
             Some("Kopuz_1.0.0_aarch64.dmg")
         );
         assert_eq!(pick(mac, "x86_64"), None);
-        assert_eq!(pick(nsis(), "aarch64"), None);
+        assert_eq!(
+            pick(nsis(), "aarch64").as_deref(),
+            Some("Kopuz_1.0.0_arm64-setup.exe")
+        );
+        assert_eq!(pick(msi(), "aarch64"), None);
     }
 
     #[test]

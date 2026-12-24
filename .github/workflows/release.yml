@@ -485,24 +485,23 @@ jobs:
             Copy-Item "target/release/$binary.exe" "target/release/$binary-nightly.exe"
           }
 
-      - name: Build GPUI ARM64 installers
+      - name: Build GPUI ARM64 installer
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.version }}
           NIGHTLY: ${{ steps.version.outputs.nightly }}
-          PRERELEASE: ${{ steps.version.outputs.prerelease }}
           ASSET: ${{ steps.version.outputs.asset }}
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
 
-          $formats = if ($env:PRERELEASE -eq 'true') { 'nsis' } else { 'nsis,wix' }
+          # cargo-packager's WiX 3.11 cannot target ARM64, so there is no MSI here.
           if ($env:NIGHTLY -eq 'true') {
             $config = 'packaging/kopuz-nightly/kopuz-nightly.ci.toml'
             (Get-Content packaging/kopuz-nightly/kopuz-nightly.toml -Raw).Replace('@VERSION@', $env:VERSION) | Set-Content $config -NoNewline
-            cargo packager --config $config --release -f $formats --out-dir "$PWD\bundle"
+            cargo packager --config $config --release -f nsis --out-dir "$PWD\bundle"
           } else {
             Push-Location apps/kopuz
-            cargo packager -p kopuz --release -f $formats --out-dir "$env:GITHUB_WORKSPACE\bundle"
+            cargo packager -p kopuz --release -f nsis --out-dir "$env:GITHUB_WORKSPACE\bundle"
             Pop-Location
           }
           if ($LASTEXITCODE -ne 0) { throw "cargo packager failed" }
@@ -510,12 +509,6 @@ jobs:
           $exe = @(Get-ChildItem bundle -Filter *-setup.exe)
           if ($exe.Count -ne 1) { throw "Expected one EXE installer, found $($exe.Count)" }
           Move-Item $exe[0].FullName "dist/$($env:ASSET)_$($env:VERSION)_arm64-setup.exe"
-
-          if ($env:PRERELEASE -ne 'true') {
-            $msi = @(Get-ChildItem bundle -Filter *.msi)
-            if ($msi.Count -ne 1) { throw "Expected one MSI installer, found $($msi.Count)" }
-            Move-Item $msi[0].FullName "dist/$($env:ASSET)_$($env:VERSION)_arm64.msi"
-          }
 
       - name: Build WinUI installer
         shell: pwsh
@@ -557,7 +550,7 @@ jobs:
           $ts = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
           $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\*\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
           if (!$signtool) { throw "signtool.exe not found" }
-          Get-ChildItem dist -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object {
+          Get-ChildItem dist -Filter *.exe | ForEach-Object {
             & $signtool sign /fd SHA256 /tr $ts /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $_.FullName
             if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($_.Name)" }
           }
@@ -566,7 +559,7 @@ jobs:
       - name: Create ARM64 checksums
         shell: pwsh
         run: |
-          Get-ChildItem dist -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object {
+          Get-ChildItem dist -Filter *.exe | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
             "$hash  $($_.Name)" | Out-File -FilePath "$($_.FullName).sha256" -Encoding ascii
           }
@@ -578,8 +571,6 @@ jobs:
           path: |
             dist/*.exe
             dist/*.exe.sha256
-            dist/*.msi
-            dist/*.msi.sha256
           if-no-files-found: error
 
   android:
