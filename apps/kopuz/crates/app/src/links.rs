@@ -7,6 +7,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use gpui_kit::component::Root;
 use gpui_kit::{App, AppContext as _, AsyncApp, WindowHandle};
+use store::deep_link::DeepLink;
 
 use crate::{args, instance};
 
@@ -56,6 +57,9 @@ pub fn follow(
         let _ = boot.await;
         while let Some(action) = held.next().await {
             attached(cx).await;
+            if matches!(&action, Action::Link(link) if names_theme(link)) {
+                configured(cx).await;
+            }
             cx.update(|cx| match action {
                 Action::Link(link) => open(&link, cx),
                 Action::Files(files) => open_files(files, cx),
@@ -63,6 +67,10 @@ pub fn follow(
         }
     })
     .detach();
+}
+
+fn names_theme(link: &str) -> bool {
+    matches!(store::deep_link::parse(link), Some(DeepLink::Theme(_)))
 }
 
 /// Wait for the daemon: a play or queue link sent before it attaches is refused, not held.
@@ -86,6 +94,38 @@ async fn attached(cx: &mut AsyncApp) {
         };
         let _ = change.await;
     }
+}
+
+/// Wait for the settings, which name the themes someone made.
+async fn configured(cx: &mut AsyncApp) {
+    loop {
+        let (changed, change) = oneshot::channel();
+        let watching = cx.update(|cx| {
+            let config = store::ConfigModel::global(cx);
+            if config.read(cx).is_loaded() {
+                return None;
+            }
+            let mut changed = Some(changed);
+            Some(cx.observe(&config, move |_, _| {
+                if let Some(changed) = changed.take() {
+                    let _ = changed.send(());
+                }
+            }))
+        });
+        let Some(_watching) = watching else {
+            return;
+        };
+        let _ = change.await;
+    }
+}
+
+/// Whether `id` names a theme this app can draw.
+fn has_theme(id: &str, cx: &App) -> bool {
+    let config = store::ConfigModel::global(cx);
+    theme::palette(id).is_some()
+        || theme::is_dynamic(id)
+        || id == theme::LIVE
+        || config.read(cx).config().ui.custom_themes.contains_key(id)
 }
 
 /// Bring the main window forward, reopening it if it was hidden to the tray.
@@ -114,6 +154,10 @@ fn open(text: &str, cx: &mut App) {
         tracing::warn!(link, "not a link this app opens");
         return store::Notices::error(i18n::t("link_unknown"), cx);
     };
+    // Applying a theme nobody has would drop the one in use for the default colours.
+    if matches!(&link, DeepLink::Theme(id) if !has_theme(id, cx)) {
+        return store::Notices::error(i18n::t("link_unknown"), cx);
+    }
     let Some(window) = window else {
         return;
     };
