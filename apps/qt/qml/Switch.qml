@@ -15,6 +15,11 @@ Loader {
             palette.highlight: Theme.primary
             palette.button: Theme.surfaceContainerHigh
             palette.buttonText: Theme.m3onSurface
+            palette.dark: Theme.primary
+            palette.midlight: Theme.surfaceContainerHighest
+            palette.mid: Theme.outline
+            palette.window: checked ? Theme.m3onPrimary : Theme.outline
+            opacity: control.enabled ? 1 : 0.38
             checked: control.checked
             Accessible.name: control.label
             Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Space
