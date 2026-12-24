@@ -85,8 +85,11 @@ pub fn layer(
             config.background.cover_art_blur,
         )
     };
-    if !custom.is_empty() {
-        let source: ImageSource = std::path::PathBuf::from(custom).into();
+    let custom = (!custom.is_empty()).then(|| ImageSource::from(std::path::PathBuf::from(custom)));
+    if !custom.as_ref().is_some_and(store::is_gif_source) {
+        store::stop_gif_backdrop(window, cx);
+    }
+    if let Some(source) = custom {
         return Some(wallpaper(source, darkening, blur, window, cx));
     }
     if cover {

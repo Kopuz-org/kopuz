@@ -50,7 +50,7 @@ pub use artwork::{
     prefetch_artwork,
 };
 pub use artwork_edit::{content_type_for, pick_and_upload, pick_image, remove_artwork};
-pub use backdrop::{blurred_backdrop, is_gif_source, resolve_backdrop};
+pub use backdrop::{blurred_backdrop, is_gif_source, resolve_backdrop, stop_gif_backdrop};
 pub use catalog_cache::{Cached, CatalogCache, Ticket};
 pub use catalog_marks::CatalogMarks;
 pub use chrome::{
