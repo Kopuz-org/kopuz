@@ -1626,6 +1626,49 @@ fn a_source_that_cannot_open_fails_by_what_kept_it_shut() {
 }
 
 #[test]
+fn a_source_is_undecodable_by_its_bytes_and_not_by_a_read_that_failed() {
+    struct Dropped;
+    impl std::io::Read for Dropped {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::TimedOut.into())
+        }
+    }
+    impl std::io::Seek for Dropped {
+        fn seek(&mut self, _: std::io::SeekFrom) -> std::io::Result<u64> {
+            Ok(0)
+        }
+    }
+    let (_sink, engine) = spawn_engine();
+    let garbage: SourceFactory = Box::new(|| {
+        Ok(crate::decoder::from_stream(std::io::Cursor::new(vec![
+            7_u8;
+            4096
+        ])))
+    });
+    let empty: SourceFactory = Box::new(|| {
+        Ok(crate::decoder::from_stream(
+            std::io::Cursor::new(Vec::new()),
+        ))
+    });
+    let dropped: SourceFactory = Box::new(|| Ok(crate::decoder::from_stream(Dropped)));
+    for (factory, expected) in [
+        (garbage, super::FailureKind::Undecodable),
+        (empty, super::FailureKind::Undecodable),
+        (dropped, super::FailureKind::Unreachable),
+    ] {
+        let result = try_load_with(
+            &engine,
+            2,
+            factory,
+            Duration::from_secs(1),
+            Transition::Immediate,
+        );
+        assert_eq!(result.map_err(|error| error.kind), Err(expected));
+    }
+    engine.shutdown();
+}
+
+#[test]
 fn panicking_worker_fails_the_load_instead_of_hanging() {
     let (sink, engine) = spawn_engine();
 

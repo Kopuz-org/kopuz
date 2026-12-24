@@ -2,6 +2,7 @@
 //! engine state. Commands and engine events are serialized through one tokio
 //! task, then projected into watch snapshots and broadcast API events.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -67,6 +68,10 @@ const REMOTE_PUSH_TIMEOUT: Duration = Duration::from_secs(3);
 const PROGRESS_STEP_SECS: u64 = 5;
 /// How much of the queue a radio plugin is told of, so it can leave it out.
 const RADIO_RECENT: usize = 50;
+/// Broken songs skipped in a row before their notices stop.
+const SKIP_NOTICES: usize = 3;
+/// Broken songs in a row that end a radio, whose queue grows as it is walked and so never runs out.
+const RADIO_SKIPS: usize = 20;
 
 /// The queue as `api::QueueSnapshot` reports it: tracks in play order, `position` a play-order index.
 #[derive(Debug, Clone, Default)]
@@ -335,6 +340,10 @@ enum SessionCmd {
         source: config::Source,
         tracks: Vec<Track>,
     },
+    DropDeleted {
+        source: config::Source,
+        keys: HashSet<String>,
+    },
     AlbumCovers {
         source: config::Source,
         covers: std::collections::HashMap<String, String>,
@@ -489,6 +498,7 @@ impl SessionHandle {
             counterparts: std::collections::HashMap::new(),
             mixes: mix_plan::MixPlans::default(),
             rounds_seen: 0,
+            moving_on: None,
             shown: None,
             shown_generation: 0,
             shown_task: None,
@@ -717,6 +727,14 @@ impl SessionHandle {
         self.emit_event(ApiEvent::SourceStatus {
             source: source.to_string(),
             state,
+        });
+    }
+
+    /// Take tracks deleted from `source` out of the queue; the one playing is left to finish.
+    pub(crate) fn drop_deleted(&self, source: &config::Source, keys: &[String]) {
+        let _ = self.cmd_tx.send(SessionCmd::DropDeleted {
+            source: source.clone(),
+            keys: keys.iter().cloned().collect(),
         });
     }
 
@@ -985,6 +1003,9 @@ struct Session {
     /// The source's answer per track, `None` included, so a requeued track is not asked twice.
     counterparts: std::collections::HashMap<String, Option<reader::Counterpart>>,
     mixes: mix_plan::MixPlans,
+    /// Set while the load in flight was reached by the queue moving on, so a song that cannot be
+    /// played is skipped: the songs skipped in a row so far. `None` stops on it instead.
+    moving_on: Option<HashSet<String>>,
     /// The model's shuffle round last published; a peek that deals a new round
     /// reorders the queue without any command to publish it.
     rounds_seen: u64,
@@ -1343,6 +1364,11 @@ impl Session {
                     self.publish(state_tx, true);
                 }
             }
+            SessionCmd::DropDeleted { source, keys } => {
+                if source == self.sources.active {
+                    self.drop_deleted(&keys, state_tx);
+                }
+            }
             SessionCmd::AlbumCovers { source, covers } => {
                 self.apply_album_covers(source, covers, state_tx)
             }
@@ -1482,7 +1508,7 @@ impl Session {
                     self.resume(state_tx);
                 }
             }
-            PlayerCommand::Next => self.play_next(false, state_tx)?,
+            PlayerCommand::Next => self.play_next(true, state_tx)?,
             PlayerCommand::Previous => self.play_previous(state_tx)?,
             PlayerCommand::Stop => self.stop(state_tx),
             PlayerCommand::Seek { position_ms, .. } => self.seek(position_ms, state_tx)?,
@@ -1701,36 +1727,56 @@ impl Session {
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Remove { index } => {
-                let index = index as usize;
-                if index >= len {
-                    return Err(ApiError::invalid_input("queue position out of range"));
-                }
-                if index == self.model.current_position() {
-                    return Err(ApiError::invalid_input(
-                        "cannot remove the playing position; skip or stop first",
-                    ));
-                }
-                // The track a crossfade is already fading into is as much "the
-                // playing position" as the outgoing one; removing it would land
-                // the commit on its neighbour while its audio keeps running.
-                if self
-                    .pending_transition
-                    .as_ref()
-                    .is_some_and(|pending| !pending.gapless && pending.to_position == index)
-                {
-                    return Err(ApiError::invalid_input(
-                        "cannot remove the track being faded into; skip or stop first",
-                    ));
-                }
-                self.model.remove(index);
-                if let Some(pending) = self.pending_transition.as_mut()
-                    && index < pending.to_position
-                {
-                    pending.to_position -= 1;
-                }
+                self.remove_queued(index as usize)?;
                 self.rearm_gapless();
                 Ok(self.publish(state_tx, true))
             }
+        }
+    }
+
+    /// The caller re-arms the gapless preload and publishes.
+    fn remove_queued(&mut self, index: usize) -> Result<(), ApiError> {
+        if index >= self.model.len() {
+            return Err(ApiError::invalid_input("queue position out of range"));
+        }
+        if index == self.model.current_position() {
+            return Err(ApiError::invalid_input(
+                "cannot remove the playing position; skip or stop first",
+            ));
+        }
+        // The track a crossfade is already fading into is as much "the
+        // playing position" as the outgoing one; removing it would land
+        // the commit on its neighbour while its audio keeps running.
+        if self
+            .pending_transition
+            .as_ref()
+            .is_some_and(|pending| !pending.gapless && pending.to_position == index)
+        {
+            return Err(ApiError::invalid_input(
+                "cannot remove the track being faded into; skip or stop first",
+            ));
+        }
+        self.model.remove(index);
+        if let Some(pending) = self.pending_transition.as_mut()
+            && index < pending.to_position
+        {
+            pending.to_position -= 1;
+        }
+        Ok(())
+    }
+
+    fn drop_deleted(&mut self, keys: &HashSet<String>, state_tx: &watch::Sender<PlayerState>) {
+        let mut removed = false;
+        for index in (0..self.model.len()).rev() {
+            let deleted = self
+                .model
+                .track_at(index)
+                .is_some_and(|track| keys.contains(track.id.key().as_ref()));
+            removed |= deleted && self.remove_queued(index).is_ok();
+        }
+        if removed {
+            self.rearm_gapless();
+            self.publish(state_tx, true);
         }
     }
 
@@ -1858,7 +1904,7 @@ impl Session {
                         self.model = candidate;
                         self.prefetch_next();
                     } else {
-                        self.start_immediate_load(candidate, idx)?;
+                        self.start_next_load(candidate, idx)?;
                     }
                     self.set_radio_feed(more);
                     self.origin = origin.clone();
@@ -1915,29 +1961,26 @@ impl Session {
                 .is_some_and(|(playing, first)| playing.id.uid() == first.id.uid())
     }
 
+    /// `skip` is someone asking for the next track, which leaves one on repeat; a track that ended starts over.
     fn play_next(
         &mut self,
-        allow_crossfade: bool,
+        skip: bool,
         state_tx: &watch::Sender<PlayerState>,
     ) -> Result<(), ApiError> {
         let gate = self.offline_gate();
         let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
-        if allow_crossfade {
-            if let NextOutcome::Play(idx) = self.model.peek_next_where(playable)
-                && !self.start_load(idx, true)
-            {
-                return Err(Self::unavailable_track_error());
-            }
-            return Ok(());
-        }
-
         if self.pending_transition.is_some() {
             let _ = self.revert_transition();
         }
         let mut candidate = self.model.clone();
-        match candidate.advance_next_where(playable) {
+        let outcome = if skip {
+            candidate.advance_skip_where(playable)
+        } else {
+            candidate.advance_next_where(playable)
+        };
+        match outcome {
             NextOutcome::Play(idx) => {
-                self.start_immediate_load(candidate, idx)?;
+                self.start_next_load(candidate, idx)?;
             }
             NextOutcome::EndOfQueue => {
                 self.model = candidate;
@@ -2209,7 +2252,7 @@ impl Session {
         let mut candidate = self.model.clone();
         if ended
             && let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, None))
-            && let Err(error) = self.start_immediate_load(candidate, idx)
+            && let Err(error) = self.start_next_load(candidate, idx)
         {
             tracing::warn!(%error, "autoplay radio would not start");
         }
@@ -2964,6 +3007,13 @@ impl Session {
         Ok(())
     }
 
+    /// [`Self::start_immediate_load`] for the queue moving on by itself, past songs that cannot be played.
+    fn start_next_load(&mut self, model: QueueModel, idx: usize) -> Result<(), ApiError> {
+        self.start_immediate_load(model, idx)?;
+        self.moving_on = Some(HashSet::new());
+        Ok(())
+    }
+
     fn unavailable_track_error() -> ApiError {
         ApiError::new(
             api::ErrorCode::SourceUnreachable,
@@ -3007,10 +3057,12 @@ impl Session {
         self.intent = next;
     }
 
+    /// `broken` says the song itself cannot be played, whatever its source or the output does.
     fn fail_load(
         &mut self,
         token: u64,
         code: api::ErrorCode,
+        broken: bool,
         error: impl std::fmt::Display,
     ) -> bool {
         self.drop_mix_plan(token);
@@ -3018,11 +3070,6 @@ impl Session {
         if intent.token() != token {
             return false;
         }
-        self.error = Some(api::ErrorBody {
-            code,
-            message: format!("couldn't load this track: {error}"),
-            reason: None,
-        });
         self.buffered.clear();
         match intent {
             PlaybackIntent::Loading {
@@ -3030,6 +3077,8 @@ impl Session {
                 from_token,
                 ..
             } => {
+                // The outgoing song plays on; the retry at its end reports or skips.
+                tracing::warn!(%error, "the next track could not be loaded ahead");
                 self.armed_transition = self
                     .pending_transition
                     .take()
@@ -3038,6 +3087,11 @@ impl Session {
                 self.set_intent(PlaybackIntent::Committed { token: from_token });
             }
             _ => {
+                self.error = Some(api::ErrorBody {
+                    code,
+                    message: format!("couldn't load this track: {error}"),
+                    reason: None,
+                });
                 if let PlaybackIntent::Loading {
                     deferred: false,
                     from_token,
@@ -3054,9 +3108,74 @@ impl Session {
                 if self.phase == ApiPhase::Ended {
                     self.player.pause();
                 }
+                if broken {
+                    self.skip_broken();
+                }
             }
         }
         true
+    }
+
+    /// Whether the music folder holding `path` is missing or empty, as an unmounted disk leaves it. No
+    /// song in it can play then, and skipping them all would only lose the place in the queue.
+    fn folder_is_gone(&self, path: &std::path::Path) -> bool {
+        self.settings
+            .library
+            .local_sources
+            .iter()
+            .flat_map(|source| &source.directories)
+            .find(|folder| path.starts_with(folder))
+            .is_some_and(|folder| {
+                std::fs::read_dir(folder).map_or(true, |mut files| files.next().is_none())
+            })
+    }
+
+    /// Move on from a song that cannot be played, if the queue got to it by moving on. Playback
+    /// stays stopped with the error shown once no song is left that has not failed in this run.
+    fn skip_broken(&mut self) {
+        let Some(mut broken) = self.moving_on.take() else {
+            return;
+        };
+        let Some(track) = self.model.current_track() else {
+            return;
+        };
+        if track
+            .id
+            .local_path()
+            .is_some_and(|path| self.folder_is_gone(path))
+        {
+            return;
+        }
+        broken.insert(track.id.uid());
+        let title = match track.id.local_path().and_then(|path| path.file_name()) {
+            _ if !track.title.trim().is_empty() => track.title.clone(),
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => track.id.key().into_owned(),
+        };
+        if self.radio_feed.is_some() && broken.len() >= RADIO_SKIPS {
+            return;
+        }
+        let gate = self.offline_gate();
+        let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
+        let NextOutcome::Play(idx) = self
+            .model
+            .peek_skip_where(|track| playable(track) && !broken.contains(&track.id.uid()))
+        else {
+            return;
+        };
+        if broken.len() <= SKIP_NOTICES {
+            self.emit(ApiEvent::Notice {
+                level: api::NoticeLevel::Warning,
+                code: "track_skipped".to_string(),
+                message: Some(format!(
+                    "Skipped \u{201c}{title}\u{201d} because it can't be played"
+                )),
+            });
+        }
+        self.model.step_over_to(idx);
+        if self.start_load(idx, false) {
+            self.moving_on = Some(broken);
+        }
     }
 
     fn pending_resume_seek(&self, track: &Track) -> (Option<Duration>, bool) {

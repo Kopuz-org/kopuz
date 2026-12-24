@@ -219,6 +219,16 @@ impl StreamBuffer {
                                 .headers()
                                 .get("content-type")
                                 .and_then(|v| v.to_str().ok());
+                            // Subsonic answers 200 with JSON or XML when it refuses, and a login page
+                            // is HTML; decoded, either would pass for a broken song.
+                            if let Some(document) =
+                                content_type.filter(|kind| !is_radio && is_document(kind))
+                            {
+                                break Err((
+                                    ErrorKind::Other,
+                                    format!("the server answered with {document} instead of audio"),
+                                ));
+                            }
                             if !utils::playlist::is_playlist(content_type, response.url().path()) {
                                 break Ok(response);
                             }
@@ -524,6 +534,18 @@ fn request_kind(error: &reqwest::Error) -> ErrorKind {
     }
 }
 
+fn is_document(content_type: &str) -> bool {
+    let mime = content_type.split(';').next().unwrap_or_default().trim();
+    [
+        "application/json",
+        "application/xml",
+        "text/xml",
+        "text/html",
+    ]
+    .iter()
+    .any(|document| mime.eq_ignore_ascii_case(document))
+}
+
 fn status_kind(status: reqwest::StatusCode) -> ErrorKind {
     match status {
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE => ErrorKind::NotFound,
@@ -709,6 +731,44 @@ mod tests {
             error.map(|error| error.kind()),
             Some(ErrorKind::PermissionDenied)
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_in_place_of_audio_is_an_error() {
+        use std::io::{Read as _, Write as _};
+        for (content_type, refused) in [
+            ("application/json; charset=utf-8", true),
+            ("text/xml", true),
+            ("audio/flac", false),
+            ("application/octet-stream", false),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("addr").port();
+            let served = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().expect("accept");
+                let _ = socket.read(&mut [0u8; 1024]);
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+            });
+            let stream = StreamBuffer::capturing(
+                format!("http://127.0.0.1:{port}/stream"),
+                guarded_stream_client(None, None).expect("client"),
+                None,
+                tokio::runtime::Handle::current(),
+                None,
+                None,
+            );
+            let error = tokio::task::spawn_blocking(move || {
+                stream.wait_for_response_headers();
+                stream.response_error()
+            })
+            .await
+            .expect("join");
+            served.join().expect("server");
+            assert_eq!(error.is_some(), refused, "{content_type}");
+        }
     }
 
     /// The extension types of the first ClientHello `client` sends to a local listener that never answers.

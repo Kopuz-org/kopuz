@@ -54,6 +54,8 @@ pub enum FailureKind {
     /// The load carried an `IncomingMix` the outgoing session could not
     /// play; nothing started.
     MixMissed,
+    /// The media arrived and is no audio this engine can play.
+    Undecodable,
     Other,
 }
 

@@ -15,6 +15,7 @@ impl Session {
     /// track until the engine reports the switch.
     pub(super) fn start_load(&mut self, idx: usize, allow_crossfade: bool) -> bool {
         self.engine_released = false;
+        self.moving_on = allow_crossfade.then(HashSet::new);
         let Some(track) = self.model.track_at(idx).cloned() else {
             return false;
         };
@@ -321,7 +322,8 @@ impl Session {
         let mut prepared = match result {
             Ok(prepared) => prepared,
             Err(failure) => {
-                if self.fail_load(failure.token, failure.code, failure.message) {
+                let broken = failure.code == api::ErrorCode::ItemUnavailable;
+                if self.fail_load(failure.token, failure.code, broken, failure.message) {
                     self.publish(state_tx, false);
                 }
                 return;
@@ -514,7 +516,8 @@ impl Session {
             }
             Some(Err(error)) => {
                 tracing::error!(error = %error, "playback failed");
-                if self.fail_load(finished.token, engine_failure_code(error.kind), error) {
+                let (code, broken) = (engine_failure_code(error.kind), song_is_broken(error.kind));
+                if self.fail_load(finished.token, code, broken, error) {
                     self.publish(state_tx, false);
                 }
             }
@@ -1027,10 +1030,16 @@ pub(super) fn engine_failure_code(kind: player::engine::FailureKind) -> api::Err
     match kind {
         player::engine::FailureKind::Unreachable => api::ErrorCode::SourceUnreachable,
         player::engine::FailureKind::NotFound => api::ErrorCode::NotFound,
-        player::engine::FailureKind::MixMissed | player::engine::FailureKind::Other => {
-            api::ErrorCode::Internal
-        }
+        player::engine::FailureKind::MixMissed
+        | player::engine::FailureKind::Undecodable
+        | player::engine::FailureKind::Other => api::ErrorCode::Internal,
     }
+}
+
+/// Whether the failure is the song's own, so another song may well play.
+pub(super) fn song_is_broken(kind: player::engine::FailureKind) -> bool {
+    use player::engine::FailureKind;
+    matches!(kind, FailureKind::NotFound | FailureKind::Undecodable)
 }
 
 pub(super) struct LoadFinished {

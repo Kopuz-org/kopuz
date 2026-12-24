@@ -15,6 +15,7 @@ use super::*;
 use crate::wire::track_info;
 
 mod ahead;
+mod moving_on;
 
 const TEST_CONFIG: SinkConfig = SinkConfig {
     channels: 2,
@@ -28,6 +29,8 @@ struct FakeSinkState {
     playing: bool,
     pause_calls: usize,
     now_playing: Vec<NowPlaying>,
+    /// The device takes no stream.
+    refuses: bool,
 }
 
 #[derive(Clone, Default)]
@@ -73,6 +76,9 @@ struct FakeSink(FakeSinkHandle);
 
 impl AudioSink for FakeSink {
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
+        if self.0.0.lock().expect("sink lock").refuses {
+            return Err("the device is gone".into());
+        }
         Ok(SinkConfig {
             channels: TEST_CONFIG.channels,
             sample_rate: desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
@@ -171,6 +177,10 @@ impl QueueMaterializer for StubLibrary {
     }
 }
 
+pub(crate) fn song(key: &str) -> Track {
+    test_track(&key.to_string())
+}
+
 fn test_track(key: &String) -> Track {
     let duration = if key.starts_with("radio:") {
         u64::MAX
@@ -209,7 +219,11 @@ fn test_track(key: &String) -> Track {
         },
         cover: None,
         album_id: String::new(),
-        title: key.clone(),
+        title: if key.contains("untitled") {
+            String::new()
+        } else {
+            key.clone()
+        },
         artist: String::new(),
         album: String::new(),
         duration,
@@ -368,7 +382,10 @@ fn gated_failing_factory(gate: Arc<(Mutex<bool>, Condvar)>) -> SourceFactory {
         while *blocked {
             blocked = ready.wait(blocked).expect("gate wait");
         }
-        Err(std::io::Error::other("synthetic source failure"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotConnected,
+            "synthetic source failure",
+        ))
     })
 }
 
@@ -2338,10 +2355,11 @@ async fn failed_crossfade_preparation_can_retry_and_counts_the_outgoing_track_on
         *failure_gate.0.lock().expect("gate lock") = false;
         failure_gate.1.notify_all();
     }
-    wait_state(&harness.api, "failed crossfade restored", |state| {
-        matches!(state.intent, Intent::Committed { token: 1 }) && state.error.is_some()
+    let restored = wait_state(&harness.api, "failed crossfade restored", |state| {
+        matches!(state.intent, Intent::Committed { token: 1 })
     })
     .await;
+    assert_eq!(restored.error, None, "track-0 plays on");
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
         recorder.listens.lock().expect("lock").as_slice(),
@@ -3820,10 +3838,18 @@ async fn failed_gapless_preload_retries_only_after_the_outgoing_track_ends() {
         .set_queue(replace(&["track-a", "track-b"]))
         .await
         .unwrap();
-    wait_state(&harness.api, "preload failed", |state| {
-        state.error.is_some() && state.intent == Intent::Committed { token: 1 }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while attempts.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the preload is tried");
+    let state = wait_state(&harness.api, "preload failed", |state| {
+        state.intent == Intent::Committed { token: 1 }
     })
     .await;
+    assert_eq!(state.error, None, "track-a plays on");
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             harness.sink.pull(2048);
@@ -3848,7 +3874,7 @@ async fn failed_gapless_preload_retries_only_after_the_outgoing_track_ends() {
 }
 
 #[tokio::test]
-async fn late_failed_gapless_preload_stops_and_can_retry_the_next_track() {
+async fn late_unreachable_gapless_preload_stops_and_can_retry_the_next_track() {
     let gate = Arc::new((Mutex::new(true), Condvar::new()));
     let provider_gate = gate.clone();
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -5047,10 +5073,18 @@ impl server::source::MediaSource for RadioSource {
     }
     async fn open_stream(
         &self,
-        _: &str,
+        item_id: &str,
         _: config::StreamQuality,
         _: Option<server::stream::stream_buffer::BufferProgressCallback>,
     ) -> Result<server::source::Opened, server::source::SourceError> {
+        use server::source::{Refusal, SourceError};
+        match item_id {
+            "ytm-unavailable" => {
+                return Err(SourceError::Refused(Refusal::Unavailable, "removed".into()));
+            }
+            "ytm-signed-out" => return Err(SourceError::Auth),
+            _ => {}
+        }
         Ok(match self.stream {
             Some(ahead::TestStream::Native) => {
                 server::source::Opened::Native(Box::new(std::io::Cursor::new(wav_bytes(6))))

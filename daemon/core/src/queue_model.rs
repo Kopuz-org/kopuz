@@ -155,6 +155,11 @@ impl QueueModel {
         Self::has_following_track(self.current, self.items.len(), self.loop_mode)
     }
 
+    /// Move to `position` past the current track, which never played and stays out of history.
+    pub fn step_over_to(&mut self, position: usize) {
+        self.current = position;
+    }
+
     fn push_history_dedup(&mut self) {
         if self.history.last() != Some(&self.current) {
             self.history.push(self.current);
@@ -216,10 +221,33 @@ impl QueueModel {
         self.advance_next_where(|_| true)
     }
 
-    /// The tracks stepped over stay out of history.
+    /// The tracks stepped over stay out of history, and so does one that only starts over.
     pub fn advance_next_where(&mut self, playable: impl Fn(&Track) -> bool) -> NextOutcome {
         let outcome = self.peek_next_where(playable);
-        if let NextOutcome::Play(idx) = outcome {
+        self.take(outcome)
+    }
+
+    /// [`Self::peek_next_where`] for leaving the current track: Repeat Track moves on too, and wraps as Repeat Queue does.
+    pub fn peek_skip_where(&mut self, playable: impl Fn(&Track) -> bool) -> NextOutcome {
+        let mode = self.loop_mode;
+        if mode == LoopMode::Track {
+            self.loop_mode = LoopMode::Queue;
+        }
+        let outcome = self.peek_next_where(playable);
+        self.loop_mode = mode;
+        outcome
+    }
+
+    /// The step [`Self::peek_skip_where`] reports, taken.
+    pub fn advance_skip_where(&mut self, playable: impl Fn(&Track) -> bool) -> NextOutcome {
+        let outcome = self.peek_skip_where(playable);
+        self.take(outcome)
+    }
+
+    fn take(&mut self, outcome: NextOutcome) -> NextOutcome {
+        if let NextOutcome::Play(idx) = outcome
+            && idx != self.current
+        {
             self.push_history_dedup();
             self.current = idx;
         }
@@ -304,8 +332,10 @@ impl QueueModel {
         if position >= queue_len {
             return None;
         }
-        self.push_history_dedup();
-        self.current = position;
+        if position != self.current {
+            self.push_history_dedup();
+            self.current = position;
+        }
         Some(position)
     }
 

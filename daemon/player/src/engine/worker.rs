@@ -24,7 +24,7 @@ use symphonia::core::units::{Time, TimeBase};
 
 use super::deck::{Deck, Side};
 use super::mix::{DeckMix, MixDrift, MixStart};
-use super::{ActorMsg, Failure, SourceFactory};
+use super::{ActorMsg, Failure, FailureKind, SourceFactory};
 use crate::replaygain;
 
 pub(crate) enum WorkerCmd {
@@ -202,6 +202,8 @@ type SharedMediaSource = Arc<Mutex<Option<Box<dyn MediaSource>>>>;
 
 struct ReclaimableSource {
     inner: SharedMediaSource,
+    /// The last read that failed, which the probe swallows and calls an unsupported format.
+    read_failure: Arc<Mutex<Option<FailureKind>>>,
     seekable: bool,
     byte_len: Option<u64>,
 }
@@ -215,6 +217,7 @@ impl ReclaimableSource {
         (
             Self {
                 inner,
+                read_failure: Arc::default(),
                 seekable,
                 byte_len,
             },
@@ -230,7 +233,13 @@ impl Read for ReclaimableSource {
             .lock()
             .map_err(|_| std::io::Error::other("media source lock poisoned"))?;
         match guard.as_mut() {
-            Some(src) => src.read(buf),
+            Some(src) => src.read(buf).inspect_err(|error| {
+                if error.kind() != std::io::ErrorKind::Interrupted
+                    && let Ok(mut failure) = self.read_failure.lock()
+                {
+                    *failure = Some(Failure::opening(error).kind);
+                }
+            }),
             None => Err(std::io::Error::other("media source reclaimed")),
         }
     }
@@ -363,22 +372,32 @@ fn run(
     };
     let seekable = source.is_seekable();
 
+    let mut read_failure = Arc::default();
     let (probe_source, reclaim) = if seekable {
         let (wrapped, handle) = ReclaimableSource::new(source);
+        read_failure = Arc::clone(&wrapped.read_failure);
         (Box::new(wrapped) as Box<dyn MediaSource>, Some(handle))
     } else {
         (source, None)
     };
 
+    let undecodable = |message: String| Failure {
+        kind: read_failure
+            .lock()
+            .ok()
+            .and_then(|failure| *failure)
+            .unwrap_or(FailureKind::Undecodable),
+        message,
+    };
     let opened = match probe_and_open(probe_source, &hint) {
         Ok(opened) => opened,
         Err(primary_err) => {
             if !primary_err.try_ffmpeg {
-                return fail(Failure::from(primary_err.message));
+                return fail(undecodable(primary_err.message));
             }
             let reclaimed = reclaim.and_then(|handle| handle.lock().ok()?.take());
             let Some(original_source) = reclaimed else {
-                return fail(Failure::from(primary_err.message));
+                return fail(undecodable(primary_err.message));
             };
             // A discarded load drops the command sender; stop converting then.
             let cancelled = || {
@@ -396,7 +415,7 @@ fn run(
                             opened
                         }
                         Err(wav_err) => {
-                            return fail(Failure::from(format!(
+                            return fail(undecodable(format!(
                                 "{} (ffmpeg fallback probe failed: {})",
                                 primary_err.message, wav_err.message
                             )));
@@ -409,11 +428,11 @@ fn run(
                 }
                 Err(crate::ffmpeg::FallbackError::NotAvailable) => {
                     tracing::debug!(token, "ffmpeg not found for decode fallback");
-                    return fail(Failure::from(primary_err.message));
+                    return fail(undecodable(primary_err.message));
                 }
                 Err(crate::ffmpeg::FallbackError::Failed(ffmpeg_err)) => {
                     tracing::warn!(token, error = %ffmpeg_err, "ffmpeg decode fallback failed");
-                    return fail(Failure::from(primary_err.message));
+                    return fail(undecodable(primary_err.message));
                 }
             }
         }

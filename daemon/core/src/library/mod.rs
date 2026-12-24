@@ -1801,10 +1801,11 @@ mod tests {
         let player =
             player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
                 .expect("headless player");
-        let session = SessionHandle::spawn_with_player(
+        let session = SessionHandle::spawn_with_factory(
             library.clone(),
             player,
             crate::PlaybackServices::default(),
+            Arc::new(|_| Some(crate::session::tests::wav_factory(6))),
         );
         session
             .set_queue(api::SetQueueRequest {
