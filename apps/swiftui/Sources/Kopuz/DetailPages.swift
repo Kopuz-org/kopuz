@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import GRPCCore
 import KopuzProto
 import SwiftUI
 
@@ -517,8 +518,18 @@ struct ArtistPage: View {
     @State private var allSongs = false
     @State private var width: CGFloat = 900
     @State private var remote: Kopuz_V1_CatalogDetail?
+    /// The library files no such artist, as with one a station played, so the source's page stands in.
+    @State private var catalog = false
 
     var body: some View {
+        if catalog {
+            CatalogDetailPage(kind: .artist, id: key, title: name)
+        } else {
+            libraryArtist
+        }
+    }
+
+    private var libraryArtist: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ArtistHeader(
@@ -543,7 +554,7 @@ struct ArtistPage: View {
                         topSongs(tracks)
                     }
                     if !albums.isEmpty {
-                        Shelf(title: "Albums") {
+                        Shelf(title: LocalizedStringKey(fluent("albums"))) {
                             ForEach(albums, id: \.id) { album in
                                 Tile(
                                     title: album.title,
@@ -604,6 +615,10 @@ struct ArtistPage: View {
                 tracks = loaded
                 error = nil
             } catch {
+                if !Task.isCancelled, daemon.capabilities.artists == .remote, (error as? RPCError)?.code == .notFound {
+                    catalog = true
+                    return
+                }
                 if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
                     self.error = Daemon.describe(error)
                 }
@@ -619,7 +634,7 @@ struct ArtistPage: View {
         let perColumn = Int((Double(shown.count) / Double(columns)).rounded(.up))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                SectionHeading(title: "Top Songs")
+                SectionHeading(verbatim: fluent("search_filter_songs"))
                 Spacer()
                 if tracks.count > limit {
                     Button(allSongs ? "Show Less" : "Show All") {
@@ -660,6 +675,8 @@ struct PlaylistPage: View {
     /// playlist no longer resolves to a song.
     @State private var positions: [Int] = []
     @State private var error: String?
+    /// The source is being asked for the playlist's songs, so an empty one may just not have them yet.
+    @State private var refreshing = false
 
     private var playlist: Playlist? { daemon.playlists.first { $0.id == id } }
     private var editable: Bool { daemon.capabilities.playlists != .none }
@@ -716,7 +733,7 @@ struct PlaylistPage: View {
                     }
                 }
                 Loadable(
-                    value: tracks,
+                    value: refreshing && tracks?.isEmpty == true ? nil : tracks,
                     error: error,
                     isEmpty: \.isEmpty,
                     empty: ("This Playlist Is Empty", "music.note.list"),
@@ -742,6 +759,8 @@ struct PlaylistPage: View {
         .navigationTitle(playlist?.name ?? "")
         .task(id: daemon.capabilities.sync ? id : nil) {
             guard daemon.capabilities.sync else { return }
+            refreshing = true
+            defer { refreshing = false }
             _ = await daemon.perform { [id] in try await $0.refreshPlaylist(.with { $0.id = id }) }
         }
         .onChange(of: id) {
@@ -749,7 +768,7 @@ struct PlaylistPage: View {
             positions = []
             error = nil
         }
-        .task(id: playlist) {
+        .task(id: [AnyHashable(playlist), AnyHashable(daemon.generation(.tracks))]) {
             guard let api = daemon.api else { return }
             guard let playlist else {
                 tracks = []
@@ -845,6 +864,7 @@ struct PlaylistActions: View {
                 alert.buttons.first?.hasDestructiveAction = true
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
                 if shell.section == .playlist(playlist.id) { shell.section = .playlists }
+                else if shell.path.last == .playlist(playlist.id) { shell.path.removeLast() }
                 daemon.delete(playlist)
             }
         }

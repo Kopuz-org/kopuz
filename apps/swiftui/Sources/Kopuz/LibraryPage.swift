@@ -5,10 +5,10 @@ import SwiftUI
 struct SongsPage: View {
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader("Songs")
+            PageHeader(verbatim: fluent("search_filter_songs"))
             SongsTable()
         }
-        .navigationTitle("Songs")
+        .navigationTitle(fluent("search_filter_songs"))
     }
 }
 
@@ -33,7 +33,9 @@ struct SongsTable: View {
     }
 
     @State private var stats = Kopuz_V1_Stats()
-    @State private var order = [KeyPathComparator(\Song.album)]
+    /// The sort outlives the page, which goes away with every visit to another one.
+    private static var lastOrder = [KeyPathComparator(\Song.album)]
+    @State private var order = Self.lastOrder
     @State private var ratingIndex: RatingIndex?
 
     private var ratingOrder: SortOrder? {
@@ -57,20 +59,26 @@ struct SongsTable: View {
         }
     }
 
-    private var target: PlayTarget {
-        ratingOrder == nil ? .library(filter) : .songs("library-ratings")
-    }
+    /// The order `page` was read in. A new sort can take a while to load, and until it has, the
+    /// rows on screen and the Play button still mean this one.
+    private struct Listing {
+        let request: Request
+        let context: Kopuz_V1_QueueContext
 
-    private var context: Kopuz_V1_QueueContext {
-        .with {
-            if ratingOrder != nil, let ratingIndex { $0.tracks.keys = ratingIndex.keys }
-            else { $0.filter = filter }
+        var target: PlayTarget {
+            request.ratingOrder == nil ? .library(request.filter) : .songs("library-ratings")
+        }
+
+        func sameRows(as other: Request) -> Bool {
+            request.filter == other.filter && request.ratingOrder == other.ratingOrder && request.offset == other.offset
         }
     }
 
+    @State private var listing: Listing?
+
     private func playRow(_ index: Int) {
-        guard let page, page.items.indices.contains(index) else { return }
-        Playback.shared.play(.track(page.items[index].key), context, at: Int(page.offset) + index)
+        guard let page, let listing, page.items.indices.contains(index) else { return }
+        Playback.shared.play(.track(page.items[index].key), listing.context, at: Int(page.offset) + index)
     }
 
     private struct Request: Equatable {
@@ -142,7 +150,7 @@ struct SongsTable: View {
                               recents: ratingOrder != nil || filter.sort == .playCount ? daemon.generation(.recents) : 0,
                               ratingOrder: ratingOrder)
         VStack(spacing: 0) {
-            if let page, !page.items.isEmpty {
+            if let page, let listing, !page.items.isEmpty {
                 HStack(spacing: 8) {
                     Text(counted(page.total, "song"))
                         .foregroundStyle(.secondary)
@@ -150,14 +158,14 @@ struct SongsTable: View {
                         .fixedSize()
                     if page.total > Self.pageSize {
                         let end = page.offset + UInt32(page.items.count)
-                        Button("Previous Page", systemImage: "chevron.left") {
+                        Button("Previous Page", systemImage: "chevron.backward") {
                             offset = page.offset - min(Self.pageSize, page.offset)
                         }.labelStyle(.iconOnly).disabled(page.offset == 0 || loading)
                         Text("\(page.offset + 1)–\(end)")
                             .monospacedDigit()
                             .lineLimit(1)
                             .fixedSize()
-                        Button("Next Page", systemImage: "chevron.right") {
+                        Button("Next Page", systemImage: "chevron.forward") {
                             offset = end
                         }.labelStyle(.iconOnly).disabled(end >= page.total || loading)
                     }
@@ -166,9 +174,9 @@ struct SongsTable: View {
                     }
                     Spacer(minLength: 4)
                     PlayButtons(
-                        target: target,
-                        play: { Playback.shared.play(target, context) },
-                        shuffle: { Playback.shared.play(target, context, shuffle: true) }
+                        target: listing.target,
+                        play: { Playback.shared.play(listing.target, listing.context) },
+                        shuffle: { Playback.shared.play(listing.target, listing.context, shuffle: true) }
                     )
                 }
                 .padding(.horizontal, 28)
@@ -210,7 +218,7 @@ struct SongsTable: View {
                     }.width(min: 44, ideal: 62)
                     TableColumn("") { song in
                         let track = song.track
-                        FavoriteButton(key: track.key, favorite: favorites.contains(track.key))
+                        FavoriteButton(key: track.key, favorite: favorites.contains(track.key), tooltip: false)
                             .opacity(favorites.contains(track.key) ? 1 : 0.3)
                     }
                     .width(28)
@@ -236,7 +244,7 @@ struct SongsTable: View {
                         }, edits: RowEdits(delete: true))
                     }
                 } primaryAction: { keys in
-                    if let key = keys.first, let index = rows.firstIndex(where: { $0.id == key }) {
+                    if let index = rows.firstIndex(where: { keys.contains($0.id) }) {
                         playRow(index)
                     }
                 }
@@ -244,7 +252,10 @@ struct SongsTable: View {
                 .scrollContentBackground(.hidden)
             }
         }
-        .onChange(of: order) { offset = 0 }
+        .onChange(of: order) {
+            Self.lastOrder = order
+            offset = 0
+        }
         .task(id: [daemon.generation(.tracks), daemon.generation(.recents)]) {
             guard let api = daemon.api else { return }
             let updated = try? await api.getStats(.init())
@@ -253,7 +264,7 @@ struct SongsTable: View {
         }
         .task(id: request) {
             guard let api = daemon.api else { return }
-            selection = []
+            if listing?.sameRows(as: request) != true { selection = [] }
             loading = true
             error = nil
             defer { loading = false }
@@ -274,6 +285,11 @@ struct SongsTable: View {
                     offset = answer.total == 0 ? 0 : (answer.total - 1) / Self.pageSize * Self.pageSize
                 } else {
                     page = answer
+                    listing = Listing(request: request, context: .with {
+                        if request.ratingOrder != nil { $0.tracks.keys = ratingIndex?.keys ?? [] }
+                        else { $0.filter = request.filter }
+                    })
+                    selection.formIntersection(answer.items.map(\.key))
                 }
             } catch {
                 if !Task.isCancelled, !Daemon.cancelled(error) {
@@ -333,7 +349,7 @@ struct AlbumsPage: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    PageHeader("Albums")
+                    PageHeader(verbatim: fluent("albums"))
                     if let albums, !albums.isEmpty {
                         GridStrip(count: counted(albums.count, "album")) {
                             LetterMenu(letters: letters) { index in
@@ -364,7 +380,6 @@ struct AlbumsPage: View {
                                     open: { shell.open(.album(id: album.id, title: album.title)) },
                                     menu: AnyView(AlbumMenu(id: album.id, title: album.title))
                                 )
-                                .id(album.id)
                             }
                         }
                         .padding(.horizontal, 28)
@@ -441,7 +456,7 @@ struct ArtistsPage: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    PageHeader("Artists")
+                    PageHeader(verbatim: fluent("artists"))
                     if let artists, !artists.isEmpty {
                         GridStrip(count: counted(artists.count, "artist")) {
                             LetterMenu(letters: letters) { index in
@@ -472,7 +487,6 @@ struct ArtistsPage: View {
                                     open: { shell.open(.artist(key: artist.key, name: artist.name)) },
                                     menu: AnyView(ArtistMenu(key: artist.key, name: artist.name))
                                 )
-                                .id(artist.key)
                             }
                         }
                         .padding(.horizontal, 28)
@@ -519,7 +533,7 @@ struct PlaylistsPage: View {
         let folder = daemon.folders.first { $0.id == folderID }
         let members = Set(folder?.playlistIds ?? [])
         let playlists = daemon.playlists.filter { folderID == nil || members.contains($0.id) }
-        let title = folderID == nil ? String(localized: "Playlists") : (folder?.name ?? String(localized: "Folder"))
+        let title = folderID == nil ? fluent("playlists") : (folder?.name ?? String(localized: "Folder"))
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PageHeader(verbatim: title) {
@@ -623,7 +637,7 @@ struct FavoritesPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PageHeader(title: "Favorites") {
+                PageHeader(verbatim: fluent("favorites")) {
                     if let tracks, !tracks.isEmpty {
                         PlayButtons(
                             target: Self.list,
@@ -639,17 +653,19 @@ struct FavoritesPage: View {
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Favorites")
-        .task(id: daemon.generation(.favorites)) {
+        .navigationTitle(fluent("favorites"))
+        .task(id: [daemon.generation(.favorites), daemon.generation(.tracks)]) {
             guard let api = daemon.api else { return }
             do {
-                tracks = try await readAll { page in
+                let loaded = try await readAll { page in
                     let answer = try await api.getTracks(.with {
                         $0.filter.favorite = true
                         $0.page = page
                     })
                     return (answer.items, answer.total)
                 }
+                guard !Task.isCancelled else { return }
+                tracks = loaded
                 error = nil
             } catch {
                 if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
