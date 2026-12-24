@@ -23,7 +23,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     if let ctl::Command::Watch { position } = cli.command {
-        ctl::run_watch(&api, position, io::stdout().lock()).await?;
+        let limit = Duration::from_secs(cli.timeout);
+        let out = io::stdout().lock();
+        ctl::run_watch(&api, position, limit, out, ctl::stdout_closed).await?;
         return Ok(());
     }
     let secret = match cli.command.secret_input() {

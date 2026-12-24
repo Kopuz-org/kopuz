@@ -8,7 +8,7 @@ use clap::{Args, CommandFactory as _, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 pub use clap_complete::Shell;
-pub use watch::run_watch;
+pub use watch::{run_watch, stdout_closed};
 
 pub fn write_completions(shell: Shell, mut out: impl Write) -> io::Result<()> {
     // `generate` panics when a write fails, as it does once the reader has closed the pipe.

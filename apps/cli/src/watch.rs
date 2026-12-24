@@ -185,21 +185,67 @@ impl PositionTracker {
     }
 }
 
+/// Answers within `limit`, or an error; the event stream has no such limit.
+async fn within<T>(
+    limit: Duration,
+    call: impl Future<Output = Result<T, ApiError>>,
+) -> Result<T, ApiError> {
+    tokio::time::timeout(limit, call)
+        .await
+        .map_err(|_| ApiError::new(api::ErrorCode::DaemonGone, "daemon request timed out"))?
+}
+
+fn daemon_gone() -> ApiError {
+    ApiError::new(
+        api::ErrorCode::DaemonGone,
+        "the daemon stopped or restarted; run watch again to follow it",
+    )
+}
+
+/// Whether an uptime of `now_secs`, `elapsed` after one of `then_secs`, belongs to a newer daemon.
+fn restarted(then_secs: u64, elapsed: Duration, now_secs: u64) -> bool {
+    // Both uptimes are rounded down, so the same daemon can read a second short.
+    now_secs + 1 < then_secs + elapsed.as_secs()
+}
+
+/// Whether nothing reads `out` any more, which a write would only notice at the next event.
+#[cfg(unix)]
+fn reader_gone(out: impl std::os::fd::AsFd) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut fds = [PollFd::new(&out, PollFlags::empty())];
+    poll(&mut fds, Some(&Timespec::default())).is_ok()
+        && fds[0].revents().intersects(PollFlags::ERR | PollFlags::HUP)
+}
+
+#[cfg(unix)]
+pub fn stdout_closed() -> bool {
+    reader_gone(io::stdout())
+}
+
+#[cfg(not(unix))]
+pub fn stdout_closed() -> bool {
+    false
+}
+
+/// Write events to `out` until the daemon goes or `closed` says nobody reads them; `limit` bounds each request.
 pub async fn run_watch(
     api: &dyn KopuzApi,
     include_position: bool,
+    limit: Duration,
     mut out: impl Write,
+    closed: impl Fn() -> bool,
 ) -> Result<(), ApiError> {
-    match api.handshake().await? {
-        api::Handshake::Ready(_) => {}
+    let uptime_secs = match within(limit, api.handshake()).await? {
+        api::Handshake::Ready(status) => status.uptime_secs,
         api::Handshake::Mismatched { daemon, client } => {
             return Err(ApiError::unsupported(format!(
                 "protocol mismatch: daemon {daemon}, client {client}; install matching Kopuz versions"
             )));
         }
-    }
+    };
+    let attached = Instant::now();
 
-    let initial = api.player_state().await?;
+    let initial = within(limit, api.player_state()).await?;
     let mut tracker = PositionTracker::from_state(&initial);
     if !write_line(&mut out, &player_state_json(&initial))
         .map_err(|e| ApiError::internal(e.to_string()))?
@@ -218,10 +264,7 @@ pub async fn run_watch(
         tokio::select! {
             maybe_event = stream.next() => {
                 let Some(event) = maybe_event else {
-                    return Err(ApiError::new(
-                        api::ErrorCode::DaemonGone,
-                        "daemon event stream closed",
-                    ));
+                    return Err(daemon_gone());
                 };
                 match &event {
                     ApiEvent::Resync => {
@@ -229,7 +272,26 @@ pub async fn run_watch(
                             saw_initial_resync = true;
                             continue;
                         }
-                        let fresh = api.player_state().await?;
+                        // One that restarted quickly has already taken the stream back.
+                        let fresh = within(limit, async {
+                            match api.handshake().await? {
+                                api::Handshake::Ready(status)
+                                    if !restarted(
+                                        uptime_secs,
+                                        attached.elapsed(),
+                                        status.uptime_secs,
+                                    ) =>
+                                {
+                                    api.player_state().await
+                                }
+                                _ => Err(daemon_gone()),
+                            }
+                        })
+                        .await
+                        .map_err(|error| match error.code {
+                            api::ErrorCode::DaemonGone => daemon_gone(),
+                            _ => error,
+                        })?;
                         tracker.update_state(&fresh);
                         let keep = write_line(&mut out, &player_state_json(&fresh))
                             .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -252,7 +314,13 @@ pub async fn run_watch(
                     }
                 }
             }
-            _ = tick.tick(), if include_position && tracker.playing => {
+            _ = tick.tick() => {
+                if closed() {
+                    break;
+                }
+                if !include_position || !tracker.playing {
+                    continue;
+                }
                 let payload = json!({
                     "event": "player_position",
                     "token": tracker.token,
@@ -269,4 +337,36 @@ pub async fn run_watch(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_pipe_shows_without_a_write() {
+        let (reader, writer) = io::pipe().expect("pipe");
+        assert!(!reader_gone(&writer));
+        drop(reader);
+        assert!(reader_gone(&writer));
+    }
+
+    #[test]
+    fn a_shorter_uptime_than_expected_is_another_daemon() {
+        let elapsed = Duration::from_millis(10_900);
+        assert!(!restarted(5, elapsed, 15));
+        assert!(!restarted(5, elapsed, 14));
+        assert!(restarted(5, elapsed, 0));
+        assert!(!restarted(0, Duration::ZERO, 0));
+    }
+
+    #[tokio::test]
+    async fn a_silent_daemon_is_given_up_on() {
+        let silent = std::future::pending::<Result<(), ApiError>>();
+        let error = within(Duration::from_millis(10), silent)
+            .await
+            .expect_err("timeout");
+        assert_eq!(error.message, "daemon request timed out");
+    }
 }

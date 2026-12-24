@@ -3513,6 +3513,7 @@ dependencies = [
  "kopuz-api",
  "kopuz-client",
  "rpassword",
+ "rustix 1.1.4",
  "serde_json",
  "tokio",
  "tracing",
