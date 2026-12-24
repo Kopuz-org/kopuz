@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls as Controls
 
 Item {
     id: menuButton
@@ -13,7 +12,7 @@ Item {
     Loader {
         id: loader
         anchors.fill: parent
-        sourceComponent: Theme.material ? expressive : Theme.kopuz || Desktop.gnome ? rounded : desktop
+        sourceComponent: Theme.material ? expressive : rounded
     }
 
     Component {
@@ -22,7 +21,7 @@ Item {
             objectName: "roundedDropdown"
             implicitHeight: Math.max(34, Theme.font.normal + 16)
             implicitWidth: label.implicitWidth + 46
-            radius: Theme.kopuz ? Theme.rounding.normal : 6
+            radius: Theme.kopuz || !Desktop.gnome ? Theme.rounding.normal : 6
             color: Theme.surfaceContainerHigh
             StateLayer {
                 radius: parent.radius
@@ -46,27 +45,6 @@ Item {
         }
     }
 
-    Component {
-        id: desktop
-        Controls.Button {
-            palette.button: Theme.surfaceContainerHigh
-            palette.buttonText: Theme.m3onSurface
-            palette.highlight: Theme.primaryIndicator
-            text: menuButton.text
-            Accessible.role: Accessible.ComboBox
-            Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Space
-            leftPadding: LayoutMirroring.enabled ? 32 : 12
-            rightPadding: LayoutMirroring.enabled ? 12 : 32
-            contentItem: AppText {
-                text: menuButton.text
-                color: Theme.m3onSurface
-                elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
-            }
-            onClicked: menuButton.clicked()
-            Arrow {}
-        }
-    }
     Component {
         id: expressive
         Rectangle {
