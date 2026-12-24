@@ -941,6 +941,34 @@ fn seek_after_eof_reprobes_webm_and_resumes() {
     engine.shutdown();
 }
 
+/// An output setting changed as the last samples play seeks to the very end.
+#[test]
+fn a_seek_onto_the_end_plays_the_last_moments_instead_of_failing() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let (factory, _) = wav_factory(1.0);
+    // The end guard keeps two seconds clear of the claimed length, past the real one.
+    load(&engine, 1, factory, Duration::from_millis(3_005));
+    engine.send(Command::Seek {
+        position: Duration::from_secs(3),
+        token: None,
+    });
+    wait_until("audio", || sink.pull(512).iter().any(|s| *s != 0.0));
+    wait_until("phase Ended", || {
+        sink.pull(4096);
+        engine.status().phase == Phase::Ended
+    });
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. })),
+        "{seen:?}"
+    );
+    engine.shutdown();
+}
+
 #[test]
 fn seek_after_end_of_queue_pause_resumes_playback() {
     let (sink, engine) = spawn_engine();

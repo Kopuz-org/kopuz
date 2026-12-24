@@ -1198,6 +1198,9 @@ fn write_all(
     None
 }
 
+/// How far before a refused target a seek is tried once more.
+const SEEK_BACKOFF: Duration = Duration::from_millis(250);
+
 fn seek_reader(
     format: &mut dyn FormatReader,
     decoder: &mut dyn AudioDecoder,
@@ -1235,7 +1238,8 @@ fn seek_reader(
 /// again. symphonia's Matroska demuxer can't seek past EOF; re-probing the
 /// same bytes yields a reader positioned back inside the Segment. Reuses the
 /// buffered source (`StreamBuffer` keeps the downloaded bytes) — no re-download
-/// or re-resolve. Returns the fresh reader and its audio track id.
+/// or re-resolve. Returns the fresh reader and its audio track id. A `target`
+/// on the very end holds no packet to land on, so a little before it will do.
 fn reprobe_from_buffer(
     format: Box<dyn FormatReader>,
     hint: &Hint,
@@ -1258,10 +1262,12 @@ fn reprobe_from_buffer(
         .map(|t| t.id)
         .ok_or_else(|| "no audio track after re-probe".to_string())?;
 
-    match seek_reader(format.as_mut(), decoder, track_id, target) {
-        SeekOutcome::Done => Ok((format, track_id)),
-        SeekOutcome::NeedsReprobe(_) => Err("seek after re-probe failed".to_string()),
+    for target in [target, target.saturating_sub(SEEK_BACKOFF)] {
+        if let SeekOutcome::Done = seek_reader(format.as_mut(), decoder, track_id, target) {
+            return Ok((format, track_id));
+        }
     }
+    Err("seek after re-probe failed".to_string())
 }
 
 pub(crate) fn parse_opushead_channels(extra: &[u8]) -> Option<u8> {
