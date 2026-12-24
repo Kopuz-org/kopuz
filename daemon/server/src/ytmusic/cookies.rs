@@ -55,6 +55,23 @@ fn sent_to_music(domain: &str) -> bool {
     host == "youtube.com" || host == "music.youtube.com"
 }
 
+/// Google's short-lived session cookies. A browser with YouTube open renews
+/// them through `accounts.google.com/RotateCookies`, and a copy still sending
+/// the retired values is soon answered as signed out.
+const ROTATING: [&str; 2] = ["__Secure-1PSIDTS", "__Secure-3PSIDTS"];
+
+/// Whether `browser` holds the session `stored` was copied from, renewed since.
+/// A session of any account but `account` is never taken for it.
+pub fn renewed_since(account: &[String], stored: &str, browser: &str) -> bool {
+    if !super::same_account(account, browser) {
+        return false;
+    }
+    ROTATING.iter().any(|name| {
+        let renewed = super::innertube::cookie_value(browser, name);
+        renewed.is_some() && renewed != super::innertube::cookie_value(stored, name)
+    })
+}
+
 fn has_auth(header: &str) -> bool {
     header.split(';').any(|p| {
         let Some((k, _)) = p.trim().split_once('=') else {
@@ -73,6 +90,47 @@ fn header_safe(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const STORED: &str =
+        "SAPISID=a/b; SID=s; __Secure-1PSIDTS=old1; __Secure-3PSIDTS=old3; SIDCC=c1";
+
+    fn account() -> Vec<String> {
+        crate::ytmusic::account_ids(STORED)
+    }
+
+    #[test]
+    fn a_browser_that_renewed_the_session_is_followed() {
+        let renewed = "SAPISID=a/b; SID=s; __Secure-1PSIDTS=new1; __Secure-3PSIDTS=new3; SIDCC=c9";
+        assert!(renewed_since(&account(), STORED, renewed));
+    }
+
+    #[test]
+    fn only_the_rotating_cookies_count_as_a_renewal() {
+        let same = "SAPISID=a/b; SID=s; __Secure-1PSIDTS=old1; __Secure-3PSIDTS=old3; SIDCC=c9";
+        assert!(!renewed_since(&account(), STORED, same));
+        let without = "SAPISID=a/b; SID=s; SIDCC=c9";
+        assert!(
+            !renewed_since(&account(), STORED, without),
+            "a missing cookie is no renewal"
+        );
+    }
+
+    #[test]
+    fn another_account_in_the_browser_is_not_taken() {
+        let other = "SAPISID=z/y; SID=t; __Secure-1PSIDTS=new1; __Secure-3PSIDTS=new3";
+        assert!(!renewed_since(&account(), STORED, other));
+    }
+
+    #[test]
+    fn a_session_without_an_account_is_not_taken() {
+        let renewed = "SAPISID=a/b; SID=s; __Secure-1PSIDTS=new1; __Secure-3PSIDTS=new3";
+        assert!(
+            !renewed_since(&[], STORED, renewed),
+            "no stored account to compare with"
+        );
+        let anonymous = "SID=s; __Secure-1PSIDTS=new1; __Secure-3PSIDTS=new3";
+        assert!(!renewed_since(&account(), STORED, anonymous));
+    }
 
     fn cookie(domain: &str, name: &str, value: &str) -> Cookie {
         Cookie {

@@ -26,6 +26,9 @@ use crate::session::SessionHandle;
 /// How long a browser sign-in may sit waiting for a person.
 const SIGNIN_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// Keep one stalled request from holding up the serial credential upkeep loop.
+const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(15);
+
 const LOCAL_SOURCES: [config::SettingKey; 1] = [config::SettingKey::Library(
     config::LibraryKey::LocalSources,
 )];
@@ -1076,6 +1079,7 @@ impl SourceService {
                 .server
                 .as_ref()
                 .is_some_and(|server| server.service != saved.service || server.url != saved.url);
+        let credentials = self.credentials.lock().await;
         self.mutate(move |sources| {
             match sources
                 .servers
@@ -1118,6 +1122,7 @@ impl SourceService {
             }
         })
         .await?;
+        drop(credentials);
         if service == config::MusicService::Spotify
             && let Some(key) = api::schema::value_of(&draft.secrets, crate::services::SOLOIST_KEY)
             && !key.trim().is_empty()
@@ -1309,50 +1314,54 @@ impl SourceService {
         secret: String,
         fallback_user_id: Option<String>,
     ) -> Result<SourceInfo, ApiError> {
+        self.refresh_credentials_matching(server_id, from, secret, fallback_user_id, None)
+            .await
+    }
+
+    async fn refresh_credentials_matching(
+        &self,
+        server_id: &str,
+        from: &str,
+        secret: String,
+        fallback_user_id: Option<String>,
+        expected: Option<&config::MusicServer>,
+    ) -> Result<SourceInfo, ApiError> {
         if secret.is_empty() {
             return Err(ApiError::invalid_input("the credential is empty"));
         }
         let _credentials = self.credentials.lock().await;
-        let mut server = self
+        let server = self
             .db
             .load_server(server_id)
             .await
             .map_err(db_error)?
             .ok_or_else(|| ApiError::not_found("no such server"))?;
-        if server.access_token.as_deref() != Some(from) {
+        if server.access_token.as_deref() != Some(from)
+            || expected.is_some_and(|expected| {
+                server.service != expected.service
+                    || server.yt_profile != expected.yt_profile
+                    || server.yt_anonymous != expected.yt_anonymous
+                    || server.user_id != expected.user_id
+            })
+        {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
                 "the credential changed while it was being refreshed",
             ));
         }
-        server.access_token = Some(secret);
-        if server.user_id.is_none() {
-            server.user_id = fallback_user_id;
-        }
-        let token = server.access_token.clone();
-        let user = server.user_id.clone();
-        let mut saved = config::SavedServer::from_music_server(&server);
-        let mut live = server.clone();
-        self.mutate(move |sources| {
-            match sources
-                .servers
-                .iter_mut()
-                .find(|entry| entry.id == saved.id)
+        let user = server.user_id.or(fallback_user_id);
+        // Settings can change after the row is read. Refresh only the credential fields.
+        self.mutate(|sources| {
+            if sources.active.server_id() == Some(server_id)
+                && let Some(live) = sources.server.as_mut()
             {
-                Some(existing) => {
-                    saved.account = existing.account.clone();
-                    live.account = existing.account.clone();
-                    *existing = saved;
-                }
-                None => sources.servers.push(saved),
-            }
-            if sources.active.server_id() == Some(server_id) {
-                sources.server = Some(live);
+                live.access_token = Some(secret.clone());
+                live.user_id.clone_from(&user);
             }
         })
         .await?;
         self.db
-            .set_server_credentials(server_id, token.as_deref(), user.as_deref())
+            .set_server_credentials(server_id, Some(&secret), user.as_deref())
             .await
             .map_err(db_error)?;
         self.session.invalidate(Table::Servers);
@@ -2370,6 +2379,7 @@ impl SourceService {
             let mut ticker = tokio::time::interval(Duration::from_secs(300));
             let mut since_spotify = 0u32;
             let mut since_client_version = 0u32;
+            let mut browser = BrowserFollow::default();
             loop {
                 ticker.tick().await;
                 if service.session.offline().offline_mode() {
@@ -2379,7 +2389,7 @@ impl SourceService {
                     service.refresh_ytmusic_client_version().await;
                 }
                 since_client_version = (since_client_version + 1) % 12;
-                service.rotate_ytmusic().await;
+                service.rotate_ytmusic(&mut browser).await;
                 since_spotify += 1;
                 if since_spotify >= 6 {
                     since_spotify = 0;
@@ -2398,20 +2408,96 @@ impl SourceService {
         }
     }
 
-    async fn rotate_ytmusic(&self) {
-        let Some((cookies, id)) = ytmusic_rotation(&*self.snapshot().await) else {
+    async fn rotate_ytmusic(&self, browser: &mut BrowserFollow) {
+        let sources = self.snapshot().await;
+        let (Some(server), Some((stored, id))) = (&sources.server, ytmusic_rotation(&sources))
+        else {
             return;
         };
-        match server::ytmusic::verify_session_keepalive::tick(&cookies).await {
-            Ok(Some(rotated)) => {
-                let user = server::ytmusic::derive_user_id(&rotated);
-                if let Err(error) = self.refresh_credentials(&id, &cookies, rotated, user).await {
-                    tracing::warn!(%error, "storing rotated YouTube Music cookies failed");
-                }
+        let followed = match server.yt_profile.as_deref() {
+            Some(profile) => Self::follow_browser(browser, &id, profile, &stored).await,
+            None => None,
+        };
+        let candidate = followed.as_ref().and_then(|read| {
+            let account = ytmusic_account(server);
+            server::ytmusic::cookies::renewed_since(&account, &stored, &read.cookies)
+                .then_some(read.cookies.as_str())
+        });
+        let (renewed, checked) = verified_ytmusic_renewal(
+            &stored,
+            candidate,
+            server::provider::check_ytmusic_session,
+            server::ytmusic::verify_session_keepalive::tick,
+        )
+        .await;
+        let mut credential = cookie_digest(&stored);
+        if let Some(cookies) = renewed.filter(|cookies| *cookies != stored) {
+            credential = cookie_digest(&cookies);
+            let user = server::ytmusic::derive_user_id(&cookies);
+            if let Err(error) = self
+                .refresh_credentials_matching(&id, &stored, cookies, user, Some(server))
+                .await
+            {
+                tracing::debug!(%error, "storing renewed YouTube Music cookies failed");
+                return;
             }
-            Ok(None) => {}
-            Err(error) => tracing::debug!(%error, "YouTube Music keepalive failed"),
         }
+        // A later provisioning is a new comparison even when the browser did not write.
+        if checked && let Some(read) = followed {
+            browser.seen.insert(
+                id,
+                BrowserReadMarker {
+                    profile: read.profile,
+                    written: read.written,
+                    credential,
+                },
+            );
+        }
+    }
+
+    /// Keep a browser-imported session in step with the browser's cookie store.
+    #[cfg(not(target_os = "android"))]
+    async fn follow_browser(
+        follower: &mut BrowserFollow,
+        id: &str,
+        profile: &str,
+        stored: &str,
+    ) -> Option<BrowserRead> {
+        let credential = cookie_digest(stored);
+        let last = follower.last_read(id, profile, credential);
+        let profile_id = profile.to_owned();
+        let result = follower
+            .read(id, profile, credential, move || async move {
+                server::ytmusic::browser_sessions::import_if_changed(
+                    &profile_id,
+                    &server::cookies::scratch_dir(),
+                    last,
+                )
+                .await
+            })
+            .await?;
+        match result {
+            Ok(Some((written, cookies))) => Some(BrowserRead {
+                cookies,
+                profile: profile.to_owned(),
+                written,
+            }),
+            Ok(None) => None,
+            Err(error) => {
+                tracing::debug!(%error, "reading the browser's YouTube Music session failed");
+                None
+            }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    async fn follow_browser(
+        _: &mut BrowserFollow,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Option<BrowserRead> {
+        None
     }
 
     async fn refresh_spotify(&self) {
@@ -2465,6 +2551,142 @@ fn replays_on(served: &Sources, now: &Sources) -> bool {
         }
         (config::MusicService::YtMusic, None) => false,
         _ => before.access_token == after.access_token,
+    }
+}
+
+/// Verify a browser candidate before it can replace the stored session.
+async fn verified_ytmusic_renewal(
+    stored: &str,
+    candidate: Option<&str>,
+    check: impl AsyncFn(&str) -> server::ytmusic::SessionCheck,
+    tick: impl AsyncFn(&str) -> Result<Option<String>, String>,
+) -> (Option<String>, bool) {
+    use server::ytmusic::SessionCheck;
+    let mut checked = true;
+    if let Some(candidate) = candidate {
+        let verify = async {
+            let renewed = tick(candidate)
+                .await?
+                .unwrap_or_else(|| candidate.to_owned());
+            match check(&renewed).await {
+                SessionCheck::Valid => Ok(Some(renewed)),
+                SessionCheck::SignedOut => Ok(None),
+                SessionCheck::Unknown(error) => Err(error),
+            }
+        };
+        match tokio::time::timeout(KEEPALIVE_TIMEOUT, verify).await {
+            Ok(Ok(Some(renewed))) => return (Some(renewed), true),
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "could not verify the browser's YouTube Music session");
+                checked = false;
+            }
+            Err(_) => {
+                tracing::debug!("verifying the browser's YouTube Music session timed out");
+                checked = false;
+            }
+        }
+    }
+    let renewal = tokio::time::timeout(KEEPALIVE_TIMEOUT, tick(stored))
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()))
+        .inspect_err(|error| tracing::debug!(%error, "YouTube Music keepalive failed"))
+        .unwrap_or_default();
+    (renewal, checked)
+}
+
+fn cookie_digest(cookies: &str) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(cookies.as_bytes()).into()
+}
+
+struct BrowserRead {
+    cookies: String,
+    profile: String,
+    written: std::time::SystemTime,
+}
+
+#[cfg_attr(target_os = "android", allow(dead_code))]
+struct BrowserReadMarker {
+    profile: String,
+    written: std::time::SystemTime,
+    credential: [u8; 32],
+}
+
+#[derive(Default)]
+struct BrowserFollow {
+    seen: HashMap<String, BrowserReadMarker>,
+    #[cfg(not(target_os = "android"))]
+    pending: HashMap<String, BrowserImport>,
+}
+
+#[cfg(not(target_os = "android"))]
+type BrowserImportResult =
+    Result<Option<(std::time::SystemTime, String)>, server::ytmusic::browser_sessions::ImportError>;
+
+#[cfg(not(target_os = "android"))]
+struct BrowserImport {
+    source: String,
+    credential: [u8; 32],
+    task: tokio::task::JoinHandle<BrowserImportResult>,
+}
+
+#[cfg(not(target_os = "android"))]
+impl BrowserFollow {
+    fn last_read(
+        &self,
+        source: &str,
+        profile: &str,
+        credential: [u8; 32],
+    ) -> Option<std::time::SystemTime> {
+        self.seen
+            .get(source)
+            .filter(|read| read.profile == profile && read.credential == credential)
+            .map(|read| read.written)
+    }
+
+    async fn read<F: Future<Output = BrowserImportResult> + Send + 'static>(
+        &mut self,
+        source: &str,
+        profile: &str,
+        credential: [u8; 32],
+        start: impl FnOnce() -> F,
+    ) -> Option<BrowserImportResult> {
+        self.pending
+            .retain(|key, pending| key == profile || !pending.task.is_finished());
+        if let Some(pending) = self.pending.get(profile) {
+            if !pending.task.is_finished() {
+                return None;
+            }
+            if pending.source != source || pending.credential != credential {
+                self.pending.remove(profile);
+            }
+        }
+        // A stalled Keychain request for one profile leaves room for another.
+        // Bound the total too: a blocked read cannot safely be cancelled.
+        if !self.pending.contains_key(profile) && self.pending.len() >= 2 {
+            return None;
+        }
+        let pending = self
+            .pending
+            .entry(profile.to_owned())
+            .or_insert_with(|| BrowserImport {
+                source: source.to_owned(),
+                credential,
+                task: tokio::spawn(start()),
+            });
+        match tokio::time::timeout(Duration::from_secs(10), &mut pending.task).await {
+            Ok(result) => {
+                self.pending.remove(profile);
+                result
+                    .inspect_err(|error| tracing::debug!(%error, "browser import task failed"))
+                    .ok()
+            }
+            Err(_) => {
+                tracing::debug!("browser import still running; continuing credential upkeep");
+                None
+            }
+        }
     }
 }
 
@@ -2883,6 +3105,271 @@ mod tests {
         assert_eq!(answer.as_deref(), Some(RENEWED));
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         assert_eq!(upstream.recoveries(), 1);
+    }
+
+    #[test]
+    fn a_placeholder_account_follows_its_own_browser_session_only() {
+        let mut sources = youtube_music(false);
+        let server = sources.server.as_mut().expect("server");
+        server.user_id = Some("me".into());
+        let account = ytmusic_account(server);
+        let follows = |browser: &str| {
+            server::ytmusic::cookies::renewed_since(&account, "SAPISID=leftover", browser)
+        };
+
+        assert!(follows(RENEWED));
+        assert!(!follows("SAPISID=someone-else; __Secure-1PSIDTS=fresh"));
+        assert!(!follows("__Secure-1PSIDTS=fresh"));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_browser_read_belongs_to_the_profile_and_credential_it_compared() {
+        let mut browser = BrowserFollow::default();
+        let credential = cookie_digest("stored");
+        let written = std::time::SystemTime::UNIX_EPOCH;
+        browser.seen.insert(
+            "yt".into(),
+            BrowserReadMarker {
+                profile: "Default".into(),
+                written,
+                credential,
+            },
+        );
+
+        assert_eq!(
+            browser.last_read("yt", "Default", credential),
+            Some(written)
+        );
+        assert_eq!(browser.last_read("yt-second", "Default", credential), None);
+        assert_eq!(browser.last_read("yt", "Other", credential), None);
+        assert_eq!(
+            browser.last_read("yt", "Default", cookie_digest("different")),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_browser_renewal_must_pass_keepalive_and_session_verification() {
+        use server::ytmusic::SessionCheck;
+
+        let (renewed, checked) = verified_ytmusic_renewal(
+            "stored",
+            Some("candidate"),
+            async |_| unreachable!("failed keepalive must not verify the candidate"),
+            async |jar| {
+                if jar == "candidate" {
+                    Err("HTTP 401".into())
+                } else {
+                    Ok(None)
+                }
+            },
+        )
+        .await;
+        assert_eq!((renewed, checked), (None, false));
+
+        let (renewed, checked) = verified_ytmusic_renewal(
+            "stored",
+            Some("candidate"),
+            async |_| SessionCheck::Unknown("unavailable".into()),
+            async |_| Ok(None),
+        )
+        .await;
+        assert_eq!((renewed, checked), (None, false));
+
+        let (renewed, checked) = verified_ytmusic_renewal(
+            "stored",
+            Some("candidate"),
+            async |_| SessionCheck::SignedOut,
+            async |_| Ok(None),
+        )
+        .await;
+        assert_eq!((renewed, checked), (None, true));
+
+        let (renewed, checked) = verified_ytmusic_renewal(
+            "stored",
+            Some("candidate"),
+            async |jar| {
+                assert_eq!(jar, "rotated");
+                SessionCheck::Valid
+            },
+            async |_| Ok(Some("rotated".into())),
+        )
+        .await;
+        assert_eq!((renewed.as_deref(), checked), (Some("rotated"), true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_renewal_that_times_out_falls_back_to_the_stored_session() {
+        for stall_in_check in [false, true] {
+            let started = tokio::time::Instant::now();
+            let (renewed, checked) = verified_ytmusic_renewal(
+                "stored",
+                Some("candidate"),
+                async |_| std::future::pending().await,
+                async |jar| match jar {
+                    "candidate" if stall_in_check => Ok(None),
+                    "candidate" => std::future::pending().await,
+                    "stored" => Ok(Some("stored-renewed".into())),
+                    _ => unreachable!("unexpected input"),
+                },
+            )
+            .await;
+            assert_eq!(renewed.as_deref(), Some("stored-renewed"));
+            assert!(!checked);
+            assert!((KEEPALIVE_TIMEOUT..KEEPALIVE_TIMEOUT * 2).contains(&started.elapsed()));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_browser_renewal_cannot_replace_the_session_for_another_profile() {
+        let fixture = signed_in(Arc::new(FakeUpstream::recovering_to(None))).await;
+        let import = |profile: &str| {
+            fixture.sources.store_credentials(
+                CredentialProvision {
+                    server_id: "yt".into(),
+                    secret: "SAPISID=leftover".into(),
+                    user_id: None,
+                    browser: Some("chrome".into()),
+                },
+                Some(profile.to_owned()),
+            )
+        };
+        import("Default").await.expect("import the first profile");
+        let first = fixture.db.load_server("yt").await.unwrap().unwrap();
+        import("Other").await.expect("import the second profile");
+        let second = fixture.db.load_server("yt").await.unwrap().unwrap();
+        let renew = |snapshot| {
+            fixture.sources.refresh_credentials_matching(
+                "yt",
+                "SAPISID=leftover",
+                RENEWED.into(),
+                None,
+                Some(snapshot),
+            )
+        };
+        let error = renew(&first).await.expect_err("the profile changed");
+        assert_eq!(error.code, ErrorCode::Conflict);
+        assert_eq!(fixture.token().await.as_deref(), Some("SAPISID=leftover"));
+        renew(&second)
+            .await
+            .expect("still following the second profile");
+        assert_eq!(fixture.token().await.as_deref(), Some(RENEWED));
+    }
+
+    #[tokio::test]
+    async fn a_credential_refresh_preserves_the_current_browser_setting() {
+        let fixture = signed_in(Arc::new(FakeUpstream::recovering_to(None))).await;
+        let before = fixture.db.load_server("yt").await.unwrap().unwrap();
+        fixture
+            .sources
+            .set_source_settings(
+                "yt",
+                vec![api::FieldValue {
+                    key: crate::services::BROWSER.into(),
+                    value: "brave".into(),
+                }],
+            )
+            .await
+            .expect("change the browser");
+        fixture
+            .sources
+            .refresh_credentials_matching(
+                "yt",
+                "SAPISID=leftover",
+                RENEWED.into(),
+                None,
+                Some(&before),
+            )
+            .await
+            .expect("refresh the credential");
+
+        let snapshot = fixture.sources.snapshot().await;
+        assert_eq!(
+            snapshot.find_saved_server("yt").unwrap().yt_browser,
+            Some(config::Browser::Brave)
+        );
+        let live = snapshot.server.as_ref().unwrap();
+        assert_eq!(live.yt_browser, Some(config::Browser::Brave));
+        assert_eq!(live.access_token.as_deref(), Some(RENEWED));
+        let saved = fixture.db.load_server("yt").await.unwrap().unwrap();
+        assert_eq!(saved.yt_browser, Some(config::Browser::Brave));
+        assert_eq!(saved.access_token.as_deref(), Some(RENEWED));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_browser_import_yields_to_upkeep_and_is_read_once() {
+        let mut browser = BrowserFollow::default();
+        let written = std::time::SystemTime::UNIX_EPOCH;
+        let credential = cookie_digest("stored");
+        let (unblock, blocked) = tokio::sync::oneshot::channel();
+        assert!(
+            browser
+                .read("yt", "Default", credential, || async move {
+                    blocked.await.expect("release import");
+                    Ok(Some((written, "renewed".into())))
+                })
+                .await
+                .is_none()
+        );
+        let duplicates = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let must_not_start = || {
+            let duplicates = Arc::clone(&duplicates);
+            async move {
+                duplicates.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            }
+        };
+        assert!(
+            browser
+                .read("yt", "Default", credential, must_not_start)
+                .await
+                .is_none()
+        );
+        assert_eq!(
+            browser
+                .read("yt", "Other", credential, || async move {
+                    Ok(Some((written, "other".into())))
+                })
+                .await,
+            Some(Ok(Some((written, "other".into()))))
+        );
+        unblock.send(()).expect("import still waiting");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(
+            browser
+                .read("yt", "Default", credential, must_not_start)
+                .await,
+            Some(Ok(Some((written, "renewed".into()))))
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(duplicates.load(Ordering::SeqCst), 0);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[tokio::test(start_paused = true)]
+    async fn a_late_browser_import_is_discarded_after_credentials_change() {
+        let mut browser = BrowserFollow::default();
+        let written = std::time::SystemTime::UNIX_EPOCH;
+        assert!(
+            browser
+                .read("yt", "Default", cookie_digest("old"), || async move {
+                    tokio::time::sleep(Duration::from_secs(11)).await;
+                    Ok(Some((written, "stale".into())))
+                })
+                .await
+                .is_none()
+        );
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(
+            browser
+                .read("yt", "Default", cookie_digest("new"), || async move {
+                    Ok(Some((written, "current".into())))
+                })
+                .await,
+            Some(Ok(Some((written, "current".into()))))
+        );
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 //! Signing in with the YouTube session a browser on this machine already holds.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use config::Browser;
 
@@ -94,6 +94,30 @@ impl std::fmt::Display for ImportError {
             ),
         }
     }
+}
+
+/// Read a changed store, keeping filesystem discovery off the async runtime.
+pub async fn import_if_changed(
+    id: &str,
+    scratch: &Path,
+    last_read: Option<SystemTime>,
+) -> Result<Option<(SystemTime, String)>, ImportError> {
+    let id = id.to_owned();
+    let (profile, written) = tokio::task::spawn_blocking(move || {
+        let profile = profiles::browser_profiles()
+            .into_iter()
+            .find(|profile| profile.id() == id)?;
+        let written = profiles::store_modified(&profile)?;
+        Some((profile, written))
+    })
+    .await
+    .map_err(|error| ImportError::CookiesUnreadable(error.to_string()))?
+    .ok_or(ImportError::ProfileGone)?;
+    if last_read == Some(written) {
+        return Ok(None);
+    }
+    let header = session_of(&profile, scratch).await?;
+    Ok(Some((written, header)))
 }
 
 pub async fn import(id: &str, scratch: &Path) -> Result<(Browser, String), ImportError> {
