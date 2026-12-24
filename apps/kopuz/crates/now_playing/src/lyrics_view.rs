@@ -1,7 +1,9 @@
 //! The lyrics tab: plain words, or the synced view that follows the playhead line by line.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::{Range, RangeInclusive};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use api::{LyricLineView, LyricsView as LyricsSource};
@@ -9,13 +11,14 @@ use components::format::t;
 use components::lyric_line::{BLURRED_INK, sung_ink};
 use components::{EmptyState, LyricLine, icons, motion, style};
 use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::scroll::ScrollbarHandle;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, ease_out_quint,
-    point, px, relative, rems,
+    Animation, AnimationExt as _, App, AppContext as _, Bounds, Context, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle,
+    SharedString, Size, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
+    ease_out_quint, point, px, relative, rems,
 };
 use store::{ConfigModel, PlayerModel, Playhead};
 
@@ -376,6 +379,36 @@ struct Slide {
     duration: Duration,
 }
 
+/// The scroll offset as the scrollbar moves it, remembering that the reader took hold of it.
+#[derive(Clone, Default)]
+struct BarHandle {
+    scroll: ScrollHandle,
+    grabbed: Rc<Cell<bool>>,
+}
+
+impl ScrollbarHandle for BarHandle {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.scroll.viewport_bounds()
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        self.scroll.offset()
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        self.grabbed.set(true);
+        self.scroll.set_offset(offset);
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        self.scroll.content_size()
+    }
+
+    fn start_drag(&self) {
+        self.grabbed.set(true);
+    }
+}
+
 /// The lyrics tab: the words for what is playing, and the sync that follows them.
 pub struct LyricsView {
     lyrics: Lyrics,
@@ -388,6 +421,7 @@ pub struct LyricsView {
     /// The last lookup failed because the daemon was gone, so a reconnect asks again.
     stranded: bool,
     scroll: ScrollHandle,
+    bar: BarHandle,
     auto_sync: bool,
     active: Option<usize>,
     /// The lines lit alongside the active one, as last drawn.
@@ -432,6 +466,7 @@ impl LyricsView {
             }),
         ];
         let ask = Ask::of(config.read(cx));
+        let bar = BarHandle::default();
         let mut view = Self {
             lyrics: Lyrics::Idle,
             key: None,
@@ -439,7 +474,8 @@ impl LyricsView {
             upgrade_gen: 0,
             ask,
             stranded: false,
-            scroll: ScrollHandle::new(),
+            scroll: bar.scroll.clone(),
+            bar,
             auto_sync: true,
             active: None,
             lit: Vec::new(),
@@ -955,6 +991,11 @@ impl Render for LyricsView {
             0.0
         };
         let time = lyric_time(cx);
+        // Following would write over the drag in this very draw.
+        if self.bar.grabbed.take() {
+            self.auto_sync = false;
+            self.slide = None;
+        }
 
         let (mut active, mut lit, mut anchor) = (None, Vec::new(), None);
         if let Lyrics::Synced { lines, main } = &self.lyrics {
@@ -1157,7 +1198,7 @@ impl Render for LyricsView {
             .size_full()
             .child(body)
             .when(scrollable, |panel| {
-                panel.child(components::scroll::bar("lyrics-scrollbar", &self.scroll))
+                panel.child(components::scroll::bar("lyrics-scrollbar", &self.bar))
             })
             .when(scrollable && has_overflow && !self.auto_sync, |panel| {
                 panel.child(
@@ -1492,5 +1533,39 @@ mod tests {
             1,
             "a tick inside the same line leaves the list alone"
         );
+    }
+
+    #[gpui_kit::test]
+    fn dragging_the_scrollbar_pauses_the_following(cx: &mut gpui_kit::TestAppContext) {
+        use crate::playhead_tests::boot;
+        use gpui_kit::{Modifiers, MouseButton};
+        boot(cx);
+        let (view, cx) = cx.add_window_view(|window, cx| LyricsView::new(true, window, cx));
+        let words = vec!["la"; 400].join("\n");
+        view.update(cx, |view, cx| {
+            view.lyrics = Lyrics::Plain(words.into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // The bar only shows itself once the words have moved, as they do while followed.
+        view.update(cx, |view, cx| {
+            view.scroll.set_offset(point(px(0.), px(-1.)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert!(view.auto_sync));
+
+        let bounds = view.read_with(cx, |view, _| view.scroll.bounds());
+        let grip = point(bounds.right() - px(6.), bounds.top() + px(12.));
+        let drop = point(grip.x, bounds.center().y);
+        cx.simulate_mouse_move(grip, None, Modifiers::default());
+        cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(drop, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+
+        view.read_with(cx, |view, _| {
+            assert!(!view.auto_sync, "the reader holds the scroll now");
+            assert!(view.scroll.offset().y < px(-100.), "the words moved");
+        });
     }
 }
