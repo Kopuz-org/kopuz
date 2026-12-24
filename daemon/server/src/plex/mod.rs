@@ -507,7 +507,7 @@ impl PlexClient {
 
 /// Official Plex.tv PIN OAuth sign-in (`POST /api/v2/pins?strong=true` → `app.plex.tv/auth`).
 /// Requires no developer client secret; opens the Plex sign-in page in the user's browser and
-/// polls until Plex returns an `authToken` (`X-Plex-Token`).
+/// polls until Plex returns an `authToken`, then answers with the token the server itself takes.
 pub mod signin {
     use std::time::{Duration, Instant};
 
@@ -515,10 +515,14 @@ pub mod signin {
 
     const PINS_URL: &str = "https://plex.tv/api/v2/pins";
     const AUTH_BASE: &str = "https://app.plex.tv/auth#?";
+    const RESOURCES_URL: &str = "https://plex.tv/api/v2/resources";
 
     #[cfg(not(target_os = "android"))]
-    pub async fn launch_signin_and_extract(timeout: Duration) -> Result<String, String> {
-        authorize_with(timeout, |url| {
+    pub async fn launch_signin_and_extract(
+        server_url: &str,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        authorize_with(server_url, timeout, |url| {
             crate::open_url::open_url(url)
                 .map_err(|err| format!("couldn't open the browser: {err}"))
         })
@@ -526,6 +530,7 @@ pub mod signin {
     }
 
     pub async fn authorize_with(
+        server_url: &str,
         timeout: Duration,
         open: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<String, String> {
@@ -600,9 +605,57 @@ pub mod signin {
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
             {
-                return Ok(token.to_string());
+                return Ok(server_token(&http, server_url, &client_id, token)
+                    .await
+                    .unwrap_or_else(|| token.to_string()));
             }
         }
+    }
+
+    /// The token of `server_url` for this account: a server someone else shared takes only the one plex.tv lists for it.
+    async fn server_token(
+        http: &reqwest::Client,
+        server_url: &str,
+        client_id: &str,
+        account_token: &str,
+    ) -> Option<String> {
+        let json = async |request: reqwest::RequestBuilder| -> Result<Value, reqwest::Error> {
+            request
+                .header("Accept", "application/json")
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await
+        };
+        let failed = |error: reqwest::Error| {
+            tracing::warn!(error = %error.without_url(), "could not look up the Plex server's own token");
+        };
+        let identity = format!("{}/identity", server_url.trim_end_matches('/'));
+        let identity = json(http.get(identity)).await.map_err(failed).ok()?;
+        let machine_id = identity
+            .pointer("/MediaContainer/machineIdentifier")?
+            .as_str()?;
+        let resources = json(
+            http.get(RESOURCES_URL)
+                .query(&[("includeHttps", "1")])
+                .header("X-Plex-Product", "Kopuz")
+                .header("X-Plex-Client-Identifier", client_id)
+                .header("X-Plex-Token", account_token),
+        )
+        .await
+        .map_err(failed)
+        .ok()?;
+        access_token(&resources, machine_id)
+    }
+
+    pub(super) fn access_token(resources: &Value, machine_id: &str) -> Option<String> {
+        resources
+            .as_array()?
+            .iter()
+            .find(|resource| super::text(resource, "clientIdentifier") == Some(machine_id))
+            .and_then(|resource| super::text(resource, "accessToken"))
+            .map(str::to_string)
     }
 }
 
@@ -725,5 +778,18 @@ mod tests {
         assert_eq!(album.artist, "Various Artists");
         assert_eq!(album.artist_id.as_deref(), Some("1"));
         assert_eq!((album.year, album.genre.as_str()), (2001, "Rock, Pop"));
+    }
+
+    #[test]
+    fn a_shared_server_signs_in_with_its_own_token() {
+        let resources = serde_json::json!([
+            { "clientIdentifier": "mine", "accessToken": "a", "owned": true },
+            { "clientIdentifier": "shared", "accessToken": "b", "owned": false },
+            { "clientIdentifier": "phone", "accessToken": null }
+        ]);
+        let token = |machine_id| signin::access_token(&resources, machine_id);
+        assert_eq!(token("shared").as_deref(), Some("b"));
+        assert_eq!(token("phone"), None);
+        assert_eq!(token("unknown"), None);
     }
 }

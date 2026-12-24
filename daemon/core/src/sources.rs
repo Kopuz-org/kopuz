@@ -1586,9 +1586,12 @@ impl SourceService {
                     )
                 }
                 config::MusicService::Plex => {
-                    let secret = server::plex::signin::launch_signin_and_extract(SIGNIN_TIMEOUT)
-                        .await
-                        .map_err(ApiError::internal)?;
+                    let secret = server::plex::signin::launch_signin_and_extract(
+                        &server.url,
+                        SIGNIN_TIMEOUT,
+                    )
+                    .await
+                    .map_err(ApiError::internal)?;
                     let machine_id = server::plex::PlexClient::new(&server.url, &secret)
                         .ping()
                         .await
