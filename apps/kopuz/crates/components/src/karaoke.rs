@@ -438,21 +438,24 @@ impl Element for KaraokeText {
         let masks = self.masks(&rows, height);
         // The solid fill uses the layer shaped in prepaint; each feather step gets one of its own.
         let mut layers: Vec<(f32, Vec<WrappedLine>)> = Vec::new();
-        for (mask, alpha) in masks {
-            if alpha >= 1. {
-                paint(&self.bright, mask, window, cx);
-                continue;
-            }
-            let index = match layers.iter().position(|(held, _)| *held == alpha) {
-                Some(index) => index,
-                None => {
-                    let lines = self.shape(self.color.alpha(self.color.a * alpha), window);
-                    layers.push((alpha, lines));
-                    layers.len() - 1
+        // GPUI's own layer for a line ignores its alignment, so centered sung text could land under the dim.
+        window.paint_layer(text_bounds, |window| {
+            for (mask, alpha) in masks {
+                if alpha >= 1. {
+                    paint(&self.bright, mask, window, cx);
+                    continue;
                 }
-            };
-            paint(&layers[index].1, mask, window, cx);
-        }
+                let index = match layers.iter().position(|(held, _)| *held == alpha) {
+                    Some(index) => index,
+                    None => {
+                        let lines = self.shape(self.color.alpha(self.color.a * alpha), window);
+                        layers.push((alpha, lines));
+                        layers.len() - 1
+                    }
+                };
+                paint(&layers[index].1, mask, window, cx);
+            }
+        });
     }
 }
 
