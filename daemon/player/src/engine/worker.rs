@@ -400,7 +400,9 @@ fn run(
             //    side subframes that exceed Symphonia's `read_bits_leq32` bit reader.
             // 2) Backwards-compatible HE-AAC streams (base AAC-LC <= 24 kHz carrying implicit
             //    EXT_SBR_DATA in ID_FIL) where Symphonia discards the SBR high-frequency band.
-            let upgrade = if is_32bit_stereo_flac(&opened.audio_params) {
+            // Symphonia plays the first as loud noise, so without ffmpeg it is refused.
+            let flac32 = is_32bit_stereo_flac(&opened.audio_params);
+            let upgrade = if flac32 {
                 Some((crate::ffmpeg::PcmCodec::S32Le, "FLAC", Some(32)))
             } else if is_implicit_sbr_aac(&opened.audio_params) {
                 Some((crate::ffmpeg::PcmCodec::F32Le, "HE-AAC", None))
@@ -408,7 +410,7 @@ fn run(
                 None
             };
             if let Some((pcm_codec, label, bits)) = upgrade
-                && crate::ffmpeg::is_available()
+                && (flac32 || crate::ffmpeg::is_available())
                 && let Some(reclaim_handle) = reclaim.as_ref()
             {
                 let original_rate = opened.source_sample_rate;
@@ -442,6 +444,7 @@ fn run(
                             );
                             upgraded
                         }
+                        Err(wav_err) if flac32 => return fail(flac32_failure(&wav_err.message)),
                         Err(wav_err) => {
                             tracing::warn!(
                                 token,
@@ -455,6 +458,7 @@ fn run(
                         tracing::debug!(token, "ffmpeg decode upgrade cancelled");
                         return;
                     }
+                    Err(err) if flac32 => return fail(flac32_failure(&err)),
                     Err(err) => {
                         tracing::warn!(
                             token,
@@ -464,6 +468,8 @@ fn run(
                         opened
                     }
                 }
+            } else if flac32 {
+                return fail(flac32_failure(&"the stream cannot be read twice"));
             } else {
                 opened
             }
@@ -1313,10 +1319,17 @@ pub(crate) fn is_he_aac_extra_data(extra: &[u8]) -> bool {
 
 /// 32-bit stereo FLAC frames with LeftSide/MidSide/RightSide channel coding use
 /// 33-bit side subframes that overflow Symphonia 0.6's 32-bit `read_bits_leq32`.
+/// Only two-channel streams can be side-coded.
 fn is_32bit_stereo_flac(params: &AudioCodecParameters) -> bool {
     params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_FLAC
         && params.bits_per_sample == Some(32)
-        && params.channels.as_ref().is_some_and(|c| c.count() >= 2)
+        && params.channels.as_ref().is_some_and(|c| c.count() == 2)
+}
+
+fn flac32_failure(reason: &dyn std::fmt::Display) -> Failure {
+    Failure::from(format!(
+        "32-bit stereo FLAC needs ffmpeg to decode: {reason}"
+    ))
 }
 
 /// Backwards-compatible HE-AAC streams signal AAC-LC at half rate (<= 24 kHz)

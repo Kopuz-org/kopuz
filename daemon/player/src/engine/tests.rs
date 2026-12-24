@@ -1481,6 +1481,39 @@ fn factory_error_reports_and_keeps_prior_audio() {
     engine.shutdown();
 }
 
+/// Symphonia probes 32-bit stereo FLAC but decodes its side channel as noise.
+#[test]
+fn a_32bit_stereo_flac_ffmpeg_cannot_convert_is_refused() {
+    let (_sink, engine) = spawn_engine();
+    let mut bytes = b"fLaC\x80\x00\x00\x22".to_vec();
+    bytes.extend([0x10, 0x00, 0x10, 0x00, 0, 0, 0, 0, 0, 0]);
+    // 48 kHz (20 bits), 2 channels (3), 32 bits (5), 4096 samples (36), no MD5.
+    let packed: u64 = (48_000 << 44) | (1 << 41) | (31 << 36) | 4_096;
+    bytes.extend(packed.to_be_bytes());
+    bytes.extend([0; 16]);
+    // One left/side frame header, its CRC, and an empty body.
+    bytes.extend([0xFF, 0xF8, 0xCA, 0x8E, 0x00, 0xe0]);
+    bytes.extend([0; 64]);
+    // A stream that cannot be read twice never reaches ffmpeg.
+    let factory: SourceFactory = Box::new(move || {
+        Ok(crate::decoder::from_stream_with_hint(
+            std::io::Cursor::new(bytes),
+            "flac",
+        ))
+    });
+
+    let failure = try_load_with(
+        &engine,
+        1,
+        factory,
+        Duration::from_secs(1),
+        Transition::Immediate,
+    )
+    .expect_err("refused");
+    assert!(failure.message.contains("ffmpeg"), "{failure}");
+    engine.shutdown();
+}
+
 #[test]
 fn a_source_that_cannot_open_fails_by_what_kept_it_shut() {
     let (_sink, engine) = spawn_engine();
