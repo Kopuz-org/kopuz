@@ -275,7 +275,7 @@ QtObject {
             const source = pin.kind === "playlist" ? Store.playlists.find(match)
                 : pin.kind === "album" ? byId.get(pin.id) || jump.find(match) || added.find(match)
                 : pin.kind === "artist" ? artists.find(item => item.key === pin.id) : null
-            add("pin", "p:" + pin.kind + ":" + pin.id, pin, glyph(pin.kind), source?.artwork)
+            add("pin", "p:" + pin.kind + ":" + pin.id, Object.assign({}, pin, { title: Store.pinLabel(pin) }), glyph(pin.kind), source?.artwork)
         }
         if (daemonDial !== null) {
             for (const entry of daemonDial) {

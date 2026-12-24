@@ -717,8 +717,8 @@ QtObject {
         const context = Store.queueContext
         const playlist = context.playlist?.id
         if (playlist) {
-            const name = Store.playlists.find(item => item.id === playlist)?.name || playlist
-            return { name, open: () => Nav.open("PlaylistPage", { playlistId: playlist, title: name }) }
+            const name = Store.playlists.find(item => item.id === playlist)?.name
+            return name && { name, open: () => Nav.open("PlaylistPage", { playlistId: playlist, title: name }) }
         }
         const album = context.album?.id
         if (album) {
@@ -827,6 +827,9 @@ QtObject {
                         nav.back()
                         nav.ahead = []
                     }
+                    const kind = folder ? "folder" : "playlist"
+                    if (!catalog && Store.isPinned(kind, item.id))
+                        Store.togglePin({ kind, id: item.id })
                     if (catalog)
                         CatalogCache.pages.delete(CatalogCache.key("CATALOG_ITEM_PLAYLIST", item.id))
                     Store.loadPlaylists()

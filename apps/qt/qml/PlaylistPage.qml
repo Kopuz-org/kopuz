@@ -96,6 +96,8 @@ ScrollPage {
             if (!playlist) failure = Store.playlistsError
             return
         }
+        if (!tracks.length)
+            loaded = false
         Api.call("GetTracksByKeys", { keys: keys }, reply => {
             if (!page || mine !== page.serial)
                 return

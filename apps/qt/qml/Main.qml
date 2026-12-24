@@ -292,7 +292,10 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Ctrl+B"
-        enabled: Store.connected && UiPrefs.panelEnabled && !window.setupOpen && !window.popupOpen && !commandPalette.opened
+        // The floating panel is modal, and only application shortcuts reach past it to close it again.
+        context: Qt.ApplicationShortcut
+        enabled: Store.connected && UiPrefs.panelEnabled && !window.setupOpen
+            && (!window.popupOpen || libraryPopup.visible && Nav.openPopups === 1) && !commandPalette.opened
         onActivated: window.toggleLibrary()
     }
     readonly property bool hasLibraryRows: (UiPrefs.values.pins && Store.pins.length > 0)

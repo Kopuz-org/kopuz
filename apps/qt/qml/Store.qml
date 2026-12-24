@@ -1070,7 +1070,11 @@ Item {
     }
 
     function rowLabel(row) {
-        return row.kind === "folder" ? row.folder.name : row.kind === "playlist" ? row.playlist.name : row.pin.title
+        return row.kind === "folder" ? row.folder.name : row.kind === "playlist" ? row.playlist.name : pinLabel(row.pin)
+    }
+    function pinLabel(pin) {
+        const live = pin.kind === "playlist" ? playlists : pin.kind === "folder" ? playlistFolders : []
+        return live.find(item => item.id === pin.id)?.name || pin.title
     }
 
     function rowOpen(row) {

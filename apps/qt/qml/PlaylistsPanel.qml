@@ -211,7 +211,7 @@ PaneSurface {
                     : null
                 readonly property string iconName: Store.rowIcon(modelData)
                 readonly property string initials: panel.monogram(title)
-                readonly property bool showInitials: panel.collapsed && !art && !modelData.folder && !pin && iconName === "playlist" && initials.length > 0
+                readonly property bool showInitials: panel.collapsed && !row.art && !modelData.folder && !pin && iconName === "playlist" && initials.length > 0
                 readonly property string dragKind: pin ? "panel-pin" : "panel-entry"
                 width: list.width
                 Component.onCompleted: if (covers) panel.fetchArt(pin)
