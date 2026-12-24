@@ -1,4 +1,3 @@
-mod completions;
 mod watch;
 
 use std::io::{self, Read, Write};
@@ -8,12 +7,44 @@ use api::{ApiError, FieldValue, KopuzApi, LoopMode, PlayerCommand};
 use clap::{Args, CommandFactory as _, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-pub use completions::Shell;
+pub use clap_complete::Shell;
 pub use watch::run_watch;
 
-pub fn write_completions(shell: Shell, out: impl Write) -> io::Result<()> {
-    let cmd = Cli::command();
-    completions::generate(shell, &cmd, out)
+pub fn write_completions(shell: Shell, mut out: impl Write) -> io::Result<()> {
+    // `generate` panics when a write fails, as it does once the reader has closed the pipe.
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut Cli::command(), "kopuzctl", &mut script);
+    if shell == Shell::Fish {
+        for command in Cli::command().get_subcommands() {
+            let used = format!("__fish_kopuzctl_using_subcommand {}", command.get_name());
+            write_fish_choices(command, &used, &mut script)?;
+            for nested in command.get_subcommands() {
+                let name = nested.get_name();
+                let used = format!("{used}; and __fish_seen_subcommand_from {name}");
+                write_fish_choices(nested, &used, &mut script)?;
+            }
+        }
+    }
+    out.write_all(&script)
+}
+
+/// The words an argument takes, such as `shuffle on`, which clap's fish script leaves out.
+fn write_fish_choices(command: &clap::Command, used: &str, out: &mut Vec<u8>) -> io::Result<()> {
+    for argument in command.get_positionals() {
+        let choices: Vec<_> = argument
+            .get_possible_values()
+            .iter()
+            .map(|choice| choice.get_name().to_string())
+            .collect();
+        if !choices.is_empty() {
+            let choices = choices.join(" ");
+            writeln!(
+                out,
+                "complete -c kopuzctl -n \"{used}; and not __fish_seen_subcommand_from {choices}\" -f -a \"{choices}\""
+            )?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Parser)]
@@ -1103,10 +1134,10 @@ mod tests {
     #[test]
     fn shell_completions_cover_all_four_shells() {
         for (shell, marker) in [
-            (Shell::Bash, "complete -F _kopuzctl_completions"),
+            (Shell::Bash, "complete -F _kopuzctl"),
             (Shell::Zsh, "#compdef kopuzctl"),
             (Shell::Fish, "complete -c kopuzctl"),
-            (Shell::Powershell, "Register-ArgumentCompleter"),
+            (Shell::PowerShell, "Register-ArgumentCompleter"),
         ] {
             let mut buf = Vec::new();
             write_completions(shell, &mut buf).expect("generate completions");
@@ -1115,6 +1146,10 @@ mod tests {
             assert!(script.contains("watch"));
             assert!(script.contains("playlist"));
             assert!(script.contains("completions"));
+            assert!(script.contains("append"), "nested flags in {shell:?}");
+            if shell != Shell::PowerShell {
+                assert!(script.contains("favorites-sync"), "choices in {shell:?}");
+            }
         }
     }
 
