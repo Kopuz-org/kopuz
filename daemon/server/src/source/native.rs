@@ -97,7 +97,7 @@ pub(crate) const PLUGINS: &[Native] = &[
         manifest: manifest!(
             "plex",
             "Plex",
-            "Plex Media Server music libraries and smart playlists.",
+            "Plex Media Server music libraries.",
             ["plex"]
         ),
         open: |db, source, conn| Box::new(PlexSource::new(db, source, conn)),
