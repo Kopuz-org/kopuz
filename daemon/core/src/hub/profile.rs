@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use api::{ApiError, PluginOrigin, PrefEntry, Table};
 use config::{
@@ -7,7 +7,7 @@ use config::{
     SettingsEdit, UiEdit,
 };
 use hub_proto::v1::sync_service_client::SyncServiceClient;
-use hub_proto::v1::{GetSnapshotRequest, PutSnapshotRequest};
+use hub_proto::v1::{GetSnapshotRequest, PutSnapshotRequest, SnapshotResponse};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
@@ -147,11 +147,68 @@ struct Baseline {
     local: Profile,
 }
 
+/// How long a Marketplace plugin that failed to restore waits before the next
+/// try, so one this device can never install costs no fetch every sync.
+const PLUGIN_RETRY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// A plugin the shared profile lists that this device could not install yet.
+/// It stays in uploads, so a failed install never removes it for every device.
+struct PendingPlugin {
+    grants: Vec<String>,
+    retry_at: std::time::Instant,
+}
+
 pub(crate) struct ProfileSync {
     prefs: Arc<PrefsService>,
     sources: Arc<SourceService>,
     plugins: Arc<PluginService>,
     previous: Mutex<Option<Baseline>>,
+    pending: std::sync::Mutex<BTreeMap<String, PendingPlugin>>,
+}
+
+async fn fetch_snapshot(hub: &HubService) -> Result<SnapshotResponse, ApiError> {
+    hub.authed_channel_rpc(|channel, token| async move {
+        let req = authed_request(GetSnapshotRequest { kind: KIND.into() }, &token)?;
+        SyncServiceClient::new(channel)
+            .get_snapshot(req)
+            .await
+            .map(|r| r.into_inner())
+    })
+    .await
+}
+
+fn open_profile(
+    key: &[u8; 32],
+    aad: &[u8],
+    ciphertext: &[u8],
+    nonce: &[u8],
+) -> Result<Profile, ApiError> {
+    let bytes = crypto::decrypt_bytes(key, aad, ciphertext, nonce).map_err(|_| {
+        ApiError::new(api::ErrorCode::Conflict, "This device cannot unlock the synced profile. Import the recovery code from a device that syncs successfully.")
+    })?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| ApiError::invalid_input(format!("decoding hub profile: {error}")))
+}
+
+pub(super) async fn verify_replacement(
+    hub: &HubService,
+    user: &str,
+    candidate: &[u8; 32],
+) -> Result<(), ApiError> {
+    let snapshot = fetch_snapshot(hub).await?;
+    if !snapshot.found {
+        return Err(ApiError::invalid_input(
+            "No synced profile is available to verify the replacement key.",
+        ));
+    }
+    let key = crypto::derive_domain_key(candidate, KIND);
+    open_profile(
+        &key,
+        format!("{KIND}:{user}").as_bytes(),
+        &snapshot.ciphertext,
+        &snapshot.nonce,
+    )?;
+    Ok(())
 }
 
 impl ProfileSync {
@@ -165,7 +222,55 @@ impl ProfileSync {
             sources,
             plugins,
             previous: Mutex::new(None),
+            pending: std::sync::Mutex::new(BTreeMap::new()),
         }
+    }
+
+    fn with_pending<T>(&self, edit: impl FnOnce(&mut BTreeMap<String, PendingPlugin>) -> T) -> T {
+        edit(&mut self.pending.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Installs each listed plugin this device lacks. One that fails is kept
+    /// pending and tried again by later syncs; one that installs leaves it.
+    async fn install_plugins(&self, hub: &HubService, wanted: &BTreeMap<String, Vec<String>>) {
+        let installed = crate::plugins::installed();
+        for (id, grants) in wanted {
+            if installed.iter().any(|p| p.id == *id) {
+                self.with_pending(|pending| pending.remove(id));
+                continue;
+            }
+            match self.plugins.install(id, grants).await {
+                Ok(_) => {
+                    self.with_pending(|pending| pending.remove(id));
+                    self.sources.plugins_changed().await;
+                    hub.session.invalidate(Table::Plugins);
+                }
+                Err(error) => {
+                    tracing::warn!(plugin = %id, %error, "could not restore Marketplace plugin");
+                    self.with_pending(|pending| {
+                        pending.insert(
+                            id.clone(),
+                            PendingPlugin {
+                                grants: grants.clone(),
+                                retry_at: std::time::Instant::now() + PLUGIN_RETRY,
+                            },
+                        )
+                    });
+                }
+            }
+        }
+    }
+
+    /// Pending plugins whose wait is over.
+    fn due_plugins(&self) -> BTreeMap<String, Vec<String>> {
+        let now = std::time::Instant::now();
+        self.with_pending(|pending| {
+            pending
+                .iter()
+                .filter(|(_, p)| p.retry_at <= now)
+                .map(|(id, p)| (id.clone(), p.grants.clone()))
+                .collect()
+        })
     }
 
     async fn capture(&self, hub: &HubService) -> Result<Profile, ApiError> {
@@ -189,11 +294,21 @@ impl ProfileSync {
                 .iter()
                 .filter_map(provider)
                 .collect(),
-            plugins: crate::plugins::installed()
-                .into_iter()
-                .filter(|p| p.origin == PluginOrigin::Community && !p.system && p.sandboxed)
-                .map(|p| (p.id.clone(), p.consent()))
-                .collect(),
+            plugins: {
+                let mut plugins: BTreeMap<String, Vec<String>> = crate::plugins::installed()
+                    .into_iter()
+                    .filter(|p| p.origin == PluginOrigin::Community && !p.system && p.sandboxed)
+                    .map(|p| (p.id.clone(), p.consent()))
+                    .collect();
+                self.with_pending(|pending| {
+                    for (id, p) in pending.iter() {
+                        plugins
+                            .entry(id.clone())
+                            .or_insert_with(|| p.grants.clone());
+                    }
+                });
+                plugins
+            },
         })
     }
 
@@ -209,21 +324,9 @@ impl ProfileSync {
             })
             .collect();
         self.prefs.set(FRONTEND, entries).await?;
-        let installed = crate::plugins::installed();
-        for (id, grants) in &profile.plugins {
-            if installed.iter().any(|p| p.id == *id) {
-                continue;
-            }
-            match self.plugins.install(id, grants).await {
-                Ok(_) => {
-                    self.sources.plugins_changed().await;
-                    hub.session.invalidate(Table::Plugins);
-                }
-                Err(error) => {
-                    tracing::warn!(plugin = %id, %error, "could not restore Marketplace plugin")
-                }
-            }
-        }
+        // A plugin the shared profile no longer lists was removed elsewhere; stop holding it.
+        self.with_pending(|pending| pending.retain(|id, _| profile.plugins.contains_key(id)));
+        self.install_plugins(hub, &profile.plugins).await;
         self.sources
             .mutate(|sources| {
                 for saved in profile.providers.iter().filter_map(provider) {
@@ -242,33 +345,33 @@ impl ProfileSync {
         let (user, key) = hub.e2ee_key(KIND)?;
         let (device_id, _, _, _) = hub.ensure_device_identity().await?;
         let aad = format!("{KIND}:{user}");
-        let snapshot = hub
-            .authed_channel_rpc(|channel, token| async move {
-                let req = authed_request(GetSnapshotRequest { kind: KIND.into() }, &token)?;
-                SyncServiceClient::new(channel)
-                    .get_snapshot(req)
-                    .await
-                    .map(|r| r.into_inner())
-            })
-            .await?;
+        let snapshot = fetch_snapshot(hub).await?;
         if !hub.is_sync_enabled() || hub.current_user_id().as_ref() != Some(&user) {
             return Ok(());
+        }
+        if previous.as_ref().is_some_and(|b| b.user != user) {
+            self.with_pending(BTreeMap::clear);
+        }
+        // Retried before the unchanged-snapshot shortcut below, which would
+        // otherwise skip them for as long as nobody edits the profile.
+        let due = self.due_plugins();
+        if !due.is_empty() {
+            self.install_plugins(hub, &due).await;
         }
         let last = previous.as_ref().filter(|b| b.user == user);
         let mut local = self.capture(hub).await?;
         let nonce = snapshot.nonce;
         if snapshot.found {
-            if last.is_some_and(|b| b.nonce == nonce && b.local == local) {
-                return Ok(());
-            }
             let meta = snapshot
                 .meta
                 .ok_or_else(|| ApiError::invalid_input("missing profile metadata"))?;
             if meta.kind != KIND || meta.key_version != 1 {
                 return Err(ApiError::unsupported("unrecognized Kopuz profile version"));
             }
-            let remote: Profile =
-                crypto::decrypt_json(&key, aad.as_bytes(), &snapshot.ciphertext, &nonce)?;
+            let remote: Profile = open_profile(&key, aad.as_bytes(), &snapshot.ciphertext, &nonce)?;
+            if last.is_some_and(|b| b.nonce == nonce && b.local == local) {
+                return Ok(());
+            }
             if last.is_none_or(|b| b.nonce != nonce) && meta.device_id != device_id {
                 self.restore(hub, &remote).await?;
                 local = self.capture(hub).await?;

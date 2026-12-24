@@ -198,6 +198,7 @@ pub enum PlayerCommand {
     Stop,
     Seek {
         position_ms: u64,
+        expected_token: Option<u64>,
     },
     /// Also unmutes.
     SetVolume {

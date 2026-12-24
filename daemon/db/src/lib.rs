@@ -291,6 +291,7 @@ pub struct HubOutboxOp {
     pub hlc_ms: i64,
     pub namespace: String,
     pub payload_json: String,
+    pub key_fingerprint: String,
 }
 
 /// Sync cursor persisted per `(user_id, hub_url)`.
@@ -621,6 +622,11 @@ pub trait Storage: ReadStore {
     /// Store one integration credential; an empty value clears it.
     async fn set_integration_credential(&self, key: &str, value: &str) -> Result<(), DbError>;
 
+    async fn set_integration_credentials(
+        &self,
+        changes: &[(String, String)],
+    ) -> Result<(), DbError>;
+
     async fn set_playback_state(&self, volume: f32, muted: bool) -> Result<(), DbError>;
 
     async fn set_discord_presence_paused(&self, paused: bool) -> Result<(), DbError>;
@@ -880,13 +886,24 @@ pub trait Storage: ReadStore {
         hlc_ms: i64,
         payload_json: &str,
         created_at: i64,
+        key_fingerprint: &str,
     ) -> Result<u64, DbError>;
 
-    async fn hub_sync_pending_ops(&self, limit: u32) -> Result<Vec<HubOutboxOp>, DbError>;
+    async fn hub_sync_pending_ops(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        limit: u32,
+    ) -> Result<Vec<HubOutboxOp>, DbError>;
 
-    async fn hub_sync_pending_count(&self) -> Result<u64, DbError>;
+    async fn hub_sync_pending_count(&self, user_id: &str, hub_url: &str) -> Result<u64, DbError>;
 
-    async fn hub_sync_ack_outbox(&self, max_client_seq: u64) -> Result<(), DbError>;
+    async fn hub_sync_ack_outbox(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        max_client_seq: u64,
+    ) -> Result<(), DbError>;
 
     async fn hub_sync_lww_wins(
         &self,

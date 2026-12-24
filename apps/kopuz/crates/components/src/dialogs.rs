@@ -239,7 +239,7 @@ pub enum DialogSize {
 }
 
 impl DialogSize {
-    fn width(self) -> Pixels {
+    pub fn width(self) -> Pixels {
         match self {
             DialogSize::Prompt => px(320.),
             DialogSize::Form => px(448.),

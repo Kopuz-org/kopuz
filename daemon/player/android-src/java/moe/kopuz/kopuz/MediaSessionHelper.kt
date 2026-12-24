@@ -209,16 +209,25 @@ object MediaSessionHelper {
 
     // Artwork is cached by path so we don't decode on every update.
     // @Volatile because loadArt runs on a background thread (see updateNowPlaying).
+    private val artLock = Any()
     @Volatile private var cachedArtPath: String? = null
     @Volatile private var cachedArtBitmap: Bitmap? = null
+
+    // One lock for the generation check, the publish and teardown, so a stop cannot land between them.
+    private val renderLock = Any()
 
     // Bumped on every updateNowPlaying call so a slow background artwork load can
     // tell whether it's still the current track before re-rendering.
     @Volatile private var generation = 0L
+    @Volatile private var playbackSpeed = 1f
+
+    private fun cachedArt(path: String?): Bitmap? = synchronized(artLock) {
+        if (path != null && path == cachedArtPath) cachedArtBitmap else null
+    }
 
     private fun loadArt(path: String?): Bitmap? {
         if (path == null) return null
-        if (path == cachedArtPath) return cachedArtBitmap
+        synchronized(artLock) { if (path == cachedArtPath) return cachedArtBitmap }
         val bmp = try {
             if (path.startsWith("http://") || path.startsWith("https://")) {
                 val conn = java.net.URL(path).openConnection() as java.net.HttpURLConnection
@@ -234,8 +243,12 @@ object MediaSessionHelper {
                 BitmapFactory.decodeFile(path)
             }
         } catch (_: Exception) { null }
-        cachedArtPath = path
-        cachedArtBitmap = bmp
+        if (bmp != null) {
+            synchronized(artLock) {
+                cachedArtPath = path
+                cachedArtBitmap = bmp
+            }
+        }
         return bmp
     }
 
@@ -270,18 +283,14 @@ object MediaSessionHelper {
     var surfaces: ((title: String, artist: String, playing: Boolean, art: Bitmap?) -> Unit)? = null
 
     @JvmStatic
-    fun updateModes(context: Context, shuffle: Boolean, repeat: Int) {
+    fun updateModes(context: Context, shuffle: Boolean, repeat: Int): Unit = synchronized(renderLock) {
         if (shuffle == shuffleOn && repeat == repeatMode) return
         shuffleOn = shuffle
         repeatMode = repeat
         val last = lastRender ?: return
         // Cached art only: this runs on the caller's thread, and loadArt would go to
         // disk or the network for anything else.
-        val art = if (last.artworkPath != null && last.artworkPath == cachedArtPath) {
-            cachedArtBitmap
-        } else {
-            null
-        }
+        val art = cachedArt(last.artworkPath)
         render(
             context, last.title, last.artist, last.album, last.durationMs,
             last.positionMs, last.playing, art,
@@ -297,8 +306,10 @@ object MediaSessionHelper {
         durationMs: Long,
         positionMs: Long,
         playing: Boolean,
+        speed: Float,
         artworkPath: String?,
-    ) {
+    ): Unit = synchronized(renderLock) {
+        playbackSpeed = if (speed > 0f) speed else 1f
         lastRender =
             LastRender(title, artist, album, durationMs, positionMs, playing, artworkPath)
         // Grab focus + arm the noisy receiver as soon as we start playing.
@@ -312,16 +323,28 @@ object MediaSessionHelper {
         // Render immediately with already-cached art so the calling (player) thread
         // never blocks on artwork I/O. Anything not cached is fetched off-thread and
         // re-rendered — but only if this is still the current track.
-        val cached = if (artworkPath != null && artworkPath == cachedArtPath) cachedArtBitmap else null
+        val cached = cachedArt(artworkPath)
         render(context, title, artist, album, durationMs, positionMs, playing, cached)
-        if (artworkPath != null && artworkPath != cachedArtPath) {
+        if (artworkPath != null && cached == null) {
             Thread {
                 val art = loadArt(artworkPath)
-                if (gen == generation) {
-                    render(context, title, artist, album, durationMs, positionMs, playing, art)
-                }
+                renderIfCurrent(gen, context, title, artist, album, durationMs, positionMs, playing, art)
             }.apply { isDaemon = true }.start()
         }
+    }
+
+    private fun renderIfCurrent(
+        gen: Long,
+        context: Context,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        positionMs: Long,
+        playing: Boolean,
+        art: Bitmap?,
+    ): Unit = synchronized(renderLock) {
+        if (gen == generation) render(context, title, artist, album, durationMs, positionMs, playing, art)
     }
 
     // Dotted glyph for active, plain for off — a custom action renders as an icon
@@ -343,6 +366,7 @@ object MediaSessionHelper {
 
     private fun shuffleLabel() = if (shuffleOn) "Shuffle: on" else "Shuffle: off"
 
+    // Callers hold renderLock.
     private fun render(
         context: Context,
         title: String,
@@ -384,7 +408,7 @@ object MediaSessionHelper {
             actions = actions or PlaybackState.ACTION_SEEK_TO
         }
         val state = PlaybackState.Builder()
-            .setState(stateVal, positionMs, if (playing) 1f else 0f)
+            .setState(stateVal, positionMs, if (playing) playbackSpeed else 0f)
             .setActions(actions)
             .addCustomAction(
                 PlaybackState.CustomAction.Builder(
@@ -397,7 +421,7 @@ object MediaSessionHelper {
                 ).build()
             )
             .build()
-        val published = listOf(stateVal, positionMs, actions, shuffleOn, repeatMode)
+        val published = listOf(stateVal, positionMs, actions, shuffleOn, repeatMode, playbackSpeed)
         synchronized(stateLock) {
             notReady = false
             if (published != publishedState) {
@@ -474,7 +498,12 @@ object MediaSessionHelper {
     }
 
     @JvmStatic
-    fun stopSession(context: Context) {
+    fun isPlaying(): Boolean = wasPlaying
+
+    @JvmStatic
+    fun stopSession(context: Context): Unit = synchronized(renderLock) {
+        generation++
+        lastRender = null
         pendingNotification = null
         wasPlaying = false
         resumeOnFocusGain = false
@@ -497,7 +526,10 @@ object MediaSessionHelper {
     }
 
     @JvmStatic
-    fun release(context: Context) {
+    fun release(context: Context): Unit = synchronized(renderLock) {
+        generation++
+        lastRender = null
+        wasPlaying = false
         abandonFocus()
         unregisterNoisy(context)
         session?.release()

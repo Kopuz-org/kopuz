@@ -2008,6 +2008,7 @@ mod row_fill_tests {
             "DROP TABLE server_track_stats",
             "DROP TABLE hub_sync_state",
             "DROP TABLE hub_sync_outbox",
+            "DROP TABLE hub_sync_unattributed_ops",
             "DROP TABLE hub_sync_lww",
             "DELETE FROM _sqlx_migrations WHERE version >= 20260930000000",
         ] {
@@ -2410,6 +2411,31 @@ mod album_identity_tests {
 
     const SUBSONIC_ALBUM_IDS: i64 = 20261006000002;
     const YTMUSIC_NAMED_ALBUMS: i64 = 20261006000003;
+
+    #[tokio::test]
+    async fn legacy_hub_ops_are_preserved_without_guessing_an_owner() {
+        let pool = migrated_before(20261218000000).await;
+        sqlx::raw_sql(
+            "INSERT INTO hub_sync_state (user_id, hub_url) VALUES ('a','one'), ('b','two');
+            INSERT INTO hub_sync_outbox VALUES (1, 2, 'favorites', '{}', 3);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run_migrations(&pool, None).await.unwrap();
+        let live: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM hub_sync_outbox")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(live, 0);
+        let archived: String = sqlx::query_scalar(
+            "SELECT payload_json FROM hub_sync_unattributed_ops WHERE client_seq = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(archived, "{}");
+    }
 
     /// A pool migrated to just before `version`, to seed with what an older build wrote.
     async fn migrated_before(version: i64) -> SqlitePool {

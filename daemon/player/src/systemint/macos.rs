@@ -423,6 +423,7 @@ fn artwork_for_path(path: &str) -> Option<objc2::rc::Retained<MPMediaItemArtwork
     Some(artwork)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_now_playing(
     title: &str,
     artist: &str,
@@ -430,6 +431,7 @@ pub fn update_now_playing(
     duration: f64,
     position: f64,
     playing: bool,
+    _speed: f32,
     artwork_path: Option<&str>,
 ) {
     init();

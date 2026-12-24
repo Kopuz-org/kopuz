@@ -100,7 +100,7 @@ fun GroupItem(
     content: @Composable () -> Unit,
 ) {
     when {
-        kopuzLook() -> KopuzRow(content, supportingContent, leadingContent, trailingContent, selected == true, enabled, onClick)
+        kopuzLook() -> KopuzRow(content, supportingContent, leadingContent, trailingContent, selected == true, enabled, onClick = onClick)
         selected != null -> SegmentedListItem(
             selected = selected, onClick = onClick ?: {}, shapes = shapes, enabled = enabled, colors = colors,
             leadingContent = leadingContent, trailingContent = trailingContent, supportingContent = supportingContent, content = content,
@@ -143,6 +143,7 @@ fun SettingsRows.toggle(title: String, checked: Boolean, detail: String? = null,
             supporting = detail?.let { { Text(it) } },
             trailing = { KopuzSwitch(checked, enabled) },
             enabled = enabled,
+            toggle = checked,
             onClick = { onChange(!checked) },
         )
         return@row

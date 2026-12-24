@@ -13,6 +13,7 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
 import android.graphics.Color
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.compose.material3.MaterialTheme
@@ -47,7 +48,11 @@ class MainActivity : ComponentActivity(), AppHost {
 
     private val mediaPermission =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-            if (grants.keys.none { it == audioPermission }) return@registerForActivityResult
+            val wanted = buildSet {
+                add(audioPermission)
+                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.READ_MEDIA_IMAGES)
+            }
+            if (grants.keys.none { it in wanted }) return@registerForActivityResult
             val granted = MediaSessionHelper.hasMediaPermission(this)
             MediaReceiver.nativeOnAction(if (granted) "media-granted" else "media-denied")
             if (granted) viewModel.rescan()
@@ -58,6 +63,7 @@ class MainActivity : ComponentActivity(), AppHost {
 
     /** Set while the UI, not the daemon, is waiting on the folder picker. */
     private var pendingFolder: ((String?) -> Unit)? = null
+    private var rustFolderPending = false
 
     private val folderPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -66,8 +72,10 @@ class MainActivity : ComponentActivity(), AppHost {
             val reply = pendingFolder
             pendingFolder = null
             if (reply != null) {
+                rustFolderPending = false
                 reply(path)
             } else {
+                rustFolderPending = false
                 MediaReceiver.nativeOnAction(if (path != null) "folder-picked:$path" else "folder-cancelled")
             }
         }
@@ -81,6 +89,7 @@ class MainActivity : ComponentActivity(), AppHost {
         moe.kopuz.kopuz.compose.ui.UiStyles.load(this)
         MediaSessionHelper.init(this)
         askForPermissions()
+        rustFolderPending = savedInstanceState?.getBoolean(RUST_FOLDER, false) ?: false
         if (savedInstanceState == null) shortcut.value = intent?.let(::shortcutOf)
         publishShortcuts()
         setContent {
@@ -103,6 +112,10 @@ class MainActivity : ComponentActivity(), AppHost {
                     onboarded = onboarded,
                     onOnboarded = { prefs.edit().putBoolean(ONBOARDED, true).apply() },
                     pickFolder = { reply ->
+                        if (rustFolderPending) {
+                            rustFolderPending = false
+                            MediaReceiver.nativeOnAction("folder-cancelled")
+                        }
                         pendingFolder = reply
                         folderPicker.launch(null)
                     },
@@ -111,6 +124,11 @@ class MainActivity : ComponentActivity(), AppHost {
                 )
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(RUST_FOLDER, rustFolderPending)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -164,7 +182,10 @@ class MainActivity : ComponentActivity(), AppHost {
     private fun askForPermissions() {
         val wanted = buildList {
             add(audioPermission)
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT >= 33) {
+                add(Manifest.permission.READ_MEDIA_IMAGES)
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (wanted.isNotEmpty()) mediaPermission.launch(wanted.toTypedArray())
     }
@@ -192,24 +213,39 @@ class MainActivity : ComponentActivity(), AppHost {
     override fun sendToBack() = runOnUiThread { moveTaskToBack(true) }
 
     override fun openFolderPicker(): Boolean {
-        runOnUiThread { folderPicker.launch(null) }
+        runOnUiThread {
+            pendingFolder?.invoke(null)
+            pendingFolder = null
+            rustFolderPending = true
+            folderPicker.launch(null)
+        }
         return true
     }
 
     /** A document tree's storage path, for trees on the device's own storage. */
     private fun treeUriToPath(uri: Uri): String? {
         val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return null
-        if (docId.startsWith("raw:")) return docId.removePrefix("raw:")
-        if (uri.authority != "com.android.externalstorage.documents") return null
+        if (docId.startsWith("raw:")) {
+            val raw = docId.removePrefix("raw:")
+            if (!raw.startsWith('/') || ".." in raw.split('/')) return null
+            val allowed = listOf("/storage", "/mnt", "/sdcard").any { raw == it || raw.startsWith("$it/") }
+            return raw.takeIf { allowed }
+        }
+        if (uri.authority != "com.android.externalstorage.documents" || ':' !in docId) return null
         val volume = docId.substringBefore(':')
+        if (volume.isEmpty() || '/' in volume || volume == ".." || volume == ".") return null
         val relative = docId.substringAfter(':', "").trim('/')
+        if (relative.split('/').any { it == ".." }) return null
         val primary = Environment.getExternalStorageDirectory().absolutePath
         val root = when {
             volume.equals("primary", ignoreCase = true) -> primary
             volume.equals("home", ignoreCase = true) -> "$primary/Documents"
             else -> "/storage/$volume"
         }
-        return if (relative.isEmpty()) root else "$root/$relative"
+        val candidate = if (relative.isEmpty()) root else "$root/$relative"
+        val canonical = runCatching { File(candidate).canonicalPath }.getOrNull() ?: return null
+        val rootCanonical = runCatching { File(root).canonicalPath }.getOrNull() ?: return null
+        return canonical.takeIf { it == rootCanonical || it.startsWith(rootCanonical + File.separator) }
     }
 
     private companion object {
@@ -219,5 +255,6 @@ class MainActivity : ComponentActivity(), AppHost {
         const val SHORTCUT = "shortcut"
         const val SHARED = "shared:"
         const val ONBOARDED = "onboarded"
+        const val RUST_FOLDER = "rust_folder_pending"
     }
 }

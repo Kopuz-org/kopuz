@@ -210,23 +210,46 @@ impl CredentialStore {
         let before = self.snapshot();
         let mut after = before.clone();
         change(&mut after);
-        let (old, new) = (before.rows(), after.rows());
-        // A row the change took away is stored as empty, which drops it.
-        // Each key once: one in both maps would otherwise be written twice.
-        let keys: std::collections::BTreeSet<&str> = old
-            .keys()
-            .chain(new.keys())
-            .map(|key| key.as_ref())
-            .collect();
-        for key in keys {
-            let value = new.get(key).map(String::as_str).unwrap_or_default();
-            if old.get(key).map(String::as_str).unwrap_or_default() != value {
-                self.db.set_integration_credential(key, value).await?;
-            }
-        }
+        let changes = credential_changes(&before, &after);
+        self.db.set_integration_credentials(&changes).await?;
         *self.held.write().unwrap_or_else(PoisonError::into_inner) = after.clone();
         Ok(after)
     }
+
+    pub async fn clear_hub_session_if(
+        &self,
+        user_id: &str,
+        refresh_token: &str,
+    ) -> Result<bool, db::DbError> {
+        let _writing = self.writer.lock().await;
+        let before = self.snapshot();
+        if before.hub.user_id != user_id || before.hub.refresh_token != refresh_token {
+            return Ok(false);
+        }
+        let mut after = before.clone();
+        after.hub.clear_session();
+        let changes = credential_changes(&before, &after);
+        self.db.set_integration_credentials(&changes).await?;
+        *self.held.write().unwrap_or_else(PoisonError::into_inner) = after;
+        Ok(true)
+    }
+}
+
+fn credential_changes(before: &Credentials, after: &Credentials) -> Vec<(String, String)> {
+    let (old, new) = (before.rows(), after.rows());
+    let keys: std::collections::BTreeSet<&str> = old
+        .keys()
+        .chain(new.keys())
+        .map(|key| key.as_ref())
+        .collect();
+    let mut changes = Vec::new();
+    for key in keys {
+        let value = new.get(key).map(String::as_str).unwrap_or_default();
+        if old.get(key).map(String::as_str).unwrap_or_default() != value {
+            changes.push((key.to_string(), value.to_string()));
+        }
+    }
+    changes
 }
 
 #[cfg(test)]

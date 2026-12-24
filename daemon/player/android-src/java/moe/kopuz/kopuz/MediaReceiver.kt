@@ -7,7 +7,8 @@ import android.content.Intent
 class MediaReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.getStringExtra("kopuz_action") ?: return
-        nativeOnAction(action)
+        val pending = goAsync()
+        moe.kopuz.kopuz.compose.KopuzCore.dispatch(context, action) { pending.finish() }
     }
 
     companion object {

@@ -1,0 +1,40 @@
+<UserControl
+    x:Class="Kopuz.Controls.Shelf"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz"
+    IsTabStop="False">
+
+    <Grid RowSpacing="6">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid Padding="{StaticResource PagePadding}" ColumnSpacing="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="HeaderText" Style="{StaticResource SectionTitle}" />
+                <TextBlock x:Name="StraplineText" Style="{StaticResource Secondary}" Visibility="Collapsed" />
+            </StackPanel>
+            <StackPanel x:Name="HeaderActions" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <HyperlinkButton x:Name="SeeAllButton" Content="See all" Visibility="Collapsed" Click="OnSeeAll" />
+            </StackPanel>
+            <Button x:Name="LeftButton" Grid.Column="2" Style="{StaticResource SubtleButton}" Click="OnLeft" IsEnabled="False"
+                    AutomationProperties.Name="Scroll back" ToolTipService.ToolTip="Scroll back">
+                <FontIcon Glyph="&#xE76B;" FontSize="12" MirroredWhenRightToLeft="True" />
+            </Button>
+            <Button x:Name="RightButton" Grid.Column="3" Style="{StaticResource SubtleButton}" Click="OnRight"
+                    AutomationProperties.Name="Scroll forward" ToolTipService.ToolTip="Scroll forward">
+                <FontIcon Glyph="&#xE76C;" FontSize="12" MirroredWhenRightToLeft="True" />
+            </Button>
+        </Grid>
+        <local:HorizontalStripPanel x:Name="Viewport" Grid.Row="1" Background="Transparent" SizeChanged="OnViewportSizeChanged">
+            <StackPanel x:Name="Strip" Orientation="Horizontal" Spacing="4" Padding="30,0,30,0" HorizontalAlignment="Left" />
+        </local:HorizontalStripPanel>
+    </Grid>
+</UserControl>

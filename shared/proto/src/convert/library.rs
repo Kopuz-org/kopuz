@@ -575,9 +575,10 @@ pub fn artist_credit_from_proto(value: &ArtistCredit) -> api::ArtistCredit {
     }
 }
 
-pub fn refresh_artists_to_proto(value: &[String]) -> RefreshArtistArtworkRequest {
+pub fn refresh_artists_to_proto(value: &[String], force: bool) -> RefreshArtistArtworkRequest {
     RefreshArtistArtworkRequest {
         keys: value.to_vec(),
+        force,
     }
 }
 
@@ -820,7 +821,7 @@ mod tests {
         );
         let keys = [key.clone(), String::from("5f0c1e2d9a8b4c3d")];
         assert_eq!(
-            refresh_artists_from_proto(&refresh_artists_to_proto(&keys)),
+            refresh_artists_from_proto(&refresh_artists_to_proto(&keys, false)),
             keys
         );
 

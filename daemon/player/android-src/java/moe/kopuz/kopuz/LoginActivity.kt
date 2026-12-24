@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -62,6 +63,7 @@ class LoginActivity : Activity() {
 
         @Volatile
         private var instance: LoginActivity? = null
+        private val request = java.util.concurrent.atomic.AtomicInteger(0)
 
         /**
          * Clears all WebView cookies first so a stale half-session can't
@@ -71,8 +73,12 @@ class LoginActivity : Activity() {
          */
         @JvmStatic
         fun open(context: Context, url: String) {
+            val ticket = request.incrementAndGet()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                CookieManager.getInstance().removeAllCookies {
+                if (ticket != request.get()) return@post
+                CookieManager.getInstance().removeAllCookies { cleared ->
+                    if (ticket != request.get()) return@removeAllCookies
+                    if (!cleared) Log.w("kopuz-login", "could not clear WebView cookies")
                     val intent = Intent(context, LoginActivity::class.java)
                         .putExtra(EXTRA_URL, url)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -93,6 +99,7 @@ class LoginActivity : Activity() {
 
         @JvmStatic
         fun close() {
+            request.incrementAndGet()
             val act = instance ?: return
             act.runOnUiThread { act.finish() }
         }

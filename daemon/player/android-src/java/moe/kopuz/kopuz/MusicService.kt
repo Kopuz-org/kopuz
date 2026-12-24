@@ -48,7 +48,7 @@ class MusicService : Service() {
             e.printStackTrace()
         }
 
-        if (intent?.getBooleanExtra(EXTRA_PLAYING, true) != false) {
+        if (intent?.getBooleanExtra(EXTRA_PLAYING, MediaSessionHelper.isPlaying()) == true) {
             acquireWakeLock()
         } else {
             releaseWakeLock()

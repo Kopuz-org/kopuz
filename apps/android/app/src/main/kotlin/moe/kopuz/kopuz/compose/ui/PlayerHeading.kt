@@ -32,8 +32,7 @@ internal fun RowScope.PlayerHeading(
     openSource: (() -> Unit)?,
     showMedia: () -> Unit,
 ) {
-    val caps by model.capabilities.collectAsStateWithLifecycle()
-    val showSwitch = track.hasCounterpart() || caps.musicVideos
+    val showSwitch = track.hasCounterpart()
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     var switching by remember(track.key) { mutableStateOf(false) }
