@@ -245,10 +245,10 @@ Item {
                 width: list.width - list.leftMargin - list.rightMargin
                 enabled: !stale
                 opacity: stale ? 0.5 : 1
-                sourceComponent: !row ? null : row.station ? station : row.title ? heading
+                sourceComponent: !row ? null : row.station ? stationRow : row.title ? heading
                     : lineKey === "localError" ? readError : status
                 Component {
-                    id: station
+                    id: stationRow
                     StationRow {
                         station: slot.row.station
                         section: slot.row.section

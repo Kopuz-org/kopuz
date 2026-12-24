@@ -66,6 +66,11 @@ TestCase {
     function test_pin_data() { return styles }
     function test_pin(data) {
         const pane = load(data)
+        const list = findChild(pane,"stations")
+        findChild(list.itemAtIndex(1),"stationPin").clicked()
+        compare(last("PinRadioStation").request.id,"a")
+        last("PinRadioStation").fail({message:""})
+        Api.waiting = []
         pane.toggle(b)
         verify(pane.pinned.has("b"))
         pane.toggle(b)
