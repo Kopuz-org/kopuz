@@ -440,6 +440,7 @@ Rectangle {
                         Layout.fillWidth: true
                         visible: setup.step === 6
                         property var items: []
+                        readonly property string ids: JSON.stringify(items.map(item => item.id))
                         property bool busy: false
                         property string error
                         property int revision: 0
@@ -481,13 +482,13 @@ Rectangle {
                         }
                         Repeater {
                             id: integrations
-                            model: services.items
+                            model: JSON.parse(services.ids)
                             delegate: IntegrationCard {
                                 required property var modelData
-                                objectName: "integration." + modelData.id
-                                title: Api.text(modelData.name)
+                                objectName: "integration." + modelData
+                                title: Api.text(integration.name)
                                 collapsed: true
-                                integration: modelData
+                                integration: services.items.find(item => item.id === modelData) || ({})
                                 onChanged: services.load()
                             }
                         }

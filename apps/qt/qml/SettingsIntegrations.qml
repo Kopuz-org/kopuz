@@ -4,6 +4,8 @@ import QtQuick.Layouts
 SettingsPane {
     id: pane
     property var integrations: []
+    // Keyed by id, since a card rebuilt after each save loses the focus.
+    readonly property string ids: JSON.stringify(integrations.map(item => item.id))
     property string failure
     property bool reading: false
     property bool reload: false
@@ -64,11 +66,11 @@ SettingsPane {
     }
     Repeater {
         id: cards
-        model: pane.integrations
+        model: JSON.parse(pane.ids)
         delegate: IntegrationCard {
             required property var modelData
-            objectName: "integration." + modelData.id
-            integration: modelData
+            objectName: "integration." + modelData
+            integration: pane.integrations.find(item => item.id === modelData) || ({})
             onChanged: pane.load()
         }
     }

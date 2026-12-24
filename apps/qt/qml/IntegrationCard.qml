@@ -32,28 +32,18 @@ SettingsCard {
         answers = Object.assign({}, next, drafts)
     }
 
-    property int edits: 0
     function commit(key, value) {
-        const wasDirty = dirty
-        stage(key, value)
-        const field = integration.fields.find(item => item.key === key)
+        if (saving) return
+        const kind = integration.fields.find(item => item.key === key)?.kind
         // A switch may need the fields still being filled in, so it waits for their Save.
-        if (wasDirty || !["FIELD_KIND_TAG_TOGGLE", "FIELD_KIND_TAG_CHOICE", "FIELD_KIND_TAG_RADIO"].includes(field?.kind?.tag)
-                || field.kind.custom)
-            return
-        const mine = ++edits
-        Api.call("SetIntegrationSettings", { id: integration.id, values: [{ key, value }] }, reply => {
-            if (!card || mine !== card.edits) return
-            card.stage(key, card.saved[key])
-            card.adopt(reply.fields || card.integration.fields, true)
-            card.changed()
-        }, error => {
-            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
-            if (card && mine === card.edits) card.stage(key, card.saved[key])
-        })
+        const alone = !dirty && !kind?.custom
+            && ["FIELD_KIND_TAG_TOGGLE", "FIELD_KIND_TAG_CHOICE", "FIELD_KIND_TAG_RADIO"].includes(kind?.tag)
+        stage(key, value)
+        if (alone)
+            run("SetIntegrationSettings", { id: integration.id, values: [{ key, value }] }, () => stage(key, saved[key]))
     }
 
-    function run(name, request) {
+    function run(name, request, failed) {
         if (saving) return
         saving = true
         Api.call(name, request, reply => {
@@ -66,6 +56,7 @@ SettingsCard {
             Store.raise(error.message, "NOTICE_LEVEL_ERROR")
             if (!card) return
             card.saving = false
+            if (failed) failed()
         })
     }
 
