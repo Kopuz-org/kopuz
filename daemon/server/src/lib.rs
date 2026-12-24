@@ -10,6 +10,7 @@ pub mod cookies;
 pub mod cover;
 pub mod jellyfin;
 pub mod lyrics;
+pub mod matching;
 pub mod musicbrainz;
 pub mod nextcloud;
 pub mod open_url;

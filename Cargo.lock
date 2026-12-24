@@ -3873,6 +3873,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "unicode-normalization",
  "unicode-script",
  "urlencoding",
  "uuid 1.23.5",
