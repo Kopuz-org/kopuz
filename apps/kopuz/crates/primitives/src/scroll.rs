@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::motion::{Transition, transition};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, ElementId, IntoElement as _, ParentElement as _, Pixels, ScrollDelta,
     ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, UniformListScrollHandle, Window,
@@ -381,28 +382,28 @@ impl Windowed {
             .get(&key)
             .copied()
             .filter(|entry| is_offscreen(*entry, height));
-        let built = placeholder.is_none();
-        let section = match placeholder {
-            Some(entry) => div().w_full().flex_shrink_0().h(entry.bounds.size.height),
-            None => div().w_full().flex_shrink_0().child(build(window)),
-        };
+        let content = placeholder.is_none().then(|| build(window));
         let drawn = self.0.clone();
-        section
-            .on_prepaint(move |bounds, _, _| {
-                let mut map = drawn.borrow_mut();
-                let built_width = match (built, map.get(&key)) {
-                    (true, _) => bounds.size.width,
-                    (false, Some(entry)) => entry.built_width,
-                    (false, None) => bounds.size.width,
+        div()
+            .w_full()
+            .flex_shrink_0()
+            // First, because after in-flow content the probe would be placed below it.
+            .on_prepaint(move |bounds, window, _| {
+                let built_width = placeholder.map_or(bounds.size.width, |entry| entry.built_width);
+                let entry = Measured {
+                    bounds,
+                    built_width,
                 };
-                map.insert(
-                    key,
-                    Measured {
-                        bounds,
-                        built_width,
-                    },
-                );
+                // A jump can land on a stand-in, and nothing else may ask for another frame.
+                if placeholder.is_some() && !is_offscreen(entry, height) {
+                    window.request_animation_frame();
+                }
+                drawn.borrow_mut().insert(key, entry);
             })
+            .when_some(placeholder, |section, entry| {
+                section.h(entry.bounds.size.height)
+            })
+            .children(content)
             .into_any_element()
     }
 }
@@ -410,6 +411,7 @@ impl Windowed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::AppContext as _;
 
     #[test]
     fn a_reveal_mid_glide_aims_the_glide_instead_of_adding_to_it() {
@@ -480,5 +482,90 @@ mod tests {
             built_width: px(800.),
         };
         assert!(!is_offscreen(near_edge, px(900.)));
+    }
+
+    /// Sections of the given heights in screens.
+    struct Page {
+        windowed: Windowed,
+        scroll: ScrollHandle,
+        screens: Vec<f32>,
+        built: Vec<usize>,
+    }
+
+    impl gpui_kit::Render for Page {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+            let screen = window.viewport_size().height;
+            self.built.clear();
+            let windowed = self.windowed.clone();
+            let mut sections = Vec::new();
+            for (index, screens) in self.screens.clone().into_iter().enumerate() {
+                let key = format!("section-{index}");
+                sections.push(windowed.section(key, window, |_| {
+                    self.built.push(index);
+                    div().h(screen * screens).into_any_element()
+                }));
+            }
+            div()
+                .id("page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .flex()
+                .flex_col()
+                .children(sections)
+        }
+    }
+
+    fn page(screens: &[f32], cx: &mut gpui_kit::TestAppContext) -> gpui_kit::WindowHandle<Page> {
+        let screens = screens.to_vec();
+        cx.add_window(|_, _| Page {
+            windowed: Windowed::default(),
+            scroll: ScrollHandle::new(),
+            screens,
+            built: Vec::new(),
+        })
+    }
+
+    /// Draws the next frame with the page scrolled `screens` down: what it built, and the frames it then asked for.
+    fn frame(
+        page: gpui_kit::WindowHandle<Page>,
+        screens: f32,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Vec<usize>, usize) {
+        cx.update_window(page.into(), |root, window, cx| {
+            let view = root.downcast::<Page>().expect("the page is the root");
+            let offset = -window.viewport_size().height * screens;
+            view.read(cx).scroll.set_offset(point(px(0.), offset));
+            window.draw(cx).clear(cx);
+            (view.read(cx).built.clone(), window.simulate_next_frame(cx))
+        })
+        .expect("the window is open")
+    }
+
+    #[gpui_kit::test]
+    fn a_tall_section_on_screen_is_built_every_frame(cx: &mut gpui_kit::TestAppContext) {
+        let page = page(&[0.5, 0.25, 1.5, 0.5, 0.5], cx);
+        frame(page, 0., cx);
+        for _ in 0..4 {
+            assert_eq!(frame(page, 0., cx), (vec![0, 1, 2], 0));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_jump_onto_stand_ins_asks_for_the_frame_that_builds_them(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let page = page(&[1.; 10], cx);
+        frame(page, 0., cx);
+        assert_eq!(frame(page, 0., cx), (vec![0, 1], 0));
+        let (_, asked) = frame(page, 6., cx);
+        assert!(asked > 0);
+        assert_eq!(frame(page, 6., cx), (vec![5, 6, 7], 0));
+        assert_eq!(frame(page, 6., cx), (vec![5, 6, 7], 0));
     }
 }
