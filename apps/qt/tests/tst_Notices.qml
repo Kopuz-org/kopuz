@@ -18,6 +18,14 @@ TestCase {
         Store.playTracks([{key:"a"},{key:"b"}], 1, true)
         compare(Api.waiting[1].request.startIndex, 1)
     }
+    function test_unmute_from_zero() {
+        Store.setVolume(0.7)
+        Store.setVolume(0.3)
+        Store.setVolume(0, true)
+        Store.toggleMute()
+        verify(Store.volume > 0 && !Store.muted)
+        Store.setVolume(1)
+    }
     function init() {
         UiPrefs.load([])
         Api.waiting = []

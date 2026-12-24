@@ -673,13 +673,20 @@ Item {
         Api.call("Seek", { positionMs: Math.round(anchorMs) })
     }
 
-    function setVolume(value) {
+    property real audible: 0.5
+    function setVolume(value, dragging = false) {
+        if (!dragging && volume > 0)
+            audible = volume
         muted = false
         volume = Math.max(0, Math.min(1, value))
         Api.call("SetVolume", { volume: volume })
     }
 
     function toggleMute() {
+        if (!volume) {
+            setVolume(audible)
+            return
+        }
         muted = !muted
         Api.call("SetMuted", { muted: muted })
     }
