@@ -139,34 +139,9 @@ pub(super) fn extract_lyrics_from_html(html: &str) -> Option<String> {
             break;
         };
         let content_start = &after_marker[open_end + 1..];
-        let mut depth: usize = 1;
-        let mut idx = 0;
-        let bytes = content_start.as_bytes();
-        let mut block_end = content_start.len();
+        let block_end = div_end(content_start);
 
-        while idx < bytes.len() {
-            if bytes[idx] == b'<' {
-                let tail = &content_start[idx..];
-                if tail.starts_with("<div")
-                    && tail
-                        .as_bytes()
-                        .get(4)
-                        .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
-                {
-                    depth += 1;
-                } else if tail.starts_with("</div>") {
-                    depth -= 1;
-                    if depth == 0 {
-                        block_end = idx;
-                        break;
-                    }
-                }
-            }
-            idx += 1;
-        }
-
-        let fragment = &content_start[..block_end];
-        let text = strip_html_fragment(fragment);
+        let text = strip_html_fragment(&without_excluded(&content_start[..block_end]));
         if !text.is_empty() {
             blocks.push(text);
         }
@@ -175,6 +150,48 @@ pub(super) fn extract_lyrics_from_html(html: &str) -> Option<String> {
 
     let joined = blocks.join("\n").trim().to_string();
     (!joined.is_empty()).then_some(joined)
+}
+
+/// Where the div that `content` starts inside of is closed, or its length when it never is.
+fn div_end(content: &str) -> usize {
+    let mut depth: usize = 1;
+    for (idx, _) in content.match_indices('<') {
+        let tail = &content[idx..];
+        if tail.starts_with("<div")
+            && tail
+                .as_bytes()
+                .get(4)
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+        {
+            depth += 1;
+        } else if tail.starts_with("</div>") {
+            depth -= 1;
+            if depth == 0 {
+                return idx;
+            }
+        }
+    }
+    content.len()
+}
+
+/// The fragment without the divs Genius marks as not part of the words, like the page header.
+fn without_excluded(fragment: &str) -> String {
+    const EXCLUDED: &str = "data-exclude-from-selection=\"true\"";
+    let mut out = String::with_capacity(fragment.len());
+    let mut rest = fragment;
+    while let Some(at) = rest.find(EXCLUDED) {
+        let after = &rest[at + EXCLUDED.len()..];
+        let (Some(open), Some(tag_end)) = (rest[..at].rfind("<div"), after.find('>')) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        let content = &after[tag_end + 1..];
+        rest = content[div_end(content)..]
+            .strip_prefix("</div>")
+            .unwrap_or_default();
+    }
+    out.push_str(rest);
+    out
 }
 
 fn strip_html_fragment(fragment: &str) -> String {
@@ -322,5 +339,21 @@ mod tests {
             extracted,
             "[Verse 1]\nHello & welcome\nIt's a \"test\"\n[Chorus]\nSing 'loud'"
         );
+    }
+
+    #[test]
+    fn the_page_header_is_not_part_of_the_words() {
+        let html = r#"
+          <div data-lyrics-container="true" class="a"><div data-exclude-from-selection="true" class="h"><div>271 Contributors</div><div><h2>Song Lyrics</h2><p>"Song" is about&nbsp;tests… <span>Read More</span></p></div></div>[Intro]<br/>First <i>line</i></div>
+          <div data-lyrics-container="true"><div data-exclude-from-selection="true"><div>An advert</div></div></div>
+          <div data-lyrics-container="true">[Outro]<br/>Last line<div class="x" data-exclude-from-selection="true">Embed</div></div>
+        "#;
+        assert_eq!(
+            extract_lyrics_from_html(html).as_deref(),
+            Some("[Intro]\nFirst line\n[Outro]\nLast line")
+        );
+        let unclosed =
+            r#"<div data-lyrics-container="true">Sung<div data-exclude-from-selection="true">Tail"#;
+        assert_eq!(extract_lyrics_from_html(unclosed).as_deref(), Some("Sung"));
     }
 }
