@@ -18,11 +18,20 @@ platforms:
   amd64:
   arm64:
 
+# In strict confinement ALSA finds neither the host's config nor its plugins.
+environment:
+  ALSA_CONFIG_DIR: $SNAP/usr/share/alsa
+  ALSA_CONFIG_PATH: $SNAP/usr/share/alsa/alsa.conf:$SNAP/etc/asound.conf
+  ALSA_PLUGIN_DIR: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/alsa-lib
+
 apps:
   kopuz:
     command: usr/bin/kopuz
     desktop: usr/share/applications/moe.kopuz.kopuz.desktop
+    autostart: moe.kopuz.kopuz.desktop
     extensions: [gnome]
+    environment:
+      LD_LIBRARY_PATH: $LD_LIBRARY_PATH:$SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/pulseaudio
     plugs:
       - audio-playback
       - desktop
@@ -35,8 +44,14 @@ apps:
       - removable-media
       - wayland
       - x11
+    # The app starts its own kopuzd, which runs under the app's profile.
+    slots:
+      - mpris
   kopuzd:
     command: usr/bin/kopuzd
+    environment:
+      LD_LIBRARY_PATH: $LD_LIBRARY_PATH:$SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/pulseaudio
+      PULSE_SERVER: unix:$XDG_RUNTIME_DIR/../pulse/native
     plugs:
       - audio-playback
       - home
@@ -77,6 +92,7 @@ parts:
       - libxkbcommon-x11-dev
     stage-packages:
       - ffmpeg
+      - libasound2-plugins
       - libasound2t64
       - libfontconfig1
       - libfreetype6
@@ -103,6 +119,7 @@ parts:
       install -Dm755 target/release/kopuz "$CRAFT_PART_INSTALL/usr/bin/kopuz"
       install -Dm755 target/release/kopuzd "$CRAFT_PART_INSTALL/usr/bin/kopuzd"
       install -Dm755 target/release/kopuzctl "$CRAFT_PART_INSTALL/usr/bin/kopuzctl"
+      install -Dm644 packaging/snap/asound.conf "$CRAFT_PART_INSTALL/etc/asound.conf"
       install -Dm644 apps/kopuz/assets/logo.svg "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg"
       mkdir -p "$CRAFT_PART_INSTALL/usr/share/applications"
       sed 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg|' \
