@@ -307,6 +307,8 @@ struct OpenedPipeline {
 struct ProbeFailure {
     message: String,
     try_ffmpeg: bool,
+    /// What the source is, when it was read far enough to tell.
+    codec: Option<String>,
 }
 
 fn probe_and_open(
@@ -324,12 +326,14 @@ fn probe_and_open(
         .map_err(|e| ProbeFailure {
             try_ffmpeg: matches!(e, symphonia::core::errors::Error::Unsupported(_)),
             message: format!("symphonia probe error: {e}"),
+            codec: None,
         })?;
 
     let Some(track) = format.first_track(TrackType::Audio) else {
         return Err(ProbeFailure {
             message: "no supported audio tracks found".to_string(),
             try_ffmpeg: true,
+            codec: None,
         });
     };
     let track_id = track.id;
@@ -339,17 +343,22 @@ fn probe_and_open(
         return Err(ProbeFailure {
             message: "no audio codec parameters".to_string(),
             try_ffmpeg: true,
+            codec: None,
         });
     };
-    let source_sample_rate = audio_params.sample_rate;
-
     let (decoder, kind) =
         crate::decoder::audio_decoder(&audio_params, &AudioDecoderOptions::default()).map_err(
             |e| ProbeFailure {
                 try_ffmpeg: matches!(e, symphonia::core::errors::Error::Unsupported(_)),
                 message: format!("symphonia codec error: {e}"),
+                codec: Some(source_label(&audio_params)),
             },
         )?;
+    // An MP4 with HE-AAC declares the rate SBR doubles it to; symphonia plays the core at half of that.
+    let source_sample_rate = decoder
+        .codec_params()
+        .sample_rate
+        .or(audio_params.sample_rate);
 
     Ok(OpenedPipeline {
         format,
@@ -406,7 +415,7 @@ fn run(
             let flac32 = is_32bit_stereo_flac(&opened.audio_params);
             let upgrade = if flac32 {
                 Some((crate::ffmpeg::PcmCodec::S32Le, "FLAC", Some(32)))
-            } else if is_implicit_sbr_aac(&opened.audio_params) {
+            } else if is_implicit_sbr_aac(&opened.audio_params, opened.source_sample_rate) {
                 Some((crate::ffmpeg::PcmCodec::F32Le, "HE-AAC", None))
             } else {
                 None
@@ -497,6 +506,8 @@ fn run(
                     match probe_and_open(wav_source, &hint) {
                         Ok(opened) => {
                             tracing::info!(token, "decoded unsupported format via ffmpeg fallback");
+                            source_codec_override =
+                                Some(primary_err.codec.unwrap_or_else(|| "Audio".to_string()));
                             opened
                         }
                         Err(wav_err) => {
@@ -539,8 +550,14 @@ fn run(
         }
     };
 
-    let source_codec = source_codec_override.unwrap_or_else(|| codec_label(audio_params.codec));
-    let source_bit_depth = source_bit_depth_override.or(audio_params.bits_per_sample);
+    // The depth of ffmpeg's temporary WAV says nothing about the source.
+    let (source_codec, source_bit_depth) = match source_codec_override {
+        Some(codec) => (codec, source_bit_depth_override),
+        None => (
+            codec_label(audio_params.codec),
+            audio_params.bits_per_sample,
+        ),
+    };
     let source_channels = audio_params.channels.as_ref().map(|c| c.count() as u32);
 
     let wav_rg = replaygain::from_format(format.as_mut());
@@ -1340,7 +1357,8 @@ fn flac32_failure(reason: &dyn std::fmt::Display) -> Failure {
 
 /// Backwards-compatible HE-AAC streams signal AAC-LC at half rate (<= 24 kHz)
 /// and carry SBR extension payloads inside `ID_FIL` that Symphonia 0.6 ignores.
-fn is_implicit_sbr_aac(params: &AudioCodecParameters) -> bool {
+/// `decoded_rate` is the decoder's own: the container may already say the doubled one.
+fn is_implicit_sbr_aac(params: &AudioCodecParameters, decoded_rate: Option<u32>) -> bool {
     if params.codec != symphonia::core::codecs::audio::well_known::CODEC_ID_AAC {
         return false;
     }
@@ -1348,7 +1366,17 @@ fn is_implicit_sbr_aac(params: &AudioCodecParameters) -> bool {
         .extra_data
         .as_deref()
         .is_some_and(is_he_aac_extra_data)
-        || params.sample_rate.is_some_and(|rate| rate <= 24_000)
+        || decoded_rate.is_some_and(|rate| rate <= 24_000)
+}
+
+/// The codec's name for a source ffmpeg decodes, which the WAV it writes no longer tells.
+fn source_label(params: &AudioCodecParameters) -> String {
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
+    let extra = params.extra_data.as_deref();
+    match params.codec == CODEC_ID_AAC && extra.is_some_and(is_he_aac_extra_data) {
+        true => "HE-AAC".to_string(),
+        false => codec_label(params.codec),
+    }
 }
 
 fn codec_label(codec: symphonia::core::codecs::audio::AudioCodecId) -> String {
@@ -1601,11 +1629,29 @@ mod tests {
 
         let mut aac_24k = AudioCodecParameters::new();
         aac_24k.for_codec(CODEC_ID_AAC).with_sample_rate(24_000);
-        assert!(is_implicit_sbr_aac(&aac_24k));
+        assert!(is_implicit_sbr_aac(&aac_24k, Some(24_000)));
 
         let mut aac_48k = AudioCodecParameters::new();
         aac_48k.for_codec(CODEC_ID_AAC).with_sample_rate(48_000);
-        assert!(!is_implicit_sbr_aac(&aac_48k));
+        assert!(!is_implicit_sbr_aac(&aac_48k, Some(48_000)));
+        // The container says 48 kHz, the AAC-LC core inside runs at 24.
+        assert!(is_implicit_sbr_aac(&aac_48k, Some(24_000)));
+    }
+
+    #[test]
+    fn a_source_ffmpeg_decodes_keeps_its_codec_name() {
+        use super::source_label;
+        use symphonia::core::codecs::audio::AudioCodecParameters;
+        use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_ALAC};
+
+        let mut aac = AudioCodecParameters::new();
+        aac.for_codec(CODEC_ID_AAC);
+        assert_eq!(source_label(&aac), "AAC");
+        aac.with_extra_data(vec![0x2B, 0x10].into_boxed_slice());
+        assert_eq!(source_label(&aac), "HE-AAC");
+        let mut alac = AudioCodecParameters::new();
+        alac.for_codec(CODEC_ID_ALAC);
+        assert_eq!(source_label(&alac), "ALAC");
     }
 
     #[test]
