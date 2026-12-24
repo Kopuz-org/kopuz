@@ -50,6 +50,15 @@ impl PlaybackRecorder for SourceRecorder {
     }
 }
 
+/// How fast what is heard plays; an integration takes no speed from us.
+pub(crate) fn heard_rate(state: &PlayerState) -> f32 {
+    match state.external {
+        Some(_) => 1.0,
+        None => state.rate(),
+    }
+}
+
+/// Where the track shown is now, for a `state` received at `received`, which may republish an older anchor.
 fn interpolated_ms(state: &PlayerState, received: Instant) -> u64 {
     let Some(anchor) = state.position else {
         return 0;
@@ -57,7 +66,9 @@ fn interpolated_ms(state: &PlayerState, received: Instant) -> u64 {
     if !anchor.playing {
         return anchor.ms;
     }
-    anchor.ms + received.elapsed().as_millis() as u64
+    let elapsed_ms =
+        state.now_ms.saturating_sub(anchor.at_ms) + received.elapsed().as_millis() as u64;
+    anchor.ms + (elapsed_ms as f64 * f64::from(heard_rate(state))) as u64
 }
 
 async fn next_state(
@@ -409,9 +420,9 @@ struct DiscordState {
     was_playing: bool,
     last_enabled: bool,
     last_signature: String,
-    /// Unix timestamp of the track start last sent to Discord while playing a
-    /// finite-duration track, used to detect loops, gapless resets, and seeks.
-    sent_start_time: Option<i64>,
+    /// Unix timestamps of the start and end last sent to Discord while playing a
+    /// finite-duration track, used to detect loops, gapless resets, seeks and speed changes.
+    sent_times: Option<(i64, i64)>,
     /// The track the newest anchor was taken for and that anchor's `at_ms`, so the
     /// outgoing track's anchor carried on a gapless `PlayerState` transition is ignored.
     anchored: Option<(String, u64)>,
@@ -587,7 +598,7 @@ pub fn spawn_discord_presence(
             was_playing: false,
             last_enabled: false,
             last_signature: String::new(),
-            sent_start_time: None,
+            sent_times: None,
             anchored: None,
             cover: None,
             artist_photo: None,
@@ -804,7 +815,7 @@ fn present(
             discord.cover_lookup_attempted = false;
             discord.was_playing = state.phase == Phase::Playing;
             discord.last_enabled = false;
-            discord.sent_start_time = None;
+            discord.sent_times = None;
             discord.last_signature.clear();
         }
     }
@@ -1046,10 +1057,10 @@ fn project_at(
     {
         discord.anchored = Some((track_uid.to_string(), anchor.at_ms));
     }
-    let progress_secs = if duration_secs == u64::MAX || stale_anchor {
+    let progress_ms = if duration_secs == u64::MAX || stale_anchor {
         0
     } else {
-        interpolated_ms(state, received) / 1000
+        interpolated_ms(state, received)
     };
     let listen_url = discord
         .listen
@@ -1058,7 +1069,7 @@ fn project_at(
         .and_then(|(service, keys)| {
             crate::listen_link::ListenLink::url(
                 *service,
-                crate::listen_link::At::now(progress_secs, playing),
+                crate::listen_link::At::now(progress_ms / 1000, playing),
                 keys.iter().map(String::as_str),
             )
         });
@@ -1210,11 +1221,19 @@ fn project_at(
             let resumed = !discord.was_playing;
             let toggled_on = !discord.last_enabled;
             let cover_just_resolved = discord.cover.is_some() && !discord.cover_sent;
-            let start_time = now_secs - progress_secs as i64;
-            let clock_drifted = duration_secs != u64::MAX
-                && discord
-                    .sent_start_time
-                    .is_some_and(|sent| (start_time - sent).abs() > CLOCK_DRIFT_TOLERANCE_SECS);
+            // Discord counts in real seconds, which at another speed are not the track's.
+            let rate = f64::from(heard_rate(state));
+            let start_time = now_secs - (progress_ms as f64 / 1000.0 / rate) as i64;
+            let end_time = (duration_secs != u64::MAX)
+                .then(|| start_time + (duration_secs as f64 / rate) as i64);
+            let drifted = |sent: i64, now: i64| (now - sent).abs() > CLOCK_DRIFT_TOLERANCE_SECS;
+            let clock_drifted =
+                discord
+                    .sent_times
+                    .zip(end_time)
+                    .is_some_and(|((start, end), end_time)| {
+                        drifted(start, start_time) || drifted(end, end_time)
+                    });
             if song_changed
                 || resumed
                 || toggled_on
@@ -1225,13 +1244,7 @@ fn project_at(
                 discord.last_title = title.clone();
                 discord.last_track_key = track_key.to_string();
                 discord.last_signature = signature;
-                let timestamps = if duration_secs == u64::MAX {
-                    discord.sent_start_time = None;
-                    (start_time, None)
-                } else {
-                    discord.sent_start_time = Some(start_time);
-                    (start_time, Some(start_time + duration_secs as i64))
-                };
+                discord.sent_times = end_time.map(|end| (start_time, end));
                 let buttons: Vec<(&str, &str)> = owned_buttons
                     .iter()
                     .map(|(l, u)| (l.as_str(), u.as_str()))
@@ -1240,7 +1253,7 @@ fn project_at(
                     details: &details,
                     state: &base_state,
                     name: activity_name.as_deref(),
-                    timestamps: Some(timestamps),
+                    timestamps: Some((start_time, end_time)),
                     large_image,
                     large_text,
                     small_image: small_image.as_deref(),
@@ -1253,7 +1266,7 @@ fn project_at(
             }
         } else if !discord.last_signature.is_empty() || discord.last_enabled {
             discord.last_signature.clear();
-            discord.sent_start_time = None;
+            discord.sent_times = None;
             presence.clear_activity();
         }
     } else if enabled && paused_enabled && !title.is_empty() {
@@ -1262,7 +1275,7 @@ fn project_at(
             discord.last_title = title.clone();
             discord.last_track_key = track_key.to_string();
             discord.last_signature = signature;
-            discord.sent_start_time = None;
+            discord.sent_times = None;
             let paused_state = format!("{base_state} • Paused");
             let buttons: Vec<(&str, &str)> = owned_buttons
                 .iter()
@@ -1285,7 +1298,7 @@ fn project_at(
         }
     } else if !discord.last_signature.is_empty() || discord.was_playing {
         discord.last_signature.clear();
-        discord.sent_start_time = None;
+        discord.sent_times = None;
         presence.clear_activity();
     }
 
@@ -2345,7 +2358,7 @@ mod tests {
             was_playing: false,
             last_enabled: false,
             last_signature: String::new(),
-            sent_start_time: None,
+            sent_times: None,
             anchored: None,
             cover: None,
             artist_photo: None,
@@ -2742,6 +2755,46 @@ mod tests {
             state = *last_state.expect("a state").0;
             assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1591), None);
         }
+    }
+
+    #[tokio::test]
+    async fn a_republished_state_keeps_the_card_where_its_older_anchor_puts_it() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        let first = sent_timestamps(&sink, &mut discord, &state, 1000);
+        assert_eq!(first, Some((1000, Some(1600))));
+        // A volume change nine seconds later republishes the same anchor.
+        state.volume = 0.3;
+        state.now_ms = 9_000;
+        assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1009), None);
+    }
+
+    #[tokio::test]
+    async fn playback_speed_scales_the_cards_clock() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        sent_timestamps(&sink, &mut discord, &state, 1000);
+
+        // Doubled at the very start, only the end moves.
+        state.speed = 2.0;
+        let doubled = sent_timestamps(&sink, &mut discord, &state, 1000);
+        assert_eq!(doubled, Some((1000, Some(1300))));
+
+        // A minute later two minutes were heard, which is where the card already is.
+        state.position = Some(api::PositionAnchor {
+            ms: 100_000,
+            at_ms: 50_000,
+            playing: true,
+        });
+        state.now_ms = 60_000;
+        assert!(interpolated_ms(&state, Instant::now()).abs_diff(120_000) < 500);
+        assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1060), None);
+
+        // An integration plays at its own speed.
+        state.external = Some(api::ExternalPlayback::default());
+        assert!(interpolated_ms(&state, Instant::now()).abs_diff(110_000) < 500);
     }
 
     #[tokio::test]
