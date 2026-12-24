@@ -3050,6 +3050,103 @@ async fn a_run_out_queue_goes_on_with_what_the_integration_would_play() {
 }
 
 #[tokio::test]
+async fn picks_cleared_from_up_next_stay_cleared_while_the_song_plays() {
+    let harness = harness(|config| config.playback.autoplay_radio = true);
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    let playing = |position_ms| crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms,
+        playing: true,
+        ..Default::default()
+    };
+    harness.api.session.report_external(playing(1000));
+    wait_state(&harness.api, "the picks up next", |state| {
+        state.queue.length == 3
+    })
+    .await;
+    harness
+        .api
+        .queue_edit(QueueEdit::ClearUpcoming)
+        .await
+        .expect("cleared");
+    harness.api.session.report_external(playing(2000));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(queue_titles(&harness.api).await, ["remote"]);
+}
+
+/// The same track reported again leaves the intent as its end left it, which must not read as ended.
+#[tokio::test]
+async fn picks_queued_behind_a_replayed_song_do_not_cut_it_off() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    let report = |completed: bool| crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: !completed,
+        completed,
+        ..Default::default()
+    };
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    harness.api.session.report_external(report(false));
+    harness.api.session.report_external(report(true));
+    wait_state(&harness.api, "the queue ended", |state| {
+        state.phase == ApiPhase::Paused
+    })
+    .await;
+
+    let mut config = harness.api.session.settings_watch().borrow().clone();
+    config.playback.autoplay_radio = true;
+    harness.api.session.set_settings(
+        config,
+        vec![config::SettingKey::Playback(
+            config::PlaybackKey::AutoplayRadio,
+        )],
+        1,
+    );
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    harness.api.session.report_external(report(false));
+    let state = wait_state(&harness.api, "the picks up next", |state| {
+        state.queue.length == 3
+    })
+    .await;
+    assert_eq!(state.queue.index, Some(0));
+    assert!(!stub.calls().iter().any(|call| call == "load:picked-1"));
+}
+
+#[tokio::test]
 async fn skipping_the_last_song_pauses_the_integration() {
     let harness = harness(|_| {});
     let stub = Arc::new(StubExternal::default());

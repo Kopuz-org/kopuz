@@ -65,7 +65,7 @@ pub trait ExternalPlayer: Send + Sync {
         Ok(())
     }
 
-    /// What the service would play after the track that just ended, for autoplay to queue.
+    /// What the service would play after its current track, for autoplay to queue.
     fn picks(&self) -> Vec<Track> {
         Vec::new()
     }

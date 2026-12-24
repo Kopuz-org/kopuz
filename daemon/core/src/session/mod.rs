@@ -455,6 +455,7 @@ impl SessionHandle {
             radio_feed: None,
             next_feed_id: 0,
             autoplay_task: None,
+            autoplay_resume: false,
             phase: ApiPhase::Idle,
             position: None,
             position_token: None,
@@ -949,6 +950,8 @@ struct Session {
     radio_feed: Option<RadioFeed>,
     next_feed_id: u64,
     autoplay_task: Option<JoinHandle<()>>,
+    /// The queue ran out, so what autoplay finds starts playing instead of only being queued.
+    autoplay_resume: bool,
     phase: ApiPhase,
     position: Option<PositionAnchor>,
     position_token: Option<u64>,
@@ -1479,6 +1482,9 @@ impl Session {
             {
                 return Ok(self.publish(state_tx, false));
             }
+            if matches!(command, PlayerCommand::Play) {
+                self.autoplay_resume = false;
+            }
             let command = match command {
                 PlayerCommand::SetVolume { volume } => {
                     self.set_volume(volume);
@@ -2007,6 +2013,7 @@ impl Session {
                 if self.radio_feed.is_some() {
                     self.resume_radio_when_extended();
                 } else {
+                    self.autoplay_resume = true;
                     self.start_autoplay();
                 }
             }
@@ -2187,7 +2194,22 @@ impl Session {
 
     /// Queue an integration's picks while its last track still plays, so they show as up next.
     fn autoplay_ahead(&mut self) {
-        if !self.settings.playback.autoplay_radio || self.radio_feed.is_some() {
+        if !self.settings.playback.autoplay_radio
+            || self.radio_feed.is_some()
+            || self.model.loop_mode() != api::LoopMode::None
+        {
+            return;
+        }
+        let Some(playing) = self
+            .external
+            .as_ref()
+            .filter(|external| !external.picks_queued)
+            .and_then(|external| external.track.as_ref())
+            .map(|track| track.id.uid())
+        else {
+            return;
+        };
+        if self.model.current_track().map(|track| track.id.uid()) != Some(playing) {
             return;
         }
         let gate = self.offline_gate();
@@ -2195,6 +2217,9 @@ impl Session {
         if self.model.peek_next_where(playable) == NextOutcome::EndOfQueue
             && !self.unplayed_picks().is_empty()
         {
+            if let Some(external) = self.external.as_mut() {
+                external.picks_queued = true;
+            }
             self.start_autoplay();
         }
     }
@@ -2218,7 +2243,8 @@ impl Session {
         state_tx: &watch::Sender<PlayerState>,
     ) {
         self.autoplay_task = None;
-        let ended = self.intent == PlaybackIntent::Stopped;
+        let ended =
+            std::mem::take(&mut self.autoplay_resume) && self.intent == PlaybackIntent::Stopped;
         if queue_rev != self.queue_rev
             || (!ended && self.external.is_none())
             || self
@@ -2365,6 +2391,7 @@ impl Session {
             track: None,
             artwork: None,
             completed_key: None,
+            picks_queued: false,
         });
         // An integration starts at its own level, so it learns ours (and a mute) as it takes over.
         self.dispatch_external(PlayerCommand::SetVolume {
@@ -2517,6 +2544,7 @@ impl Session {
         let mut committed = None;
         if changed {
             external.completed_key = None;
+            external.picks_queued = false;
             external.artwork = None;
             external.track = reported;
             self.last_recent_key = None;
@@ -3077,12 +3105,12 @@ impl Session {
                 from_token,
                 ..
             } => {
-                // The outgoing song plays on; the retry at its end reports or skips.
+                // The outgoing song plays on, and loading this one again at its end reports or skips.
                 tracing::warn!(%error, "the next track could not be loaded ahead");
                 self.armed_transition = self
                     .pending_transition
                     .take()
-                    .filter(|pending| pending.gapless)
+                    .filter(|pending| pending.gapless || broken)
                     .map(|_| from_token);
                 self.set_intent(PlaybackIntent::Committed { token: from_token });
             }
@@ -3147,10 +3175,16 @@ impl Session {
             return;
         }
         broken.insert(track.id.uid());
-        let title = match track.id.local_path().and_then(|path| path.file_name()) {
-            _ if !track.title.trim().is_empty() => track.title.clone(),
-            Some(name) => name.to_string_lossy().into_owned(),
-            None => track.id.key().into_owned(),
+        let title = match track.title.trim() {
+            "" => track
+                .id
+                .local_path()
+                .and_then(|path| path.file_name())
+                .map_or_else(
+                    || track.id.key().into_owned(),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
+            title => title.to_string(),
         };
         if self.radio_feed.is_some() && broken.len() >= RADIO_SKIPS {
             return;
@@ -3328,6 +3362,8 @@ struct ExternalState {
     track: Option<Track>,
     artwork: Option<String>,
     completed_key: Option<String>,
+    /// Once per play, so songs cleared from up next stay cleared.
+    picks_queued: bool,
 }
 
 pub(crate) fn offline_refusal() -> ApiError {

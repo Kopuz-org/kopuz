@@ -1,5 +1,5 @@
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -308,10 +308,10 @@ impl Soloist {
     }
 
     pub fn picks(&self) -> Vec<Track> {
-        match self.picks.lock() {
-            Ok(picks) => picks.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
+        self.picks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub async fn activate(&self) -> Result<(), &'static str> {
@@ -450,10 +450,7 @@ impl Updates {
     }
 
     fn set_picks(&self, tracks: Vec<Track>) {
-        match self.picks.lock() {
-            Ok(mut picks) => *picks = tracks,
-            Err(poisoned) => *poisoned.into_inner() = tracks,
-        }
+        *self.picks.lock().unwrap_or_else(PoisonError::into_inner) = tracks;
     }
 
     /// The pick Spotify already moved on to has left its queue, so it goes back in front.
@@ -461,10 +458,9 @@ impl Updates {
         let Some(first) = parse_entry(&event["item"]).filter(|track| track.id != ended.id) else {
             return;
         };
-        match self.picks.lock() {
-            Ok(mut picks) => picks.insert(0, first),
-            Err(poisoned) => poisoned.into_inner().insert(0, first),
-        }
+        let mut picks = self.picks.lock().unwrap_or_else(PoisonError::into_inner);
+        picks.retain(|pick| pick.id != first.id);
+        picks.insert(0, first);
     }
 
     async fn dispatch(&mut self, command: Value) -> Result<(), &'static str> {

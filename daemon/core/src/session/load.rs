@@ -16,6 +16,7 @@ impl Session {
     pub(super) fn start_load(&mut self, idx: usize, allow_crossfade: bool) -> bool {
         self.engine_released = false;
         self.moving_on = allow_crossfade.then(HashSet::new);
+        self.autoplay_resume = false;
         let Some(track) = self.model.track_at(idx).cloned() else {
             return false;
         };
@@ -566,6 +567,7 @@ impl Session {
         // The same track may play again, and its next end counts too.
         if let Some(external) = self.external.as_mut() {
             external.completed_key = None;
+            external.picks_queued = false;
         }
         let artwork = server::cover::track(self.sources.server.as_ref(), &track, 800)
             .map(|cover| cover.as_ref().to_string());
