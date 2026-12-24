@@ -74,7 +74,6 @@ async fn next_state(
 enum PresenceEvent {
     State(Box<PlayerState>),
     Position {
-        token: u64,
         position_ms: u64,
         at_ms: u64,
         playing: bool,
@@ -88,12 +87,11 @@ async fn next_presence_event(
     match events.recv().await {
         Ok(ApiEvent::PlayerState(state)) => Some(Some(PresenceEvent::State(state))),
         Ok(ApiEvent::PlayerPosition {
-            token,
             position_ms,
             at_ms,
             playing,
+            ..
         }) => Some(Some(PresenceEvent::Position {
-            token,
             position_ms,
             at_ms,
             playing,
@@ -414,9 +412,9 @@ struct DiscordState {
     /// Unix timestamp of the track start last sent to Discord while playing a
     /// finite-duration track, used to detect loops, gapless resets, and seeks.
     sent_start_time: Option<i64>,
-    /// Token of the most recent `PlayerPosition` anchor seen, so an older
-    /// track's anchor carried on a gapless `PlayerState` transition is ignored.
-    position_token: Option<u64>,
+    /// The track the newest anchor was taken for and that anchor's `at_ms`, so the
+    /// outgoing track's anchor carried on a gapless `PlayerState` transition is ignored.
+    anchored: Option<(String, u64)>,
     cover: Option<String>,
     artist_photo: Option<String>,
     cover_sent: bool,
@@ -590,7 +588,7 @@ pub fn spawn_discord_presence(
             last_enabled: false,
             last_signature: String::new(),
             sent_start_time: None,
-            position_token: None,
+            anchored: None,
             cover: None,
             artist_photo: None,
             cover_sent: false,
@@ -634,15 +632,12 @@ pub fn spawn_discord_presence(
                             last_state = Some((state, received));
                         }
                         PresenceEvent::Position {
-                            token,
                             position_ms,
                             at_ms,
                             playing,
                         } => {
                             if apply_position_update(
                                 &mut last_state,
-                                &mut discord,
-                                token,
                                 position_ms,
                                 at_ms,
                                 playing,
@@ -749,10 +744,9 @@ fn hold_connection(slot: &mut Option<Arc<discord_presence::Presence>>, enabled: 
     }
 }
 
+/// A position always describes the track the state shows; near a track's end the intent already names the next one.
 fn apply_position_update(
     last_state: &mut Option<(Box<PlayerState>, Instant)>,
-    discord: &mut DiscordState,
-    token: u64,
     position_ms: u64,
     at_ms: u64,
     playing: bool,
@@ -761,14 +755,7 @@ fn apply_position_update(
     let Some((state, state_received)) = last_state.as_mut() else {
         return false;
     };
-    let current_token = match state.intent {
-        api::Intent::Committed { token } => Some(token),
-        _ => None,
-    };
-    if current_token != Some(token) {
-        return false;
-    }
-    discord.position_token = Some(token);
+    state.now_ms = at_ms;
     state.position = Some(api::PositionAnchor {
         ms: position_ms,
         at_ms,
@@ -1046,21 +1033,19 @@ fn project_at(
         .and_then(|t| t.duration_ms)
         .map(|ms| ms / 1000)
         .unwrap_or(u64::MAX);
-    let state_token = match state.intent {
-        api::Intent::Committed { token } => Some(token),
-        _ => None,
-    };
-    if state.external.is_some() && state_token.is_some() {
-        discord.position_token = state_token;
-    }
     // An anchor left over from the previous track during a gapless move is not
-    // the new track's position; wait for its own `PlayerPosition` event.
-    // External players publish positions through `PlayerState` directly.
-    let stale_anchor = state.external.is_none()
-        && matches!(
-            (state_token, discord.position_token),
-            (Some(current), Some(seen)) if current != seen
-        );
+    // the new track's position; wait for its own.
+    let stale_anchor = state.position.is_some_and(|anchor| {
+        discord
+            .anchored
+            .as_ref()
+            .is_some_and(|(uid, at_ms)| *at_ms == anchor.at_ms && uid != track_uid)
+    });
+    if let Some(anchor) = state.position
+        && !stale_anchor
+    {
+        discord.anchored = Some((track_uid.to_string(), anchor.at_ms));
+    }
     let progress_secs = if duration_secs == u64::MAX || stale_anchor {
         0
     } else {
@@ -2361,7 +2346,7 @@ mod tests {
             last_enabled: false,
             last_signature: String::new(),
             sent_start_time: None,
-            position_token: None,
+            anchored: None,
             cover: None,
             artist_photo: None,
             cover_sent: false,
@@ -2505,7 +2490,6 @@ mod tests {
 
         let state1 = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(180_000));
         let mut last_state = Some((Box::new(state1.clone()), now));
-        discord.position_token = Some(1);
         project_at(
             &sink,
             &opts,
@@ -2530,10 +2514,8 @@ mod tests {
         // Normal progression within 3 seconds of the expected clock does not resend.
         assert!(apply_position_update(
             &mut last_state,
-            &mut discord,
-            1,
             51_000,
-            0,
+            50_000,
             true,
             now
         ));
@@ -2553,10 +2535,8 @@ mod tests {
         // Repeat-one loop back to 0:00 at t=1180 resets the Discord card's start timestamp.
         assert!(apply_position_update(
             &mut last_state,
-            &mut discord,
-            1,
             0,
-            0,
+            180_000,
             true,
             now
         ));
@@ -2581,10 +2561,32 @@ mod tests {
             }]
         );
 
-        // Gapless next song arrives with token=2 while carrying Track 1's stale 180s anchor:
+        // A correction near the end is still on that clock.
+        assert!(apply_position_update(
+            &mut last_state,
+            180_000,
+            360_000,
+            true,
+            now
+        ));
+        project_at(
+            &sink,
+            &opts,
+            None,
+            &last_state.as_ref().unwrap().0,
+            now,
+            1360,
+            &mut discord,
+            None,
+            &tx,
+        );
+        assert!(sink.take().is_empty());
+
+        // Gapless next song arrives with token=2 while carrying Track 1's last anchor:
         // stale anchor is ignored so Track 2 starts cleanly at 0:00.
-        let state2 =
+        let mut state2 =
             sample_player_state("t2", "Track 2", Phase::Playing, 2, 180_000, Some(200_000));
+        state2.position = last_state.as_ref().and_then(|(state, _)| state.position);
         last_state = Some((Box::new(state2), now));
         project_at(
             &sink,
@@ -2611,10 +2613,8 @@ mod tests {
         // and a seek to 60s updates the card immediately.
         assert!(apply_position_update(
             &mut last_state,
-            &mut discord,
-            2,
             0,
-            0,
+            360_500,
             true,
             now
         ));
@@ -2633,10 +2633,8 @@ mod tests {
 
         assert!(apply_position_update(
             &mut last_state,
-            &mut discord,
-            2,
             60_000,
-            0,
+            362_000,
             true,
             now
         ));
@@ -2663,7 +2661,6 @@ mod tests {
 
         // Radio / unknown duration does not resend on clock drift.
         let radio = sample_player_state("r1", "Radio", Phase::Playing, 3, 0, None);
-        discord.position_token = Some(3);
         project_at(
             &sink,
             &opts,
@@ -2688,6 +2685,63 @@ mod tests {
             &tx,
         );
         assert!(sink.take().is_empty());
+    }
+
+    /// What the card shows after `state` is projected at `now_secs`, when that sends anything.
+    fn sent_timestamps(
+        sink: &MockPresence,
+        discord: &mut DiscordState,
+        state: &PlayerState,
+        now_secs: i64,
+    ) -> Option<(i64, Option<i64>)> {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        project_at(
+            sink,
+            &test_options(true),
+            None,
+            state,
+            Instant::now(),
+            now_secs,
+            discord,
+            None,
+            &tx,
+        );
+        sink.take().into_iter().find_map(|event| match event {
+            RecordedPresence::Set { timestamps, .. } => timestamps,
+            RecordedPresence::Clear => None,
+        })
+    }
+
+    #[tokio::test]
+    async fn preloading_the_next_track_leaves_the_playing_ones_card_alone() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        assert_eq!(
+            sent_timestamps(&sink, &mut discord, &state, 1000),
+            Some((1000, Some(1600)))
+        );
+
+        // Ten seconds before the end the next track is loaded, then queued behind this one.
+        for intent in [
+            api::Intent::Loading {
+                token: 2,
+                from_token: Some(1),
+            },
+            api::Intent::Committed { token: 2 },
+        ] {
+            state.intent = intent;
+            let mut last_state = Some((Box::new(state.clone()), Instant::now()));
+            assert!(apply_position_update(
+                &mut last_state,
+                591_000,
+                591_000,
+                true,
+                Instant::now()
+            ));
+            state = *last_state.expect("a state").0;
+            assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1591), None);
+        }
     }
 
     #[tokio::test]
