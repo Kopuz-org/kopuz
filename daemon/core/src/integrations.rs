@@ -2019,7 +2019,7 @@ async fn web_sign_in(api_key: &str, api_secret: &str) -> Result<String, ApiError
                 .because(ErrorReason::SignInNotStarted)
         })?;
     let url = scrobble::librefm::auth_url(api_key, &token);
-    webbrowser::open(&url).map_err(|error| {
+    server::open_url::open_url(&url).map_err(|error| {
         ApiError::internal(format!("could not open a browser: {error}"))
             .because(ErrorReason::BrowserNotOpened)
     })?;

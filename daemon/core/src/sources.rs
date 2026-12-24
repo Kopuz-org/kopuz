@@ -2599,7 +2599,9 @@ fn ytmusic_account(server: &config::MusicServer) -> Vec<String> {
 /// Opens the page a plugin's sign-in sends the person to.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn plugin_browser() -> plugin_host::Opener {
-    std::sync::Arc::new(|url: &str| webbrowser::open(url).map_err(|error| error.to_string()))
+    std::sync::Arc::new(|url: &str| {
+        server::open_url::open_url(url).map_err(|error| error.to_string())
+    })
 }
 
 #[cfg(test)]

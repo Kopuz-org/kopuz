@@ -379,7 +379,8 @@ pub mod signin {
     #[cfg(not(target_os = "android"))]
     pub async fn launch_signin_and_extract(timeout: Duration) -> Result<String, String> {
         authorize_with(timeout, |url| {
-            webbrowser::open(url).map_err(|err| format!("couldn't open the browser: {err}"))
+            crate::open_url::open_url(url)
+                .map_err(|err| format!("couldn't open the browser: {err}"))
         })
         .await
     }

@@ -789,7 +789,7 @@ impl HubService {
             .begin_oauth(provider, redirect_uri.clone(), code_challenge)
             .await?;
 
-        if webbrowser::open(&start.authorization_url).is_err() {
+        if server::open_url::open_url(&start.authorization_url).is_err() {
             return Err(
                 ApiError::internal("could not open system browser for OAuth sign-in")
                     .because(ErrorReason::BrowserNotOpened),

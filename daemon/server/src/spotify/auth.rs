@@ -48,7 +48,8 @@ pub fn unpack_token(packed: &str) -> (String, String) {
 #[cfg(not(target_os = "android"))]
 pub async fn launch_signin_and_extract(client_id: String) -> Result<SpotifyAuth, String> {
     authorize_with(client_id, |url| {
-        webbrowser::open(url).map_err(|error| format!("couldn't open the browser: {error}"))
+        crate::open_url::open_url(url)
+            .map_err(|error| format!("couldn't open the browser: {error}"))
     })
     .await
 }

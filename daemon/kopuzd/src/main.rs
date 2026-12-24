@@ -135,22 +135,21 @@ fn raise_open_file_limit() {
     }
 }
 
-/// Format a PipeWire `PIPEWIRE_PROPS` SPA dictionary naming the daemon's audio stream.
+/// The SPA dictionary that names the daemon and its audio stream to PipeWire.
 #[cfg(any(target_os = "linux", test))]
-fn pipewire_stream_props(app_name: &str, icon_name: &str) -> String {
+fn pipewire_props(app_name: &str, icon_name: &str) -> String {
     let escape = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
-        "{{ application.name = \"{}\" application.icon-name = \"{}\" media.role = \"Music\" }}",
+        "{{ application.name = \"{0}\" application.icon-name = \"{1}\" media.name = \"{0}\" media.role = \"Music\" }}",
         escape(app_name),
         escape(icon_name)
     )
 }
 
-/// Name the PulseAudio / PipeWire audio stream ("Kopuz" + app icon + music role)
-/// instead of cpal's generic ALSA client label. Runs once while single-threaded,
-/// before Tokio starts any worker threads.
-#[cfg(target_os = "linux")]
-fn apply_linux_audio_stream_props(identity: Option<&AppIdentity>) {
+/// The environment that names the daemon in mixers ("Kopuz" + app icon + music role)
+/// instead of the ALSA plugins' generic label.
+#[cfg(any(target_os = "linux", test))]
+fn audio_stream_vars(identity: Option<&AppIdentity>) -> [(&'static str, String); 5] {
     let flavor = Flavor::current();
     let app_name = identity
         .and_then(|id| id.name.as_deref())
@@ -160,15 +159,22 @@ fn apply_linux_audio_stream_props(identity: Option<&AppIdentity>) {
         .map(|id| id.id.as_str())
         .filter(|id| !id.trim().is_empty())
         .unwrap_or_else(|| flavor.app_id());
-    let pw_props = pipewire_stream_props(app_name, icon_name);
-    let defaults = [
-        ("PULSE_PROP_application.name", app_name),
-        ("PULSE_PROP_application.icon_name", icon_name),
-        ("PULSE_PROP_media.role", "music"),
-        ("PULSE_PROP_media.name", app_name),
-        ("PIPEWIRE_PROPS", pw_props.as_str()),
-    ];
-    for (key, value) in defaults {
+    let pw_props = pipewire_props(app_name, icon_name);
+    [
+        // The ALSA plugin names itself, and only an override beats a name already set.
+        ("PULSE_PROP_OVERRIDE_application.name", app_name.to_string()),
+        ("PULSE_PROP_application.icon_name", icon_name.to_string()),
+        ("PULSE_PROP_media.role", "music".to_string()),
+        // The first names the stream, the second the client that mixers list.
+        ("PIPEWIRE_PROPS", pw_props.clone()),
+        ("PIPEWIRE_ALSA", pw_props),
+    ]
+}
+
+/// Runs once while single-threaded, before Tokio starts any worker threads.
+#[cfg(target_os = "linux")]
+fn apply_linux_audio_stream_props(identity: Option<&AppIdentity>) {
+    for (key, value) in audio_stream_vars(identity) {
         if std::env::var_os(key).is_none() {
             // SAFETY: called once at process startup before spawning any threads.
             unsafe {
@@ -230,15 +236,21 @@ mod tests {
     }
 
     #[test]
-    fn pipewire_stream_props_escapes_quotes() {
+    fn pipewire_props_escape_quotes() {
         assert_eq!(
-            pipewire_stream_props("Kopuz", "moe.kopuz.kopuz"),
-            r#"{ application.name = "Kopuz" application.icon-name = "moe.kopuz.kopuz" media.role = "Music" }"#
+            pipewire_props("Kopuz", "moe.kopuz.kopuz"),
+            r#"{ application.name = "Kopuz" application.icon-name = "moe.kopuz.kopuz" media.name = "Kopuz" media.role = "Music" }"#
         );
         assert_eq!(
-            pipewire_stream_props("My \"Player\"", "app.id"),
-            r#"{ application.name = "My \"Player\"" application.icon-name = "app.id" media.role = "Music" }"#
+            pipewire_props("My \"Player\"", "app.id"),
+            r#"{ application.name = "My \"Player\"" application.icon-name = "app.id" media.name = "My \"Player\"" media.role = "Music" }"#
         );
+    }
+
+    #[test]
+    fn a_browser_kopuzd_opens_gets_none_of_the_stream_vars() {
+        let vars = audio_stream_vars(None).map(|(key, _)| key);
+        assert_eq!(vars, server::open_url::AUDIO_STREAM_VARS);
     }
 
     #[test]
