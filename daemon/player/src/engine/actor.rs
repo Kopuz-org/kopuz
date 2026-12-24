@@ -618,7 +618,7 @@ impl Actor {
                         .and_then(|current| current.source_sample_rate);
                     let desired = self.desired_output_rate(source_rate);
                     if desired.is_none_or(|rate| rate != open.sample_rate) {
-                        self.handle_device_error(false, false);
+                        self.reopen_for_settings();
                     }
                 }
             }

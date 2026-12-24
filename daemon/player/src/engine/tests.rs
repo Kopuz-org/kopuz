@@ -3709,7 +3709,18 @@ fn moving_a_live_stream_asks_for_a_reload_instead_of_failing() {
 }
 
 #[test]
-fn a_buffer_size_change_reloads_a_live_stream_instead_of_failing() {
+fn an_output_setting_reloads_a_live_stream_instead_of_failing() {
+    // The second lands inside the rebuild window and runs from the tick.
+    reloads_a_live_stream(vec![
+        Command::SetAudioBufferFrames(256),
+        Command::SetAudioBufferFrames(512),
+    ]);
+    reloads_a_live_stream(vec![Command::SetSampleRateMode(
+        config::SampleRateMode::Fixed,
+    )]);
+}
+
+fn reloads_a_live_stream(settings: Vec<Command>) {
     let (_local, engine) = spawn_engine();
     let mut events = engine_subscribe(&engine);
     let frames = TEST_CONFIG.sample_rate as usize * 10;
@@ -3723,9 +3734,9 @@ fn a_buffer_size_change_reloads_a_live_stream_instead_of_failing() {
     load(&engine, 1, factory, Duration::from_secs(u64::MAX / 2));
     wait_until("phase Playing", || engine.status().phase == Phase::Playing);
 
-    // The second lands inside the rebuild window and runs from the tick.
-    engine.send(Command::SetAudioBufferFrames(256));
-    engine.send(Command::SetAudioBufferFrames(512));
+    for setting in settings {
+        engine.send(setting);
+    }
     let mut seen = Vec::new();
     wait_until("the reload is asked for", || {
         drain_events(&mut events, &mut seen);
