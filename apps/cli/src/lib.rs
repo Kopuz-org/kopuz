@@ -765,6 +765,50 @@ fn format_lyrics(lyrics: &api::LyricsView, synced: bool) -> Option<String> {
     lyrics.plain.clone()
 }
 
+async fn find_playlist(api: &dyn KopuzApi, id: &str) -> Result<api::PlaylistInfo, ApiError> {
+    api.playlists()
+        .await?
+        .playlists
+        .into_iter()
+        .find(|playlist| playlist.id == id)
+        .ok_or_else(|| ApiError::not_found("no such playlist"))
+}
+
+/// Which of `keys` the library has no track for.
+async fn unknown_keys(api: &dyn KopuzApi, keys: &[String]) -> Result<Vec<String>, ApiError> {
+    let known: std::collections::HashSet<String> = api
+        .tracks_by_keys(keys.to_vec())
+        .await?
+        .into_iter()
+        .map(|track| track.key)
+        .collect();
+    Ok(keys
+        .iter()
+        .filter(|key| !known.contains(*key))
+        .cloned()
+        .collect())
+}
+
+/// Refuse keys a playlist would keep but never show; a service judges its own, which the library may not hold.
+async fn check_playlist_keys(api: &dyn KopuzApi, keys: &[String]) -> Result<(), ApiError> {
+    let on_service = api
+        .sources()
+        .await?
+        .iter()
+        .any(|source| source.active && source.capabilities.sync);
+    if on_service {
+        return Ok(());
+    }
+    let unknown = unknown_keys(api, keys).await?;
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::not_found(format!(
+        "no track has the key {}",
+        unknown.join(", ")
+    )))
+}
+
 async fn execute_playlist(api: &dyn KopuzApi, command: PlaylistCommand) -> Result<Value, ApiError> {
     match command {
         PlaylistCommand::List => {
@@ -784,12 +828,7 @@ async fn execute_playlist(api: &dyn KopuzApi, command: PlaylistCommand) -> Resul
             ))
         }
         PlaylistCommand::Show { id } => {
-            let catalog = api.playlists().await?;
-            let playlist = catalog
-                .playlists
-                .into_iter()
-                .find(|p| p.id == id)
-                .ok_or_else(|| ApiError::not_found("no such playlist"))?;
+            let playlist = find_playlist(api, &id).await?;
             let tracks = api.tracks_by_keys(playlist.track_keys.clone()).await?;
             let by_key: std::collections::HashMap<String, api::TrackInfo> = tracks
                 .into_iter()
@@ -810,18 +849,23 @@ async fn execute_playlist(api: &dyn KopuzApi, command: PlaylistCommand) -> Resul
             ))
         }
         PlaylistCommand::Create { name, keys } => {
+            check_playlist_keys(api, &keys).await?;
             let id = api.create_playlist(name.clone(), keys).await?;
             Ok(json!({"id": id, "name": name}))
         }
         PlaylistCommand::Rename { id, name } => {
+            find_playlist(api, &id).await?;
             api.rename_playlist(id.clone(), name.clone()).await?;
             Ok(json!({"id": id, "name": name}))
         }
         PlaylistCommand::Delete { id } => {
+            find_playlist(api, &id).await?;
             api.delete_playlist(id.clone()).await?;
             Ok(json!({"deleted": id}))
         }
         PlaylistCommand::Add { id, keys } => {
+            find_playlist(api, &id).await?;
+            check_playlist_keys(api, &keys).await?;
             let added = keys.len();
             api.add_playlist_tracks(id.clone(), keys).await?;
             Ok(json!({"id": id, "added": added}))
@@ -831,21 +875,22 @@ async fn execute_playlist(api: &dyn KopuzApi, command: PlaylistCommand) -> Resul
             Ok(json!({"id": id, "removed_index": index}))
         }
         PlaylistCommand::Play { id, next, append } => {
-            let catalog = api.playlists().await?;
-            let playlist = catalog
-                .playlists
-                .into_iter()
-                .find(|p| p.id == id)
-                .ok_or_else(|| ApiError::not_found("no such playlist"))?;
+            let playlist = find_playlist(api, &id).await?;
             if playlist.track_keys.is_empty() {
                 return Err(ApiError::invalid_input("playlist is empty"));
+            }
+            let unknown = unknown_keys(api, &playlist.track_keys).await?.len();
+            let count = playlist.track_keys.len() - unknown;
+            if count == 0 {
+                return Err(ApiError::not_found(
+                    "none of the playlist's tracks are in the library",
+                ));
             }
             let (mode, start_index) = match (next, append) {
                 (true, _) => (api::QueueMode::PlayNext, None),
                 (false, true) => (api::QueueMode::Append, None),
                 (false, false) => (api::QueueMode::Replace, Some(0)),
             };
-            let count = playlist.track_keys.len();
             let ack = api
                 .set_queue(api::SetQueueRequest {
                     mode,
