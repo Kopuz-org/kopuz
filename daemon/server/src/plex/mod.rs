@@ -2,10 +2,11 @@
 //! synced/plain lyrics streams, remote/TV timeline playback control, and
 //! Plex Smart Playlist rule builder & CRUD).
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use config::MusicService;
-use reader::{ArtistCredit, Track, TrackId};
+use reader::{Album, ArtistCredit, Track, TrackId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -70,6 +71,14 @@ impl PlexSmartPlaylist {
     }
 }
 
+/// `type` values of a section listing.
+const ARTISTS: u8 = 8;
+const ALBUMS: u8 = 9;
+const TRACKS: u8 = 10;
+
+/// How many items one listing request asks for, so no answer takes a server long to begin.
+const PAGE: usize = 1000;
+
 /// A client that gives up on a server which accepts but never answers.
 fn http_client() -> reqwest::Client {
     utils::http::builder()
@@ -79,10 +88,134 @@ fn http_client() -> reqwest::Client {
         .unwrap_or_else(|_| utils::http::client())
 }
 
+/// Everything the music sections of a server hold.
+#[derive(Default)]
+pub struct PlexLibrary {
+    pub albums: Vec<Album>,
+    pub tracks: Vec<Track>,
+    /// Each artist and the stored reference of its photo.
+    pub artists: Vec<(ArtistCredit, Option<String>)>,
+}
+
 pub struct PlexClient {
     http: reqwest::Client,
     base_url: String,
     token: String,
+}
+
+fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
+    item.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+/// An unsigned server-relative cover ref, so `X-Plex-Token` is never persisted in SQLite.
+fn cover_ref(path: &str) -> Option<String> {
+    (path.starts_with('/') && !path.starts_with("//")).then(|| format!("plex:{path}"))
+}
+
+/// Library artists by folded name; two of the same name have no id.
+fn artist_ids(artists: &[(ArtistCredit, Option<String>)]) -> HashMap<String, Option<String>> {
+    let mut ids = HashMap::new();
+    for (artist, _) in artists {
+        ids.entry(utils::artist::normalize_artist_key(&artist.name))
+            .and_modify(|id| *id = None)
+            .or_insert_with(|| artist.id.clone());
+    }
+    ids
+}
+
+fn parse_artist(item: &Value) -> Option<(ArtistCredit, Option<String>)> {
+    let artist = ArtistCredit::linked(text(item, "title")?, text(item, "ratingKey")?);
+    Some((artist, text(item, "thumb").and_then(cover_ref)))
+}
+
+fn parse_album(item: &Value) -> Option<Album> {
+    let genres: Vec<&str> = item
+        .get("Genre")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|genre| text(genre, "tag"))
+        .collect();
+    Some(Album {
+        id: format!("plex:{}", text(item, "ratingKey")?),
+        title: text(item, "title").unwrap_or("Unknown").to_string(),
+        artist: text(item, "parentTitle").unwrap_or_default().to_string(),
+        genre: genres.join(", "),
+        year: item
+            .get("year")
+            .and_then(Value::as_u64)
+            .and_then(|year| u16::try_from(year).ok())
+            .unwrap_or(0),
+        cover_path: text(item, "thumb").and_then(cover_ref).map(Into::into),
+        manual_cover: false,
+        artist_id: text(item, "parentRatingKey").map(String::from),
+        artist_key: None,
+    })
+}
+
+fn parse_track(item: &Value, artist_ids: &HashMap<String, Option<String>>) -> Option<Track> {
+    // Without a media part there is nothing to stream.
+    let part_key = item
+        .pointer("/Media/0/Part/0/key")
+        .and_then(Value::as_str)?;
+    let album_artist = text(item, "grandparentTitle");
+    let artist = text(item, "originalTitle")
+        .or(album_artist)
+        .unwrap_or("Unknown Artist");
+    let same = |other: &str| {
+        utils::artist::normalize_artist_key(other) == utils::artist::normalize_artist_key(artist)
+    };
+    // `grandparentRatingKey` is the album's artist, who need not be the one the track names.
+    let credit = match (album_artist, text(item, "grandparentRatingKey")) {
+        (Some(name), Some(id)) if same(name) => ArtistCredit::linked(name, id),
+        _ => match artist_ids.get(&utils::artist::normalize_artist_key(artist)) {
+            Some(Some(id)) => ArtistCredit::linked(artist, id),
+            _ => ArtistCredit::unlinked(artist),
+        },
+    };
+    Some(Track {
+        id: TrackId::Server {
+            service: MusicService::Plex,
+            item_id: part_key.to_string(),
+        },
+        cover: text(item, "thumb")
+            .or_else(|| text(item, "parentThumb"))
+            .and_then(cover_ref),
+        album_id: text(item, "parentRatingKey")
+            .map(|id| format!("plex:{id}"))
+            .unwrap_or_default(),
+        title: text(item, "title").unwrap_or("Unknown").to_string(),
+        artist: artist.to_string(),
+        album: text(item, "parentTitle").unwrap_or_default().to_string(),
+        duration: item.get("duration").and_then(Value::as_u64).unwrap_or(0) / 1000,
+        // A listing does not say either.
+        khz: 0,
+        bit_depth: 0,
+        bitrate: item
+            .pointer("/Media/0/bitrate")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(u64::from(u16::MAX)) as u16,
+        bpm: None,
+        track_number: item.get("index").and_then(Value::as_u64).map(|n| n as u32),
+        disc_number: item
+            .get("parentIndex")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32),
+        musicbrainz_release_id: None,
+        musicbrainz_recording_id: None,
+        musicbrainz_track_id: None,
+        playlist_item_id: None,
+        credits: vec![credit],
+        artists: vec![artist.to_string()],
+        replay_gain: config::ReplayGainInfo::default(),
+        explicit: false,
+        plays: None,
+        counterpart: None,
+    })
 }
 
 impl PlexClient {
@@ -136,45 +269,73 @@ impl PlexClient {
             .unwrap_or_default())
     }
 
-    /// Fetch all audio tracks across every music library section (`type=10`).
-    pub async fn all_tracks(&self) -> Result<Vec<Track>, SourceError> {
-        let sections = self.music_sections().await?;
-        let mut tracks = Vec::new();
-        for section in sections {
-            let val = self
-                .get_json(&format!("/library/sections/{section}/all?type=10"))
+    /// Every item of `kind` in a library section.
+    async fn section_items(&self, section: &str, kind: u8) -> Result<Vec<Value>, SourceError> {
+        let mut items = Vec::new();
+        loop {
+            let mut val = self
+                .get_json(&format!(
+                    "/library/sections/{section}/all?type={kind}\
+                     &X-Plex-Container-Start={}&X-Plex-Container-Size={PAGE}",
+                    items.len()
+                ))
                 .await?;
-            if let Some(arr) = val
-                .pointer("/MediaContainer/Metadata")
-                .and_then(Value::as_array)
-            {
-                for item in arr {
-                    if let Some(t) = self.parse_track(item) {
-                        tracks.push(t);
-                    }
-                }
+            // A server that ignored the page answered with everything and no total.
+            let total = val
+                .pointer("/MediaContainer/totalSize")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let page = match val.pointer_mut("/MediaContainer/Metadata") {
+                Some(Value::Array(page)) => std::mem::take(page),
+                _ => Vec::new(),
+            };
+            let last = page.is_empty();
+            items.extend(page);
+            if last || items.len() as u64 >= total {
+                return Ok(items);
             }
         }
-        Ok(tracks)
     }
 
-    /// Search tracks across the Plex server (`/hubs/search`).
-    pub async fn search_tracks(&self, query: &str) -> Result<Vec<Track>, SourceError> {
-        let encoded = urlencoding::encode(query);
-        let val = self
-            .get_json(&format!("/hubs/search?query={encoded}&limit=30"))
-            .await?;
+    /// Fetch the artists, albums and tracks of every music library section.
+    pub async fn library(&self) -> Result<PlexLibrary, SourceError> {
+        let mut library = PlexLibrary::default();
         let mut tracks = Vec::new();
-        if let Some(hubs) = val.pointer("/MediaContainer/Hub").and_then(Value::as_array) {
-            for hub in hubs {
-                if hub.get("type").and_then(Value::as_str) == Some("track")
-                    && let Some(items) = hub.get("Metadata").and_then(Value::as_array)
-                {
-                    tracks.extend(items.iter().filter_map(|item| self.parse_track(item)));
-                }
-            }
+        for section in self.music_sections().await? {
+            let artists = self.section_items(&section, ARTISTS).await?;
+            library
+                .artists
+                .extend(artists.iter().filter_map(parse_artist));
+            let albums = self.section_items(&section, ALBUMS).await?;
+            library.albums.extend(albums.iter().filter_map(parse_album));
+            tracks.extend(self.section_items(&section, TRACKS).await?);
         }
-        Ok(tracks)
+        let artist_ids = artist_ids(&library.artists);
+        library.tracks = tracks
+            .iter()
+            .filter_map(|item| parse_track(item, &artist_ids))
+            .collect();
+        Ok(library)
+    }
+
+    /// Search tracks and albums across the Plex server (`/hubs/search`).
+    pub async fn search(&self, query: &str) -> Result<(Vec<Track>, Vec<Album>), SourceError> {
+        let path = format!("/hubs/search?query={}&limit=30", urlencoding::encode(query));
+        let val = self.get_json(&path).await?;
+        let hubs = val.pointer("/MediaContainer/Hub").and_then(Value::as_array);
+        let items = |kind: &'static str| {
+            hubs.into_iter()
+                .flatten()
+                .filter(move |hub| text(hub, "type") == Some(kind))
+                .filter_map(|hub| hub.get("Metadata").and_then(Value::as_array))
+                .flatten()
+        };
+        Ok((
+            items("track")
+                .filter_map(|item| parse_track(item, &HashMap::new()))
+                .collect(),
+            items("album").filter_map(parse_album).collect(),
+        ))
     }
 
     /// Fetch synced (`.lrc`) or plain (`.txt`) lyrics attached to a Plex track stream.
@@ -287,90 +448,6 @@ impl PlexClient {
             format!("/library/parts/{part_or_key}/file")
         };
         format!("{}{path}?X-Plex-Token={}", self.base_url, self.token)
-    }
-
-    pub fn parse_track(&self, item: &Value) -> Option<Track> {
-        // Without a media part there is nothing to stream.
-        let part_key = item
-            .pointer("/Media/0/Part/0/key")
-            .and_then(Value::as_str)?;
-        let title = item
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or("Unknown")
-            .to_string();
-        let artist = item
-            .get("originalTitle")
-            .or_else(|| item.get("grandparentTitle"))
-            .and_then(Value::as_str)
-            .unwrap_or("Unknown Artist")
-            .to_string();
-        let artist_id = item
-            .get("grandparentRatingKey")
-            .and_then(Value::as_str)
-            .map(String::from);
-        let album = item
-            .get("parentTitle")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let album_id = item
-            .get("parentRatingKey")
-            .and_then(Value::as_str)
-            .map(|id| format!("plex:{id}"))
-            .unwrap_or_default();
-        // Store an unsigned server-relative cover ref so `X-Plex-Token` is never persisted in SQLite.
-        let thumb = item
-            .get("thumb")
-            .or_else(|| item.get("parentThumb"))
-            .and_then(Value::as_str)
-            .filter(|t| t.starts_with('/') && !t.starts_with("//"))
-            .map(|t| format!("plex:{t}"));
-        let duration = item
-            .get("duration")
-            .and_then(Value::as_u64)
-            .map(|ms| ms / 1000)
-            .unwrap_or(0);
-        let bitrate = item
-            .pointer("/Media/0/bitrate")
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            .min(u64::from(u16::MAX)) as u16;
-        let credits = vec![match artist_id {
-            Some(aid) => ArtistCredit::linked(&artist, aid),
-            None => ArtistCredit::unlinked(&artist),
-        }];
-        Some(Track {
-            id: TrackId::Server {
-                service: MusicService::Plex,
-                item_id: part_key.to_string(),
-            },
-            cover: thumb,
-            album_id,
-            title,
-            artist: artist.clone(),
-            album,
-            duration,
-            khz: 0,
-            bitrate,
-            bit_depth: 0,
-            bpm: None,
-            track_number: item.get("index").and_then(Value::as_u64).map(|n| n as u32),
-            disc_number: item
-                .get("parentIndex")
-                .and_then(Value::as_u64)
-                .map(|n| n as u32),
-            musicbrainz_release_id: None,
-            musicbrainz_recording_id: None,
-            musicbrainz_track_id: None,
-            playlist_item_id: None,
-            credits,
-            artists: vec![artist],
-            replay_gain: config::ReplayGainInfo::default(),
-            explicit: false,
-            plays: None,
-            counterpart: None,
-        })
     }
 }
 
@@ -510,13 +587,12 @@ mod tests {
         assert!(uri.contains("limit=100"));
     }
 
-    #[test]
-    fn parses_plex_track_with_direct_stream_url() {
-        let client = PlexClient::new("http://192.168.1.5:32400", "secret-tok");
-        let item = serde_json::json!({
+    fn track_item(original: Value, album_artist: &str) -> Value {
+        serde_json::json!({
             "ratingKey": "4201",
             "title": "Paranoid Android",
-            "grandparentTitle": "Radiohead",
+            "originalTitle": original,
+            "grandparentTitle": album_artist,
             "grandparentRatingKey": "900",
             "parentTitle": "OK Computer",
             "parentRatingKey": "901",
@@ -524,15 +600,59 @@ mod tests {
             "duration": 383000,
             "index": 2,
             "parentIndex": 1,
-            "Media": [{ "bitrate": 1024, "Part": [{ "key": "/library/parts/77/file.flac" }] }]
-        });
-        let track = client.parse_track(&item).expect("track");
+            "Media": [{ "bitrate": 1024, "Part": [{ "key": "/library/parts/77/1690000000/file.flac" }] }]
+        })
+    }
+
+    #[test]
+    fn a_track_says_nothing_the_listing_does_not() {
+        let item = track_item(Value::Null, "Radiohead");
+        let track = parse_track(&item, &HashMap::new()).expect("track");
         assert_eq!(track.title, "Paranoid Android");
-        assert_eq!(track.artist, "Radiohead");
-        assert_eq!(track.bitrate, 1024);
         assert_eq!(
-            client.stream_url("/library/parts/77/file.flac"),
-            "http://192.168.1.5:32400/library/parts/77/file.flac?X-Plex-Token=secret-tok"
+            track.cover.as_deref(),
+            Some("plex:/library/metadata/901/thumb/1")
         );
+        assert_eq!((track.bitrate, track.khz, track.bit_depth), (1024, 0, 0));
+    }
+
+    #[test]
+    fn a_guest_never_takes_the_album_artists_id() {
+        let known = artist_ids(&[
+            (ArtistCredit::linked("Guest", "7"), None),
+            (ArtistCredit::linked("Twin", "8"), None),
+            (ArtistCredit::linked("twin", "9"), None),
+        ]);
+        for (original, name, id) in [
+            (Value::Null, "Radiohead", Some("900")),
+            ("".into(), "Radiohead", Some("900")),
+            ("radiohead".into(), "Radiohead", Some("900")),
+            ("Someone Else".into(), "Someone Else", None),
+            ("Guest".into(), "Guest", Some("7")),
+            ("Twin".into(), "Twin", None),
+        ] {
+            let item = track_item(original, "Radiohead");
+            let track = parse_track(&item, &known).expect("track");
+            let credit = &track.credits[0];
+            assert_eq!((credit.name.as_str(), credit.id.as_deref()), (name, id));
+        }
+    }
+
+    #[test]
+    fn an_album_keeps_its_own_artist_year_and_genres() {
+        let album = parse_album(&serde_json::json!({
+            "ratingKey": "901",
+            "title": "Hits",
+            "parentTitle": "Various Artists",
+            "parentRatingKey": "1",
+            "year": 2001,
+            "thumb": "/library/metadata/901/thumb/2",
+            "Genre": [{ "tag": "Rock" }, { "tag": "Pop" }]
+        }))
+        .expect("album");
+        assert_eq!(album.id, "plex:901");
+        assert_eq!(album.artist, "Various Artists");
+        assert_eq!(album.artist_id.as_deref(), Some("1"));
+        assert_eq!((album.year, album.genre.as_str()), (2001, "Rock, Pop"));
     }
 }
