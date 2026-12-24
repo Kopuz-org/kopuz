@@ -5,6 +5,7 @@ use serde::Deserialize;
 use std::time::{Duration, Instant};
 
 use super::netease::without_credits;
+use super::title::search_title;
 use super::{Lyrics, ProviderReach, from_lrc, lyrics_match_score, untagged, word_overlap};
 
 const SEARCH_URL: &str = "https://krcs.kugou.com/search";
@@ -117,9 +118,9 @@ pub(super) async fn fetch_from_kugou(
     )
 }
 
-/// Kugou names a song `Artist - Title`, and finds next to nothing asked in any other order.
+/// Kugou names a song `Artist - Title`, and finds little asked in another order or for an edition.
 fn search_keyword(artist: &str, title: &str) -> Option<String> {
-    match (artist.trim(), title.trim()) {
+    match (artist.trim(), search_title(title).as_str()) {
         (_, "") => None,
         ("", title) => Some(title.to_string()),
         (artist, title) => Some(format!("{artist} - {title}")),
@@ -199,6 +200,10 @@ mod tests {
         let keyword = |artist, title| search_keyword(artist, title);
         assert_eq!(
             keyword("Adele ", " Hello").as_deref(),
+            Some("Adele - Hello")
+        );
+        assert_eq!(
+            keyword("Adele", "Hello - Remastered 2011").as_deref(),
             Some("Adele - Hello")
         );
         assert_eq!(keyword("", "Hello").as_deref(), Some("Hello"));
