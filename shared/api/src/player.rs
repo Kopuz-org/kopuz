@@ -176,6 +176,7 @@ pub struct PlayerState {
     /// Where this daemon's player sends audio; absent while it has no device or plays elsewhere through `external`.
     pub output: Option<OutputRoute>,
     pub speed: f32,
+    pub sleep: Option<SleepTimer>,
 }
 
 impl PlayerState {
@@ -218,6 +219,30 @@ pub enum PlayerCommand {
     SetVersion {
         version: crate::TrackVersion,
     },
+    /// Pause on the daemon's own clock, whether or not any frontend is open; None turns it off.
+    SetSleepTimer {
+        after: Option<SleepAfter>,
+    },
+}
+
+/// What [`PlayerCommand::SetSleepTimer`] arms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepAfter {
+    Millis(u64),
+    /// When the track playing as it is armed gives way to another; armed with nothing
+    /// playing, the first track to start is the one.
+    EndOfTrack,
+}
+
+/// The armed sleep timer, in [`PlayerState::sleep`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepTimer {
+    /// On the daemon clock, the one [`PlayerState::now_ms`] reads.
+    At {
+        at_ms: u64,
+        duration_ms: u64,
+    },
+    EndOfTrack,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

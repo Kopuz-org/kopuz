@@ -251,6 +251,19 @@ impl Kopuz for KopuzGrpc {
         .await
     }
 
+    async fn set_sleep_timer(
+        &self,
+        request: Request<proto::SetSleepTimer>,
+    ) -> Result<Response<proto::MutationResult>, Status> {
+        use proto::set_sleep_timer::After;
+        let after = request.into_inner().after.map(|after| match after {
+            After::AfterMs(ms) => api::SleepAfter::Millis(ms),
+            After::EndOfTrack(_) => api::SleepAfter::EndOfTrack,
+        });
+        self.player_mutation(api::PlayerCommand::SetSleepTimer { after })
+            .await
+    }
+
     async fn set_speed(
         &self,
         request: Request<proto::SetSpeed>,

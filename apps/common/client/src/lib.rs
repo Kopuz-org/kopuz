@@ -181,6 +181,16 @@ impl api::PlayerApi for GrpcApi {
                     .set_muted(Request::new(proto::SetMuted { muted }))
                     .await
             }
+            PlayerCommand::SetSleepTimer { after } => {
+                use proto::set_sleep_timer::After;
+                let after = after.map(|after| match after {
+                    api::SleepAfter::Millis(ms) => After::AfterMs(ms),
+                    api::SleepAfter::EndOfTrack => After::EndOfTrack(proto::Unit {}),
+                });
+                self.client()
+                    .set_sleep_timer(Request::new(proto::SetSleepTimer { after }))
+                    .await
+            }
             PlayerCommand::SetSpeed { speed } => {
                 self.client()
                     .set_speed(Request::new(proto::SetSpeed { speed }))

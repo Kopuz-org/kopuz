@@ -335,6 +335,19 @@ impl PlayerModel {
         self.state.rate()
     }
 
+    pub fn sleep_remaining_ms(&self) -> Option<u64> {
+        match self.state.sleep {
+            Some(api::SleepTimer::At { at_ms, .. }) => {
+                Some(at_ms.saturating_sub(self.daemon_now_ms()))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn set_sleep_timer(&mut self, after: Option<api::SleepAfter>, cx: &mut Context<Self>) {
+        self.command(PlayerCommand::SetSleepTimer { after }, cx);
+    }
+
     pub fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         self.state.speed = speed.clamp(0.5, 2.0);
         crate::notify(cx);

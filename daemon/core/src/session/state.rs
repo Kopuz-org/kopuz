@@ -9,6 +9,7 @@ impl Session {
         state_tx: &watch::Sender<PlayerState>,
         queue_changed: bool,
     ) -> CommandAck {
+        self.check_sleep_track(state_tx);
         self.rev += 1;
         self.top_up_radio();
         if queue_changed {
@@ -168,11 +169,33 @@ impl Session {
         self.epoch.elapsed().as_millis() as u64
     }
 
-    pub(super) fn build_state(&self) -> PlayerState {
-        let shown = match self.external.as_ref() {
+    // Queue edits, manual skips and remote players can change tracks without an engine end event.
+    fn check_sleep_track(&mut self, state_tx: &watch::Sender<PlayerState>) {
+        let Some(Sleep::EndOfTrack(armed)) = &self.sleep else {
+            return;
+        };
+        let uid = self.shown_track().map(|track| track.id.uid());
+        if armed.is_none() {
+            self.sleep = Some(Sleep::EndOfTrack(uid));
+        } else if *armed != uid {
+            self.sleep = None;
+            if self.external.is_some() {
+                self.dispatch_external(PlayerCommand::Pause);
+            } else {
+                self.pause(state_tx);
+            }
+        }
+    }
+
+    fn shown_track(&self) -> Option<&Track> {
+        match self.external.as_ref() {
             Some(external) => external.track.as_ref(),
             None => self.model.current_track(),
-        };
+        }
+    }
+
+    pub(super) fn build_state(&self) -> PlayerState {
+        let shown = self.shown_track();
         let track = shown.map(|track| crate::wire::track_info(track, &self.offline));
         let fading = self.pending_transition.as_ref().and_then(|pending| {
             (pending.stage == TransitionStage::Fading).then(|| FadingState {
@@ -198,6 +221,7 @@ impl Session {
             volume: self.volume,
             muted: self.muted,
             speed: self.speed,
+            sleep: self.sleep.as_ref().map(Sleep::timer),
             output_latency_ms: Some(self.player.output_latency().as_millis() as u64),
             output: match self.external {
                 Some(_) => None,
