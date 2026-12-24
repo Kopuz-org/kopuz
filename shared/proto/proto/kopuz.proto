@@ -3219,6 +3219,7 @@ enum Table {
   TABLE_ARTISTS = 9;
   TABLE_PLUGINS = 10;
   TABLE_HUB = 11;
+  TABLE_LYRICS = 12;
 }
 
 enum JobKind {

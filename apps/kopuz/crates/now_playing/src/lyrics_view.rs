@@ -6,7 +6,7 @@ use std::ops::{Range, RangeInclusive};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use api::{LyricLineView, LyricsView as LyricsSource};
+use api::{LyricLineView, LyricsView as LyricsSource, Table};
 use components::format::t;
 use components::lyric_line::{BLURRED_INK, sung_ink};
 use components::{EmptyState, LyricLine, icons, motion, style};
@@ -20,7 +20,7 @@ use gpui_kit::{
     SharedString, Size, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
     ease_out_quint, point, px, relative, rems,
 };
-use store::{ConfigModel, PlayerModel, Playhead};
+use store::{ConfigModel, Invalidation, PlayerModel, Playhead, TablesChanged};
 
 // Where the active line parks in the panel, as a fraction of its height.
 const COMFORT_OFFSET: f32 = 0.42;
@@ -447,6 +447,14 @@ impl LyricsView {
         let config = ConfigModel::global(cx);
         let layout = store::LayoutModel::global(cx);
         let subscriptions = vec![
+            cx.subscribe(
+                &Invalidation::global(cx),
+                |this, _, event: &TablesChanged, cx| {
+                    if event.touches(&[Table::Lyrics]) {
+                        this.retry(cx);
+                    }
+                },
+            ),
             cx.observe(&player, |this, player, cx| this.track_changed(&player, cx)),
             cx.observe(&playhead, |this, _, cx| this.on_playhead(cx)),
             cx.observe(&config, |this, config, cx| {
@@ -1533,6 +1541,27 @@ mod tests {
             1,
             "a tick inside the same line leaves the list alone"
         );
+    }
+
+    #[gpui_kit::test]
+    fn better_words_found_mid_song_are_asked_for(cx: &mut gpui_kit::TestAppContext) {
+        crate::playhead_tests::boot(cx);
+        let (view, cx) = cx.add_window_view(|window, cx| LyricsView::new(true, window, cx));
+        view.update(cx, |view, _| {
+            view.key = Some("song".into());
+            view.lyrics = Lyrics::Plain("la".into());
+        });
+        let asked = view.read_with(cx, |view, _| view.generation);
+        let changed = |table, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| Invalidation::global(cx).update(cx, |it, cx| it.mark(table, cx)));
+            cx.executor().advance_clock(Duration::from_secs(2));
+            cx.run_until_parked();
+        };
+
+        changed(Table::Tracks, cx);
+        view.read_with(cx, |view, _| assert_eq!(view.generation, asked));
+        changed(Table::Lyrics, cx);
+        view.read_with(cx, |view, _| assert_eq!(view.generation, asked + 1));
     }
 
     #[gpui_kit::test]

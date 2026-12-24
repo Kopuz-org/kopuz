@@ -1248,6 +1248,51 @@ mod tests {
         assert!(off.synced.iter().all(|line| line.romanized.is_none()));
     }
 
+    #[tokio::test]
+    async fn clients_hear_of_word_timing_found_after_the_first_answer() {
+        let (dir, library) = seeded_library().await;
+        let library = Arc::new(library);
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices::default(),
+        );
+        library.attach_session(session.clone());
+        let mut events = session.subscribe();
+        // Word-timed words beside the file answer the second look without a provider.
+        let song = dir.path().join("song.flac");
+        std::fs::write(
+            song.with_extension("lrc"),
+            "[00:01.00]<00:01.00>better <00:01.50>words",
+        )
+        .expect("an lrc");
+        let request =
+            server::lyrics::LyricsRequest::new("Ada", "Song", "", 60, song.to_string_lossy());
+        let held = server::lyrics::Lyrics::Synced(vec![synced("old words")]);
+        let cache_key = request.cache_key();
+
+        library.upgrade_to_word_sync(&cache_key, request, Some(&held));
+
+        let told = async {
+            loop {
+                if let api::ApiEvent::LibraryInvalidated {
+                    table: Table::Lyrics,
+                } = events.recv().await.expect("an event")
+                {
+                    break;
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), told)
+            .await
+            .expect("clients are told");
+        let stored = library.persisted_lyrics(&cache_key).await.flatten();
+        assert!(stored.is_some_and(|lyrics| server::lyrics::has_word_timestamps(&lyrics)));
+    }
+
     #[test]
     fn plain_lyrics_carry_one_reading_per_line() {
         let plain = server::lyrics::Lyrics::Plain("Привет\nhello".into());
