@@ -222,17 +222,43 @@ fn music_video_of(key: &str) -> reader::Counterpart {
 fn smb_now_playing_artwork_resolves_cached_files_and_missing_covers() {
     let mut track = test_track(&"smb:Album/song.flac".to_string());
     track.cover = Some("/cache/album cover.jpg".into());
-    assert_eq!(
-        load::now_playing_artwork(None, &track).as_deref(),
-        Some("/cache/album cover.jpg")
-    );
+    let shown = |track: &Track| load::NowPlayingCover::of_track(None, track)?.file();
+    assert_eq!(shown(&track).as_deref(), Some("/cache/album cover.jpg"));
     track.cover = Some(reader::CoverRef::NO_COVER.into());
-    assert_eq!(load::now_playing_artwork(None, &track), None);
-    track.cover = Some("https://example.com/cover.jpg".into());
-    assert_eq!(
-        load::now_playing_artwork(None, &track).as_deref(),
-        Some("https://example.com/cover.jpg")
-    );
+    assert!(load::NowPlayingCover::of_track(None, &track).is_none());
+}
+
+#[test]
+fn a_signed_cover_url_never_reaches_the_media_controls() {
+    use config::MusicService::{Jellyfin, Plex, Subsonic};
+    for (service, cover) in [
+        (Plex, "plex:/library/metadata/1/thumb/2"),
+        (Jellyfin, "tag"),
+        (Subsonic, "AL-1"),
+        // How older libraries stored a Subsonic cover.
+        (
+            Subsonic,
+            "https://nas/rest/getCoverArt.view?u=me&t=SECRET&s=salt&id=AL-1",
+        ),
+    ] {
+        let server = config::MusicServer {
+            url: "https://nas".into(),
+            service,
+            access_token: Some("SECRET".into()),
+            user_id: Some("me".into()),
+            ..Default::default()
+        };
+        let mut track = test_track(&"signed-cover".to_string());
+        track.id = reader::TrackId::Server {
+            service,
+            item_id: "1".into(),
+        };
+        track.cover = Some(cover.into());
+        let cover = load::NowPlayingCover::of_track(Some(&server), &track).expect("a cover");
+        assert_eq!(cover.file(), None, "{service:?} waits for the fetched file");
+        assert!(cover.path().is_absolute());
+        assert!(!cover.path().to_string_lossy().contains("SECRET"));
+    }
 }
 
 #[tokio::test]

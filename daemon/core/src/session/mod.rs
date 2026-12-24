@@ -321,10 +321,9 @@ enum SessionCmd {
         source: config::Source,
         covers: std::collections::HashMap<String, String>,
     },
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ArtworkFetched {
         token: u64,
-        meta: Box<NowPlayingMeta>,
+        path: String,
     },
     CounterpartFound {
         uid: String,
@@ -1178,6 +1177,8 @@ impl Session {
                     }
                     let token = self.intent.token();
                     if let Some(track) = self.model.current_track() {
+                        let cover =
+                            load::NowPlayingCover::of_track(self.sources.server.as_ref(), track);
                         self.player.update_metadata(
                             token,
                             NowPlayingMeta {
@@ -1185,10 +1186,7 @@ impl Session {
                                 artist: track.artist.clone(),
                                 album: track.album.clone(),
                                 duration: Duration::from_secs(track.duration),
-                                artwork: load::now_playing_artwork(
-                                    self.sources.server.as_ref(),
-                                    track,
-                                ),
+                                artwork: self.now_playing_artwork(token, cover),
                             },
                         );
                     }
@@ -1198,11 +1196,7 @@ impl Session {
             SessionCmd::AlbumCovers { source, covers } => {
                 self.apply_album_covers(source, covers, state_tx)
             }
-            SessionCmd::ArtworkFetched { token, meta } => {
-                if self.intent.token() == token || self.is_outgoing(token) {
-                    self.player.update_metadata(token, *meta);
-                }
-            }
+            SessionCmd::ArtworkFetched { token, path } => self.show_fetched_artwork(token, path),
             SessionCmd::CounterpartFound { uid, counterpart } => {
                 self.counterparts
                     .insert(uid.clone(), Some(counterpart.as_ref().clone()));
@@ -2326,13 +2320,16 @@ impl Session {
             return;
         };
         let tx = self.cmd_tx.clone();
-        let reach = self
-            .sources
-            .server
+        let server = self.sources.server.as_ref();
+        let named = self
+            .external
             .as_ref()
-            .and_then(server::plugins::Reach::of_installed);
+            .and_then(|external| external.track.as_ref())
+            .map_or(reader::CoverRef::None, reader::CoverRef::for_track);
+        let cover = load::NowPlayingCover::remote(server, &named, url);
+        let reach = server.and_then(server::plugins::Reach::of_installed);
         tokio::spawn(async move {
-            if let Some(path) = load::fetch_cover_to_temp(&url, &url, reach.as_ref()).await {
+            if let Some(path) = cover.fetch(reach.as_ref()).await {
                 let _ = tx.send(SessionCmd::ExternalArtworkFetched(path));
             }
         });
