@@ -274,8 +274,10 @@ pub fn extract_metadata(
         .filter(|value| !value.trim().is_empty())
         .map(str::to_string);
 
-    let title = tag
-        .and_then(|t| t.title().map(|t| t.to_string()))
+    let tagged_title = tag.and_then(|t| t.title().map(|t| t.to_string()));
+    // An untagged rip is numbered by its filename; a tagged file without a number has none.
+    let untitled = tagged_title.is_none();
+    let title = tagged_title
         .or_else(|| {
             track_path
                 .file_stem()
@@ -321,10 +323,13 @@ pub fn extract_metadata(
             + u64::from(properties.duration().subsec_nanos() > 0),
         track_number: tag
             .and_then(|t| t.track())
-            .or_else(|| super::utils::filename_track_number(track_path)),
+            // A total with no number is stored as `0/12`.
+            .filter(|number| *number > 0)
+            .or_else(|| super::utils::filename_track_number(track_path).filter(|_| untitled)),
         disc_number: tag
             .and_then(|t| t.disk())
-            .or_else(|| super::utils::filename_disc_number(track_path))
+            .filter(|number| *number > 0)
+            .or_else(|| super::utils::filename_disc_number(track_path).filter(|_| untitled))
             .or_else(|| super::utils::folder_disc(track_path)),
         musicbrainz_release_id,
         musicbrainz_recording_id,
@@ -408,10 +413,9 @@ pub fn read(track_path: &Path, _cover_cache: &Path, library: &mut Library) -> Op
     Some(scanned.track)
 }
 
-/// Write `edits` back into the audio file's primary tag. Empty string fields
-/// and `None` numbers remove the corresponding tag entry. Creates a primary
-/// tag of the format's default type if the file has none. This rewrites the
-/// file in place — there's no undo.
+/// Write `edits` back into the audio file's primary tag, as [`TrackEdits`]
+/// reads them. A file without one gets the format's default type, holding what
+/// its other tag did. This rewrites the file in place — there's no undo.
 pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
     use lofty::config::WriteOptions;
     use lofty::file::AudioFile;
@@ -435,20 +439,23 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
 
     if tagged.primary_tag().is_none() {
         let tag_type = tagged.primary_tag_type();
-        tagged.insert_tag(Tag::new(tag_type));
+        // The new tag hides the one the file was read by, so it starts from that one's values.
+        let mut tag = tagged
+            .first_tag()
+            .cloned()
+            .unwrap_or_else(|| Tag::new(tag_type));
+        tag.re_map(tag_type);
+        tagged.insert_tag(tag);
     }
     let tag = tagged
         .primary_tag_mut()
         .ok_or_else(|| "no writable tag for this format".to_string())?;
 
-    let title = edits.title.trim();
-    if title.is_empty() {
-        tag.remove_title();
-    } else {
-        tag.set_title(title.to_string());
+    match edits.title.as_deref().map(str::trim) {
+        None => {}
+        Some("") => tag.remove_title(),
+        Some(title) => tag.set_title(title.to_string()),
     }
-
-    let artist = edits.artist.trim();
 
     let existing_track_artists: Vec<String> = tag
         .get_strings(ItemKey::TrackArtists)
@@ -460,7 +467,9 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
     } else {
         existing_track_artists.join(", ")
     };
-    if artist != existing_artist_repr {
+    if let Some(artist) = edits.artist.as_deref().map(str::trim)
+        && artist != existing_artist_repr
+    {
         if artist.is_empty() {
             tag.remove_artist();
         } else {
@@ -470,19 +479,20 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         tag.remove_key(ItemKey::TrackArtists);
     }
 
-    let album = edits.album.trim();
-    if album.is_empty() {
-        tag.remove_album();
-    } else {
-        tag.set_album(album.to_string());
+    match edits.album.as_deref().map(str::trim) {
+        None => {}
+        Some("") => tag.remove_album(),
+        Some(album) => tag.set_album(album.to_string()),
     }
 
     match edits.track_number {
         Some(n) => tag.set_track(n),
+        None if edits.keep_track_number => {}
         None => tag.remove_track(),
     }
     match edits.disc_number {
         Some(n) => tag.set_disk(n),
+        None if edits.keep_disc_number => {}
         None => tag.remove_disk(),
     }
 
@@ -708,18 +718,20 @@ pub fn read_with_symphonia(
     )
     .and_then(symphonia_tag_to_string);
 
-    let title = find_symphonia_tag(
+    let tagged_title = find_symphonia_tag(
         &tags,
         |t| matches!(t, StandardTag::TrackTitle(_)),
         &["TITLE"],
     )
-    .and_then(symphonia_tag_to_string)
-    .or_else(|| {
-        track_path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-    })
-    .unwrap_or_else(|| "Unknown Title".to_string());
+    .and_then(symphonia_tag_to_string);
+    let untitled = tagged_title.is_none();
+    let title = tagged_title
+        .or_else(|| {
+            track_path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "Unknown Title".to_string());
 
     let bitrate_kbps = (file_size * 8)
         .checked_div(duration)
@@ -753,7 +765,7 @@ pub fn read_with_symphonia(
         )
         .and_then(symphonia_tag_to_string)
         .and_then(|value| value.parse().ok())
-        .or_else(|| super::utils::filename_track_number(track_path)),
+        .or_else(|| super::utils::filename_track_number(track_path).filter(|_| untitled)),
         disc_number: find_symphonia_tag(
             &tags,
             |t| matches!(t, StandardTag::DiscNumber(_)),
@@ -761,7 +773,7 @@ pub fn read_with_symphonia(
         )
         .and_then(symphonia_tag_to_string)
         .and_then(|value| value.parse().ok())
-        .or_else(|| super::utils::filename_disc_number(track_path))
+        .or_else(|| super::utils::filename_disc_number(track_path).filter(|_| untitled))
         .or_else(|| super::utils::folder_disc(track_path)),
         musicbrainz_release_id,
         musicbrainz_recording_id: find_symphonia_tag(
@@ -1040,7 +1052,6 @@ mod tests {
 
         assert_eq!(read_metadata(&path).expect("readable").track.title, "Song");
         let edits = TrackEdits {
-            title: "Song".into(),
             release_date: Some("2020-05-17".into()),
             ..Default::default()
         };
@@ -1074,6 +1085,76 @@ mod tests {
         for junk in ["", "99", "17.05.2020", "0000-00-00", "Spring 2005", "200é"] {
             assert_eq!(normalize_iso_date(junk), None, "{junk}");
         }
+    }
+
+    /// Edits that name nothing, so every tag stays.
+    fn no_edits() -> TrackEdits {
+        TrackEdits {
+            keep_track_number: true,
+            keep_disc_number: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_edit_writes_only_what_it_names() {
+        let dir = std::env::temp_dir().join(format!("kopuz-guesses-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("1-05 Song.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+        let numbers = || {
+            let track = read_metadata(&path).expect("readable").track;
+            (track.disc_number, track.track_number)
+        };
+        let edit = |edits: TrackEdits| {
+            write_tags(&path, &edits).expect("write");
+            let tagged = Probe::open(&path).expect("open").read().expect("read");
+            tagged.primary_tag().expect("tag").clone()
+        };
+        assert_eq!(numbers(), (Some(1), Some(5)), "guessed from the name");
+
+        let tag = edit(TrackEdits {
+            composer: Some("Bach".into()),
+            ..no_edits()
+        });
+        assert_eq!(tag.item_count(), 1, "only the composer");
+        assert_eq!(numbers(), (Some(1), Some(5)), "still guessed");
+
+        edit(TrackEdits {
+            title: Some("Song".into()),
+            track_total: Some(12),
+            ..no_edits()
+        });
+        assert_eq!(numbers(), (None, None), "a total alone is no number");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_first_id3_tag_takes_over_what_riff_info_held() {
+        let dir = std::env::temp_dir().join(format!("kopuz-riff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("song.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+        let mut info = Tag::new(lofty::tag::TagType::RiffInfo);
+        info.set_title("Song".into());
+        info.set_artist("Ada".into());
+        info.save_to_path(&path, lofty::config::WriteOptions::default())
+            .expect("tag");
+
+        write_tags(
+            &path,
+            &TrackEdits {
+                composer: Some("Bach".into()),
+                ..no_edits()
+            },
+        )
+        .expect("write");
+        let track = read_metadata(&path).expect("readable").track;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            (track.title.as_str(), track.artist.as_str()),
+            ("Song", "Ada")
+        );
     }
 
     #[test]
@@ -1173,11 +1254,13 @@ mod tests {
             .expect("set mtime");
 
         let edits = TrackEdits {
-            title: "Extended".into(),
-            artist: "Solo".into(),
-            album: "Record".into(),
+            title: Some("Extended".into()),
+            artist: Some("Solo".into()),
+            album: Some("Record".into()),
             track_number: Some(7),
+            keep_track_number: false,
             disc_number: Some(1),
+            keep_disc_number: false,
             cover: CoverChange::Keep,
             album_artist: Some("Solo; Guest".into()),
             track_total: Some(12),

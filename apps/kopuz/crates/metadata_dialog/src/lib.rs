@@ -111,8 +111,7 @@ fn patch(key: &str, loaded: &Fields, typed: &Fields, keep_dates: bool) -> TrackM
     TrackMetadataPatch {
         key: key.to_string(),
         title: changed(&loaded.title, &typed.title),
-        // Parked: the daemon writes `track.artist` for None, which drops an ARTISTS tag, so the artist is always sent.
-        artist: Some(typed.artist.clone()),
+        artist: changed(&loaded.artist, &typed.artist),
         album: changed(&loaded.album, &typed.album),
         track_number,
         clear_track_number,
@@ -929,11 +928,11 @@ mod tests {
     }
 
     #[test]
-    fn an_untouched_editor_sends_only_the_artist() {
+    fn an_untouched_editor_sends_nothing() {
         let patch = patch("k", &loaded(), &loaded(), false);
         assert_eq!(patch.title, None);
         assert_eq!(patch.album, None);
-        assert_eq!(patch.artist.as_deref(), Some("A, B"));
+        assert_eq!(patch.artist, None);
         assert_eq!((patch.track_number, patch.disc_number), (None, None));
         assert!(!patch.clear_track_number && !patch.clear_disc_number);
         assert!(!patch.keep_dates);

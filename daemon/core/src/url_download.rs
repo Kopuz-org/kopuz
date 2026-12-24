@@ -358,21 +358,21 @@ async fn write_tags(
     cover: Option<Vec<u8>>,
 ) -> Result<(), String> {
     let edits = reader::TrackEdits {
-        title: if metadata {
+        title: Some(if metadata {
             track.title.clone()
         } else {
             String::new()
-        },
-        artist: if metadata {
+        }),
+        artist: Some(if metadata {
             track.artist.clone()
         } else {
             String::new()
-        },
-        album: if metadata {
+        }),
+        album: Some(if metadata {
             track.album.clone()
         } else {
             String::new()
-        },
+        }),
         track_number: track.track_number.filter(|_| metadata),
         disc_number: track.disc_number.filter(|_| metadata),
         cover: cover.map_or(reader::CoverChange::Keep, reader::CoverChange::Set),

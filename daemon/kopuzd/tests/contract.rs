@@ -2115,6 +2115,45 @@ async fn a_release_date_out_of_shape_never_reaches_the_file() {
     assert_eq!(std::fs::read(&file).expect("read"), before);
 }
 
+/// A first title ends the guessing from the filename, so the number shown until then is written with it.
+#[tokio::test]
+async fn a_first_title_keeps_the_filename_number() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "03 Inches.wav").await;
+    let edited = pair
+        .wire
+        .update_track_metadata(api::TrackMetadataPatch {
+            key,
+            title: Some("Inches".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("name the track");
+    assert_eq!(edited.track_number, Some(3));
+}
+
+/// Clearing a number read off the filename has to outlive the next scan.
+#[tokio::test]
+async fn a_cleared_filename_number_stays_cleared() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "03 Inches.wav").await;
+    let rows = pair.wire.tracks_by_keys(vec![key.clone()]).await;
+    assert_eq!(rows.expect("row")[0].track_number, Some(3));
+    let edited = pair
+        .wire
+        .update_track_metadata(api::TrackMetadataPatch {
+            key: key.clone(),
+            clear_track_number: true,
+            ..Default::default()
+        })
+        .await
+        .expect("clear the number");
+    assert_eq!(edited.track_number, None);
+    run_scan(&pair).await;
+    let rows = pair.wire.tracks_by_keys(vec![key]).await.expect("row");
+    assert_eq!(rows[0].track_number, None);
+}
+
 /// A tag edit files what a rescan of the file would, splits no names, and leaves no emptied album or artist behind.
 #[tokio::test]
 async fn a_tag_edit_files_what_a_rescan_would() {

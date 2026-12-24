@@ -116,18 +116,21 @@ impl MutationService {
         let track = self.track(&patch.key).await?;
         let path = Self::editable_path(&config, &active, &track)?;
 
-        let title = patch.title.unwrap_or_else(|| track.title.clone());
-        let artist = patch.artist.unwrap_or_else(|| track.artist.clone());
-        let album = patch.album.unwrap_or_else(|| track.album.clone());
-        let track_number = if patch.clear_track_number {
-            None
-        } else {
-            patch.track_number.or(track.track_number)
+        // Only an untitled file is numbered by its name, so clearing one adds a title and a first title writes them.
+        let clears_number = patch.clear_track_number || patch.clear_disc_number;
+        let title = patch
+            .title
+            .or_else(|| clears_number.then(|| track.title.clone()));
+        let titled = title
+            .as_deref()
+            .is_some_and(|title| !title.trim().is_empty());
+        let track_number = match patch.clear_track_number {
+            true => None,
+            false => patch.track_number.or(track.track_number.filter(|_| titled)),
         };
-        let disc_number = if patch.clear_disc_number {
-            None
-        } else {
-            patch.disc_number.or(track.disc_number)
+        let disc_number = match patch.clear_disc_number {
+            true => None,
+            false => patch.disc_number.or(track.disc_number.filter(|_| titled)),
         };
         let cover = match patch.cover {
             ArtworkChange::Keep => reader::CoverChange::Keep,
@@ -141,11 +144,13 @@ impl MutationService {
         let release_date = patch.release_date.as_deref().map(typed_date).transpose()?;
 
         let edits = reader::TrackEdits {
-            title: title.clone(),
-            artist: artist.clone(),
-            album: album.clone(),
+            title,
+            artist: patch.artist,
+            album: patch.album,
             track_number,
+            keep_track_number: !patch.clear_track_number,
             disc_number,
+            keep_disc_number: !patch.clear_disc_number,
             cover,
             album_artist: patch.album_artist,
             track_total: patch.track_total,

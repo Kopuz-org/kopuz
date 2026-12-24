@@ -492,16 +492,19 @@ pub enum CoverChange {
     Set(Vec<u8>),
 }
 
-/// User-supplied edits to a track's tags. Empty strings / `None` mean
-/// "remove this tag from the file". Produced by the metadata editor UI and
-/// consumed by [`crate::metadata::write_tags`].
+/// User-supplied edits to a track's tags. A text left `None` keeps its tag and
+/// an empty one removes it; a number left `None` is removed unless its `keep_*`
+/// flag is set. Produced by the metadata editor UI and consumed by
+/// [`crate::metadata::write_tags`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackEdits {
-    pub title: String,
-    pub artist: String,
-    pub album: String,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
     pub track_number: Option<u32>,
+    pub keep_track_number: bool,
     pub disc_number: Option<u32>,
+    pub keep_disc_number: bool,
     pub cover: CoverChange,
     /// Optional album artist(s) (`;` separates multiple values). `None` leaves untouched, `Some("")` clears.
     pub album_artist: Option<String>,
