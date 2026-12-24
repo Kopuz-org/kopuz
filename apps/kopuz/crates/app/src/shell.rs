@@ -878,11 +878,11 @@ impl Render for Shell {
                 .child(loader)
                 .children(Root::render_notification_layer(window, cx))
                 .into_any_element();
-            return framed(loader, true, window, cx);
+            return framed(loader, true, false, window, cx);
         }
         if store::SetupModel::global(cx).read(cx).showing() {
             let first_run = self.render_first_run(window, cx);
-            return framed(first_run, true, window, cx);
+            return framed(first_run, true, false, window, cx);
         }
         self.maybe_prompt_log_consent(window, cx);
         // The guide's focused button leaves with it, and with nothing focused no shortcut fires.
@@ -1120,6 +1120,11 @@ impl Render for Shell {
                 .into_any_element()
         };
 
+        let backdrop = match compact {
+            true => None,
+            false => crate::backdrop::layer(window, cx),
+        };
+        let backed = backdrop.is_some();
         let shell = components::focus::watch(topbar::mouse_history(div()))
             .size_full()
             .track_focus(&self.focus)
@@ -1175,10 +1180,7 @@ impl Render for Shell {
             .when(theme::mobile::is_touch(cx), |shell| {
                 shell.child(components::phone::touch_gestures())
             })
-            .children(match compact {
-                true => None,
-                false => crate::backdrop::layer(window, cx),
-            })
+            .children(backdrop)
             .child(body)
             .when(sheet_open && connected && !compact, |shell| {
                 shell.child(div().absolute().inset_0().child(self.fullscreen.clone()))
@@ -1192,7 +1194,7 @@ impl Render for Shell {
             .children(Root::render_notification_layer(window, cx))
             .into_any_element();
         // Compact has no top bar to drag the window by.
-        framed(shell, compact, window, cx)
+        framed(shell, compact, backed, window, cx)
     }
 }
 
@@ -1418,17 +1420,15 @@ fn safe_area(content: gpui_kit::Div, cx: &gpui_kit::App) -> gpui_kit::Div {
 }
 
 fn window_backdrop_color(cx: &gpui_kit::App) -> gpui_kit::Hsla {
-    match store::layout(cx).interface.window_backdrop {
-        store::layout::WindowBackdrop::Opaque => cx.theme().background,
-        store::layout::WindowBackdrop::Blurred => cx.theme().background.opacity(0.68),
-        store::layout::WindowBackdrop::Transparent => cx.theme().background.opacity(0.45),
-    }
+    let opacity = store::layout(cx).interface.window_backdrop.opacity();
+    cx.theme().background.opacity(opacity)
 }
 
-/// `content` inside the window's frame: the app-drawn titlebar above it and the resize edges around it; `bare` is a screen without the top bar to move the window by.
+/// `content` inside the window's frame: the app-drawn titlebar above it and the resize edges around it; `bare` is a screen without the top bar to move the window by, and `backed` one that draws its own backdrop.
 fn framed(
     content: gpui_kit::AnyElement,
     bare: bool,
+    backed: bool,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> gpui_kit::AnyElement {
@@ -1449,6 +1449,8 @@ fn framed(
     let backdrop_mode = iface.window_backdrop;
     let corners = iface.window_corners;
     let root_bg = window_backdrop_color(cx);
+    // Two see-through washes, one on the other, would leave little of the desktop.
+    let backed = backed && backdrop_mode != store::layout::WindowBackdrop::Opaque;
     let round_corners = !window.is_maximized()
         && !window.is_fullscreen()
         && corners == store::layout::WindowCorners::Rounded;
@@ -1463,13 +1465,23 @@ fn framed(
     v_flex()
         .size_full()
         .relative()
-        .bg(root_bg)
+        .when(!backed, |frame| frame.bg(root_bg))
         .when(round_corners, |frame| {
             frame
                 .rounded(components::style::radius_xl())
                 .overflow_hidden()
         })
-        .children(titlebar)
+        .children(titlebar.map(|bar| {
+            match backed {
+                true => div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .bg(root_bg)
+                    .child(bar)
+                    .into_any_element(),
+                false => bar,
+            }
+        }))
         .child(div().relative().w_full().flex_1().min_h_0().child(content))
         .children(drag)
         .children(handles)

@@ -950,6 +950,15 @@ impl WindowBackdrop {
             WindowBackdrop::Transparent => gpui_kit::WindowBackgroundAppearance::Transparent,
         }
     }
+
+    /// How much of the desktop the window's background covers.
+    pub fn opacity(self) -> f32 {
+        match self {
+            WindowBackdrop::Opaque => 1.,
+            WindowBackdrop::Blurred => 0.68,
+            WindowBackdrop::Transparent => 0.45,
+        }
+    }
 }
 
 /// Window outer corner rounding mode.

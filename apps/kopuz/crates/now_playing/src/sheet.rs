@@ -642,7 +642,10 @@ impl NowPlaying {
                         .into_any_element(),
                 )
             }
-            Backdrop::Artwork => components::backdrop::layer(artwork, SHEET_DARKENING, window, cx),
+            // The page is right behind the sheet, so it stays solid in a see-through window.
+            Backdrop::Artwork => {
+                components::backdrop::layer(artwork, SHEET_DARKENING, 1., window, cx)
+            }
         }
     }
 }
