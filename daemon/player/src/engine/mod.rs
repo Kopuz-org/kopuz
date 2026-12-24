@@ -384,7 +384,8 @@ pub struct SignalPath {
 impl SignalPath {
     /// True only when audio reaches hardware in exclusive mode at the track's
     /// exact native sample rate with no resampling, EQ, channel fold, speed
-    /// change, ReplayGain scaling, or software volume attenuation.
+    /// change, ReplayGain scaling, or software volume attenuation. The pipeline
+    /// is f32, which holds no more than 24 bits of an integer sample.
     pub fn compute_bit_perfect(&self) -> bool {
         self.output_mode.is_exclusive()
             && self.source_sample_rate > 0
@@ -395,6 +396,7 @@ impl SignalPath {
             && (self.speed - 1.0).abs() < 1e-4
             && (self.volume - 1.0).abs() < 1e-4
             && self.replay_gain_db.is_none_or(|db| db.abs() < 0.01)
+            && self.source_bit_depth.unwrap_or(16) <= 24
             && self.output_bit_depth.unwrap_or(32) >= self.source_bit_depth.unwrap_or(16)
     }
 }
@@ -597,5 +599,10 @@ mod signal_path_tests {
         let mut truncated = pure.clone();
         truncated.output_bit_depth = Some(16);
         assert!(!truncated.compute_bit_perfect());
+
+        let mut too_deep = pure.clone();
+        too_deep.source_bit_depth = Some(32);
+        too_deep.output_bit_depth = Some(32);
+        assert!(!too_deep.compute_bit_perfect());
     }
 }
