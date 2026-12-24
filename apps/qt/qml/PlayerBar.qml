@@ -66,11 +66,11 @@ Rectangle {
         anchors.rightMargin: bar.edge
         anchors.topMargin: Theme.unit
         anchors.bottomMargin: Theme.unit
-        active: bar.showVisualizer && bar.visible
+        active: bar.showVisualizer && bar.visible && (!Nav.nowPlaying || !!Store.config.fullscreenUsePlayerBar)
         sourceComponent: Visualizer {
             anchors.fill: parent
             compact: true
-            live: bar.visible && (!Nav.nowPlaying || !!Store.config.fullscreenUsePlayerBar)
+            live: bar.visible
         }
     }
 

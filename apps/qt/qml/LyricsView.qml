@@ -16,6 +16,8 @@ Item {
     property bool following: true
     property real position: 0
     property int active: -1
+    // The line to show, which before the first one is sung is the first.
+    property int target: -1
     property bool registered: false
     function observe(wanted) {
         if (wanted === registered) return
@@ -27,14 +29,16 @@ Item {
     Component.onDestruction: observe(false)
     onLinesChanged: {
         following = true
-        active = -1
+        active = target = -1
         Qt.callLater(updatePosition)
     }
     function updatePosition() {
         position = Store.positionMs() - delay
         const current = LyricTimeline.current(lines, position)
-        if (current === active) return
+        const next = current < 0 && synced && position < lines[0].startMs ? 0 : current
+        if (current === active && next === target) return
         active = current
+        target = next
         Qt.callLater(follow)
     }
     function browse() {
@@ -48,7 +52,7 @@ Item {
         follow()
     }
     function follow() {
-        const at = active < 0 && synced && position < lines[0].startMs ? 0 : active
+        const at = target
         if (!following || trackingOnly || at < 0 || !visible || list.height <= 0 || !list.count) return
         const from = list.contentY
         if (!list.itemAtIndex(at)) list.positionViewAtIndex(at, ListView.Center)

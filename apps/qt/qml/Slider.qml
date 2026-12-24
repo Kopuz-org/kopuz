@@ -5,14 +5,14 @@ WavySlider {
     active: Theme.primaryIndicator
     value: Store.muted ? 0 : Store.volume
     // Only the level before the drag is worth returning to, not the last step on the way to zero.
-    property bool dragging: false
+    property bool moving: false
     onMoved: value => {
-        Store.setVolume(value, dragging)
-        dragging = true
+        Store.setVolume(value, moving)
+        moving = true
     }
-    onCanceled: dragging = false
+    onCanceled: moving = false
     onCommitted: value => {
-        dragging = false
+        moving = false
         if (Store.volume !== value || Store.muted) Store.setVolume(value)
     }
 }

@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls as Controls
+import QtQuick.Controls.Basic as Controls
 
 Loader {
     id: control
@@ -19,7 +19,6 @@ Loader {
             palette.midlight: Theme.surfaceContainerHighest
             palette.mid: Theme.outline
             palette.window: checked ? Theme.m3onPrimary : Theme.outline
-            opacity: control.enabled ? 1 : 0.38
             checked: control.checked
             Accessible.name: control.label
             Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Space
@@ -35,7 +34,6 @@ Loader {
         Item {
             id: toggle
             readonly property bool checked: control.checked
-            opacity: control.enabled ? 1 : 0.38
             implicitWidth: 52
             implicitHeight: 32
             activeFocusOnTab: true

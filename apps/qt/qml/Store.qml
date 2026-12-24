@@ -678,13 +678,14 @@ Item {
         if (!dragging && volume > 0)
             audible = volume
         muted = false
-        volume = Math.max(0, Math.min(1, value))
+        // Steps leave a remainder too small to hear, which is still zero.
+        volume = value < 0.005 ? 0 : Math.min(1, value)
         Api.call("SetVolume", { volume: volume })
     }
 
     function toggleMute() {
         if (!volume) {
-            setVolume(audible)
+            setVolume(Math.max(0.1, audible))
             return
         }
         muted = !muted
