@@ -409,6 +409,14 @@ fn soloist_field() -> FieldSpec {
     }
 }
 
+fn plex_token_field() -> FieldSpec {
+    FieldSpec {
+        label: Text::literal("X-Plex-Token"),
+        placeholder: Some(Text::literal("X-Plex-Token")),
+        ..text_field(TOKEN, "X-Plex-Token", FieldKind::Secret)
+    }
+}
+
 /// A row that is only an explanation. It carries no answer, so its key is
 /// never read back and its label is the help text below it.
 fn note_field() -> FieldSpec {
@@ -563,10 +571,8 @@ pub fn add_fields(service: MusicService) -> Vec<FieldSpec> {
                 )
             },
             FieldSpec {
-                label: Text::literal("X-Plex-Token"),
-                placeholder: Some(Text::literal("X-Plex-Token")),
                 show_when: Some(FieldValue::new(AUTH_METHOD, MANUAL)),
-                ..text_field(TOKEN, "X-Plex-Token", FieldKind::Secret)
+                ..plex_token_field()
             },
         ],
         MusicService::Clippsly => vec![FieldSpec {
@@ -651,6 +657,7 @@ pub fn settings(server: &ServerView<'_>, config: &Settings) -> Vec<FieldSpec> {
             },
             browser_field(browser.as_deref(), None),
         ],
+        MusicService::Plex => vec![plex_token_field()],
         MusicService::Spotify => {
             let mut hosts = vec![ChoiceOption {
                 value: AUTOMATIC.to_string(),
