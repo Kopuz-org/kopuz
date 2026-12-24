@@ -1061,6 +1061,13 @@ QtObject {
             query = ""
     }
 
+    function search(text) {
+        if (section === "search" && !trail.length && query && query !== text)
+            rememberSection()
+        go("search")
+        query = text
+    }
+
     signal sectionReset
 
     function open(page, properties) {

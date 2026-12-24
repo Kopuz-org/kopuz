@@ -34,7 +34,7 @@ Popup {
 
     function searchAction(text) {
         return { label: Api.t("palette_all_results", { query: text }), icon: "search",
-            run: () => { Nav.go("search"); Nav.query = text }, key: "q:" + text }
+            run: () => Nav.search(text), key: "q:" + text }
     }
 
     Connections {
@@ -172,7 +172,7 @@ Popup {
         const hit = item.item
         if (!hit)
             return { label: item.text, key: "suggest:" + item.text, icon: item.fromHistory ? "history" : "search",
-                run: () => { Nav.query = item.text; Nav.go("search") } }
+                run: () => Nav.search(item.text) }
         return { label: hit.title, detail: hit.subtitle, key: "suggest:" + hit.kind + ":" + hit.id, art: hit.artwork, catalog: hit,
             run: () => hit.track ? box.playHit([hit.track], 0, hit.kind) : Nav.openItem(hit), menu: () => box.catalogActions(hit) }
     }
