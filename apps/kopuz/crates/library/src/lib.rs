@@ -223,6 +223,8 @@ pub struct Library {
     encoded: String,
     columns: Vec<Column>,
     sort: Sort,
+    /// Set while a grid is in random order; see [`store::layout::Facet::shuffle`].
+    shuffle: Option<u32>,
     group_by: Option<String>,
     mode: ViewMode,
     density: Density,
@@ -437,8 +439,13 @@ impl Library {
                 this.rebuild(cx);
             }),
             cx.observe(&store::FavoritesModel::global(cx), |this, _, cx| {
-                if this.filters().facet == Facet::Playlists && this.filters().favorites {
-                    this.rebuild(cx);
+                if !this.filters().favorites {
+                    return;
+                }
+                match this.filters().facet {
+                    Facet::Playlists => this.rebuild(cx),
+                    Facet::Albums => this.fetch_albums(store::all(), true, cx),
+                    _ => {}
                 }
             }),
             cx.observe(&downloads, |this, _, cx| this.on_downloads(cx)),
@@ -463,6 +470,7 @@ impl Library {
             encoded: opening,
             columns: Vec::new(),
             sort: Sort::default(),
+            shuffle: None,
             group_by: None,
             mode: ViewMode::Grid,
             density: Density::default(),
@@ -541,6 +549,7 @@ impl Library {
         let held = facet_layout(store::layout(cx), self.layout_name());
         self.columns = columns::resolve(&held.columns);
         self.sort = Sort::from_layout(&held.sort);
+        self.shuffle = held.shuffle.filter(|_| self.can_shuffle());
         self.group_by = held.group_by.clone();
         self.mode = held.mode;
         self.density = held.density;
@@ -550,12 +559,17 @@ impl Library {
     /// A layout edit is a re-read; only a change of order or grouping costs a daemon call.
     fn adopt_layout(&mut self, cx: &mut Context<Self>) {
         let before = (self.sort.clone(), self.group_by.clone());
+        let shuffle = self.shuffle;
         let held = (self.columns.clone(), self.mode, self.density, self.tile);
         self.read_layout(cx);
         let after = (self.sort.clone(), self.group_by.clone());
-        if before != after {
+        // A random order is made here, over the whole listing; leaving it goes back to a page at a time.
+        if before != after || shuffle.is_some() != self.shuffle.is_some() {
             self.refetch(cx);
             return;
+        }
+        if shuffle != self.shuffle {
+            self.rebuild(cx);
         }
         if held != (self.columns.clone(), self.mode, self.density, self.tile) {
             self.request_meta(cx);
@@ -680,8 +694,21 @@ impl Library {
             // A playlist catalog is bounded by what a person made and arrives in one read anyway.
             Facet::Playlists => true,
             // The daemon narrows it; a narrowed set is small enough to hold whole and keep the rail.
-            _ => self.filters.is_narrowed(),
+            _ => self.filters.is_narrowed() || self.shuffle.is_some(),
         }
+    }
+
+    /// Whether this facet can be put in random order.
+    pub(crate) fn can_shuffle(&self) -> bool {
+        matches!(self.filters.facet, Facet::Albums | Facet::Artists)
+    }
+
+    /// Put the grid in a new random order, which holds until this is pressed again or a sort is picked.
+    pub(crate) fn reshuffle(&mut self, cx: &mut Context<Self>) {
+        use std::hash::BuildHasher as _;
+        let seed = std::hash::RandomState::new().hash_one(self.shuffle) as u32;
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.write_facet(cx, move |facet| facet.shuffle = Some(seed));
     }
 
     /// Point every read this facet needs at the filter set that is showing.
@@ -840,9 +867,16 @@ impl Library {
     fn fetch_albums(&mut self, page: Page, paging: bool, cx: &mut Context<Self>) {
         let query = self.filters.album_query(&self.sort);
         let narrowed = self.filters.is_narrowed();
+        let liked: Option<Vec<String>> = self.filters.favorites.then(|| {
+            let favorites = store::FavoritesModel::global(cx).read(cx);
+            favorites.keys().cloned().collect()
+        });
         let fetch = move |api: Arc<dyn KopuzApi>| {
-            let query = query.clone();
+            let (mut query, liked) = (query.clone(), liked.clone());
             async move {
+                if let Some(keys) = liked {
+                    query.ids = Some(albums_of(&api.tracks_by_keys(keys).await?));
+                }
                 Ok(CatalogWindow {
                     offset: page.offset as usize,
                     page: api.albums(query, page).await?,
@@ -1284,6 +1318,16 @@ impl Library {
             }
         }
     }
+}
+
+/// Every album one of `tracks` is on, once.
+fn albums_of(tracks: &[TrackInfo]) -> Vec<String> {
+    let ids: std::collections::BTreeSet<&String> = tracks
+        .iter()
+        .map(|track| &track.album_id)
+        .filter(|id| !id.is_empty())
+        .collect();
+    ids.into_iter().cloned().collect()
 }
 
 fn window_item<T>(items: &[T], offset: usize, index: usize) -> Option<&T> {

@@ -194,6 +194,8 @@ pub struct Facet {
     pub density: Density,
     pub tile: TileSize,
     pub sort: Sort,
+    /// The random order a grid is in, over its sort; the same number always gives the same order.
+    pub shuffle: Option<u32>,
     pub group_by: Option<String>,
     pub columns: Vec<Column>,
 }
