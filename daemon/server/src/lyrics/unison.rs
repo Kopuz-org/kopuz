@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use super::{Lyrics, ProviderReach, apple_music, from_lrc, has_usable_line_timing};
+use super::title::search_title;
+use super::{Lyrics, ProviderReach, apple_music, from_lrc, has_usable_line_timing, send};
 
 const UNISON_URL: &str = "https://unison.betterlyrics.org/lyrics";
 const UNISON_TIMEOUT: Duration = Duration::from_secs(6);
@@ -46,14 +47,14 @@ pub(super) async fn fetch_from_unison(
         return Some(lyrics);
     }
 
-    let title = title.trim();
+    let title = search_title(title);
     let artist = artist.trim();
     if title.is_empty() || artist.is_empty() {
         return None;
     }
 
     let duration_str = duration_secs.to_string();
-    let mut params: Vec<(&str, &str)> = vec![("song", title), ("artist", artist)];
+    let mut params: Vec<(&str, &str)> = vec![("song", &title), ("artist", artist)];
     if duration_secs > 0 {
         params.push(("duration", &duration_str));
     }
@@ -72,21 +73,11 @@ pub(super) async fn fetch_from_unison(
 }
 
 async fn query_unison(params: &[(&str, &str)], reach: &ProviderReach) -> Option<Lyrics> {
-    let response = utils::http::client()
+    let request = utils::http::client()
         .get(UNISON_URL)
         .query(params)
-        .timeout(UNISON_TIMEOUT)
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::warn!(
-                target: "kopuz::lyrics",
-                "unison request failed={}",
-                error.without_url()
-            );
-            reach.unreachable();
-        })
-        .ok()?;
+        .timeout(UNISON_TIMEOUT);
+    let response = send(request, "unison", reach).await?;
     if !response.status().is_success() {
         return None;
     }
@@ -124,21 +115,33 @@ fn parse_unison_response(resp: UnisonResponse) -> Option<Lyrics> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::has_word_timestamps;
     use super::*;
 
     #[test]
     fn parses_ttml_and_lrc_unison_payloads() {
-        let lrc_resp = UnisonResponse {
-            success: true,
-            data: Some(UnisonData {
-                lyrics: Some("[00:01.00]Hello\n[00:04.00]World".into()),
-                format: Some("lrc".into()),
-            }),
+        let parse = |lyrics: &str, format: Option<&str>| {
+            parse_unison_response(UnisonResponse {
+                success: true,
+                data: Some(UnisonData {
+                    lyrics: Some(lyrics.into()),
+                    format: format.map(Into::into),
+                }),
+            })
         };
         assert!(matches!(
-            parse_unison_response(lrc_resp),
+            parse("[00:01.00]Hello\n[00:04.00]World", Some("lrc")),
             Some(Lyrics::Synced(lines)) if lines.len() == 2
         ));
+
+        let ttml = r#"<tt itunes:timing="Word"><body><div><p begin="1.0" end="3.0"><span begin="1.0" end="2.0">Sample</span> <span begin="2.0" end="3.0">text</span></p><p begin="4.0" end="5.0"><span begin="4.0" end="5.0">Again</span></p></div></body></tt>"#;
+        let words = parse(ttml, Some("ttml")).expect("word-timed lyrics");
+        assert!(has_word_timestamps(&words));
+        let declared = format!(r#"<?xml version="1.0"?>{ttml}"#);
+        assert_eq!(parse(&declared, None), Some(words));
+
+        let untimed = r#"<tt itunes:timing="Line"><body><div><p begin="0.0">Sample</p><p begin="0.0">text</p></div></body></tt>"#;
+        assert_eq!(parse(untimed, Some("ttml")), None);
 
         let empty_resp = UnisonResponse {
             success: false,

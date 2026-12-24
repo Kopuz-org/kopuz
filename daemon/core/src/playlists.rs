@@ -32,6 +32,13 @@ fn db_error(error: db::DbError) -> ApiError {
     ApiError::internal(format!("database error: {error}"))
 }
 
+fn require_name(name: &str) -> Result<(), ApiError> {
+    match name.trim() {
+        "" => Err(ApiError::invalid_input("a playlist needs a name")),
+        _ => Ok(()),
+    }
+}
+
 impl PlaylistService {
     pub fn new(db: db::Db, session: SessionHandle) -> Arc<Self> {
         Arc::new(Self {
@@ -147,6 +154,7 @@ impl PlaylistService {
     }
 
     pub async fn create(&self, name: &str, keys: &[String]) -> Result<String, ApiError> {
+        require_name(name)?;
         let id = self
             .active_source()
             .create_playlist(name, keys)
@@ -243,6 +251,7 @@ impl PlaylistService {
     }
 
     pub async fn rename(&self, id: &str, name: &str) -> Result<(), ApiError> {
+        require_name(name)?;
         let source = self.active_source();
         if source.capabilities().library_actions.playlist_details {
             let details = server::source::PlaylistDetails {
@@ -265,6 +274,7 @@ impl PlaylistService {
     /// Push edited details to the remote when supported, then mirror any rename locally.
     pub async fn edit(&self, id: &str, edit: PlaylistEdit) -> Result<(), ApiError> {
         use server::ytmusic::discover::Privacy;
+        edit.name.as_deref().map_or(Ok(()), require_name)?;
         if edit.description.is_some() || edit.privacy.is_some() {
             let source = self.active_source();
             if !source.capabilities().library_actions.playlist_details {
@@ -302,13 +312,16 @@ impl PlaylistService {
     }
 
     pub async fn delete(&self, id: &str) -> Result<(), ApiError> {
+        use server::source::{Refusal, SourceError};
         let source = self.active_source();
-        // Only an expired sign-in stops the delete: an unreachable source or a
-        // playlist the remote no longer has would otherwise leave a row nobody
-        // can remove.
+        // Only an expired sign-in or a server that forbids it stops the delete:
+        // an unreachable source or a playlist the remote no longer has would
+        // otherwise leave a row nobody can remove.
         match source.delete_remote_playlist(id).await {
             Ok(()) => {}
-            Err(error @ server::source::SourceError::Auth) => return Err(source_error(error)),
+            Err(error @ (SourceError::Auth | SourceError::Refused(Refusal::NotAllowed, _))) => {
+                return Err(source_error(error));
+            }
             Err(error) => {
                 tracing::warn!(%error, playlist = id, "remote playlist delete failed; deleting locally");
             }
@@ -601,36 +614,6 @@ impl PlaylistService {
         self.session.invalidate(Table::Playlists);
         Ok(())
     }
-
-    /// Collect track keys across every playlist inside `folder_id`, deduplicating
-    /// while preserving playlist order for Shuffle Folder playback.
-    pub async fn folder_track_keys(&self, folder_id: &str) -> Result<Vec<String>, ApiError> {
-        let store = self
-            .db
-            .load_playlists(&self.active())
-            .await
-            .map_err(db_error)?;
-        let Some(folder) = store.folders.iter().find(|f| f.id == folder_id) else {
-            return Ok(Vec::new());
-        };
-        let by_id: std::collections::HashMap<&str, _> = store
-            .playlists
-            .iter()
-            .map(|playlist| (playlist.id.as_str(), playlist))
-            .collect();
-        let mut seen = std::collections::HashSet::new();
-        let mut keys = Vec::new();
-        for playlist_id in &folder.playlist_ids {
-            if let Some(playlist) = by_id.get(playlist_id.as_str()) {
-                for key in &playlist.tracks {
-                    if seen.insert(key.clone()) {
-                        keys.push(key.clone());
-                    }
-                }
-            }
-        }
-        Ok(keys)
-    }
 }
 
 async fn sync_entries(
@@ -844,6 +827,79 @@ mod tests {
             .expect_err("another source");
         assert_eq!(error.code, api::ErrorCode::Conflict);
         assert!(entries(b, on_b).await.is_empty());
+    }
+
+    /// A Subsonic server that refuses every call with the error `code`.
+    async fn refusing(code: u32) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("addr"));
+        let body = format!(
+            r#"{{"subsonic-response":{{"status":"failed","version":"1.16.1","error":{{"code":{code},"message":"no"}}}}}}"#
+        );
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_delete_the_server_forbids_keeps_the_playlist() {
+        const NOT_ALLOWED: u32 = 50;
+        const NOT_FOUND: u32 = 70;
+        for (code, kept) in [(NOT_ALLOWED, true), (NOT_FOUND, false)] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let database = db::init(&dir.path().join("playlist.db")).await.expect("db");
+            let mut server = config::MusicServer::new_with_service(
+                "Navidrome".into(),
+                refusing(code).await,
+                config::MusicService::Subsonic,
+            );
+            server.access_token = Some("secret".into());
+            server.user_id = Some("user".into());
+            server.id = Some("srv".into());
+            let source = config::Source::Server("srv".into());
+            database
+                .set_playlist_tracks(&source, "shared", &[reader::PlaylistEntry::of("song")])
+                .await
+                .expect("playlist");
+            let player =
+                player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                    .expect("headless player starts");
+            let session = crate::session::SessionHandle::spawn_with_player(
+                std::sync::Arc::new(NoTracks),
+                player,
+                crate::PlaybackServices {
+                    sources: std::sync::Arc::new(server::sources::Sources {
+                        active: source.clone(),
+                        server: Some(server),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            );
+            let deleted = super::PlaylistService::new(database.clone(), session)
+                .delete("shared")
+                .await;
+
+            assert_eq!(
+                deleted.err().map(|error| error.code),
+                kept.then_some(api::ErrorCode::InvalidInput),
+                "{code}"
+            );
+            let left = database.load_playlists(&source).await.expect("playlists");
+            assert_eq!(!left.playlists.is_empty(), kept, "{code}");
+        }
     }
 
     #[tokio::test]

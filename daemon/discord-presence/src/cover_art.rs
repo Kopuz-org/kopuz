@@ -41,7 +41,7 @@ pub fn source_cover_art_url(track: &Track) -> Option<String> {
     is_public_image(&url).then_some(url)
 }
 
-/// Whether `url` is an image on a service's public host, the only kind of source picture Discord may be told of.
+/// Whether `url` is an image on a service's public host, the only kind of source picture that may be handed to others.
 /// An allow-list, since a self-hosted server's URL can carry its access token under any name.
 pub fn is_public_image(url: &str) -> bool {
     const HOSTS: &[&str] = &[

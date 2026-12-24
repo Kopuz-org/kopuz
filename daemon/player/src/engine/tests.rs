@@ -14,10 +14,14 @@ struct FakeShared {
     pause_calls: usize,
     open_calls: usize,
     fail_reopen: bool,
+    fail_probe: bool,
     /// How long open() takes, as a slow network target does.
     open_delay: Duration,
     /// The `desired_sample_rate` passed to the most recent open().
     last_open_request: Option<Option<u32>>,
+    source_bit_depth: Option<u32>,
+    /// The source depth the last open() went by.
+    opened_for_depth: Option<u32>,
     /// What the next open() lands on — a "device" whose config tests can
     /// switch to exercise rebuild-onto-a-different-rate paths.
     device_config: SinkConfig,
@@ -39,8 +43,11 @@ impl Default for FakeShared {
             pause_calls: 0,
             open_calls: 0,
             fail_reopen: false,
+            fail_probe: false,
             open_delay: Duration::ZERO,
             last_open_request: None,
+            source_bit_depth: None,
+            opened_for_depth: None,
             device_config: TEST_CONFIG,
             device: None,
             opened_on: None,
@@ -97,6 +104,9 @@ struct FakeSink(FakeSinkHandle);
 
 impl AudioSink for FakeSink {
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
+        if self.0.0.lock().unwrap().fail_probe {
+            return Err("device unavailable".into());
+        }
         Ok(SinkConfig::basic(
             TEST_CONFIG.channels,
             desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
@@ -122,6 +132,7 @@ impl AudioSink for FakeSink {
         shared.playing = true;
         shared.open_calls += 1;
         shared.last_open_request = Some(desired_sample_rate);
+        shared.opened_for_depth = shared.source_bit_depth;
         shared.opened_on = shared.device.clone();
         Ok(config)
     }
@@ -160,6 +171,10 @@ impl AudioSink for FakeSink {
 
     fn set_exclusive(&mut self, exclusive: bool) {
         self.0.0.lock().unwrap().exclusive = exclusive;
+    }
+
+    fn set_source_bit_depth(&mut self, bits: Option<u32>) {
+        self.0.0.lock().unwrap().source_bit_depth = bits;
     }
 
     fn exclusive(&self) -> bool {
@@ -210,7 +225,7 @@ fn spawn_engine_with_tx() -> (
 }
 
 /// Minimal 16-bit PCM WAV with a deterministic non-zero pattern.
-fn wav_bytes(frames: usize, sample_rate: u32, channels: u16) -> Vec<u8> {
+pub(super) fn wav_bytes(frames: usize, sample_rate: u32, channels: u16) -> Vec<u8> {
     let data_len = frames * channels as usize * 2;
     let mut v = Vec::with_capacity(44 + data_len);
     v.extend_from_slice(b"RIFF");
@@ -712,6 +727,127 @@ fn album_context_updates_both_sessions_during_a_crossfade() {
             .all(|sample| (*sample - expected).abs() < expected * 0.01)
     });
     engine.shutdown();
+}
+
+/// The level of `hz` in one side of stereo `samples`.
+fn tone_level(samples: &[f32], channel: usize, hz: f32) -> f32 {
+    let (mut sin, mut cos) = (0.0_f64, 0.0_f64);
+    let frames = samples.len() / 2;
+    for (index, frame) in samples.chunks_exact(2).enumerate() {
+        let turn = f64::from(hz) * index as f64 / f64::from(TEST_CONFIG.sample_rate);
+        let angle = turn * std::f64::consts::TAU;
+        sin += f64::from(frame[channel]) * angle.sin();
+        cos += f64::from(frame[channel]) * angle.cos();
+    }
+    (2.0 * sin.hypot(cos) / frames as f64) as f32
+}
+
+/// Each channel holds its own tone, so a wrong channel order cannot pass. The
+/// AAC, Opus and Vorbis files take the ffmpeg path, the others symphonia's.
+#[test]
+fn surround_files_are_folded_down_to_the_stereo_output() {
+    const HALF: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    const FRONT: [[f32; 2]; 3] = [[1.0, 0.0], [0.0, 1.0], [HALF, HALF]];
+    const LFE: [f32; 2] = [0.0, 0.0];
+    const LEFT: [f32; 2] = [HALF, 0.0];
+    const RIGHT: [f32; 2] = [0.0, HALF];
+    const BACK: [f32; 2] = [0.5, 0.5];
+    let layouts: [(&str, Vec<[f32; 2]>); 8] = [
+        ("3.0", FRONT.to_vec()),
+        ("4.0", [&FRONT[..], &[BACK]].concat()),
+        ("quad", [&FRONT[..2], &[LEFT, RIGHT]].concat()),
+        ("5.0", [&FRONT[..], &[LEFT, RIGHT]].concat()),
+        ("5.1", [&FRONT[..], &[LFE, LEFT, RIGHT]].concat()),
+        ("5.1(side)", [&FRONT[..], &[LFE, LEFT, RIGHT]].concat()),
+        ("6.1", [&FRONT[..], &[LFE, BACK, LEFT, RIGHT]].concat()),
+        (
+            "7.1",
+            [&FRONT[..], &[LFE, LEFT, RIGHT, LEFT, RIGHT]].concat(),
+        ),
+    ];
+    const TONES: [u32; 8] = [500, 700, 900, 60, 1300, 1700, 1900, 2300];
+    let files = [
+        ("wav", "pcm_s16le", &layouts[..]),
+        ("flac", "flac", &layouts[2..]),
+        ("m4a", "alac", &layouts[4..5]),
+        ("ogg", "libvorbis", &layouts[3..]),
+        ("m4a", "aac", &layouts[4..5]),
+        ("opus", "libopus", &layouts[4..5]),
+    ];
+
+    let dir = std::env::temp_dir().join(format!("kopuz-downmix-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    for (extension, codec, layouts) in files {
+        for (layout, gains) in layouts {
+            let path = dir.join(format!("{codec}.{extension}"));
+            let tones: Vec<String> = TONES[..gains.len()]
+                .iter()
+                .map(|hz| format!("0.5*sin(2*PI*{hz}*t)"))
+                .collect();
+            let source = format!("aevalsrc={}:c={layout}:s=48000:d=1", tones.join("|"));
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"])
+                .args(["-f", "lavfi", "-i", &source, "-c:a", codec])
+                .arg(&path)
+                .status();
+            // Skipped where ffmpeg, or this encoder, is missing.
+            if !made.is_ok_and(|status| status.success()) {
+                continue;
+            }
+
+            let (sink, engine) = spawn_engine();
+            let opened = path.clone();
+            let factory: SourceFactory = Box::new(move || crate::decoder::open_file(&opened));
+            load(&engine, 1, factory, Duration::from_secs(1));
+            // Past the encoder's lead-in, and short of the end.
+            let skipped = TEST_CONFIG.sample_rate as usize / 5;
+            let wanted = TEST_CONFIG.sample_rate as usize;
+            let mut heard = Vec::new();
+            wait_until("the tones", || {
+                let block = sink.pull(4096);
+                if !heard.is_empty() || block.iter().any(|sample| *sample != 0.0) {
+                    heard.extend(block);
+                }
+                heard.len() >= skipped + wanted
+            });
+            let heard = &heard[skipped..skipped + wanted];
+
+            for side in 0..2 {
+                let whole: f32 = gains.iter().map(|gain| gain[side]).sum();
+                for (hz, gain) in TONES.iter().zip(gains) {
+                    let level = tone_level(heard, side, *hz as f32);
+                    let expected = 0.5 * gain[side] / whole;
+                    assert!(
+                        (level - expected).abs() < 0.01,
+                        "{codec} {layout}, side {side}, {hz} Hz: {level} vs {expected}"
+                    );
+                }
+            }
+            engine.shutdown();
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_folded_down_source_is_not_bit_perfect() {
+    for (channels, bit_perfect) in [(2, true), (6, false)] {
+        let (sink, engine) = spawn_engine();
+        sink.set_device_config(SinkConfig {
+            mode: crate::output::OutputMode::AlsaHardware,
+            ..TEST_CONFIG
+        });
+        engine.send(Command::SetExclusiveOutput(true));
+        let bytes = wav_bytes(44_100, 44_100, channels);
+        let factory: SourceFactory =
+            Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))));
+        load(&engine, 1, factory, Duration::from_secs(1));
+        let status = engine.status();
+        let path = status.signal_path().expect("a signal path");
+        assert_eq!(path.source_channels, u32::from(channels));
+        assert_eq!(path.bit_perfect, bit_perfect, "{channels} channels");
+        engine.shutdown();
+    }
 }
 
 #[test]
@@ -1256,6 +1392,73 @@ fn exclusive_output_plays_each_track_at_its_own_rate() {
 }
 
 #[test]
+fn a_fixed_rate_leaves_an_exclusive_stream_alone() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetExclusiveOutput(true));
+    engine.send(Command::SetSampleRateMode(config::SampleRateMode::Fixed));
+    let (factory, duration) = wav_factory(5.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    let opens = sink.open_calls();
+    engine.send(Command::SetFixedSampleRate(192_000));
+    engine.send(Command::Pause);
+    wait_until("phase Paused", || engine.status().phase == Phase::Paused);
+    assert_eq!(sink.open_calls(), opens);
+    engine.shutdown();
+}
+
+#[test]
+fn an_exclusive_device_is_not_taken_until_a_track_plays() {
+    let sink = FakeSinkHandle::default();
+    sink.0.lock().unwrap().exclusive = true;
+    let for_actor = sink.clone();
+    let engine =
+        EngineHandle::spawn(move |_| Ok(Box::new(FakeSink(for_actor)) as Box<dyn AudioSink>))
+            .expect("engine spawn");
+
+    engine.send(Command::SetOutputDevice(Some("alsa:hw:0".into())));
+    wait_until("the picked device is shown", || {
+        on_target(&engine, "alsa:hw:0")
+    });
+    assert_eq!(sink.open_calls(), 0);
+
+    let (factory, duration) = wav_factory(5.0);
+    load(&engine, 1, factory, duration);
+    assert_eq!(sink.open_calls(), 1);
+    engine.shutdown();
+}
+
+#[test]
+fn a_track_starts_when_the_idle_exclusive_device_has_gone() {
+    let (sink, engine) = spawn_engine();
+    wait_until("the shared stream is warm", || sink.open_calls() == 1);
+    engine.send(Command::SetExclusiveOutput(true));
+    wait_until("the device is free", || {
+        sink.0.lock().unwrap().opened.is_none()
+    });
+
+    // The real sink falls back to the default device when it opens, not when it is probed.
+    sink.0.lock().unwrap().fail_probe = true;
+    let (factory, duration) = wav_factory(5.0);
+    load(&engine, 1, factory, duration);
+    assert_eq!(sink.open_calls(), 2);
+    engine.shutdown();
+}
+
+#[test]
+fn turning_exclusive_on_while_idle_lets_go_of_the_device() {
+    let (sink, engine) = spawn_engine();
+    wait_until("the shared stream is warm", || sink.open_calls() == 1);
+    engine.send(Command::SetExclusiveOutput(true));
+    wait_until("the device is free", || {
+        sink.0.lock().unwrap().opened.is_none()
+    });
+    assert_eq!(sink.open_calls(), 1);
+    engine.shutdown();
+}
+
+#[test]
 fn status_reports_pending_and_fading() {
     let (sink, engine) = spawn_engine();
     let mut events = engine_subscribe(&engine);
@@ -1458,6 +1661,49 @@ fn superseding_load_drops_stale_session() {
     engine.shutdown();
 }
 
+#[test]
+fn stopping_a_replaced_session_spares_the_load_that_replaces_it() {
+    let (_sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(5.0);
+    load(&engine, 1, factory, duration);
+
+    let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+    let (factory, duration) = wav_factory(5.0);
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    engine.send(Command::Load(LoadRequest {
+        token: 2,
+        factory: Box::new(move || {
+            let _ = gate_rx.recv();
+            factory()
+        }),
+        duration,
+        transition: Transition::Immediate,
+        start_at: None,
+        leading_silence: LeadingSilence::Keep,
+        album_context: false,
+        service_replay_gain: config::ReplayGainInfo::default(),
+        mix: None,
+        reply: Some(reply_tx),
+    }));
+    engine.send(Command::StopSession { token: 1 });
+    wait_until("the replaced session stops", || {
+        engine.status().phase == Phase::Idle
+    });
+    gate_tx.send(()).unwrap();
+    reply_rx
+        .blocking_recv()
+        .expect("the pending load survives")
+        .expect("load ok");
+
+    // One that arrives after the replacement started finds nothing of its own to stop.
+    engine.send(Command::StopSession { token: 1 });
+    let mut events = engine_subscribe(&engine);
+    wait_until("the late stop was handled", || events.try_recv().is_ok());
+    let status = engine.status();
+    assert_eq!((status.token, status.phase), (2, Phase::Playing));
+    engine.shutdown();
+}
+
 fn try_load_with(
     engine: &EngineHandle,
     token: u64,
@@ -1573,6 +1819,18 @@ fn a_source_that_cannot_open_fails_by_what_kept_it_shut() {
             "{kind:?}"
         );
     }
+    let signed_out: SourceFactory = Box::new(|| Err(std::io::Error::other(super::SignedOut)));
+    let result = try_load_with(
+        &engine,
+        3,
+        signed_out,
+        Duration::from_secs(1),
+        Transition::Immediate,
+    );
+    assert_eq!(
+        result.map_err(|error| error.kind),
+        Err(super::FailureKind::SignedOut)
+    );
     engine.shutdown();
 }
 
@@ -2453,6 +2711,38 @@ fn gapless_load_starts_on_the_sample_after_the_last_one() {
     engine.shutdown();
 }
 
+/// `wav_factory`'s format with 24-bit samples.
+fn wav24_factory(seconds: f64) -> (SourceFactory, Duration) {
+    let rate = TEST_CONFIG.sample_rate;
+    let frames = (seconds * f64::from(rate)) as usize;
+    // Three 16-bit mono frames hold the bytes of one 24-bit stereo frame.
+    let mut bytes = wav_bytes(frames * 3, rate, 1);
+    bytes[22..24].copy_from_slice(&2u16.to_le_bytes());
+    bytes[28..32].copy_from_slice(&(rate * 6).to_le_bytes());
+    bytes[32..34].copy_from_slice(&6u16.to_le_bytes());
+    bytes[34..36].copy_from_slice(&24u16.to_le_bytes());
+    let factory: SourceFactory =
+        Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))));
+    (factory, Duration::from_secs_f64(seconds))
+}
+
+#[test]
+fn a_rebuild_opens_for_the_depth_of_the_track_a_gapless_start_brought_in() {
+    let (sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(1.0);
+    load(&engine, 1, factory, duration);
+    let (factory, duration) = wav24_factory(30.0);
+    let outcome = load_with(&engine, 2, factory, duration, Transition::Gapless);
+    assert!(outcome.gapless);
+    pull_paced(&sink, || engine.status().token == 2);
+
+    let opens = sink.open_calls();
+    engine.send(Command::SetExclusiveOutput(true));
+    wait_until("stream reopened held alone", || sink.open_calls() > opens);
+    assert_eq!(sink.0.lock().unwrap().opened_for_depth, Some(24));
+    engine.shutdown();
+}
+
 #[test]
 fn a_cancelled_gapless_load_lets_the_current_track_end() {
     let (sink, engine) = spawn_engine();
@@ -3314,13 +3604,51 @@ fn position_follows_the_source_an_incoming_deck_read_faster() {
     engine.shutdown();
 }
 
+/// A 10 s fade armed with less than that left, before and after A's decode has ended.
 #[test]
-fn a_crossfade_both_decks_outrun_still_ends_the_incoming_track() {
+fn a_crossfade_ends_with_the_outgoing_track() {
+    for (seconds, skipped) in [(6.0, 1.0), (1.5, 0.5)] {
+        let (sink, engine) = spawn_engine();
+        let mut events = engine_subscribe(&engine);
+        let mut seen = Vec::new();
+
+        let (factory_a, duration_a) = wav_factory(seconds);
+        load(&engine, 1, factory_a, duration_a);
+        wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+        std::thread::sleep(Duration::from_millis(300));
+        sink.pull(samples_at(skipped));
+        let (factory_b, duration_b) = wav_factory(30.0);
+        load_with(
+            &engine,
+            2,
+            factory_b,
+            duration_b,
+            Transition::Crossfade(Duration::from_secs(10)),
+        );
+
+        let mut pulled = samples_at(skipped);
+        wait_until("TrackSwitched", || {
+            pulled += sink.pull(2048).len();
+            drain_events(&mut events, &mut seen);
+            seen.iter()
+                .any(|event| matches!(event, Event::TrackSwitched { token: 2, .. }))
+        });
+        let switched_at = pulled as f64 / samples_at(1.0) as f64;
+        assert!(
+            (switched_at - seconds).abs() < 0.5,
+            "a {seconds} s track switched after {switched_at} s"
+        );
+        engine.shutdown();
+    }
+}
+
+#[test]
+fn a_crossfade_the_incoming_track_outruns_still_ends_it() {
     let (sink, engine) = spawn_engine();
     let mut events = engine_subscribe(&engine);
     let mut seen = Vec::new();
 
-    // Both run dry long before the 2 s fade is up.
+    // B runs dry before the fade over what is left of A is up.
     let (factory_a, duration_a) = wav_factory(0.3);
     load(&engine, 1, factory_a, duration_a);
     wait_until("phase Playing", || engine.status().phase == Phase::Playing);
@@ -3724,6 +4052,8 @@ fn an_output_setting_reloads_a_live_stream_instead_of_failing() {
     reloads_a_live_stream(vec![Command::SetSampleRateMode(
         config::SampleRateMode::Fixed,
     )]);
+    reloads_a_live_stream(vec![Command::SetOutputDevice(Some("alsa:hw:0".into()))]);
+    reloads_a_live_stream(vec![Command::SetExclusiveOutput(true)]);
 }
 
 fn reloads_a_live_stream(settings: Vec<Command>) {

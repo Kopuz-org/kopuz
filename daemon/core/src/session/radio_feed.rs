@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use super::*;
 
 pub(super) const RADIO_LOW_WATER: usize = 5;
+/// Pages in a row the filters may empty before the radio ends.
+pub(super) const MAX_BARREN_PAGES: u8 = 5;
 
 pub(super) struct RadioFeed {
     /// Tells a page that lands after its feed was replaced from one for this feed.
@@ -13,6 +15,8 @@ pub(super) struct RadioFeed {
     /// Every cursor this feed has asked with. A source handing one back again
     /// would page the same batch forever.
     spent: HashSet<String>,
+    /// How many pages in a row held only tracks the filters drop.
+    barren: u8,
     fetch: Option<JoinHandle<()>>,
     /// The queue ran out while a page was on its way; play on once it lands.
     resume: bool,
@@ -46,6 +50,7 @@ impl Session {
                 id: self.next_feed_id,
                 cursor,
                 spent: HashSet::new(),
+                barren: 0,
                 fetch: None,
                 resume: false,
             }
@@ -114,18 +119,20 @@ impl Session {
             }
         };
         feed.spent.insert(cursor);
-        let raw_fresh = fresh_tracks(self.model.items(), page.tracks);
-        let had_raw_fresh = !raw_fresh.is_empty();
-        let skip_explicit = self.settings.playback.skip_explicit;
-        let block_ai_music = self.settings.playback.block_ai_music;
-        let fresh: Vec<_> = raw_fresh
+        let unseen = fresh_tracks(self.model.items(), page.tracks);
+        let repeats = unseen.is_empty();
+        let fresh: Vec<_> = unseen
             .into_iter()
-            .filter(|track| {
-                !(skip_explicit && track.explicit
-                    || block_ai_music && super::is_ai_generated(track))
-            })
+            .filter(playable(
+                self.settings.playback.skip_explicit,
+                self.settings.playback.block_ai_music,
+                None,
+            ))
             .collect();
-        let next = page.more.filter(|more| !feed.spent.contains(more));
+        feed.barren = if fresh.is_empty() { feed.barren + 1 } else { 0 };
+        let next = page
+            .more
+            .filter(|more| feed.barren < MAX_BARREN_PAGES && !feed.spent.contains(more));
         let resume = std::mem::take(&mut feed.resume);
         tracing::debug!(
             added = fresh.len(),
@@ -133,20 +140,16 @@ impl Session {
             "radio topped up the queue"
         );
         // A page with nothing new is a source going round in circles.
-        // If every new item was filtered out by skip_explicit / block_ai_music,
-        // keep advancing the cursor and request the next page instead of stalling.
-        match (next, had_raw_fresh) {
-            (Some(next), true) => feed.cursor = next,
+        match (next, repeats) {
+            (Some(next), false) => feed.cursor = next,
             _ => self.set_radio_feed(None),
         }
         if fresh.is_empty() {
-            if self.radio_feed.is_some() {
-                if resume && let Some(feed) = self.radio_feed.as_mut() {
-                    feed.resume = true;
-                }
-                self.top_up_radio();
+            self.queue_dirty = true;
+            if resume {
+                self.resume_radio_when_extended();
             } else {
-                self.queue_dirty = true;
+                self.top_up_radio();
             }
             return;
         }

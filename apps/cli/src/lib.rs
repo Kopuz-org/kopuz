@@ -10,18 +10,21 @@ use serde_json::{Value, json};
 pub use clap_complete::Shell;
 pub use watch::{run_watch, stdout_closed};
 
-pub fn write_completions(shell: Shell, mut out: impl Write) -> io::Result<()> {
+/// Completions for the client installed as `bin`, which Kopuz Nightly renames.
+pub fn write_completions(shell: Shell, bin: &str, mut out: impl Write) -> io::Result<()> {
     // `generate` panics when a write fails, as it does once the reader has closed the pipe.
     let mut script = Vec::new();
-    clap_complete::generate(shell, &mut Cli::command(), "kopuzctl", &mut script);
+    clap_complete::generate(shell, &mut Cli::command(), bin, &mut script);
     if shell == Shell::Fish {
+        // clap names its fish helper this way.
+        let helper = format!("__fish_{}_using_subcommand", bin.replace('-', "_"));
         for command in Cli::command().get_subcommands() {
-            let used = format!("__fish_kopuzctl_using_subcommand {}", command.get_name());
-            write_fish_choices(command, &used, &mut script)?;
+            let used = format!("{helper} {}", command.get_name());
+            write_fish_choices(bin, command, &used, &mut script)?;
             for nested in command.get_subcommands() {
                 let name = nested.get_name();
                 let used = format!("{used}; and __fish_seen_subcommand_from {name}");
-                write_fish_choices(nested, &used, &mut script)?;
+                write_fish_choices(bin, nested, &used, &mut script)?;
             }
         }
     }
@@ -29,7 +32,12 @@ pub fn write_completions(shell: Shell, mut out: impl Write) -> io::Result<()> {
 }
 
 /// The words an argument takes, such as `shuffle on`, which clap's fish script leaves out.
-fn write_fish_choices(command: &clap::Command, used: &str, out: &mut Vec<u8>) -> io::Result<()> {
+fn write_fish_choices(
+    bin: &str,
+    command: &clap::Command,
+    used: &str,
+    out: &mut Vec<u8>,
+) -> io::Result<()> {
     for argument in command.get_positionals() {
         let choices: Vec<_> = argument
             .get_possible_values()
@@ -40,7 +48,7 @@ fn write_fish_choices(command: &clap::Command, used: &str, out: &mut Vec<u8>) ->
             let choices = choices.join(" ");
             writeln!(
                 out,
-                "complete -c kopuzctl -n \"{used}; and not __fish_seen_subcommand_from {choices}\" -f -a \"{choices}\""
+                "complete -c {bin} -n \"{used}; and not __fish_seen_subcommand_from {choices}\" -f -a \"{choices}\""
             )?;
         }
     }
@@ -54,8 +62,8 @@ fn write_fish_choices(command: &clap::Command, used: &str, out: &mut Vec<u8>) ->
     about = "Control a running Kopuz app or daemon"
 )]
 pub struct Cli {
-    /// Unix socket or Windows pipe to connect to.
-    #[arg(long, global = true, env = "KOPUZ_SOCKET", conflicts_with = "address")]
+    /// Unix socket or Windows pipe to connect to; KOPUZ_SOCKET sets it when neither this nor --address is given.
+    #[arg(long, global = true, conflicts_with = "address")]
     pub socket: Option<PathBuf>,
     /// TCP host:port served by kopuzd --listen.
     #[arg(long, global = true)]
@@ -80,28 +88,30 @@ pub enum Command {
         #[arg(long)]
         position: bool,
     },
-    /// Generate shell completion scripts for kopuzctl.
+    /// Print a shell completion script for this command.
     Completions {
         #[arg(value_enum)]
         shell: Shell,
     },
     /// Resume playback, play library track keys, or play the top search match.
     Play {
+        #[arg(group = "tracks")]
         keys: Vec<String>,
-        /// Search the library/active source and play matching track(s).
-        #[arg(long, conflicts_with = "keys")]
+        /// Play the active source's top match for this search.
+        #[arg(long, group = "tracks")]
         search: Option<String>,
         /// Queue the tracks right after the current one instead of replacing the queue.
-        #[arg(long, conflicts_with = "append")]
+        #[arg(long, requires = "tracks", conflicts_with = "append")]
         next: bool,
         /// Queue the tracks at the end instead of replacing the queue.
-        #[arg(long)]
+        #[arg(long, requires = "tracks")]
         append: bool,
     },
-    /// Queue track keys (or a --search match) right after the current track.
+    /// Short for play --next.
     PlayNext {
+        #[arg(required_unless_present = "search")]
         keys: Vec<String>,
-        /// Search the library/active source and queue the top match next.
+        /// Queue the active source's top match for this search.
         #[arg(long, conflicts_with = "keys")]
         search: Option<String>,
     },
@@ -155,6 +165,11 @@ pub enum Command {
         /// Format synced lines with LRC timestamps when available.
         #[arg(long)]
         synced: bool,
+    },
+    /// Print a link that finds the current track (or a given track key) on another Kopuz's source.
+    Share {
+        /// Track key; defaults to the currently playing track.
+        key: Option<String>,
     },
     /// List a window of the playback queue.
     Queue(PageArgs),
@@ -412,18 +427,29 @@ fn secret(value: Option<String>) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::invalid_input("a nonempty secret is required"))
 }
 
+async fn handshake(api: &dyn KopuzApi) -> Result<api::DaemonStatus, ApiError> {
+    match api.handshake().await? {
+        api::Handshake::Ready(status) => Ok(status),
+        api::Handshake::Mismatched { daemon, client } => Err(ApiError::unsupported(format!(
+            "protocol mismatch: daemon {daemon}, client {client}; install matching Kopuz versions"
+        ))),
+    }
+}
+
 pub async fn execute(
     api: &dyn KopuzApi,
     command: Command,
     input: Option<String>,
 ) -> Result<Value, ApiError> {
-    let status = match api.handshake().await? {
-        api::Handshake::Ready(status) => status,
-        api::Handshake::Mismatched { daemon, client } => {
-            return Err(ApiError::unsupported(format!(
-                "protocol mismatch: daemon {daemon}, client {client}; install matching Kopuz versions"
-            )));
-        }
+    let status = handshake(api).await?;
+    let command = match command {
+        Command::PlayNext { keys, search } => Command::Play {
+            keys,
+            search,
+            next: true,
+            append: false,
+        },
+        command => command,
     };
     let player_command = match command {
         Command::Pause => Some(PlayerCommand::Pause),
@@ -484,65 +510,47 @@ pub async fn execute(
             append,
         } => {
             let keys = resolve_play_keys(api, keys, search).await?;
-            let (mode, start_index) = match (next, append) {
-                (true, _) => (api::QueueMode::PlayNext, None),
-                (false, true) => (api::QueueMode::Append, None),
-                (false, false) => (api::QueueMode::Replace, Some(0)),
-            };
+            let mode = queue_mode(next, append);
             let ack = api
                 .set_queue(api::SetQueueRequest {
                     mode,
-                    context: api::QueueContext::Tracks { keys: keys.clone() },
-                    start_index,
+                    context: api::QueueContext::Tracks { keys },
+                    start_index: (mode == api::QueueMode::Replace).then_some(0),
                     shuffle: None,
                 })
                 .await?;
-            Ok(json!({"revision": ack.rev, "queued": keys.len()}))
-        }
-        Command::PlayNext { keys, search } => {
-            let keys = resolve_play_keys(api, keys, search).await?;
-            let ack = api
-                .set_queue(api::SetQueueRequest {
-                    mode: api::QueueMode::PlayNext,
-                    context: api::QueueContext::Tracks { keys: keys.clone() },
-                    start_index: None,
-                    shuffle: None,
-                })
-                .await?;
-            Ok(json!({"revision": ack.rev, "queued": keys.len()}))
+            Ok(json!({"revision": ack.rev}))
         }
         Command::Shuffle { mode } => {
-            let state = api.player_state().await?;
-            let next_shuffle = match mode.unwrap_or(ToggleMode::Toggle) {
-                ToggleMode::On => true,
-                ToggleMode::Off => false,
-                ToggleMode::Toggle => !state.queue.shuffle,
+            let shuffle = match mode {
+                Some(ToggleMode::On) => true,
+                Some(ToggleMode::Off) => false,
+                Some(ToggleMode::Toggle) | None => !api.player_state().await?.queue.shuffle,
             };
             let ack = api
                 .player_command(PlayerCommand::SetMode {
-                    shuffle: Some(next_shuffle),
+                    shuffle: Some(shuffle),
                     loop_mode: None,
                 })
                 .await?;
-            Ok(json!({"revision": ack.rev, "shuffle": next_shuffle}))
+            Ok(json!({"revision": ack.rev, "shuffle": shuffle}))
         }
         Command::Repeat { mode } => {
-            let state = api.player_state().await?;
-            let next_mode = match mode.unwrap_or(RepeatMode::Cycle) {
-                RepeatMode::Off => LoopMode::None,
-                RepeatMode::Queue => LoopMode::Queue,
-                RepeatMode::Track => LoopMode::Track,
-                RepeatMode::Cycle => state.queue.loop_mode.next(),
+            let loop_mode = match mode {
+                Some(RepeatMode::Off) => LoopMode::None,
+                Some(RepeatMode::Queue) => LoopMode::Queue,
+                Some(RepeatMode::Track) => LoopMode::Track,
+                Some(RepeatMode::Cycle) | None => api.player_state().await?.queue.loop_mode.next(),
             };
             let ack = api
                 .player_command(PlayerCommand::SetMode {
                     shuffle: None,
-                    loop_mode: Some(next_mode),
+                    loop_mode: Some(loop_mode),
                 })
                 .await?;
             Ok(json!({
                 "revision": ack.rev,
-                "repeat": watch::loop_mode_label(next_mode),
+                "repeat": watch::loop_mode_label(loop_mode),
             }))
         }
         Command::Like {
@@ -552,8 +560,7 @@ pub async fn execute(
         } => {
             let key = resolve_target_track_key(api, key).await?;
             let desired = if toggle {
-                let favs = api.favorites().await?;
-                !favs.refs.iter().any(|r| r == &key)
+                !api.favorites().await?.refs.contains(&key)
             } else {
                 !unlike
             };
@@ -563,12 +570,18 @@ pub async fn execute(
         Command::Lyrics { key, synced } => {
             let key = resolve_target_track_key(api, key).await?;
             let lyrics = api.lyrics(key.clone()).await?;
-            let text = format_lyrics(&lyrics, synced);
             Ok(json!({
                 "key": key,
                 "synced": !lyrics.synced.is_empty(),
-                "lyrics": text,
+                "lyrics": format_lyrics(&lyrics, synced),
             }))
+        }
+        Command::Share { key } => {
+            let key = resolve_target_track_key(api, key).await?;
+            let link = api
+                .share_link(api::CatalogItemKind::Track, key.clone())
+                .await?;
+            Ok(json!({ "key": key, "link": link }))
         }
         Command::Playlist { command } => execute_playlist(api, command).await,
         Command::Queue(page) => {
@@ -679,6 +692,14 @@ pub async fn execute(
     }
 }
 
+fn queue_mode(next: bool, append: bool) -> api::QueueMode {
+    match (next, append) {
+        (true, _) => api::QueueMode::PlayNext,
+        (false, true) => api::QueueMode::Append,
+        (false, false) => api::QueueMode::Replace,
+    }
+}
+
 async fn resolve_target_track_key(
     api: &dyn KopuzApi,
     key: Option<String>,
@@ -706,21 +727,15 @@ async fn resolve_play_keys(
             "provide track keys or --search QUERY",
         ));
     };
-    let query = query.trim().to_string();
+    let query = query.trim();
     if query.is_empty() {
         return Err(ApiError::invalid_input("search query cannot be empty"));
     }
-    let found = api
-        .search(api::SearchRequest {
-            query,
-            filter: None,
-            continuation: None,
-        })
-        .await?;
-    if let Some(first) = found.tracks.into_iter().next() {
-        return Ok(vec![first.key]);
+    let found = api.search(api::SearchRequest::new(query)).await?;
+    match found.tracks.into_iter().next() {
+        Some(first) => Ok(vec![first.key]),
+        None => Err(ApiError::not_found("no matching tracks found")),
     }
-    Err(ApiError::not_found("no matching tracks found"))
 }
 
 fn format_lrc_timestamp(ms: u64) -> String {
@@ -732,37 +747,25 @@ fn format_lrc_timestamp(ms: u64) -> String {
     format!("[{mins:02}:{secs:02}.{cs:02}]")
 }
 
-fn format_lyrics(lyrics: &api::LyricsView, synced: bool) -> Option<String> {
-    if synced && !lyrics.synced.is_empty() {
-        let lines: Vec<String> = lyrics
-            .synced
-            .iter()
-            .map(|line| {
-                let text = if !line.text.is_empty() {
-                    line.text.clone()
-                } else {
-                    line.chunks.iter().map(|c| c.text.as_str()).collect()
-                };
-                format!("{} {text}", format_lrc_timestamp(line.start_ms))
-            })
-            .collect();
-        return Some(lines.join("\n"));
+fn format_lyrics(lyrics: &api::LyricsView, timestamps: bool) -> Option<String> {
+    if lyrics.synced.is_empty() {
+        return lyrics.plain.clone();
     }
-    if !lyrics.synced.is_empty() {
-        let lines: Vec<String> = lyrics
-            .synced
-            .iter()
-            .map(|line| {
-                if !line.text.is_empty() {
-                    line.text.clone()
-                } else {
-                    line.chunks.iter().map(|c| c.text.as_str()).collect()
-                }
-            })
-            .collect();
-        return Some(lines.join("\n"));
-    }
-    lyrics.plain.clone()
+    let lines: Vec<String> = lyrics
+        .synced
+        .iter()
+        .map(|line| {
+            let text = match line.text.is_empty() {
+                true => line.chunks.iter().map(|c| c.text.as_str()).collect(),
+                false => line.text.clone(),
+            };
+            match timestamps {
+                true => format!("{} {text}", format_lrc_timestamp(line.start_ms)),
+                false => text,
+            }
+        })
+        .collect();
+    Some(lines.join("\n"))
 }
 
 async fn find_playlist(api: &dyn KopuzApi, id: &str) -> Result<api::PlaylistInfo, ApiError> {
@@ -864,10 +867,21 @@ async fn execute_playlist(api: &dyn KopuzApi, command: PlaylistCommand) -> Resul
             Ok(json!({"deleted": id}))
         }
         PlaylistCommand::Add { id, keys } => {
-            find_playlist(api, &id).await?;
+            let before = find_playlist(api, &id).await?.track_keys;
             check_playlist_keys(api, &keys).await?;
-            let added = keys.len();
-            api.add_playlist_tracks(id.clone(), keys).await?;
+            // A server would put in again what the playlist already has.
+            let mut held: std::collections::HashSet<&String> = before.iter().collect();
+            let new: Vec<String> = keys
+                .iter()
+                .filter(|key| held.insert(key))
+                .cloned()
+                .collect();
+            let mut added = 0;
+            if !new.is_empty() {
+                api.add_playlist_tracks(id.clone(), new).await?;
+                let after = find_playlist(api, &id).await?.track_keys.len();
+                added = after.saturating_sub(before.len());
+            }
             Ok(json!({"id": id, "added": added}))
         }
         PlaylistCommand::Remove { id, index } => {
@@ -879,27 +893,21 @@ async fn execute_playlist(api: &dyn KopuzApi, command: PlaylistCommand) -> Resul
             if playlist.track_keys.is_empty() {
                 return Err(ApiError::invalid_input("playlist is empty"));
             }
-            let unknown = unknown_keys(api, &playlist.track_keys).await?.len();
-            let count = playlist.track_keys.len() - unknown;
-            if count == 0 {
+            let unknown = unknown_keys(api, &playlist.track_keys).await?;
+            if unknown.len() == playlist.track_keys.len() {
                 return Err(ApiError::not_found(
                     "none of the playlist's tracks are in the library",
                 ));
             }
-            let (mode, start_index) = match (next, append) {
-                (true, _) => (api::QueueMode::PlayNext, None),
-                (false, true) => (api::QueueMode::Append, None),
-                (false, false) => (api::QueueMode::Replace, Some(0)),
-            };
             let ack = api
                 .set_queue(api::SetQueueRequest {
-                    mode,
+                    mode: queue_mode(next, append),
                     context: api::QueueContext::Playlist { id: playlist.id },
-                    start_index,
+                    start_index: None,
                     shuffle: None,
                 })
                 .await?;
-            Ok(json!({"revision": ack.rev, "queued": count}))
+            Ok(json!({"revision": ack.rev}))
         }
     }
 }
@@ -1085,17 +1093,7 @@ pub fn write_output(mut output: impl Write, value: &Value, json: bool) -> io::Re
                 {
                     writeln!(output, "{key}:")?;
                     for line in text.lines() {
-                        let safe: String = line
-                            .chars()
-                            .flat_map(|c| {
-                                if c.is_control() {
-                                    c.escape_default().collect::<Vec<_>>()
-                                } else {
-                                    vec![c]
-                                }
-                            })
-                            .collect();
-                        writeln!(output, "{safe}")?;
+                        writeln!(output, "{}", cell(&line.into()))?;
                     }
                 } else {
                     writeln!(output, "{key}: {}", cell(value))?;
@@ -1132,9 +1130,12 @@ mod tests {
     fn invalid_options_fail_before_connecting() {
         for args in [
             vec!["kopuzctl", "volume", "101"],
+            vec!["kopuzctl", "--socket", "/s", "--address", "a:1", "status"],
             vec!["kopuzctl", "source", "login", "id", "--password-stdin"],
             vec!["kopuzctl", "queue", "--limit", "0"],
+            vec!["kopuzctl", "play", "--next"],
             vec!["kopuzctl", "play", "--next", "--append", "a"],
+            vec!["kopuzctl", "play-next"],
             vec!["kopuzctl", "play", "--search", "bach", "a"],
             vec!["kopuzctl", "like", "--unlike", "--toggle"],
             vec!["kopuzctl", "playlist", "add", "pl-1"],
@@ -1145,6 +1146,8 @@ mod tests {
             vec!["kopuzctl", "--address", "localhost:9000", "status"],
             vec!["kopuzctl", "play", "--next", "a", "b"],
             vec!["kopuzctl", "play", "--search", "daft punk"],
+            vec!["kopuzctl", "play", "--append", "--search", "daft punk"],
+            vec!["kopuzctl", "play-next", "a", "b"],
             vec!["kopuzctl", "play-next", "--search", "daft punk"],
             vec!["kopuzctl", "watch", "--position"],
             vec!["kopuzctl", "completions", "bash"],
@@ -1152,6 +1155,7 @@ mod tests {
             vec!["kopuzctl", "completions", "fish"],
             vec!["kopuzctl", "completions", "powershell"],
             vec!["kopuzctl", "lyrics", "--synced"],
+            vec!["kopuzctl", "share"],
             vec!["kopuzctl", "like", "--toggle"],
             vec!["kopuzctl", "shuffle", "on"],
             vec!["kopuzctl", "repeat", "track"],
@@ -1180,7 +1184,7 @@ mod tests {
             (Shell::PowerShell, "Register-ArgumentCompleter"),
         ] {
             let mut buf = Vec::new();
-            write_completions(shell, &mut buf).expect("generate completions");
+            write_completions(shell, "kopuzctl", &mut buf).expect("generate completions");
             let script = String::from_utf8(buf).expect("utf-8");
             assert!(script.contains(marker), "missing {marker} in {shell:?}");
             assert!(script.contains("watch"));
@@ -1194,26 +1198,15 @@ mod tests {
     }
 
     #[test]
-    fn watch_event_formats_player_and_position_events_as_json() {
-        let pos_event = api::ApiEvent::PlayerPosition {
-            token: 7,
-            position_ms: 12_340,
-            at_ms: 100,
-            playing: true,
-        };
-        assert!(watch::event_json(&pos_event, false).is_none());
-        let emitted = watch::event_json(&pos_event, true).expect("position emitted");
-        assert_eq!(emitted["event"], "player_position");
-        assert_eq!(emitted["position_ms"], 12_340);
-
-        let queue_event = api::ApiEvent::QueueChanged {
-            rev: 5,
-            length: 12,
-            index: Some(3),
-        };
-        let emitted = watch::event_json(&queue_event, false).expect("queue emitted");
-        assert_eq!(emitted["event"], "queue_changed");
-        assert_eq!(emitted["queue_length"], 12);
+    fn completions_are_for_the_name_the_client_is_installed_as() {
+        let mut buf = Vec::new();
+        write_completions(Shell::Fish, "kopuzctl-nightly", &mut buf).unwrap();
+        let script = String::from_utf8(buf).unwrap();
+        for line in script.lines().filter(|line| line.starts_with("complete ")) {
+            assert!(line.starts_with("complete -c kopuzctl-nightly "), "{line}");
+        }
+        assert!(script.contains("function __fish_kopuzctl_nightly_using_subcommand"));
+        assert!(!script.contains("__fish_kopuzctl_using_subcommand"));
     }
 
     #[test]

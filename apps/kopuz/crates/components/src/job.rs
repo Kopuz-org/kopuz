@@ -1,6 +1,7 @@
 //! What a running job shows: how far along it is, and how to stop it.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use api::JobProgress;
 use gpui_kit::base::StyledExt as _;
@@ -8,18 +9,21 @@ use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
-    Styled as _, Window, div, px,
+    Animation, AnyElement, App, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
+    Styled as _, Window, div, ease_in_out, px, relative,
 };
 use store::JobsModel;
 
 use crate::format::{t, t_with};
-use crate::{Badge, BadgeTone, Chip, ChipTone, skin, style};
+use crate::motion::MotionExt as _;
+use crate::{Badge, BadgeTone, Chip, ChipTone, motion, skin, style};
 
 /// Material's linear progress indicator: 4dp tall.
 const M3_PROGRESS: Pixels = px(4.);
 /// Material's secondary container, as the accent's tonal wash.
 const M3_CONTAINER: f32 = 0.24;
+/// One sweep of the bar that has no fraction to show.
+const SWEEP: Duration = Duration::from_secs(1);
 /// How far along a job is, or nothing while it cannot say.
 pub fn fraction(progress: &JobProgress) -> Option<f32> {
     let total = progress.total.filter(|total| *total > 0)?;
@@ -59,17 +63,19 @@ impl RenderOnce for ProgressBar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         // Material's linear progress: 4dp, fully rounded, primary on its tonal container.
         let material = skin::material();
-        let bar = Progress::new(self.id)
-            .xsmall()
-            .h(match material {
-                true => M3_PROGRESS,
-                false => self.height,
-            })
-            .map(|bar| match self.fraction {
-                Some(fraction) => bar.value(fraction * 100.),
-                None => bar.loading(true),
-            })
-            .color(cx.theme().primary);
+        let height = match material {
+            true => M3_PROGRESS,
+            false => self.height,
+        };
+        let bar = match self.fraction {
+            Some(fraction) => Progress::new(self.id)
+                .xsmall()
+                .h(height)
+                .value(fraction * 100.)
+                .color(cx.theme().primary)
+                .into_any_element(),
+            None => sweeping(self.id, height, cx),
+        };
         div()
             .w_full()
             .when(material, |track| {
@@ -80,6 +86,39 @@ impl RenderOnce for ProgressBar {
             })
             .child(bar)
     }
+}
+
+/// The bar while nothing says how far along it is; gpui-component's own loop ignores the frame cap.
+fn sweeping(id: SharedString, height: Pixels, cx: &App) -> AnyElement {
+    let primary = cx.theme().primary;
+    let radius = cx.theme().radius.min(px(2.));
+    let part = div()
+        .absolute()
+        .top_0()
+        .h_full()
+        .rounded(radius)
+        .bg(primary);
+    let part = match motion::live(SWEEP, cx) {
+        Some(period) => part
+            .with_motion("sweep", Animation::new(period).repeat(), |part, delta| {
+                part.left(relative(ease_in_out((delta * 2. - 1.).max(0.))))
+                    .right(relative(ease_in_out(1. - delta)))
+            })
+            .into_any_element(),
+        None => part
+            .left(relative(0.325))
+            .right(relative(0.325))
+            .into_any_element(),
+    };
+    gpui_kit::base::Progress::new(id)
+        .indeterminate(true)
+        .relative()
+        .w_full()
+        .h(height)
+        .rounded(radius)
+        .bg(primary.opacity(0.2))
+        .child(part)
+        .into_any_element()
 }
 
 /// A danger chip that stops a job, which reads "Stopping" once it has been asked to.

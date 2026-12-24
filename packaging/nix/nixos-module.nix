@@ -82,7 +82,7 @@ in
       wantedBy = [ "default.target" ];
       serviceConfig = {
         Type = "simple";
-        ExecStart = "${lib.getExe' cfg.daemonPackage "kopuzd"}";
+        ExecStart = lib.getExe' cfg.daemonPackage "kopuzd";
         Restart = "on-failure";
         RestartSec = 5;
       };

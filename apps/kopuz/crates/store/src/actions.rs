@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use api::ApiError;
-use api::{KopuzApi, NoticeLevel, QueueContext, QueueEdit, QueueMode, SetQueueRequest};
+use api::{
+    CatalogItemKind, KopuzApi, NoticeLevel, QueueContext, QueueEdit, QueueMode, SetQueueRequest,
+};
 use gpui_kit::App;
 use link::Link;
 
@@ -21,11 +23,22 @@ where
     T: Send + 'static,
     Fut: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
+    run_then(cx, f, |_| {});
+}
+
+/// [`run`], with `done` once the daemon has done it.
+pub fn run_then<T, Fut>(
+    cx: &mut App,
+    f: impl FnOnce(Arc<dyn KopuzApi>) -> Fut,
+    done: impl FnOnce(&mut App) + 'static,
+) where
+    T: Send + 'static,
+    Fut: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
     let call = Link::global(cx).call(f);
-    cx.spawn(async move |cx| {
-        if let Err(error) = call.await {
-            cx.update(|cx| Notices::failed(&error, cx));
-        }
+    cx.spawn(async move |cx| match call.await {
+        Ok(_) => cx.update(done),
+        Err(error) => cx.update(|cx| Notices::failed(&error, cx)),
     })
     .detach();
 }
@@ -289,6 +302,22 @@ pub fn share_album(browse_id: Option<String>, first_key: Option<String>, cx: &mu
     .detach();
 }
 
+/// Copy a link that finds this track or album on whatever source its reader uses.
+pub fn copy_kopuz_link(kind: CatalogItemKind, id: String, cx: &mut App) {
+    let call = Link::global(cx).call(move |api| async move { api.share_link(kind, id).await });
+    cx.spawn(async move |cx| {
+        let link = call.await;
+        cx.update(|cx| match link {
+            Ok(link) => {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
+                Notices::info(i18n::t("share_copied"), cx);
+            }
+            Err(error) => Notices::failed(&error, cx),
+        });
+    })
+    .detach();
+}
+
 /// Tell the source to stop suggesting this track, then move on from it whether or not it listened.
 pub fn dont_recommend(key: String, cx: &mut App) {
     let call = Link::global(cx).call(move |api| async move { api.dont_recommend(key).await });
@@ -363,5 +392,39 @@ pub fn set_star_rating(keys: Vec<String>, stars: u8, cx: &mut App) {
         run(cx, move |api| async move {
             api.set_star_rating(key, stars).await
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    async fn a_refused_call_says_only_that(cx: &mut TestAppContext) {
+        // The link talks to its tokio runtime from another thread, which the test scheduler refuses by default.
+        cx.executor().allow_parking();
+        let done = Rc::new(Cell::new(false));
+        let before = cx.update(|cx| {
+            let nowhere = link::Address::Socket("/nonexistent/kopuz.sock".into());
+            link::init(nowhere, false, cx).expect("an unconnected link");
+            crate::init(cx);
+            let done = done.clone();
+            run_then(
+                cx,
+                |api| async move { api.remove_playlist_track("p".into(), 0).await },
+                move |_| done.set(true),
+            );
+            Notices::global(cx).read(cx).history().len()
+        });
+        cx.condition(&cx.read(Notices::global), |notices, _| {
+            notices.history().len() > before
+        })
+        .await;
+        assert!(!done.get());
     }
 }

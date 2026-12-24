@@ -233,7 +233,8 @@ impl Home {
         });
         let genre = cx.new(|cx| {
             Query::new(
-                &[Table::Tracks],
+                // Play counts pick the genre, and a play is announced as `Recents`.
+                &[Table::Tracks, Table::Recents],
                 |client| async move { client.top_genre().await },
                 cx,
             )
@@ -268,6 +269,7 @@ impl Home {
             }),
         ];
 
+        let page = ScrollHandle::default();
         Self {
             albums,
             recently_added,
@@ -286,8 +288,8 @@ impl Home {
                 .iter()
                 .map(|name| (*name, ScrollHandle::default()))
                 .collect(),
-            page: ScrollHandle::default(),
-            windowed: components::scroll::Windowed::default(),
+            windowed: components::scroll::Windowed::new(page.clone()),
+            page,
             last_layout: (0, false),
             catalog: None,
             handed: None,

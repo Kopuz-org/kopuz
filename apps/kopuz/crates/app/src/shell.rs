@@ -357,6 +357,10 @@ impl Shell {
             }),
             cx.observe(&chrome, |_, _, cx| cx.notify()),
             #[cfg(not(target_os = "android"))]
+            cx.observe_in(&chrome, window, |_, _, window, cx| {
+                crate::inhibit::sync_window(window, cx)
+            }),
+            #[cfg(not(target_os = "android"))]
             cx.observe_window_bounds(window, |_, window, cx| {
                 crate::inhibit::sync_window(window, cx)
             }),
@@ -813,11 +817,7 @@ impl Shell {
             .track_focus(&self.focus)
             .key_context("FirstRun")
             .on_scroll_wheel(|event, _, _| components::scroll::saw_wheel(event))
-            .bg(match store::layout(cx).interface.window_backdrop {
-                store::layout::WindowBackdrop::Opaque => cx.theme().background,
-                store::layout::WindowBackdrop::Blurred
-                | store::layout::WindowBackdrop::Transparent => cx.theme().transparent,
-            })
+            .bg(shell_background(cx))
             .text_color(cx.theme().foreground)
             .when(theme::mobile::is_touch(cx), |shell| {
                 shell.child(components::phone::touch_gestures())
@@ -1130,11 +1130,13 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .key_context("Shell")
             .on_action(cx.listener(|this, _: &TogglePlayback, window, cx| {
-                // In keyboard mode a focused control keeps its own Space; a pointer user always gets play/pause.
+                use gpui_kit::component::WindowExt as _;
+                // In keyboard mode a focused control keeps its own Space; a pointer user gets play/pause unless a dialog is open.
                 let elsewhere = window
                     .focused(cx)
                     .is_some_and(|focused| focused != this.focus);
-                if elsewhere && components::focus::keyboard(cx) {
+                let covered = window.has_active_dialog(cx);
+                if covered || (elsewhere && components::focus::keyboard(cx)) {
                     cx.propagate();
                     return;
                 }
@@ -1171,11 +1173,7 @@ impl Render for Shell {
                     }
                 }),
             )
-            .bg(match store::layout(cx).interface.window_backdrop {
-                store::layout::WindowBackdrop::Opaque => cx.theme().background,
-                store::layout::WindowBackdrop::Blurred
-                | store::layout::WindowBackdrop::Transparent => cx.theme().transparent,
-            })
+            .bg(shell_background(cx))
             .text_color(cx.theme().foreground)
             .when(theme::mobile::is_touch(cx), |shell| {
                 shell.child(components::phone::touch_gestures())
@@ -1422,6 +1420,14 @@ fn safe_area(content: gpui_kit::Div, cx: &gpui_kit::App) -> gpui_kit::Div {
 fn window_backdrop_color(cx: &gpui_kit::App) -> gpui_kit::Hsla {
     let opacity = store::layout(cx).interface.window_backdrop.opacity();
     cx.theme().background.opacity(opacity)
+}
+
+/// What the shell paints itself: nothing under a see-through backdrop, which its frame washes.
+fn shell_background(cx: &gpui_kit::App) -> gpui_kit::Hsla {
+    match store::layout(cx).interface.window_backdrop {
+        store::layout::WindowBackdrop::Opaque => cx.theme().background,
+        _ => cx.theme().transparent,
+    }
 }
 
 /// `content` inside the window's frame: the app-drawn titlebar above it and the resize edges around it; `bare` is a screen without the top bar to move the window by, and `backed` one that draws its own backdrop.

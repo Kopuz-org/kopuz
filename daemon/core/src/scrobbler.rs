@@ -1,9 +1,9 @@
 //! Announce now-playing on track commit and scrobble after the configured
-//! threshold, provided the same session keeps playing. Transient failures are
-//! queued and retried after a successful submission.
+//! threshold, provided the same session keeps playing. A listen is queued
+//! first and leaves the queue once its service took it.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use api::{Intent, Phase};
@@ -18,8 +18,9 @@ const NOW_PLAYING_MAX_IDLE_SECS: u64 = 600;
 
 /// How long a track has to actually play before it counts as listened: four
 /// minutes or half the track, whichever comes first. The library's own play
-/// counts go by this. A track that reports no duration has to play 30 seconds
-/// rather than counting at once.
+/// counts and a track's own server go by this, whatever the settings for
+/// external scrobblers say. A track that reports no duration has to play 30
+/// seconds rather than counting at once.
 pub(crate) fn listen_threshold(duration_secs: u64) -> Duration {
     scrobble_threshold(
         duration_secs,
@@ -47,18 +48,9 @@ pub(crate) fn scrobble_threshold(
         secs = secs.min(240);
     }
     if duration_secs > 1 {
-        secs = secs.min(duration_secs.saturating_sub(1));
+        secs = secs.min(duration_secs - 1);
     }
     Duration::from_secs(secs.max(1))
-}
-
-/// How long a track has to play before its own server is told, whatever the settings for external scrobblers say.
-pub(crate) fn native_scrobble_threshold(duration_secs: u64) -> Duration {
-    scrobble_threshold(
-        duration_secs,
-        config::DEFAULT_SCROBBLE_THRESHOLD_PERCENT,
-        true,
-    )
 }
 
 /// Whether external scrobbling should be skipped for `track` under the active
@@ -138,118 +130,70 @@ pub(crate) async fn accumulate_playtime(
     true
 }
 
+/// Wait for play `token` to be heard; false once another takes its place or it was not playing for long.
+async fn wait_until_playing(state: impl Fn() -> api::PlayerState, token: u64) -> bool {
+    for _ in 0..NOW_PLAYING_MAX_IDLE_SECS {
+        let state = state();
+        let live = matches!(
+            state.intent,
+            Intent::Committed { token: current } | Intent::Loading { token: current, .. }
+                if current == token
+        );
+        if !live {
+            return false;
+        }
+        if state.phase == Phase::Playing {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    false
+}
+
 pub struct Scrobbler {
     db: db::Db,
     credentials: CredentialStore,
     session: OnceLock<SessionHandle>,
+    /// Held while the queue is sent, so no listen goes out twice.
+    sending: tokio::sync::Mutex<()>,
+    /// The ListenBrainz token last reported as refused, so each is reported once.
+    reported: Mutex<String>,
 }
 
+/// Who the track is credited to, by the first of its lists that names anyone.
 fn credited_artists(track: &Track) -> Vec<&str> {
-    if !track.credits.is_empty() {
-        let names: Vec<&str> = track
-            .credits
-            .iter()
-            .map(|credit| credit.name.trim())
+    fn named<'a>(names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+        names
+            .map(str::trim)
             .filter(|name| !name.is_empty())
-            .collect();
-        if !names.is_empty() {
-            return names;
-        }
+            .collect()
     }
-    if !track.artists.is_empty() {
-        let names: Vec<&str> = track
-            .artists
-            .iter()
-            .map(|name| name.trim())
-            .filter(|name| !name.is_empty())
-            .collect();
-        if !names.is_empty() {
-            return names;
-        }
+    let credits = named(track.credits.iter().map(|credit| credit.name.as_str()));
+    if !credits.is_empty() {
+        return credits;
     }
-    let artist = track.artist.trim();
-    if artist.is_empty() {
-        Vec::new()
-    } else {
-        vec![artist]
+    let artists = named(track.artists.iter().map(String::as_str));
+    if !artists.is_empty() {
+        return artists;
     }
+    named(std::iter::once(track.artist.as_str()))
 }
 
-struct ServiceMetadata {
-    domain: Option<&'static str>,
-    name: &'static str,
-    origin_url: Option<String>,
-    spotify_id: Option<String>,
-    youtube_id: Option<String>,
-}
-
-fn service_metadata(track: &Track) -> Option<ServiceMetadata> {
-    let TrackId::Server { service, item_id } = &track.id else {
-        return None;
+/// The name and the web domain ListenBrainz knows `service` by.
+fn listenbrainz_service(
+    service: config::MusicService,
+) -> Option<(&'static str, Option<&'static str>)> {
+    use config::MusicService as S;
+    let domain = match service {
+        S::Spotify => Some("spotify.com"),
+        S::YtMusic => Some("music.youtube.com"),
+        S::AppleMusic => Some("music.apple.com"),
+        S::SoundCloud => Some("soundcloud.com"),
+        S::Custom => return Some((S::Subsonic.display_name(), None)),
+        S::Plex | S::Jellyfin | S::Subsonic | S::Nextcloud => None,
+        _ => return None,
     };
-    let clean_id = item_id.trim();
-    match service {
-        config::MusicService::Spotify => {
-            let url = service.song_url(clean_id);
-            Some(ServiceMetadata {
-                domain: Some("spotify.com"),
-                name: "Spotify",
-                origin_url: url.clone(),
-                spotify_id: url,
-                youtube_id: None,
-            })
-        }
-        config::MusicService::YtMusic => Some(ServiceMetadata {
-            domain: Some("music.youtube.com"),
-            name: "YouTube Music",
-            origin_url: service.song_url(clean_id),
-            spotify_id: None,
-            youtube_id: (!clean_id.is_empty()).then(|| clean_id.to_string()),
-        }),
-        config::MusicService::AppleMusic => Some(ServiceMetadata {
-            domain: Some("music.apple.com"),
-            name: "Apple Music",
-            origin_url: service.song_url(clean_id),
-            spotify_id: None,
-            youtube_id: None,
-        }),
-        config::MusicService::SoundCloud => Some(ServiceMetadata {
-            domain: Some("soundcloud.com"),
-            name: "SoundCloud",
-            origin_url: None,
-            spotify_id: None,
-            youtube_id: None,
-        }),
-        config::MusicService::Plex => Some(ServiceMetadata {
-            domain: None,
-            name: "Plex",
-            origin_url: None,
-            spotify_id: None,
-            youtube_id: None,
-        }),
-        config::MusicService::Jellyfin => Some(ServiceMetadata {
-            domain: None,
-            name: "Jellyfin",
-            origin_url: None,
-            spotify_id: None,
-            youtube_id: None,
-        }),
-        config::MusicService::Subsonic | config::MusicService::Custom => Some(ServiceMetadata {
-            domain: None,
-            name: "Subsonic",
-            origin_url: None,
-            spotify_id: None,
-            youtube_id: None,
-        }),
-        config::MusicService::Nextcloud => Some(ServiceMetadata {
-            domain: None,
-            name: "Nextcloud",
-            origin_url: None,
-            spotify_id: None,
-            youtube_id: None,
-        }),
-        _ => None,
-    }
+    Some((service.display_name(), domain))
 }
 
 fn listen_additional_info(
@@ -263,11 +207,11 @@ fn listen_additional_info(
         "submission_client_version",
         serde_json::Value::from(env!("CARGO_PKG_VERSION")),
     );
-    if track.duration > 0
-        && track.duration != u64::MAX
-        && let Some(duration_ms) = track.duration.checked_mul(1000)
-    {
-        map.insert("duration_ms", serde_json::Value::from(duration_ms));
+    if track.duration > 0 {
+        map.insert(
+            "duration_ms",
+            serde_json::Value::from(track.duration * 1000),
+        );
     }
     let artists = credited_artists(track);
     if !artists.is_empty() {
@@ -282,52 +226,40 @@ fn listen_additional_info(
     if let Some(num) = track.disc_number.filter(|&n| n > 0) {
         map.insert("discnumber", serde_json::Value::from(num));
     }
-    if let Some(service) = service_metadata(track) {
-        map.insert("music_service_name", serde_json::Value::from(service.name));
-        if let Some(domain) = service.domain {
+    if let TrackId::Server { service, item_id } = &track.id
+        && let Some((name, domain)) = listenbrainz_service(*service)
+    {
+        map.insert("music_service_name", serde_json::Value::from(name));
+        if let Some(domain) = domain {
             map.insert("music_service", serde_json::Value::from(domain));
         }
-        if let Some(origin_url) = service.origin_url {
-            map.insert("origin_url", serde_json::Value::from(origin_url));
+        if let Some(url) = service.song_url(item_id) {
+            if *service == config::MusicService::Spotify {
+                map.insert("spotify_id", serde_json::Value::from(url.as_str()));
+            }
+            map.insert("origin_url", serde_json::Value::from(url));
         }
-        if let Some(spotify_id) = service.spotify_id {
-            map.insert("spotify_id", serde_json::Value::from(spotify_id));
-        }
-        if let Some(youtube_id) = service.youtube_id {
-            map.insert("youtube_id", serde_json::Value::from(youtube_id));
+        let id = item_id.trim();
+        if *service == config::MusicService::YtMusic && !id.is_empty() {
+            map.insert("youtube_id", serde_json::Value::from(id));
         }
     }
-    if let Some(isrc) = isrc.map(str::trim).filter(|s| !s.is_empty()) {
-        map.insert("isrc", serde_json::Value::from(isrc));
-    }
-    if let Some(mbid) = track
-        .musicbrainz_release_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        map.insert("release_mbid", serde_json::Value::from(mbid));
-    }
-    if let Some(mbid) = track
-        .musicbrainz_recording_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        map.insert("recording_mbid", serde_json::Value::from(mbid));
-    }
-    if let Some(mbid) = track
-        .musicbrainz_track_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        map.insert("track_mbid", serde_json::Value::from(mbid));
+    let ids = [
+        ("isrc", isrc),
+        ("release_mbid", track.musicbrainz_release_id.as_deref()),
+        ("recording_mbid", track.musicbrainz_recording_id.as_deref()),
+        ("track_mbid", track.musicbrainz_track_id.as_deref()),
+    ];
+    for (key, id) in ids {
+        if let Some(id) = id.map(str::trim).filter(|id| !id.is_empty()) {
+            map.insert(key, serde_json::Value::from(id));
+        }
     }
     map
 }
 
-async fn resolve_track_isrc(track: &Track) -> Option<String> {
+/// The ISRC tagged in a local track's file.
+pub(crate) async fn resolve_track_isrc(track: &Track) -> Option<String> {
     let path = track.id.local_path()?.to_path_buf();
     tokio::task::spawn_blocking(move || reader::metadata::read_isrc(&path))
         .await
@@ -341,6 +273,8 @@ impl Scrobbler {
             db,
             credentials,
             session: OnceLock::new(),
+            sending: tokio::sync::Mutex::default(),
+            reported: Mutex::default(),
         })
     }
 
@@ -350,19 +284,6 @@ impl Scrobbler {
 
     fn session(&self) -> Option<&SessionHandle> {
         self.session.get()
-    }
-
-    /// True while the given session token is still the committed intent.
-    fn token_live(session: &SessionHandle, token: u64) -> bool {
-        matches!(
-            session.state().intent,
-            Intent::Committed { token: current } | Intent::Loading { token: current, .. }
-                if current == token
-        )
-    }
-
-    fn playing(session: &SessionHandle) -> bool {
-        session.state().phase == Phase::Playing
     }
 
     async fn wait_for_playtime(session: &SessionHandle, threshold: Duration, token: u64) -> bool {
@@ -440,16 +361,16 @@ impl Scrobbler {
             integrations_cfg.scrobble_threshold_percent,
             integrations_cfg.scrobble_four_minute_rule,
         );
-        let native_threshold = native_scrobble_threshold(duration_secs);
+        let native_threshold = listen_threshold(duration_secs);
         let started_at = utils::unix_now();
 
-        if duration_secs < 30 || duration_secs == u64::MAX {
+        if duration_secs < 30 {
             return;
         }
         if track.artist.trim().is_empty() || track.title.trim().is_empty() {
             return;
         }
-        // A play in offline mode is still queued below: its submissions fail as transient.
+        // A play in offline mode is not announced; `submit_external` queues it.
         let offline = session.offline().offline_mode();
 
         // Beside the waits below, since a slow server must not hold up their count.
@@ -468,26 +389,26 @@ impl Scrobbler {
         let has_librefm = !accounts.librefm_session_key.is_empty();
         let has_listenbrainz = !accounts.musicbrainz_token.trim().is_empty();
 
-        if has_librefm && !offline {
-            let artist = track.artist.clone();
-            let title = track.title.clone();
-            let album = track.album.clone();
-            let key = accounts.librefm_session_key.clone();
-            tokio::spawn(async move {
-                let playing_now =
-                    scrobble::librefm::make_playing_now(&artist, &title, Some(&album));
-                if let Err(error) = scrobble::librefm::submit_now_playing(
-                    scrobble::librefm::API_KEY,
-                    scrobble::librefm::API_SECRET,
-                    &key,
-                    &playing_now,
-                )
-                .await
-                {
-                    tracing::warn!(%error, "Libre.fm now playing failed");
-                }
-            });
-        }
+        let announce_librefm = async {
+            if !has_librefm || offline {
+                return;
+            }
+            let playing_now = scrobble::librefm::make_playing_now(
+                &track.artist,
+                &track.title,
+                Some(&track.album),
+            );
+            if let Err(error) = scrobble::librefm::submit_now_playing(
+                scrobble::librefm::API_KEY,
+                scrobble::librefm::API_SECRET,
+                &accounts.librefm_session_key,
+                &playing_now,
+            )
+            .await
+            {
+                tracing::warn!(%error, "Libre.fm now playing failed");
+            }
+        };
 
         // A server counts plays by its own rule, so the settings for external scrobblers leave it alone.
         let native = async {
@@ -518,132 +439,70 @@ impl Scrobbler {
                 );
                 return;
             }
-            // An account removed, or a source skipped, since the track started gets nothing.
-            let Some(Credentials {
-                musicbrainz_token: token_mb,
-                librefm_session_key,
-                ..
-            }) = self.accounts_for(&session, &track, &sources)
-            else {
-                return;
-            };
-            let has_librefm = !librefm_session_key.is_empty();
-            let has_listenbrainz = !token_mb.trim().is_empty();
+            self.submit_external(&session, &track, &sources, started_at)
+                .await;
+        };
+        tokio::join!(announce, announce_librefm, native, external);
+    }
 
-            let isrc = resolve_track_isrc(&track).await;
-            let info = listen_additional_info(&track, isrc.as_deref());
-            let queued_info: serde_json::Map<String, serde_json::Value> = info
-                .iter()
-                .map(|(key, value)| ((*key).to_string(), value.clone()))
+    /// Queue a play that counted for the external accounts, and send what is queued.
+    async fn submit_external(
+        &self,
+        session: &SessionHandle,
+        track: &Track,
+        sources: &server::sources::Sources,
+        started_at: i64,
+    ) {
+        use scrobble::queue::ScrobbleService;
+
+        // An account removed, or a source skipped, since the track started gets nothing.
+        let Some(Credentials {
+            musicbrainz_token: token_mb,
+            librefm_session_key,
+            ..
+        }) = self.accounts_for(session, track, sources)
+        else {
+            return;
+        };
+        let has_librefm = !librefm_session_key.is_empty();
+        let has_listenbrainz = !token_mb.trim().is_empty();
+
+        let isrc = resolve_track_isrc(track).await;
+        let queued_info: serde_json::Map<String, serde_json::Value> =
+            listen_additional_info(track, isrc.as_deref())
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
                 .collect();
 
-            if session.offline().offline_mode() {
-                if has_librefm {
-                    scrobble::queue::enqueue(
-                        &self.db,
-                        scrobble::queue::ScrobbleService::LibreFm,
-                        &track.artist,
-                        &track.title,
-                        Some(&track.album),
-                        started_at,
-                        None,
-                    )
-                    .await;
-                }
-                if has_listenbrainz {
-                    scrobble::queue::enqueue(
-                        &self.db,
-                        scrobble::queue::ScrobbleService::ListenBrainz,
-                        &track.artist,
-                        &track.title,
-                        Some(&track.album),
-                        started_at,
-                        Some(queued_info),
-                    )
-                    .await;
-                }
-                return;
-            }
-
-            let mut scrobble_ok = false;
-            if has_librefm {
-                let submission = scrobble::librefm::make_scrobble_at(
-                    &track.artist,
-                    &track.title,
-                    Some(&track.album),
-                    started_at,
-                );
-                match scrobble::librefm::submit_scrobble(
-                    scrobble::librefm::API_KEY,
-                    scrobble::librefm::API_SECRET,
-                    &librefm_session_key,
-                    &submission,
-                )
-                .await
-                {
-                    Ok(_) => {
-                        scrobble_ok = true;
-                        tracing::info!("Libre.fm scrobbled: {} - {}", track.artist, track.title);
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "Libre.fm scrobble failed");
-                        if scrobble::queue::is_transient(&error) {
-                            scrobble::queue::enqueue(
-                                &self.db,
-                                scrobble::queue::ScrobbleService::LibreFm,
-                                &track.artist,
-                                &track.title,
-                                Some(&track.album),
-                                started_at,
-                                None,
-                            )
-                            .await;
-                        }
-                    }
-                }
-            }
-
-            if has_listenbrainz {
-                let listen = scrobble::musicbrainz::make_listen(
-                    &track.artist,
-                    &track.title,
-                    Some(&track.album),
-                    Some(info),
-                    started_at,
-                );
-                match scrobble::musicbrainz::submit_listens(&token_mb, vec![listen], "single").await
-                {
-                    Ok(_) => {
-                        scrobble_ok = true;
-                        tracing::info!(
-                            "ListenBrainz scrobbled: {} - {}",
-                            track.artist,
-                            track.title
-                        );
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "ListenBrainz scrobble failed");
-                        if scrobble::queue::is_transient(&error) {
-                            scrobble::queue::enqueue(
-                                &self.db,
-                                scrobble::queue::ScrobbleService::ListenBrainz,
-                                &track.artist,
-                                &track.title,
-                                Some(&track.album),
-                                started_at,
-                                Some(queued_info),
-                            )
-                            .await;
-                        }
-                    }
-                }
-            }
-
-            if scrobble_ok {
-                self.drain_queue().await;
-            }
+        let queue = |service, info| {
+            scrobble::queue::enqueue(
+                &self.db,
+                service,
+                &track.artist,
+                &track.title,
+                Some(&track.album),
+                started_at,
+                info,
+            )
         };
-        tokio::join!(announce, native, external);
+        // Kept until it is delivered, so a daemon stopped while a service is down loses no listen.
+        if has_librefm {
+            queue(ScrobbleService::LibreFm, None).await;
+        }
+        if has_listenbrainz {
+            queue(ScrobbleService::ListenBrainz, Some(queued_info)).await;
+        }
+        if self.drain_queue().await {
+            let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
+            if *reported != token_mb {
+                *reported = token_mb;
+                session.emit_event(api::ApiEvent::Notice {
+                    level: api::NoticeLevel::Error,
+                    code: "listenbrainz_token_refused".to_string(),
+                    message: None,
+                });
+            }
+        }
     }
 
     fn spawn_playing_now_heartbeat(
@@ -653,7 +512,7 @@ impl Scrobbler {
         token: u64,
         sources: &Arc<server::sources::Sources>,
     ) {
-        if track.duration < 30 || track.duration == u64::MAX {
+        if track.duration < 30 {
             return;
         }
         let (scrobbler, session, track, sources) = (
@@ -677,43 +536,31 @@ impl Scrobbler {
             async move {
                 let isrc = resolve_track_isrc(&track).await;
                 let mut announced = false;
-                let mut idle_secs: u64 = 0;
-                loop {
-                    if !Self::token_live(&session, token) {
-                        return;
-                    }
+                while wait_until_playing(|| session.state(), token).await {
                     let Some(mb_token) = account(&session, &track) else {
                         return;
                     };
-                    if Self::playing(&session) {
-                        idle_secs = 0;
-                        let now_info = listen_additional_info(&track, isrc.as_deref());
-                        let playing_now = scrobble::musicbrainz::make_playing_now(
-                            &track.artist,
-                            &track.title,
-                            Some(&track.album),
-                            Some(now_info),
+                    let now_info = listen_additional_info(&track, isrc.as_deref());
+                    let playing_now = scrobble::musicbrainz::make_playing_now(
+                        &track.artist,
+                        &track.title,
+                        Some(&track.album),
+                        Some(now_info),
+                    );
+                    let sent = scrobble::musicbrainz::submit_listens(
+                        &mb_token,
+                        vec![playing_now],
+                        "playing_now",
+                    )
+                    .await
+                    .is_ok();
+                    if sent && !announced {
+                        announced = true;
+                        tracing::info!(
+                            "ListenBrainz playing now: {} - {}",
+                            track.artist,
+                            track.title
                         );
-                        let sent = scrobble::musicbrainz::submit_listens(
-                            &mb_token,
-                            vec![playing_now],
-                            "playing_now",
-                        )
-                        .await
-                        .is_ok();
-                        if sent && !announced {
-                            announced = true;
-                            tracing::info!(
-                                "ListenBrainz playing now: {} - {}",
-                                track.artist,
-                                track.title
-                            );
-                        }
-                    } else {
-                        idle_secs += NOW_PLAYING_INTERVAL_SECS;
-                        if idle_secs >= NOW_PLAYING_MAX_IDLE_SECS {
-                            return;
-                        }
                     }
                     tokio::time::sleep(Duration::from_secs(NOW_PLAYING_INTERVAL_SECS)).await;
                 }
@@ -722,21 +569,23 @@ impl Scrobbler {
         ));
     }
 
-    /// Startup drain: anything queued while offline gets resubmitted once.
-    pub async fn drain_queue(&self) {
+    /// Send every queued listen; also run at startup, for those an earlier run could not deliver.
+    /// Answers whether ListenBrainz refused the token.
+    pub async fn drain_queue(&self) -> bool {
         if self
             .session()
             .is_some_and(|session| session.offline().offline_mode())
         {
-            return;
+            return false;
         }
+        let _sending = self.sending.lock().await;
         let held = self.credentials.snapshot();
         let non_empty = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
         let creds = scrobble::queue::Credentials {
             librefm_session_key: non_empty(&held.librefm_session_key),
             listenbrainz_token: non_empty(&held.musicbrainz_token),
         };
-        scrobble::queue::drain(&self.db, &creds).await;
+        scrobble::queue::drain(&self.db, &creds).await
     }
 }
 
@@ -789,8 +638,8 @@ mod tests {
             Duration::from_secs(179)
         );
         assert_eq!(scrobble_threshold(0, 75, true), Duration::from_secs(30));
-        assert_eq!(native_scrobble_threshold(600), Duration::from_secs(240));
-        assert_eq!(native_scrobble_threshold(200), Duration::from_secs(100));
+        assert_eq!(listen_threshold(600), Duration::from_secs(240));
+        assert_eq!(listen_threshold(200), Duration::from_secs(100));
     }
 
     /// A 30-second track playing as `intent`'s token.
@@ -833,6 +682,22 @@ mod tests {
         );
         assert!(heard_out);
         assert!(!restarted);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_track_is_announced_as_soon_as_it_is_heard() {
+        let began = tokio::time::Instant::now();
+        // Committed at once, as a stream is, and heard two seconds later.
+        let state = || api::PlayerState {
+            phase: match began.elapsed().as_secs() {
+                0..2 => Phase::Idle,
+                _ => Phase::Playing,
+            },
+            ..playing(Intent::Committed { token: 1 }, 1.0)
+        };
+        assert!(wait_until_playing(state, 1).await);
+        assert_eq!(began.elapsed().as_secs(), 2);
+        assert!(!wait_until_playing(state, 2).await, "another track plays");
     }
 
     #[test]
@@ -912,5 +777,88 @@ mod tests {
             "https://music.youtube.com/watch?v=dQw4w9WgXcQ"
         );
         assert_eq!(ytm_info["youtube_id"], "dQw4w9WgXcQ");
+    }
+
+    /// A scrobbler with an account on both services.
+    async fn signed_in(
+        skip_providers: &[&str],
+    ) -> (tempfile::TempDir, db::Db, SessionHandle, Arc<Scrobbler>) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = db::init(&dir.path().join("scrobbles.db"))
+            .await
+            .expect("db");
+        let credentials = CredentialStore::load(&db).await.expect("credentials");
+        credentials
+            .update(|held| {
+                held.librefm_session_key = "session".into();
+                held.musicbrainz_token = "token".into();
+            })
+            .await
+            .expect("accounts");
+        let library = Arc::new(crate::LibraryService::new(
+            db.clone(),
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("player");
+        let mut services = crate::PlaybackServices::default();
+        services.settings.integrations.scrobble_skip_providers =
+            skip_providers.iter().map(ToString::to_string).collect();
+        let session = SessionHandle::spawn_with_player(library, player, services);
+        let scrobbler = Scrobbler::new(db.clone(), credentials);
+        scrobbler.attach_session(session.clone());
+        (dir, db, session, scrobbler)
+    }
+
+    /// The scrobbles waiting after an offline play of a local track.
+    async fn queued_offline(skip_providers: &[&str]) -> Vec<db::QueuedScrobbleRow> {
+        let (_dir, db, session, scrobbler) = signed_in(skip_providers).await;
+        session.offline().set_offline_mode(true);
+
+        let track = sample_track(TrackId::Local("/music/time.flac".into()));
+        scrobbler
+            .submit_external(&session, &track, &session.sources(), 1_000)
+            .await;
+
+        // It is also a process-wide switch, which other tests read.
+        session.offline().set_offline_mode(false);
+        db.scrobble_queue_all().await.expect("queue")
+    }
+
+    #[tokio::test]
+    async fn a_listen_is_saved_before_it_is_sent() {
+        let (_dir, db, session, scrobbler) = signed_in(&[]).await;
+        let track = sample_track(TrackId::Local("/music/time.flac".into()));
+        // A send that hangs, as one to a service that is down does.
+        let _sending = scrobbler.sending.lock().await;
+        let sources = session.sources();
+        let submit = scrobbler.submit_external(&session, &track, &sources, 1_000);
+        // Never let go, or the listens would go out for real.
+        let _ = tokio::time::timeout(Duration::from_secs(1), submit).await;
+        let saved = db.scrobble_queue_all().await.expect("queue");
+        assert_eq!(saved.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_offline_play_is_queued_for_each_account_unless_its_source_is_skipped() {
+        let mut queued: Vec<_> = queued_offline(&[])
+            .await
+            .into_iter()
+            .map(|row| (row.service.label(), row.listened_at, row.listen_info))
+            .collect();
+        queued.sort();
+        let [
+            ("Libre.fm", 1_000, None),
+            ("ListenBrainz", 1_000, Some(info)),
+        ] = queued.as_slice()
+        else {
+            panic!("one row per service, with details for ListenBrainz: {queued:?}");
+        };
+        assert!(info.contains("rec-1"), "{info}");
+
+        assert!(queued_offline(&["local"]).await.is_empty());
     }
 }

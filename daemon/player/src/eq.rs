@@ -1,20 +1,20 @@
-//! Real-time double-precision biquad equalizer (10-band graphic or up to 20-band
-//! parametric with 8 filter shapes, Bass/Treble shelves, auto-preamp, and a
-//! transparent soft-knee output limiter).
+//! The equalizer the audio callback runs, in double precision.
 
 use config::apo::{BiquadCoeffs, active_biquads, auto_headroom_db};
 use config::{EQ_MAX_PARAMETRIC_BANDS, EqualizerSettings};
 
-/// Soft-knee limiter threshold (-0.5 dBFS). Signals below this pass untouched.
-const LIMITER_KNEE: f64 = 0.944_060_88;
+/// What the limiter keeps every sample under; quieter ones pass untouched.
 const LIMITER_CEIL: f64 = 0.999;
+/// Half a period at 25 Hz, so the gain rests between the peaks of a bass note
+/// instead of bending each cycle.
+const LIMITER_HOLD_SECONDS: f64 = 0.02;
+const LIMITER_RELEASE_SECONDS: f64 = 0.15;
 /// Up to 20 parametric bands + 2 Bass/Treble shelves.
 pub const MAX_EQ_STAGES: usize = EQ_MAX_PARAMETRIC_BANDS + 2;
 /// How long a changed curve fades in over the one before it.
 const FADE_SECONDS: f64 = 0.03;
 
-/// Precomputed POD equalizer state passed from the actor thread to the real-time
-/// audio callback so the audio thread never allocates, frees, or scans frequencies.
+/// A curve worked out on the actor thread, so the audio callback never allocates.
 #[derive(Clone, Copy, PartialEq)]
 pub struct PreparedEq {
     pub enabled: bool,
@@ -134,12 +134,53 @@ impl Stage {
     }
 }
 
+/// Turns all channels down together at a peak, at once, and lets go slowly.
+#[derive(Clone, Copy)]
+struct Limiter {
+    gain: f64,
+    hold_left: u32,
+    hold_frames: u32,
+    release: f64,
+}
+
+impl Limiter {
+    fn new(sample_rate: u32) -> Self {
+        let rate = f64::from(sample_rate);
+        Self {
+            gain: 1.0,
+            hold_left: 0,
+            hold_frames: (rate * LIMITER_HOLD_SECONDS) as u32,
+            release: 1.0 - (-1.0 / (rate * LIMITER_RELEASE_SECONDS)).exp(),
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, frame: &mut [f64]) {
+        let peak = frame.iter().fold(0.0_f64, |peak, s| peak.max(s.abs()));
+        let allowed = (LIMITER_CEIL / peak).min(1.0);
+        if allowed <= self.gain {
+            self.gain = allowed;
+            self.hold_left = self.hold_frames;
+        } else if self.hold_left > 0 {
+            self.hold_left -= 1;
+        } else {
+            self.gain += (allowed - self.gain) * self.release;
+        }
+        for sample in frame {
+            *sample *= self.gain;
+        }
+    }
+}
+
 /// One whole curve with its own filter memory.
 #[derive(Clone)]
 struct Bank {
     prepared: PreparedEq,
     on: bool,
     stages: Vec<Stage>,
+    limiter: Limiter,
+    /// The frame `process` worked out last, one sample per channel.
+    out: Vec<f64>,
 }
 
 impl Bank {
@@ -153,10 +194,24 @@ impl Bank {
             false => &[],
         };
         let scale = prepared.output_gain / previous.prepared.output_gain;
+        // Equal filters in series hold different memories, so each is taken once.
+        let mut taken = [false; MAX_EQ_STAGES];
         for (stage, &coeffs) in self.stages.iter_mut().zip(&prepared.stages) {
-            let same = running.iter().find(|old| old.coeffs() == coeffs);
+            let same = running
+                .iter()
+                .zip(&mut taken)
+                .find(|(old, taken)| !**taken && old.coeffs() == coeffs)
+                .map(|(old, taken)| {
+                    *taken = true;
+                    old
+                });
             stage.load(coeffs, same, scale);
         }
+        self.limiter = previous.limiter;
+        self.limiter.gain = match previous.on && previous.prepared.limiter {
+            true => (previous.limiter.gain / scale).min(1.0),
+            false => 1.0,
+        };
     }
 
     fn active(&self) -> &[Stage] {
@@ -164,21 +219,29 @@ impl Bank {
     }
 
     #[inline]
-    fn process(&mut self, channel: usize, sample: f64) -> f64 {
+    fn process(&mut self, frame: &[f32]) {
+        for (channel, (out, sample)) in self.out.iter_mut().zip(frame).enumerate() {
+            *out = f64::from(*sample);
+            if !self.on {
+                continue;
+            }
+            *out *= self.prepared.output_gain;
+            for stage in self.stages.iter_mut().take(self.prepared.stage_count) {
+                *out = stage.process(channel, *out);
+            }
+            if !out.is_finite() {
+                *out = 0.0;
+            }
+        }
         if !self.on {
-            return sample;
-        }
-        let mut value = sample * self.prepared.output_gain;
-        for stage in self.stages.iter_mut().take(self.prepared.stage_count) {
-            value = stage.process(channel, value);
-        }
-        if !value.is_finite() {
-            value = 0.0;
+            return;
         }
         if self.prepared.limiter {
-            soft_limit(value)
+            self.limiter.process(&mut self.out);
         } else {
-            value.clamp(-1.0, 1.0)
+            for out in &mut self.out {
+                *out = out.clamp(-1.0, 1.0);
+            }
         }
     }
 }
@@ -211,6 +274,8 @@ impl Equalizer {
             },
             on: false,
             stages: vec![Stage::new(channels, BiquadCoeffs::identity()); MAX_EQ_STAGES],
+            limiter: Limiter::new(sample_rate),
+            out: vec![0.0; channels],
         };
         Self {
             sample_rate,
@@ -229,7 +294,7 @@ impl Equalizer {
         self.fade_left = 0;
     }
 
-    /// Real-time safe update: zero heap allocations, frees, or frequency scans.
+    /// Fade to `prepared` once a running fade has finished.
     pub fn apply_prepared(&mut self, prepared: PreparedEq) {
         self.queued = (prepared != self.live.prepared).then_some(prepared);
     }
@@ -251,30 +316,19 @@ impl Equalizer {
                 }
             }
             let outgoing_share = f64::from(self.fade_left) / f64::from(self.fade_frames);
-            for (channel, sample) in frame.iter_mut().enumerate() {
-                let dry = f64::from(*sample);
-                let mut out = self.live.process(channel, dry);
-                if self.fade_left > 0 {
-                    out += (self.outgoing.process(channel, dry) - out) * outgoing_share;
+            self.live.process(frame);
+            if self.fade_left > 0 {
+                self.outgoing.process(frame);
+                for (live, outgoing) in self.live.out.iter_mut().zip(&self.outgoing.out) {
+                    *live += (outgoing - *live) * outgoing_share;
                 }
-                *sample = out as f32;
+            }
+            for (sample, out) in frame.iter_mut().zip(&self.live.out) {
+                *sample = *out as f32;
             }
             self.fade_left = self.fade_left.saturating_sub(1);
         }
     }
-}
-
-/// Transparent soft-knee brickwall limiter: passes samples below -0.5 dBFS
-/// untouched and smoothly saturates higher peaks asymptotically below 0 dBFS.
-#[inline]
-fn soft_limit(sample: f64) -> f64 {
-    let mag = sample.abs();
-    if mag <= LIMITER_KNEE {
-        return sample;
-    }
-    let span = LIMITER_CEIL - LIMITER_KNEE;
-    let shaped = LIMITER_KNEE + span * ((mag - LIMITER_KNEE) / span).tanh();
-    shaped.copysign(sample)
 }
 
 fn db_to_linear(db: f64) -> f64 {
@@ -334,27 +388,30 @@ mod tests {
 
     #[test]
     fn a_narrow_notch_stays_shut_while_another_band_moves() {
-        let curve = |gain_db: f32| EqualizerSettings {
-            enabled: true,
-            parametric_mode: true,
-            parametric_bands: vec![
-                ParametricBand {
-                    gain_db,
-                    frequency: 8_000.0,
-                    ..Default::default()
-                },
-                ParametricBand {
-                    kind: EqFilterKind::Notch,
-                    frequency: 50.0,
-                    q: 24.0,
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
+        let curve = |gain_db: f32, notches: usize| {
+            let mut bands = vec![ParametricBand {
+                gain_db,
+                frequency: 8_000.0,
+                ..Default::default()
+            }];
+            bands.extend((0..notches).map(|_| ParametricBand {
+                kind: EqFilterKind::Notch,
+                frequency: 50.0,
+                q: 24.0,
+                ..Default::default()
+            }));
+            EqualizerSettings {
+                enabled: true,
+                parametric_mode: true,
+                parametric_bands: bands,
+                ..Default::default()
+            }
         };
-        // The band goes flat, so the notch moves up a stage, and the headroom goes with it.
-        let (peak, _) = change(curve(3.0), curve(0.0), 50.0);
-        assert!(peak < 0.005, "the hum came back at {peak}");
+        for notches in [1, 2] {
+            // The band goes flat, so the notch moves up a stage, and the headroom goes with it.
+            let (peak, _) = change(curve(3.0, notches), curve(0.0, notches), 50.0);
+            assert!(peak < 0.005, "the hum came back at {peak} past {notches}");
+        }
     }
 
     #[test]
@@ -432,6 +489,83 @@ mod tests {
             .collect();
         eq.process_in_place(&mut samples);
         assert!(samples.iter().all(|s| s.is_finite() && s.abs() < 1.0));
+    }
+
+    /// How loud `hz` is in the first channel of stereo `samples`, as an amplitude.
+    fn amplitude(samples: &[f32], hz: f64) -> f64 {
+        let frames = samples.len() / 2;
+        let (re, im) = (0..frames).fold((0.0, 0.0), |(re, im), i| {
+            let turn = i as f64 / frames as f64;
+            let window = 1.0 - (std::f64::consts::TAU * turn).cos();
+            let phase = std::f64::consts::TAU * hz * i as f64 / 48_000.0;
+            let sample = window * f64::from(samples[2 * i]);
+            (re + sample * phase.cos(), im + sample * phase.sin())
+        });
+        2.0 * re.hypot(im) / frames as f64
+    }
+
+    /// A second of `hz` at 0.7, its right channel at half that, played `boost_db` louder.
+    fn boosted(hz: f64, boost_db: f32, limiter: bool) -> Vec<f32> {
+        let mut eq = Equalizer::new(48_000, 2);
+        eq.set_settings(EqualizerSettings {
+            enabled: true,
+            auto_preamp: false,
+            preamp_db: boost_db,
+            limiter,
+            ..Default::default()
+        });
+        let mut samples: Vec<f32> = (0..48_000)
+            .flat_map(|i| {
+                let s = 0.7 * (std::f64::consts::TAU * hz * f64::from(i) / 48_000.0).sin();
+                [s as f32, (s / 2.0) as f32]
+            })
+            .collect();
+        eq.process_in_place(&mut samples);
+        samples
+    }
+
+    #[test]
+    fn the_limiter_stays_clean_where_clipping_distorts() {
+        for hz in [40.0, 1_009.0] {
+            for boost_db in [6.0, 12.0] {
+                let third = |samples: &[f32]| {
+                    let settled = &samples[48_000..];
+                    20.0 * (amplitude(settled, 3.0 * hz) / amplitude(settled, hz)).log10()
+                };
+                let limited = boosted(hz, boost_db, true);
+                let clipped = boosted(hz, boost_db, false);
+                assert!(limited.iter().all(|s| s.abs() <= 0.999));
+                assert!(amplitude(&limited[48_000..], hz) > 0.98);
+                assert!(third(&clipped) > -20.0, "{hz} Hz: {}", third(&clipped));
+                assert!(third(&limited) < -60.0, "{hz} Hz: {}", third(&limited));
+                assert!(
+                    limited
+                        .chunks_exact(2)
+                        .all(|frame| (frame[0] - 2.0 * frame[1]).abs() < 1e-6),
+                    "the channels keep their balance"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_limiter_leaves_what_fits_alone_and_lets_go_after_a_peak() {
+        assert_eq!(boosted(1_009.0, 3.0, true), boosted(1_009.0, 3.0, false));
+
+        let mut eq = Equalizer::new(48_000, 2);
+        eq.set_settings(EqualizerSettings {
+            enabled: true,
+            auto_preamp: false,
+            preamp_db: 6.0,
+            ..Default::default()
+        });
+        let mut samples = vec![0.25_f32; 2 * 96_000];
+        samples[..2].fill(1.0);
+        eq.process_in_place(&mut samples);
+        let played: Vec<f32> = samples.iter().step_by(2).copied().collect();
+        assert!((played[1] - 0.25).abs() < 0.001, "{}", played[1]);
+        assert!(played.windows(2).skip(1).all(|pair| pair[1] >= pair[0]));
+        assert!((played[95_999] - 0.25 * 10.0_f32.powf(0.3)).abs() < 1e-5);
     }
 
     #[test]

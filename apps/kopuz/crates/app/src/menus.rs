@@ -5,7 +5,7 @@ use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{
     App, Global, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window, actions,
 };
-use store::PlayerModel;
+use store::{ConfigModel, PlayerModel};
 
 actions!(
     kopuz_menu,
@@ -32,28 +32,28 @@ struct DockMenuSnapshot {
     playing: bool,
     shuffle: bool,
     repeat: api::LoopMode,
+    language: String,
 }
 
 #[derive(Default)]
 struct LastDockMenu(Option<DockMenuSnapshot>);
 impl Global for LastDockMenu {}
 
-/// Refresh the macOS Dock icon right-click menu when track or transport state changes.
+/// Refresh the macOS Dock icon right-click menu when what it shows changes.
 fn update_dock_menu(cx: &mut App) {
     let snapshot = {
         let player = PlayerModel::global(cx).read(cx);
-        let current = player.track().map(|track| {
-            if track.artist.is_empty() {
-                track.title.clone()
-            } else {
-                format!("{} — {}", track.title, track.artist)
-            }
-        });
         DockMenuSnapshot {
-            current,
+            current: crate::tray::track_label(player),
             playing: player.is_playing(),
             shuffle: player.shuffle(),
             repeat: player.loop_mode(),
+            language: ConfigModel::global(cx)
+                .read(cx)
+                .config()
+                .ui
+                .language
+                .clone(),
         }
     };
     {
@@ -93,13 +93,8 @@ fn update_dock_menu(cx: &mut App) {
         checked: snapshot.shuffle,
         disabled: false,
     });
-    let repeat_label = match snapshot.repeat {
-        api::LoopMode::None => t("repeat_off"),
-        api::LoopMode::Queue => t("repeat_queue"),
-        api::LoopMode::Track => t("repeat_track"),
-    };
     items.push(MenuItem::Action {
-        name: repeat_label,
+        name: t(crate::tray::repeat_key(snapshot.repeat)),
         action: Box::new(DockCycleRepeat),
         os_action: None,
         checked: snapshot.repeat != api::LoopMode::None,
@@ -138,6 +133,8 @@ pub fn init(cx: &mut App) {
     update_dock_menu(cx);
     let player = PlayerModel::global(cx);
     cx.observe(&player, |_, cx| update_dock_menu(cx)).detach();
+    cx.observe(&ConfigModel::global(cx), |_, cx| update_dock_menu(cx))
+        .detach();
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),

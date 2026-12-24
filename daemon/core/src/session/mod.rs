@@ -23,7 +23,7 @@ use server::source::RadioPage;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::playback::{NetworkStream, network_factory};
+use crate::playback::{NetworkStream, network_factory, source_io_error};
 use crate::queue_model::{NextOutcome, QueueModel};
 
 mod ahead;
@@ -309,6 +309,7 @@ enum SessionCmd {
     SetStationRegistry(Arc<radio::registry::StationRegistry>),
     SetActiveSource(Option<server::source::ActiveSource>),
     ClearError,
+    SignedIn(String),
     QueueMirror(oneshot::Sender<QueueMirrorSnapshot>),
     Persist(oneshot::Sender<()>),
     LoadPrepared(Box<Result<PreparedLoad, LoadFailure>>),
@@ -706,6 +707,11 @@ impl SessionHandle {
     /// something a frontend has to decide by looking at the message.
     pub fn clear_error(&self) {
         let _ = self.cmd_tx.send(SessionCmd::ClearError);
+    }
+
+    /// Forget a playback failure over the sign-in of `source`, which has since answered as signed in.
+    pub(crate) fn signed_in(&self, source: &str) {
+        let _ = self.cmd_tx.send(SessionCmd::SignedIn(source.to_string()));
     }
 
     /// Stop and empty the queue. What is loaded belongs to the source that
@@ -1153,6 +1159,16 @@ impl Session {
             SessionCmd::ClearError => {
                 self.error = None;
                 self.publish(state_tx, false);
+            }
+            SessionCmd::SignedIn(source) => {
+                let refused = self
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| error.code == api::ErrorCode::SourceAuthExpired);
+                if refused && self.sources.active.as_str() == source {
+                    self.error = None;
+                    self.publish(state_tx, false);
+                }
             }
             SessionCmd::QueueMirror(reply) => {
                 let (tracks, shuffle_order) = self.model.play_order();
@@ -1815,7 +1831,7 @@ impl Session {
         }
         if kept.is_empty() {
             return Err(ApiError::invalid_input(
-                "every track here is filtered out by playback filters",
+                "every track here is explicit or marked as AI-generated, which playback settings skip",
             ));
         }
         Ok((kept, start))
@@ -1979,25 +1995,25 @@ impl Session {
                 return;
             }
         };
-        let skip = self.settings.playback.skip_explicit;
-        let block_ai = self.settings.playback.block_ai_music;
+        let playable = playable(
+            self.settings.playback.skip_explicit,
+            self.settings.playback.block_ai_music,
+            None,
+        );
         let tracks: Vec<Track> = page
             .tracks
             .into_iter()
-            .filter(|track| {
-                track.id.key() != seed
-                    && !(skip && track.explicit)
-                    && !(block_ai && is_ai_generated(track))
-            })
+            .filter(|track| track.id.key() != seed && playable(track))
             .collect();
+        // From here it tops itself up like any radio queue.
+        self.set_radio_feed(page.more);
         if tracks.is_empty() {
+            self.resume_radio_when_extended();
             return;
         }
         self.model.add(tracks);
-        // From here it tops itself up like any radio queue.
-        self.set_radio_feed(page.more);
         let mut candidate = self.model.clone();
-        if let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, block_ai, None))
+        if let NextOutcome::Play(idx) = candidate.advance_next_where(playable)
             && let Err(error) = self.start_immediate_load(candidate, idx)
         {
             tracing::warn!(%error, "autoplay radio would not start");
@@ -2165,13 +2181,17 @@ impl Session {
             return Err(ApiError::invalid_input("radio tracks are not seekable"));
         }
 
-        let position = Duration::from_millis(position_ms);
-        let token = if let Some(from_token) = self.revert_transition() {
-            self.player.seek_for_session(position, from_token);
-            from_token
+        let target = Duration::from_millis(position_ms);
+        // Nothing is loaded to seek in, so the load that Play starts begins there.
+        if self.engine_released {
+            self.resume_from(position_ms);
+            self.publish_position_anchor(state_tx, None, Some(target), false);
+            return Ok(());
+        }
+        let (token, position) = if let Some(from_token) = self.revert_transition() {
+            (from_token, self.player.seek_for_session(target, from_token))
         } else {
-            self.player.seek(position);
-            self.current_token
+            (self.current_token, self.player.seek(target))
         };
         self.armed_transition = None;
         self.publish_position_anchor(
@@ -2191,7 +2211,7 @@ impl Session {
         state_tx: &watch::Sender<PlayerState>,
     ) {
         use config::{PlaybackKey, SettingKey};
-        let mut skip_explicit_changed = false;
+        let mut filters_changed = false;
         for key in changed {
             match key {
                 SettingKey::Playback(PlaybackKey::Equalizer) => {
@@ -2208,11 +2228,9 @@ impl Session {
                 SettingKey::Playback(PlaybackKey::ChannelMode) => {
                     self.player.set_channel_mode(settings.playback.channel_mode)
                 }
-                SettingKey::Playback(PlaybackKey::SampleRateMode) => {
-                    self.player
-                        .set_sample_rate_mode(settings.playback.sample_rate_mode);
-                    skip_explicit_changed = true;
-                }
+                SettingKey::Playback(PlaybackKey::SampleRateMode) => self
+                    .player
+                    .set_sample_rate_mode(settings.playback.sample_rate_mode),
                 SettingKey::Playback(PlaybackKey::FixedSampleRate) => self
                     .player
                     .set_fixed_sample_rate(settings.playback.fixed_sample_rate),
@@ -2236,13 +2254,13 @@ impl Session {
                         .set_device_change_behavior(settings.playback.device_change_behavior);
                 }
                 SettingKey::Playback(PlaybackKey::SkipExplicit)
-                | SettingKey::Playback(PlaybackKey::BlockAiMusic) => skip_explicit_changed = true,
+                | SettingKey::Playback(PlaybackKey::BlockAiMusic) => filters_changed = true,
                 _ => {}
             }
         }
         self.offline.cache().set_limits(&settings);
         self.settings = settings;
-        if skip_explicit_changed {
+        if filters_changed {
             // A gapless switch armed before the change may target a track it now skips.
             self.rearm_gapless();
         }
@@ -2508,7 +2526,11 @@ impl Session {
         if let Some(position) = restored
             && let Some(track) = self.model.track_at(position).cloned()
         {
-            let progress_secs = snapshot.progress_secs.min(track.duration);
+            // A song that had played out starts over, or playing it again would end it at once.
+            let progress_secs = match snapshot.progress_secs {
+                played if played < track.duration => played,
+                _ => 0,
+            };
             if track.duration != u64::MAX {
                 self.pending_resume = Some(PendingResumeState {
                     track_key: track.id.uid(),
@@ -2839,6 +2861,10 @@ impl Session {
                 self.set_intent(PlaybackIntent::Stopped);
                 if self.phase == ApiPhase::Ended {
                     self.player.pause();
+                } else if intent.is_loading() {
+                    // A local track leaves the one it replaces playing until it starts.
+                    self.player.stop_for_transition();
+                    self.phase = ApiPhase::Idle;
                 }
             }
         }
@@ -2875,8 +2901,12 @@ impl Session {
     }
 
     fn store_pending_resume(&mut self) {
+        self.resume_from(self.resume_ms());
+    }
+
+    /// Start the current track's next load at `position_ms`.
+    fn resume_from(&mut self, position_ms: u64) {
         if let Some(track) = self.model.current_track() {
-            let position_ms = self.resume_ms();
             self.pending_resume = Some(PendingResumeState {
                 track_key: track.id.uid(),
                 position_ms: position_ms.min(track.duration.saturating_mul(1000)),
@@ -2991,16 +3021,9 @@ impl OfflineGate {
     }
 }
 
-/// Conservative heuristic detecting tracks explicitly flagged or tagged as
-/// AI-generated (e.g. Suno/Udio tags or explicit `[AI]` / `(AI Generated)` markers),
-/// avoiding false positives on regular artists or titles.
+/// Whether the title, artist or album says the track was made with AI; sources do not flag it.
 pub(crate) fn is_ai_generated(track: &Track) -> bool {
-    const BRACKETED: &[&str] = &[
-        "[ai generated]",
-        "(ai generated)",
-        "(ai cover)",
-        "[ai cover]",
-    ];
+    const BRACKETED: &[&str] = &["(ai cover)", "[ai cover]"];
     const PHRASES: &[&str] = &[
         "ai-generated",
         "ai generated",
@@ -3098,73 +3121,3 @@ pub use local_api::LocalApi;
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-#[cfg(test)]
-mod ai_filter_tests {
-    use super::is_ai_generated;
-    use reader::{Track, TrackId};
-
-    fn make_track(title: &str, artist: &str, album: &str) -> Track {
-        Track {
-            id: TrackId::Local("/music/test.flac".into()),
-            cover: None,
-            album_id: "alb".into(),
-            title: title.into(),
-            artist: artist.into(),
-            album: album.into(),
-            duration: 180,
-            khz: 44_100,
-            bitrate: 1000,
-            bit_depth: 16,
-            bpm: None,
-            track_number: Some(1),
-            disc_number: Some(1),
-            musicbrainz_release_id: None,
-            musicbrainz_recording_id: None,
-            musicbrainz_track_id: None,
-            playlist_item_id: None,
-            artists: vec![artist.into()],
-            credits: Vec::new(),
-            replay_gain: config::ReplayGainInfo::default(),
-            explicit: false,
-            plays: None,
-            counterpart: None,
-        }
-    }
-
-    #[test]
-    fn detects_ai_generated_markers_without_false_positives() {
-        assert!(is_ai_generated(&make_track(
-            "Neon Rain (AI Generated)",
-            "Synth",
-            "Album"
-        )));
-        assert!(is_ai_generated(&make_track(
-            "Midnight",
-            "Suno AI Collective",
-            "EP"
-        )));
-        assert!(is_ai_generated(&make_track(
-            "Classic [AI Cover]",
-            "Someone",
-            "Covers"
-        )));
-        for marked in ["Neon Rain [AI]", "Neon Rain (AI)"] {
-            assert!(is_ai_generated(&make_track(marked, "Synth", "Album")));
-        }
-        for romanized in ["愛 (Ai)", "ai (ai)"] {
-            assert!(!is_ai_generated(&make_track(romanized, "Ai", "Album")));
-        }
-        // Real artists / words containing "ai" must never trigger.
-        assert!(!is_ai_generated(&make_track(
-            "Sail Away",
-            "Weird Al Yankovic",
-            "Mainstream"
-        )));
-        assert!(!is_ai_generated(&make_track(
-            "Airmail Special",
-            "Alice in Chains",
-            "Rainier Fog"
-        )));
-    }
-}

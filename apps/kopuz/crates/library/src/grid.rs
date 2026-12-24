@@ -20,8 +20,7 @@ use crate::{Library, Tile};
 /// Below this, every tile is on screen already and a rail would be decoration.
 const RAIL_FROM: usize = 40;
 
-/// A random order that `seed` alone decides. Each entry's place hangs on its own id, so one that comes or
-/// goes leaves the others in order.
+/// A random order `seed` alone decides, by each entry's id, so one that comes or goes leaves the rest in place.
 fn shuffle<T>(entries: &mut [T], seed: u32, id: impl Fn(&T) -> &str) {
     entries.sort_by_cached_key(|entry| {
         let mut hasher = DefaultHasher::new();

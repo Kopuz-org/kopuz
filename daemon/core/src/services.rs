@@ -411,9 +411,11 @@ fn soloist_field() -> FieldSpec {
 
 fn plex_token_field() -> FieldSpec {
     FieldSpec {
+        key: TOKEN.to_string(),
         label: Text::literal("X-Plex-Token"),
         placeholder: Some(Text::literal("X-Plex-Token")),
-        ..text_field(TOKEN, "X-Plex-Token", FieldKind::Secret)
+        kind: FieldKind::Secret,
+        ..Default::default()
     }
 }
 

@@ -38,6 +38,7 @@ pub async fn sign_in(
     service: MusicService,
     // Spotify's holds its client id.
     url: String,
+    device_id: &str,
 ) -> Result<(String, Option<String>), String> {
     let _lock = SIGNIN
         .try_lock()
@@ -57,10 +58,10 @@ pub async fn sign_in(
 
     if service == MusicService::Plex {
         let token = tokio::select! {
-            result = server::plex::signin::authorize_with(&url, std::time::Duration::from_secs(300), player::systemint::login_open) => result?,
+            result = server::plex::signin::authorize_with(&url, device_id, std::time::Duration::from_secs(300), player::systemint::login_open) => result?,
             error = wait_for_close() => return Err(error),
         };
-        return Ok((token, Some("me".to_string())));
+        return Ok((token, None));
     }
 
     let (sign_in_url, cookie_url) = match service {

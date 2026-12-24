@@ -122,7 +122,7 @@ impl Session {
         self.sources.active_service() != Some(config::MusicService::AudioCd)
             && self.settings.playback.crossfade_seconds > 0
             && !self.joins_album(next)
-            && !(self.holds_hardware() && self.needs_own_stream(next))
+            && !self.needs_own_stream(next)
             && self.phase == ApiPhase::Playing
             && self.player.can_resume()
     }
@@ -134,18 +134,19 @@ impl Session {
             .is_some_and(|path| path.output_mode.is_exclusive())
     }
 
-    /// Whether `next` would lose its native rate or low bits on the current track's stream.
+    /// Whether tracks play at their own rate and `next` would lose that, or its low bits, on the current track's stream.
     fn needs_own_stream(&self, next: Option<&reader::Track>) -> bool {
-        let (Some(current), Some(next)) = (self.model.current_track(), next) else {
+        let native = self.holds_hardware()
+            || self.settings.playback.sample_rate_mode == config::SampleRateMode::Source;
+        let (true, Some(current), Some(next)) = (native, self.model.current_track(), next) else {
             return false;
         };
         // When matching per-track native sample rates, let the DAC reopen at
         // the incoming track's rate instead of resampling it onto the outgoing rate.
         let other_rate = current.khz > 0 && next.khz > 0 && current.khz != next.khz;
         // An exclusive stream opened for 16-bit samples would cut a deeper track's low bits.
-        let deeper = self.settings.playback.exclusive_output
-            && current.bit_depth > 0
-            && next.bit_depth > current.bit_depth;
+        let deeper =
+            self.holds_hardware() && current.bit_depth > 0 && next.bit_depth > current.bit_depth;
         other_rate || deeper
     }
 
@@ -160,9 +161,7 @@ impl Session {
     }
 
     pub(super) fn should_play_gapless(&self, next: Option<&reader::Track>) -> bool {
-        let native = self.settings.playback.exclusive_output
-            || self.settings.playback.sample_rate_mode == config::SampleRateMode::Source;
-        !(native && self.needs_own_stream(next))
+        !self.needs_own_stream(next)
             && (self.settings.playback.crossfade_seconds == 0 || self.joins_album(next))
             && self.phase == ApiPhase::Playing
             && self.player.can_resume()

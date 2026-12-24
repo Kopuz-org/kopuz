@@ -7,6 +7,8 @@
 
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
+use super::sink::{f32_to_i16_exact, f32_to_i24_exact, f32_to_i32_exact};
+
 /// Hardware PCM wire formats negotiated with WASAPI Exclusive endpoints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PcmFormat {
@@ -75,8 +77,8 @@ pub(crate) fn candidate_formats(source_bit_depth: Option<u32>) -> Vec<PcmFormat>
     }
 }
 
-/// Ordered candidate sample rates: exact requested rate first, then standard
-/// audiophile rates sorted by proximity.
+/// Ordered candidate sample rates: exact requested rate first, then the
+/// standard ones sorted by proximity.
 pub(crate) fn candidate_rates(desired: Option<u32>, default_rate: u32) -> Vec<u32> {
     const STANDARD: [u32; 8] = [
         44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
@@ -97,69 +99,20 @@ pub(crate) fn candidate_rates(desired: Option<u32>, default_rate: u32) -> Vec<u3
 
 /// Pack normalized `f32` samples (`-1.0..=1.0`) into little-endian hardware PCM bytes.
 pub(crate) fn pack_f32_to_pcm(samples: &[f32], dst: &mut [u8], format: PcmFormat) {
-    let stride = format.container_bytes();
-    let count = samples.len().min(dst.len() / stride);
-    match format {
-        PcmFormat::I16 => {
-            for (i, &s) in samples[..count].iter().enumerate() {
-                let clamped = if s.is_finite() {
-                    s.clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                };
-                let val = (f64::from(clamped) * 32_768.0)
-                    .round()
-                    .clamp(f64::from(i16::MIN), f64::from(i16::MAX))
-                    as i16;
-                dst[i * 2..i * 2 + 2].copy_from_slice(&val.to_le_bytes());
+    for (&sample, out) in samples
+        .iter()
+        .zip(dst.chunks_exact_mut(format.container_bytes()))
+    {
+        match format {
+            PcmFormat::I16 => out.copy_from_slice(&f32_to_i16_exact(sample).to_le_bytes()),
+            PcmFormat::I24Packed => {
+                out.copy_from_slice(&f32_to_i24_exact(sample).to_le_bytes()[..3]);
             }
-        }
-        PcmFormat::I24Packed => {
-            const MAX_I24: i32 = 8_388_607;
-            const MIN_I24: i32 = -8_388_608;
-            for (i, &s) in samples[..count].iter().enumerate() {
-                let clamped = if s.is_finite() {
-                    f64::from(s.clamp(-1.0, 1.0))
-                } else {
-                    0.0
-                };
-                let val = (clamped * 8_388_608.0).round() as i32;
-                let val = val.clamp(MIN_I24, MAX_I24);
-                let bytes = val.to_le_bytes();
-                dst[i * 3..i * 3 + 3].copy_from_slice(&bytes[..3]);
+            PcmFormat::I24In32 => {
+                out.copy_from_slice(&(f32_to_i24_exact(sample) << 8).to_le_bytes());
             }
-        }
-        PcmFormat::I24In32 => {
-            const MAX_I24: i32 = 8_388_607;
-            const MIN_I24: i32 = -8_388_608;
-            for (i, &s) in samples[..count].iter().enumerate() {
-                let clamped = if s.is_finite() {
-                    f64::from(s.clamp(-1.0, 1.0))
-                } else {
-                    0.0
-                };
-                let val = ((clamped * 8_388_608.0).round() as i32).clamp(MIN_I24, MAX_I24) << 8;
-                dst[i * 4..i * 4 + 4].copy_from_slice(&val.to_le_bytes());
-            }
-        }
-        PcmFormat::I32 => {
-            for (i, &s) in samples[..count].iter().enumerate() {
-                let clamped = if s.is_finite() {
-                    f64::from(s.clamp(-1.0, 1.0))
-                } else {
-                    0.0
-                };
-                let val = (clamped * 2_147_483_648.0)
-                    .round()
-                    .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
-                    as i32;
-                dst[i * 4..i * 4 + 4].copy_from_slice(&val.to_le_bytes());
-            }
-        }
-        PcmFormat::F32 => {
-            for (i, &s) in samples[..count].iter().enumerate() {
-                dst[i * 4..i * 4 + 4].copy_from_slice(&s.to_le_bytes());
-            }
+            PcmFormat::I32 => out.copy_from_slice(&f32_to_i32_exact(sample).to_le_bytes()),
+            PcmFormat::F32 => out.copy_from_slice(&sample.to_le_bytes()),
         }
     }
 }
@@ -167,10 +120,10 @@ pub(crate) fn pack_f32_to_pcm(samples: &[f32], dst: &mut [u8], format: PcmFormat
 #[cfg(target_os = "windows")]
 mod platform {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc;
 
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, S_OK, WAIT_OBJECT_0};
+    use windows::Win32::Foundation::{HANDLE, S_OK, WAIT_OBJECT_0};
     use windows::Win32::Media::Audio::{
         AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_DEVICE_INVALIDATED,
         AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, IAudioClient,
@@ -186,10 +139,10 @@ mod platform {
         CoUninitialize,
     };
     use windows::Win32::System::Threading::{
-        AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, SetEvent,
+        AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
         WaitForSingleObject,
     };
-    use windows::core::{HSTRING, PCWSTR, w};
+    use windows::core::{HSTRING, Owned, PCWSTR, w};
 
     use super::{PcmFormat, candidate_formats, candidate_rates, pack_f32_to_pcm};
     use crate::engine::sink::{DataCallbackFactory, SinkConfig, SinkEvent};
@@ -203,7 +156,6 @@ mod platform {
 
     pub(crate) struct WasapiExclusiveStream {
         cmd_tx: mpsc::Sender<ThreadCmd>,
-        wake: Arc<AtomicBool>,
         join: Option<std::thread::JoinHandle<()>>,
     }
 
@@ -219,8 +171,6 @@ mod platform {
         ) -> Result<(Self, SinkConfig), String> {
             let (ready_tx, ready_rx) = mpsc::channel::<Result<SinkConfig, String>>();
             let (cmd_tx, cmd_rx) = mpsc::channel::<ThreadCmd>();
-            let wake = Arc::new(AtomicBool::new(false));
-            let thread_wake = Arc::clone(&wake);
 
             let join = std::thread::Builder::new()
                 .name("kopuz-wasapi-exclusive".to_string())
@@ -235,7 +185,6 @@ mod platform {
                         latency_micros,
                         ready_tx,
                         cmd_rx,
-                        thread_wake,
                     );
                 })
                 .map_err(|e| format!("failed to spawn WASAPI exclusive thread: {e}"))?;
@@ -244,7 +193,6 @@ mod platform {
                 Ok(Ok(config)) => Ok((
                     Self {
                         cmd_tx,
-                        wake,
                         join: Some(join),
                     },
                     config,
@@ -273,7 +221,6 @@ mod platform {
 
     impl Drop for WasapiExclusiveStream {
         fn drop(&mut self) {
-            self.wake.store(true, Ordering::Release);
             let _ = self.cmd_tx.send(ThreadCmd::Stop);
             if let Some(join) = self.join.take() {
                 let _ = join.join();
@@ -335,7 +282,6 @@ mod platform {
         latency_micros: Arc<AtomicU64>,
         ready_tx: mpsc::Sender<Result<SinkConfig, String>>,
         cmd_rx: mpsc::Receiver<ThreadCmd>,
-        wake: Arc<AtomicBool>,
     ) {
         // SAFETY: COM apartment is initialized and uninitialized on this thread.
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -349,7 +295,7 @@ mod platform {
             (
                 IAudioClient,
                 IAudioRenderClient,
-                HANDLE,
+                Owned<HANDLE>,
                 SinkConfig,
                 PcmFormat,
                 u32,
@@ -463,12 +409,10 @@ mod platform {
 
             let event = unsafe { CreateEventW(None, false, false, None) }
                 .map_err(|e| format!("CreateEventW failed: {e}"))?;
-            if let Err(e) = unsafe { client.SetEventHandle(event) } {
-                unsafe {
-                    let _ = CloseHandle(event);
-                }
-                return Err(format!("SetEventHandle failed: {e}"));
-            }
+            // SAFETY: just created, and closed nowhere else.
+            let event = unsafe { Owned::new(event) };
+            unsafe { client.SetEventHandle(*event) }
+                .map_err(|e| format!("SetEventHandle failed: {e}"))?;
 
             let actual_frames = unsafe { client.GetBufferSize() }
                 .map_err(|e| format!("GetBufferSize failed: {e}"))?;
@@ -503,21 +447,17 @@ mod platform {
 
         let mut data_cb = make_cb(config);
         let mut scratch = vec![0.0_f32; buffer_len_frames as usize * config.channels];
+        let byte_len = scratch.len() * pcm_format.container_bytes();
 
         // Prime initial buffer with silence so hardware starts cleanly.
         unsafe {
             if let Ok(ptr) = render.GetBuffer(buffer_len_frames) {
-                let byte_len =
-                    buffer_len_frames as usize * config.channels * pcm_format.container_bytes();
                 std::ptr::write_bytes(ptr, 0, byte_len);
                 let _ = render.ReleaseBuffer(buffer_len_frames, 0);
             }
         }
 
         if let Err(e) = unsafe { client.Start() } {
-            unsafe {
-                let _ = CloseHandle(event);
-            }
             let _ = ready_tx.send(Err(format!("WASAPI exclusive Start failed: {e}")));
             return;
         }
@@ -550,23 +490,11 @@ mod platform {
                             running = false;
                         }
                     }
-                    ThreadCmd::Stop => {
-                        let _ = unsafe { client.Stop() };
-                        if let Some(handle) = mmcss {
-                            let _ = unsafe { AvRevertMmThreadCharacteristics(handle) };
-                        }
-                        unsafe {
-                            let _ = CloseHandle(event);
-                        }
-                        return;
-                    }
+                    ThreadCmd::Stop => break 'render,
                 }
             }
-            if wake.load(Ordering::Acquire) {
-                break;
-            }
 
-            let wait = unsafe { WaitForSingleObject(event, 100) };
+            let wait = unsafe { WaitForSingleObject(*event, 100) };
             if wait != WAIT_OBJECT_0 || !running {
                 continue;
             }
@@ -583,16 +511,10 @@ mod platform {
                 }
             };
 
-            let sample_count = buffer_len_frames as usize * config.channels;
-            if scratch.len() < sample_count {
-                scratch.resize(sample_count, 0.0);
-            }
-            let samples = &mut scratch[..sample_count];
-            data_cb(samples);
+            data_cb(&mut scratch[..]);
 
-            let byte_len = sample_count * pcm_format.container_bytes();
             let dst = unsafe { std::slice::from_raw_parts_mut(ptr, byte_len) };
-            pack_f32_to_pcm(samples, dst, pcm_format);
+            pack_f32_to_pcm(&scratch, dst, pcm_format);
 
             if let Err(err) = unsafe { render.ReleaseBuffer(buffer_len_frames, 0) } {
                 if err.code() == AUDCLNT_E_DEVICE_INVALIDATED {
@@ -605,12 +527,8 @@ mod platform {
         }
 
         let _ = unsafe { client.Stop() };
-        let _ = unsafe { SetEvent(event) };
         if let Some(handle) = mmcss {
             let _ = unsafe { AvRevertMmThreadCharacteristics(handle) };
-        }
-        unsafe {
-            let _ = CloseHandle(event);
         }
     }
 }

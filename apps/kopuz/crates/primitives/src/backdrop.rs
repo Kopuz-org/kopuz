@@ -209,6 +209,7 @@ pub fn ambient(opacity: f32, window: &mut Window, cx: &mut App) -> Option<AnyEle
             .top_0()
             .left_0()
             .size_full()
+            .overflow_hidden()
             .when_some(ground, |layer, ground| layer.bg(ground))
             .children(faded.from.map(|(field, opacity)| stretched(field, opacity)))
             .children(
@@ -220,20 +221,88 @@ pub fn ambient(opacity: f32, window: &mut Window, cx: &mut App) -> Option<AnyEle
     )
 }
 
+/// How far past each edge a field is stretched: over one of its own pixels, the reach of the GPU's blending.
+const OVERSCAN: f32 = 1. / 200.;
+
 /// The field is a colour field with no shape of its own, so it is stretched rather than fitted.
+///
+/// Its outermost pixels blend with whatever picture sits next to it in GPUI's atlas, so they stay out of sight.
 fn stretched(field: Arc<RenderImage>, opacity: f32) -> impl IntoElement {
     img(ImageSource::Render(field))
         .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        .top(relative(-OVERSCAN))
+        .left(relative(-OVERSCAN))
+        .size(relative(1. + 2. * OVERSCAN))
         .object_fit(ObjectFit::Fill)
         .opacity(opacity)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui_kit::{AnyView, AppContext as _, Context, Render, StyleRefinement, TestAppContext};
+
     use super::*;
+
+    /// Two frames of one pixel, 100 ms each.
+    const BLINK: &[u8] = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\
+        \x21\xf9\x04\0\x0a\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\
+        \x21\xf9\x04\0\x0a\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x4c\x01\0\x3b";
+
+    struct Counted(Rc<Cell<usize>>);
+
+    impl Render for Counted {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div()
+        }
+    }
+
+    struct Page {
+        gif: std::path::PathBuf,
+        beside: AnyView,
+        renders: usize,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            let beside = self.beside.clone().cached(StyleRefinement::default());
+            let source = ImageSource::from(self.gif.clone());
+            div()
+                .size_full()
+                .child(wallpaper(source, 0, 0, 1., window, cx))
+                .child(beside)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_playing_gif_leaves_the_cached_views_beside_it_alone(cx: &mut TestAppContext) {
+        crate::motion::tests::boot(cx);
+        let gif = std::env::temp_dir().join(format!("kopuz-{}-blink.gif", std::process::id()));
+        std::fs::write(&gif, BLINK).expect("a file to play");
+        let beside = Rc::new(Cell::new(0));
+        let (page, cx) = cx.add_window_view(|_, cx| Page {
+            gif: gif.clone(),
+            beside: cx.new(|_| Counted(beside.clone())).into(),
+            renders: 0,
+        });
+        // The decoder is a real thread, and playback goes by the real clock.
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+            if page.read_with(cx, |page, _| page.renders) > 5 {
+                break;
+            }
+        }
+        std::fs::remove_file(&gif).expect("the file is still there");
+        let renders = page.read_with(cx, |page, _| page.renders);
+        assert!(renders > 5, "drawn {renders} times");
+        assert_eq!(beside.get(), 1);
+    }
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3

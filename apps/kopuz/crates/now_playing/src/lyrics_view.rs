@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use api::{LyricLineView, LyricsView as LyricsSource, Table};
+use components::bidi::wrapped;
 use components::format::t;
 use components::lyric_line::{BLURRED_INK, sung_ink};
 use components::motion::MotionExt as _;
@@ -340,6 +341,8 @@ enum Lyrics {
     Loading,
     /// A read that failed for a reason other than there being no lyrics.
     Failed(SharedString),
+    /// Nobody has words for this track.
+    Missing,
     Plain(SharedString),
     /// Unsynced words with a reading under some of their lines.
     Read(Vec<(SharedString, Option<SharedString>)>),
@@ -347,6 +350,18 @@ enum Lyrics {
         lines: Vec<Line>,
         main: Vec<usize>,
     },
+}
+
+impl Lyrics {
+    /// How closely the words follow the song, for telling an upgrade; 0 when there are none.
+    fn quality(&self) -> u8 {
+        match self {
+            Lyrics::Synced { lines, .. } if lines.iter().any(|line| line.chunks.len() > 1) => 3,
+            Lyrics::Synced { .. } => 2,
+            Lyrics::Plain(_) | Lyrics::Read(_) => 1,
+            _ => 0,
+        }
+    }
 }
 
 /// The settings the daemon answers a lookup under, so changing one asks for the words again.
@@ -617,27 +632,12 @@ impl LyricsView {
                     return;
                 }
                 this.clocks.clear();
-                let quality_of = |l: &Lyrics| -> u8 {
-                    match l {
-                        Lyrics::Synced { lines, .. } => {
-                            if lines.iter().any(|line| line.chunks.len() > 1) {
-                                3
-                            } else {
-                                2
-                            }
-                        }
-                        Lyrics::Read(_) => 1,
-                        Lyrics::Plain(text) if text != &t("lyrics_not_found") => 1,
-                        _ => 0,
-                    }
-                };
-                let prev_quality = quality_of(&this.lyrics);
                 let next = match answer {
                     Ok(view) => adopt(view),
                     Err(error) => {
                         this.stranded = error.code == api::ErrorCode::DaemonGone;
                         match error.code {
-                            api::ErrorCode::NotFound => Lyrics::Plain(t("lyrics_not_found")),
+                            api::ErrorCode::NotFound => Lyrics::Missing,
                             _ => {
                                 tracing::warn!(%error, "lyrics could not be read");
                                 Lyrics::Failed(store::human(&error))
@@ -645,7 +645,8 @@ impl LyricsView {
                         }
                     }
                 };
-                if prev_quality > 0 && quality_of(&next) > prev_quality {
+                let quality = this.lyrics.quality();
+                if quality > 0 && next.quality() > quality {
                     this.upgrade_gen += 1;
                 }
                 this.lyrics = next;
@@ -744,18 +745,35 @@ impl LyricsView {
             self.slide_to(target, cx);
         }
 
-        let Some(slide) = &self.slide else {
-            // Before the first paint there are no bounds to park against, so ask for one more frame.
-            return self
+        // Before the first paint there are no bounds to park against, so ask for one more frame.
+        self.glide()
+            || self
                 .active
-                .is_some_and(|index| self.comfort_offset(index).is_none());
+                .is_some_and(|index| self.comfort_offset(index).is_none())
+    }
+
+    /// Hold unsynced words where the song is in them, answering whether another frame is owed.
+    fn follow_plain(&mut self, cx: &App) -> bool {
+        let Some(target) = self.plain_scroll_target(cx) else {
+            return false;
         };
-        let progress =
-            (slide.started.elapsed().as_secs_f64() / slide.duration.as_secs_f64()).min(1.0);
-        let eased = 1.0 - (1.0 - progress).powi(3);
-        let y = slide.from + (slide.to - slide.from) * eased as f32;
+        if self.glide() {
+            return true;
+        }
+        self.scroll
+            .set_offset(point(self.scroll.offset().x, target));
+        false
+    }
+
+    /// Move the glide on, answering whether there is one.
+    fn glide(&mut self) -> bool {
+        let Some(slide) = &self.slide else {
+            return false;
+        };
+        let eased = motion::progress(slide.started.elapsed(), slide.duration);
+        let y = slide.from + (slide.to - slide.from) * eased;
         self.scroll.set_offset(point(self.scroll.offset().x, y));
-        if progress >= 1.0 {
+        if eased >= 1. {
             self.slide = None;
         }
         true
@@ -825,11 +843,11 @@ fn adopt(view: LyricsSource) -> Lyrics {
         );
     }
     if view.synced.is_empty() {
-        return Lyrics::Plain(t("lyrics_not_found"));
+        return Lyrics::Missing;
     }
     let lines = fold_blanks(view.synced.into_iter().map(convert).collect());
     if lines.is_empty() {
-        return Lyrics::Plain(t("lyrics_not_found"));
+        return Lyrics::Missing;
     }
     let lines = with_interludes(lines);
     let main = main_indices(&lines);
@@ -1015,28 +1033,7 @@ impl Render for LyricsView {
         }
         let settling = match &self.lyrics {
             Lyrics::Synced { .. } => self.follow(active, cx),
-            Lyrics::Plain(_) | Lyrics::Read(_) if self.auto_sync => {
-                if let Some(target) = self.plain_scroll_target(cx) {
-                    if let Some(slide) = &self.slide {
-                        let progress = (slide.started.elapsed().as_secs_f64()
-                            / slide.duration.as_secs_f64())
-                        .min(1.0);
-                        let eased = 1.0 - (1.0 - progress).powi(3);
-                        let y = slide.from + (slide.to - slide.from) * eased as f32;
-                        self.scroll.set_offset(point(self.scroll.offset().x, y));
-                        if progress >= 1.0 {
-                            self.slide = None;
-                        }
-                        true
-                    } else {
-                        self.scroll
-                            .set_offset(point(self.scroll.offset().x, target));
-                        false
-                    }
-                } else {
-                    false
-                }
-            }
+            Lyrics::Plain(_) | Lyrics::Read(_) if self.auto_sync => self.follow_plain(cx),
             _ => false,
         };
         // The sung words wear the cover's colour, clamped until it is legible on the background.
@@ -1068,6 +1065,14 @@ impl Render for LyricsView {
                 .text_color(plain_ink)
         };
 
+        let plain = |text: SharedString, cx: &mut Context<Self>| {
+            self.scroller(cx)
+                .py_4()
+                .px_4()
+                .child(words(div()).child(wrapped(text)))
+                .into_any_element()
+        };
+
         let body = match &self.lyrics {
             Lyrics::Idle => EmptyState::new(t("lyrics_idle"))
                 .icon(icons::LYRICS)
@@ -1094,12 +1099,8 @@ impl Render for LyricsView {
                 .text_color(style::white(BACKGROUND_ALPHA, cx))
                 .child(t("loading_lyrics"))
                 .into_any_element(),
-            Lyrics::Plain(text) => self
-                .scroller(cx)
-                .py_4()
-                .px_4()
-                .child(words(div()).child(text.clone()))
-                .into_any_element(),
+            Lyrics::Missing => plain(t("lyrics_not_found"), cx),
+            Lyrics::Plain(text) => plain(text.clone(), cx),
             Lyrics::Read(lines) => self
                 .scroller(cx)
                 .py_4()
@@ -1110,7 +1111,7 @@ impl Render for LyricsView {
                         return div().child("\u{a0}");
                     }
                     div()
-                        .child(line.clone())
+                        .child(wrapped(line.clone()))
                         .children(reading.clone().map(|reading| {
                             div()
                                 .text_size(rems(words_size * READING_SIZE))
@@ -1153,7 +1154,7 @@ impl Render for LyricsView {
                         .opacity(opacity)
                         .blur(blur)
                         .on_seek(seek.clone());
-                    // An interlude not being played still shows its note, empty, the way Dioxus keeps it at 40%.
+                    // An interlude not being played still shows its dots, unfilled.
                     let row = if line.interlude {
                         row.interlude(0.)
                     } else {
@@ -1177,13 +1178,10 @@ impl Render for LyricsView {
             motion::next_frame(window, cx);
         }
 
-        let is_not_found =
-            matches!(&self.lyrics, Lyrics::Plain(text) if text == &t("lyrics_not_found"));
-        let scrollable = !is_not_found
-            && matches!(
-                self.lyrics,
-                Lyrics::Plain(_) | Lyrics::Read(_) | Lyrics::Synced { .. }
-            );
+        let scrollable = matches!(
+            self.lyrics,
+            Lyrics::Plain(_) | Lyrics::Read(_) | Lyrics::Synced { .. }
+        );
         let has_overflow = self.scroll.max_offset().y > px(0.);
         let body =
             match motion::span(Duration::from_millis(240), cx).filter(|_| self.upgrade_gen > 0) {
@@ -1358,7 +1356,7 @@ mod tests {
     }
 
     #[test]
-    fn synced_lyrics_of_nothing_but_blanks_are_not_found() {
+    fn synced_lyrics_of_nothing_but_blanks_are_missing() {
         let blank = LyricLineView {
             start_ms: 1000,
             end_ms: None,
@@ -1373,7 +1371,7 @@ mod tests {
             synced: vec![blank],
             ..LyricsSource::default()
         };
-        assert!(matches!(adopt(view), Lyrics::Plain(_)));
+        assert!(matches!(adopt(view), Lyrics::Missing));
     }
 
     #[test]

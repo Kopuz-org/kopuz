@@ -688,6 +688,23 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::WebUrl { url }))
     }
 
+    async fn get_share_link(
+        &self,
+        request: Request<proto::ShareLinkRequest>,
+    ) -> Result<Response<proto::ShareLink>, Status> {
+        let request = request.into_inner();
+        let url = self
+            .0
+            .api
+            .share_link(
+                convert::catalog_item_kind_from_proto(request.kind),
+                request.id,
+            )
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::ShareLink { url }))
+    }
+
     async fn get_catalog(
         &self,
         request: Request<proto::CatalogRequest>,
@@ -1811,19 +1828,6 @@ impl Kopuz for KopuzGrpc {
             )));
         }
         let equalizer = convert::equalizer_from_proto(Some(request.get_ref()));
-        if !equalizer.preamp_db.is_finite()
-            || !equalizer.bass_db.is_finite()
-            || !equalizer.treble_db.is_finite()
-            || equalizer.bands.iter().any(|b| !b.is_finite())
-            || equalizer
-                .parametric_bands
-                .iter()
-                .any(|b| !b.frequency.is_finite() || !b.gain_db.is_finite() || !b.q.is_finite())
-        {
-            return Err(Status::invalid_argument(
-                "equalizer settings contain non-finite values",
-            ));
-        }
         self.0
             .api
             .preview_equalizer(equalizer)

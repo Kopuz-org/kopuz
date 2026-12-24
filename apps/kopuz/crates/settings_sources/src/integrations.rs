@@ -228,7 +228,9 @@ impl Integrations {
                 }
             });
             let (locked, configured) = (locked.clone(), integration.configured);
+            let headings = vec![t(self.heading), text(&integration.name)];
             held.form.update(cx, |form, cx| {
+                form.follow_search(headings);
                 form.sync(specs, locked, configured, window, cx)
             });
         }
@@ -263,6 +265,15 @@ impl Integrations {
         if added || before != self.views.len() {
             cx.notify();
         }
+    }
+
+    /// Whether the Settings search leaves anything of this integration to draw.
+    fn is_found(&self, integration: &IntegrationInfo, cx: &App) -> bool {
+        components::settings::finds(&[text(&integration.name)], cx)
+            || self
+                .forms
+                .get(&integration.id)
+                .is_some_and(|held| held.form.read(cx).is_found(cx))
     }
 
     fn has_plugin(&self, cx: &App) -> bool {
@@ -481,6 +492,14 @@ impl Integrations {
     ) -> gpui_kit::AnyElement {
         let id = integration.id.clone();
         let name = text(&integration.name);
+        if !components::settings::finds(&[t(self.heading), name.clone()], cx) {
+            return v_flex()
+                .w_full()
+                .gap_2()
+                .child(ui::label(name))
+                .children(self.forms.get(&id).map(|held| held.form.clone()))
+                .into_any_element();
+        }
         let configured = integration.configured;
         let success = cx.theme().success;
         let busy = self.connecting.contains(&id);
@@ -640,16 +659,24 @@ impl Render for Integrations {
                     .compact()
             });
         let unsettled = !self.query.read(cx).is_settled();
-        ui::section(t(self.heading)).opaque().child(
+        let whole = components::settings::matches(&[t(self.heading).as_str()], cx);
+        let listed: Vec<_> = listed
+            .iter()
+            .filter(|integration| whole || self.is_found(integration, cx))
+            .collect();
+        let card = (whole || !listed.is_empty()).then(|| {
             ui::card(cx)
-                .children(failure)
-                .when(unsettled, |card| card.child(Loading::new().compact()))
+                .when(whole, |card| {
+                    card.children(failure)
+                        .when(unsettled, |card| card.child(Loading::new().compact()))
+                })
                 .children(
                     listed
-                        .iter()
+                        .into_iter()
                         .map(|integration| self.integration(integration, cx)),
-                ),
-        )
+                )
+        });
+        ui::section(t(self.heading)).children(card)
     }
 }
 
@@ -673,7 +700,6 @@ fn discord_preview(
     let suppressed_remote = cfg.discord_presence_hide_remote && elsewhere;
     let enabled =
         cfg.discord_presence.unwrap_or(true) && !suppressed_remote && (playing || show_paused);
-    let show_source = cfg.discord_presence_source.unwrap_or(true);
 
     // With nothing playing a sample song stands in; a playing one's blank tags read as they do on the card.
     let shown = |sample: &'static str, tag: fn(&api::TrackInfo) -> &str, blank: &'static str| {
@@ -691,10 +717,6 @@ fn discord_preview(
         .active()
         .and_then(|source| config::MusicService::from_id(&source.service.id));
     let source_name = config::MusicService::card_name(service);
-    let named_artist = match cfg.discord_presence_name_template {
-        config::DiscordNameTemplate::AlbumArtist => album_artist.unwrap_or(artist),
-        _ => artist,
-    };
     let provider_button = track
         .and_then(|track| track.uid.split_once(':'))
         .zip(service)
@@ -704,68 +726,50 @@ fn discord_preview(
                 && service.song_url(id).is_some()
         })
         .map(|(_, service)| format!("Open on {}", service.display_name()));
-    // Only YouTube Music's songs can be sent to another install.
     let listen_button = cfg.discord_presence_listen_button.unwrap_or(true)
         && track.is_some()
-        && service == Some(config::MusicService::YtMusic);
+        && sources.capabilities().listen_links;
 
-    let header = if cfg.discord_presence_hide_details {
-        match cfg.discord_presence_name_template {
-            config::DiscordNameTemplate::Music => "Listening to Music".to_string(),
-            config::DiscordNameTemplate::Provider => format!("Listening to {source_name}"),
-            _ if show_source => format!("Listening to Kopuz - on {source_name}"),
-            _ => "Listening to Kopuz".to_string(),
-        }
-    } else {
-        match cfg.discord_presence_name_template {
-            config::DiscordNameTemplate::Kopuz => {
-                if show_source {
-                    format!("Listening to Kopuz - on {source_name}")
-                } else {
-                    "Listening to Kopuz".to_string()
-                }
-            }
-            config::DiscordNameTemplate::Provider => format!("Listening to {source_name}"),
-            config::DiscordNameTemplate::Music => "Listening to Music".to_string(),
-            config::DiscordNameTemplate::TrackTitle => format!("Listening to {title}"),
-            config::DiscordNameTemplate::Artist | config::DiscordNameTemplate::AlbumArtist => {
-                format!("Listening to {named_artist}")
-            }
-            config::DiscordNameTemplate::ArtistTitle => format!("Listening to {artist} - {title}"),
-        }
+    // The name goes by the raw tags, as the card's does: a blank one is left out rather than replaced.
+    let (raw_title, raw_artist) = track.map_or(("Time", "Pink Floyd"), |track| {
+        (track.title.as_str(), track.artist.as_str())
+    });
+    let named_artist = match cfg.discord_presence_name_template {
+        config::DiscordNameTemplate::AlbumArtist => album_artist.unwrap_or(raw_artist),
+        _ => raw_artist,
     };
+    let name = cfg.discord_presence_name_template.activity_name(
+        cfg.discord_presence_source.unwrap_or(true),
+        source_name,
+        raw_title,
+        named_artist,
+        cfg.discord_presence_hide_details,
+    );
+    let header = format!("Listening to {}", name.as_deref().unwrap_or("Kopuz"));
 
-    let line1 = if cfg.discord_presence_hide_details {
-        "Listening to music".to_string()
+    let (line1, who) = if cfg.discord_presence_hide_details {
+        ("Listening to music", "Kopuz")
     } else {
-        title.to_string()
+        (title, artist)
     };
-    let line2 = if cfg.discord_presence_hide_details {
-        if playing {
-            "Kopuz".to_string()
-        } else {
-            "Kopuz • Paused".to_string()
-        }
-    } else if playing {
-        artist.to_string()
+    let line1 = line1.to_string();
+    let line2 = if playing {
+        who.to_string()
     } else {
-        format!("{artist} • Paused")
+        format!("{who} • Paused")
     };
     let show_album = cfg.discord_presence_show_album && !album.is_empty();
     let line3 = (!cfg.discord_presence_hide_details && show_album).then(|| album.to_string());
-    let badge_label = if cfg.discord_presence_hide_details {
-        matches!(
-            cfg.discord_presence_small_badge,
-            config::DiscordSmallBadge::KopuzIcon
-        )
-        .then(|| t("discord_badge_kopuz"))
-    } else {
-        match cfg.discord_presence_small_badge {
-            config::DiscordSmallBadge::Off => None,
-            config::DiscordSmallBadge::ArtistPhoto => Some(t("discord_badge_artist")),
-            config::DiscordSmallBadge::KopuzIcon => Some(t("discord_badge_kopuz")),
-        }
+    let has_badge = match cfg.discord_presence_small_badge {
+        config::DiscordSmallBadge::Off => false,
+        config::DiscordSmallBadge::ArtistPhoto => !cfg.discord_presence_hide_details,
+        config::DiscordSmallBadge::KopuzIcon => true,
     };
+
+    // Neither reaches Discord without a public picture, which only the daemon finds out.
+    let depends = line3.is_some()
+        || (has_badge
+            && cfg.discord_presence_small_badge == config::DiscordSmallBadge::ArtistPhoto);
 
     let surface = cx.theme().muted;
     let border = cx.theme().border;
@@ -784,16 +788,25 @@ fn discord_preview(
         .when(!enabled, |card| card.opacity(0.45))
         .child(
             h_flex()
+                .gap_3()
                 .justify_between()
                 .items_center()
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_xs()
                         .font_semibold()
                         .text_color(muted)
-                        .child(t("discord_presence_preview")),
+                        .child(t("theme_live_preview")),
                 )
-                .child(div().text_xs().text_color(muted).child(header)),
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(header),
+                ),
         )
         .child(
             h_flex()
@@ -809,17 +822,19 @@ fn discord_preview(
                         .items_center()
                         .justify_center()
                         .child(icons::icon(icons::MUSIC).text_color(accent))
-                        .children(badge_label.map(|_| {
-                            div()
-                                .absolute()
-                                .bottom(px(-3.))
-                                .right(px(-3.))
-                                .size(px(18.))
-                                .rounded_full()
-                                .bg(accent)
-                                .border_2()
-                                .border_color(cx.theme().background)
-                        })),
+                        .when(has_badge, |cover| {
+                            cover.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(-3.))
+                                    .right(px(-3.))
+                                    .size(px(18.))
+                                    .rounded_full()
+                                    .bg(accent)
+                                    .border_2()
+                                    .border_color(cx.theme().background),
+                            )
+                        }),
                 )
                 .child(
                     v_flex()
@@ -840,6 +855,9 @@ fn discord_preview(
                         })),
                 ),
         )
+        .when(depends, |card| {
+            card.child(ui::hint(t("discord_presence_preview_public"), cx))
+        })
         .when(
             !cfg.discord_presence_hide_details && (listen_button || provider_button.is_some()),
             |card| {

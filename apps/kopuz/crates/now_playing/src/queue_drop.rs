@@ -1,10 +1,10 @@
-//! Files, folders and M3U playlists dropped on the queue from outside the app.
+//! Files, folders and M3U playlists handed to the queue from outside the app: dropped on it, or opened with it.
 
 use std::path::{Path, PathBuf};
 
-use api::FileList;
+use api::{FileList, TrackInfo};
 use components::format::{t, t_with};
-use gpui_kit::{App, ExternalPaths};
+use gpui_kit::{App, ExternalPaths, SharedString, Task};
 use link::Link;
 use store::{Notices, QueueModel};
 
@@ -12,7 +12,7 @@ use store::{Notices, QueueModel};
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Dropped {
     lists: Vec<FileList>,
-    /// Files that are neither audio nor a playlist, or cannot be read.
+    /// Playlists that cannot be read.
     unusable: usize,
 }
 
@@ -36,10 +36,9 @@ impl Dropped {
                         dropped.unusable += 1;
                     }
                 }
-            } else if has_extension(path, AUDIO) {
-                dropped.add_files(vec![path.to_string_lossy().into_owned()]);
             } else {
-                dropped.unusable += 1;
+                // Whether it is audio is for the daemon to say; it reads formats no folder scan picks up.
+                dropped.add_files(vec![path.to_string_lossy().into_owned()]);
             }
         }
         dropped
@@ -83,10 +82,8 @@ fn audio_under(dir: &Path, files: &mut Vec<String>) {
     }
 }
 
-/// Queue everything dropped at the insertion point `at`, and say how much of it went in.
-pub fn queue_files(dropped: &ExternalPaths, at: u32, cx: &mut App) {
-    let paths = dropped.paths().to_vec();
-    let place = QueueModel::global(cx).read(cx).place(at);
+/// The tracks at `paths` in order, and how many things there cannot be played.
+fn look_up(paths: Vec<PathBuf>, cx: &App) -> Task<(Vec<TrackInfo>, usize)> {
     let link = Link::global(cx).clone();
     cx.spawn(async move |cx| {
         let dropped = cx
@@ -108,11 +105,40 @@ pub fn queue_files(dropped: &ExternalPaths, at: u32, cx: &mut App) {
                     skipped += found.missing.len();
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "could not look up dropped files");
+                    tracing::warn!(%error, "could not look up files");
                     skipped += named;
                 }
             }
         }
+        (tracks, skipped)
+    })
+}
+
+/// Play everything at `paths` in place of the queue, and say what could not be.
+pub fn play_paths(paths: Vec<PathBuf>, cx: &mut App) {
+    let found = look_up(paths, cx);
+    cx.spawn(async move |cx| {
+        let (tracks, skipped) = found.await;
+        cx.update(|cx| {
+            if tracks.is_empty() {
+                return Notices::error(t("opened_nothing_found"), cx);
+            }
+            if skipped > 0 {
+                Notices::info(left_out(skipped), cx);
+            }
+            let keys = tracks.into_iter().map(|track| track.key).collect();
+            store::actions::play_tracks(keys, Some(0), cx);
+        });
+    })
+    .detach();
+}
+
+/// Queue everything dropped at the insertion point `at`, and say how much of it went in.
+pub fn queue_files(dropped: &ExternalPaths, at: u32, cx: &mut App) {
+    let found = look_up(dropped.paths().to_vec(), cx);
+    let place = QueueModel::global(cx).read(cx).place(at);
+    cx.spawn(async move |cx| {
+        let (tracks, mut skipped) = found.await;
         let found = tracks.len();
         let mut queued = 0;
         if found > 0 {
@@ -130,12 +156,15 @@ pub fn queue_files(dropped: &ExternalPaths, at: u32, cx: &mut App) {
     .detach();
 }
 
+fn left_out(skipped: usize) -> SharedString {
+    t_with("dropped_files_skipped", &[("count", skipped.into())])
+}
+
 fn report(queued: usize, skipped: usize, cx: &mut App) {
-    let left_out = || t_with("dropped_files_skipped", &[("count", skipped.into())]);
     if queued == 0 {
         let reason = match skipped {
             0 => t("dropped_nothing_found"),
-            _ => left_out(),
+            _ => left_out(skipped),
         };
         Notices::error(reason, cx);
         return;
@@ -143,7 +172,7 @@ fn report(queued: usize, skipped: usize, cx: &mut App) {
     let message = t_with("dropped_tracks_queued", &[("count", queued.into())]);
     match skipped {
         0 => Notices::info(message, cx),
-        _ => Notices::info(format!("{message} · {}", left_out()), cx),
+        _ => Notices::info(format!("{message} · {}", left_out(skipped)), cx),
     }
 }
 
@@ -156,11 +185,11 @@ mod tests {
     }
 
     #[test]
-    fn a_mixed_drop_keeps_its_order_and_counts_what_is_not_audio() {
+    fn a_mixed_drop_keeps_its_order_and_leaves_named_files_to_the_daemon() {
         let root = std::env::temp_dir().join(format!("kopuz-queue-drop-{}", std::process::id()));
         let album = root.join("album");
         std::fs::create_dir_all(album.join("disc 2")).unwrap();
-        for file in ["b.FLAC", "a.mp3", "cover.jpg", "disc 2/c.ogg"] {
+        for file in ["b.FLAC", "a.mp3", "cover.jpg", "d.aiff", "disc 2/c.ogg"] {
             std::fs::write(album.join(file), "").unwrap();
         }
         let list = root.join("mix.M3U8");
@@ -170,11 +199,11 @@ mod tests {
         let dropped = Dropped::read(&[
             root.join("one.opus"),
             album.clone(),
-            root.join("notes.txt"),
+            root.join("two.aiff"),
             list,
             root.join("gone.m3u"),
             root.join("empty"),
-            root.join("two.mp3"),
+            root.join("three.aac"),
         ]);
         std::fs::remove_dir_all(&root).unwrap();
 
@@ -187,14 +216,15 @@ mod tests {
                         text(&album.join("a.mp3")),
                         text(&album.join("b.FLAC")),
                         text(&album.join("disc 2").join("c.ogg")),
+                        text(&root.join("two.aiff")),
                     ]),
                     FileList::Playlist {
                         m3u: "album/a.mp3\n".into(),
                         base_dir: Some(text(&root)),
                     },
-                    FileList::Paths(vec![text(&root.join("two.mp3"))]),
+                    FileList::Paths(vec![text(&root.join("three.aac"))]),
                 ],
-                unusable: 2,
+                unusable: 1,
             }
         );
     }

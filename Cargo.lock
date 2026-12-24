@@ -3555,6 +3555,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tracing",
+ "urlencoding",
  "uuid 1.23.5",
 ]
 
@@ -3626,6 +3627,7 @@ dependencies = [
  "directories",
  "futures-util",
  "hex",
+ "image",
  "kopuz-api",
  "kopuz-client",
  "kopuz-config",
@@ -3811,6 +3813,7 @@ dependencies = [
  "serde",
  "serde_json",
  "symphonia",
+ "tempfile",
  "tokio",
  "tracing",
 ]

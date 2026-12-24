@@ -47,6 +47,12 @@ impl Selection {
         self.anchor = None;
     }
 
+    /// Let go of the rows above `first`, which the list no longer shows.
+    pub fn fold(&mut self, first: usize) {
+        self.rows = self.rows.split_off(&first);
+        self.anchor = self.anchor.filter(|row| *row >= first);
+    }
+
     /// Forget the picks, and measure the next range from `row`.
     pub fn restart(&mut self, row: usize) {
         self.rows.clear();
@@ -70,8 +76,7 @@ impl Selection {
     }
 }
 
-/// Where rows of the queue `then` are in the queue `now`. A track with a copy more or fewer is left out,
-/// since which copy was meant can no longer be told.
+/// Where rows of the queue `then` are in `now`, but for a track with more or fewer copies, whose copy cannot be told.
 pub fn follow<'a>(
     then: &'a [String],
     rows: impl IntoIterator<Item = usize> + 'a,

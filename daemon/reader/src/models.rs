@@ -494,8 +494,8 @@ pub enum CoverChange {
 
 /// User-supplied edits to a track's tags. A text left `None` keeps its tag and
 /// an empty one removes it; a number left `None` is removed unless its `keep_*`
-/// flag is set. Produced by the metadata editor UI and consumed by
-/// [`crate::metadata::write_tags`].
+/// flag is set, and a first title turns the numbers in the file name into tags.
+/// Produced by the metadata editor UI and consumed by [`crate::metadata::write_tags`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackEdits {
     pub title: Option<String>,

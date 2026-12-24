@@ -87,7 +87,8 @@ impl EventEmitter<MoreOf> for Shelves {}
 impl EventEmitter<ShowFilter> for Shelves {}
 
 impl Shelves {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// For the page that `scroll` moves.
+    pub fn new(scroll: ScrollHandle, cx: &mut Context<Self>) -> Self {
         let player = PlayerModel::global(cx);
         let marks = CatalogMarks::global(cx);
         Self {
@@ -100,7 +101,7 @@ impl Shelves {
             topping_up: None,
             playing: player.read(cx).is_playing(),
             current: player.read(cx).track().map(|track| track.key.clone()),
-            windowed: Default::default(),
+            windowed: components::scroll::Windowed::new(scroll),
             _play: None,
             _subscriptions: vec![
                 cx.observe(&player, |this, player, cx| {

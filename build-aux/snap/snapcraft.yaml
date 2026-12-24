@@ -1,10 +1,9 @@
 name: kopuz
 adopt-info: kopuz
-summary: Fast, audiophile music player
+summary: A modern, lightweight music player
 description: |
-  Kopuz is a modern desktop music player powered by the kopuzd Rust audio
-  daemon, featuring bit-perfect output, parametric EQ, synchronized lyrics,
-  local library management, and streaming/server source integration.
+  Kopuz plays your local music library and streams from Jellyfin, Subsonic
+  and other services. It has an equalizer, synced lyrics and scrobbling.
 license: EUPL-1.2
 website: https://kopuz.moe
 source-code: https://github.com/Kopuz-org/kopuz
@@ -113,13 +112,13 @@ parts:
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
       fi
       version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
-      bash scripts/pin-frontend.sh --no-lock apps/kopuz "$version"
+      bash scripts/pin-frontend.sh apps/kopuz "$version"
       cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl
       cargo build --release --locked --manifest-path apps/kopuz/Cargo.toml -p kopuz
       install -Dm755 target/release/kopuz "$CRAFT_PART_INSTALL/usr/bin/kopuz"
       install -Dm755 target/release/kopuzd "$CRAFT_PART_INSTALL/usr/bin/kopuzd"
       install -Dm755 target/release/kopuzctl "$CRAFT_PART_INSTALL/usr/bin/kopuzctl"
-      install -Dm644 packaging/snap/asound.conf "$CRAFT_PART_INSTALL/etc/asound.conf"
+      install -Dm644 build-aux/snap/asound.conf "$CRAFT_PART_INSTALL/etc/asound.conf"
       install -Dm644 apps/kopuz/assets/logo.svg "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg"
       mkdir -p "$CRAFT_PART_INSTALL/usr/share/applications"
       sed 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg|' \

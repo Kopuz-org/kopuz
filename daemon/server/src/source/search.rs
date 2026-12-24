@@ -16,29 +16,43 @@ fn fold_fields<'a>(fields: impl IntoIterator<Item = &'a str>) -> String {
     folded
 }
 
-/// `Some(false)` for fields holding the lowercased query as typed, `Some(true)` for ones that hold each of its words somewhere.
-fn hit(query: &str, words: &[&str], fields: &[&str]) -> Option<bool> {
-    if fold_fields(fields.iter().copied()).contains(query) {
-        return Some(false);
-    }
-    let folded: Vec<String> = fields.iter().map(|field| matching::fold(field)).collect();
-    let found = |word: &&str| folded.iter().any(|field| field.contains(*word));
-    (!words.is_empty() && words.iter().all(found)).then_some(true)
+/// How a row answers the query, best first.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// The query is its title.
+    Titled,
+    /// A field holds the query as typed.
+    Typed,
+    /// Its fields hold every word somewhere.
+    Spread,
 }
 
-/// Filter a lowercased query against tracks and albums from one source; rows holding it as typed come first.
+/// The rank of a row whose title is the first of `fields`, for a lowercased query and that query folded.
+fn rank(query: &str, folded_query: &str, fields: &[&str]) -> Option<Rank> {
+    let folded: Vec<String> = fields.iter().map(|field| matching::fold(field)).collect();
+    if !folded_query.is_empty() && folded.first().is_some_and(|title| title == folded_query) {
+        return Some(Rank::Titled);
+    }
+    if fold_fields(fields.iter().copied()).contains(query) {
+        return Some(Rank::Typed);
+    }
+    let mut words = folded_query.split_whitespace().peekable();
+    let found = |word: &str| folded.iter().any(|field| field.contains(word));
+    (words.peek().is_some() && words.all(found)).then_some(Rank::Spread)
+}
+
+/// Filter a lowercased query against tracks and albums from one source, best matches first.
 pub(super) fn filter(
     query: &str,
     tracks: Vec<Track>,
     albums: Vec<Album>,
 ) -> (Vec<Track>, Vec<Album>) {
     let folded = matching::fold(query);
-    let words: Vec<&str> = folded.split_whitespace().collect();
     let album_genres: HashMap<&str, &str> = albums
         .iter()
         .map(|album| (album.id.as_str(), album.genre.as_str()))
         .collect();
-    let mut matching_tracks: Vec<(bool, Track)> = tracks
+    let mut matching_tracks: Vec<(Rank, Track)> = tracks
         .into_iter()
         .filter_map(|track| {
             let genre = album_genres
@@ -46,20 +60,20 @@ pub(super) fn filter(
                 .copied()
                 .unwrap_or_default();
             let fields = [&track.title, &track.artist, &track.album, genre];
-            Some((hit(query, &words, &fields)?, track))
+            Some((rank(query, &folded, &fields)?, track))
         })
         .collect();
     drop(album_genres);
-    matching_tracks.sort_by_key(|(loose, _)| *loose);
+    matching_tracks.sort_by(|(a, _), (b, _)| a.cmp(b));
 
-    let mut matching_albums: Vec<(bool, Album)> = albums
+    let mut matching_albums: Vec<(Rank, Album)> = albums
         .into_iter()
         .filter_map(|album| {
             let fields = [album.title.as_str(), &album.artist, &album.genre];
-            Some((hit(query, &words, &fields)?, album))
+            Some((rank(query, &folded, &fields)?, album))
         })
         .collect();
-    matching_albums.sort_by_key(|(loose, _)| *loose);
+    matching_albums.sort_by(|(a, _), (b, _)| a.cmp(b));
     let mut seen_titles = HashSet::new();
 
     (
@@ -124,6 +138,18 @@ mod tests {
         );
         assert_eq!(titles("sebnem ferah", &library), ["İçimdeki Çocuk Ağlıyor"]);
         assert!(titles("Aurora Fixture Nothing", &library).is_empty());
+    }
+
+    #[test]
+    fn a_title_that_is_the_query_comes_before_titles_that_contain_it() {
+        let mut library: Vec<Track> = (0..150)
+            .map(|n| track(&format!("Long Song 1{n}"), "Long Runner", "A"))
+            .collect();
+        library.push(track("Song 1", "Test Artist", "B"));
+        library.push(track("Çocuk", "Someone", "C"));
+        library.push(track("Çocuklar", "Someone", "C"));
+        assert_eq!(titles("song 1", &library)[0], "Song 1");
+        assert_eq!(titles("cocuk", &library), ["Çocuk", "Çocuklar"]);
     }
 
     #[test]

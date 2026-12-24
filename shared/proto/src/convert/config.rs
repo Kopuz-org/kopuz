@@ -338,6 +338,8 @@ pub fn eq_profile_to_proto(value: &config::EqProfile) -> EqProfile {
         preamp_db: value.preamp_db,
         bands: value.bands.iter().map(parametric_band_to_proto).collect(),
         auto_preamp: Some(value.auto_preamp),
+        bass_db: value.bass_db,
+        treble_db: value.treble_db,
     }
 }
 
@@ -347,6 +349,8 @@ pub fn eq_profile_from_proto(value: &EqProfile) -> config::EqProfile {
         preamp_db: value.preamp_db,
         bands: value.bands.iter().map(parametric_band_from_proto).collect(),
         auto_preamp: value.auto_preamp.unwrap_or(true),
+        bass_db: value.bass_db,
+        treble_db: value.treble_db,
     }
 }
 

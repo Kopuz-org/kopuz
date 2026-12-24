@@ -299,64 +299,19 @@ impl Plugins {
                     .when(plugin.integration, |text| {
                         text.child(ui::hint(t("plugin_integration_hint"), cx))
                     })
-                    .when(reads_library, |text| {
-                        text.child(
-                            h_flex()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(cx.theme().warning)
-                                .child(icons::icon(icons::WARNING).size_3())
-                                .child(t("plugin_reads_library")),
-                        )
-                    })
-                    .when(reads_audio, |text| {
-                        text.child(
-                            h_flex()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(cx.theme().warning)
-                                .child(icons::icon(icons::WARNING).size_3())
-                                .child(t("plugin_reads_audio")),
-                        )
-                    })
-                    .when(keeps_storage, |text| {
-                        text.child(
-                            h_flex()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(cx.theme().warning)
-                                .child(icons::icon(icons::WARNING).size_3())
-                                .child(t("plugin_keeps_storage")),
-                        )
-                    })
-                    .when(controls_playback, |text| {
-                        text.child(
-                            h_flex()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(cx.theme().warning)
-                                .child(icons::icon(icons::WARNING).size_3())
-                                .child(t("plugin_controls_playback")),
-                        )
-                    })
-                    .when(reads_folders, |text| {
-                        text.child(
-                            h_flex()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(cx.theme().warning)
-                                .child(icons::icon(icons::WARNING).size_3())
-                                .child(t("plugin_reads_folders")),
-                        )
-                    })
-                    .children(update_reaches.map(|warning| {
-                        h_flex()
-                            .gap_1()
-                            .text_xs()
-                            .text_color(cx.theme().warning)
-                            .child(icons::icon(icons::WARNING).size_3())
-                            .child(warning)
-                    })),
+                    .children(
+                        [
+                            (reads_library, "plugin_reads_library"),
+                            (reads_audio, "plugin_reads_audio"),
+                            (keeps_storage, "plugin_keeps_storage"),
+                            (controls_playback, "plugin_controls_playback"),
+                            (reads_folders, "plugin_reads_folders"),
+                        ]
+                        .into_iter()
+                        .filter(|(asks, _)| *asks)
+                        .map(|(_, key)| warning(t(key), cx)),
+                    )
+                    .children(update_reaches.map(|text| warning(text, cx))),
             )
             .when(working, |row| {
                 row.child(ui::hint(t("plugin_working"), cx).flex_shrink_0())
@@ -381,6 +336,16 @@ impl Plugins {
             .disabled(!idle);
         components::phone::touch_height(button, cx)
     }
+}
+
+fn warning(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    h_flex()
+        .items_start()
+        .gap_1()
+        .text_xs()
+        .text_color(cx.theme().warning)
+        .child(icons::icon(icons::WARNING).size_3().mt_0p5().flex_none())
+        .child(div().flex_1().min_w_0().child(text.into()))
 }
 
 /// An update is only ever a build of a plugin already on disk, even one an update waiting across a restart left unloaded.

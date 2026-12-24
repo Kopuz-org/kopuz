@@ -151,7 +151,7 @@ fn lyrics_view(
 ) -> api::LyricsView {
     let to_ms = |seconds: f64| (seconds.max(0.0) * 1000.0) as u64;
     let readings = |lines: &[String]| {
-        let readings = server::lyrics::romanize::romanize_lines_with_scripts(lines, scripts);
+        let readings = server::lyrics::romanize::romanize_lines(lines, scripts);
         if readings.iter().any(Option::is_some) {
             readings
         } else {
@@ -594,7 +594,8 @@ impl LibraryService {
         )
         .prefer_local(config.lyrics.prefer_local_lyrics)
         .prefer_word_sync(config.lyrics.prefer_word_synced_lyrics)
-        .providers(config.lyrics.lyrics_providers.clone());
+        .providers(config.lyrics.lyrics_providers.clone())
+        .find_sidecar();
         if let Some(server) = &sources.server {
             request = request.with_server(
                 Some(&server.url),
@@ -1299,6 +1300,53 @@ mod tests {
         assert!(stored.is_some_and(|lyrics| server::lyrics::has_word_timestamps(&lyrics)));
     }
 
+    #[tokio::test]
+    async fn an_lrc_added_or_edited_after_a_lookup_is_read() {
+        let (dir, library) = seeded_library().await;
+        let library = Arc::new(library);
+        let song = Track {
+            id: reader::TrackId::Local(dir.path().join("song.flac")),
+            ..track(9, "Ada")
+        };
+        library
+            .db
+            .upsert_tracks(&config::Source::default(), std::slice::from_ref(&song))
+            .await
+            .expect("seed");
+        let mut settings = config::Settings::default();
+        settings.lyrics.prefer_local_lyrics = true;
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices {
+                settings,
+                ..Default::default()
+            },
+        );
+        library.attach_session(session);
+        let key = song.id.key().into_owned();
+        let first_line = async || {
+            let view = library.lyrics(&key, None).await.ok()?;
+            Some(view.synced.first()?.text.clone())
+        };
+        let write = |words: &str, at: u64| {
+            let mut lrc = std::fs::File::create(dir.path().join("song.lrc")).expect("lrc");
+            std::io::Write::write_all(&mut lrc, format!("[00:01.00]{words}").as_bytes())
+                .expect("write");
+            lrc.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+                .expect("mtime");
+        };
+
+        assert_eq!(first_line().await, None);
+        write("added", 1_000);
+        assert_eq!(first_line().await.as_deref(), Some("added"));
+        write("edited", 2_000);
+        assert_eq!(first_line().await.as_deref(), Some("edited"));
+    }
+
     #[test]
     fn plain_lyrics_carry_one_reading_per_line() {
         let plain = server::lyrics::Lyrics::Plain("Привет\nhello".into());
@@ -1362,6 +1410,28 @@ mod tests {
             cover_cache,
         );
         (dir, service)
+    }
+
+    #[tokio::test]
+    async fn a_search_the_source_cannot_answer_keeps_its_own_error_code() {
+        let (_dir, library) = seeded_library().await;
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a free port");
+        let mut server = config::MusicServer::new("Plex".into(), format!("http://{closed}"));
+        server.service = config::MusicService::Plex;
+        server.access_token = Some("token".into());
+        server.user_id = Some("server".into());
+        let sources = Arc::new(server::sources::Sources {
+            active: config::Source::Server("plex".into()),
+            server: Some(server),
+            ..Default::default()
+        });
+
+        let error = crate::recovery::pinned_to(sources, || library.search("deep"))
+            .await
+            .expect_err("nothing listens there");
+        assert_eq!(error.code, api::ErrorCode::SourceUnreachable, "{error}");
     }
 
     #[tokio::test]

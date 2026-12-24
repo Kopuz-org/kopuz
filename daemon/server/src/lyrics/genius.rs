@@ -5,11 +5,12 @@ use serde::Deserialize;
 use std::time::{Duration, Instant};
 
 use super::title::{match_titles, search_title};
-use super::{Lyrics, ProviderReach, lyrics_match_score, word_overlap};
+use super::{
+    BROWSER_USER_AGENT, Lyrics, ProviderReach, best_scored, lyrics_match_score, send, word_overlap,
+};
 
 const SEARCH_URL: &str = "https://genius.com/api/search/multi";
 const GENIUS_TIMEOUT: Duration = Duration::from_secs(6);
-const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
 #[derive(Debug, Deserialize)]
 struct GeniusSearchResponse {
@@ -57,43 +58,23 @@ pub(super) async fn fetch_from_genius(
     let query = format!("{} {}", search_title(title), artist.trim());
     let started = Instant::now();
     let client = utils::http::client();
-    let search_resp = client
+    let request = client
         .get(SEARCH_URL)
         .query(&[("per_page", "5"), ("q", query.as_str())])
-        .header("User-Agent", USER_AGENT)
-        .timeout(GENIUS_TIMEOUT)
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::warn!(
-                target: "kopuz::lyrics",
-                "genius search failed={}",
-                error.without_url()
-            );
-            reach.unreachable();
-        })
-        .ok()?;
+        .header("User-Agent", BROWSER_USER_AGENT)
+        .timeout(GENIUS_TIMEOUT);
+    let search_resp = send(request, "genius search", reach).await?;
     if !search_resp.status().is_success() {
         return None;
     }
     let search: GeniusSearchResponse = search_resp.json().await.ok()?;
 
     let url = best_song_url(&search, artist, title)?;
-    let page_resp = client
+    let request = client
         .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .timeout(GENIUS_TIMEOUT)
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::warn!(
-                target: "kopuz::lyrics",
-                "genius page failed={}",
-                error.without_url()
-            );
-            reach.unreachable();
-        })
-        .ok()?;
+        .header("User-Agent", BROWSER_USER_AGENT)
+        .timeout(GENIUS_TIMEOUT);
+    let page_resp = send(request, "genius page", reach).await?;
     if !page_resp.status().is_success() {
         return None;
     }
@@ -112,15 +93,12 @@ pub(super) async fn fetch_from_genius(
 fn best_song_url(search: &GeniusSearchResponse, artist: &str, title: &str) -> Option<String> {
     let artist = main_artists(artist);
     let sections = &search.response.as_ref()?.sections;
-    sections
+    let scored = sections
         .iter()
         .filter(|section| section.kind == "song" || section.kind == "top_hit")
         .flat_map(|section| section.hits.iter())
         .filter_map(|hit| hit.result.as_ref())
-        .filter(|song| {
-            song.url.starts_with("https://genius.com/")
-                && (song.url.ends_with("-lyrics") || !song.artist_names.trim().is_empty())
-        })
+        .filter(|song| song.url.starts_with("https://genius.com/"))
         .filter_map(|song| {
             let title_match = match_titles(&song.title, title)?;
             let by = main_artists(&song.artist_names);
@@ -128,13 +106,8 @@ fn best_song_url(search: &GeniusSearchResponse, artist: &str, title: &str) -> Op
                 let rank = (title_match, lyrics_match_score(&by, &artist));
                 (rank, song.url.clone())
             })
-        })
-        // A tie goes to the earlier hit: Genius lists its best guess first.
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|(_, url)| url)
+        });
+    best_scored(scored).map(|(_, url)| url)
 }
 
 /// The artists without their guests, in ASCII so `周杰伦` is also found as `周杰倫 (Jay Chou)`.
@@ -143,7 +116,7 @@ fn main_artists(names: &str) -> String {
 }
 
 /// Extract plain lyrics from Genius HTML `data-lyrics-container="true"` div blocks.
-pub(super) fn extract_lyrics_from_html(html: &str) -> Option<String> {
+fn extract_lyrics_from_html(html: &str) -> Option<String> {
     const MARKER: &str = "data-lyrics-container=\"true\"";
     let mut blocks = Vec::new();
     let mut rest = html;

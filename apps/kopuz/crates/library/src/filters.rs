@@ -28,14 +28,19 @@ impl Filters {
         }
     }
 
-    /// Whether any chip is on; the search box is a chip for this purpose.
+    /// Whether any chip this facet offers is on; the search box is a chip for this purpose.
     pub fn is_narrowed(&self) -> bool {
+        let lit = |chip: Chip| match chip {
+            Chip::Favorites => self.favorites,
+            Chip::Downloaded => self.downloaded,
+            Chip::Genre => self.genre.is_some(),
+            Chip::Years => self.years.is_some(),
+            Chip::Folder => self.folder.is_some(),
+        };
         !self.search.trim().is_empty()
-            || self.favorites
-            || self.downloaded
-            || self.genre.is_some()
-            || self.years.is_some()
-            || self.folder.is_some()
+            || Chip::ALL
+                .iter()
+                .any(|chip| self.applies(*chip) && lit(*chip))
     }
 
     /// How many chips are lit, for the "clear all" control.
@@ -425,6 +430,20 @@ mod tests {
         let filters = Filters::decode("f=artists&what=3");
         assert_eq!(filters.facet, Facet::Artists);
         assert!(!filters.is_narrowed());
+    }
+
+    #[test]
+    fn a_chip_from_another_facet_narrows_nothing() {
+        let mut filters = Filters {
+            favorites: true,
+            genre: Some("Jazz".into()),
+            ..Filters::on(Facet::Albums)
+        };
+        assert!(filters.is_narrowed());
+        filters.facet = Facet::Artists;
+        assert!(!filters.is_narrowed());
+        filters.search = "miles".into();
+        assert!(filters.is_narrowed());
     }
 
     #[test]

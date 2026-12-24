@@ -685,7 +685,14 @@ fn is_sensitive_key(key: &str) -> bool {
             | "client_secret"
             | "clientsecret"
             | "email"
+            | "x-plex-token"
     )
+}
+
+/// Subsonic signs a URL with single letters, which mean nothing outside a query string.
+pub(crate) fn is_sensitive_query_key(key: &str) -> bool {
+    let key = percent_encoding::percent_decode_str(key).decode_utf8_lossy();
+    matches!(key.as_ref(), "p" | "t" | "s" | "u") || is_sensitive_key(&key)
 }
 
 fn scrub_sensitive_kv(input: &str) -> String {
@@ -703,24 +710,23 @@ fn scrub_sensitive_kv(input: &str) -> String {
             {
                 key_end += 1;
             }
-            if key_end > key_start && key_end < bytes.len() && bytes[key_end] == b'=' {
-                let raw_key = &input[key_start..key_end];
-                let decoded_key = percent_encoding::percent_decode_str(raw_key).decode_utf8_lossy();
-                let subsonic = matches!(decoded_key.as_ref(), "p" | "t" | "s" | "u");
-                if subsonic || is_sensitive_key(decoded_key.as_ref()) {
-                    let val_start = key_end + 1;
-                    let mut val_end = val_start;
-                    while val_end < bytes.len()
-                        && !bytes[val_end].is_ascii_whitespace()
-                        && !matches!(bytes[val_end], b'&' | b'"' | b'\'' | b'#' | b'<' | b'>')
-                    {
-                        val_end += 1;
-                    }
-                    out.push_str(&input[i..=key_end]);
-                    out.push_str("[REDACTED]");
-                    i = val_end;
-                    continue;
+            if key_end > key_start
+                && key_end < bytes.len()
+                && bytes[key_end] == b'='
+                && is_sensitive_query_key(&input[key_start..key_end])
+            {
+                let val_start = key_end + 1;
+                let mut val_end = val_start;
+                while val_end < bytes.len()
+                    && !bytes[val_end].is_ascii_whitespace()
+                    && !matches!(bytes[val_end], b'&' | b'"' | b'\'' | b'#' | b'<' | b'>')
+                {
+                    val_end += 1;
                 }
+                out.push_str(&input[i..=key_end]);
+                out.push_str("[REDACTED]");
+                i = val_end;
+                continue;
             }
         }
 
@@ -1072,6 +1078,7 @@ mod tests {
         let raw = "\
 2026-12-22 INFO loading /home/alice/Music/track.flac and C:\\Users\\Bob\\Downloads\\a.mp3
 2026-12-22 WARN url https://alice:hunter2@media.example.org/rest/stream?u=alice&p=enc:deadbeef&t=abc&s=salt123&id=42
+2026-12-22 WARN url http://nas:32400/library/parts/7/1/a.flac?X-Plex-Token=plex456&x=1
 2026-12-22 WARN Authorization: Bearer super-secret-token-123
 2026-12-22 WARN Cookie: SAPISID=xyz; SID=abc
 2026-12-22 WARN token=my_secret_value {\"password\":\"p@ss\",\"refresh_token\":\"rt_999\"}
@@ -1095,6 +1102,10 @@ mod tests {
         assert!(
             !scrubbed.contains("salt123"),
             "subsonic s param leaked: {scrubbed}"
+        );
+        assert!(
+            !scrubbed.contains("plex456"),
+            "plex token leaked: {scrubbed}"
         );
         assert!(
             !scrubbed.contains("super-secret-token-123"),

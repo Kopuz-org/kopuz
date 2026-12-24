@@ -7,6 +7,7 @@ use gpui_kit::{
     Window, div,
 };
 
+use crate::bidi::wrapped;
 use crate::{icons, style};
 
 /// How loud a section's title is.
@@ -160,7 +161,7 @@ impl RenderOnce for SectionHeading {
                         .text_sm()
                         .font_weight(FontWeight::NORMAL)
                         .text_color(style::ink(style::TEXT_SECONDARY, cx))
-                        .child(strapline),
+                        .child(wrapped(strapline)),
                 )
             })
     }

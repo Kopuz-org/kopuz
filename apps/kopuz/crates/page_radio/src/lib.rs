@@ -27,7 +27,7 @@ const RESULTS: u32 = 60;
 /// A directory row under a search that is still running dims to this.
 const STALE_OPACITY: f32 = 0.55;
 
-// `max-w-sm w-full`: the directory search box.
+// `max-w-sm`: the directory search box.
 fn search_width() -> gpui_kit::Rems {
     rems(24.)
 }
@@ -666,7 +666,8 @@ impl Render for Radio {
         if ::theme::mobile::is_compact(cx) {
             return self.phone(cx).into_any_element();
         }
-        let search = self.search(cx).w_full().max_w(search_width()).min_w_0();
+        // The header sizes its actions to their content, so a relative width would leave only the icon.
+        let search = self.search(cx).w(search_width());
         components::page()
             .child(
                 div().w_full().mb_8().child(

@@ -14,13 +14,14 @@ use std::borrow::Cow;
 #[cfg(not(target_os = "android"))]
 use std::sync::{Mutex, MutexGuard};
 #[cfg(not(target_os = "android"))]
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[cfg(not(target_os = "android"))]
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(10);
 
+/// The IPC opcode Discord answers with a pong.
 #[cfg(not(target_os = "android"))]
-const LISTEN_LABEL: &str = "Listen on Kopuz";
+const PING: u8 = 3;
 
 /// All fields of a Discord Listening activity update.
 #[derive(Debug, Clone, Default)]
@@ -243,7 +244,15 @@ impl Presence {
 
     pub fn tick(&self) {
         let mut inner = self.lock();
-        if inner.client.is_some() || inner.last_activity.is_none() {
+        // A Discord that quit is only noticed by writing to it.
+        if let Some(client) = inner.client.as_mut() {
+            match client.send(serde_json::json!({}), PING) {
+                Ok(()) => return,
+                Err(error) => tracing::debug!("Discord IPC connection lost: {error}"),
+            }
+            inner.client = None;
+        }
+        if inner.last_activity.is_none() {
             return;
         }
         if let Some(at) = inner.next_retry
@@ -292,76 +301,6 @@ impl Presence {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_now_playing(
-        &self,
-        title: &str,
-        artist: &str,
-        album: &str,
-        elapsed_secs: u64,
-        duration_secs: u64,
-        cover_url: Option<&str>,
-        listen_url: Option<&str>,
-        source: Option<&str>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
-
-        let start_time = now - elapsed_secs as i64;
-        let end_time = start_time + duration_secs as i64;
-
-        let timestamps = if duration_secs == u64::MAX {
-            (start_time, None)
-        } else {
-            (start_time, Some(end_time))
-        };
-
-        let name = source.map(|s| format!("Kopuz - on {s}"));
-        let buttons = listen_url
-            .map(|url| vec![(LISTEN_LABEL, url)])
-            .unwrap_or_default();
-        self.set_activity(ActivityUpdate {
-            details: title,
-            state: artist,
-            name: name.as_deref(),
-            name_in_status: false,
-            timestamps: Some(timestamps),
-            large_image: cover_url,
-            large_text: cover_url.map(|_| album),
-            small_image: None,
-            small_text: None,
-            buttons,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_paused(
-        &self,
-        title: &str,
-        artist: &str,
-        album: &str,
-        cover_url: Option<&str>,
-        listen_url: Option<&str>,
-        source: Option<&str>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let state = format!("{artist} • Paused");
-        let name = source.map(|s| format!("Kopuz - on {s}"));
-        let buttons = listen_url
-            .map(|url| vec![(LISTEN_LABEL, url)])
-            .unwrap_or_default();
-        self.set_activity(ActivityUpdate {
-            details: title,
-            state: &state,
-            name: name.as_deref(),
-            name_in_status: false,
-            timestamps: None,
-            large_image: cover_url,
-            large_text: cover_url.map(|_| album),
-            small_image: None,
-            small_text: None,
-            buttons,
-        })
-    }
-
     pub fn clear_activity(&self) -> Result<(), Box<dyn std::error::Error>> {
         let mut inner = self.lock();
         inner.last_activity = None;
@@ -401,34 +340,6 @@ impl Presence {
     pub fn set_activity(
         &self,
         _update: ActivityUpdate<'_>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_now_playing(
-        &self,
-        _title: &str,
-        _artist: &str,
-        _album: &str,
-        _elapsed_secs: u64,
-        _duration_secs: u64,
-        _cover_url: Option<&str>,
-        _listen_url: Option<&str>,
-        _source: Option<&str>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_paused(
-        &self,
-        _title: &str,
-        _artist: &str,
-        _album: &str,
-        _cover_url: Option<&str>,
-        _listen_url: Option<&str>,
-        _source: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     }
@@ -502,7 +413,10 @@ mod reconnect_tests {
         assert!(presence.lock().client.is_none());
         assert!(
             presence
-                .set_now_playing("First Song", "Artist", "Album", 30, 180, None, None, None)
+                .set_activity(ActivityUpdate {
+                    details: "First Song",
+                    ..Default::default()
+                })
                 .is_err()
         );
         assert!(presence.lock().last_activity.is_some());
@@ -520,24 +434,27 @@ mod reconnect_tests {
         server.join().expect("server thread");
         assert!(presence.lock().client.is_some());
 
-        let server = serve_one(listener, tx);
+        let server = serve_one(listener.try_clone().expect("clone listener"), tx.clone());
         presence
-            .set_now_playing(
-                "Second Song",
-                "Artist",
-                "Album",
-                0,
-                200,
-                None,
-                Some("https://kopuz.moe/j#1/ytmusic/p0/abc"),
-                None,
-            )
+            .set_activity(ActivityUpdate {
+                details: "Second Song",
+                buttons: vec![("Listen on Kopuz", "https://kopuz.moe/j#1/ytmusic/p0/abc")],
+                ..Default::default()
+            })
             .expect("update resent over new connection");
         let payload = rx
             .recv_timeout(Duration::from_secs(5))
             .expect("activity resent after reconnect");
         assert!(payload.contains("Second Song"));
         assert!(payload.contains("Listen on Kopuz"));
+        server.join().expect("server thread");
+
+        let server = serve_one(listener, tx);
+        presence.tick();
+        let payload = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("activity restored once Discord is back");
+        assert!(payload.contains("Second Song"));
         server.join().expect("server thread");
 
         let _ = std::fs::remove_dir_all(&dir);

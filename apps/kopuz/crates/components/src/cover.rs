@@ -275,6 +275,10 @@ impl RenderOnce for Cover {
                         .opacity(shown)
                         .size(drawn)
                         .flex_shrink_0()
+                        // The fallback is laid out inside the picture, where the frame does not centre it.
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         // The frame's mask is a rect, so the picture rounds its own corners.
                         .rounded(zoomed_radius(radius, (drawn - self.size) / 2.))
                         .object_fit(ObjectFit::Cover)

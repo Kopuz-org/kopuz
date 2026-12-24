@@ -1,19 +1,12 @@
-//! Equalizer APO `.txt` profile import/export and shared biquad DSP math.
-//!
-//! Shared across the daemon DSP engine (`daemon/player`) and frontends
-//! (`apps/kopuz`) so the live frequency-response curve matches the exact
-//! biquad transfer function applied on the audio thread.
+//! Equalizer APO `.txt` import and export, and the biquad math the daemon plays and a frontend draws.
 
 use std::f64::consts::PI;
 
-use crate::{
-    EQ_GRAPHIC_FREQUENCIES, EQ_GRAPHIC_Q, EQ_MAX_PARAMETRIC_BANDS, EqFilterKind, EqualizerSettings,
-    ParametricBand,
-};
+use crate::{EQ_MAX_PARAMETRIC_BANDS, EqFilterKind, EqualizerSettings, ParametricBand};
 
-pub const BASS_SHELF_HZ: f32 = 105.0;
-pub const TREBLE_SHELF_HZ: f32 = 8_000.0;
-pub const TONE_SHELF_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
+const BASS_SHELF_HZ: f32 = 105.0;
+const TREBLE_SHELF_HZ: f32 = 8_000.0;
+const TONE_SHELF_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 /// Normalized `f64` Direct Form II Transposed biquad coefficients (`a0 = 1`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,21 +54,14 @@ impl BiquadCoeffs {
 }
 
 /// Convert octave bandwidth (`BW Oct`) into quality factor `Q`.
-pub fn q_from_bandwidth_octaves(octaves: f32) -> f32 {
+fn q_from_bandwidth_octaves(octaves: f32) -> f32 {
     let bw = f64::from(octaves.clamp(0.05, 8.0));
     let q = 1.0 / (2.0 * (0.5 * std::f64::consts::LN_2 * bw).sinh());
     (q as f32).clamp(0.1, 24.0)
 }
 
-/// Convert quality factor `Q` into octave bandwidth (`BW Oct`).
-pub fn bandwidth_octaves_from_q(q: f32) -> f32 {
-    let q = f64::from(q.clamp(0.1, 24.0));
-    let bw = (2.0 / std::f64::consts::LN_2) * (1.0 / (2.0 * q)).asinh();
-    bw as f32
-}
-
 /// Robert Bristow-Johnson Audio EQ Cookbook coefficients in double precision.
-pub fn biquad_coefficients(
+fn biquad_coefficients(
     sample_rate: u32,
     kind: EqFilterKind,
     frequency: f32,
@@ -88,7 +74,7 @@ pub fn biquad_coefficients(
     let fs = f64::from(sample_rate);
     let f0 = f64::from(frequency);
     let gain_db = gain_db.clamp(-48.0, 48.0);
-    if fs <= 0.0 || f0 <= 0.0 || f0 >= fs * 0.49 {
+    if f0 <= 0.0 || f0 >= fs * 0.49 {
         return BiquadCoeffs::identity();
     }
     if matches!(
@@ -172,87 +158,48 @@ pub fn biquad_coefficients(
         ),
     };
 
-    let inv_a0 = if a0.abs() < 1e-12 { 1.0 } else { 1.0 / a0 };
     BiquadCoeffs {
-        b0: b0 * inv_a0,
-        b1: b1 * inv_a0,
-        b2: b2 * inv_a0,
-        a1: a1 * inv_a0,
-        a2: a2 * inv_a0,
+        b0: b0 / a0,
+        b1: b1 / a0,
+        b2: b2 / a0,
+        a1: a1 / a0,
+        a2: a2 / a0,
     }
 }
 
-/// Active biquad stages for `settings` (either 10 graphic bands or up to 20
-/// parametric bands, plus Bass and Treble tone shelves).
+/// The bass and treble shelves layered on the curve.
+fn tone_shelves(settings: &EqualizerSettings) -> [ParametricBand; 2] {
+    [
+        (EqFilterKind::LowShelf, BASS_SHELF_HZ, settings.bass_db),
+        (EqFilterKind::HighShelf, TREBLE_SHELF_HZ, settings.treble_db),
+    ]
+    .map(|(kind, frequency, gain_db)| ParametricBand {
+        enabled: true,
+        kind,
+        frequency,
+        gain_db,
+        q: TONE_SHELF_Q,
+    })
+}
+
+/// Active biquad stages for `settings`: the curve's bands, then the tone shelves.
 pub fn active_biquads(settings: &EqualizerSettings, sample_rate: u32) -> Vec<BiquadCoeffs> {
-    let mut stages = Vec::with_capacity(EQ_MAX_PARAMETRIC_BANDS + 2);
-    if settings.parametric_mode {
-        for band in settings
-            .parametric_bands
-            .iter()
-            .take(EQ_MAX_PARAMETRIC_BANDS)
-        {
-            if !band.enabled {
-                continue;
-            }
-            let coeffs =
-                biquad_coefficients(sample_rate, band.kind, band.frequency, band.gain_db, band.q);
-            if !coeffs.is_identity() {
-                stages.push(coeffs);
-            }
-        }
-    } else {
-        let resolved = settings.resolved_bands();
-        for ((&freq, &q), gain) in EQ_GRAPHIC_FREQUENCIES
-            .iter()
-            .zip(&EQ_GRAPHIC_Q)
-            .zip(resolved)
-        {
-            let coeffs = biquad_coefficients(sample_rate, EqFilterKind::Peak, freq, gain, q);
-            if !coeffs.is_identity() {
-                stages.push(coeffs);
-            }
-        }
-    }
-    if settings.bass_db.abs() >= 0.01 {
-        let coeffs = biquad_coefficients(
-            sample_rate,
-            EqFilterKind::LowShelf,
-            BASS_SHELF_HZ,
-            settings.bass_db,
-            TONE_SHELF_Q,
-        );
-        if !coeffs.is_identity() {
-            stages.push(coeffs);
-        }
-    }
-    if settings.treble_db.abs() >= 0.01 {
-        let coeffs = biquad_coefficients(
-            sample_rate,
-            EqFilterKind::HighShelf,
-            TREBLE_SHELF_HZ,
-            settings.treble_db,
-            TONE_SHELF_Q,
-        );
-        if !coeffs.is_identity() {
-            stages.push(coeffs);
-        }
-    }
-    stages
+    settings
+        .curve_bands()
+        .into_iter()
+        .take(EQ_MAX_PARAMETRIC_BANDS)
+        .chain(tone_shelves(settings))
+        .filter(|band| band.enabled)
+        .map(|band| {
+            biquad_coefficients(sample_rate, band.kind, band.frequency, band.gain_db, band.q)
+        })
+        .filter(|coeffs| !coeffs.is_identity())
+        .collect()
 }
 
-/// Peak positive boost (in dB, >= 0) from 20 Hz up for `stages`.
-pub fn peak_boost_db(stages: &[BiquadCoeffs], sample_rate: u32) -> f32 {
-    peak_boost_db_with_centers(stages, sample_rate, &[])
-}
-
-/// Like [`peak_boost_db`], also sampling explicit filter center frequencies so
-/// narrow high-Q boosts between log-grid points are not underestimated.
-pub fn peak_boost_db_with_centers(
-    stages: &[BiquadCoeffs],
-    sample_rate: u32,
-    centers: &[f32],
-) -> f32 {
+/// Peak positive boost (in dB, >= 0) from 20 Hz up for `stages`, also sampled at
+/// `centers` so a narrow boost between two grid points is not missed.
+fn peak_boost_db(stages: &[BiquadCoeffs], sample_rate: u32, centers: &[f32]) -> f32 {
     if stages.is_empty() || sample_rate == 0 {
         return 0.0;
     }
@@ -295,17 +242,18 @@ pub fn auto_headroom_db(settings: &EqualizerSettings, sample_rate: u32) -> f32 {
 
 /// Peak positive boost of the whole curve, preamp aside.
 pub fn curve_peak_db(settings: &EqualizerSettings, sample_rate: u32) -> f32 {
-    let centers: Vec<f32> = match settings.parametric_mode {
-        true => settings
-            .parametric_bands
-            .iter()
-            .filter(|band| band.enabled)
-            .map(|band| band.frequency)
-            .collect(),
-        false => EQ_GRAPHIC_FREQUENCIES.to_vec(),
-    };
     let stages = active_biquads(settings, sample_rate);
-    peak_boost_db_with_centers(&stages, sample_rate, &centers)
+    peak_boost_db(&stages, sample_rate, &band_centers(settings))
+}
+
+/// Where the bands in use sit, which a sampled curve must include to show a narrow one.
+pub fn band_centers(settings: &EqualizerSettings) -> Vec<f32> {
+    settings
+        .curve_bands()
+        .into_iter()
+        .filter(|band| band.enabled)
+        .map(|band| band.frequency)
+        .collect()
 }
 
 /// Exact combined frequency response (in dB) for each frequency in `frequencies`,
@@ -332,8 +280,11 @@ pub fn frequency_response_db(
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApoProfile {
     pub preamp_db: f32,
+    /// The tone shelves an export leads with, told apart only when they would push a band past the limit.
+    pub bass_db: f32,
+    pub treble_db: f32,
     pub bands: Vec<ParametricBand>,
-    /// Lines that shape the sound but were left out: unknown filters, per-channel sections, bands past the limit.
+    /// Lines that shape the sound but were left out: unknown filters, sections for one channel or a further device, bands past the limit.
     pub skipped: usize,
 }
 
@@ -347,22 +298,30 @@ const APO_UNSUPPORTED: [&str; 6] = [
     "LoudnessCorrection:",
 ];
 
-/// Parse an Equalizer APO / AutoEQ / REW `.txt` configuration string.
-pub fn parse_equalizer_apo(text: &str) -> Result<ApoProfile, String> {
+/// Parse an Equalizer APO / AutoEQ / REW `.txt` configuration string, `None` when it has no preamp or filter to use.
+pub fn parse_equalizer_apo(text: &str) -> Option<ApoProfile> {
     let mut preamp_db = 0.0_f32;
     let mut bands = Vec::new();
     let mut skipped = 0;
     let mut found = false;
     let mut all_channels = true;
+    let mut device = None;
+    let mut device_plays = true;
 
     for raw_line in text.trim_start_matches('\u{FEFF}').lines() {
         let line = raw_line.split('#').next().unwrap_or("").trim();
-        if let Some(rest) = strip_prefix_ci(line, "Channel:") {
-            all_channels = rest.trim().eq_ignore_ascii_case("all");
+        if let Some(rest) = strip_prefix_ci(line, "Device:") {
+            // Each device has a curve of its own, so only the first one named is taken.
+            let name = rest.trim();
+            device_plays = name.eq_ignore_ascii_case("all") || *device.get_or_insert(name) == name;
+        } else if let Some(rest) = strip_prefix_ci(line, "Channel:") {
+            if device_plays {
+                all_channels = rest.trim().eq_ignore_ascii_case("all");
+            }
         } else if let Some(rest) = strip_prefix_ci(line, "Preamp:") {
             match rest.split_whitespace().next().and_then(apo_number) {
                 // Equalizer APO adds up every preamp line.
-                Some(value) if all_channels => {
+                Some(value) if device_plays && all_channels => {
                     preamp_db += value;
                     found = true;
                 }
@@ -379,7 +338,7 @@ pub fn parse_equalizer_apo(text: &str) -> Result<ApoProfile, String> {
                 continue;
             }
             match parse_apo_filter(body) {
-                Some(band) if all_channels => {
+                Some(band) if device_plays && all_channels => {
                     bands.push(band);
                     found = true;
                 }
@@ -394,23 +353,42 @@ pub fn parse_equalizer_apo(text: &str) -> Result<ApoProfile, String> {
     }
 
     if !found {
-        return Err("no Equalizer APO preamp or filter lines found".to_string());
+        return None;
     }
+    let [bass_db, treble_db] = [
+        (EqFilterKind::LowShelf, BASS_SHELF_HZ),
+        (EqFilterKind::HighShelf, TREBLE_SHELF_HZ),
+    ]
+    .map(|(kind, frequency)| {
+        let leads = bands.first().is_some_and(|band: &ParametricBand| {
+            band.enabled
+                && band.kind == kind
+                && band.frequency == frequency
+                && (band.q - TONE_SHELF_Q).abs() < 1e-3
+                && band.gain_db.abs() <= 12.0
+        });
+        match leads && bands.len() > EQ_MAX_PARAMETRIC_BANDS {
+            true => bands.remove(0).gain_db,
+            false => 0.0,
+        }
+    });
     // A filter that is off must not push out one that is on.
     if bands.len() > EQ_MAX_PARAMETRIC_BANDS {
-        bands.retain(|band: &ParametricBand| band.enabled);
+        bands.retain(|band| band.enabled);
         skipped += bands.len().saturating_sub(EQ_MAX_PARAMETRIC_BANDS);
         bands.truncate(EQ_MAX_PARAMETRIC_BANDS);
     }
-    Ok(ApoProfile {
+    Some(ApoProfile {
         preamp_db: preamp_db.clamp(-24.0, 24.0),
+        bass_db,
+        treble_db,
         bands,
         skipped,
     })
 }
 
 /// A number as APO, REW or Peace writes it: `-6.4`, `-6,4`, `1,000.5`, or with its unit glued on (`-6.4dB`).
-fn apo_number(token: &str) -> Option<f32> {
+pub fn apo_number(token: &str) -> Option<f32> {
     let digits = ["db", "hz"]
         .iter()
         .find_map(|unit| {
@@ -426,7 +404,7 @@ fn apo_number(token: &str) -> Option<f32> {
 }
 
 /// A frequency, where `12,500` groups thousands unless that lies past any audible one, as in `63,500`.
-fn apo_frequency(token: &str) -> Option<f32> {
+pub fn apo_frequency(token: &str) -> Option<f32> {
     let grouped = token
         .split_once(',')
         .filter(|(_, rest)| rest.bytes().take_while(u8::is_ascii_digit).count() == 3)
@@ -442,7 +420,8 @@ fn parse_apo_filter(body: &str) -> Option<ParametricBand> {
         "OFF" => false,
         _ => return None,
     };
-    let kind = match tokens.get(1)?.to_ascii_uppercase().as_str() {
+    let code = tokens.get(1)?.to_ascii_uppercase();
+    let kind = match code.as_str() {
         "PK" | "PEQ" | "MODAL" => EqFilterKind::Peak,
         "LS" | "LSC" | "LSQ" => EqFilterKind::LowShelf,
         "HS" | "HSC" | "HSQ" => EqFilterKind::HighShelf,
@@ -462,7 +441,7 @@ fn parse_apo_filter(body: &str) -> Option<ParametricBand> {
     };
     let frequency = value("Fc", apo_frequency)??;
     let gain_db = match value("Gain", apo_number) {
-        Some(value) => value?,
+        Some(value) => value?.clamp(-24.0, 24.0),
         None => 0.0,
     };
     let bandwidth = tokens
@@ -473,24 +452,31 @@ fn parse_apo_filter(body: &str) -> Option<ParametricBand> {
     let slope = matches!(kind, EqFilterKind::LowShelf | EqFilterKind::HighShelf)
         .then(|| tokens.get(2).copied().and_then(apo_number))
         .flatten();
-    let q = match (value("Q", apo_number), bandwidth, slope) {
+    let given_q = value("Q", apo_number);
+    let q = match (given_q, bandwidth, slope) {
         (Some(q), _, _) => q?,
         (None, Some(octaves), _) => q_from_bandwidth_octaves(octaves?),
         (None, None, Some(slope)) => shelf_q_from_slope(slope, gain_db),
         _ => match kind {
-            EqFilterKind::Peak
-            | EqFilterKind::Notch
-            | EqFilterKind::BandPass
-            | EqFilterKind::AllPass => 1.41,
+            // Equalizer APO defaults to 30, past the highest Q a band can hold.
+            EqFilterKind::Notch => 24.0,
+            EqFilterKind::Peak | EqFilterKind::AllPass => 1.41,
             _ => TONE_SHELF_Q,
         },
+    }
+    .clamp(0.1, 24.0);
+    // The Fc of a plain LS or HS with a slope or Q is the corner; LSC and HSC give the centre.
+    let from_corner = match (code.as_str(), given_q.is_some() || slope.is_some()) {
+        ("LS", true) => shelf_center_factor(q, gain_db),
+        ("HS", true) => shelf_center_factor(q, gain_db).recip(),
+        _ => 1.0,
     };
     Some(ParametricBand {
         enabled,
         kind,
-        frequency: frequency.clamp(10.0, 24_000.0),
-        gain_db: gain_db.clamp(-24.0, 24.0),
-        q: q.clamp(0.1, 24.0),
+        frequency: (frequency * from_corner).clamp(10.0, 24_000.0),
+        gain_db,
+        q,
     })
 }
 
@@ -499,6 +485,13 @@ fn shelf_q_from_slope(db_per_octave: f32, gain_db: f32) -> f32 {
     let a = 10.0_f32.powf(gain_db / 40.0);
     let s = (db_per_octave / 12.0).clamp(0.05, 1.0);
     ((a + 1.0 / a) * (1.0 / s - 1.0) + 2.0).sqrt().recip()
+}
+
+/// How far a shelf's centre lies from its corner, as Equalizer APO works it out from the slope behind `q`.
+fn shelf_center_factor(q: f32, gain_db: f32) -> f32 {
+    let a = 10.0_f32.powf(gain_db / 40.0);
+    let inverse_s = (1.0 / (q * q) - 2.0) / (a + 1.0 / a) + 1.0;
+    10.0_f32.powf(gain_db.abs() / 80.0 * inverse_s)
 }
 
 fn strip_prefix_ci<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
@@ -521,42 +514,11 @@ pub fn export_equalizer_apo(settings: &EqualizerSettings) -> String {
     out.push_str("# Exported by Kopuz\n");
     out.push_str(&format!("Preamp: {preamp_db:.2} dB\n"));
 
-    let mut bands: Vec<ParametricBand> = Vec::new();
-    if settings.bass_db.abs() >= 0.01 {
-        bands.push(ParametricBand {
-            enabled: true,
-            kind: EqFilterKind::LowShelf,
-            frequency: BASS_SHELF_HZ,
-            gain_db: settings.bass_db,
-            q: TONE_SHELF_Q,
-        });
-    }
-    if settings.treble_db.abs() >= 0.01 {
-        bands.push(ParametricBand {
-            enabled: true,
-            kind: EqFilterKind::HighShelf,
-            frequency: TREBLE_SHELF_HZ,
-            gain_db: settings.treble_db,
-            q: TONE_SHELF_Q,
-        });
-    }
-    if settings.parametric_mode {
-        bands.extend(settings.parametric_bands.iter().cloned());
-    } else {
-        bands.extend(
-            EQ_GRAPHIC_FREQUENCIES
-                .iter()
-                .zip(&EQ_GRAPHIC_Q)
-                .zip(settings.resolved_bands())
-                .map(|((&frequency, &q), gain_db)| ParametricBand {
-                    enabled: true,
-                    kind: EqFilterKind::Peak,
-                    frequency,
-                    gain_db,
-                    q,
-                }),
-        );
-    }
+    let bands: Vec<ParametricBand> = tone_shelves(settings)
+        .into_iter()
+        .filter(|shelf| shelf.gain_db.abs() >= 0.01)
+        .chain(settings.curve_bands())
+        .collect();
 
     for (index, band) in bands.iter().take(EQ_MAX_PARAMETRIC_BANDS + 2).enumerate() {
         let state = if band.enabled { "ON" } else { "OFF" };
@@ -672,6 +634,25 @@ Filter 6: ON NO Fc 60 Hz Q 10.0
     }
 
     #[test]
+    fn only_the_first_device_is_imported() {
+        let parsed = parse(
+            "Preamp: -1 dB\n\
+             Device: Headphones\n\
+             Preamp: -6 dB\n\
+             Filter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\n\
+             Device: Speakers\n\
+             Channel: L\n\
+             Preamp: -4 dB\n\
+             Filter 2: ON PK Fc 200 Hz Gain 1 dB Q 1\n\
+             Device: all\n\
+             Filter 3: ON PK Fc 300 Hz Gain 1 dB Q 1\n",
+        );
+        let kept: Vec<f32> = parsed.bands.iter().map(|band| band.frequency).collect();
+        assert_eq!(kept, [100.0, 300.0]);
+        assert_eq!((parsed.preamp_db, parsed.skipped), (-7.0, 2));
+    }
+
+    #[test]
     fn filters_that_are_off_make_room_for_those_that_are_on() {
         let line =
             |state: &str, hz: usize| format!("Filter: {state} PK Fc {hz} Hz Gain 1 dB Q 1\n");
@@ -690,6 +671,13 @@ Filter 6: ON NO Fc 60 Hz Q 10.0
     }
 
     #[test]
+    fn a_filter_without_a_q_is_as_wide_as_equalizer_apo_plays_it() {
+        let parsed = parse("Filter 1: ON NO Fc 50 Hz\nFilter 2: ON BP Fc 1000 Hz\n");
+        assert_eq!(parsed.bands[0].q, 24.0);
+        assert_eq!(parsed.bands[1].q, TONE_SHELF_Q);
+    }
+
+    #[test]
     fn a_shelf_slope_sets_its_q() {
         let parsed = parse(
             "Filter 1: ON LSC 12 dB Fc 100 Hz Gain 6 dB\n\
@@ -697,6 +685,23 @@ Filter 6: ON NO Fc 60 Hz Q 10.0
         );
         assert!((parsed.bands[0].q - TONE_SHELF_Q).abs() < 1e-3);
         assert!(parsed.bands[1].q < 0.6, "{}", parsed.bands[1].q);
+    }
+
+    #[test]
+    fn a_plain_shelf_with_a_slope_or_q_is_given_by_its_corner() {
+        let parsed = parse(
+            "Filter 1: ON LS 6dB Fc 100 Hz Gain 6 dB\n\
+             Filter 2: ON HS 6dB Fc 1000 Hz Gain -6 dB\n\
+             Filter 3: ON LS Fc 100 Hz Gain 12 dB Q 0.7071\n\
+             Filter 4: ON LSC 6dB Fc 100 Hz Gain 6 dB\n\
+             Filter 5: ON LS Fc 100 Hz Gain 6 dB\n",
+        );
+        let centers: Vec<f32> = parsed
+            .bands
+            .iter()
+            .map(|band| band.frequency.round())
+            .collect();
+        assert_eq!(centers, [141.0, 708.0, 141.0, 100.0, 100.0]);
     }
 
     #[test]
@@ -734,13 +739,42 @@ Filter 6: ON NO Fc 60 Hz Q 10.0
     }
 
     #[test]
+    fn a_full_curve_with_tone_shelves_comes_back_whole() {
+        let band = |n: usize| ParametricBand {
+            enabled: n != 3,
+            frequency: 100.0 * (n + 1) as f32,
+            gain_db: -1.0,
+            ..Default::default()
+        };
+        for (bass_db, treble_db) in [(2.0, 0.0), (0.0, -3.0), (2.0, -3.0), (0.0, 0.0)] {
+            let settings = EqualizerSettings {
+                parametric_mode: true,
+                parametric_bands: (0..EQ_MAX_PARAMETRIC_BANDS).map(band).collect(),
+                bass_db,
+                treble_db,
+                ..Default::default()
+            };
+            let parsed = parse(&export_equalizer_apo(&settings));
+            assert_eq!(parsed.bands, settings.parametric_bands);
+            assert_eq!((parsed.bass_db, parsed.treble_db), (bass_db, treble_db));
+            assert_eq!(parsed.skipped, 0);
+        }
+    }
+
+    #[test]
+    fn shelves_that_fit_stay_in_the_curve() {
+        let parsed = parse("Filter 1: ON LSC Fc 105.0 Hz Gain 2.00 dB Q 0.707\n");
+        assert_eq!((parsed.bands.len(), parsed.bass_db), (1, 0.0));
+    }
+
+    #[test]
     fn the_peak_of_a_steep_or_high_shelf_is_found() {
         for (kind, frequency, q, peak) in [
             (EqFilterKind::HighShelf, 19_000.0, 0.7, 12.0),
             (EqFilterKind::LowShelf, 100.0, 8.0, 27.6),
         ] {
             let stage = biquad_coefficients(48_000, kind, frequency, 12.0, q);
-            let found = peak_boost_db(&[stage], 48_000);
+            let found = peak_boost_db(&[stage], 48_000, &[]);
             assert!((found - peak).abs() < 0.2, "{kind:?}: {found} of {peak}");
         }
     }

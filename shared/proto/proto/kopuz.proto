@@ -64,6 +64,7 @@ service Kopuz {
   // Only requested when the listener enables SponsorBlock.
   rpc GetSponsorSegments(TrackRef) returns (SponsorSegments);
   rpc GetAlbumWebUrl(AlbumWebUrlRequest) returns (WebUrl);
+  rpc GetShareLink(ShareLinkRequest) returns (ShareLink);
   rpc GetCatalog(CatalogRequest) returns (CatalogPage);
   rpc GetCatalogDetail(CatalogDetailRequest) returns (CatalogDetail);
   rpc GetForYou(GetForYouRequest) returns (ForYou);
@@ -599,7 +600,6 @@ enum OutputMode {
   OUTPUT_MODE_WASAPI_EXCLUSIVE = 2;
   OUTPUT_MODE_CORE_AUDIO_HOG = 3;
   OUTPUT_MODE_ALSA_HARDWARE = 4;
-  OUTPUT_MODE_ANDROID_EXCLUSIVE = 5;
 }
 
 message SignalPath {
@@ -1026,6 +1026,18 @@ message WebUrl {
   optional string url = 1;
 }
 
+message ShareLinkRequest {
+  // Track or Album.
+  CatalogItemKind kind = 1;
+  // The track's key or the album's id.
+  string id = 2;
+}
+
+// A kopuz:// link, for OpenListenLink on another install.
+message ShareLink {
+  string url = 1;
+}
+
 message RefreshArtistArtworkRequest {
   reserved 1; // were names, now keys
   repeated string keys = 2;
@@ -1220,6 +1232,8 @@ message SourceCapabilities {
   bool artist_radio = 41;
   // A mix of several tracks.
   bool mix_radio = 42;
+  // Its songs can be sent to another install, as a "Listen on Kopuz" link.
+  bool listen_links = 43;
 }
 
 message SearchFilter {
@@ -1614,9 +1628,9 @@ message TrackMetadataPatch {
   optional ArtworkChange cover = 9;
   optional string album_artist = 10;
   optional uint32 track_total = 11;
-  bool drop_track_total = 12;
+  bool clear_track_total = 12;
   optional uint32 disc_total = 13;
-  bool drop_disc_total = 14;
+  bool clear_disc_total = 14;
   optional string composer = 15;
   optional string publisher = 16;
   optional string isrc = 17;
@@ -2778,6 +2792,9 @@ message EqProfile {
   float preamp_db = 2;
   repeated ParametricBand bands = 3;
   optional bool auto_preamp = 4;
+  // Absent leaves the shelf in force, as profiles from an older peer do.
+  optional float bass_db = 5;
+  optional float treble_db = 6;
 }
 
 message EqualizerSettings {
@@ -2922,9 +2939,8 @@ enum DiscordNameTemplate {
 enum DiscordSmallBadge {
   DISCORD_SMALL_BADGE_UNSPECIFIED = 0;
   DISCORD_SMALL_BADGE_OFF = 1;
-  reserved 2; // was the provider icon, which had no picture of its own
-  DISCORD_SMALL_BADGE_ARTIST_PHOTO = 3;
-  DISCORD_SMALL_BADGE_KOPUZ_ICON = 4;
+  DISCORD_SMALL_BADGE_ARTIST_PHOTO = 2;
+  DISCORD_SMALL_BADGE_KOPUZ_ICON = 3;
 }
 
 message RomanizeScripts {

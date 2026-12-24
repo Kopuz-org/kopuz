@@ -15,8 +15,8 @@ use components::{
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Pixels, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Pixels,
+    Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use link::Link;
 use store::{
@@ -256,22 +256,13 @@ impl PlaylistDetail {
         let removed: Vec<String> = indices.iter().map(|index| keys[*index].clone()).collect();
         let count = indices.len();
         let id = self.id.to_string();
-        actions::run(cx, {
-            let (id, indices) = (id.clone(), indices.clone());
-            move |api| async move {
-                for index in indices.iter().rev() {
-                    api.remove_playlist_track(id.clone(), *index as u32).await?;
-                }
-                Ok::<(), api::ApiError>(())
-            }
-        });
         let message = match count {
             1 => t("track_removed_from_playlist"),
             _ => t_with("tracks_removed_from_playlist", &[("count", count.into())]),
         };
-        store::Notices::undo(
-            message,
-            move |cx| {
+        let restore = {
+            let (id, indices) = (id.clone(), indices.clone());
+            move |cx: &mut App| {
                 let (id, removed, indices) = (id.clone(), removed.clone(), indices.clone());
                 actions::run(cx, move |api| async move {
                     api.add_playlist_tracks(id.clone(), removed).await?;
@@ -288,8 +279,17 @@ impl PlaylistDetail {
                     }
                     Ok::<(), api::ApiError>(())
                 });
-            },
+            }
+        };
+        actions::run_then(
             cx,
+            move |api| async move {
+                for index in indices.iter().rev() {
+                    api.remove_playlist_track(id.clone(), *index as u32).await?;
+                }
+                Ok::<(), api::ApiError>(())
+            },
+            move |cx| store::Notices::undo(message, restore, cx),
         );
     }
 }

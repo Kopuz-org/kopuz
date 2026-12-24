@@ -140,7 +140,6 @@ pub(crate) fn output_mode(mode: player::OutputMode) -> api::OutputMode {
         player::OutputMode::WasapiExclusive => api::OutputMode::WasapiExclusive,
         player::OutputMode::CoreAudioHog => api::OutputMode::CoreAudioHog,
         player::OutputMode::AlsaHardware => api::OutputMode::AlsaHardware,
-        player::OutputMode::AndroidExclusive => api::OutputMode::AndroidExclusive,
     }
 }
 

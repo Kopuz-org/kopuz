@@ -30,8 +30,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, ParentElement as _, Render,
-    ScrollStrategy, SharedString, Styled as _, Subscription, Task, UniformListScrollHandle, Window,
-    actions, div, px,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    UniformListScrollHandle, Window, actions, div, px,
 };
 use gpui_kit::{Rems, rems};
 use store::layout::{Column, Density, TileSize, ViewMode};
@@ -516,6 +516,10 @@ impl Library {
             resolving: false,
             _subscriptions: subscriptions,
         };
+        // Only a view the route names: the default facet must not replace a stored one still loading.
+        if !standalone && navigator.read(cx).current().library_view().is_some() {
+            page.remember_view(cx);
+        }
         page.read_layout(cx);
         page.rekey_offline(cx);
         page.refetch(cx);
@@ -597,6 +601,7 @@ impl Library {
         }
         let typed = filters.search.clone();
         self.filters = filters;
+        self.remember_view(cx);
         self.selection.clear();
         self.search
             .update(cx, |state, cx| state.set_value(typed, window, cx));
@@ -615,15 +620,18 @@ impl Library {
             return;
         }
         self.encoded = encoded.clone();
-        LayoutModel::edit(cx, {
-            let encoded = encoded.clone();
-            move |layout| layout.library_view = Some(encoded)
-        });
+        self.remember_view(cx);
         let route = Route::LibraryView(SharedString::from(encoded));
         Navigator::global(cx).update(cx, |navigator, cx| match push {
             true => navigator.go(route, cx),
             false => navigator.replace(route, cx),
         });
+    }
+
+    /// Keep the view on screen as the one the library opens on.
+    fn remember_view(&self, cx: &mut App) {
+        let encoded = self.filters.encode();
+        LayoutModel::edit(cx, move |layout| layout.library_view = Some(encoded));
     }
 
     /// Change the filter set: a chip or a facet is a place to come back to, a keystroke is not.
@@ -1263,6 +1271,7 @@ impl Library {
         };
         self.selection.set_cursor(Some(next));
         self.jump_to(next);
+        components::focus::moved_by_key(cx);
         cx.notify();
     }
 
@@ -1353,13 +1362,7 @@ impl Render for Library {
         let clearance = style::to_px(components::selection::clearance(PILL_LIFT), window);
         let compact = components::phone::is_compact(cx);
         components::focus::space_plays(
-            components::page()
-                .when(compact, |page| {
-                    page.px(components::phone::PAGE_PAD)
-                        .pt(components::phone::PAGE_PAD)
-                })
-                .relative()
-                .track_focus(&self.focus),
+            v_flex().size_full().relative().track_focus(&self.focus),
             &self.focus,
         )
         .key_context("Library")
@@ -1390,19 +1393,28 @@ impl Render for Library {
                 this.type_ahead(event, window, cx)
             }),
         )
-        .child(chrome)
         .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .relative()
-                // A held value that answers the previous filters is dimmed, never blanked.
-                .when(dimmed, |body| body.opacity(0.55))
-                .when(picking, |body| body.pb(clearance))
-                .child(body)
-                .when(dimmed, |body| {
-                    body.child(div().absolute().inset_0().occlude())
-                }),
+            components::page()
+                .id("library-column")
+                .when(compact, |page| {
+                    page.px(components::phone::PAGE_PAD)
+                        .pt(components::phone::PAGE_PAD)
+                })
+                .overflow_y_scroll()
+                .child(chrome)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(components::LEAST_LISTING)
+                        .relative()
+                        // A held value that answers the previous filters is dimmed, never blanked.
+                        .when(dimmed, |body| body.opacity(0.55))
+                        .when(picking, |body| body.pb(clearance))
+                        .child(body)
+                        .when(dimmed, |body| {
+                            body.child(div().absolute().inset_0().occlude())
+                        }),
+                ),
         )
         .children(bar)
     }
@@ -1656,6 +1668,32 @@ mod layout_tests {
             }
         });
         assert_eq!(facet_layout(&layout, "tracks").sort.field, "title");
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn a_library_first_opened_on_a_named_view_comes_back_to_it(cx: &mut gpui_kit::TestAppContext) {
+        // The link talks to its tokio runtime from another thread, which the test scheduler refuses by default.
+        cx.executor().allow_parking();
+        let albums = Route::LibraryView("f=albums".into());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let nowhere = link::Address::Socket("/nonexistent/kopuz.sock".into());
+            link::init(nowhere, false, cx).expect("an unconnected link");
+            store::init(cx);
+            theme::apply_named("default", None, cx);
+            Navigator::navigate(albums.clone(), cx);
+        });
+        let (_page, cx) = cx.add_window_view(Library::new);
+        cx.update(|_, cx| {
+            Navigator::navigate(Route::Home, cx);
+            Navigator::navigate(Route::Library, cx);
+            assert_eq!(*Navigator::global(cx).read(cx).current(), albums);
+        });
     }
 }
 

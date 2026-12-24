@@ -1,9 +1,9 @@
 use super::metadata::{
-    ScannedTrack, album_credit, album_id_is_current, folder_key, is_folder_album, make_album_id,
-    read_metadata, title_key,
+    ScannedTrack, album_credit, album_id_is_current, folder_key, is_folder_album, lead_artist,
+    make_album_id, read_metadata, title_key,
 };
 use super::models::{Album, Library, Track};
-use super::utils::is_artist_image_file;
+use super::utils::{image_format, is_artist_image_file, own_cover};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,7 +33,7 @@ pub async fn scan_directory(
         .local_artist_images
         .retain(|_, image_path| !image_path.starts_with(&dir));
 
-    let (mut all_audio, artist_image_dirs) = collect_audio_files(&dir).await;
+    let (mut all_audio, mut artist_image_dirs) = collect_audio_files(&dir).await;
     all_audio.sort_unstable();
     tracing::info!(
         audio_files = all_audio.len(),
@@ -84,12 +84,19 @@ pub async fn scan_directory(
         }
     }
 
+    let mut covers: HashMap<_, _> = library
+        .tracks
+        .iter()
+        .filter_map(|track| Some((track.id.clone(), own_cover(track)?)))
+        .collect();
+    for scanned in &mut scanned_tracks {
+        scanned.track.cover = covers.remove(&scanned.track.id);
+    }
     merge_scanned_tracks(library, scanned_tracks);
     settle_local_albums(library);
 
     // The first image found for an artist wins, and a folder lists its files in no set order.
-    let mut artist_image_dirs = artist_image_dirs;
-    artist_image_dirs.sort_by_key(|(_, path)| super::utils::artist_image_rank(path));
+    artist_image_dirs.sort_by_key(|(_, path)| image_format(path));
 
     for (img_dir, img_path) in artist_image_dirs {
         let artists: HashSet<String> = library
@@ -194,6 +201,37 @@ pub fn merge_scanned_tracks(library: &mut Library, scanned_tracks: Vec<ScannedTr
     }
 }
 
+/// File a track read back after an edit among `library`'s others, where a scan of its folder would.
+pub fn file_edited_track(library: &mut Library, edited: ScannedTrack) {
+    let Some(folder) = edited.track.id.local_path().map(folder_key) else {
+        return;
+    };
+    // The library holds the album the folder's files share, which their own tags need not name.
+    let mut scanned: Vec<ScannedTrack> = library
+        .tracks
+        .iter()
+        .filter(|track| track.id != edited.track.id)
+        .filter_map(|track| {
+            let path = track.id.local_path()?;
+            let mut read = (folder_key(path) == folder).then(|| read_metadata(path))??;
+            read.track.cover = track.cover.clone();
+            Some(read)
+        })
+        .collect();
+    scanned.push(edited);
+    scanned.sort_by(|a, b| a.track.id.local_path().cmp(&b.track.id.local_path()));
+    for file in &mut scanned {
+        // A release already filed by folder takes these tags on its own row.
+        let by_folder = format!("{}{RELEASE_MARK}{folder}", file.album.id);
+        if library.albums.iter().any(|row| row.id == by_folder) {
+            file.track.album_id = by_folder.clone();
+            file.album.id = by_folder;
+        }
+    }
+    merge_scanned_tracks(library, scanned);
+    settle_local_albums(library);
+}
+
 /// Albums with at least one track still on disk.
 fn albums_with_files(library: &Library) -> HashSet<String> {
     library
@@ -269,7 +307,7 @@ pub(crate) fn settle_local_albums(library: &mut Library) {
             continue;
         }
         groups
-            .entry((folder_key(path), title_key(track.album.trim())))
+            .entry((folder_key(path), title_key(&track.album)))
             .or_default()
             .push(index);
     }
@@ -300,7 +338,7 @@ pub(crate) fn settle_local_albums(library: &mut Library) {
                     };
                     let base = make_album_id(&track.album, None, path);
                     let id = if split {
-                        format!("{base}_{}", title_key(track.artist.trim()))
+                        format!("{base}_{}", title_key(lead_artist(track)))
                     } else {
                         base
                     };
@@ -367,7 +405,7 @@ fn join_releases_split_by_album_artist(library: &mut Library) {
             continue;
         }
         groups
-            .entry((folder_key(path), title_key(track.album.trim())))
+            .entry((folder_key(path), title_key(&track.album)))
             .or_default()
             .push(index);
     }
@@ -455,7 +493,7 @@ fn tagged_releases(library: &Library) -> HashMap<(String, String), BTreeSet<Stri
             continue;
         }
         releases
-            .entry((folder_key(path), title_key(track.album.trim())))
+            .entry((folder_key(path), title_key(&track.album)))
             .or_default()
             .insert(track.album_id.clone());
     }
@@ -486,18 +524,15 @@ async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBu
 
         while let Ok(Some(entry)) = entries.next_entry().await {
             let path = entry.path();
-            let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|t| t.is_dir());
-            if is_dir {
+            let meta = tokio::fs::metadata(&path).await.ok();
+            if meta.as_ref().is_some_and(|meta| meta.is_dir()) {
                 if entry.file_type().await.is_ok_and(|t| t.is_symlink()) {
                     linked.push(path);
                 } else {
                     dirs.push(path);
                 }
             } else if is_artist_image_file(&path) {
-                if tokio::fs::metadata(&path)
-                    .await
-                    .is_ok_and(|meta| meta.is_file())
-                {
+                if meta.is_some_and(|meta| meta.is_file()) {
                     artist_image_dirs.push((dir.clone(), path));
                 }
             } else if is_audio_file(&path) {
@@ -691,6 +726,7 @@ mod tests {
         let mut track = track(path, &id, &format!("t{number}"));
         track.album = title.to_string();
         track.artist = artist.to_string();
+        track.artists = vec![artist.to_string()];
         track.track_number = Some(number);
         if !library.albums.iter().any(|row| row.id == id) {
             let mut row = album(&id);
@@ -831,6 +867,35 @@ mod tests {
         let first = album_of(&library, "/music/hits/1.mp3");
         assert_eq!(album_of(&library, "/music/hits/2.mp3").id, first.id);
         assert_eq!(first.artist, crate::VARIOUS_ARTISTS);
+    }
+
+    #[test]
+    fn a_guest_on_one_track_leaves_the_album_with_its_artist() {
+        let mut library = Library::default();
+        let files = [
+            ("a", "Hits", "Ana"),
+            ("b", "Hits", "Bo"),
+            ("solo/", "Solo", "Ana"),
+        ];
+        for (file, title, artist) in files {
+            for number in 1..=2 {
+                let path = format!("/music/{file}{number}.mp3");
+                scanned(&mut library, &path, title, None, artist, number);
+            }
+        }
+        for track in &mut library.tracks {
+            if track.artist == "Ana" && track.track_number == Some(2) {
+                track.artist = "Ana, Cy".to_string();
+                track.artists.push("Cy".to_string());
+            }
+        }
+        settle_local_albums(&mut library);
+
+        for file in ["a", "solo/"] {
+            let first = album_of(&library, &format!("/music/{file}1.mp3"));
+            let second = album_of(&library, &format!("/music/{file}2.mp3"));
+            assert_eq!((&second.id, first.artist.as_str()), (&first.id, "Ana"));
+        }
     }
 
     #[test]

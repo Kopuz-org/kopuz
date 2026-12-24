@@ -678,50 +678,6 @@ pub async fn delete_tracks(
     Ok(res.rows_affected())
 }
 
-pub async fn rekey_tracks(
-    pool: &SqlitePool,
-    source: &Source,
-    rename: &(dyn for<'a> Fn(&'a str) -> Option<String> + Sync),
-) -> Result<usize, DbError> {
-    let src = source.as_str();
-    let mut tx = pool.begin().await?;
-    let keys: Vec<String> = sqlx::query_scalar("SELECT track_key FROM tracks WHERE source = ?1")
-        .bind(src)
-        .fetch_all(&mut *tx)
-        .await?;
-    let renames: std::collections::BTreeMap<&String, String> = keys
-        .iter()
-        .filter_map(|key| Some((key, rename(key)?)))
-        .collect();
-    if renames.is_empty() {
-        return Ok(0);
-    }
-    let renames_json = serde_json::to_string(&renames)?;
-    for (table, owned, key) in [
-        ("tracks", "source = ?1", "track_key"),
-        ("favorites", "server_id = ?1", "ref"),
-        ("recently_played", "source = ?1", "track_key"),
-        ("listen_counts", "source = ?1", "track_key"),
-        ("listen_events", "source = ?1", "track_key"),
-        ("queue_tracks", "source = ?1", "track_key"),
-        ("offline_cache", "source = ?1", "track_key"),
-        // Keyed by the item alone.
-        ("offline_tracks", "?1 != ''", "item_id"),
-    ] {
-        sqlx::query(&format!(
-            "WITH renames(old, new) AS MATERIALIZED (SELECT key, value FROM json_each(?2)) \
-             UPDATE OR REPLACE {table} SET {key} = renames.new FROM renames \
-             WHERE {owned} AND {key} = renames.old"
-        ))
-        .bind(src)
-        .bind(&renames_json)
-        .execute(&mut *tx)
-        .await?;
-    }
-    tx.commit().await?;
-    Ok(renames.len())
-}
-
 /// Drop a source's tracks/albums not present in the keep-sets (post-sync
 /// reconcile — the replacement for clear-and-repopulate). One transaction, so
 /// a failure can't leave tracks pruned but their albums behind.

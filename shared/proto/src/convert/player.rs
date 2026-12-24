@@ -106,7 +106,6 @@ pub fn output_mode_to_proto(value: api::OutputMode) -> OutputMode {
         api::OutputMode::WasapiExclusive => OutputMode::WasapiExclusive,
         api::OutputMode::CoreAudioHog => OutputMode::CoreAudioHog,
         api::OutputMode::AlsaHardware => OutputMode::AlsaHardware,
-        api::OutputMode::AndroidExclusive => OutputMode::AndroidExclusive,
     }
 }
 
@@ -116,7 +115,6 @@ pub fn output_mode_from_proto(value: i32) -> api::OutputMode {
         OutputMode::WasapiExclusive => api::OutputMode::WasapiExclusive,
         OutputMode::CoreAudioHog => api::OutputMode::CoreAudioHog,
         OutputMode::AlsaHardware => api::OutputMode::AlsaHardware,
-        OutputMode::AndroidExclusive => api::OutputMode::AndroidExclusive,
     }
 }
 

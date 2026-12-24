@@ -12,7 +12,6 @@ pub enum OutputMode {
     WasapiExclusive,
     CoreAudioHog,
     AlsaHardware,
-    AndroidExclusive,
 }
 
 impl OutputMode {
@@ -30,7 +29,7 @@ pub struct OutputDevice {
     pub kind: OutputKind,
     pub is_default: bool,
     /// Exclusive hardware access is supported on this output (ALSA `hw:`,
-    /// Windows WASAPI Exclusive, macOS CoreAudio Hog Mode, or Android wired DAC).
+    /// Windows WASAPI Exclusive or macOS CoreAudio Hog Mode).
     pub exclusive: bool,
 }
 
@@ -267,18 +266,8 @@ fn alsa_noise(id: &str) -> bool {
 /// that point to the exact same physical playback endpoint.
 fn alsa_endpoint_key(id: &str) -> Option<(String, String)> {
     let (card, dev) = parse_alsa_card_dev(id)?;
-    #[cfg(target_os = "linux")]
-    let canonical_card = if card.parse::<u32>().is_err()
-        && let Ok(contents) = std::fs::read_to_string("/proc/asound/cards")
-        && let Some(index) = parse_alsa_card_index(&contents, card)
-    {
-        index.to_string()
-    } else {
-        card.to_string()
-    };
-    #[cfg(not(target_os = "linux"))]
-    let canonical_card = card.to_string();
-    Some((canonical_card, dev.to_string()))
+    let card = alsa_card_index(card).map_or_else(|| card.to_string(), |index| index.to_string());
+    Some((card, dev.to_string()))
 }
 
 /// Preference rank when collapsing multiple ALSA entries for the same hardware endpoint:
@@ -402,22 +391,24 @@ pub(crate) fn supports_exclusive(
                 | OutputKind::Cast
         );
     }
-    if id.starts_with("aaudio:") || id.starts_with("oboe:") {
-        // cpal's AAudio backend opens AAUDIO_SHARING_MODE_SHARED; do not advertise
-        // an exclusive toggle until native AAudio exclusive mode is implemented.
-        return false;
-    }
+    // cpal only opens AAudio streams shared.
     false
 }
 
-/// Whether a preferred device ID (or the system default on Windows/macOS) can open exclusively.
+/// Whether the device an open would land on now can be held alone.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub(crate) fn can_open_exclusive(preferred: Option<&str>) -> bool {
-    match preferred {
-        Some(id) if id.starts_with("alsa:") => exclusive_target(id).is_some(),
-        Some(id) if id.starts_with("wasapi:") || id.starts_with("coreaudio:") => true,
-        Some(_) => false,
-        None => cfg!(any(target_os = "windows", target_os = "macos")),
-    }
+    pick_device(preferred, false).is_some_and(|(device, _)| {
+        device.id().is_ok_and(|id| {
+            supports_exclusive(&id.to_string(), kind_of(&device), &Default::default())
+        })
+    })
+}
+
+/// Whether `preferred` names a device with a hardware path to hold alone.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub(crate) fn can_open_exclusive(preferred: Option<&str>) -> bool {
+    preferred.and_then(parse_alsa_card_dev).is_some()
 }
 
 /// How the sink came by the device it opens.
@@ -440,13 +431,8 @@ impl Pick {
     }
 }
 
-/// The ALSA `hw:` device id behind a card-level id (`plughw:`, `front:`, `sysdefault:`, `dmix:`), which no other client can share.
+/// The card and device behind a card-level ALSA id (`hw:`, `plughw:`, `front:`, `sysdefault:`, `dmix:`).
 /// `hdmi:` has none: its `DEV` counts HDMI ports, not PCM devices, so the same number can be the analog output.
-pub(crate) fn exclusive_target(id: &str) -> Option<String> {
-    let (card, dev) = parse_alsa_card_dev(id)?;
-    Some(format!("alsa:hw:CARD={card},DEV={dev}"))
-}
-
 fn parse_alsa_card_dev(id: &str) -> Option<(&str, &str)> {
     let pcm = id.strip_prefix("alsa:")?;
     let (prefix, args) = pcm.split_once(':')?;
@@ -469,25 +455,25 @@ fn parse_alsa_card_dev(id: &str) -> Option<(&str, &str)> {
     Some((card, dev))
 }
 
-/// Candidate `alsa:hw:` device IDs for an ALSA PCM: both the named form
-/// (`CARD=sofhdadsp`) and, when Linux `/proc/asound/cards` maps that card name
-/// to its numeric index (`CARD=0`), the numeric form that `cpal` synthesizes.
-pub(crate) fn exclusive_target_candidates(id: &str) -> Vec<String> {
+/// The ALSA `hw:` device behind a card-level id, which no other client can share: the named form
+/// (`CARD=sofhdadsp`) and the numeric one (`CARD=0`) that `cpal` synthesizes.
+fn exclusive_target_candidates(id: &str) -> Vec<String> {
     let Some((card, dev)) = parse_alsa_card_dev(id) else {
         return Vec::new();
     };
-    let named = format!("alsa:hw:CARD={card},DEV={dev}");
-    #[cfg(target_os = "linux")]
-    if card.parse::<u32>().is_err()
-        && let Ok(contents) = std::fs::read_to_string("/proc/asound/cards")
-        && let Some(index) = parse_alsa_card_index(&contents, card)
-    {
-        return vec![named, format!("alsa:hw:CARD={index},DEV={dev}")];
-    }
-    vec![named]
+    std::iter::once(format!("alsa:hw:CARD={card},DEV={dev}"))
+        .chain(alsa_card_index(card).map(|index| format!("alsa:hw:CARD={index},DEV={dev}")))
+        .collect()
 }
 
-#[cfg(any(target_os = "linux", test))]
+/// The number of the card named `card`; none when that is a number already.
+fn alsa_card_index(card: &str) -> Option<u32> {
+    if card.parse::<u32>().is_ok() {
+        return None;
+    }
+    parse_alsa_card_index(&std::fs::read_to_string("/proc/asound/cards").ok()?, card)
+}
+
 fn parse_alsa_card_index(proc_cards: &str, card_name: &str) -> Option<u32> {
     for line in proc_cards.lines() {
         let trimmed = line.trim_start();
@@ -815,7 +801,8 @@ mod tests {
             ("wasapi:{0.0.0.00000000}.{guid}", None),
             ("coreaudio:BuiltInSpeakerDevice", None),
         ] {
-            assert_eq!(exclusive_target(id).as_deref(), target, "{id}");
+            let candidates = exclusive_target_candidates(id);
+            assert_eq!(candidates.first().map(String::as_str), target, "{id}");
         }
     }
 
@@ -844,7 +831,7 @@ mod tests {
     }
 
     #[test]
-    fn exclusive_support_covers_windows_macos_linux_and_android_dacs() {
+    fn exclusive_support_needs_real_hardware() {
         let alsa_ids: std::collections::HashSet<String> =
             ["alsa:hw:CARD=DAC,DEV=0".to_string()].into_iter().collect();
         assert!(supports_exclusive(

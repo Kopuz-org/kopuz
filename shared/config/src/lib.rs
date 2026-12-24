@@ -460,32 +460,6 @@ impl EqFilterKind {
     pub const fn uses_gain(self) -> bool {
         matches!(self, Self::Peak | Self::LowShelf | Self::HighShelf)
     }
-
-    pub const fn value_str(self) -> &'static str {
-        match self {
-            Self::Peak => "peak",
-            Self::LowShelf => "low_shelf",
-            Self::HighShelf => "high_shelf",
-            Self::LowPass => "low_pass",
-            Self::HighPass => "high_pass",
-            Self::Notch => "notch",
-            Self::BandPass => "band_pass",
-            Self::AllPass => "all_pass",
-        }
-    }
-
-    pub fn from_value_str(value: &str) -> Self {
-        match value {
-            "low_shelf" => Self::LowShelf,
-            "high_shelf" => Self::HighShelf,
-            "low_pass" => Self::LowPass,
-            "high_pass" => Self::HighPass,
-            "notch" => Self::Notch,
-            "band_pass" => Self::BandPass,
-            "all_pass" => Self::AllPass,
-            _ => Self::Peak,
-        }
-    }
 }
 
 fn default_parametric_freq() -> f32 {
@@ -544,6 +518,14 @@ pub struct EqProfile {
     #[serde(default = "default_true")]
     #[garde(skip)]
     pub auto_preamp: bool,
+    /// The bass shelf the curve was saved with; `None`, as older profiles have it, leaves the one in force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(inner(custom(finite), range(min = -12.0, max = 12.0)))]
+    pub bass_db: Option<f32>,
+    /// The treble shelf, held like `bass_db`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(inner(custom(finite), range(min = -12.0, max = 12.0)))]
+    pub treble_db: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, garde::Validate)]
@@ -574,7 +556,7 @@ pub struct EqualizerSettings {
     #[serde(default = "default_true")]
     #[garde(skip)]
     pub auto_preamp: bool,
-    /// Soft-knee output limiter preventing digital clipping when boosting without headroom.
+    /// Turn the output down around peaks that a boost without headroom would clip.
     #[serde(default = "default_true")]
     #[garde(skip)]
     pub limiter: bool,
@@ -617,6 +599,25 @@ impl EqualizerSettings {
         }
     }
 
+    /// The curve as parametric bands, whichever mode it is in.
+    pub fn curve_bands(&self) -> Vec<ParametricBand> {
+        if self.parametric_mode {
+            return self.parametric_bands.clone();
+        }
+        EQ_GRAPHIC_FREQUENCIES
+            .iter()
+            .zip(&EQ_GRAPHIC_Q)
+            .zip(self.resolved_bands())
+            .map(|((&frequency, &q), gain_db)| ParametricBand {
+                enabled: true,
+                kind: EqFilterKind::Peak,
+                frequency,
+                gain_db,
+                q,
+            })
+            .collect()
+    }
+
     /// The profile the per-output-device rules play on `device_id`: that of its
     /// own rule, or of the wildcard `"*"` rule when it has none.
     pub fn rule_profile(&self, device_id: Option<&str>) -> Option<&EqProfile> {
@@ -642,6 +643,7 @@ impl EqualizerSettings {
         let Some(ruling) = self.rule_profile(device_id) else {
             return edited;
         };
+        let mut shelves_ruled = (ruling.bass_db.is_some(), ruling.treble_db.is_some());
         let picked = edited
             .profiles
             .iter_mut()
@@ -650,6 +652,14 @@ impl EqualizerSettings {
             profile.preamp_db = edited.preamp_db;
             profile.auto_preamp = edited.auto_preamp;
             profile.bands = edited.parametric_bands;
+            if let Some(bass_db) = &mut profile.bass_db {
+                *bass_db = edited.bass_db;
+                shelves_ruled.0 = true;
+            }
+            if let Some(treble_db) = &mut profile.treble_db {
+                *treble_db = edited.treble_db;
+                shelves_ruled.1 = true;
+            }
             if profile.name != ruling.name {
                 let device = device_id.unwrap_or(EQ_DEVICE_FALLBACK_KEY).to_string();
                 edited.device_profiles.insert(device, profile.name.clone());
@@ -661,6 +671,13 @@ impl EqualizerSettings {
         edited.auto_preamp = self.auto_preamp;
         edited.parametric_mode = self.parametric_mode;
         edited.parametric_bands = self.parametric_bands.clone();
+        // A shelf no profile holds is the user's own on every output, so its edit stays.
+        if shelves_ruled.0 {
+            edited.bass_db = self.bass_db;
+        }
+        if shelves_ruled.1 {
+            edited.treble_db = self.treble_db;
+        }
         edited.active_profile = self
             .active_profile
             .clone()
@@ -668,12 +685,14 @@ impl EqualizerSettings {
         edited
     }
 
-    /// Play `profile`'s curve; the tone shelves and limiter stay as they are.
+    /// Play `profile`'s curve; the limiter and the shelves it does not hold stay as they are.
     pub fn apply_profile(&mut self, profile: &EqProfile) {
         self.parametric_mode = true;
         self.preamp_db = profile.preamp_db;
         self.auto_preamp = profile.auto_preamp;
         self.parametric_bands = profile.bands.clone();
+        self.bass_db = profile.bass_db.unwrap_or(self.bass_db);
+        self.treble_db = profile.treble_db.unwrap_or(self.treble_db);
         self.active_profile = Some(profile.name.clone());
     }
 }
@@ -998,8 +1017,8 @@ impl StreamQuality {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 pub enum TitlebarMode {
-    Custom,
     #[default]
+    Custom,
     System,
     Off,
 }
@@ -1165,7 +1184,7 @@ pub struct Playback {
     #[serde(default)]
     #[garde(skip)]
     pub output_device: Option<String>,
-    /// Hold `output_device` exclusively (WASAPI Exclusive, CoreAudio Hog, ALSA hardware, or wired Android DAC).
+    /// Hold `output_device` exclusively (WASAPI Exclusive, CoreAudio Hog or ALSA hardware).
     #[serde(default)]
     #[garde(skip)]
     pub exclusive_output: bool,
@@ -1277,7 +1296,7 @@ impl Default for Ui {
             fullscreen_use_player_bar: false,
             show_source_toggle: default_show_source_toggle(),
             show_row_images: true,
-            titlebar_mode: TitlebarMode::System,
+            titlebar_mode: TitlebarMode::Custom,
             player_bar_position: PlayerBarPosition::Bottom,
             ui_style: UiStyle::Normal,
             settings_layout: SettingsLayout::Cd,
@@ -1502,15 +1521,39 @@ pub enum DiscordNameTemplate {
 }
 
 impl DiscordNameTemplate {
-    pub const ALL: &'static [Self] = &[
-        Self::Kopuz,
-        Self::Provider,
-        Self::Music,
-        Self::TrackTitle,
-        Self::Artist,
-        Self::AlbumArtist,
-        Self::ArtistTitle,
-    ];
+    /// The name after "Listening to", or `None` for the Discord app's own.
+    pub fn activity_name(
+        self,
+        show_source: bool,
+        provider_name: &str,
+        title: &str,
+        artist: &str,
+        hide_details: bool,
+    ) -> Option<String> {
+        if hide_details {
+            return Some(match self {
+                Self::Music => "Music".to_string(),
+                Self::Provider => provider_name.to_string(),
+                _ if show_source => format!("Kopuz - on {provider_name}"),
+                _ => "Kopuz".to_string(),
+            });
+        }
+        match self {
+            Self::Kopuz => show_source.then(|| format!("Kopuz - on {provider_name}")),
+            Self::Provider => Some(provider_name.to_string()),
+            Self::Music => Some("Music".to_string()),
+            Self::TrackTitle => (!title.trim().is_empty()).then(|| title.to_string()),
+            Self::Artist | Self::AlbumArtist => {
+                (!artist.trim().is_empty()).then(|| artist.to_string())
+            }
+            Self::ArtistTitle => match (artist.trim().is_empty(), title.trim().is_empty()) {
+                (false, false) => Some(format!("{artist} - {title}")),
+                (true, false) => Some(title.to_string()),
+                (false, true) => Some(artist.to_string()),
+                (true, true) => None,
+            },
+        }
+    }
 
     pub const fn value_str(self) -> &'static str {
         match self {
@@ -1549,8 +1592,6 @@ pub enum DiscordSmallBadge {
 }
 
 impl DiscordSmallBadge {
-    pub const ALL: &'static [Self] = &[Self::Off, Self::ArtistPhoto, Self::KopuzIcon];
-
     pub const fn value_str(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -2093,6 +2134,29 @@ mod tests {
     };
 
     #[test]
+    fn discord_names_follow_the_template_and_skip_blank_tags() {
+        use crate::DiscordNameTemplate as T;
+        let name = |template: T, title: &str, artist: &str| {
+            template.activity_name(true, "Spotify", title, artist, false)
+        };
+        for (template, expected) in [
+            (T::Kopuz, "Kopuz - on Spotify"),
+            (T::Provider, "Spotify"),
+            (T::Music, "Music"),
+            (T::TrackTitle, "Time"),
+            (T::Artist, "Pink Floyd"),
+            (T::ArtistTitle, "Pink Floyd - Time"),
+        ] {
+            let shown = name(template, "Time", "Pink Floyd");
+            assert_eq!(shown.as_deref(), Some(expected));
+        }
+        assert_eq!(name(T::ArtistTitle, "Time", " ").as_deref(), Some("Time"));
+        assert_eq!(name(T::TrackTitle, "", "Pink Floyd"), None);
+        let hidden = T::ArtistTitle.activity_name(false, "Spotify", "Time", "Pink Floyd", true);
+        assert_eq!(hidden.as_deref(), Some("Kopuz"));
+    }
+
+    #[test]
     fn hub_cleartext_requires_a_loopback_host_without_userinfo() {
         for url in [
             "http://localhost:8080/api",
@@ -2402,6 +2466,8 @@ mod tests {
             preamp_db,
             bands: Vec::new(),
             auto_preamp: false,
+            bass_db: None,
+            treble_db: None,
         };
         EqualizerSettings {
             enabled: true,
@@ -2430,6 +2496,38 @@ mod tests {
         assert_eq!(kept.profiles[0].preamp_db, -6.0);
         assert_eq!(kept.device_profiles, stored.device_profiles);
         assert_eq!(kept.resolved_for_device(Some("phones")).preamp_db, 3.0);
+    }
+
+    #[test]
+    fn a_profile_plays_the_shelves_it_holds_and_leaves_the_others() {
+        let mut stored = ruled_equalizer();
+        stored.bass_db = 5.0;
+        stored.treble_db = 4.0;
+        stored.profiles[0].bass_db = Some(2.0);
+
+        let mut edited = stored.resolved_for_device(Some("dac"));
+        assert_eq!((edited.bass_db, edited.treble_db), (2.0, 4.0));
+        edited.bass_db = 3.0;
+        edited.treble_db = 1.0;
+        let kept = stored.keep_edit(edited, Some("dac"));
+        assert_eq!(kept.profiles[0].bass_db, Some(3.0));
+        assert_eq!(kept.profiles[0].treble_db, None);
+        assert_eq!((kept.bass_db, kept.treble_db), (5.0, 1.0));
+
+        let mut other = kept.resolved_for_device(Some("dac"));
+        let plain = other.profiles[1].clone();
+        other.apply_profile(&plain);
+        let kept = kept.keep_edit(other, Some("dac"));
+        assert_eq!(kept.device_profiles["dac"], "b");
+        assert_eq!(kept.bass_db, 5.0, "the old rule's shelf is not the user's");
+    }
+
+    #[test]
+    fn a_profile_saved_before_it_held_shelves_still_loads() {
+        let old = r#"{"name":"a","preamp_db":-1.0,"bands":[],"auto_preamp":false}"#;
+        let profile: super::EqProfile = serde_json::from_str(old).expect("an old profile");
+        assert_eq!((profile.bass_db, profile.treble_db), (None, None));
+        assert_eq!(serde_json::to_string(&profile).expect("json"), old);
     }
 
     /// `edited` with the profiles the edit was kept in.

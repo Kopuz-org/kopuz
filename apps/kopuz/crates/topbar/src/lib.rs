@@ -87,6 +87,7 @@ const RAIL_TRAFFIC_LIGHTS: Pixels = px(28.);
 const SCRIM: f32 = 0.40;
 const SEARCH_IN_BAR: Pixels = px(360.);
 const SWITCHER_IN_BAR: Pixels = px(168.);
+const SWITCHER_WIDTH: Pixels = px(180.);
 /// The search field squeezed to its glyph.
 const SEARCH_FLOOR: Pixels = px(36.);
 /// Below this window width the controls bar's source switcher shows its glyph tile only.
@@ -265,7 +266,8 @@ impl TopBar {
         self.controls_up_top && self.position() == NavPosition::Left
     }
 
-    fn source_switcher(&self, collapsed: bool, cx: &App) -> Option<AnyElement> {
+    /// The switcher at `width`, or as its glyph tile alone without one.
+    fn source_switcher(&self, width: Option<Pixels>, cx: &App) -> Option<AnyElement> {
         let shown = ConfigModel::global(cx)
             .read(cx)
             .config()
@@ -276,11 +278,11 @@ impl TopBar {
             let status = SourcesModel::global(cx).read(cx).active_status();
             div()
                 .flex_shrink_0()
-                .when(!collapsed, |slot| slot.w(SWITCHER_IN_BAR))
+                .when_some(width, |slot, width| slot.w(width))
                 .child(
                     SourceSwitcher::new(sources, status)
                         .bare(true)
-                        .collapsed(collapsed),
+                        .collapsed(width.is_none()),
                 )
                 .into_any_element()
         })
@@ -290,11 +292,10 @@ impl TopBar {
         let history = self.history(cx);
         let search = self.search(cx);
         let rail_shown = !store::layout(cx).nav.rail_hidden;
-        let switcher = self.source_switcher(window.viewport_size().width < SWITCHER_FULL_FROM, cx);
+        let roomy = window.viewport_size().width >= SWITCHER_FULL_FROM;
+        let switcher = self.source_switcher(roomy.then_some(SWITCHER_IN_BAR), cx);
         let side = store::Chrome::global(cx).read(cx).panel().is_some();
-        let settings = chrome_button("controls-settings", icons::SETTINGS, cx)
-            .tooltip(commands::tooltip("app.settings", t("settings"), cx))
-            .on_click(|_, _, cx| Navigator::navigate(Route::Settings { section: None }, cx));
+        let settings = settings_button("controls-settings", cx);
         let half = || {
             h_flex()
                 .h_full()
@@ -476,54 +477,22 @@ impl TopBar {
             .into_any_element()
     }
 
-    fn cluster(&self, cx: &mut Context<Self>) -> AnyElement {
-        let sources = SourcesModel::global(cx).read(cx).sources().to_vec();
-        let status = SourcesModel::global(cx).read(cx).active_status();
-        let compact = self.compact && self.position() == NavPosition::Top;
-        let show_source_toggle = ConfigModel::global(cx)
-            .read(cx)
-            .config()
-            .ui
-            .show_source_toggle;
-        let settings = chrome_button("nav-settings", icons::SETTINGS, cx)
-            .tooltip(commands::tooltip("app.settings", t("settings"), cx))
-            .on_click(|_, _, cx| {
-                Navigator::navigate(Route::Settings { section: None }, cx);
-            });
-        let offline = offline::indicator(compact, cx);
-        let source = div().when(!compact, |slot| slot.w(px(180.))).child(
-            SourceSwitcher::new(sources, status)
-                .collapsed(compact)
-                .bare(true),
-        );
-
-        match self.position() {
-            NavPosition::Top => h_flex()
-                .gap_1()
-                .flex_shrink_0()
-                .items_center()
-                .children(self.activity.clone())
-                .children(offline)
-                .when(show_source_toggle, |cluster| cluster.child(source))
-                .child(settings)
-                .into_any_element(),
-            NavPosition::Left => v_flex()
-                .w_full()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .children(self.activity.clone())
-                        .children(offline)
-                        .child(settings),
-                )
-                .when(show_source_toggle, |cluster| {
-                    cluster.child(div().w_full().child(source))
-                })
-                .into_any_element(),
-        }
+    /// The foot of the rail: the activity slot, Settings and the source switcher.
+    fn cluster(&self, cx: &App) -> AnyElement {
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .children(self.activity.clone())
+                    .children(offline::indicator(false, cx))
+                    .child(settings_button("nav-settings", cx)),
+            )
+            .children(self.source_switcher(Some(SWITCHER_WIDTH), cx))
+            .into_any_element()
     }
 }
 
@@ -557,27 +526,12 @@ impl Render for TopBar {
             (false, _) => self.search(cx),
         };
         let history = self.history(cx);
-        let cluster = self.cluster(cx);
 
         let traffic_lights = frame::traffic_lights(window, cx);
         let rtl = i18n::is_rtl();
 
         match self.position() {
             NavPosition::Top => {
-                let compact = self.compact;
-                let sources = SourcesModel::global(cx).read(cx).sources().to_vec();
-                let status = SourcesModel::global(cx).read(cx).active_status();
-                let show_source_toggle = ConfigModel::global(cx)
-                    .read(cx)
-                    .config()
-                    .ui
-                    .show_source_toggle;
-                let settings = chrome_button("nav-settings", icons::SETTINGS, cx)
-                    .tooltip(commands::tooltip("app.settings", t("settings"), cx))
-                    .on_click(|_, _, cx| {
-                        Navigator::navigate(Route::Settings { section: None }, cx);
-                    });
-                let offline = offline::indicator(compact, cx);
                 let mut nav_slot = Some(
                     h_flex()
                         .h_full()
@@ -608,37 +562,20 @@ impl Render for TopBar {
                         )
                         .into_any_element(),
                 );
-                let mut sources_slot = show_source_toggle.then(|| {
-                    div()
-                        .flex_shrink_0()
-                        .when(!compact, |slot| slot.w(px(180.)))
-                        .child(
-                            SourceSwitcher::new(sources, status)
-                                .collapsed(compact)
-                                .bare(true),
-                        )
-                        .into_any_element()
-                });
+                let mut sources_slot =
+                    self.source_switcher((!self.compact).then_some(SWITCHER_WIDTH), cx);
                 let mut controls_slot = Some(
                     h_flex()
                         .gap_1()
                         .flex_shrink_0()
                         .items_center()
                         .children(self.activity.clone())
-                        .children(offline)
-                        .child(settings)
+                        .children(offline::indicator(self.compact, cx))
+                        .child(settings_button("nav-settings", cx))
                         .into_any_element(),
                 );
-                let slot_order = {
-                    let configured = &store::layout(cx).interface.panel_slots;
-                    if configured.is_empty() {
-                        PanelSlot::default_order()
-                    } else {
-                        configured.clone()
-                    }
-                };
                 let mut ordered = Vec::with_capacity(4);
-                for slot in slot_order {
+                for slot in &store::layout(cx).interface.panel_slots {
                     let el = match slot {
                         PanelSlot::Navigation => nav_slot.take(),
                         PanelSlot::Search => search_slot.take(),
@@ -714,7 +651,7 @@ impl Render for TopBar {
                 .child(strip)
                 .child(self.rail_room())
                 .when(!self.controls_on_top(), |rail| {
-                    rail.child(v_flex().w_full().gap_1().child(cluster))
+                    rail.child(v_flex().w_full().gap_1().child(self.cluster(cx)))
                 })
                 .into_any_element(),
         }
@@ -930,6 +867,12 @@ fn sidebar_entry(route: &Route, lit: Option<&'static str>, artists_remote: bool)
         Some(origin) => origin,
         None => skin::entry_of(route, artists_remote),
     }
+}
+
+fn settings_button(id: &'static str, cx: &App) -> Button {
+    chrome_button(id, icons::SETTINGS, cx)
+        .tooltip(commands::tooltip("app.settings", t("settings"), cx))
+        .on_click(|_, _, cx| Navigator::navigate(Route::Settings { section: None }, cx))
 }
 
 /// The bar's own icon buttons: no fill of their own, a wash under the pointer.

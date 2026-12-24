@@ -58,6 +58,7 @@ pub mod segmented;
 pub mod selection;
 pub mod settings;
 pub mod shortcut;
+pub mod signal_path;
 pub mod skeleton;
 pub mod sort;
 pub mod source_card;
@@ -83,8 +84,8 @@ pub mod transport;
 pub mod volume_control;
 
 pub use primitives::{
-    Axis, Roving, Step, backdrop, duration, focus, format, hover, icons, marker, measure, motion,
-    scroll, skin, style, t, t_with, text, total_duration,
+    Axis, Roving, Spinner, Step, backdrop, bidi, duration, focus, format, hover, icons, marker,
+    measure, motion, scroll, skin, style, t, t_with, text, total_duration,
 };
 
 pub use album_collection::AlbumCollection;
@@ -126,7 +127,7 @@ pub use lyric_line::LyricLine;
 pub use menu_button::{MenuButton, MenuVariant};
 pub use menus::{Menu, MenuItem, Picture, Spot, WithContextMenu, menu_item, pictured};
 pub use nav_row::{NavListRow, tall_row};
-pub use page::page;
+pub use page::{LEAST_LISTING, page};
 pub use panel::{DirtyDot, Panel};
 pub use pick_list::{PickItem, PickList, QuickCreate};
 pub use queue_row::QueueRow;
@@ -134,7 +135,7 @@ pub use ranked::RankedList;
 pub use reorder::{MoveRowDown, MoveRowUp, ReorderDropZones};
 pub use resizer::{Edge, EdgeResizer};
 pub use resume_card::ResumeCard;
-pub use schema_form::{FieldChanged, SchemaForm};
+pub use schema_form::{FieldChanged, FieldTyped, SchemaForm};
 pub use search::{SearchField, SearchTrigger, TriggerSize};
 pub use seek_bar::{SeekBar, TrackClock};
 pub use segmented::{Segment, Segmented, view_toggle};

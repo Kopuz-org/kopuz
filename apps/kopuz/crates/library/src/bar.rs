@@ -150,18 +150,11 @@ impl Library {
                 t_with("artist_count", &[("count", count.into())])
             }
             Facet::Playlists => {
-                let query = self.filters().search.trim().to_lowercase();
-                let fav_only = self.filters().favorites;
-                let favorites = store::FavoritesModel::global(cx).read(cx);
                 let playlists = store::PlaylistsModel::global(cx)
                     .read(cx)
                     .playlists()
                     .iter()
-                    .filter(|playlist| {
-                        (query.is_empty() || playlist.name.to_lowercase().contains(&query))
-                            && (!fav_only
-                                || playlist.track_keys.iter().any(|k| favorites.is_favorite(k)))
-                    })
+                    .filter(|playlist| self.shows_playlist(playlist, cx))
                     .count();
                 t_with("playlist_folder_count", &[("count", playlists.into())])
             }
@@ -909,9 +902,9 @@ impl Library {
         let picked = self.selection.picked().len();
         if !self.selection.is_everything() && picked > 1 {
             let label = t_with("library_selected", &[("count", picked.into())]);
-            return Target::tracks(Vec::new(), label);
+            return Target::Unread(label);
         }
-        Target::tracks(Vec::new(), t("library_whole_selection"))
+        Target::Unread(t("library_whole_selection"))
     }
 
     /// The target for what was actually clicked, when the keys are already in hand.

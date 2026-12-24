@@ -62,7 +62,11 @@ impl HubAccount {
             input
         });
         let email = cx.new(|cx| InputState::new(window, cx).placeholder(t("hub_email")));
-        let password = cx.new(|cx| InputState::new(window, cx).placeholder(t("password")));
+        let password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t("password"))
+                .masked(true)
+        });
         let display_name =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("hub_display_name")));
         let jam_invite =
@@ -1089,13 +1093,19 @@ impl Render for HubAccount {
             card
         });
 
-        ui::section(t("hub_account"))
-            .child(account_card)
-            .children(key_card)
-            .children(jam_card)
-            .child(url_row)
-            .child(sync_row)
-            .children(sync_action_row)
-            .child(remote_row)
+        let title = t("hub_account");
+        // Only the rows can answer a search; the cards come with a search for the section itself.
+        let whole = components::settings::matches(&[title.as_str()], cx);
+        ui::section(title.clone())
+            .when(whole, |section| {
+                section
+                    .child(account_card)
+                    .children(key_card)
+                    .children(jam_card)
+            })
+            .children(url_row.group(title.clone()).shown(cx))
+            .children(sync_row.group(title.clone()).shown(cx))
+            .children(sync_action_row.filter(|_| whole))
+            .children(remote_row.group(title).shown(cx))
     }
 }

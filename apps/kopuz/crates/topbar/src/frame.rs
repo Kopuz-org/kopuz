@@ -12,6 +12,7 @@ use gpui_kit::{
     WindowDecorations, WindowOptions, div, point, px,
 };
 use store::ConfigModel;
+use store::layout::draws_titlebar;
 
 /// `h-9`, the height the Dioxus app's titlebar strip was.
 pub const TITLEBAR_HEIGHT: Pixels = px(36.);
@@ -46,15 +47,6 @@ pub fn transparent_titlebar(mode: TitlebarMode) -> bool {
 /// Whether the app draws the window's frame itself instead of the compositor (Linux).
 pub fn client_decorated(mode: TitlebarMode) -> bool {
     cfg!(target_os = "linux") && mode != TitlebarMode::System
-}
-
-/// Whether the app draws a titlebar strip with its own window buttons: asked to, or asked for a system one the compositor will not draw (GNOME on Wayland).
-fn draws_titlebar(mode: TitlebarMode, decorations: Decorations) -> bool {
-    match mode {
-        TitlebarMode::Custom => cfg!(any(target_os = "linux", target_os = "windows")),
-        TitlebarMode::System => cfg!(target_os = "linux") && client_side(decorations),
-        TitlebarMode::Off => false,
-    }
 }
 
 /// The decorations Linux should give the window for `mode`.

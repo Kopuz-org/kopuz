@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 mod backend;
 pub mod legacy;
+mod private;
 
 pub use backend::{QueuedScrobbleRow, ScrobbleService};
 
@@ -656,14 +657,6 @@ pub trait Storage: ReadStore {
     /// Delete tracks by key for a source. Returns rows removed.
     async fn delete_tracks(&self, source: &Source, keys: &[String]) -> Result<u64, DbError>;
 
-    /// Give each track of `source` whose key `rename` answers for its new key, along with its
-    /// favorite, plays, queue place and offline copy; answers how many changed.
-    async fn rekey_tracks(
-        &self,
-        source: &Source,
-        rename: &(dyn for<'a> Fn(&'a str) -> Option<String> + Sync),
-    ) -> Result<usize, DbError>;
-
     /// Delete an album and its tracks.
     async fn delete_album(&self, source: &Source, album_id: &str) -> Result<(), DbError>;
 
@@ -1120,6 +1113,7 @@ pub async fn init(db_path: &std::path::Path) -> Result<Db, DbError> {
 /// A consistent copy of the database at `from` written to `to`, safe while another process has `from` open.
 pub async fn snapshot(from: &std::path::Path, to: &std::path::Path) -> Result<(), DbError> {
     use sqlx::ConnectOptions as _;
+    private::restrict(to);
     let mut connection = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(from)
         .read_only(true)

@@ -384,6 +384,14 @@ impl Session {
                 if finished.clear_pending_resume {
                     self.pending_resume = None;
                 }
+                // Published with the commit, or the new track would show as paused until the engine's event.
+                let started = self.phase != ApiPhase::Playing
+                    && self.player.is_playing(finished.token)
+                    && !outcome.gapless
+                    && !outcome.crossfaded;
+                if started {
+                    self.phase = ApiPhase::Playing;
+                }
                 // A queued gapless track is not heard yet; it scrobbles from the switch.
                 if !outcome.gapless {
                     let committed_track = self
@@ -428,7 +436,7 @@ impl Session {
                 }
                 if self.pending_transition.is_none()
                     && self.phase != ApiPhase::Idle
-                    && self.position_token != Some(finished.token)
+                    && (started || self.position_token != Some(finished.token))
                 {
                     self.publish_position_anchor(
                         state_tx,
@@ -963,22 +971,12 @@ impl LoadFailure {
     }
 }
 
-/// A source's failure inside a stream factory, as the I/O error the engine tells an unreachable host by.
-fn source_io_error(error: server::source::SourceError) -> std::io::Error {
-    use server::source::{Refusal, SourceError};
-    match error {
-        SourceError::Connectivity | SourceError::Refused(Refusal::Network, _) => {
-            std::io::Error::new(std::io::ErrorKind::NotConnected, error.to_string())
-        }
-        other => std::io::Error::other(other.to_string()),
-    }
-}
-
 /// The error code a failure from the engine is shown under.
 pub(super) fn engine_failure_code(kind: player::engine::FailureKind) -> api::ErrorCode {
     match kind {
         player::engine::FailureKind::Unreachable => api::ErrorCode::SourceUnreachable,
         player::engine::FailureKind::NotFound => api::ErrorCode::NotFound,
+        player::engine::FailureKind::SignedOut => api::ErrorCode::SourceAuthExpired,
         player::engine::FailureKind::MixMissed | player::engine::FailureKind::Other => {
             api::ErrorCode::Internal
         }

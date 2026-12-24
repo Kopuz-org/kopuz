@@ -127,10 +127,11 @@ impl Render for InterfaceSettings {
             .collect();
         v_flex()
             .w_full()
-            .gap_5()
             .children(sections)
             .when(!filtering, |panel| {
-                panel.child(reset_row("settings_interface", Group::All, cx))
+                panel
+                    .gap_5()
+                    .child(reset_row("settings_interface", Group::All, cx))
             })
             .into_any_element()
     }

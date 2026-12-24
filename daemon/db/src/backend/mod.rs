@@ -41,6 +41,7 @@ impl Native {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| DbError::Io(e.to_string()))?;
         }
+        crate::private::restrict(path);
         let pool = open_pool(path).await?;
         // Read once on the pool that applies them, so a boot with nothing pending opens no second pool and runs no fill.
         let pending = migrations::Pending::read(&pool).await?;
@@ -558,14 +559,6 @@ impl Storage for Native {
 
     async fn delete_tracks(&self, source: &crate::Source, keys: &[String]) -> Result<u64, DbError> {
         writes::delete_tracks(&self.pool(), source, keys).await
-    }
-
-    async fn rekey_tracks(
-        &self,
-        source: &crate::Source,
-        rename: &(dyn for<'a> Fn(&'a str) -> Option<String> + Sync),
-    ) -> Result<usize, DbError> {
-        writes::rekey_tracks(&self.pool(), source, rename).await
     }
 
     async fn delete_album(&self, source: &crate::Source, album_id: &str) -> Result<(), DbError> {

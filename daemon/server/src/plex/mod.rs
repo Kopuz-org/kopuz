@@ -1,75 +1,13 @@
-//! Clean-room Plex Media Server client (`X-Plex-Token` auth, music library sync,
-//! synced/plain lyrics streams, remote/TV timeline playback control, and
-//! Plex Smart Playlist rule builder & CRUD).
+//! Plex Media Server client.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use config::MusicService;
 use reader::{Album, ArtistCredit, Track, TrackId};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::source::SourceError;
-
-/// A single filter predicate in a Plex Smart Playlist URI.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlexSmartRule {
-    /// Plex track filter key (e.g. `track.genre`, `artist.title`, `track.userRating`, `album.year`).
-    pub field: String,
-    /// Plex operator suffix (`""` for equals, `"!"` for not-equals, `">>"` for gt, `"<<"` for lt).
-    pub op: String,
-    pub value: String,
-}
-
-/// Specification for creating or editing a Plex Smart Playlist.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlexSmartPlaylist {
-    pub title: String,
-    pub section_id: String,
-    pub machine_identifier: String,
-    pub match_all: bool,
-    pub rules: Vec<PlexSmartRule>,
-    pub sort: Option<String>,
-    pub limit: Option<u32>,
-}
-
-impl PlexSmartPlaylist {
-    /// Encode into the `server://<machineId>/com.plexapp.plugins.library/library/sections/<id>/all?...`
-    /// URI that Plex Media Server stores for smart audio playlists.
-    pub fn build_uri(&self) -> String {
-        let mut params = vec!["type=10".to_string()];
-        if !self.match_all && self.rules.len() > 1 {
-            params.push("push=1".to_string());
-        }
-        for (i, rule) in self.rules.iter().enumerate() {
-            if !self.match_all && i > 0 {
-                params.push("or=1".to_string());
-            }
-            let key = format!("{}{}", rule.field, rule.op);
-            params.push(format!(
-                "{}={}",
-                urlencoding::encode(&key),
-                urlencoding::encode(&rule.value)
-            ));
-        }
-        if !self.match_all && self.rules.len() > 1 {
-            params.push("pop=1".to_string());
-        }
-        if let Some(sort) = &self.sort {
-            params.push(format!("sort={}", urlencoding::encode(sort)));
-        }
-        if let Some(limit) = self.limit {
-            params.push(format!("limit={limit}"));
-        }
-        format!(
-            "server://{}/com.plexapp.plugins.library/library/sections/{}/all?{}",
-            urlencoding::encode(&self.machine_identifier),
-            urlencoding::encode(&self.section_id),
-            params.join("&")
-        )
-    }
-}
 
 /// `type` values of a section listing.
 const ARTISTS: u8 = 8;
@@ -95,15 +33,12 @@ pub struct PlexLibrary {
     pub tracks: Vec<Track>,
     /// Each artist and the stored reference of its photo.
     pub artists: Vec<(ArtistCredit, Option<String>)>,
-    /// The item id each media part is now listed under, for tracks stored under the part itself.
-    pub ids_by_part: HashMap<String, String>,
 }
 
 pub struct PlexClient {
     http: reqwest::Client,
     base_url: String,
     token: String,
-    server_id: tokio::sync::OnceCell<String>,
 }
 
 fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
@@ -116,19 +51,6 @@ fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
 /// An unsigned server-relative cover ref, so `X-Plex-Token` is never persisted in SQLite.
 fn cover_ref(path: &str) -> Option<String> {
     (path.starts_with('/') && !path.starts_with("//")).then(|| format!("plex:{path}"))
-}
-
-/// The number of the media part `key` names: `/library/parts/{part}/{file time}/file.flac`.
-pub fn part_id(key: &str) -> Option<&str> {
-    key.strip_prefix("/library/parts/")?.split('/').next()
-}
-
-/// A track is known by its rating key, which outlives a change of its file, and by its server, since downloads of every source share one table.
-fn item_id(server_id: &str, rating_key: &str) -> String {
-    match server_id {
-        "" => rating_key.to_string(),
-        server_id => format!("{server_id}-{rating_key}"),
-    }
 }
 
 /// Library artists by folded name; two of the same name have no id.
@@ -199,7 +121,8 @@ fn parse_track(
     Some(Track {
         id: TrackId::Server {
             service: MusicService::Plex,
-            item_id: item_id(server_id, rating_key),
+            // The rating key outlives a change of the file, and downloads of every source share one table.
+            item_id: format!("{server_id}-{rating_key}"),
         },
         cover: text(item, "thumb")
             .or_else(|| text(item, "parentThumb"))
@@ -244,7 +167,6 @@ impl PlexClient {
             http: http_client(),
             base_url: base_url.into().trim_end_matches('/').to_string(),
             token: token.into().trim().to_string(),
-            server_id: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -268,18 +190,10 @@ impl PlexClient {
     /// Check the token and return the server's `machineIdentifier`. The root, not `/identity`, which answers without a token.
     pub async fn ping(&self) -> Result<String, SourceError> {
         let val = self.get_json("/").await?;
-        Ok(val
-            .pointer("/MediaContainer/machineIdentifier")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string())
-    }
-
-    async fn server_id(&self) -> Result<&str, SourceError> {
-        self.server_id
-            .get_or_try_init(|| self.ping())
-            .await
-            .map(String::as_str)
+        val.get("MediaContainer")
+            .and_then(|root| text(root, "machineIdentifier"))
+            .map(str::to_string)
+            .ok_or_else(|| SourceError::Backend("this is not a Plex server".into()))
     }
 
     /// Discover music library section keys (`type == "artist"`).
@@ -327,7 +241,7 @@ impl PlexClient {
 
     /// Fetch the artists, albums and tracks of every music library section.
     pub async fn library(&self) -> Result<PlexLibrary, SourceError> {
-        let server_id = self.server_id().await?;
+        let server_id = self.ping().await?;
         let mut library = PlexLibrary::default();
         let mut tracks = Vec::new();
         for section in self.music_sections().await? {
@@ -340,28 +254,17 @@ impl PlexClient {
             tracks.extend(self.section_items(&section, TRACKS).await?);
         }
         let artist_ids = artist_ids(&library.artists);
-        for item in &tracks {
-            let Some(track) = parse_track(item, server_id, &artist_ids) else {
-                continue;
-            };
-            if let Some(part) = item
-                .pointer("/Media/0/Part/0/key")
-                .and_then(Value::as_str)
-                .and_then(part_id)
-            {
-                library
-                    .ids_by_part
-                    .insert(part.to_string(), track.id.key().into_owned());
-            }
-            library.tracks.push(track);
-        }
+        library.tracks = tracks
+            .iter()
+            .filter_map(|item| parse_track(item, &server_id, &artist_ids))
+            .collect();
         Ok(library)
     }
 
     /// Search tracks and albums across the Plex server (`/hubs/search`).
     pub async fn search(&self, query: &str) -> Result<(Vec<Track>, Vec<Album>), SourceError> {
         let path = format!("/hubs/search?query={}&limit=30", urlencoding::encode(query));
-        let (server_id, val) = tokio::try_join!(self.server_id(), self.get_json(&path))?;
+        let (server_id, val) = tokio::try_join!(self.ping(), self.get_json(&path))?;
         let hubs = val.pointer("/MediaContainer/Hub").and_then(Value::as_array);
         let items = |kind: &'static str| {
             hubs.into_iter()
@@ -372,120 +275,14 @@ impl PlexClient {
         };
         Ok((
             items("track")
-                .filter_map(|item| parse_track(item, server_id, &HashMap::new()))
+                .filter_map(|item| parse_track(item, &server_id, &HashMap::new()))
                 .collect(),
             items("album").filter_map(parse_album).collect(),
         ))
     }
 
-    /// Fetch synced (`.lrc`) or plain (`.txt`) lyrics attached to a Plex track stream.
-    pub async fn fetch_lyrics(&self, stream_key: &str) -> Result<String, SourceError> {
-        if !stream_key.starts_with('/') || stream_key.starts_with("//") {
-            return Err(SourceError::InvalidInput(
-                "Plex lyrics stream_key must be a server-relative path".into(),
-            ));
-        }
-        let url = format!("{}{stream_key}", self.base_url);
-        let resp = self
-            .http
-            .get(&url)
-            .header("X-Plex-Token", &self.token)
-            .send()
-            .await
-            .map_err(SourceError::from_request)?;
-        if !resp.status().is_success() {
-            return Err(SourceError::from_status(resp.status(), "plex lyrics"));
-        }
-        resp.text()
-            .await
-            .map_err(|e| SourceError::Backend(e.to_string()))
-    }
-
-    /// Create a Plex Smart Playlist from a [`PlexSmartPlaylist`] rule specification.
-    pub async fn create_smart_playlist(
-        &self,
-        spec: &PlexSmartPlaylist,
-    ) -> Result<String, SourceError> {
-        let uri = spec.build_uri();
-        let url = format!("{}/playlists", self.base_url);
-        let resp = self
-            .http
-            .post(&url)
-            .header("X-Plex-Token", &self.token)
-            .header("Accept", "application/json")
-            .query(&[
-                ("type", "audio"),
-                ("title", spec.title.as_str()),
-                ("smart", "1"),
-                ("uri", uri.as_str()),
-            ])
-            .send()
-            .await
-            .map_err(SourceError::from_request)?;
-        if !resp.status().is_success() {
-            return Err(SourceError::from_status(
-                resp.status(),
-                "plex create smart playlist",
-            ));
-        }
-        let val: Value = resp
-            .json()
-            .await
-            .map_err(|e| SourceError::Backend(e.to_string()))?;
-        val.pointer("/MediaContainer/Metadata/0/ratingKey")
-            .and_then(Value::as_str)
-            .map(String::from)
-            .ok_or_else(|| SourceError::Backend("missing ratingKey in smart playlist reply".into()))
-    }
-
-    /// Issue a Plex remote/TV player control command (`play`, `pause`, `skipNext`, `skipPrevious`).
-    pub async fn remote_control_command(
-        &self,
-        target_client_id: &str,
-        action: &str,
-        command_id: u64,
-    ) -> Result<(), SourceError> {
-        if !matches!(
-            action,
-            "play"
-                | "pause"
-                | "stop"
-                | "skipNext"
-                | "skipPrevious"
-                | "stepForward"
-                | "stepBack"
-                | "seekTo"
-                | "setParameters"
-        ) {
-            return Err(SourceError::InvalidInput(format!(
-                "unsupported Plex remote control action '{action}'"
-            )));
-        }
-        let url = format!("{}/player/playback/{action}", self.base_url);
-        let resp = self
-            .http
-            .get(&url)
-            .header("X-Plex-Token", &self.token)
-            .header("X-Plex-Target-Client-Identifier", target_client_id)
-            .query(&[("commandID", command_id.to_string())])
-            .send()
-            .await
-            .map_err(SourceError::from_request)?;
-        if !resp.status().is_success() {
-            return Err(SourceError::from_status(
-                resp.status(),
-                "plex remote control",
-            ));
-        }
-        Ok(())
-    }
-
     /// Direct-play stream URL for a track, by the media part it has right now.
     pub async fn track_stream_url(&self, item_id: &str) -> Result<String, SourceError> {
-        // A queue or library saved before tracks went by rating key names the part itself.
-        if item_id.starts_with('/') {
-            return Ok(self.stream_url(item_id));
-        }
         let rating_key = item_id.rsplit('-').next().unwrap_or(item_id);
         let val = self
             .get_json(&format!(
@@ -505,9 +302,7 @@ impl PlexClient {
     }
 }
 
-/// Official Plex.tv PIN OAuth sign-in (`POST /api/v2/pins?strong=true` → `app.plex.tv/auth`).
-/// Requires no developer client secret; opens the Plex sign-in page in the user's browser and
-/// polls until Plex returns an `authToken`, then answers with the token the server itself takes.
+/// Signs in with a plex.tv PIN and answers with the token the server itself takes.
 pub mod signin {
     use std::time::{Duration, Instant};
 
@@ -520,9 +315,10 @@ pub mod signin {
     #[cfg(not(target_os = "android"))]
     pub async fn launch_signin_and_extract(
         server_url: &str,
+        client_id: &str,
         timeout: Duration,
     ) -> Result<String, String> {
-        authorize_with(server_url, timeout, |url| {
+        authorize_with(server_url, client_id, timeout, |url| {
             crate::open_url::open_url(url)
                 .map_err(|err| format!("couldn't open the browser: {err}"))
         })
@@ -531,17 +327,17 @@ pub mod signin {
 
     pub async fn authorize_with(
         server_url: &str,
+        client_id: &str,
         timeout: Duration,
         open: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<String, String> {
         let http = super::http_client();
-        let client_id = uuid::Uuid::new_v4().to_string();
         let resp = http
             .post(PINS_URL)
             .query(&[("strong", "true")])
             .header("Accept", "application/json")
             .header("X-Plex-Product", "Kopuz")
-            .header("X-Plex-Client-Identifier", &client_id)
+            .header("X-Plex-Client-Identifier", client_id)
             .header("X-Plex-Platform", std::env::consts::OS)
             .header("X-Plex-Device", "Kopuz")
             .send()
@@ -567,7 +363,7 @@ pub mod signin {
 
         let auth_url = format!(
             "{AUTH_BASE}clientID={}&code={}&context%5Bdevice%5D%5Bproduct%5D=Kopuz",
-            urlencoding::encode(&client_id),
+            urlencoding::encode(client_id),
             urlencoding::encode(&code),
         );
         open(&auth_url)?;
@@ -578,7 +374,7 @@ pub mod signin {
             tokio::time::sleep(Duration::from_millis(1500)).await;
             if Instant::now() > deadline {
                 return Err(format!(
-                    "Plex sign-in timed out after {}s — complete sign-in in your browser and try again",
+                    "Plex sign-in timed out after {}s. Complete the sign-in in your browser and try again.",
                     timeout.as_secs()
                 ));
             }
@@ -587,7 +383,7 @@ pub mod signin {
                 .query(&[("code", code.as_str())])
                 .header("Accept", "application/json")
                 .header("X-Plex-Product", "Kopuz")
-                .header("X-Plex-Client-Identifier", &client_id)
+                .header("X-Plex-Client-Identifier", client_id)
                 .send()
                 .await
             else {
@@ -605,7 +401,7 @@ pub mod signin {
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
             {
-                return Ok(server_token(&http, server_url, &client_id, token)
+                return Ok(server_token(&http, server_url, client_id, token)
                     .await
                     .unwrap_or_else(|| token.to_string()));
             }
@@ -661,37 +457,42 @@ pub mod signin {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
     use super::*;
 
-    #[test]
-    fn builds_plex_smart_playlist_filter_uri() {
-        let spec = PlexSmartPlaylist {
-            title: "90s Rock".into(),
-            section_id: "3".into(),
-            machine_identifier: "abc123def".into(),
-            match_all: true,
-            rules: vec![
-                PlexSmartRule {
-                    field: "track.genre".into(),
-                    op: String::new(),
-                    value: "Rock".into(),
-                },
-                PlexSmartRule {
-                    field: "album.year".into(),
-                    op: ">>".into(),
-                    value: "1989".into(),
-                },
-            ],
-            sort: Some("viewCount:desc".into()),
-            limit: Some(100),
-        };
-        let uri = spec.build_uri();
-        assert!(uri.starts_with(
-            "server://abc123def/com.plexapp.plugins.library/library/sections/3/all?type=10"
-        ));
-        assert!(uri.contains("track.genre=Rock"));
-        assert!(uri.contains("album.year%3E%3E=1989"));
-        assert!(uri.contains("limit=100"));
+    /// A server answering each path with what `reply` makes of it, and the paths it was asked for.
+    async fn fake_server(reply: fn(&str) -> Value) -> (PlexClient, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buffer = vec![0u8; 4096];
+                let read = stream.read(&mut buffer).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let path = request.split_whitespace().nth(1).unwrap_or_default();
+                requests.lock().unwrap().push(path.to_string());
+                let body = reply(path).to_string();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        (PlexClient::new(format!("http://{address}/"), "tok"), seen)
+    }
+
+    #[tokio::test]
+    async fn an_address_that_is_not_plex_is_refused() {
+        let (client, _) = fake_server(|_| serde_json::json!({ "name": "router" })).await;
+        assert!(matches!(client.ping().await, Err(SourceError::Backend(_))));
     }
 
     fn track_item(original: Value, album_artist: &str) -> Value {
@@ -711,6 +512,75 @@ mod tests {
         })
     }
 
+    /// A film section and a music one that hands out a track per page.
+    fn plex_reply(path: &str) -> Value {
+        let metadata = |items: Value, total: u64| serde_json::json!({ "MediaContainer": { "totalSize": total, "Metadata": items } });
+        let track = |key: &str| {
+            let mut item = track_item(Value::Null, "Radiohead");
+            item["ratingKey"] = key.into();
+            item
+        };
+        let album = serde_json::json!({ "ratingKey": "901", "title": "OK Computer" });
+        if path == "/" {
+            return serde_json::json!({ "MediaContainer": { "machineIdentifier": "machine" } });
+        }
+        if path == "/library/sections" {
+            return serde_json::json!({ "MediaContainer": { "Directory": [
+                { "type": "movie", "key": "1" },
+                { "type": "artist", "key": "3" }
+            ] } });
+        }
+        if path.starts_with("/hubs/search?") {
+            return serde_json::json!({ "MediaContainer": { "Hub": [
+                { "type": "artist", "Metadata": [{ "ratingKey": "900", "title": "Radiohead" }] },
+                { "type": "track", "Metadata": [track("1")] },
+                { "type": "album", "Metadata": [album] }
+            ] } });
+        }
+        if path.starts_with("/library/metadata/") {
+            return metadata(serde_json::json!([track("1")]), 1);
+        }
+        if path.contains("type=10&") {
+            return match path.contains("X-Plex-Container-Start=0&") {
+                true => metadata(serde_json::json!([track("1")]), 2),
+                false => metadata(serde_json::json!([track("2")]), 2),
+            };
+        }
+        if path.contains("type=9&") {
+            return metadata(serde_json::json!([album]), 1);
+        }
+        metadata(serde_json::json!([]), 0)
+    }
+
+    #[tokio::test]
+    async fn a_library_holds_every_page_of_the_music_sections_only() {
+        let (client, seen) = fake_server(plex_reply).await;
+        let library = client.library().await.expect("library");
+        let keys: Vec<_> = library.tracks.iter().map(|track| track.id.key()).collect();
+        assert_eq!(keys, ["machine-1", "machine-2"]);
+        assert_eq!(library.albums.len(), 1);
+        let seen = seen.lock().unwrap();
+        assert!(!seen.iter().any(|path| path.contains("/sections/1/")));
+    }
+
+    #[tokio::test]
+    async fn a_search_answers_tracks_and_albums() {
+        let (client, _) = fake_server(plex_reply).await;
+        let (tracks, albums) = client.search("ok computer").await.expect("search");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id.key(), "machine-1");
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].id, "plex:901");
+    }
+
+    #[tokio::test]
+    async fn a_track_streams_the_part_it_has_now() {
+        let (client, seen) = fake_server(plex_reply).await;
+        let url = client.track_stream_url("machine-1").await.expect("url");
+        assert!(url.ends_with("/library/parts/77/1690000000/file.flac?X-Plex-Token=tok"));
+        assert_eq!(*seen.lock().unwrap(), ["/library/metadata/1"]);
+    }
+
     #[test]
     fn a_track_is_known_by_its_rating_key() {
         let item = track_item(Value::Null, "Radiohead");
@@ -722,22 +592,6 @@ mod tests {
             Some("plex:/library/metadata/901/thumb/1")
         );
         assert_eq!((track.bitrate, track.khz, track.bit_depth), (1024, 0, 0));
-        assert_eq!(
-            part_id("/library/parts/77/1690000000/file.flac"),
-            Some("77")
-        );
-    }
-
-    #[tokio::test]
-    async fn a_track_stored_by_its_part_still_streams() {
-        let client = PlexClient::new("http://192.168.1.5:32400/", "secret-tok");
-        let url = client
-            .track_stream_url("/library/parts/77/1/file.flac")
-            .await;
-        assert_eq!(
-            url.unwrap(),
-            "http://192.168.1.5:32400/library/parts/77/1/file.flac?X-Plex-Token=secret-tok"
-        );
     }
 
     #[test]

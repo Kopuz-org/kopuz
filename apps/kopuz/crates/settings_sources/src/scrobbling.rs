@@ -67,7 +67,11 @@ pub fn settings(cx: &App) -> impl IntoElement {
         .integrations
         .clone();
     let sources = SourcesModel::global(cx).read(cx).sources().to_vec();
-    let threshold = integrations.scrobble_threshold_percent;
+    // The daemon holds a value written by hand to this range, so that is the one in effect.
+    let threshold = integrations.scrobble_threshold_percent.clamp(
+        config::MIN_SCROBBLE_THRESHOLD_PERCENT,
+        config::MAX_SCROBBLE_THRESHOLD_PERCENT,
+    );
     let four_minute_rule = integrations.scrobble_four_minute_rule;
     let skip_providers = integrations.scrobble_skip_providers;
 

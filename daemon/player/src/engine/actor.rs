@@ -412,8 +412,10 @@ impl Actor {
 
     fn run(mut self) {
         // Open the output up front so the pipeline is warm (silence until the
-        // first Load).
-        if let Err(e) = self.open_output(None) {
+        // first Load), but do not keep other apps off a device held alone.
+        if !self.sink.exclusive()
+            && let Err(e) = self.open_output(None)
+        {
             tracing::error!(error = %e, "failed to open initial output stream");
         }
         self.publish();
@@ -521,11 +523,19 @@ impl Actor {
                 self.publish();
             }
             Command::Stop { pause_device } => self.handle_stop(pause_device),
+            Command::StopSession { token } => {
+                if self.current.as_ref().is_some_and(|c| c.token == token) {
+                    self.stop_live(false);
+                }
+            }
             Command::SetVolume(volume) => {
                 self.raw_volume = volume.clamp(0.0, 1.0);
                 let gain = volume_gain(volume);
                 self.volume
                     .store(super::rt::volume_bits(gain), Ordering::Relaxed);
+                if self.phase() != Phase::Playing {
+                    self.send_rt(RtCmd::SettleVolume);
+                }
                 self.publish();
             }
             Command::SetSpeed(speed) => {
@@ -628,6 +638,7 @@ impl Actor {
                 if changed
                     && self.sample_rate_mode == config::SampleRateMode::Fixed
                     && self.parked.is_none()
+                    && !self.sink.exclusive()
                     && self.sink.config().is_some()
                 {
                     self.reopen_for_settings();
@@ -653,15 +664,14 @@ impl Actor {
                     self.play_here();
                 } else {
                     self.sink.set_device(device);
-                    // The user picked it, so this is not a device change to hold paused on.
-                    self.handle_device_error(false, false);
+                    self.reopen_for_settings();
                 }
             }
             Command::SetExclusiveOutput(exclusive) => match &mut self.parked {
                 Some(parked) => parked.set_exclusive(exclusive),
                 None => {
                     self.sink.set_exclusive(exclusive);
-                    self.handle_device_error(false, false);
+                    self.reopen_for_settings();
                 }
             },
             Command::SetSpatializeStereo(enabled) => {
@@ -1005,6 +1015,9 @@ impl Actor {
             let generation = self.fade_generation;
             (config, Some(Blend::Overlay { start, generation }), true)
         } else if let Some((fade, config, outgoing)) = outgoing {
+            // Past the outgoing track's end the fade would only hold up the switch.
+            let speed = self.speed.load(Ordering::Relaxed);
+            let fade = audible_left(&outgoing, config, speed).map_or(fade, |left| fade.min(left));
             self.stop_fading();
             self.fading = Some(outgoing);
             self.fade_generation += 1;
@@ -1029,13 +1042,16 @@ impl Actor {
             // contract) instead of half-torn-down state under a stale status.
             let desired_rate = self.desired_output_rate(source_sample_rate);
             self.sink.set_source_bit_depth(source_bit_depth);
-            let desired_config = match self.sink.probe_config(desired_rate) {
-                Ok(config) => config,
-                Err(e) => return Err(self.abort_start(worker, e)),
+            // A closed sink can hold on to a device that has gone; only `open` picks one anew.
+            let reopen = if live_config.is_some() && self.rt_tx.is_some() {
+                match self.sink.probe_config(desired_rate) {
+                    Ok(desired_config) => paused || live_config != Some(desired_config),
+                    Err(e) => return Err(self.abort_start(worker, e)),
+                }
+            } else {
+                true
             };
-            if (paused || self.sink.config() != Some(desired_config) || self.rt_tx.is_none())
-                && let Err(e) = self.open_output(desired_rate)
-            {
+            if reopen && let Err(e) = self.open_output(desired_rate) {
                 return Err(self.abort_start(worker, e));
             }
             let Some(config) = self.sink.config() else {
@@ -1470,6 +1486,10 @@ impl Actor {
 
     fn handle_stop(&mut self, pause_device: bool) {
         self.discard_pending();
+        self.stop_live(pause_device);
+    }
+
+    fn stop_live(&mut self, pause_device: bool) {
         self.drop_queued();
         if let Some(current) = self.current.take() {
             self.retire_session(current);
@@ -1537,6 +1557,7 @@ impl Actor {
     }
 
     /// Reopen the output for a changed setting: a live stream reloads, as on a move, instead of failing.
+    /// The user asked for it, so this is no device change to hold paused on.
     fn reopen_for_settings(&mut self) {
         self.handle_device_error(false, true);
     }
@@ -1546,6 +1567,15 @@ impl Actor {
     /// position via the seek protocol. False when a target refused to open,
     /// with the session left untouched for `play_on` to hand back.
     fn handle_device_error(&mut self, device_lost: bool, moving: bool) -> bool {
+        // Nothing plays, so a device to be held alone stays free until a track needs it.
+        if self.current.is_none() && self.sink.exclusive() {
+            self.pending_device_rebuild = None;
+            self.pending_rebuild_deliberate = false;
+            self.close_output();
+            self.sink.refresh_route();
+            self.publish();
+            return true;
+        }
         // The dead stream's callback can emit a burst of errors; rebuild once.
         // Coalesce rather than drop: a genuine device change arriving inside
         // the window (the same hot-plug produces both signals) must still be
@@ -1571,6 +1601,9 @@ impl Actor {
         let source_rate =
             self.desired_output_rate(self.current.as_ref().and_then(|c| c.source_sample_rate));
 
+        // A gapless or crossfaded start plays on the open stream and leaves the depth to the next open.
+        self.sink
+            .set_source_bit_depth(self.current.as_ref().and_then(|c| c.source_bit_depth));
         // Opened first, so a target that refuses finds the crossfade and queue as they were.
         let opened = self.open_output(source_rate);
         if held {
@@ -1951,11 +1984,9 @@ impl Actor {
                     source_channels: current.source_channels.unwrap_or(channels),
                     resampled_to,
                     replay_gain_db,
-                    eq_active: crate::eq::PreparedEq::from_settings(
-                        &self.eq_settings,
-                        sample_rate.max(1),
-                    )
-                    .modifies_audio(),
+                    eq_active: self.eq_settings.enabled
+                        && crate::eq::PreparedEq::from_settings(&self.eq_settings, sample_rate)
+                            .modifies_audio(),
                     channel_mode: self.channel_mode,
                     speed: speed_permille as f32 / 1000.0,
                     volume: self.raw_volume,
@@ -2171,6 +2202,36 @@ fn mix_lead_samples(config: SinkConfig) -> u64 {
 /// The worker hit EOF and the callback has played all it wrote.
 fn drained(session: &Session) -> bool {
     session.eof && session.played.load(Ordering::Relaxed) >= session.written.load(Ordering::Relaxed)
+}
+
+/// How long `session` still sounds: what its ring holds once the decode has
+/// ended, before that what its duration leaves. `None` for an unknown length.
+fn audible_left(session: &Session, config: SinkConfig, speed_permille: u32) -> Option<Duration> {
+    if session.eof {
+        let played = session.played.load(Ordering::Relaxed);
+        let held = session
+            .written
+            .load(Ordering::Relaxed)
+            .saturating_sub(played);
+        let samples_per_second = (config.channels as u64 * u64::from(config.sample_rate)).max(1);
+        return Some(Duration::from_secs_f64(
+            held as f64 / samples_per_second as f64,
+        ));
+    }
+    if session.duration.is_zero() {
+        return None;
+    }
+    let position = super::position_from(
+        session.base_micros,
+        &session.played,
+        &session.drift,
+        config.channels as u32,
+        config.sample_rate,
+        speed_permille,
+        session.duration,
+    );
+    let speed = f64::from(speed_permille.max(1)) / f64::from(super::SPEED_NORMAL);
+    Some((session.duration - position).div_f64(speed))
 }
 
 /// Maps a slider position in `0.0..=1.0` to linear amplitude using a

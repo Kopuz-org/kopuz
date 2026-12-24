@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -11,8 +10,9 @@ use gpui_kit::{
     div, px,
 };
 
+use crate::bidi::wrapped;
 use crate::format::t;
-use crate::{icons, motion, style};
+use crate::{Spinner, icons, motion, style};
 
 /// How much room a state takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -163,7 +163,7 @@ impl RenderOnce for EmptyState {
                 div()
                     .max_w(px(TEXT_WIDTH))
                     .when(!compact, |title| title.text_base())
-                    .child(self.title),
+                    .child(wrapped(self.title)),
             )
             .when_some(self.detail, |column, detail| {
                 column.child(
@@ -173,7 +173,7 @@ impl RenderOnce for EmptyState {
                             true => detail,
                             false => detail.text_sm().text_color(style::slate_500(cx)),
                         })
-                        .child(detail),
+                        .child(wrapped(detail)),
                 )
             })
             .when_some(self.action, |column, (label, glyph, act)| {

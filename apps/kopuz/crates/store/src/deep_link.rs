@@ -49,7 +49,7 @@ pub enum DeepLink {
     AddSource(SourceOffer),
     /// Join a Kopuzer Listen-Together Jam room by invite code.
     JoinJam(String),
-    /// Apply or preview a shareable theme (`kopuz://theme/<id>`).
+    /// Switch to a theme by its id (`kopuz://theme/<id>`).
     Theme(String),
 }
 
@@ -59,7 +59,7 @@ fn addressed(text: &str) -> Option<&str> {
     scheme.eq_ignore_ascii_case("kopuz").then_some(rest)
 }
 
-/// A "Listen on Kopuz" or universal cross-service share link, which the daemon plays; every other link is this module's.
+/// A "Listen on Kopuz" or share link, which the daemon plays; every other link is this module's.
 pub fn is_listen(text: &str) -> bool {
     addressed(text).is_some_and(|rest| {
         let lower = rest.to_ascii_lowercase();
@@ -167,25 +167,31 @@ pub fn open(link: DeepLink, window: &mut Window, cx: &mut App) {
             .detach();
         }
         DeepLink::Theme(theme_id) => {
-            let locked = crate::ConfigModel::global(cx)
-                .read(cx)
-                .locked_names()
-                .iter()
-                .any(|key| key == "theme");
-            if locked {
+            if crate::ConfigModel::global(cx).read(cx).is_locked("theme") {
                 crate::Notices::error(i18n::t("error_setting_locked"), cx);
                 return;
             }
             let chosen = theme_id.clone();
+            let previous = crate::ConfigModel::global(cx)
+                .read(cx)
+                .config()
+                .ui
+                .theme
+                .clone();
             crate::ConfigModel::edit(
                 cx,
                 config::SettingsEdit::Ui(config::UiEdit::Theme(theme_id)),
             );
-            crate::Notices::info(
+            crate::Notices::undo(
                 i18n::t_with("theme_link_applied", &[("name", chosen.into())]),
+                move |cx| {
+                    crate::ConfigModel::edit(
+                        cx,
+                        config::SettingsEdit::Ui(config::UiEdit::Theme(previous.clone())),
+                    );
+                },
                 cx,
             );
-            crate::ask_settings_section("appearance", cx);
             Navigator::navigate(
                 Route::Settings {
                     section: Some("appearance".into()),
@@ -281,9 +287,7 @@ mod tests {
         assert_eq!(parse("https://open/home"), None);
         assert!(is_listen("kopuz://j/1/ytmusic/p0/abc"));
         assert!(is_listen("KOPUZ://j/x"));
-        assert!(is_listen(
-            "kopuz://s/1/t/USRC17607839/Miles%20Davis/So%20What"
-        ));
+        assert!(is_listen("kopuz://s/1/track/Miles%20Davis/So%20What"));
         assert!(!is_listen("kopuz://jellyfin/x"));
         assert!(!is_listen("https://kopuz.moe/j#1"));
         assert_eq!(parse("kopuz://j/1/ytmusic/p0/abc"), None);

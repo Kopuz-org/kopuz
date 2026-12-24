@@ -15,15 +15,9 @@ use pinyin::ToPinyin as _;
 use unicode_script::{Script, UnicodeScript as _};
 use wana_kana::ConvertJapanese as _;
 
-/// A reading for each line, `None` where the line is already Latin or no
-/// trustworthy reading exists.
-pub fn romanize_lines<S: AsRef<str>>(lines: &[S]) -> Vec<Option<String>> {
-    romanize_lines_with_scripts(lines, config::RomanizeScripts::all())
-}
-
-/// Like [`romanize_lines`], honoring per-script toggles so disabled scripts
-/// stay untransliterated.
-pub fn romanize_lines_with_scripts<S: AsRef<str>>(
+/// A reading for each line, `None` where the line is already Latin, its script is
+/// turned off or no trustworthy reading exists.
+pub fn romanize_lines<S: AsRef<str>>(
     lines: &[S],
     scripts: config::RomanizeScripts,
 ) -> Vec<Option<String>> {
@@ -310,7 +304,7 @@ mod tests {
     use super::*;
 
     fn one(text: &str) -> Option<String> {
-        romanize_lines(&[text]).remove(0)
+        romanize_lines(&[text], config::RomanizeScripts::all()).remove(0)
     }
 
     #[test]
@@ -351,7 +345,7 @@ mod tests {
     #[test]
     fn japanese_kanji_waits_for_the_dictionary() {
         // No dictionary directory is set in tests, so nothing is fetched and kanji stays unread.
-        let song = romanize_lines(&["さよなら", "東京"]);
+        let song = romanize_lines(&["さよなら", "東京"], config::RomanizeScripts::all());
         assert_eq!(song, vec![Some("sayonara".to_owned()), None]);
     }
 
@@ -401,37 +395,22 @@ mod tests {
     fn per_script_toggles_gate_individual_scripts() {
         let mut scripts = config::RomanizeScripts::all();
         scripts.cyrillic = false;
+        assert_eq!(romanize_lines(&["Привет мир"], scripts), vec![None]);
         assert_eq!(
-            romanize_lines_with_scripts(&["Привет мир"], scripts),
-            vec![None]
-        );
-        assert_eq!(
-            romanize_lines_with_scripts(&["안녕하세요"], scripts),
+            romanize_lines(&["안녕하세요"], scripts),
             vec![Some("annyeonghaseyo".to_owned())]
         );
 
         scripts.korean = false;
-        assert_eq!(
-            romanize_lines_with_scripts(&["안녕하세요"], scripts),
-            vec![None]
-        );
+        assert_eq!(romanize_lines(&["안녕하세요"], scripts), vec![None]);
 
         scripts.japanese = false;
-        assert_eq!(
-            romanize_lines_with_scripts(&["ありがとう"], scripts),
-            vec![None]
-        );
+        assert_eq!(romanize_lines(&["ありがとう"], scripts), vec![None]);
 
         scripts.chinese = false;
-        assert_eq!(
-            romanize_lines_with_scripts(&["我爱你"], scripts),
-            vec![None]
-        );
+        assert_eq!(romanize_lines(&["我爱你"], scripts), vec![None]);
 
         scripts.greek = false;
-        assert_eq!(
-            romanize_lines_with_scripts(&["Ελλάδα"], scripts),
-            vec![None]
-        );
+        assert_eq!(romanize_lines(&["Ελλάδα"], scripts), vec![None]);
     }
 }

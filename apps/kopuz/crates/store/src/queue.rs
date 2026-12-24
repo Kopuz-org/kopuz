@@ -390,8 +390,7 @@ impl QueueModel {
         self.send(edits.into_iter().map(unsent), cx);
     }
 
-    /// Queue edits the local snapshot has already taken. An index only means the right row after every
-    /// edit before it, so they go one at a time.
+    /// Queue edits the snapshot has already taken; an index counts on every edit before it, so they go one at a time.
     fn send(&mut self, edits: impl IntoIterator<Item = Unsent>, cx: &mut Context<Self>) {
         // An answer already on its way was read before these edits.
         self.generation += 1;
@@ -478,8 +477,7 @@ fn insert_rows(snapshot: &mut QueueSnapshot, index: usize, tracks: Vec<TrackInfo
     };
 }
 
-/// Where the point between `above` and `below` of the queue `then` lies in the queue `now`: under the nearest
-/// row above it that is still there, else over the nearest one below, else at the same number.
+/// Where the gap between `above` and `below` of `then` lies in `now`: beside the nearest row still there, above it first.
 fn find_place(then: &[String], above: usize, below: usize, now: &[String]) -> usize {
     let held: HashSet<&String> = now.iter().collect();
     // A track queued twice is the copy nearest to where this one was.

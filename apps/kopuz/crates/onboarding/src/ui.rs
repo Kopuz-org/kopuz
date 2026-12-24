@@ -1,6 +1,7 @@
 //! The frames the guide's steps share.
 
 use components::SettingRow;
+use components::bidi::wrapped;
 use components::format::t;
 use components::settings::Toggle;
 use components::style;
@@ -10,7 +11,10 @@ use gpui_kit::{App, Div, ParentElement as _, SharedString, Styled, div};
 use store::ConfigModel;
 
 pub(crate) fn hint(text: SharedString, cx: &App) -> Div {
-    div().text_sm().text_color(style::slate_400(cx)).child(text)
+    div()
+        .text_sm()
+        .text_color(style::slate_400(cx))
+        .child(wrapped(text))
 }
 
 /// A raised panel holding a few rows, like a settings section.

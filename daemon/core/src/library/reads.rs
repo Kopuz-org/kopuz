@@ -442,7 +442,7 @@ impl LibraryService {
         let (mut tracks, albums) = source
             .search(query)
             .await
-            .map_err(|error| ApiError::internal(format!("search failed: {error}")))?;
+            .map_err(crate::sources::source_error)?;
         crate::wire::listed_by(source.source(), &mut tracks);
 
         self.register_transient(&tracks);

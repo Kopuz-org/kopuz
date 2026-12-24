@@ -48,19 +48,8 @@ const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
 const REFRESH_MARGIN_SECS: i64 = 30;
 
 /// TLS settings for an `https://` hub.
-///
-/// tonic builds its rustls config from the process-wide crypto provider, and
-/// this binary links rustls with both `ring` and `aws-lc-rs`, so rustls cannot
-/// pick one and panics inside the request. The panic resets the API stream, so
-/// the frontend only sees "h2 protocol error". Install `ring` (what tonic's
-/// `tls` feature uses) unless something else already chose a provider.
 fn hub_tls_config() -> ClientTlsConfig {
-    static PROVIDER: std::sync::Once = std::sync::Once::new();
-    PROVIDER.call_once(|| {
-        if rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-        }
-    });
+    crate::boot::choose_tls_provider();
     ClientTlsConfig::new().with_webpki_roots()
 }
 

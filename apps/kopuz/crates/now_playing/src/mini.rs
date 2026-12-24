@@ -15,8 +15,8 @@ use store::PlayerModel;
 use crate::{MiniTab, NowPlaying};
 
 const COVER: Pixels = px(64.);
-const RESTORE: Pixels = px(28.);
-const RESTORE_GLYPH: Pixels = px(12.);
+const CORNER: Pixels = px(28.);
+const CORNER_GLYPH: Pixels = px(12.);
 // The least the cover behind it is darkened, which a light cover raises until the artist line reads.
 const WASH_DARKENING: u8 = 45;
 const WASH_MOST: u8 = 90;
@@ -133,8 +133,8 @@ impl NowPlaying {
             .size(metrics.side, metrics.side_glyph);
 
         let mini_tab = self.mini_tab;
-        let restore_focused =
-            self.restore_focus.contains_focused(window, cx) && window.last_input_was_keyboard();
+        let corner_focused =
+            self.corner_focus.contains_focused(window, cx) && window.last_input_was_keyboard();
         let accent = cx.theme().primary;
         let body = match mini_tab {
             MiniTab::Artwork => h_flex()
@@ -212,59 +212,38 @@ impl NowPlaying {
                     .top_3()
                     .right_2()
                     .gap_1()
-                    .track_focus(&self.restore_focus)
-                    .opacity(match (restore_focused, mini_tab) {
+                    .track_focus(&self.corner_focus)
+                    .opacity(match (corner_focused, mini_tab) {
                         (true, _) => 1.,
                         (false, MiniTab::Artwork) => 0.,
                         (false, _) => 0.85,
                     })
-                    .group_hover(GROUP, |restore| restore.opacity(1.))
-                    .child(
-                        IconButton::new("mini-tab-artwork", icons::DISC)
-                            .size(RESTORE)
-                            .glyph(RESTORE_GLYPH)
-                            .tone(IconTone::Scrim)
-                            .lit(mini_tab == MiniTab::Artwork)
-                            .accent(accent)
-                            .tooltip(t("artwork"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.mini_tab = MiniTab::Artwork;
-                                crate::window::resize_mini(window, false, cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        IconButton::new("mini-tab-lyrics", icons::LYRICS)
-                            .size(RESTORE)
-                            .glyph(RESTORE_GLYPH)
-                            .tone(IconTone::Scrim)
-                            .lit(mini_tab == MiniTab::Lyrics)
-                            .accent(accent)
-                            .tooltip(t("lyrics"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.mini_tab = MiniTab::Lyrics;
-                                crate::window::resize_mini(window, true, cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        IconButton::new("mini-tab-queue", icons::LIST)
-                            .size(RESTORE)
-                            .glyph(RESTORE_GLYPH)
-                            .tone(IconTone::Scrim)
-                            .lit(mini_tab == MiniTab::Queue)
-                            .accent(accent)
-                            .tooltip(t("up_next"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.mini_tab = MiniTab::Queue;
-                                crate::window::resize_mini(window, true, cx);
-                                cx.notify();
-                            })),
+                    .group_hover(GROUP, |corner| corner.opacity(1.))
+                    .children(
+                        [
+                            (MiniTab::Artwork, "mini-tab-artwork", icons::DISC, "artwork"),
+                            (MiniTab::Lyrics, "mini-tab-lyrics", icons::LYRICS, "lyrics"),
+                            (MiniTab::Queue, "mini-tab-queue", icons::LIST, "up_next"),
+                        ]
+                        .map(|(tab, id, glyph, name)| {
+                            IconButton::new(id, glyph)
+                                .size(CORNER)
+                                .glyph(CORNER_GLYPH)
+                                .tone(IconTone::Scrim)
+                                .lit(mini_tab == tab)
+                                .accent(accent)
+                                .tooltip(t(name))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.mini_tab = tab;
+                                    crate::window::resize_mini(window, tab != MiniTab::Artwork, cx);
+                                    cx.notify();
+                                }))
+                        }),
                     )
                     .child(
                         IconButton::new("mini-restore", icons::EXPAND)
-                            .size(RESTORE)
-                            .glyph(RESTORE_GLYPH)
+                            .size(CORNER)
+                            .glyph(CORNER_GLYPH)
                             .tone(IconTone::Scrim)
                             .tooltip(t("restore_full_player"))
                             .on_click(|_, _, cx| crate::close_mini(cx)),

@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use gpui_kit::{
-    App, Asset, Global, ImageCacheError, ImageSource, ImgResourceLoader, RenderImage, Task,
-    WindowId,
+    App, Asset, EntityId, Global, ImageCacheError, ImageSource, ImgResourceLoader, RenderImage,
+    Task,
 };
 use image::AnimationDecoder as _;
 
@@ -133,9 +133,11 @@ struct GifPlayer {
     left: Option<Arc<RenderImage>>,
     /// When `shown` has had its time; `None` until this GIF's own first frame is up.
     due: Option<Instant>,
-    /// Playback has caught up with the decoder, so the next frame has to wake the windows itself.
+    /// Playback has caught up with the decoder, so the next frame has to wake the views itself.
     starved: bool,
-    scheduled: Vec<WindowId>,
+    /// The views that drew it since they were last woken, and those with a redraw on the way.
+    viewers: Vec<EntityId>,
+    scheduled: Vec<EntityId>,
     end: Option<GifEnd>,
     _news: Task<()>,
 }
@@ -178,7 +180,9 @@ impl GifPlayer {
                         }
                     };
                     if std::mem::take(&mut player.starved) || ended {
-                        cx.refresh_windows();
+                        for view in std::mem::take(&mut player.viewers) {
+                            cx.notify(view);
+                        }
                     }
                 });
             }
@@ -190,6 +194,7 @@ impl GifPlayer {
             left: None,
             due: None,
             starved: true,
+            viewers: Vec::new(),
             scheduled: Vec::new(),
             end: None,
             _news: news,
@@ -252,19 +257,11 @@ fn play_gif(
     window: &mut gpui_kit::Window,
     cx: &mut App,
 ) -> Option<Result<Arc<RenderImage>, GifEnd>> {
-    let (battery_saver, frame_cap, motion_off) = {
-        let layout = crate::layout(cx);
-        (
-            layout.interface.battery_saver,
-            layout.interface.frame_cap,
-            layout.motion == crate::layout::Motion::Off,
-        )
-    };
+    let layout = crate::layout(cx);
+    let frame_cap = layout.interface.frame_cap;
     let paused = cx.reduce_motion()
-        || motion_off
-        || (battery_saver
-            && (!window.is_window_active()
-                || !crate::PlayerModel::global(cx).read(cx).is_playing()));
+        || layout.motion == crate::layout::Motion::Off
+        || crate::is_idle_throttled(window, cx);
 
     let mut dropped = Vec::new();
     let playing = cx.default_global::<GifBackdrop>().0.take();
@@ -288,23 +285,26 @@ fn play_gif(
         }
         return Some(Err(end));
     }
-    let id = window.window_handle().window_id();
+    // Woken by itself, since a window refresh would rebuild every cached view beside it.
+    let view = window.current_view();
+    if !player.viewers.contains(&view) {
+        player.viewers.push(view);
+    }
     let still = player.end == Some(GifEnd::Done);
-    if !paused && !still && !player.starved && !player.scheduled.contains(&id) {
-        player.scheduled.push(id);
+    if !paused && !still && !player.starved && !player.scheduled.contains(&view) {
+        player.scheduled.push(view);
         let due = player.due.unwrap_or(now).saturating_duration_since(now);
         let wait = due.max(frame_cap.interval().unwrap_or_default());
-        window
-            .spawn(cx, async move |cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = cx.update(|window, cx| {
-                    if let Some(player) = cx.default_global::<GifBackdrop>().0.as_mut() {
-                        player.scheduled.retain(|waiting| *waiting != id);
-                    }
-                    window.refresh();
-                });
-            })
-            .detach();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(wait).await;
+            cx.update(|cx| {
+                if let Some(player) = cx.default_global::<GifBackdrop>().0.as_mut() {
+                    player.scheduled.retain(|waiting| *waiting != view);
+                }
+                cx.notify(view);
+            });
+        })
+        .detach();
     }
     let shown = player.shown.clone();
     cx.global_mut::<GifBackdrop>().0 = Some(player);
@@ -584,6 +584,7 @@ mod tests {
             left: None,
             due: None,
             starved: false,
+            viewers: Vec::new(),
             scheduled: Vec::new(),
             end: None,
             _news: Task::ready(()),

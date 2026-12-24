@@ -92,7 +92,7 @@ impl RenderOnce for MarqueeText {
         let overflow = (natural - *room.read(cx)).max(px(0.));
         let long = overflow > px(0.);
         let (over, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
-        let running = long && over && !motion::is_idle_throttled(window, cx);
+        let running = long && over && !store::is_idle_throttled(window, cx);
         let shown = text.clone();
         let walk = SharedString::from(format!("{id}-marquee"));
 
@@ -369,10 +369,11 @@ impl RenderOnce for NowPlayingMeta {
                         })
                         .child(
                             Link::new(key("artist"))
-                                .label(artist)
+                                .label(artist.clone())
                                 .route(artist_route)
                                 .tone(Tone::Muted)
                                 .underline(true)
+                                .tooltip(Some(artist))
                                 .text_size(rems(0.75 * scale)),
                         ),
                 )
@@ -411,10 +412,11 @@ impl RenderOnce for NowPlayingMeta {
                         })
                         .child(
                             Link::new(key("artist"))
-                                .label(artist)
+                                .label(artist.clone())
                                 .route(artist_route)
                                 .tone(Tone::Muted)
                                 .underline(true)
+                                .tooltip(Some(artist))
                                 .truncate()
                                 .text_size(rems(0.6875 * scale)),
                         ),

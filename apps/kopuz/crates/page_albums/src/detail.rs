@@ -1,5 +1,6 @@
 //! One album: the standard detail, and the catalog-styled one a remote source presents.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use api::{
@@ -12,6 +13,7 @@ use components::{
     IconTone, Link, Loading, Look, Picture, SectionHeading, Tone, TrackActions, TrackList,
     TrackListEvent, TrackListOptions, TrackSection, icons, menus, style,
 };
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
@@ -62,6 +64,7 @@ pub struct AlbumDetail {
     offline_reads: bool,
     scroll: ScrollHandle,
     reveal: components::scroll::Reveal,
+    header_height: Rc<Cell<Pixels>>,
     /// What the integration plugins turned on draw under the tracks.
     plugin_panels: Entity<components::plugin_ui::PluginPanels>,
     _subscriptions: Vec<Subscription>,
@@ -141,6 +144,7 @@ impl AlbumDetail {
             offline_reads: SourcesModel::global(cx).read(cx).offline_reads(),
             scroll: scroll.clone(),
             reveal: components::scroll::Reveal::new(scroll),
+            header_height: Rc::default(),
             _subscriptions: subscriptions,
             _lists: Vec::new(),
         }
@@ -237,6 +241,7 @@ impl AlbumDetail {
         let mut subscriptions = Vec::new();
         let mut offset = 0;
         let page = self.reveal.clone();
+        page.unmark();
         for (disc, chunk) in by_disc(&self.rows) {
             let list = cx.new(|cx| {
                 TrackList::new(cx)
@@ -317,6 +322,7 @@ impl AlbumDetail {
         // An album that bills nobody the daemon could key opens nothing.
         Link::new(id)
             .label(artist.to_string())
+            .tooltip(Some(artist.to_string()))
             .route(key.map(Route::Artist))
             .tone(Tone::Quiet)
             .underline(true)
@@ -327,7 +333,13 @@ impl AlbumDetail {
 
     /// The tracks in one scroll with whatever leads and follows them, so a tall
     /// header scrolls away instead of squeezing the list.
-    fn tracks_body(&self, header: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+    /// `folded` lies over the rows' top, but under the scrollbar and its mark.
+    fn tracks_body(
+        &self,
+        header: Option<AnyElement>,
+        folded: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let empty = self.rows.is_empty().then(|| {
             let Some(reason) = self.tracks.read(cx).error().map(store::human) else {
                 return EmptyState::new(t("no_tracks_found")).into_any_element();
@@ -376,9 +388,11 @@ impl AlbumDetail {
                         body.child(div().mt_12().child(self.plugin_panels.clone()))
                     }),
             )
-            .child(components::scroll::bar(
+            .children(folded)
+            .child(components::track_list::page_bar(
                 "album-tracks-scrollbar",
-                &self.scroll,
+                &self.reveal,
+                cx,
             ))
             .into_any_element()
     }
@@ -466,32 +480,44 @@ impl AlbumDetail {
                 .into_any_element()
         });
         let album_id = album.id.clone();
-        let folded = self.scroll.offset().y < px(-160.)
-            && store::layout(cx).interface.compact_folding_headers;
-        let sticky_bar = folded.then(|| {
-            let mut bar = DetailHeader::new(SharedString::from(album.title.clone()))
-                .folded(true)
-                .artwork(album.artwork.as_ref())
-                .placeholder(icons::DISC)
+        let titled = || {
+            DetailHeader::new(SharedString::from(album.title.clone()))
                 .meta(self.count())
                 .when_some(self.minutes(), |header, minutes| header.meta(minutes))
-                .action(
-                    DetailActions::new("album-folded", self.keys.clone())
-                        .offline(self.offline)
-                        .play(commands::play_all)
-                        .shuffle_play(commands::shuffle_play),
-                );
-            if album.year > 0 {
-                bar = bar.meta(album.year.to_string());
-            }
+                .when(album.year > 0, |header| header.meta(album.year.to_string()))
+        };
+        let header_height = self.header_height.get();
+        let folded = header_height > px(0.)
+            && -self.scroll.offset().y >= header_height
+            && store::layout(cx).interface.compact_folding_headers;
+        if !folded {
+            self.reveal.cover(px(0.));
+        }
+        // Over the rows and not above them, where it would push them down as it appears.
+        let bar = folded.then(|| {
+            let reveal = self.reveal.clone();
             div()
-                .w_full()
-                .pb_2()
-                .flex_shrink_0()
-                .child(bar)
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .block_mouse_except_scroll()
+                .on_prepaint(move |bounds, _, _| reveal.cover(bounds.size.height))
+                .child(
+                    titled()
+                        .folded(true)
+                        .artwork(album.artwork.as_ref())
+                        .placeholder(icons::DISC)
+                        .action(
+                            DetailActions::new("album-folded", self.keys.clone())
+                                .offline(self.offline)
+                                .play(commands::play_all)
+                                .shuffle_play(commands::shuffle_play),
+                        ),
+                )
                 .into_any_element()
         });
-        let mut header = DetailHeader::new(SharedString::from(album.title.clone()))
+        let header = titled()
             .when(compact, |header| header.layout(HeaderLayout::Column))
             .cover(self.cover(&album, hero, radius).spot(spot))
             .cover_menu(cover_menu(&album), picture)
@@ -500,8 +526,6 @@ impl AlbumDetail {
                 album.artist_key.clone(),
                 "album-artist",
             ))
-            .meta(self.count())
-            .when_some(self.minutes(), |header, minutes| header.meta(minutes))
             .action(
                 DetailActions::new("album", self.keys.clone())
                     .offline(self.offline)
@@ -512,30 +536,18 @@ impl AlbumDetail {
                     .when_some(rip, |actions, rip| actions.extra(rip))
                     .download(commands::set_offline),
             );
-        if album.year > 0 {
-            header = header.meta(album.year.to_string());
-        }
-        if compact {
-            return components::page()
-                .px_4()
-                .pt_4()
-                .relative()
-                .pb_8()
-                .overflow_hidden()
-                .children(sticky_bar)
-                .child(self.tracks_body(
-                    Some(div().w_full().pb_6().child(header).into_any_element()),
-                    cx,
-                ))
-                .children(self.selection_bar(cx))
-                .into_any_element();
-        }
+        let header = div()
+            .map(|space| match compact {
+                true => space.pb_6(),
+                false => space.mb_12(),
+            })
+            .child(components::phone::foldable(header, &self.header_height));
         components::page()
+            .when(compact, |page| page.px_4().pt_4())
             .relative()
             .pb_8()
             .overflow_hidden()
-            .children(sticky_bar)
-            .child(self.tracks_body(Some(div().mb_12().child(header).into_any_element()), cx))
+            .child(self.tracks_body(Some(header.into_any_element()), bar, cx))
             .children(self.selection_bar(cx))
             .into_any_element()
     }
@@ -561,6 +573,7 @@ impl AlbumDetail {
         };
         let browse_id = view.browse_id.clone();
         let first_key = self.rows.first().map(|row| row.key.clone());
+        let album_id = view.id.clone();
         let radius = style::thumb_radius() * 2.;
         let picture = picture(&cover);
         let spot = picture.as_ref().map(Picture::spot);
@@ -596,6 +609,9 @@ impl AlbumDetail {
                     .shuffle_play(commands::shuffle_play)
                     .share(move |_, _, cx| {
                         actions::share_album(browse_id.clone(), first_key.clone(), cx)
+                    })
+                    .kopuz_link(move |_, _, cx| {
+                        actions::copy_kopuz_link(CatalogItemKind::Album, album_id.clone(), cx)
                     }),
             );
         if let Some(year) = view.year.clone() {
@@ -610,6 +626,7 @@ impl AlbumDetail {
                 .overflow_hidden()
                 .child(self.tracks_body(
                     Some(div().w_full().pb_6().child(header).into_any_element()),
+                    None,
                     cx,
                 ))
                 .child(room.probe())
@@ -622,6 +639,7 @@ impl AlbumDetail {
                 .overflow_hidden()
                 .child(self.tracks_body(
                     Some(div().w_full().mb_12().child(header).into_any_element()),
+                    None,
                     cx,
                 ))
                 .child(room.probe())
@@ -653,7 +671,7 @@ impl AlbumDetail {
                             .min_w_0()
                             .h_full()
                             .min_h_0()
-                            .child(self.tracks_body(None, cx)),
+                            .child(self.tracks_body(None, None, cx)),
                     ),
             )
             .into_any_element()

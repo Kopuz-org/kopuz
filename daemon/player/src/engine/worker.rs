@@ -20,9 +20,10 @@ use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Tr
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
-use symphonia::core::units::{Time, TimeBase};
+use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use super::deck::{Deck, Side};
+use super::downmix::Downmix;
 use super::mix::{DeckMix, MixDrift, MixStart};
 use super::{ActorMsg, Failure, SourceFactory};
 use crate::replaygain;
@@ -371,6 +372,15 @@ fn probe_and_open(
     })
 }
 
+/// Bytes of the 32-bit WAV ffmpeg would write for `opened` at `rate`, when its container gives a length.
+fn converted_len(opened: &OpenedPipeline, rate: Option<u32>) -> Option<u64> {
+    let track = opened.format.first_track(TrackType::Audio)?;
+    let length = Timestamp::try_from(track.duration?.get()).ok()?;
+    let seconds = track.time_base?.calc_time(length)?.as_secs_f64();
+    let frame_len = opened.audio_params.channels.as_ref()?.count() * size_of::<f32>();
+    Some((seconds * f64::from(rate?)) as u64 * frame_len as u64)
+}
+
 fn run(
     token: u64,
     factory: SourceFactory,
@@ -403,20 +413,32 @@ fn run(
     let mut source_bit_depth_override: Option<u32> = None;
     let mut primary_replay_gain = config::ReplayGainInfo::default();
 
+    // A discarded load drops the command sender; stop converting then.
+    let cancelled = || {
+        matches!(
+            cmd_rx.try_recv(),
+            Ok(WorkerCmd::Stop) | Err(TryRecvError::Disconnected)
+        )
+    };
+
     let opened = match probe_and_open(probe_source, &hint) {
         Ok(mut opened) => {
             primary_replay_gain = replaygain::from_format(opened.format.as_mut());
-            // Two formats Symphonia 0.6 probes cleanly but cannot decode accurately:
+            // Three formats Symphonia 0.6 probes cleanly but cannot decode accurately:
             // 1) 32-bit stereo FLAC with LeftSide/MidSide/RightSide decorrelation uses 33-bit
             //    side subframes that exceed Symphonia's `read_bits_leq32` bit reader.
             // 2) Backwards-compatible HE-AAC streams (base AAC-LC <= 24 kHz carrying implicit
             //    EXT_SBR_DATA in ID_FIL) where Symphonia discards the SBR high-frequency band.
+            // 3) Surround Vorbis, whose channel couplings Symphonia undoes first to last instead
+            //    of last to first, so channels leak into each other or vanish.
             // Symphonia plays the first as loud noise, so without ffmpeg it is refused.
             let flac32 = is_32bit_stereo_flac(&opened.audio_params);
             let upgrade = if flac32 {
                 Some((crate::ffmpeg::PcmCodec::S32Le, "FLAC", Some(32)))
             } else if is_implicit_sbr_aac(&opened.audio_params, opened.source_sample_rate) {
                 Some((crate::ffmpeg::PcmCodec::F32Le, "HE-AAC", None))
+            } else if is_surround_vorbis(&opened.audio_params) {
+                Some((crate::ffmpeg::PcmCodec::F32Le, "Vorbis", None))
             } else {
                 None
             };
@@ -425,14 +447,17 @@ fn run(
                 && let Some(reclaim_handle) = reclaim.as_ref()
             {
                 let original_rate = opened.source_sample_rate;
-                let cancelled = || {
-                    matches!(
-                        cmd_rx.try_recv(),
-                        Ok(WorkerCmd::Stop) | Err(TryRecvError::Disconnected)
-                    )
-                };
+                // SBR doubles the rate of the core.
+                let wav_rate =
+                    original_rate.map(|rate| if label == "HE-AAC" { rate * 2 } else { rate });
+                let expected_len = converted_len(&opened, wav_rate);
                 let converted = borrow_source(reclaim_handle, |source| {
-                    crate::ffmpeg::transcode_to_wav_with_codec(source, pcm_codec, &cancelled)
+                    crate::ffmpeg::transcode_to_wav_with_codec(
+                        source,
+                        pcm_codec,
+                        expected_len,
+                        &cancelled,
+                    )
                 });
                 match converted {
                     Ok((wav_source, wav_hint)) => match probe_and_open(wav_source, &wav_hint) {
@@ -493,13 +518,6 @@ fn run(
             let Some(original_source) = reclaimed else {
                 return fail(Failure::from(primary_err.message));
             };
-            // A discarded load drops the command sender; stop converting then.
-            let cancelled = || {
-                matches!(
-                    cmd_rx.try_recv(),
-                    Ok(WorkerCmd::Stop) | Err(TryRecvError::Disconnected)
-                )
-            };
             match crate::ffmpeg::transcode_to_wav(original_source, &cancelled) {
                 Ok((wav_source, wav_hint)) => {
                     hint = wav_hint;
@@ -553,10 +571,7 @@ fn run(
     // The depth of ffmpeg's temporary WAV says nothing about the source.
     let (source_codec, source_bit_depth) = match source_codec_override {
         Some(codec) => (codec, source_bit_depth_override),
-        None => (
-            codec_label(audio_params.codec),
-            audio_params.bits_per_sample,
-        ),
+        None => (codec_label(audio_params.codec), sample_depth(&audio_params)),
     };
     let source_channels = audio_params.channels.as_ref().map(|c| c.count() as u32);
 
@@ -1375,6 +1390,25 @@ fn is_implicit_sbr_aac(params: &AudioCodecParameters, decoded_rate: Option<u32>)
         || decoded_rate.is_some_and(|rate| rate <= 24_000)
 }
 
+fn is_surround_vorbis(params: &AudioCodecParameters) -> bool {
+    params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_VORBIS
+        && params.channels.as_ref().is_some_and(|c| c.count() > 2)
+}
+
+/// The depth of the source's samples. An ALAC track in an MP4 gives it only in
+/// its magic cookie, and one in a CAF says 0.
+fn sample_depth(params: &AudioCodecParameters) -> Option<u32> {
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_ALAC;
+    let cookie = params
+        .extra_data
+        .as_deref()
+        .filter(|cookie| params.codec == CODEC_ID_ALAC && matches!(cookie.len(), 24 | 48));
+    params
+        .bits_per_sample
+        .filter(|&bits| bits > 0)
+        .or_else(|| cookie.map(|cookie| u32::from(cookie[5])))
+}
+
 /// The codec's name for a source ffmpeg decodes, which the WAV it writes no longer tells.
 fn source_label(params: &AudioCodecParameters) -> String {
     use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
@@ -1407,13 +1441,17 @@ fn codec_label(codec: symphonia::core::codecs::audio::AudioCodecId) -> String {
             | wk::CODEC_ID_PCM_S24BE
             | wk::CODEC_ID_PCM_S32LE
             | wk::CODEC_ID_PCM_S32BE
-            | wk::CODEC_ID_PCM_F32LE
-            | wk::CODEC_ID_PCM_F32BE
-            | wk::CODEC_ID_PCM_F64LE
-            | wk::CODEC_ID_PCM_F64BE
             | wk::CODEC_ID_PCM_U8
     ) {
         "PCM".to_string()
+    } else if matches!(
+        codec,
+        wk::CODEC_ID_PCM_F32LE
+            | wk::CODEC_ID_PCM_F32BE
+            | wk::CODEC_ID_PCM_F64LE
+            | wk::CODEC_ID_PCM_F64BE
+    ) {
+        "PCM float".to_string()
     } else {
         "Audio".to_string()
     }
@@ -1437,12 +1475,22 @@ fn audio_buf_to_f32_interleaved<'a>(
 
     let channels_converted = src_chans != target_channels;
     if channels_converted {
-        convert_channels(
-            &scratch.interleaved,
-            src_chans,
-            target_channels,
-            &mut scratch.converted,
-        );
+        let downmix = (target_channels <= 2)
+            .then(|| Downmix::new(buf.spec().channels()))
+            .flatten();
+        match downmix {
+            Some(downmix) => downmix.process(
+                &scratch.interleaved,
+                target_channels == 1,
+                &mut scratch.converted,
+            ),
+            None => convert_channels(
+                &scratch.interleaved,
+                src_chans,
+                target_channels,
+                &mut scratch.converted,
+            ),
+        }
     }
 
     if source_sample_rate != 0 && source_sample_rate != target_sample_rate {
@@ -1661,6 +1709,72 @@ mod tests {
     }
 
     #[test]
+    fn alac_takes_its_depth_from_the_magic_cookie() {
+        use super::sample_depth;
+        use symphonia::core::codecs::audio::AudioCodecParameters;
+        use symphonia::core::codecs::audio::well_known::CODEC_ID_ALAC;
+
+        let mut cookie = vec![0; 24];
+        cookie[5] = 24;
+        let mut alac = AudioCodecParameters::new();
+        alac.for_codec(CODEC_ID_ALAC);
+        assert_eq!(sample_depth(&alac), None);
+        alac.with_extra_data(cookie.into_boxed_slice());
+        assert_eq!(sample_depth(&alac), Some(24));
+        alac.with_bits_per_sample(0);
+        assert_eq!(sample_depth(&alac), Some(24));
+        // Wrapped in its atoms, the cookie starts further in.
+        alac.with_extra_data(vec![1; 48 + 12].into_boxed_slice());
+        assert_eq!(sample_depth(&alac), None);
+    }
+
+    #[test]
+    fn a_float_wav_is_told_apart_from_an_integer_one() {
+        const FLOAT_GUID: [u8; 16] = [
+            3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71,
+        ];
+        let mut float = b"RIFF\x4C\0\0\0WAVEfmt \x28\0\0\0".to_vec();
+        for field in [0xFFFE_u16, 2] {
+            float.extend_from_slice(&field.to_le_bytes());
+        }
+        for field in [48_000_u32, 48_000 * 8] {
+            float.extend_from_slice(&field.to_le_bytes());
+        }
+        // Frame size, sample size, extension size, valid bits, then the channel mask.
+        for field in [8_u16, 32, 22, 32, 3, 0] {
+            float.extend_from_slice(&field.to_le_bytes());
+        }
+        float.extend_from_slice(&FLOAT_GUID);
+        float.extend_from_slice(b"data\x10\0\0\0");
+        float.extend_from_slice(&[0; 16]);
+
+        for (wav, label, depth) in [
+            (float, "PCM float", 32),
+            (super::super::tests::wav_bytes(100, 48_000, 2), "PCM", 16),
+        ] {
+            let (source, hint) = crate::decoder::from_stream(std::io::Cursor::new(wav));
+            let params = super::probe_and_open(source, &hint)
+                .expect("probe wav")
+                .audio_params;
+            assert_eq!(super::codec_label(params.codec), label);
+            assert_eq!(super::sample_depth(&params), Some(depth));
+        }
+    }
+
+    #[test]
+    fn a_conversion_is_sized_from_the_length_the_container_gives() {
+        let (source, hint) = crate::decoder::from_stream(std::io::Cursor::new(
+            super::super::tests::wav_bytes(44_100, 44_100, 2),
+        ));
+        let opened = super::probe_and_open(source, &hint).expect("probe wav");
+        assert_eq!(
+            super::converted_len(&opened, Some(88_200)),
+            Some(88_200 * 8)
+        );
+        assert_eq!(super::converted_len(&opened, None), None);
+    }
+
+    #[test]
     fn decodes_32bit_stereo_flac_via_s32le_ffmpeg_when_present() {
         if !crate::ffmpeg::is_available() {
             return;
@@ -1704,6 +1818,7 @@ mod tests {
         let (wav, hint) = crate::ffmpeg::transcode_to_wav_with_codec(
             &mut *source,
             crate::ffmpeg::PcmCodec::S32Le,
+            None,
             &|| false,
         )
         .expect("transcode 32-bit stereo flac to s32le wav");

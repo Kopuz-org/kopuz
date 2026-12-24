@@ -312,6 +312,10 @@ pub trait LibraryApi: Send + Sync {
     /// The same for an album, by the id it is browsed under.
     async fn album_web_url(&self, id: String) -> Result<Option<String>, ApiError>;
 
+    /// A `kopuz://` link naming a track by its key or an album by its id, for
+    /// [`PlayerApi::open_listen_link`] to find on whatever source the other side uses.
+    async fn share_link(&self, kind: CatalogItemKind, id: String) -> Result<String, ApiError>;
+
     /// The source's browse feed. `continuation` pages it; `None` starts over.
     async fn catalog(&self, continuation: Option<String>) -> Result<CatalogPage, ApiError>;
 

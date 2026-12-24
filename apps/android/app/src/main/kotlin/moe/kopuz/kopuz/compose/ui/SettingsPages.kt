@@ -157,6 +157,9 @@ private fun AudioPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
     val gainLock = locks.firstOrNull { it.key == K.SettingKey.SETTING_KEY_REPLAY_GAIN }
     val channelLock = locks.firstOrNull { it.key == K.SettingKey.SETTING_KEY_CHANNEL_MODE }
     var eq by remember(config.equalizer) { mutableStateOf(config.equalizer.normalized()) }
+    // A parametric curve or a rule for every output, synced from a desktop, plays instead of the bands here.
+    val ruled = "*" in eq.deviceProfilesMap
+    val graphic = !eq.parametricMode && !ruled
     var gain by remember(config.replayGain) { mutableStateOf(config.replayGain) }
     fun saveEq(next: K.EqualizerSettings) {
         eq = next
@@ -175,12 +178,17 @@ private fun AudioPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
             SettingsGroup(t("equalizer")) {
                 eqLock?.let { entry(lockText(it), trailing = { Icon(Icons.Rounded.Lock, null) }, enabled = false) }
                 toggle(t("equalizer"), eq.enabled, enabled = eqLock == null) { saveEq(eq.toBuilder().setEnabled(it).build()) }
+                if (!graphic) {
+                    entry(t("eq_mode_graphic"), enabled = eqLock == null) {
+                        saveEq(eq.toBuilder().setParametricMode(false).clearActiveProfile().removeDeviceProfiles("*").build())
+                    }
+                }
                 cell {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         K.EqPreset.entries.filter { it != K.EqPreset.EQ_PRESET_UNSPECIFIED && it != K.EqPreset.UNRECOGNIZED }.forEach { preset ->
                             FilterChip(
-                                selected = eq.preset == preset,
-                                enabled = eqLock == null,
+                                selected = graphic && eq.preset == preset,
+                                enabled = graphic && eqLock == null,
                                 onClick = {
                                     val next = eq.toBuilder().setPreset(preset)
                                         .clearBands().addAllBands(presetBands(preset, eq.bandsList))
@@ -197,14 +205,14 @@ private fun AudioPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(bandLabels.getOrElse(index) { "" }, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium)
                             Slider(
-                                value = value, valueRange = -12f..12f, enabled = eq.enabled && eqLock == null, modifier = Modifier.weight(1f),
+                                value = value, valueRange = -12f..12f, enabled = graphic && eq.enabled && eqLock == null, modifier = Modifier.weight(1f),
                                 onValueChange = { previewEq(eq.toBuilder().setBands(index, it).setPreset(K.EqPreset.EQ_PRESET_CUSTOM).build()) },
                                 onValueChangeFinished = { saveEq(eq) },
                             )
                             Text("%+.0f".format(value), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                    LabeledSlider(t("eq_preamp"), eq.preampDb, -12f..6f, "%+.1f dB", enabled = eq.enabled && eqLock == null, onChange = {
+                    LabeledSlider(t("eq_preamp"), eq.preampDb, -12f..6f, "%+.1f dB", enabled = !ruled && eq.enabled && eqLock == null, onChange = {
                         previewEq(eq.toBuilder().setPreampDb(it).build())
                     }) { saveEq(eq) }
                 }

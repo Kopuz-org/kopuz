@@ -9,9 +9,9 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, Length, MouseButton, ParentElement as _, RenderOnce,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, Length, MouseButton, ParentElement as _, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 use store::{Pictured, Route};
 
@@ -350,9 +350,9 @@ impl RenderOnce for TrackRow {
             .bg(wash)
             .when_some(self.drag, |row, drag| {
                 let press = press.clone();
-                row.on_drag(drag, move |drag, _, _, cx| {
+                row.on_drag(drag, move |drag, grabbed, _, cx| {
                     cancel(&press, cx);
-                    cx.new(|_| drag.clone())
+                    crate::drag::carry(drag, grabbed, cx)
                 })
             })
             // Picking mode has no hold, but a hold that entered it may still have a release to forget.

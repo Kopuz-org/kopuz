@@ -7,7 +7,7 @@ use components::focus::{Axis, Roving, Step};
 use components::format::{t, t_with};
 use components::{
     DockPanel, DockSize, Edge, EmptyState, Menu, MenuButton, MoveRowDown, MoveRowUp, NavListRow,
-    ReorderDropZones, TrackDrag, icons, menu_item, style,
+    PinItemDrag, ReorderDropZones, TrackDrag, icons, menu_item, style,
 };
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::menu::PopupMenu;
@@ -50,6 +50,15 @@ fn settle(current: Pixels, dragged: Pixels) -> Pixels {
 /// Open the panel, or close it if it is already open; what `ctrl-b` does.
 pub fn toggle(cx: &mut App) {
     LayoutModel::edit(cx, |layout| layout.panel.shown = !layout.panel.shown);
+}
+
+fn pin_dropped(drag: &PinItemDrag, _: &mut Window, cx: &mut App) {
+    let pin = drag.pin.clone();
+    LayoutModel::edit(cx, move |layout| {
+        if !layout.panel.is_pinned(pin.kind, &pin.id) {
+            layout.panel.toggle_pin(pin);
+        }
+    });
 }
 
 /// The header's overflow: put the sidebar back in the daemon's order, with an undo.
@@ -622,14 +631,7 @@ impl Render for PlaylistsPanel {
                 .pt_2()
                 .border_t_1()
                 .border_color(style::white(style::BORDER_SOFT, cx))
-                .on_drop::<components::PinItemDrag>(|drag, _, cx| {
-                    let pin = drag.pin.clone();
-                    LayoutModel::edit(cx, move |layout| {
-                        if !layout.panel.is_pinned(pin.kind, &pin.id) {
-                            layout.panel.toggle_pin(pin);
-                        }
-                    });
-                })
+                .on_drop(pin_dropped)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
                 .on_action(cx.listener(|this, _: &MoveRowUp, _, cx| this.move_row(-1, cx)))
                 .on_action(cx.listener(|this, _: &MoveRowDown, _, cx| this.move_row(1, cx)))
@@ -652,14 +654,7 @@ impl Render for PlaylistsPanel {
             .group(v_flex().id("playlists-panel"), "PlaylistsPanel")
             .h_full()
             .w_full()
-            .on_drop::<components::PinItemDrag>(|drag, _, cx| {
-                let pin = drag.pin.clone();
-                LayoutModel::edit(cx, move |layout| {
-                    if !layout.panel.is_pinned(pin.kind, &pin.id) {
-                        layout.panel.toggle_pin(pin);
-                    }
-                });
-            })
+            .on_drop(pin_dropped)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
             .on_action(cx.listener(|this, _: &MoveRowUp, _, cx| this.move_row(-1, cx)))
             .on_action(cx.listener(|this, _: &MoveRowDown, _, cx| this.move_row(1, cx)))

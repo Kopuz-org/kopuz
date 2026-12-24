@@ -7,20 +7,18 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Render, RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, linear_color_stop, linear_gradient, px,
+    App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, RenderOnce,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    linear_color_stop, linear_gradient, px,
 };
 use store::{Pictured, Target};
 
+use crate::cards::spoken_name;
+use crate::drag::carry;
 use crate::format::t;
 use crate::menus::{Picture, WithContextMenu as _};
 use crate::reorder::ReorderDropZones;
 use crate::{focus, icons, lead, menus, motion, phone, style, track_row};
-
-const WASH: u64 = 1;
-const TITLE: u64 = 2;
-const LEAD: u64 = 3;
 
 const LEAD_WIDTH: Pixels = px(16.);
 const REORDER_GLYPH: Pixels = px(14.);
@@ -34,12 +32,12 @@ type Wire = Box<dyn FnOnce(Stateful<Div>) -> Stateful<Div>>;
 #[derive(IntoElement)]
 pub struct QueueRow {
     index: usize,
-    uid: SharedString,
     title: SharedString,
     artist: SharedString,
     artwork: Option<ArtworkRef>,
     covers: bool,
     active: bool,
+    selected: bool,
     played: bool,
     last: bool,
     set_size: Option<usize>,
@@ -54,21 +52,20 @@ pub struct QueueRow {
 }
 
 impl QueueRow {
-    /// The row at play-order `index`, whose track has the unique `uid` that keys its colours.
+    /// The row at play-order `index`, which keys its colours: one track can be queued twice.
     pub fn new(
         index: usize,
-        uid: impl Into<SharedString>,
         title: impl Into<SharedString>,
         artist: impl Into<SharedString>,
     ) -> Self {
         Self {
             index,
-            uid: uid.into(),
             title: title.into(),
             artist: artist.into(),
             artwork: None,
             covers: false,
             active: false,
+            selected: false,
             played: false,
             last: false,
             set_size: None,
@@ -99,6 +96,12 @@ impl QueueRow {
     /// The track playing now.
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// Picked, to be moved or removed with the others picked.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
         self
     }
 
@@ -148,9 +151,9 @@ impl QueueRow {
     /// Carry `payload` when the row is dragged, for the drop strips of another row to take.
     pub fn drag<D: Clone + Render + 'static>(mut self, payload: D) -> Self {
         self.drag = Some(Box::new(move |row| {
-            row.on_drag(payload, |drag, _, _, cx| {
+            row.on_drag(payload, |drag, grabbed, _, cx| {
                 cx.stop_propagation();
-                cx.new(|_| drag.clone())
+                carry(drag, grabbed, cx)
             })
         }));
         self
@@ -163,17 +166,13 @@ impl QueueRow {
 
     /// The bare row, named and placed in its queue for assistive technology.
     pub(crate) fn spoken(&self) -> Stateful<Div> {
-        let label = if self.artist.is_empty() {
-            self.title.clone()
-        } else {
-            SharedString::from(format!("{} — {}", self.title, self.artist))
-        };
         div()
             .id(("queue-row", self.index))
             .role(gpui_kit::Role::ListItem)
-            .aria_label(label)
-            .aria_selected(self.active)
-            .aria_position_in_set(self.index)
+            .aria_label(spoken_name(&self.title, &self.artist))
+            .aria_selected(self.selected)
+            .when(self.active, |row| row.aria_description(t("now_playing")))
+            .aria_position_in_set(self.index + 1)
             .when_some(self.set_size, |row, size| row.aria_size_of_set(size))
     }
 }
@@ -229,9 +228,24 @@ impl RenderOnce for QueueRow {
         } else {
             style::white(style::TEXT_SECONDARY, cx)
         };
-        let wash = motion::color(motion::channel(&self.uid, WASH), wash_target, window, cx);
-        let lit = motion::color(motion::channel(&self.uid, TITLE), lit_target, window, cx);
-        let lead = motion::color(motion::channel(&self.uid, LEAD), lead_target, window, cx);
+        let wash = motion::color(
+            motion::row_id("queue-row-wash", index),
+            wash_target,
+            window,
+            cx,
+        );
+        let lit = motion::color(
+            motion::row_id("queue-row-title", index),
+            lit_target,
+            window,
+            cx,
+        );
+        let lead = motion::color(
+            motion::row_id("queue-row-lead", index),
+            lead_target,
+            window,
+            cx,
+        );
         let row = self.spoken();
         let jump = self.jump;
         let cursor = self.cursor;

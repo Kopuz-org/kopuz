@@ -67,8 +67,8 @@ fn open_folder(cx: &mut App) {
     }
 }
 
-/// Where the save dialog starts; the log folder itself is a cache nobody browses to.
-fn export_dir() -> PathBuf {
+/// Where a save dialog starts; the log folder itself is a cache nobody browses to.
+pub(crate) fn export_dir() -> PathBuf {
     directories::UserDirs::new()
         .map(|dirs| dirs.download_dir().unwrap_or(dirs.home_dir()).to_path_buf())
         .unwrap_or_default()
@@ -81,7 +81,7 @@ fn export(cx: &mut App) {
     }
     let prompt = cx.prompt_for_new_path(&export_dir(), Some(EXPORT_NAME));
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(dest))) = prompt.await else {
+        let Some(dest) = store::picked(prompt, cx).await else {
             return;
         };
         let written = cx

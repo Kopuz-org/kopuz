@@ -1,12 +1,15 @@
 //! Links and local files from the command line, the system or a later launch.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
+use components::dialogs::ConfirmKind;
+use components::format::{t, t_with};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use gpui_kit::component::Root;
-use gpui_kit::{App, AppContext as _, AsyncApp, WindowHandle};
+use gpui_kit::{App, AppContext as _, AsyncApp, Entity, Window, WindowHandle};
 use store::deep_link::DeepLink;
 
 use crate::{args, instance};
@@ -56,9 +59,11 @@ pub fn follow(
     cx.spawn(async move |cx| {
         let _ = boot.await;
         while let Some(action) = held.next().await {
-            attached(cx).await;
+            // A play or queue link sent before the daemon attaches is refused, not held.
+            until(link::Link::connection, |held| held.is_connected(), cx).await;
             if matches!(&action, Action::Link(link) if names_theme(link)) {
-                configured(cx).await;
+                // The settings name the themes someone made.
+                until(store::ConfigModel::global, |held| held.is_loaded(), cx).await;
             }
             cx.update(|cx| match action {
                 Action::Link(link) => open(&link, cx),
@@ -73,40 +78,21 @@ fn names_theme(link: &str) -> bool {
     matches!(store::deep_link::parse(link), Some(DeepLink::Theme(_)))
 }
 
-/// Wait for the daemon: a play or queue link sent before it attaches is refused, not held.
-async fn attached(cx: &mut AsyncApp) {
+/// Wait until the model `global` finds is `ready`.
+async fn until<T: 'static>(
+    global: fn(&App) -> Entity<T>,
+    ready: fn(&T) -> bool,
+    cx: &mut AsyncApp,
+) {
     loop {
         let (changed, change) = oneshot::channel();
         let watching = cx.update(|cx| {
-            let connection = link::Link::connection(cx);
-            if connection.read(cx).is_connected() {
+            let model = global(cx);
+            if ready(model.read(cx)) {
                 return None;
             }
             let mut changed = Some(changed);
-            Some(cx.observe(&connection, move |_, _| {
-                if let Some(changed) = changed.take() {
-                    let _ = changed.send(());
-                }
-            }))
-        });
-        let Some(_watching) = watching else {
-            return;
-        };
-        let _ = change.await;
-    }
-}
-
-/// Wait for the settings, which name the themes someone made.
-async fn configured(cx: &mut AsyncApp) {
-    loop {
-        let (changed, change) = oneshot::channel();
-        let watching = cx.update(|cx| {
-            let config = store::ConfigModel::global(cx);
-            if config.read(cx).is_loaded() {
-                return None;
-            }
-            let mut changed = Some(changed);
-            Some(cx.observe(&config, move |_, _| {
+            Some(cx.observe(&model, move |_, _| {
                 if let Some(changed) = changed.take() {
                     let _ = changed.send(());
                 }
@@ -143,7 +129,7 @@ fn open_files(files: Vec<String>, cx: &mut App) {
             window.activate_window();
         });
     }
-    store::actions::play_tracks(files, Some(0), cx);
+    now_playing::play_paths(files.into_iter().map(PathBuf::from).collect(), cx);
 }
 
 fn open(text: &str, cx: &mut App) {
@@ -164,9 +150,24 @@ fn open(text: &str, cx: &mut App) {
     // Through the untyped handle: the typed one holds the root, which opening a dialog needs.
     let opened = cx.update_window(window.into(), |_, window, cx| {
         window.activate_window();
-        store::deep_link::open(link, window, cx);
+        match &link {
+            DeepLink::JoinJam(code) => ask_to_join(code, link.clone(), window, cx),
+            _ => store::deep_link::open(link, window, cx),
+        }
     });
     if let Err(error) = opened {
         tracing::warn!(%error, "could not open a link in the window");
     }
+}
+
+/// Any page can open a link, and a Jam puts the listener in a stranger's room.
+fn ask_to_join(code: &str, link: DeepLink, window: &mut Window, cx: &mut App) {
+    components::dialogs::confirm(
+        ConfirmKind::Join,
+        t("hub_jam_join"),
+        t_with("jam_link_confirm", &[("code", code.into())]),
+        move |window, cx| store::deep_link::open(link.clone(), window, cx),
+        window,
+        cx,
+    );
 }

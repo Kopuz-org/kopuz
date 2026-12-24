@@ -298,8 +298,6 @@ impl NowPlaying {
         let hero = store::layout(cx).sheet.cover;
         let stage_size = self.stage.map(|bounds| bounds.size);
         let side = hero_in_box(hero.side().map(px), stage_size);
-        let extent = self.root.map_or(window.viewport_size(), |root| root.size);
-        let stacked = is_stacked(extent);
         let version = crate::video::current_version(cx);
         let video = self.video();
         let open = self.detached || Chrome::global(cx).read(cx).is_sheet_open();
@@ -397,12 +395,7 @@ impl NowPlaying {
                                         .h(width / VIDEO_ASPECT)
                                         .child(video)
                                 }
-                                None => match slot_box(side, stacked) {
-                                    SlotBox::Fixed(side) => slot.flex_shrink_0().size(side),
-                                    SlotBox::Fill { width, max } => {
-                                        slot.w(width).max_h(max).flex_1().min_h_0()
-                                    }
-                                },
+                                None => slot.flex_shrink_0().size(side),
                             }),
                     )
                     .on_prepaint(move |bounds, window, cx| {
@@ -419,7 +412,6 @@ impl NowPlaying {
             )
             .child(
                 // Stationary multimedia block pinned to the bottom of the stage.
-                // Keep track title/metadata visible; apply controls_policy only to transport/seek/volume.
                 v_flex()
                     .flex_shrink_0()
                     .w_full()
@@ -695,23 +687,6 @@ fn hero_side(preset: Option<Pixels>, stage: Option<Size<Pixels>>, max_height: f3
         None => fit,
     }
     .max(px(0.))
-}
-
-/// How the hero slot is sized: a fixed square beside the panel, or, stacked, as much of `side` as the rest leaves.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum SlotBox {
-    Fixed(Pixels),
-    Fill { width: Pixels, max: Pixels },
-}
-
-fn slot_box(side: Pixels, stacked: bool) -> SlotBox {
-    match stacked {
-        true => SlotBox::Fill {
-            width: side,
-            max: side,
-        },
-        false => SlotBox::Fixed(side),
-    }
 }
 
 /// Whether the sheet is tall and narrow enough to put the panel under the stage.

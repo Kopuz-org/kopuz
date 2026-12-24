@@ -1,55 +1,6 @@
 //! Icon paths into the bundled Lucide set; `gpui_kit::assets::AllAssets` serves them.
 
-use std::sync::atomic::{AtomicU8, Ordering};
-
 use gpui_kit::component::Icon;
-use store::layout::IconPack;
-
-static ACTIVE_PACK: AtomicU8 = AtomicU8::new(0);
-
-/// Set the active UI icon pack (`Lucide`, `Minimal`, `Bold`, `Classic`).
-pub fn set_pack(pack: IconPack) {
-    let raw = match pack {
-        IconPack::Lucide => 0,
-        IconPack::Minimal => 1,
-        IconPack::Bold => 2,
-        IconPack::Classic => 3,
-    };
-    ACTIVE_PACK.store(raw, Ordering::Relaxed);
-}
-
-/// Active UI icon pack.
-pub fn current_pack() -> IconPack {
-    match ACTIVE_PACK.load(Ordering::Relaxed) {
-        1 => IconPack::Minimal,
-        2 => IconPack::Bold,
-        3 => IconPack::Classic,
-        _ => IconPack::Lucide,
-    }
-}
-
-fn pack_override(pack: IconPack, path: &'static str) -> &'static str {
-    match pack {
-        IconPack::Lucide => path,
-        IconPack::Minimal => match path {
-            SETTINGS => GEARS,
-            MIC => LYRICS,
-            AUDIO_LINES => MUSIC,
-            _ => path,
-        },
-        IconPack::Bold => match path {
-            LYRICS => MIC,
-            MUSIC => AUDIO_LINES,
-            _ => path,
-        },
-        IconPack::Classic => match path {
-            SETTINGS => SLIDERS,
-            COMPASS => SEARCH,
-            LIBRARY => FOLDER,
-            _ => path,
-        },
-    }
-}
 
 pub const PLAY: &str = "icons/play.svg";
 pub const PAUSE: &str = "icons/pause.svg";
@@ -134,11 +85,10 @@ pub const FOLLOW: &str = "icons/user-plus.svg";
 pub const UNFOLLOW: &str = "icons/user-minus.svg";
 pub const HISTORY: &str = "icons/rotate-ccw.svg";
 
-/// An icon by path, e.g. `icon(icons::PLAY)`; the active skin or icon pack may swap what it draws.
+/// An icon by path, e.g. `icon(icons::PLAY)`; the active skin may swap what it draws.
 pub fn icon(path: &'static str) -> Icon {
-    let resolved = pack_override(current_pack(), path);
-    match crate::skin::asset(resolved) {
+    match crate::skin::asset(path) {
         Some(swapped) => Icon::default().path(swapped),
-        None => Icon::default().path(resolved),
+        None => Icon::default().path(path),
     }
 }

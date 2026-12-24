@@ -19,6 +19,11 @@ FileExtensions:
   - m3u8
 Protocols:
   - kopuz
+ProductCode: Kopuz
+# The uninstall entry the installer writes, so WinGet recognizes a copy it did not install.
+AppsAndFeaturesEntries:
+  - DisplayName: Kopuz
+    Publisher: temidaradev
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/Kopuz-org/kopuz/releases/download/v@VERSION@/Kopuz_@VERSION@_x64-setup.exe

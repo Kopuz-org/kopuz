@@ -20,28 +20,41 @@ pub(crate) fn drop_audio_stream_vars(command: &mut Command) {
 pub fn open_url(url: &str) -> std::io::Result<()> {
     // webbrowser offers no way to change the environment of what it starts.
     #[cfg(target_os = "linux")]
-    if std::env::var_os("BROWSER").is_none() && xdg_open(url) {
+    if opener(std::env::var("BROWSER").ok().as_deref(), url).is_some_and(started) {
         return Ok(());
     }
     webbrowser::open(url)
 }
 
+/// The command in `$BROWSER`, or xdg-open without one. A list or a `%` pattern is left to webbrowser.
 #[cfg(target_os = "linux")]
-fn xdg_open(url: &str) -> bool {
+fn opener(browser: Option<&str>, url: &str) -> Option<Command> {
+    let line = browser
+        .filter(|line| !line.trim().is_empty())
+        .unwrap_or("xdg-open");
+    if line.contains([':', '%']) {
+        return None;
+    }
+    let mut words = line.split_whitespace();
+    let mut command = Command::new(words.next()?);
+    command.args(words).arg(url);
+    drop_audio_stream_vars(&mut command);
+    Some(command)
+}
+
+#[cfg(target_os = "linux")]
+fn started(mut command: Command) -> bool {
     use std::process::Stdio;
     use std::time::Duration;
 
-    let mut command = Command::new("xdg-open");
     command
-        .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    drop_audio_stream_vars(&mut command);
     let Ok(mut child) = command.spawn() else {
         return false;
     };
-    // A failure shows within a moment, but outside a desktop session xdg-open lasts as long as the browser.
+    // A failure shows within a moment, but a command that becomes the browser lasts as long as it does.
     for _ in 0..20 {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
@@ -53,20 +66,46 @@ fn xdg_open(url: &str) -> bool {
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use crate::cookies::browser::{BrowserBin, browser_command_with};
 
     #[test]
     fn a_started_browser_does_not_inherit_the_stream_name() {
-        let mut command = Command::new("true");
-        drop_audio_stream_vars(&mut command);
-        for var in AUDIO_STREAM_VARS {
-            assert!(
-                command
-                    .get_envs()
-                    .any(|(key, value)| key == var && value.is_none())
-            );
+        let page = "https://example.test/";
+        let signin = browser_command_with(&BrowserBin::Path("firefox".into()), false);
+        let default = opener(None, page).expect("xdg-open");
+        let chosen = opener(Some("firefox --new-tab"), page).expect("firefox");
+        for command in [signin.as_std(), &default, &chosen] {
+            for var in AUDIO_STREAM_VARS {
+                assert!(
+                    command
+                        .get_envs()
+                        .any(|(key, value)| key == var && value.is_none())
+                );
+            }
         }
+    }
+
+    #[test]
+    fn the_browser_variable_picks_the_opener() {
+        let words = |browser| {
+            let command = opener(browser, "page:%s")?;
+            let words = std::iter::once(command.get_program()).chain(command.get_args());
+            Some(
+                words
+                    .map(|word| word.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(words(None).unwrap(), ["xdg-open", "page:%s"]);
+        assert_eq!(words(Some(" ")).unwrap(), ["xdg-open", "page:%s"]);
+        assert_eq!(
+            words(Some("firefox --new-tab")).unwrap(),
+            ["firefox", "--new-tab", "page:%s"]
+        );
+        assert_eq!(words(Some("firefox:w3m")), None);
+        assert_eq!(words(Some("firefox %s")), None);
     }
 }

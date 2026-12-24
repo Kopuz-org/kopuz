@@ -7,9 +7,10 @@
 //!
 //! - `"Word"` → syllable/word-level timing → [`LyricLine`] with per-word
 //!   [`LyricChunk`] entries (quality 2).
-//! - `"None"` or missing → plain unsynchronised text (quality 0).
-//! - Default (no `itunes:timing` but has `begin` attributes) → line-level
-//!   timing (quality 1).
+//! - `"None"` → plain unsynchronised text (quality 0).
+//! - `"Line"` → line-level timing (quality 1).
+//! - Missing, as community files may leave it → word-level when the words are
+//!   timed, line-level otherwise.
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -32,6 +33,9 @@ pub fn parse_ttml(ttml: &str) -> Option<Lyrics> {
         TimingMode::Word => parse_word_timed(ttml),
         TimingMode::None => parse_plain(ttml),
         TimingMode::Line => parse_line_timed(ttml),
+        TimingMode::Unstated => parse_word_timed(ttml)
+            .filter(super::has_word_timestamps)
+            .or_else(|| parse_line_timed(ttml)),
     }
 }
 
@@ -185,6 +189,7 @@ enum TimingMode {
     Word,
     Line,
     None,
+    Unstated,
 }
 
 fn detect_timing_mode(ttml: &str) -> TimingMode {
@@ -192,8 +197,10 @@ fn detect_timing_mode(ttml: &str) -> TimingMode {
         TimingMode::Word
     } else if ttml.contains("itunes:timing=\"None\"") || ttml.contains("timing=\"None\"") {
         TimingMode::None
-    } else {
+    } else if ttml.contains("timing=\"Line\"") {
         TimingMode::Line
+    } else {
+        TimingMode::Unstated
     }
 }
 
@@ -259,6 +266,8 @@ fn parse_line_timed_impl(ttml: &str) -> Vec<LyricLine> {
     let mut p_begin: Option<String> = None;
     let mut p_end: Option<String> = None;
     let mut current_text = String::new();
+    // How many spans deep the reader is in a translation or a reading, which are not sung.
+    let mut aside_depth = 0usize;
     let mut buf = Vec::new();
 
     loop {
@@ -269,7 +278,16 @@ fn parse_line_timed_impl(ttml: &str) -> Vec<LyricLine> {
                 p_end = get_attr_value(e, b"end");
                 current_text.clear();
             }
-            Ok(Event::Text(ref e)) if in_p => {
+            Ok(Event::Start(ref e)) if qname_local_eq(e.name(), b"span") => {
+                let role = get_attr_value(e, b"role");
+                if aside_depth > 0 || matches!(role.as_deref(), Some("x-translation" | "x-roman")) {
+                    aside_depth += 1;
+                }
+            }
+            Ok(Event::End(ref e)) if qname_local_eq(e.name(), b"span") => {
+                aside_depth = aside_depth.saturating_sub(1);
+            }
+            Ok(Event::Text(ref e)) if in_p && aside_depth == 0 => {
                 if let Ok(t) = e.unescape() {
                     current_text.push_str(&t);
                 }
@@ -311,9 +329,13 @@ fn parse_word_timed(ttml: &str) -> Option<Lyrics> {
     Some(Lyrics::Synced(lines))
 }
 
-/// The timed words of one voice in a `<p>`: the line itself, or the backing vocals inside it.
+/// The words of one voice in a `<p>`: the line itself, or the backing vocals inside it.
 #[derive(Default)]
 struct Voice {
+    /// When the `<p>` begins, which times a voice whose words are not timed.
+    begin: Option<f64>,
+    /// Everything it sings, whether timed or not.
+    text: String,
     chunks: Vec<LyricChunk>,
     end: Option<f64>,
     pending_space: bool,
@@ -340,15 +362,20 @@ impl Voice {
         background: bool,
         opposite_turn: bool,
     ) -> Option<LyricLine> {
-        let start_time = self.chunks.first()?.start_time;
-        Some(LyricLine {
+        let (start_time, text) = match self.chunks.first() {
+            Some(first) => (
+                first.start_time,
+                self.chunks
+                    .iter()
+                    .map(|chunk| chunk.text.as_str())
+                    .collect(),
+            ),
+            None => (self.begin?, self.text.trim().to_string()),
+        };
+        (!text.is_empty()).then_some(LyricLine {
             start_time,
             end_time: self.end,
-            text: self
-                .chunks
-                .iter()
-                .map(|chunk| chunk.text.as_str())
-                .collect(),
+            text,
             chunks: self.chunks,
             parent_line_index,
             background,
@@ -371,7 +398,9 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
     let mut span_depth = 0usize;
     // How deep the span holding the backing vocals is, while inside it.
     let mut backing_depth: Option<usize> = None;
-    // The singers after the first; a group or a crowd sings from the first one's side.
+    // The same for a translation or a reading, which are not sung.
+    let mut aside_depth: Option<usize> = None;
+    // The solo singers. Those after the first sing from the opposite side; a group or a crowd does not.
     let mut singers: Vec<String> = Vec::new();
     let mut opposite = false;
     let mut buf = Vec::new();
@@ -387,21 +416,31 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
             Ok(Event::Start(ref e)) => {
                 if qname_local_eq(e.name(), b"p") {
                     in_p = true;
+                    let begin = get_attr_value(e, b"begin")
+                        .as_deref()
+                        .and_then(parse_am_time);
                     main = Voice {
+                        begin,
                         end: get_attr_value(e, b"end").as_deref().and_then(parse_am_time),
                         ..Voice::default()
                     };
-                    backing = Voice::default();
+                    backing = Voice {
+                        begin,
+                        ..Voice::default()
+                    };
                     opposite = get_attr_value(e, b"agent")
                         .is_some_and(|agent| singers.iter().skip(1).any(|other| *other == agent));
                     span_depth = 0;
                     backing_depth = None;
+                    aside_depth = None;
                 } else if qname_local_eq(e.name(), b"span") && in_p {
                     span_depth += 1;
-                    if backing_depth.is_none()
-                        && get_attr_value(e, b"role").as_deref() == Some("x-bg")
-                    {
-                        backing_depth = Some(span_depth);
+                    match get_attr_value(e, b"role").as_deref() {
+                        Some("x-bg") => _ = backing_depth.get_or_insert(span_depth),
+                        Some("x-translation" | "x-roman") => {
+                            _ = aside_depth.get_or_insert(span_depth);
+                        }
+                        _ => {}
                     }
                     in_span = true;
                     span_begin = get_attr_value(e, b"begin");
@@ -409,28 +448,26 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                     current_text.clear();
                 }
             }
-            Ok(Event::Text(ref e)) if in_span => {
+            Ok(Event::Text(ref e)) if in_p => {
                 if let Ok(t) = e.unescape() {
-                    current_text.push_str(&t);
+                    let voice = match backing_depth {
+                        Some(_) => &mut backing,
+                        None => &mut main,
+                    };
+                    if aside_depth.is_none() {
+                        voice.text.push_str(&t);
+                    }
+                    if in_span {
+                        current_text.push_str(&t);
+                    } else if t.contains(char::is_whitespace) && !t.contains('\n') {
+                        // A line break between words is a formatted file's indentation, not a space.
+                        voice.pending_space = true;
+                    }
                 }
-            }
-
-            Ok(Event::Text(ref e))
-                if in_p
-                    && e.unescape()
-                        .is_ok_and(|t| t.chars().any(char::is_whitespace)) =>
-            {
-                let voice = match backing_depth {
-                    Some(_) => &mut backing,
-                    None => &mut main,
-                };
-                voice.pending_space = true;
             }
             Ok(Event::End(ref e)) => {
                 if qname_local_eq(e.name(), b"span") && in_p {
-                    let text = current_text.trim();
                     if in_span
-                        && !text.is_empty()
                         && let (Some(begin), Some(end)) = (&span_begin, &span_end)
                         && let Some(start) = parse_am_time(begin)
                     {
@@ -438,13 +475,21 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                             Some(_) => &mut backing,
                             None => &mut main,
                         };
-                        voice.push(start, parse_am_time(end), text);
+                        voice.pending_space |= current_text.starts_with(char::is_whitespace);
+                        let word = current_text.trim();
+                        if !word.is_empty() {
+                            voice.push(start, parse_am_time(end), word);
+                        }
+                        voice.pending_space |= current_text.ends_with(char::is_whitespace);
                     }
                     in_span = false;
                     span_begin = None;
                     span_end = None;
                     if backing_depth == Some(span_depth) {
                         backing_depth = None;
+                    }
+                    if aside_depth == Some(span_depth) {
+                        aside_depth = None;
                     }
                     span_depth = span_depth.saturating_sub(1);
                 } else if qname_local_eq(e.name(), b"p") && in_p {
@@ -596,6 +641,46 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_states_no_timing_is_read_by_its_spans() {
+        let aside = r#"<span ttm:role="x-translation" xml:lang="es">Texto</span><span ttm:role="x-roman">sam</span>"#;
+        let read = |line: &str| match parse_ttml(&format!(
+            r#"<tt><body><div><p begin="1.0" end="3.0">{line}{aside}</p></div></body></tt>"#
+        )) {
+            Some(Lyrics::Synced(mut lines)) => lines.remove(0),
+            other => panic!("expected synced lyrics, got {other:?}"),
+        };
+        let words = read(
+            r#"<span begin="1.0" end="2.0">Sample</span> <span begin="2.0" end="3.0">text</span>"#,
+        );
+        assert_eq!(
+            (words.text.as_str(), words.chunks.len()),
+            ("Sample text", 2)
+        );
+        let line = read("Sample text");
+        assert_eq!((line.text.as_str(), line.chunks.len()), ("Sample text", 0));
+    }
+
+    #[test]
+    fn a_line_without_timed_words_is_kept_beside_those_with_them() {
+        let body = r#"<body><div><p begin="0:00.0" end="0:02.0">Line one<span ttm:role="x-bg">Echo<span ttm:role="x-roman">eko</span></span><span ttm:role="x-translation">Linea</span></p><p begin="0:02.0" end="0:04.0"><span begin="0:02.0" end="0:02.5">Line</span> <span begin="0:02.5" end="0:04.0">two</span></p></div></body></tt>"#;
+        for head in ["<tt>", r#"<tt itunes:timing="Word">"#] {
+            let Some(Lyrics::Synced(lines)) = parse_ttml(&format!("{head}{body}")) else {
+                panic!("expected synced lyrics");
+            };
+            let rows: Vec<_> = lines
+                .iter()
+                .map(|line| (line.text.as_str(), line.start_time, line.chunks.len()))
+                .collect();
+            assert_eq!(
+                rows,
+                [("Line one", 0.0, 0), ("Echo", 0.0, 0), ("Line two", 2.0, 2)]
+            );
+            assert_eq!(lines[0].end_time, Some(2.0));
+            assert_eq!(lines[1].parent_line_index, Some(0));
+        }
+    }
+
+    #[test]
     fn parse_word_timed_ttml() {
         let ttml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word" xml:lang="en"><head><metadata><ttm:agent type="person" xml:id="v1"/></metadata></head><body dur="3:26.426"><div begin="33.848" end="44.197"><p begin="33.848" end="35.283" ttm:agent="v1"><span begin="33.848" end="34.101">You</span> <span begin="34.101" end="34.577">feel</span> <span begin="34.577" end="35.283">it</span></p><p begin="35.382" end="36.515" ttm:agent="v1"><span begin="35.382" end="35.885">Creep</span> <span begin="35.885" end="36.515">in</span></p></div></body></tt>"#;
         let result = parse_ttml(ttml).unwrap();
@@ -641,6 +726,21 @@ mod tests {
         assert_eq!(lines[1].start_time, 12.5);
         assert_eq!(lines[1].end_time, Some(16.0));
         assert_eq!(lines[1].chunks.len(), 3);
+    }
+
+    #[test]
+    fn a_space_counts_inside_a_span_but_not_as_indentation() {
+        let ttml = r#"<tt itunes:timing="Word"><body><div><p begin="1.0" end="4.0">
+            <span begin="1.0" end="1.5">Some </span>
+            <span begin="1.5" end="2.0">sam</span>
+            <span begin="2.0" end="2.5">ple</span><span begin="0.0" end="0.0"> </span>
+            <span begin="2.5" end="3.0">text</span> <span begin="3.0" end="4.0">here</span>
+        </p></div></body></tt>"#;
+        let Some(Lyrics::Synced(lines)) = parse_ttml(ttml) else {
+            panic!("expected synced lyrics");
+        };
+        assert_eq!(lines[0].text, "Some sample text here");
+        assert_eq!(lines[0].chunks.len(), 5);
     }
 
     #[test]

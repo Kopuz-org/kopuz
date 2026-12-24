@@ -1,8 +1,8 @@
 # kopuz:// links
 
-A `kopuz://` link opens a page, runs a search, starts playback or offers a
-source to add in the Kopuz app. Use one anywhere a URL goes: a web page, a chat message, a launcher, a
-script.
+A `kopuz://` link opens a page, runs a search, starts playback, switches the
+theme, or offers a source to add or a Jam to join in the Kopuz app. Use one
+anywhere a URL goes: a web page, a chat message, a launcher, a script.
 
 ```html
 <a href="kopuz://search?q=blue%20monday">Find it in Kopuz</a>
@@ -32,12 +32,16 @@ it is not, the system starts Kopuz and the link opens once the app is up.
 | `kopuz://play/artist/<key>` | Plays an artist's tracks |
 | `kopuz://play/playlist/<id>` | Plays a playlist |
 | `kopuz://queue/track/<key>` | Adds one track to the end of the queue |
+| `kopuz://theme/<id>` | Switches to a theme, built in or your own, and offers Undo |
+| `kopuz://jam/<code>` | Asks whether to join the Jam with this invite code |
 | `kopuz://add-source/<service>?...` | Opens the Add source form already filled in (see below) |
 
 Links navigate, search and change the queue on their own. Nothing in the
-grammar edits or deletes the library or changes a setting, and a source is
-only added when the person presses Save on the form the link filled in. A link
-from an untrusted page can do no more than start music or show that form.
+grammar edits or deletes the library, and the theme is the only setting a link
+can change. A source is only added when the person presses Save on the form the
+link filled in, and a Jam is only joined when they say yes. A link from an
+untrusted page can do no more than start music, switch the theme or show one of
+those questions.
 
 ## Adding a source
 
@@ -113,6 +117,23 @@ else.
 Discord card. The daemon makes and reads the payload, which carries a song,
 a position and a queue; it is not meant to be written by hand. The website
 form, `https://kopuz.moe/j#<payload>`, opens it when Kopuz is installed.
+
+## Share links
+
+`kopuz://s/1/<kind>/<artist>/<title>` names a track or an album instead of
+carrying a source's id, so it opens on whatever source the reader uses. "Copy
+Kopuz link" in a track's or album's menu makes one, and so does `kopuzctl share`:
+
+```
+kopuz://s/1/track/Miles%20Davis/So%20What
+kopuz://s/1/album/Miles%20Davis/Kind%20of%20Blue
+kopuz://s/1/artist/Miles%20Davis
+```
+
+`<kind>` is `track`, `album` or `artist`, and `1` is the version of the format.
+Percent-encode the names. Opening one searches the active source and replaces
+the queue with the match, or says the shared song could not be played when
+nothing there has both names.
 
 ## Kopuz Nightly
 

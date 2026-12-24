@@ -19,6 +19,7 @@
 
 pub mod launch;
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use api::{
@@ -55,15 +56,27 @@ fn wire_error(status: tonic::Status) -> ApiError {
 }
 
 #[cfg(unix)]
-async fn connect(path: PathBuf) -> std::io::Result<tokio::net::UnixStream> {
+async fn connect(path: &Path) -> std::io::Result<tokio::net::UnixStream> {
     tokio::net::UnixStream::connect(path).await
 }
 
 #[cfg(windows)]
-async fn connect(
-    path: PathBuf,
-) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
-    proto::pipe::connect(&path).await
+async fn connect(path: &Path) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    proto::pipe::connect(path).await
+}
+
+async fn tcp(address: &str) -> std::io::Result<tokio::net::TcpStream> {
+    let stream = tokio::net::TcpStream::connect(address).await?;
+    stream.set_nodelay(true)?;
+    Ok(stream)
+}
+
+/// The bare error, such as a missing file, does not say what was dialled.
+fn not_running(address: impl Display, error: &std::io::Error) -> std::io::Error {
+    std::io::Error::new(
+        error.kind(),
+        format!("no Kopuz daemon answers at {address} ({error}); start Kopuz or run kopuzd"),
+    )
 }
 
 impl GrpcApi {
@@ -86,7 +99,14 @@ impl GrpcApi {
         let address = address.into();
         let channel = Endpoint::from_shared(format!("http://{address}"))
             .map_err(|error| ApiError::invalid_input(format!("{address}: {error}")))?
-            .connect_lazy();
+            .connect_with_connector_lazy(service_fn(|uri: Uri| async move {
+                let host = uri.host().unwrap_or_default();
+                let address = format!("{host}:{}", uri.port_u16().unwrap_or(80));
+                let stream = tcp(&address)
+                    .await
+                    .map_err(|error| not_running(&address, &error))?;
+                Ok::<_, std::io::Error>(TokioIo::new(stream))
+            }));
         Ok(Self {
             address: Address::Tcp(address),
             client: KopuzClient::new(channel),
@@ -103,7 +123,12 @@ impl GrpcApi {
         let channel = Endpoint::from_static("http://kopuz.invalid").connect_with_connector_lazy(
             service_fn(move |_: Uri| {
                 let dial = dial.clone();
-                async move { connect(dial).await.map(TokioIo::new) }
+                async move {
+                    let stream = connect(&dial)
+                        .await
+                        .map_err(|error| not_running(dial.display(), &error))?;
+                    Ok::<_, std::io::Error>(TokioIo::new(stream))
+                }
             }),
         );
         Ok(Self {
@@ -604,6 +629,19 @@ impl api::LibraryApi for GrpcApi {
             .map_err(wire_error)?
             .into_inner();
         Ok(url.url)
+    }
+
+    async fn share_link(&self, kind: api::CatalogItemKind, id: String) -> Result<String, ApiError> {
+        let link = self
+            .client()
+            .get_share_link(Request::new(proto::ShareLinkRequest {
+                kind: convert::catalog_item_kind_to_proto(kind) as i32,
+                id,
+            }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(link.url)
     }
 
     async fn catalog(&self, continuation: Option<String>) -> Result<api::CatalogPage, ApiError> {

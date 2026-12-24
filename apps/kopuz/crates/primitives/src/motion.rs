@@ -84,13 +84,6 @@ pub fn next_frame(window: &Window, cx: &App) {
         .detach();
 }
 
-/// Whether continuous idle animations (animated wallpaper) should pause to save power.
-pub fn is_idle_throttled(window: &Window, cx: &App) -> bool {
-    let iface = &store::layout(cx).interface;
-    iface.battery_saver
-        && (!window.is_window_active() || !store::PlayerModel::global(cx).read(cx).is_playing())
-}
-
 /// How long a tween may take once the motion preference has had its say; `None` means snap.
 pub fn span(duration: Duration, cx: &App) -> Option<Duration> {
     let layout = store::layout(cx);
@@ -598,7 +591,7 @@ pub fn track(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -624,7 +617,7 @@ mod tests {
         }
     }
 
-    fn boot(cx: &mut TestAppContext) {
+    pub(crate) fn boot(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -726,9 +719,7 @@ mod tests {
     impl Render for Runner {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.renders.set(self.renders.get() + 1);
-            div().with_motion("run", Animation::new(MS(700)).repeat(), |el, delta| {
-                el.opacity(delta)
-            })
+            crate::Spinner::new()
         }
     }
 

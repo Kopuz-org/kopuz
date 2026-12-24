@@ -43,16 +43,10 @@ impl SortTarget for AlbumSortField {
 
 pub type Listing<T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send>>;
 
-/// The albums billed to `artist`, in the order `criteria` stack up to, sorted by the daemon.
+/// Every album `query` asks for.
 pub fn album_listing(
-    artist: String,
-    criteria: &[SortCriterion<AlbumSortField>],
+    query: AlbumQuery,
 ) -> impl Fn(Arc<dyn KopuzApi>) -> Listing<AlbumPage> + 'static {
-    let query = AlbumQuery {
-        artist_key: Some(artist),
-        sort: criteria.to_vec(),
-        ..AlbumQuery::default()
-    };
     move |api| {
         let query = query.clone();
         Box::pin(async move { api.albums(query, store::all()).await })

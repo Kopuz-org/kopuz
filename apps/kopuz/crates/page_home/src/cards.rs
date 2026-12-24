@@ -97,6 +97,7 @@ pub(crate) fn card(tile: &Tile, now: &Now, size: Pixels, slot: Slot) -> AnyEleme
 pub(crate) fn row(tile: &Tile, now: &Now, cx: &App) -> AnyElement {
     let current = now.is(&tile.play);
     let mut row = TileRow::new(tile.key.clone(), tile.title.clone())
+        .carded()
         .subtitle(tile.subtitle.clone())
         .artwork(tile.artwork.as_ref())
         .placeholder(tile.placeholder)

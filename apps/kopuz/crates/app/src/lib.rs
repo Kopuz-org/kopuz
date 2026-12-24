@@ -41,6 +41,7 @@ const MAIN_WINDOW_MIN_SIZE: gpui_kit::Size<gpui_kit::Pixels> = size(px(720.), px
 
 /// The bindings whose handlers live here or on the list; `commands::keymap` binds the registry's.
 fn keymap(cx: &mut App) {
+    components::focus::watch_tab(cx);
     cx.bind_keys([
         KeyBinding::new("space", TogglePlayback, Some("Shell")),
         KeyBinding::new("cmd-k", QuickSearch, Some("Shell")),
@@ -331,7 +332,14 @@ fn register(cx: &mut App) {
     // The mini player is a second window, and Android has only the one.
     #[cfg(not(target_os = "android"))]
     store::register_mini_player(now_playing::toggle_mini, cx);
-    store::register_stage(now_playing::toggle_stage, cx);
+    store::register_stage(
+        |cx| {
+            now_playing::toggle_stage(cx);
+            #[cfg(not(target_os = "android"))]
+            inhibit::sync(cx);
+        },
+        cx,
+    );
     status::register_settings(cx);
     status::register_url_download(cx);
     page_playlists::register(cx);
@@ -394,8 +402,7 @@ pub(crate) fn open_main_window(
         taskbar::attach(window, cx);
         let shell = cx.new(|cx| Shell::new(started, mode, window, cx));
         cx.new(|cx| {
-            // Let Shell own the window background so Transparent and Blurred backdrops
-            // can pass alpha through to the OS compositor instead of Root painting opaque.
+            // The Shell paints the background, so a see-through backdrop reaches the compositor.
             let mut root = Root::new(shell, window, cx);
             gpui_kit::Styled::style(&mut root).background =
                 Some(gpui_kit::transparent_black().into());

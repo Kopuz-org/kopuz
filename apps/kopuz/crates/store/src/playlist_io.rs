@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use api::{ApiError, ExternalPlaylist, JobKind, PlaylistImport, TrackInfo};
+use api::{ApiError, ErrorCode, ExternalPlaylist, JobKind, PlaylistImport, TrackInfo};
 use gpui_kit::{App, PathPromptOptions};
 
 use crate::{JobsModel, Link, Notices, SourcesModel};
@@ -13,7 +13,7 @@ pub fn import_file(cx: &mut App) {
         prompt: None,
     });
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(paths))) = picked.await else {
+        let Some(paths) = crate::picked(picked, cx).await else {
             return;
         };
         let Some(path) = paths.into_iter().next() else {
@@ -84,6 +84,10 @@ fn announce(result: Result<PlaylistImport, ApiError>, cx: &mut App) {
                 cx,
             );
         }
+        // The daemon answers so when the library has none of the songs.
+        Err(error) if error.code == ErrorCode::NotFound => {
+            Notices::error(i18n::t("playlist_tracks_unavailable"), cx)
+        }
         Err(error) => Notices::failed(&error, cx),
     }
 }
@@ -96,7 +100,7 @@ pub fn export_m3u(name: String, keys: Vec<String>, cx: &mut App) {
     let chosen = cx.prompt_for_new_path(&home, Some(&file));
     let call = Link::global(cx).call(move |api| async move { api.tracks_by_keys(keys).await });
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(path))) = chosen.await else {
+        let Some(path) = crate::picked(chosen, cx).await else {
             return;
         };
         let tracks = match call.await {

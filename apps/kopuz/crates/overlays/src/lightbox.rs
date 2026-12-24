@@ -1,4 +1,4 @@
-//! Full-size cover art lightbox modal with Copy and Save actions.
+//! A cover at full size, with Copy and Save.
 
 use api::ArtworkRef;
 use components::dialogs::{DialogSize, FormDialog, FormFooter};
@@ -36,7 +36,7 @@ impl Render for CoverLightbox {
             Pictured::Track { artist, title } | Pictured::Album { artist, title }
                 if !artist.is_empty() =>
             {
-                SharedString::from(format!("{artist} — {title}"))
+                SharedString::from(format!("{title} · {artist}"))
             }
             Pictured::Track { title, .. } | Pictured::Album { title, .. } => title.clone(),
             Pictured::Artist(name) | Pictured::Playlist(name) => name.clone(),

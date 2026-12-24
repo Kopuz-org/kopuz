@@ -7,6 +7,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled, Window, div, rems,
 };
 
+use crate::bidi::wrapped;
 use crate::format::t;
 use crate::{Badge, SourceMark, measure, motion, phone, style};
 
@@ -98,7 +99,7 @@ impl RenderOnce for SourceCard {
         let stack = phone::is_compact(cx)
             || room.below_or(threshold, window.viewport_size().width < threshold, cx);
         let hint_color = style::ink(style::TEXT_SECONDARY, cx);
-        let hint = |text: SharedString| div().text_xs().text_color(hint_color).child(text);
+        let hint = |text: SharedString| div().text_xs().text_color(hint_color).child(wrapped(text));
         v_flex()
             .id(motion::id("source-row", &self.id))
             .relative()

@@ -21,7 +21,7 @@ workspace = true
 [dependencies]
 api = { workspace = true }
 client = { workspace = true }
-clap = { version = "4.6", features = ["derive", "env"] }
+clap = { version = "4.6", features = ["derive"] }
 clap_complete = "4.6"
 futures-util = { workspace = true }
 rpassword = "7.5"

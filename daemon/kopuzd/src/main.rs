@@ -1,6 +1,7 @@
 //! Headless Kopuz daemon: a core from `daemon::boot`, served on a socket
 //! and, with `--listen`, on a TCP port.
 
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -185,11 +186,15 @@ fn apply_linux_audio_stream_props(identity: Option<&AppIdentity>) {
 }
 
 fn main() -> ExitCode {
-    #[cfg(target_os = "macos")]
-    raise_open_file_limit();
-
     let args = match parse_args(std::env::args().skip(1), std::env::var("KOPUZ_APP_ID").ok()) {
         Ok(args) => args,
+        // Before logging starts, which archives the log a running daemon writes.
+        Err(message) if message == USAGE => {
+            return match writeln!(std::io::stdout(), "{USAGE}") {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
         Err(message) => {
             let _log_guard = kopuzd::init_logging();
             tracing::error!("{message}");
@@ -200,6 +205,8 @@ fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
     apply_linux_audio_stream_props(args.identity.as_ref());
     let _log_guard = kopuzd::init_logging();
+    #[cfg(target_os = "macos")]
+    raise_open_file_limit();
     match kopuzd::block_on_run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

@@ -247,7 +247,6 @@ impl Settings {
         if self.searching {
             return v_flex()
                 .w_full()
-                .gap_4()
                 .child(self.appearance.clone())
                 .child(self.interface.clone())
                 .child(self.sources.clone())

@@ -6005,6 +6005,7 @@ dependencies = [
  "components",
  "gpui-kit",
  "kopuz-api",
+ "kopuz-config",
  "kopuz-i18n",
  "link",
  "profile",

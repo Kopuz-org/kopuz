@@ -1,12 +1,15 @@
 use super::models::{Album, CoverChange, Library, Track, TrackEdits, TrackId};
+use super::native_tag::{NativeTag, read_generic};
+use super::utils::{filename_disc_number, filename_track_number};
 use lofty::config::{ParseOptions, ParsingMode};
 use lofty::error::ErrorKind;
 use lofty::file::TaggedFileExt;
 use lofty::picture::{Picture, PictureType};
 use lofty::prelude::*;
 use lofty::tag::{ItemKey, ItemValue, TagItem, TagType};
-use lofty::{file::TaggedFile, probe::Probe, properties::FileProperties, tag::Tag};
+use lofty::{file::TaggedFile, properties::FileProperties, tag::Tag};
 use std::path::Path;
+use std::time::Duration;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
@@ -27,9 +30,9 @@ fn slugify_album_key(value: &str) -> String {
 
 /// A local album: its title and album artist, else its title and folder; a per-file MBID would split part-tagged releases.
 pub fn make_album_id(album: &str, album_artist: Option<&str>, track_path: &Path) -> String {
-    let title = title_key(album.trim());
+    let title = title_key(album);
     let artist = album_artist
-        .map(|artist| title_key(artist.trim()))
+        .map(title_key)
         .filter(|artist| !artist.is_empty());
     match (title.is_empty(), artist) {
         (false, Some(artist)) => format!("alb3_{}_{artist}_{title}", artist.len()),
@@ -46,24 +49,31 @@ pub(crate) fn is_folder_album(album_id: &str) -> bool {
     album_id.starts_with("alb3_dir_")
 }
 
-/// Who an album is credited to: its album artist tag, else the one artist all its tracks share, else [`VARIOUS_ARTISTS`].
+/// The artist a track bills first, whoever it credits after them.
+pub(crate) fn lead_artist(track: &Track) -> &str {
+    track.artists.first().unwrap_or(&track.artist).trim()
+}
+
+/// Who an album is credited to: its album artist tag, else the artist or the first of several all its tracks share, else [`VARIOUS_ARTISTS`].
 pub fn album_credit<'a>(album: &Album, tracks: impl IntoIterator<Item = &'a Track>) -> String {
-    if !is_folder_album(&album.id) {
+    let tracks: Vec<&Track> = tracks.into_iter().collect();
+    if !is_folder_album(&album.id) || tracks.is_empty() {
         return album.artist.clone();
     }
-    let mut artists = tracks.into_iter().map(|track| track.artist.trim());
-    let Some(first) = artists.next() else {
-        return album.artist.clone();
+    let shared = |name: fn(&Track) -> &str| {
+        let first = name(tracks.first()?);
+        let same = |track: &&Track| name(track).eq_ignore_ascii_case(first);
+        tracks.iter().all(same).then_some(first)
     };
-    if artists.all(|artist| artist.eq_ignore_ascii_case(first)) {
-        first.to_string()
-    } else {
-        VARIOUS_ARTISTS.to_string()
-    }
+    shared(|track| track.artist.trim())
+        .or_else(|| shared(lead_artist))
+        .unwrap_or(VARIOUS_ARTISTS)
+        .to_string()
 }
 
 /// A title's slug, or a hash of it when it is all punctuation ("÷", "+") and the slug would come out empty.
-pub(crate) fn title_key(title: &str) -> String {
+pub fn title_key(title: &str) -> String {
+    let title = title.trim();
     let slug = slugify_album_key(title);
     if slug.is_empty() && !title.is_empty() {
         format!("h{}", fnv(title.as_bytes()))
@@ -72,7 +82,7 @@ pub(crate) fn title_key(title: &str) -> String {
     }
 }
 
-fn fnv(bytes: &[u8]) -> String {
+pub(crate) fn fnv(bytes: &[u8]) -> String {
     let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     });
@@ -143,8 +153,8 @@ pub fn release_date(tag: Option<&Tag>) -> Option<String> {
         [
             ItemKey::RecordingDate,
             ItemKey::ReleaseDate,
-            ItemKey::OriginalReleaseDate,
             ItemKey::Year,
+            ItemKey::OriginalReleaseDate,
         ]
         .into_iter()
         .filter_map(|key| tag.get_string(key))
@@ -217,16 +227,23 @@ pub fn extract_embedded_cover<'a>(
         })
 }
 
-/// A file's tags. An ID3 date that will not parse fails the whole read, so such a file is read again without it.
-pub(crate) fn read_tagged(
-    track_path: &Path,
+/// Read a file, and once more without its dates when an ID3 one that will not parse fails the whole read.
+fn past_bad_dates<T>(
     mut options: ParseOptions,
-) -> lofty::error::Result<TaggedFile> {
-    let read = |options| Probe::open(track_path)?.options(options).read();
+    read: impl Fn(ParseOptions) -> lofty::error::Result<T>,
+) -> lofty::error::Result<T> {
     read(options).or_else(|error| match error.kind() {
         ErrorKind::BadTimestamp(_) => read(options.parsing_mode(ParsingMode::Relaxed)),
         _ => Err(error),
     })
+}
+
+/// A file's tags.
+pub(crate) fn read_tagged(
+    track_path: &Path,
+    options: ParseOptions,
+) -> lofty::error::Result<TaggedFile> {
+    past_bad_dates(options, |options| read_generic(track_path, options))
 }
 
 /// The picture a local file carries for its cover, read straight from its tags.
@@ -236,6 +253,28 @@ pub fn embedded_cover_bytes(track_path: &Path) -> Option<Vec<u8>> {
     extract_embedded_cover(&tagged, tag).map(|picture| picture.data().to_vec())
 }
 
+/// A length to the nearest second, since encoder padding puts many files just past a whole one.
+fn whole_seconds(length: Duration) -> u64 {
+    match length.is_zero() {
+        true => 0,
+        false => (length + Duration::from_millis(500)).as_secs().max(1),
+    }
+}
+
+/// Each artist a tag credits: its artist list, else its artist tags, either of which may hold several names.
+fn credited_artists(tag: &Tag) -> Vec<String> {
+    [ItemKey::TrackArtists, ItemKey::TrackArtist]
+        .into_iter()
+        .map(|key| -> Vec<String> {
+            tag.get_strings(key)
+                .flat_map(values)
+                .map(str::to_string)
+                .collect()
+        })
+        .find(|artists| !artists.is_empty())
+        .unwrap_or_default()
+}
+
 pub fn extract_metadata(
     tag: Option<&Tag>,
     properties: &FileProperties,
@@ -243,28 +282,16 @@ pub fn extract_metadata(
     file_size: u64,
 ) -> Track {
     let artist = tag
-        .and_then(|t| t.artist().map(|a| a.to_string()))
-        .unwrap_or_else(|| "Unknown Artist".to_string());
+        .map(|t| t.get_strings(ItemKey::TrackArtist).collect::<Vec<_>>())
+        .filter(|artists| !artists.is_empty())
+        .map_or_else(
+            || "Unknown Artist".to_string(),
+            |artists| artists.join(", "),
+        );
 
-    let artists: Vec<String> = tag
-        .map(|t| {
-            let from_tag: Vec<String> = t
-                .get_strings(ItemKey::TrackArtists)
-                .flat_map(|s| s.split(';').map(|a| a.trim().to_string()))
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !from_tag.is_empty() {
-                from_tag
-            } else if artist.contains(';') {
-                artist
-                    .split(';')
-                    .map(|a| a.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            } else {
-                vec![artist.clone()]
-            }
-        })
+    let artists = tag
+        .map(credited_artists)
+        .filter(|artists| !artists.is_empty())
         .unwrap_or_else(|| vec![artist.clone()]);
 
     let album_title = tag.and_then(|t| t.album().map(|a| a.to_string()));
@@ -319,17 +346,16 @@ pub fn extract_metadata(
         bitrate: bitrate_kbps,
         bit_depth: properties.bit_depth().unwrap_or(0),
         bpm: tag.and_then(tagged_bpm),
-        duration: properties.duration().as_secs()
-            + u64::from(properties.duration().subsec_nanos() > 0),
+        duration: whole_seconds(properties.duration()),
         track_number: tag
             .and_then(|t| t.track())
             // A total with no number is stored as `0/12`.
             .filter(|number| *number > 0)
-            .or_else(|| super::utils::filename_track_number(track_path).filter(|_| untitled)),
+            .or_else(|| filename_track_number(track_path).filter(|_| untitled)),
         disc_number: tag
             .and_then(|t| t.disk())
             .filter(|number| *number > 0)
-            .or_else(|| super::utils::filename_disc_number(track_path).filter(|_| untitled))
+            .or_else(|| filename_disc_number(track_path).filter(|_| untitled))
             .or_else(|| super::utils::folder_disc(track_path)),
         musicbrainz_release_id,
         musicbrainz_recording_id,
@@ -413,9 +439,19 @@ pub fn read(track_path: &Path, _cover_cache: &Path, library: &mut Library) -> Op
     Some(scanned.track)
 }
 
+/// FLAC and Ogg files tagged by ffmpeg name their comment a description.
+fn comment_key(tag: &Tag) -> ItemKey {
+    let description_only =
+        tag.get(ItemKey::Comment).is_none() && tag.get(ItemKey::Description).is_some();
+    match tag.tag_type() {
+        TagType::VorbisComments if description_only => ItemKey::Description,
+        _ => ItemKey::Comment,
+    }
+}
+
 /// The comment a person reads: one with a description, such as `iTunNORM`, holds a program's data.
 fn user_comment(tag: &Tag) -> Option<&TagItem> {
-    tag.get_items(ItemKey::Comment)
+    tag.get_items(comment_key(tag))
         .filter(|item| item.description().is_empty())
         // By language, since a rewrite can reorder the frames.
         .min_by_key(|item| (item.lang() != b"eng", *item.lang()))
@@ -423,10 +459,11 @@ fn user_comment(tag: &Tag) -> Option<&TagItem> {
 
 /// Replace what [`user_comment`] finds, leaving described comments and those in other languages.
 fn set_user_comment(tag: &mut Tag, comment: &str) {
+    let key = comment_key(tag);
     let shown = user_comment(tag).cloned();
     // Not `Tag::take`, which moves the first item of the tag and so reorders an artist list.
     let kept: Vec<TagItem> = tag
-        .get_items(ItemKey::Comment)
+        .get_items(key)
         .filter(|item| {
             !item.description().is_empty()
                 || shown
@@ -435,9 +472,9 @@ fn set_user_comment(tag: &mut Tag, comment: &str) {
         })
         .cloned()
         .collect();
-    tag.remove_key(ItemKey::Comment);
+    tag.remove_key(key);
     if !comment.is_empty() {
-        let mut item = TagItem::new(ItemKey::Comment, ItemValue::Text(comment.to_string()));
+        let mut item = TagItem::new(key, ItemValue::Text(comment.to_string()));
         if let Some(shown) = shown {
             item.set_lang(*shown.lang());
         }
@@ -503,10 +540,20 @@ pub fn read_tags(track_path: &Path) -> Result<TrackTags, String> {
     })
 }
 
-/// MP4 files name the publisher in their label field.
+/// The values in a text that [`read_tags`] joined.
+fn values(text: &str) -> Vec<&str> {
+    text.split(';')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// MP4 files name the publisher in their label field, and so do many FLAC and Ogg files.
 fn publisher_key(tag: &Tag) -> ItemKey {
+    let label_only = tag.get(ItemKey::Publisher).is_none() && tag.get(ItemKey::Label).is_some();
     match tag.tag_type() {
         TagType::Mp4Ilst => ItemKey::Label,
+        TagType::VorbisComments if label_only => ItemKey::Label,
         _ => ItemKey::Publisher,
     }
 }
@@ -515,9 +562,6 @@ fn publisher_key(tag: &Tag) -> ItemKey {
 /// reads them. A file without one gets the format's default type, holding what
 /// its other tag did. This rewrites the file in place — there's no undo.
 pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
-    use lofty::config::WriteOptions;
-    use lofty::file::AudioFile;
-
     let release_date = match edits.release_date.as_deref().map(str::trim) {
         Some(raw) if !raw.is_empty() => {
             Some(normalize_iso_date(raw).ok_or_else(|| format!("not a release date: {raw}"))?)
@@ -533,48 +577,73 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         None
     };
 
-    let mut tagged = read_tagged(track_path, ParseOptions::new()).map_err(|e| e.to_string())?;
+    let tagged = read_tagged(track_path, ParseOptions::new()).map_err(|e| e.to_string())?;
+    let mut native = past_bad_dates(ParseOptions::new().read_properties(false), |options| {
+        NativeTag::read(track_path, tagged.file_type(), options)
+    })
+    .map_err(|e| e.to_string())?;
+    let before = tagged.primary_tag();
+    let mut tag = match before {
+        Some(tag) => tag.clone(),
+        None => {
+            // The new tag hides the one the file was read by, so it starts from that one's values.
+            let mut tag = tagged
+                .first_tag()
+                .cloned()
+                .unwrap_or_else(|| Tag::new(tagged.primary_tag_type()));
+            // ID3v2 has no field for an ID3v1 year, so the re-map drops it.
+            let year = tag.get_string(ItemKey::Year).and_then(normalize_iso_date);
+            tag.re_map(tagged.primary_tag_type());
+            if let Some(year) = year
+                && tag.get_string(ItemKey::RecordingDate).is_none()
+            {
+                tag.insert_text(ItemKey::RecordingDate, year);
+            }
+            for picture in tag.pictures() {
+                native
+                    .add_picture(picture.clone())
+                    .map_err(|e| e.to_string())?;
+            }
+            tag
+        }
+    };
 
-    if tagged.primary_tag().is_none() {
-        let tag_type = tagged.primary_tag_type();
-        // The new tag hides the one the file was read by, so it starts from that one's values.
-        let mut tag = tagged
-            .first_tag()
-            .cloned()
-            .unwrap_or_else(|| Tag::new(tag_type));
-        tag.re_map(tag_type);
-        tagged.insert_tag(tag);
-    }
-    let tag = tagged
-        .primary_tag_mut()
-        .ok_or_else(|| "no writable tag for this format".to_string())?;
-
-    match edits.title.as_deref().map(str::trim) {
+    let title = edits.title.as_deref().map(str::trim);
+    // Only an untitled file is numbered by its name, so a first title writes those numbers.
+    let first_title = tag.title().is_none() && title.is_some_and(|title| !title.is_empty());
+    let unnumbered = |held: Option<u32>| first_title && held.is_none_or(|number| number == 0);
+    let track_number = edits.track_number.or_else(|| {
+        let wanted = edits.keep_track_number && unnumbered(tag.track());
+        filename_track_number(track_path).filter(|_| wanted)
+    });
+    let disc_number = edits.disc_number.or_else(|| {
+        let wanted = edits.keep_disc_number && unnumbered(tag.disk());
+        filename_disc_number(track_path).filter(|_| wanted)
+    });
+    match title {
         None => {}
         Some("") => tag.remove_title(),
         Some(title) => tag.set_title(title.to_string()),
     }
 
-    let existing_track_artists: Vec<String> = tag
-        .get_strings(ItemKey::TrackArtists)
-        .flat_map(|s| s.split(';').map(|a| a.trim().to_string()))
-        .filter(|s| !s.is_empty())
-        .collect();
-    let existing_artist_repr = if existing_track_artists.is_empty() {
-        tag.artist().map(|a| a.to_string()).unwrap_or_default()
-    } else {
-        existing_track_artists.join(", ")
-    };
-    if let Some(artist) = edits.artist.as_deref().map(str::trim)
-        && artist != existing_artist_repr
-    {
-        if artist.is_empty() {
-            tag.remove_artist();
-        } else {
-            tag.set_artist(artist.to_string());
+    // Several names go into the list tag as well, so they are read back as several.
+    let credit = |tag: &mut Tag, one: ItemKey, list: ItemKey, names: Vec<&str>| {
+        tag.remove_key(one);
+        tag.remove_key(list);
+        if !names.is_empty() {
+            tag.insert_text(one, names.join(", "));
         }
-
-        tag.remove_key(ItemKey::TrackArtists);
+        if names.len() > 1 {
+            for name in names {
+                tag.push(TagItem::new(list, ItemValue::Text(name.to_string())));
+            }
+        }
+    };
+    if let Some(artist) = &edits.artist {
+        let names = values(artist);
+        if names != credited_artists(&tag) {
+            credit(&mut tag, ItemKey::TrackArtist, ItemKey::TrackArtists, names);
+        }
     }
 
     match edits.album.as_deref().map(str::trim) {
@@ -583,12 +652,12 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         Some(album) => tag.set_album(album.to_string()),
     }
 
-    match edits.track_number {
+    match track_number {
         Some(n) => tag.set_track(n),
         None if edits.keep_track_number => {}
         None => tag.remove_track(),
     }
-    match edits.disc_number {
+    match disc_number {
         Some(n) => tag.set_disk(n),
         None if edits.keep_disc_number => {}
         None => tag.remove_disk(),
@@ -605,41 +674,37 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         tag.set_disk_total(total);
     }
 
-    if let Some(raw_album_artist) = &edits.album_artist {
-        let parts: Vec<String> = raw_album_artist
-            .split(';')
-            .map(|part| part.trim().to_string())
-            .filter(|part| !part.is_empty())
-            .collect();
-        tag.remove_key(ItemKey::AlbumArtist);
-        tag.remove_key(ItemKey::AlbumArtists);
-        if !parts.is_empty() {
-            tag.insert_text(ItemKey::AlbumArtist, parts.join(", "));
-            if parts.len() > 1 {
-                for name in &parts {
-                    tag.push(TagItem::new(
-                        ItemKey::AlbumArtists,
-                        ItemValue::Text(name.clone()),
-                    ));
-                }
-            }
-        }
+    if let Some(album_artist) = &edits.album_artist {
+        credit(
+            &mut tag,
+            ItemKey::AlbumArtist,
+            ItemKey::AlbumArtists,
+            values(album_artist),
+        );
     }
 
-    let write_opt_text = |tag: &mut Tag, key: ItemKey, value: &Option<String>| {
-        if let Some(raw) = value {
-            let trimmed = raw.trim();
-            tag.remove_key(key);
-            if !trimmed.is_empty() {
-                tag.insert_text(key, trimmed.to_string());
-            }
+    let replace = |tag: &mut Tag, key: ItemKey, texts: Vec<&str>| {
+        tag.remove_key(key);
+        for text in texts {
+            tag.push(TagItem::new(key, ItemValue::Text(text.to_string())));
         }
     };
-    write_opt_text(tag, ItemKey::Composer, &edits.composer);
-    write_opt_text(tag, publisher_key(tag), &edits.publisher);
-    write_opt_text(tag, ItemKey::Isrc, &edits.isrc);
+    if let Some(composer) = &edits.composer {
+        replace(&mut tag, ItemKey::Composer, values(composer));
+    }
+    if let Some(publisher) = &edits.publisher {
+        let key = publisher_key(&tag);
+        replace(&mut tag, key, values(publisher));
+    }
+    if let Some(isrc) = edits.isrc.as_deref().map(str::trim) {
+        tag.remove_key(ItemKey::Isrc);
+        // As one text: of two ISRC frames, an ID3v2 reader keeps one.
+        if !isrc.is_empty() {
+            tag.insert_text(ItemKey::Isrc, isrc.to_string());
+        }
+    }
     if let Some(comment) = &edits.comment {
-        set_user_comment(tag, comment.trim());
+        set_user_comment(&mut tag, comment.trim());
     }
     if let Some(iso) = &release_date {
         tag.remove_key(ItemKey::RecordingDate);
@@ -652,26 +717,19 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         }
     }
 
+    native.update(before, &tag);
+
     match &edits.cover {
         CoverChange::Keep => {}
-        CoverChange::Remove => {
-            while !tag.pictures().is_empty() {
-                tag.remove_picture(0);
-            }
-        }
+        CoverChange::Remove => native.set_cover(None).map_err(|e| e.to_string())?,
         CoverChange::Set(bytes) => {
             let mut picture = Picture::from_reader(&mut &bytes[..]).map_err(|e| e.to_string())?;
             picture.set_pic_type(PictureType::CoverFront);
-            while !tag.pictures().is_empty() {
-                tag.remove_picture(0);
-            }
-            tag.push_picture(picture);
+            native.set_cover(Some(picture)).map_err(|e| e.to_string())?;
         }
     }
 
-    tagged
-        .save_to_path(track_path, WriteOptions::default())
-        .map_err(|e| e.to_string())?;
+    native.save(track_path).map_err(|e| e.to_string())?;
 
     if let Some(mtime) = saved_mtime
         && let Ok(file) = std::fs::OpenOptions::new().write(true).open(track_path)
@@ -777,7 +835,8 @@ pub fn read_with_symphonia(
             .time_base
             .zip(track_info.num_frames)
             .and_then(|(time_base, n_frames)| time_base.calc_time(Timestamp::from(n_frames as i64)))
-            .map(|time| time.as_secs_f64().ceil().max(0.0) as u64)
+            .and_then(|time| Duration::try_from_secs_f64(time.as_secs_f64()).ok())
+            .map(whole_seconds)
             .unwrap_or(0);
     }
 
@@ -852,7 +911,7 @@ pub fn read_with_symphonia(
         )
         .and_then(symphonia_tag_to_string)
         .and_then(|value| value.parse().ok())
-        .or_else(|| super::utils::filename_track_number(track_path).filter(|_| untitled)),
+        .or_else(|| filename_track_number(track_path).filter(|_| untitled)),
         disc_number: find_symphonia_tag(
             &tags,
             |t| matches!(t, StandardTag::DiscNumber(_)),
@@ -860,7 +919,7 @@ pub fn read_with_symphonia(
         )
         .and_then(symphonia_tag_to_string)
         .and_then(|value| value.parse().ok())
-        .or_else(|| super::utils::filename_disc_number(track_path).filter(|_| untitled))
+        .or_else(|| filename_disc_number(track_path).filter(|_| untitled))
         .or_else(|| super::utils::folder_disc(track_path)),
         musicbrainz_release_id,
         musicbrainz_recording_id: find_symphonia_tag(
@@ -911,6 +970,17 @@ pub fn read_with_symphonia(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lofty::mp4::{Atom, AtomData, AtomIdent, Ilst};
+    use lofty::probe::Probe;
+
+    #[test]
+    fn a_length_is_rounded_to_the_nearest_second() {
+        let seconds = |millis| whole_seconds(Duration::from_millis(millis));
+        assert_eq!(seconds(20_035), 20, "encoder padding");
+        assert_eq!(seconds(20_600), 21);
+        assert_eq!(seconds(120), 1, "a clip still has a length");
+        assert_eq!(seconds(0), 0, "an unknown one has none");
+    }
 
     /// The album id a file with these tags is filed under.
     fn album_of(path: &str, tags: &[(ItemKey, &str)]) -> String {
@@ -1209,11 +1279,40 @@ mod tests {
 
         edit(TrackEdits {
             title: Some("Song".into()),
-            track_total: Some(12),
             ..no_edits()
+        });
+        assert_eq!(numbers(), (Some(1), Some(5)), "a title does not lose them");
+
+        edit(TrackEdits {
+            track_total: Some(12),
+            ..Default::default()
         });
         assert_eq!(numbers(), (None, None), "a total alone is no number");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_title_edit_leaves_the_numbers_of_a_titled_file_alone() {
+        let dir = tempfile::tempdir().expect("folder");
+        let folder = dir.path().join("CD2");
+        std::fs::create_dir(&folder).expect("disc folder");
+        let path = folder.join("2-07 Song.flac");
+        tagged_flac(
+            &path,
+            &[(ItemKey::TrackTitle, "Old"), (ItemKey::TrackNumber, "3")],
+        );
+        let edits = TrackEdits {
+            title: Some("New".into()),
+            ..no_edits()
+        };
+        write_tags(&path, &edits).expect("write");
+        let tagged = Probe::open(&path).expect("open").read().expect("read");
+        let tag = tagged.primary_tag().expect("tag");
+        assert_eq!(tag.title().as_deref(), Some("New"));
+        assert_eq!(tag.get_string(ItemKey::TrackNumber), Some("3"));
+        assert_eq!(tag.get_string(ItemKey::DiscNumber), None);
+        let disc = read_metadata(&path).expect("readable").track.disc_number;
+        assert_eq!(disc, Some(2), "still read from the folder");
     }
 
     #[test]
@@ -1242,6 +1341,189 @@ mod tests {
             (track.title.as_str(), track.artist.as_str()),
             ("Song", "Ada")
         );
+    }
+
+    #[test]
+    fn a_first_id3v2_tag_takes_over_what_id3v1_held() {
+        let mut mp3 = Vec::new();
+        for _ in 0..4 {
+            mp3.extend_from_slice(&[0xff, 0xfb, 0x90, 0x64]);
+            mp3.resize(mp3.len() + 413, 0);
+        }
+        mp3.extend_from_slice(b"TAG");
+        for (text, width) in [
+            ("Song", 30),
+            ("Ada", 30),
+            ("Hits", 30),
+            ("1999", 4),
+            ("", 30),
+        ] {
+            mp3.extend_from_slice(text.as_bytes());
+            mp3.resize(mp3.len() + width - text.len(), 0);
+        }
+        mp3.push(17);
+
+        let dir = std::env::temp_dir().join(format!("kopuz-id3v1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("song.mp3");
+        std::fs::write(&path, mp3).expect("mp3");
+        let edits = TrackEdits {
+            composer: Some("Bach".into()),
+            ..no_edits()
+        };
+        write_tags(&path, &edits).expect("write");
+        let ScannedTrack { track, album } = read_metadata(&path).expect("readable");
+        let date = read_tags(&path).expect("tags").release_date;
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            (track.title.as_str(), track.artist.as_str()),
+            ("Song", "Ada")
+        );
+        assert_eq!(
+            (album.title.as_str(), album.genre.as_str()),
+            ("Hits", "Rock")
+        );
+        assert_eq!((album.year, date.as_str()), (1999, "1999"));
+    }
+
+    #[test]
+    fn several_artist_tags_are_several_credits() {
+        let dir = tempfile::tempdir().expect("folder");
+        let path = dir.path().join("tone.m4a");
+        std::fs::write(&path, include_bytes!("testdata/tone.m4a")).expect("m4a");
+        let mut tag = Ilst::new();
+        let names = ["Ana", "Bob", "Cy"].map(|name| AtomData::UTF8(name.into()));
+        let artists = Atom::from_collection(AtomIdent::Fourcc(*b"\xa9ART"), names.into());
+        tag.insert(artists.expect("names"));
+        tag.save_to_path(&path, lofty::config::WriteOptions::default())
+            .expect("tag");
+        let track = read_metadata(&path).expect("readable").track;
+        assert_eq!(track.artists, ["Ana", "Bob", "Cy"]);
+        assert_eq!(track.artist, "Ana, Bob, Cy");
+
+        let credits = |fields: &[(ItemKey, &str)]| {
+            let path = dir.path().join("song.flac");
+            tagged_flac(&path, fields);
+            read_metadata(&path).expect("readable").track.artists
+        };
+        let (artist, artists) = (ItemKey::TrackArtist, ItemKey::TrackArtists);
+        assert_eq!(credits(&[(artist, "Ana"), (artist, "Bob")]), ["Ana", "Bob"]);
+        assert_eq!(credits(&[(artist, "Ana; Bob")]), ["Ana", "Bob"]);
+        assert_eq!(
+            credits(&[
+                (artist, "Ana feat. Bob"),
+                (artists, "Ana"),
+                (artists, "Bob")
+            ]),
+            ["Ana", "Bob"]
+        );
+        assert_eq!(credits(&[]), ["Unknown Artist"]);
+    }
+
+    #[test]
+    fn extending_an_artist_list_adds_a_credit() {
+        let dir = tempfile::tempdir().expect("folder");
+        let path = dir.path().join("song.flac");
+        let artists = ItemKey::TrackArtists;
+        tagged_flac(&path, &[(artists, "Ana"), (artists, "Bob")]);
+        for (typed, credits) in [
+            ("Ana; Bob; Cy", vec!["Ana", "Bob", "Cy"]),
+            ("Tyler, The Creator", vec!["Tyler, The Creator"]),
+        ] {
+            let edits = TrackEdits {
+                artist: Some(typed.into()),
+                ..no_edits()
+            };
+            write_tags(&path, &edits).expect("write");
+            let track = read_metadata(&path).expect("readable").track;
+            assert_eq!(track.artists, credits);
+            assert_eq!(track.artist, credits.join(", "));
+        }
+    }
+
+    /// A FLAC file of no samples, tagged with `fields`.
+    fn tagged_flac(path: &Path, fields: &[(ItemKey, &str)]) {
+        let mut flac = b"fLaC\x80\x00\x00\x22".to_vec();
+        // 4096-sample blocks of 44.1 kHz stereo at 16 bits, then an unset length and checksum.
+        flac.extend_from_slice(&[0x10, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x0a, 0xc4, 0x42, 0xf0]);
+        flac.resize(flac.len() + 20, 0);
+        std::fs::write(path, flac).expect("flac");
+        let mut tag = Tag::new(TagType::VorbisComments);
+        for (key, value) in fields {
+            tag.push(TagItem::new(*key, ItemValue::Text(value.to_string())));
+        }
+        tag.save_to_path(path, lofty::config::WriteOptions::default())
+            .expect("tag");
+    }
+
+    #[test]
+    fn a_flac_label_is_its_publisher() {
+        let dir = std::env::temp_dir().join(format!("kopuz-label-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("song.flac");
+        tagged_flac(&path, &[(ItemKey::Label, "Archiv")]);
+        assert_eq!(read_tags(&path).expect("tags").publisher, "Archiv");
+
+        let edits = TrackEdits {
+            publisher: Some("Decca".into()),
+            ..no_edits()
+        };
+        write_tags(&path, &edits).expect("write");
+        let tagged = Probe::open(&path).expect("open").read().expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        let tag = tagged.primary_tag().expect("tag");
+        assert_eq!(tag.get_string(ItemKey::Label), Some("Decca"));
+        assert_eq!(tag.get_string(ItemKey::Publisher), None);
+    }
+
+    #[test]
+    fn a_vorbis_description_is_shown_and_replaced_as_the_comment() {
+        let dir = tempfile::tempdir().expect("folder");
+        let path = dir.path().join("song.flac");
+        tagged_flac(&path, &[(ItemKey::Description, "by ffmpeg")]);
+        assert_eq!(read_tags(&path).expect("tags").comment, "by ffmpeg");
+        for comment in ["mine", ""] {
+            let edits = TrackEdits {
+                comment: Some(comment.into()),
+                ..no_edits()
+            };
+            write_tags(&path, &edits).expect("write");
+            let tagged = Probe::open(&path).expect("open").read().expect("read");
+            let texts: Vec<&str> = tagged
+                .primary_tag()
+                .into_iter()
+                .flat_map(|tag| {
+                    tag.get_strings(ItemKey::Comment)
+                        .chain(tag.get_strings(ItemKey::Description))
+                })
+                .collect();
+            assert_eq!(texts.concat(), comment);
+        }
+    }
+
+    #[test]
+    fn editing_one_of_several_composers_keeps_them_apart() {
+        let dir = std::env::temp_dir().join(format!("kopuz-composers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let (flac, wav) = (dir.join("song.flac"), dir.join("song.wav"));
+        tagged_flac(&flac, &[]);
+        std::fs::write(&wav, silent_wav()).expect("wav");
+        for path in [&flac, &wav] {
+            for composer in ["Bach; Buzoni", "Bach; Busoni"] {
+                let edits = TrackEdits {
+                    composer: Some(composer.into()),
+                    ..no_edits()
+                };
+                write_tags(path, &edits).expect("write");
+                assert_eq!(read_tags(path).expect("tags").composer, composer);
+            }
+            let tagged = Probe::open(path).expect("open").read().expect("read");
+            let tag = tagged.primary_tag().expect("tag");
+            let composers: Vec<&str> = tag.get_strings(ItemKey::Composer).collect();
+            assert_eq!(composers, ["Bach", "Busoni"]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1325,6 +1607,15 @@ mod tests {
     }
 
     #[test]
+    fn a_reissue_is_filed_under_its_own_year() {
+        let mut tag = Tag::new(TagType::VorbisComments);
+        tag.insert_text(ItemKey::OriginalReleaseDate, "1971".into());
+        assert_eq!(release_year(Some(&tag)), 1971);
+        tag.insert_text(ItemKey::Year, "2011".into());
+        assert_eq!(release_year(Some(&tag)), 2011);
+    }
+
+    #[test]
     fn a_disc_folder_names_the_disc_its_tags_leave_out() {
         let disc = |path: &str, tagged: Option<&str>| {
             let mut tag = Tag::new(lofty::tag::TagType::VorbisComments);
@@ -1342,74 +1633,6 @@ mod tests {
     }
 
     #[test]
-    fn filename_track_and_disc_fallback_and_year_guard() {
-        use super::super::utils::{
-            filename_disc_number, filename_track_number, is_artist_banner_file,
-            is_artist_image_file,
-        };
-
-        assert_eq!(
-            filename_track_number(Path::new("/m/11 - Title.flac")),
-            Some(11)
-        );
-        assert_eq!(
-            filename_track_number(Path::new("/m/01. Intro.mp3")),
-            Some(1)
-        );
-        assert_eq!(
-            filename_track_number(Path::new("/m/04_Interlude.wav")),
-            Some(4)
-        );
-        assert_eq!(
-            filename_disc_number(Path::new("/m/2-03 Song.flac")),
-            Some(2)
-        );
-        assert_eq!(
-            filename_track_number(Path::new("/m/2-03 Song.flac")),
-            Some(3)
-        );
-        assert_eq!(
-            filename_disc_number(Path::new("/m/CD1-05 Track.mp3")),
-            Some(1)
-        );
-        assert_eq!(
-            filename_track_number(Path::new("/m/CD1-05 Track.mp3")),
-            Some(5)
-        );
-        // 4-digit year must not be misread as a track number.
-        assert_eq!(
-            filename_track_number(Path::new("/m/1999 - Live.flac")),
-            None
-        );
-        assert_eq!(filename_track_number(Path::new("/m/NoNumber.flac")), None);
-        for title in [
-            "24-7 Love",
-            "3.5 Inches",
-            "9-5",
-            "1-800-273-8255",
-            "12-25-2024 Live",
-        ] {
-            let path = format!("/m/{title}.flac");
-            assert_eq!(filename_track_number(Path::new(&path)), None, "{title}");
-        }
-
-        assert!(is_artist_image_file(Path::new("/m/Artist/banner.webp")));
-        assert!(is_artist_banner_file(Path::new("/m/Artist/banner.webp")));
-        assert!(is_artist_image_file(Path::new("/m/Artist/artist.jpg")));
-        assert!(!is_artist_banner_file(Path::new("/m/Artist/artist.jpg")));
-    }
-
-    #[test]
-    fn an_artist_folder_with_several_images_has_one_favorite() {
-        let mut images = ["banner.webp", "artist.png", "banner.png", "Banner.JPG"];
-        images.sort_by_key(|name| super::super::utils::artist_image_rank(Path::new(name)));
-        assert_eq!(
-            images,
-            ["artist.png", "Banner.JPG", "banner.png", "banner.webp"]
-        );
-    }
-
-    #[test]
     fn iso_release_date_and_extended_tags_with_keep_dates_round_trip() {
         assert_eq!(
             normalize_iso_date("2024-05-19T12:00:00Z").as_deref(),
@@ -1420,14 +1643,23 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("kopuz-ext-tags-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("folder");
-        let path = dir.join("07 - Extended.wav");
-        std::fs::write(&path, silent_wav()).expect("wav");
+        let (wav, flac) = (
+            dir.join("07 - Extended.wav"),
+            dir.join("07 - Extended.flac"),
+        );
+        std::fs::write(&wav, silent_wav()).expect("wav");
+        tagged_flac(&flac, &[]);
+        extended_tags_round_trip(&wav);
+        extended_tags_round_trip(&flac);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
+    fn extended_tags_round_trip(path: &Path) {
         let backdated =
             std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
         std::fs::OpenOptions::new()
             .write(true)
-            .open(&path)
+            .open(path)
             .expect("open")
             .set_modified(backdated)
             .expect("set mtime");
@@ -1453,15 +1685,15 @@ mod tests {
             release_date: Some("2024-05-19".into()),
             keep_dates: true,
         };
-        write_tags(&path, &edits).expect("write extended tags");
+        write_tags(path, &edits).expect("write extended tags");
 
-        let after_mtime = std::fs::metadata(&path)
+        let after_mtime = std::fs::metadata(path)
             .expect("meta")
             .modified()
             .expect("mtime");
         assert_eq!(after_mtime, backdated, "keep_dates must preserve mtime");
 
-        let tagged = Probe::open(&path).expect("open").read().expect("read");
+        let tagged = Probe::open(path).expect("open").read().expect("read");
         let tag = tagged.primary_tag().expect("primary tag");
         assert_eq!(tag.track_total(), Some(12));
         assert_eq!(tag.disk_total(), Some(2));
@@ -1470,7 +1702,7 @@ mod tests {
         assert_eq!(tag.get_string(ItemKey::Isrc), Some("USRC17607839"));
         assert_eq!(tag.comment().as_deref(), Some("Remastered"));
         assert_eq!(release_date(Some(tag)).as_deref(), Some("2024-05-19"));
-        assert_eq!(read_isrc(&path).as_deref(), Some("USRC17607839"));
+        assert_eq!(read_isrc(path).as_deref(), Some("USRC17607839"));
 
         let written = TrackTags {
             album_artist: "Solo; Guest".into(),
@@ -1482,7 +1714,7 @@ mod tests {
             comment: "Remastered".into(),
             release_date: "2024-05-19".into(),
         };
-        assert_eq!(read_tags(&path), Ok(written));
+        assert_eq!(read_tags(path), Ok(written));
         let cleared = TrackEdits {
             album_artist: Some(String::new()),
             clear_track_total: true,
@@ -1494,9 +1726,7 @@ mod tests {
             release_date: Some(String::new()),
             ..no_edits()
         };
-        write_tags(&path, &cleared).expect("clear");
-        assert_eq!(read_tags(&path), Ok(TrackTags::default()));
-
-        let _ = std::fs::remove_dir_all(&dir);
+        write_tags(path, &cleared).expect("clear");
+        assert_eq!(read_tags(path), Ok(TrackTags::default()));
     }
 }

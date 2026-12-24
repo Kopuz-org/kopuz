@@ -12,6 +12,7 @@ use gpui_kit::{
     Styled, Window, div, px, rems, svg,
 };
 
+use crate::bidi::wrapped;
 use crate::format::t;
 use crate::{SectionHeading, focus, icons, logo, measure, motion, style};
 
@@ -456,7 +457,7 @@ impl RenderOnce for ChoiceCard {
                             div()
                                 .text_sm()
                                 .text_color(style::slate_400(cx))
-                                .child(detail),
+                                .child(wrapped(detail)),
                         )
                     }),
             )

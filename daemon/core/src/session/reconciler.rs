@@ -65,7 +65,7 @@ impl Session {
                     // A session no longer intended is audibly live. Guard on
                     // the live token so a revert seek that outran this event
                     // is not stopped.
-                    self.player.stop_for_transition();
+                    self.player.stop_session(token);
                 }
             }
             EngineEvent::PhaseChanged {
@@ -169,7 +169,7 @@ impl Session {
             {
                 // A promoted load was superseded or cancelled (including the
                 // end-of-queue race). Stop only if it is still the live token.
-                self.player.stop_for_transition();
+                self.player.stop_session(token);
             }
             EngineEvent::Error { token, message }
                 if self.pending_transition.as_ref().is_some_and(|pending| {

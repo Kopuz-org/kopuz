@@ -7,10 +7,10 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Bounds, ClickEvent, Context, EntityId, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollStrategy,
-    SharedString, StatefulInteractiveElement as _, Styled, UniformListScrollHandle, WeakEntity,
-    Window, actions, canvas, div, px, relative, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, EntityId, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
+    UniformListScrollHandle, WeakEntity, Window, actions, canvas, div, px, relative, uniform_list,
 };
 use store::{RowEdit, RowScope, Target};
 
@@ -523,6 +523,14 @@ impl TrackList {
         cx.emit(TrackListEvent::SelectionChanged);
     }
 
+    /// The row now playing, when this list lights one.
+    fn playing_row(&self) -> Option<usize> {
+        let key = self.playing.as_deref()?;
+        let lit = self.options.now_playing.lights(self.queued);
+        lit.then(|| self.rows.iter().position(|row| row.key == key))
+            .flatten()
+    }
+
     pub fn scroll_to(&self, index: usize) {
         self.scroll
             .scroll_to_item(index, gpui_kit::ScrollStrategy::Center);
@@ -579,6 +587,7 @@ impl TrackList {
         self.selection.set_cursor(Some(next));
         self.scroll_to(next);
         self.reveal_on_page(next);
+        crate::focus::moved_by_key(cx);
         cx.notify();
     }
 
@@ -807,40 +816,12 @@ impl Render for TrackList {
                 } else {
                     px(-12.)
                 };
-                let scrollable = self.scroll.0.borrow().base_handle.max_offset().y > px(0.);
-                let playing_marker = (count > 1 && scrollable)
-                    .then(|| {
-                        let key = self.playing.as_deref()?;
-                        if !self.options.now_playing.lights(self.queued) {
-                            return None;
-                        }
-                        self.rows.iter().position(|row| row.key == key)
-                    })
+                let playing_marker = (count > 1 && self.scroll_room() > px(0.))
+                    .then(|| self.playing_row())
                     .flatten()
                     .map(|playing_idx| {
-                        let frac = ((playing_idx as f32 + 0.5) / count as f32).clamp(0.01, 0.99);
-                        let accent = cx.theme().primary;
                         let scroll = self.scroll.clone();
-                        div()
-                            .id("track-list-playing-marker")
-                            .absolute()
-                            .right(right + px(4.))
-                            .top(relative(frac))
-                            .mt(px(-4.))
-                            .w(px(6.))
-                            .h(px(8.))
-                            .rounded_full()
-                            .bg(accent)
-                            .cursor_pointer()
-                            .tooltip(move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(t(
-                                    "jump_to_current_song",
-                                ))
-                                .build(window, cx)
-                            })
-                            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
+                        playing_marker((playing_idx as f32 + 0.5) / count as f32, right, cx)
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 scroll.scroll_to_item(playing_idx, ScrollStrategy::Center);
@@ -855,9 +836,17 @@ impl Render for TrackList {
             })
             .when_some(self.page.clone(), |list, page| {
                 let painted = self.painted.clone();
+                let (list_id, playing) = (cx.entity_id(), self.playing_row());
                 list.relative().child(
                     canvas(
-                        move |bounds, _, _| painted.set((bounds, page.offset())),
+                        move |bounds, window, _| {
+                            painted.set((bounds, page.offset()));
+                            let row = playing.map(|at| {
+                                let height = bounds.size.height / count as f32;
+                                (bounds.top() + height * at as f32 - page.offset(), height)
+                            });
+                            page.mark(list_id, row, window);
+                        },
                         |_, _, _, _| {},
                     )
                     .absolute()
@@ -867,11 +856,56 @@ impl Render for TrackList {
     }
 }
 
+/// The mark on a scrollbar beside the song now playing, `at` a share of the way down.
+fn playing_marker(at: f32, right: Pixels, cx: &App) -> Stateful<Div> {
+    div()
+        .id("track-list-playing-marker")
+        .absolute()
+        .right(right + px(4.))
+        .top(relative(at.clamp(0.01, 0.99)))
+        .mt(px(-4.))
+        .w(px(6.))
+        .h(px(8.))
+        .rounded_full()
+        .bg(cx.theme().primary)
+        .cursor_pointer()
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(t("jump_to_current_song")).build(window, cx)
+        })
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+}
+
+/// A page's own scrollbar over the lists that scroll with it, marking the song now playing.
+pub fn page_bar(id: &'static str, page: &crate::scroll::Reveal, cx: &App) -> AnyElement {
+    let marker = page.playing_at().map(|at| {
+        let page = page.clone();
+        playing_marker(at, px(0.), cx).on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            page.show_playing();
+            window.refresh();
+        })
+    });
+    div()
+        .absolute()
+        .inset_0()
+        .child(crate::scroll::bar(id, page.handle()))
+        .children(marker)
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{NowPlaying, TrackListOptions, beside, page_layout};
+    use super::{NowPlaying, TrackList, TrackListOptions, beside, page_layout};
     use crate::columns;
+    use crate::scroll::Reveal;
     use api::{ArtistCredit, TrackInfo};
+    use gpui_kit::{
+        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, TestAppContext,
+        VisualTestContext, Window, div, px,
+    };
 
     fn credit(name: &str, key: Option<&str>) -> ArtistCredit {
         ArtistCredit {
@@ -891,6 +925,55 @@ mod tests {
             credits,
             ..TrackInfo::default()
         }
+    }
+
+    struct Page {
+        list: Entity<TrackList>,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().h(px(500.)))
+                .child(div().h(px(4000.)).child(self.list.clone()))
+                .child(div().h(px(500.)))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_list_scrolled_by_its_page_marks_the_playing_row_there(cx: &mut TestAppContext) {
+        crate::a11y_tests::boot(cx);
+        let scroll = ScrollHandle::new();
+        let reveal = Reveal::new(scroll.clone());
+        let list = cx.new(|cx| TrackList::new(cx).reveal_in(reveal.clone()));
+        let (_, cx) = cx.add_window_view(|_, _| Page {
+            list: list.clone(),
+            scroll: scroll.clone(),
+        });
+        let play = |key: Option<&str>, cx: &mut VisualTestContext| {
+            list.update(cx, |list, cx| list.set_playing(key.map(Into::into), cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            reveal.playing_at()
+        };
+        let rows = (0..100).map(|row| TrackInfo {
+            key: row.to_string(),
+            ..TrackInfo::default()
+        });
+        list.update(cx, |list, cx| list.set_rows(rows.collect(), cx));
+        assert_eq!(play(None, cx), None);
+        // Row 50 of 100 spans 40 px of the list, which starts 500 px down a page of 5000.
+        let at = play(Some("50"), cx).expect("the row is marked");
+        assert!((at - 2520. / 5000.).abs() < 1e-3, "{at}");
+        reveal.show_playing();
+        let middle = px(2520.) + scroll.offset().y;
+        assert!((middle - scroll.bounds().size.height / 2.).abs() < px(1.));
+        assert_eq!(play(Some("elsewhere"), cx), None);
     }
 
     fn ids(layout: &columns::Layout) -> Vec<&'static str> {

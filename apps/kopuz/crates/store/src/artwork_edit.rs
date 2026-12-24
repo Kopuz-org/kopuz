@@ -34,7 +34,7 @@ pub fn pick_image(cx: &mut App, then: impl FnOnce(PathBuf, &mut App) + 'static) 
         prompt: None,
     });
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(paths))) = picked.await else {
+        let Some(paths) = crate::picked(picked, cx).await else {
             return;
         };
         if let Some(path) = paths.into_iter().next() {

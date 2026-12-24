@@ -138,6 +138,11 @@ impl QueueView {
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.build_lines(cx);
         self.selection.sync(queue_uids(cx));
+        let first = self.lines.iter().find_map(|line| match line {
+            Line::Track(index) => Some(*index),
+            _ => None,
+        });
+        self.selection.fold(first.unwrap_or_default());
         self.roving.set_len(self.lines.len());
         if let Some(index) = self.cursor_to.take()
             && let Some(slot) = self.slot_of(index)
@@ -424,58 +429,53 @@ impl QueueView {
             true => self.selection.rows(),
             false => vec![at],
         };
+        let menu_rows = drag_rows
+            .iter()
+            .filter_map(|&row| Some((row, queue.items().get(row as usize)?.key.clone().into())))
+            .collect();
         let drag_label = if drag_rows.len() > 1 {
-            t_with(
-                "selected_tracks_count",
-                &[("count", drag_rows.len().into())],
-            )
+            t_with("track_count", &[("count", drag_rows.len().into())])
         } else {
             title
         };
+        let remove_rows = drag_rows.clone();
         let select_view = view.clone();
-        let row = QueueRow::new(
-            index,
-            track.uid.clone(),
-            track.title.clone(),
-            track.artist.clone(),
-        )
-        .cover(
-            track.artwork.clone(),
-            ConfigModel::global(cx).read(cx).row_images(),
-        )
-        .cursor(cursor)
-        .active(queue.position() == Some(at))
-        .played(queue.position().is_some_and(|position| at < position))
-        .last(at + 1 >= count)
-        .set_size(count as usize)
-        .menu(Target::QueueItem {
-            index: at,
-            key: SharedString::from(track.key.clone()),
-        })
-        .on_jump(move |_, cx| {
-            // A song picked by hand is followed even out of a list scrolled away from the old one.
-            view.update(cx, |this, _| {
-                this.auto_follow = true;
-                this.selection.restart(index);
+        let row = QueueRow::new(index, track.title.clone(), track.artist.clone())
+            .cover(
+                track.artwork.clone(),
+                ConfigModel::global(cx).read(cx).row_images(),
+            )
+            .cursor(cursor)
+            .active(queue.position() == Some(at))
+            .selected(is_selected)
+            .played(queue.position().is_some_and(|position| at < position))
+            .last(at + 1 >= count)
+            .set_size(count as usize)
+            .menu(Target::QueueItems(menu_rows))
+            .on_jump(move |_, cx| {
+                // A song picked by hand is followed even out of a list scrolled away from the old one.
+                view.update(cx, |this, _| {
+                    this.auto_follow = true;
+                    this.selection.restart(index);
+                })
+                .ok();
+                QueueModel::global(cx).update(cx, |queue, cx| queue.jump(at, cx));
             })
-            .ok();
-            QueueModel::global(cx).update(cx, |queue, cx| queue.jump(at, cx));
-        })
-        .on_move_up(move |_, cx| {
-            QueueModel::global(cx).update(cx, |queue, cx| {
-                queue.move_item(at, at.saturating_sub(1), cx)
-            });
-        })
-        .on_move_down(move |_, cx| {
-            QueueModel::global(cx).update(cx, |queue, cx| queue.move_item(at, at + 1, cx));
-        })
-        .on_remove(move |_, cx| store::actions::queue_remove(at, cx))
-        .drag(QueueRowDrag {
-            rows: drag_rows,
-            uids: self.selection.uids().clone(),
-            label: drag_label,
-        })
-        .drop_zones(zones);
+            .on_move_up(move |_, cx| {
+                QueueModel::global(cx).update(cx, |queue, cx| {
+                    queue.move_item(at, at.saturating_sub(1), cx)
+                });
+            })
+            .on_move_down(move |_, cx| {
+                QueueModel::global(cx).update(cx, |queue, cx| queue.move_item(at, at + 1, cx));
+            })
+            .on_remove(move |_, cx| store::actions::queue_remove_rows(&remove_rows, cx))
+            .drag(QueueRowDrag {
+                rows: drag_rows,
+                uids: self.selection.uids().clone(),
+                label: drag_label,
+            })
+            .drop_zones(zones);
 
         div()
             .w_full()
@@ -720,4 +720,95 @@ fn tool(id: &'static str, glyph: &'static str, cx: &App) -> Button {
         .size(style::chrome().tool_button)
         .rounded(style::chrome().tool_button / 2.)
         .icon(icons::icon(glyph))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, point};
+
+    use super::*;
+
+    /// The queue `keys`, with the rows `picked` clicked while `Ctrl` is held.
+    fn picked<'a>(
+        keys: &str,
+        picked: &[usize],
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<QueueView>, &'a mut VisualTestContext) {
+        crate::playhead_tests::boot(cx);
+        let (view, cx) = cx.add_window_view(QueueView::new);
+        let keys = keys.chars().map(String::from).collect();
+        cx.update(|_, cx| insert_at(0, keys, cx));
+        cx.run_until_parked();
+        let list = view.read_with(cx, |view, _| view.scroll.0.borrow().base_handle.bounds());
+        for &row in picked {
+            let middle = style::media_row() * (row as f32 + 0.5);
+            let at = point(list.left() + px(60.), list.top() + middle);
+            cx.simulate_click(at, Modifiers::control());
+        }
+        (view, cx)
+    }
+
+    fn rows(view: &Entity<QueueView>, cx: &VisualTestContext) -> Vec<u32> {
+        view.read_with(cx, |view, _| view.selection.rows())
+    }
+
+    #[gpui_kit::test]
+    fn delete_takes_out_the_rows_picked_with_the_pointer(cx: &mut TestAppContext) {
+        let (view, cx) = picked("abcd", &[1, 3], cx);
+        assert_eq!(rows(&view, cx), [1, 3]);
+        cx.simulate_keystrokes("delete");
+        let left: String = cx.update(|_, cx| queue_uids(cx).collect());
+        assert_eq!(left, "ac");
+        assert!(rows(&view, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn the_cross_on_a_picked_row_takes_out_every_picked_row(cx: &mut TestAppContext) {
+        let (view, cx) = picked("abcd", &[1, 3], cx);
+        let list = view.read_with(cx, |view, _| view.scroll.0.borrow().base_handle.bounds());
+        let cross = point(
+            list.right() - px(16.),
+            list.top() + style::media_row() * 1.5,
+        );
+        cx.simulate_mouse_move(cross, None, Modifiers::none());
+        cx.simulate_click(cross, Modifiers::none());
+        let left: String = cx.update(|_, cx| queue_uids(cx).collect());
+        assert_eq!(left, "ac");
+    }
+
+    #[gpui_kit::test]
+    fn a_queue_holding_the_playing_track_twice_comes_to_rest(cx: &mut TestAppContext) {
+        let (_, cx) = picked("aba", &[], cx);
+        cx.update(|_, cx| {
+            let queue = QueueModel::global(cx);
+            queue.update(cx, |queue, cx| queue.jump(0, cx));
+        });
+        for _ in 0..40 {
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        cx.run_until_parked();
+        assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
+    }
+
+    #[gpui_kit::test]
+    fn the_clear_action_reaches_the_list_after_a_pick(cx: &mut TestAppContext) {
+        let (view, cx) = picked("abcd", &[1, 3], cx);
+        cx.dispatch_action(ClearQueueSelection);
+        assert!(rows(&view, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn rows_folded_into_the_history_are_no_longer_picked(cx: &mut TestAppContext) {
+        let (view, cx) = picked("abcd", &[1, 3], cx);
+        cx.update(|_, cx| {
+            let queue = QueueModel::global(cx);
+            queue.update(cx, |queue, cx| queue.jump(2, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(rows(&view, cx), [3]);
+    }
 }

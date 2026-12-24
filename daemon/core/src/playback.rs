@@ -3,7 +3,31 @@
 use player::decoder;
 use player::engine::SourceFactory;
 use server::playback_ref::ResolvedStreamRef;
-use server::stream::stream_buffer::{Captured, CompleteSink};
+use server::source::{Refusal, SourceError};
+use server::stream::stream_buffer::{Captured, CompleteSink, StreamBuffer};
+
+/// A source's failure inside a stream factory, as the I/O error the engine tells an unreachable host or a refused sign-in by.
+pub(crate) fn source_io_error(error: SourceError) -> std::io::Error {
+    match error {
+        SourceError::Connectivity | SourceError::Refused(Refusal::Network, _) => {
+            std::io::Error::new(std::io::ErrorKind::NotConnected, error.to_string())
+        }
+        SourceError::Auth | SourceError::Refused(Refusal::SessionExpired, _) => {
+            std::io::Error::other(player::engine::SignedOut)
+        }
+        other => std::io::Error::other(other.to_string()),
+    }
+}
+
+/// Why `stream` has nothing to play, once its server answered.
+fn stream_failure(stream: &StreamBuffer) -> Option<std::io::Error> {
+    let error = stream.response_error()?;
+    let refusal = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<SourceError>())
+        .cloned();
+    Some(refusal.map_or(error, source_io_error))
+}
 
 /// Factory for a resolved network stream (radio, YT range/sequential,
 /// SoundCloud HLS, Apple Music fMP4, or a plain buffered stream).
@@ -41,11 +65,9 @@ pub(crate) fn network_factory(
                     yt_user_agent,
                     guard.clone(),
                 )?;
-                let stream = server::stream::stream_buffer::StreamBuffer::radio(
-                    stream_url, client, guard, icy_tx, rt_handle,
-                );
+                let stream = StreamBuffer::radio(stream_url, client, guard, icy_tx, rt_handle);
                 stream.wait_for_response_headers();
-                if let Some(error) = stream.response_error() {
+                if let Some(error) = stream_failure(&stream) {
                     return Err(error);
                 }
                 Ok(decoder::from_stream_with_hint(stream, "ogg"))
@@ -89,7 +111,7 @@ pub(crate) fn network_factory(
                     // No-pot fallback: googlevideo 403s deep ranges, and the
                     // probe reads the webm tail — stream sequentially instead
                     // of failing outright (issue #386). No scrubbing.
-                    let stream = server::stream::stream_buffer::StreamBuffer::capturing(
+                    let stream = StreamBuffer::capturing(
                         stream_url,
                         server::stream::stream_buffer::guarded_stream_client(
                             yt_user_agent,
@@ -101,7 +123,7 @@ pub(crate) fn network_factory(
                         complete.take(),
                     );
                     stream.wait_for_response_headers();
-                    if let Some(error) = stream.response_error() {
+                    if let Some(error) = stream_failure(&stream) {
                         return Err(error);
                     }
                     let len = stream.known_total_size();
@@ -202,7 +224,7 @@ pub(crate) fn network_factory(
                     }
                     Err(error) => {
                         tracing::debug!(%error, "HTTP ranges unavailable; using progressive stream");
-                        let stream = server::stream::stream_buffer::StreamBuffer::capturing(
+                        let stream = StreamBuffer::capturing(
                             stream_url,
                             server::stream::stream_buffer::guarded_stream_client(
                                 yt_user_agent,
@@ -214,7 +236,7 @@ pub(crate) fn network_factory(
                             complete.take(),
                         );
                         stream.wait_for_response_headers();
-                        if let Some(error) = stream.response_error() {
+                        if let Some(error) = stream_failure(&stream) {
                             return Err(error);
                         }
                         let len = stream.known_total_size();
@@ -293,5 +315,49 @@ mod tests {
         let opened = tokio::task::spawn_blocking(factory).await.expect("join");
         assert!(opened.is_err(), "the station opened off its hosts");
         assert_eq!(elsewhere_hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refusal_answered_in_place_of_the_audio_is_not_decoded() {
+        let open = async |body: &str| {
+            let (port, _) = serve(format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ));
+            let factory = network_factory(
+                NetworkStream {
+                    url: format!("http://127.0.0.1:{port}/rest/stream.view"),
+                    format: None,
+                    user_agent: None,
+                    guard: None,
+                },
+                false,
+                None,
+                tokio::runtime::Handle::current(),
+                None,
+                None,
+            );
+            let opened = tokio::task::spawn_blocking(factory).await.expect("join");
+            player::engine::Failure::opening(&opened.err().expect("refused"))
+        };
+
+        let failure = open(
+            r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":40,"message":"Wrong username or password"}}}"#,
+        )
+        .await;
+        assert_eq!(failure.kind, player::engine::FailureKind::SignedOut);
+
+        let failure = open(
+            r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":70,"message":"Song not found"}}}"#,
+        )
+        .await;
+        assert_eq!(failure.kind, player::engine::FailureKind::Other);
+        assert!(failure.message.contains("Song not found"), "{failure}");
+
+        let failure = open("[]").await;
+        assert!(
+            failure.message.contains("a page instead of audio"),
+            "{failure}"
+        );
     }
 }

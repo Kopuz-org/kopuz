@@ -3498,6 +3498,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tracing",
+ "urlencoding",
  "uuid 1.23.5",
 ]
 
@@ -3534,6 +3535,7 @@ dependencies = [
  "kopuz-utils",
  "reqwest 0.13.4",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
 ]
@@ -3599,6 +3601,7 @@ dependencies = [
  "objc2-av-foundation",
  "objc2-avf-audio",
  "objc2-core-audio",
+ "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-media-player",

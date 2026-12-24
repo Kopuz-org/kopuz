@@ -976,6 +976,10 @@ impl api::LibraryApi for LocalApi {
         self.library()?.album_web_url(&id).await
     }
 
+    async fn share_link(&self, kind: api::CatalogItemKind, id: String) -> Result<String, ApiError> {
+        crate::listen_link::share(kind, &id, self.library()?, self.catalog()?).await
+    }
+
     async fn refresh_artist_artwork(
         &self,
         artists: Vec<String>,

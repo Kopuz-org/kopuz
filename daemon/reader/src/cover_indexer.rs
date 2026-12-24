@@ -108,7 +108,12 @@ pub async fn index_local_covers(
     report
 }
 
-fn resolve_local_cover(track_path: &Path, album_id: &str, cover_cache: &Path) -> Option<PathBuf> {
+/// An album's cover read from one of its tracks: the picture in the file, else one beside it.
+pub fn resolve_local_cover(
+    track_path: &Path,
+    album_id: &str,
+    cover_cache: &Path,
+) -> Option<PathBuf> {
     if let Ok(tagged) = read_tagged(track_path, ParseOptions::new()) {
         let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
         if let Some(picture) = extract_embedded_cover(&tagged, tag) {

@@ -159,7 +159,7 @@ impl Render for BatchDialog {
                     .field(LabeledInput::new(t("artist"), &self.artist))
                     .field(LabeledInput::new(t("album"), &self.album))
                     .failure(self.failure.clone())
-                    .note(t("metadata_edit_warning")),
+                    .note(t("metadata_batch_warning")),
             )
             .child(
                 h_flex()

@@ -8,7 +8,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Entity, FontFeatures, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseMoveEvent, ParentElement as _, Pixels, Rems, RenderOnce, SharedString,
+    MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Rems, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px, rems,
 };
 
@@ -186,7 +186,15 @@ impl RenderOnce for SeekBar {
         };
         let held = self.scrubbing || hovering.is_some();
         let state = self.state.clone();
-        let (moved, left) = (pointer.clone(), pointer.clone());
+        let moved = pointer.clone();
+        let clear = move |cx: &mut App| {
+            pointer.update(cx, |preview, cx| {
+                if preview.take().is_some() {
+                    cx.notify();
+                }
+            })
+        };
+        let left = clear.clone();
 
         div()
             .id(self.id.clone())
@@ -210,13 +218,11 @@ impl RenderOnce for SeekBar {
                 })
                 .on_hover(move |hovered: &bool, _, cx| {
                     if !*hovered {
-                        left.update(cx, |preview, cx| {
-                            if preview.take().is_some() {
-                                cx.notify();
-                            }
-                        });
+                        left(cx);
                     }
                 })
+                // A drag takes the hover away as it starts, so leaving the bar with one says nothing.
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| clear(cx))
             })
             .child(
                 ThinSlider::new(self.id.clone(), &self.state)
@@ -245,6 +251,7 @@ impl RenderOnce for SeekBar {
 
 fn preview_label(at: SharedString, x: Pixels, scale: f32, cx: &App) -> impl IntoElement {
     div()
+        .debug_selector(|| "seek-preview".into())
         .absolute()
         .bottom(PREVIEW_LIFT * scale)
         .left(x)
@@ -389,7 +396,39 @@ impl RenderOnce for TrackClock {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{AppContext as _, Context, Modifiers, Render, TestAppContext, point};
+
     use super::*;
+
+    struct Bar(Entity<SliderState>);
+
+    impl Render for Bar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let bar = SeekBar::new("bar", &self.0);
+            div()
+                .p_10()
+                .w(px(400.))
+                .child(bar.total(Some(60_000)).preview(true))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_time_label_goes_once_a_drag_ends_off_the_bar(cx: &mut TestAppContext) {
+        crate::a11y_tests::boot(cx);
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            Bar(cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001)))
+        });
+        let at = |x: f32| point(px(x), px(50.));
+        cx.simulate_mouse_move(at(100.), None, Modifiers::none());
+        assert!(cx.debug_bounds("seek-preview").is_some());
+        cx.simulate_mouse_down(at(100.), MouseButton::Left, Modifiers::none());
+        for x in [200., 300., 390.] {
+            cx.simulate_mouse_move(at(x), MouseButton::Left, Modifiers::none());
+        }
+        assert!(cx.debug_bounds("seek-preview").is_some());
+        cx.simulate_mouse_up(at(390.), MouseButton::Left, Modifiers::none());
+        assert!(cx.debug_bounds("seek-preview").is_none());
+    }
 
     fn range(start: u64, end: u64) -> BufferedRange {
         BufferedRange {

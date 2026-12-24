@@ -324,6 +324,9 @@ internal fun PlaybackPage(viewModel: KopuzViewModel, padding: PaddingValues, onB
                         viewModel.editConfig(ConfigEdit.newBuilder().setSkipExplicit(it).build())
                     }
                 }
+                setting(t("block_ai_music"), config.blockAiMusic, locks.lock(SettingKey.SETTING_KEY_BLOCK_AI_MUSIC)) {
+                    viewModel.editConfig(ConfigEdit.newBuilder().setBlockAiMusic(it).build())
+                }
                 if (capabilities.watchHistory) {
                     setting(t("pause_watch_history"), config.pauseWatchHistory, locks.lock(SettingKey.SETTING_KEY_PAUSE_WATCH_HISTORY)) {
                         viewModel.editConfig(ConfigEdit.newBuilder().setPauseWatchHistory(it).build())
