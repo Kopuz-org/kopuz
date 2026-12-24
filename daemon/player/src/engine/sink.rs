@@ -715,6 +715,9 @@ impl AudioSink for CpalSink {
                     .then(|| device.id().ok().map(|id| id.id().to_string()))
                     .flatten();
                 self.device = device;
+                self.caps = None;
+                self.follow_default
+                    .store(pick.follows_default(), std::sync::atomic::Ordering::Relaxed);
                 self.latency_micros
                     .store(0, std::sync::atomic::Ordering::Relaxed);
                 match super::wasapi_exclusive::WasapiExclusiveStream::open(
