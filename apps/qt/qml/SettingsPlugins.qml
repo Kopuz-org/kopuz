@@ -208,8 +208,10 @@ SettingsPane {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.margins: Theme.spacing.larger
                 visible: !group.modelData.plugins.length && !pane.loading
-                title: Api.t("plugins_marketplace_empty")
+                error: !!pane.catalog?.marketplaceError
+                title: Api.t(error ? "settings_read_failed" : "plugins_marketplace_empty")
                 icon: "extension"
+                onAction: pane.load()
             }
             Repeater {
                 model: group.modelData.plugins

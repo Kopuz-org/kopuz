@@ -44,7 +44,7 @@ SettingsCard {
     AppText {
         Layout.fillWidth: true
         Layout.margins: Theme.spacing.large
-        visible: !!card.catalog?.marketplaceError
+        visible: !!card.catalog?.marketplaceError && !!card.catalog.themes?.length
         text: visible ? Api.t("marketplace_themes_unreachable", {error:card.catalog.marketplaceError}) : ""
         color: Theme.warning
         wrapMode: Text.Wrap
@@ -54,10 +54,12 @@ SettingsCard {
         Layout.alignment: Qt.AlignHCenter
         Layout.margins: Theme.spacing.large
         visible: !card.loading && (!!card.failure || !card.catalog?.themes?.length)
-        error: !!card.failure
+        readonly property string unreachable: card.catalog?.marketplaceError
+            ? Api.t("marketplace_themes_unreachable", { error: card.catalog.marketplaceError }) : ""
+        error: !!(card.failure || unreachable)
         icon: "edit"
         title: Api.t(error ? "settings_read_failed" : "marketplace_themes_empty")
-        detail: card.failure
+        detail: card.failure || unreachable
         onAction: card.load()
     }
 

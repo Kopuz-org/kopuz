@@ -13,7 +13,7 @@ Item {
     default property alias control: end.data
 
     readonly property string lock: (lockKey && Store.lockFor(lockKey)) || UiPrefs.lockFor(preferenceLock)
-    readonly property bool inactive: disabled || lock.length > 0
+    readonly property bool inactive: disabled || lock.length > 0 || !enabled
 
     readonly property bool stacked: width < Theme.font.normal * 40
     readonly property var siblings: parent ? Array.from(parent.visibleChildren) : []

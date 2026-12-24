@@ -34,7 +34,7 @@ Item {
             for (let i = 0; i < 10; i++) {
                 const slot = bands.LayoutMirroring.enabled ? 9 - i : i
                 const x = step * (slot + 0.5)
-                const y = height / 2 - bands.shown[i] / 12 * (height / 2 - 12)
+                const y = height / 2 - bands.shown[i] / 12 * (height / 2 - 2)
                 if (i === 0)
                     context.moveTo(x, y)
                 else
@@ -63,7 +63,8 @@ Item {
                 spacing: 4
 
                 AppText {
-                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
                     text: (band.gain > 0 ? "+" : "") + band.gain.toFixed(band.gain % 1 === 0 ? 0 : 1)
                     color: Theme.m3onSurfaceVariant
                     font.pixelSize: Theme.font.small
@@ -166,7 +167,8 @@ Item {
                     }
                 }
                 AppText {
-                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
                     text: bands.labels[band.index]
                     color: Theme.m3onSurfaceVariant
                     font.pixelSize: Theme.font.small

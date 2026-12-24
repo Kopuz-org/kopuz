@@ -307,7 +307,10 @@ SettingsPane {
                 visible: account.signedIn
                 kind: "outlined"
                 text: Api.t("sign_out")
-                onClicked: Api.call("ClearCredentials", { id: pane.source.id }, () => Store.loadSources())
+                onClicked: Api.call("ClearCredentials", { id: pane.source.id }, () => {
+                    if (pane) pane.report = []
+                    Store.loadSources()
+                })
             }
             TextButton {
                 visible: !account.signedIn
