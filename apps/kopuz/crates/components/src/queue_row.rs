@@ -160,6 +160,22 @@ impl QueueRow {
         self.zones = Some(zones);
         self
     }
+
+    /// The bare row, named and placed in its queue for assistive technology.
+    pub(crate) fn spoken(&self) -> Stateful<Div> {
+        let label = if self.artist.is_empty() {
+            self.title.clone()
+        } else {
+            SharedString::from(format!("{} — {}", self.title, self.artist))
+        };
+        div()
+            .id(("queue-row", self.index))
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(label)
+            .aria_selected(self.active)
+            .aria_position_in_set(self.index)
+            .when_some(self.set_size, |row, size| row.aria_size_of_set(size))
+    }
 }
 
 fn reorder_button(id: (&'static str, usize), glyph: &'static str, cx: &App) -> Button {
@@ -209,22 +225,12 @@ impl RenderOnce for QueueRow {
         let wash = motion::color(motion::channel(&self.uid, WASH), wash_target, window, cx);
         let lit = motion::color(motion::channel(&self.uid, TITLE), lit_target, window, cx);
         let lead = motion::color(motion::channel(&self.uid, LEAD), lead_target, window, cx);
+        let row = self.spoken();
         let jump = self.jump;
         let cursor = self.cursor;
         let compact = phone::is_compact(cx);
 
-        let a11y_label = if self.artist.is_empty() {
-            self.title.clone()
-        } else {
-            SharedString::from(format!("{} — {}", self.title, self.artist))
-        };
-        let row = div()
-            .id(("queue-row", index))
-            .role(gpui_kit::Role::ListItem)
-            .aria_label(a11y_label)
-            .aria_selected(active)
-            .aria_position_in_set(index)
-            .when_some(self.set_size, |row, size| row.aria_size_of_set(size))
+        let row = row
             .group(ROW_GROUP)
             .relative()
             .h(style::media_row())

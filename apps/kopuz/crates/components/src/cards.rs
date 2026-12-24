@@ -9,9 +9,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled,
-    Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Div, ElementId, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use store::{CatalogCache, Navigator, Pictured, Route, Target};
 
@@ -282,12 +282,26 @@ impl Tile {
         self.zoom_speed = duration;
         self
     }
+
+    /// The bare tile, named for assistive technology.
+    pub(crate) fn spoken(&self, id: impl Into<ElementId>) -> Stateful<Div> {
+        let label = match &self.subtitle {
+            Some(sub) => SharedString::from(format!("{} — {}", self.title, sub)),
+            None => self.title.clone(),
+        };
+        v_flex()
+            .id(id)
+            .role(gpui_kit::Role::Button)
+            .aria_label(label)
+            .aria_selected(self.selected)
+    }
 }
 
 impl RenderOnce for Tile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         profile::elements::built();
         let id = self.id.clone();
+        let root = self.spoken(motion::channel(&id, ROOT));
         let framed = self.frame == Frame::Card;
         let radius = match (self.round, framed) {
             (true, _) => self.size / 2.,
@@ -411,10 +425,6 @@ impl RenderOnce for Tile {
             true => (None, dots),
             false => (dots, None),
         };
-        let a11y_label = match &self.subtitle {
-            Some(sub) => SharedString::from(format!("{} — {}", self.title, sub)),
-            None => self.title.clone(),
-        };
         let title_line = h_flex()
             .gap_1p5()
             .when(self.round, |line| line.justify_center())
@@ -473,7 +483,6 @@ impl RenderOnce for Tile {
             .child(title_line)
             .children(subtitle_line);
 
-        let root = v_flex().id(motion::channel(&id, ROOT));
         let root = match &focus {
             Some(focus) => crate::focus::tab_stop(root, focus),
             None => root,
@@ -487,9 +496,6 @@ impl RenderOnce for Tile {
                 crate::PinItemDrag { pin, label }
             });
         let tile = root
-            .role(gpui_kit::Role::Button)
-            .aria_label(a11y_label)
-            .aria_selected(self.selected)
             .relative()
             .flex_shrink_0()
             .map(|tile| match framed {
