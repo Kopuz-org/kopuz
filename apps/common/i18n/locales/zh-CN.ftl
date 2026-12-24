@@ -1821,3 +1821,4 @@ live_preview = Live preview
 service_summary_plex = Plex Media Server music library
 plex_url_placeholder = http://192.168.1.10:32400
 plex_paste_token = Paste an X-Plex-Token instead
+plex_token_required = 请输入 X-Plex-Token，或改用浏览器登录。

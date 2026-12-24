@@ -790,7 +790,7 @@ pub fn check(service: MusicService, draft: &SourceDraft) -> (SignInKind, Vec<For
                     .unwrap_or_default()
                     .is_empty()
             {
-                problems.push(FormProblem::on(TOKEN, ErrorReason::ApiKeyMissing));
+                problems.push(FormProblem::on(TOKEN, ErrorReason::PlexTokenRequired));
             }
         }
         MusicService::YtMusic | MusicService::SoundCloud | MusicService::Clippsly => {}
@@ -934,6 +934,7 @@ impl FormProblem {
             ErrorReason::SpotifyClientIdRequired => "a Spotify source needs a client id",
             ErrorReason::AppleMusicStorefrontRequired => "an Apple Music source needs a storefront",
             ErrorReason::AppleMusicTokenRequired => "an Apple Music token sign-in needs a token",
+            ErrorReason::PlexTokenRequired => "a Plex token sign-in needs a token",
             ErrorReason::InvalidSmbUrl => "not an SMB address",
             ErrorReason::InvalidServerUrl => "the server address must be an http(s) URL",
             _ => "the source form is not complete",

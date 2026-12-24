@@ -99,6 +99,8 @@ pub enum ErrorReason {
     AppleMusicStorefrontRequired,
     /// An Apple Music source signing in by token was given none.
     AppleMusicTokenRequired,
+    /// A Plex source signing in by token was given none.
+    PlexTokenRequired,
     /// An SMB address that does not parse.
     InvalidSmbUrl,
     /// A server address that is not an http(s) URL.
@@ -110,7 +112,7 @@ pub enum ErrorReason {
 }
 
 impl ErrorReason {
-    pub const ALL: [ErrorReason; 24] = [
+    pub const ALL: [ErrorReason; 25] = [
         Self::SettingLocked,
         Self::ConnectNotOffered,
         Self::ApiKeyMissing,
@@ -130,6 +132,7 @@ impl ErrorReason {
         Self::SpotifyClientIdRequired,
         Self::AppleMusicStorefrontRequired,
         Self::AppleMusicTokenRequired,
+        Self::PlexTokenRequired,
         Self::InvalidSmbUrl,
         Self::InvalidServerUrl,
         Self::NetworkDown,
@@ -160,6 +163,7 @@ impl ErrorReason {
             Self::SpotifyClientIdRequired => "spotify_client_id_required",
             Self::AppleMusicStorefrontRequired => "apple_music_storefront_required",
             Self::AppleMusicTokenRequired => "apple_music_token_required",
+            Self::PlexTokenRequired => "plex_token_required",
             Self::InvalidSmbUrl => "invalid_smb_url",
             Self::InvalidServerUrl => "invalid_server_url",
             Self::NetworkDown => "error_network_down",
