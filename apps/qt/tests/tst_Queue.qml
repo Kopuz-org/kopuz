@@ -147,6 +147,8 @@ TestCase {
         compare(list.contentY, 1500)
         compare(list.currentIndex, 30)
         compare(pane.total, 79)
+        QueueState.remove(4)
+        compare(list.currentIndex, 29, "the same song stays picked")
     }
     function test_reorder() {
         const pane = filled()

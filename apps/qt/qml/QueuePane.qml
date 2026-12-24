@@ -30,9 +30,12 @@ Item {
     Component.onDestruction: observe(false)
     // A new model sends the list back to the top, and the next click to another song.
     onEntriesChanged: sync()
+    property var shown: []
     function sync() {
+        const kept = entries.indexOf(shown[list.currentIndex])
+        shown = entries
         const y = list.contentY - list.originY
-        const at = Math.max(0, list.currentIndex)
+        const at = kept < 0 ? Math.max(0, list.currentIndex) : kept
         list.model = entries
         list.forceLayout()
         list.currentIndex = Math.min(at, list.count - 1)
