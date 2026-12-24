@@ -215,6 +215,7 @@ impl MutationService {
             .await
             .map_err(source_error)?;
         self.session.invalidate(Table::Tracks);
+        self.session.invalidate(Table::Albums);
         Ok(())
     }
 
