@@ -560,6 +560,14 @@ impl Storage for Native {
         writes::delete_tracks(&self.pool(), source, keys).await
     }
 
+    async fn rekey_tracks(
+        &self,
+        source: &crate::Source,
+        rename: &(dyn for<'a> Fn(&'a str) -> Option<String> + Sync),
+    ) -> Result<usize, DbError> {
+        writes::rekey_tracks(&self.pool(), source, rename).await
+    }
+
     async fn delete_album(&self, source: &crate::Source, album_id: &str) -> Result<(), DbError> {
         writes::delete_album(&self.pool(), source, album_id).await
     }

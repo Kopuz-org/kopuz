@@ -95,12 +95,15 @@ pub struct PlexLibrary {
     pub tracks: Vec<Track>,
     /// Each artist and the stored reference of its photo.
     pub artists: Vec<(ArtistCredit, Option<String>)>,
+    /// The item id each media part is now listed under, for tracks stored under the part itself.
+    pub ids_by_part: HashMap<String, String>,
 }
 
 pub struct PlexClient {
     http: reqwest::Client,
     base_url: String,
     token: String,
+    server_id: tokio::sync::OnceCell<String>,
 }
 
 fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
@@ -113,6 +116,19 @@ fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
 /// An unsigned server-relative cover ref, so `X-Plex-Token` is never persisted in SQLite.
 fn cover_ref(path: &str) -> Option<String> {
     (path.starts_with('/') && !path.starts_with("//")).then(|| format!("plex:{path}"))
+}
+
+/// The number of the media part `key` names: `/library/parts/{part}/{file time}/file.flac`.
+pub fn part_id(key: &str) -> Option<&str> {
+    key.strip_prefix("/library/parts/")?.split('/').next()
+}
+
+/// A track is known by its rating key, which outlives a change of its file, and by its server, since downloads of every source share one table.
+fn item_id(server_id: &str, rating_key: &str) -> String {
+    match server_id {
+        "" => rating_key.to_string(),
+        server_id => format!("{server_id}-{rating_key}"),
+    }
 }
 
 /// Library artists by folded name; two of the same name have no id.
@@ -156,11 +172,15 @@ fn parse_album(item: &Value) -> Option<Album> {
     })
 }
 
-fn parse_track(item: &Value, artist_ids: &HashMap<String, Option<String>>) -> Option<Track> {
+fn parse_track(
+    item: &Value,
+    server_id: &str,
+    artist_ids: &HashMap<String, Option<String>>,
+) -> Option<Track> {
     // Without a media part there is nothing to stream.
-    let part_key = item
-        .pointer("/Media/0/Part/0/key")
+    item.pointer("/Media/0/Part/0/key")
         .and_then(Value::as_str)?;
+    let rating_key = text(item, "ratingKey")?;
     let album_artist = text(item, "grandparentTitle");
     let artist = text(item, "originalTitle")
         .or(album_artist)
@@ -179,7 +199,7 @@ fn parse_track(item: &Value, artist_ids: &HashMap<String, Option<String>>) -> Op
     Some(Track {
         id: TrackId::Server {
             service: MusicService::Plex,
-            item_id: part_key.to_string(),
+            item_id: item_id(server_id, rating_key),
         },
         cover: text(item, "thumb")
             .or_else(|| text(item, "parentThumb"))
@@ -224,6 +244,7 @@ impl PlexClient {
             http: http_client(),
             base_url: base_url.into().trim_end_matches('/').to_string(),
             token: token.into().trim().to_string(),
+            server_id: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -252,6 +273,13 @@ impl PlexClient {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string())
+    }
+
+    async fn server_id(&self) -> Result<&str, SourceError> {
+        self.server_id
+            .get_or_try_init(|| self.ping())
+            .await
+            .map(String::as_str)
     }
 
     /// Discover music library section keys (`type == "artist"`).
@@ -299,6 +327,7 @@ impl PlexClient {
 
     /// Fetch the artists, albums and tracks of every music library section.
     pub async fn library(&self) -> Result<PlexLibrary, SourceError> {
+        let server_id = self.server_id().await?;
         let mut library = PlexLibrary::default();
         let mut tracks = Vec::new();
         for section in self.music_sections().await? {
@@ -311,17 +340,28 @@ impl PlexClient {
             tracks.extend(self.section_items(&section, TRACKS).await?);
         }
         let artist_ids = artist_ids(&library.artists);
-        library.tracks = tracks
-            .iter()
-            .filter_map(|item| parse_track(item, &artist_ids))
-            .collect();
+        for item in &tracks {
+            let Some(track) = parse_track(item, server_id, &artist_ids) else {
+                continue;
+            };
+            if let Some(part) = item
+                .pointer("/Media/0/Part/0/key")
+                .and_then(Value::as_str)
+                .and_then(part_id)
+            {
+                library
+                    .ids_by_part
+                    .insert(part.to_string(), track.id.key().into_owned());
+            }
+            library.tracks.push(track);
+        }
         Ok(library)
     }
 
     /// Search tracks and albums across the Plex server (`/hubs/search`).
     pub async fn search(&self, query: &str) -> Result<(Vec<Track>, Vec<Album>), SourceError> {
         let path = format!("/hubs/search?query={}&limit=30", urlencoding::encode(query));
-        let val = self.get_json(&path).await?;
+        let (server_id, val) = tokio::try_join!(self.server_id(), self.get_json(&path))?;
         let hubs = val.pointer("/MediaContainer/Hub").and_then(Value::as_array);
         let items = |kind: &'static str| {
             hubs.into_iter()
@@ -332,7 +372,7 @@ impl PlexClient {
         };
         Ok((
             items("track")
-                .filter_map(|item| parse_track(item, &HashMap::new()))
+                .filter_map(|item| parse_track(item, server_id, &HashMap::new()))
                 .collect(),
             items("album").filter_map(parse_album).collect(),
         ))
@@ -440,14 +480,28 @@ impl PlexClient {
         Ok(())
     }
 
-    /// Direct-play stream URL for a Plex track part key (or `/library/metadata/{ratingKey}`).
-    pub fn stream_url(&self, part_or_key: &str) -> String {
-        let path = if part_or_key.starts_with('/') {
-            part_or_key.to_string()
-        } else {
-            format!("/library/parts/{part_or_key}/file")
-        };
-        format!("{}{path}?X-Plex-Token={}", self.base_url, self.token)
+    /// Direct-play stream URL for a track, by the media part it has right now.
+    pub async fn track_stream_url(&self, item_id: &str) -> Result<String, SourceError> {
+        // A queue or library saved before tracks went by rating key names the part itself.
+        if item_id.starts_with('/') {
+            return Ok(self.stream_url(item_id));
+        }
+        let rating_key = item_id.rsplit('-').next().unwrap_or(item_id);
+        let val = self
+            .get_json(&format!(
+                "/library/metadata/{}",
+                urlencoding::encode(rating_key)
+            ))
+            .await?;
+        val.pointer("/MediaContainer/Metadata/0/Media/0/Part/0/key")
+            .and_then(Value::as_str)
+            .map(|part| self.stream_url(part))
+            .ok_or_else(|| SourceError::Backend("the track has no media file".into()))
+    }
+
+    /// Direct-play stream URL for a Plex media part key.
+    fn stream_url(&self, part: &str) -> String {
+        format!("{}{part}?X-Plex-Token={}", self.base_url, self.token)
     }
 }
 
@@ -605,15 +659,32 @@ mod tests {
     }
 
     #[test]
-    fn a_track_says_nothing_the_listing_does_not() {
+    fn a_track_is_known_by_its_rating_key() {
         let item = track_item(Value::Null, "Radiohead");
-        let track = parse_track(&item, &HashMap::new()).expect("track");
+        let track = parse_track(&item, "machine", &HashMap::new()).expect("track");
         assert_eq!(track.title, "Paranoid Android");
+        assert_eq!(track.id.key(), "machine-4201");
         assert_eq!(
             track.cover.as_deref(),
             Some("plex:/library/metadata/901/thumb/1")
         );
         assert_eq!((track.bitrate, track.khz, track.bit_depth), (1024, 0, 0));
+        assert_eq!(
+            part_id("/library/parts/77/1690000000/file.flac"),
+            Some("77")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_track_stored_by_its_part_still_streams() {
+        let client = PlexClient::new("http://192.168.1.5:32400/", "secret-tok");
+        let url = client
+            .track_stream_url("/library/parts/77/1/file.flac")
+            .await;
+        assert_eq!(
+            url.unwrap(),
+            "http://192.168.1.5:32400/library/parts/77/1/file.flac?X-Plex-Token=secret-tok"
+        );
     }
 
     #[test]
@@ -632,7 +703,7 @@ mod tests {
             ("Twin".into(), "Twin", None),
         ] {
             let item = track_item(original, "Radiohead");
-            let track = parse_track(&item, &known).expect("track");
+            let track = parse_track(&item, "machine", &known).expect("track");
             let credit = &track.credits[0];
             assert_eq!((credit.name.as_str(), credit.id.as_deref()), (name, id));
         }

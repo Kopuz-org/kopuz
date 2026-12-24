@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use config::Source;
 use db::Db;
 
-use crate::plex::PlexClient;
+use crate::plex::{PlexClient, part_id};
 use crate::server_ops::ServerConn;
 
 use super::{
@@ -76,6 +76,12 @@ impl MediaSource for PlexSource {
 
     async fn fetch_library(&self) -> Result<LibrarySnapshot, SourceError> {
         let library = self.client.library().await?;
+        // Tracks used to be stored under their media part, which a changed file renames.
+        self.db
+            .rekey_tracks(&self.source, &|key| {
+                library.ids_by_part.get(part_id(key)?).cloned()
+            })
+            .await?;
         Ok(LibrarySnapshot {
             albums: library.albums,
             tracks: library.tracks,
@@ -111,7 +117,7 @@ impl MediaSource for PlexSource {
     ) -> Result<StreamInfo, SourceError> {
         Ok(StreamInfo {
             guard: None,
-            url: self.client.stream_url(item_id),
+            url: self.client.track_stream_url(item_id).await?,
             format: None,
             user_agent: None,
             duration_secs: None,

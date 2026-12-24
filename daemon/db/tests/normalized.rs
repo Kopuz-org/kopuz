@@ -381,6 +381,40 @@ async fn a_library_prune_keeps_albums_its_tracks_still_name() {
 }
 
 #[tokio::test]
+async fn a_rekeyed_track_takes_its_favorite_and_download_along() {
+    let db = db::init(&unique_db()).await.unwrap();
+    let source = Source::Server("plex".into());
+    let other = Source::Server("other".into());
+    // The same song twice, as a changed file used to leave it.
+    let rows = ["old/1", "old/2", "kept"].map(|key| track(key, Vec::new()));
+    db.upsert_tracks(&source, &rows).await.unwrap();
+    db.upsert_tracks(&other, &rows).await.unwrap();
+    db.set_favorite("plex", "old/1", true).await.unwrap();
+    db.set_favorite("other", "old/1", true).await.unwrap();
+    db.set_offline_track("old/1", Some("/copy.flac"))
+        .await
+        .unwrap();
+
+    let rename = |key: &str| key.starts_with("old/").then(|| "new".to_string());
+    assert_eq!(db.rekey_tracks(&source, &rename).await.unwrap(), 2);
+    assert_eq!(db.rekey_tracks(&source, &rename).await.unwrap(), 0);
+
+    db.prune_source(&source, &["new".into()], &[])
+        .await
+        .unwrap();
+    let keys = ["old/1", "old/2", "kept", "new"].map(String::from);
+    let held = db.tracks_by_keys(&source, &keys).await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].id.key(), "new");
+    assert_eq!(db.favorites("plex").await.unwrap(), ["new"]);
+    assert_eq!(db.favorites("other").await.unwrap(), ["old/1"]);
+    assert_eq!(
+        db.offline_tracks().await.unwrap().get("new"),
+        Some(&"/copy.flac".to_string())
+    );
+}
+
+#[tokio::test]
 async fn a_restored_queue_shows_what_the_library_holds_now() {
     let db = db::init(&unique_db()).await.unwrap();
     let source = Source::Server("jf".into());
