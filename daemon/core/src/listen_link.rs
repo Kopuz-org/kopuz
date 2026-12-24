@@ -88,6 +88,12 @@ fn pct_decode(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// `text` after `prefix` in any case: neither a scheme nor the word after it is case-sensitive.
+fn strip_link_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (head, rest) = text.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
 impl UniversalShareLink {
     pub fn url(&self) -> String {
         let isrc = self.isrc.as_deref().unwrap_or("");
@@ -102,9 +108,8 @@ impl UniversalShareLink {
 
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
-        let payload = trimmed
-            .strip_prefix(SHARE_SCHEME)
-            .or_else(|| trimmed.strip_prefix(SHARE_SITE))?;
+        let payload = strip_link_prefix(trimmed, SHARE_SCHEME)
+            .or_else(|| strip_link_prefix(trimmed, SHARE_SITE))?;
         let mut parts = payload.split('/');
         if parts.next()? != VERSION {
             return None;
@@ -208,9 +213,8 @@ impl ListenLink {
     /// A link as the website hands it over, as the button carries it, or its bare payload.
     pub fn parse(link: &str) -> Option<Self> {
         let link = link.trim();
-        let payload = link
-            .strip_prefix(SCHEME)
-            .or_else(|| link.strip_prefix(SITE))
+        let payload = strip_link_prefix(link, SCHEME)
+            .or_else(|| strip_link_prefix(link, SITE))
             .unwrap_or(link)
             .trim_end_matches('/');
         let mut parts = payload.split('/');
@@ -549,7 +553,11 @@ mod tests {
         assert!(url.starts_with(SHARE_SITE));
         assert_eq!(UniversalShareLink::parse(&url), Some(link.clone()));
         let deep = url.replace(SHARE_SITE, SHARE_SCHEME);
-        assert_eq!(UniversalShareLink::parse(&deep), Some(link));
+        assert_eq!(UniversalShareLink::parse(&deep), Some(link.clone()));
+        assert_eq!(
+            UniversalShareLink::parse(&deep.replace(SHARE_SCHEME, "KOPUZ://S/")),
+            Some(link)
+        );
 
         // Artist links with empty title end in `/` and must still roundtrip.
         let artist_link = UniversalShareLink {
@@ -656,6 +664,10 @@ mod tests {
         assert_eq!(ListenLink::parse(&url), Some(expected.clone()));
         assert_eq!(
             ListenLink::parse(&format!("kopuz://j/{payload}/")),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            ListenLink::parse(&format!("KOPUZ://J/{payload}")),
             Some(expected.clone())
         );
         assert_eq!(ListenLink::parse(payload), Some(expected));
