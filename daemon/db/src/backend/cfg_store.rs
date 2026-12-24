@@ -105,15 +105,15 @@ pub async fn offline_tracks(pool: &SqlitePool) -> Result<HashMap<String, String>
 pub async fn downloads_only_of(pool: &SqlitePool, source: &Source) -> Result<Vec<String>, DbError> {
     let known = |by: &str| {
         format!(
-            "(EXISTS (SELECT 1 FROM tracks t WHERE t.track_key = o.item_id AND t.source {by} ?1) \
-              OR EXISTS (SELECT 1 FROM playlist_tracks pt JOIN playlists p ON p.rowid_pk = pt.playlist_pk \
-                 WHERE pt.track_ref = o.item_id AND p.source {by} ?1) \
-              OR EXISTS (SELECT 1 FROM favorites f WHERE f.ref = o.item_id AND f.server_id {by} ?1) \
-              OR EXISTS (SELECT 1 FROM recently_played r WHERE r.track_key = o.item_id AND r.source {by} ?1))"
+            "SELECT track_key FROM tracks WHERE source {by} ?1 \
+             UNION ALL SELECT pt.track_ref FROM playlist_tracks pt \
+               JOIN playlists p ON p.rowid_pk = pt.playlist_pk WHERE p.source {by} ?1 \
+             UNION ALL SELECT ref FROM favorites WHERE server_id {by} ?1 \
+             UNION ALL SELECT track_key FROM recently_played WHERE source {by} ?1"
         )
     };
     let sql = format!(
-        "SELECT o.item_id FROM offline_tracks o WHERE {} AND NOT {}",
+        "SELECT item_id FROM offline_tracks WHERE item_id IN ({}) AND item_id NOT IN ({})",
         known("="),
         known("<>")
     );

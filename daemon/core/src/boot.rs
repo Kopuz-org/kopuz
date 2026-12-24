@@ -216,8 +216,14 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     let downloads = crate::DownloadsService::new(
         database.clone(),
         session.clone(),
+        // Removing a source deletes files here, so a debug build must not share the installed app's.
         config::flavor::project_dirs()
-            .map(|dirs| dirs.cache_dir().join("offline_tracks"))
+            .map(|dirs| {
+                dirs.cache_dir().join(match cfg!(debug_assertions) {
+                    true => "offline_tracks-debug",
+                    false => "offline_tracks",
+                })
+            })
             .unwrap_or_else(|| std::env::temp_dir().join("kopuz-offline")),
     );
     let favorites = FavoritesService::new(database.clone(), session.clone());
