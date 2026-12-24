@@ -62,7 +62,7 @@ Item {
     }
     readonly property color leadingGround: Theme.mix(Theme.scrim, tint, 0.55)
     readonly property color ground: Theme.mix(Theme.scrim, tint, 0.36)
-    readonly property color ink: Theme.readable(Theme.m3onSurface, leadingGround, 7)
+    readonly property color ink: Theme.readable(Theme.m3onSurface, ground, 7)
     readonly property color playFill: Theme.readable(tint, ground, 4.5)
     readonly property color playInk: Theme.readable(Theme.scrim, playFill)
     implicitHeight: grip.pressed ? grip.preview : UiPrefs.values.homeHeroHeight

@@ -36,7 +36,7 @@ Item {
             : Math.max(0, Math.min(Theme.rounding.normal, width / 2, height / 2))
         fill: edges.surface
         leading: edges.paints && edges.before
-        trailing: edges.paints && edges.after
+        trailing: edges.paints && edges.after && edges.endRadius === 0
         horizontal: edges.horizontal
     }
 

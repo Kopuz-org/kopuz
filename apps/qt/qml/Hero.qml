@@ -45,6 +45,9 @@ Item {
         RoundedMask {
             id: outline
             radius: Theme.material ? Theme.rounding.large : 0
+            // The gradient ends in the page color, so rounding here only lets the cover through.
+            bottomLeftRadius: 0
+            bottomRightRadius: 0
         }
         MultiEffect {
             visible: GraphicsInfo.api !== GraphicsInfo.Software
@@ -62,6 +65,8 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: outline.radius
+            bottomLeftRadius: 0
+            bottomRightRadius: 0
             gradient: Gradient {
                 GradientStop { position: 0; color: Theme.alpha(Theme.surface, 0.2) }
                 GradientStop { position: 1; color: Theme.surface }
