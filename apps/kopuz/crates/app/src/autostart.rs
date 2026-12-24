@@ -30,7 +30,11 @@ fn sync(cx: &mut App) {
     }
     // Asking a portal to drop what was never registered could prompt on every start.
     #[cfg(target_os = "linux")]
-    if !enabled && cx.global::<Autostart>().last.is_none() && crate::portal::is_sandboxed() {
+    if !enabled
+        && cx.global::<Autostart>().last.is_none()
+        && crate::portal::is_sandboxed()
+        && registered().is_none()
+    {
         cx.global_mut::<Autostart>().last = Some(false);
         return;
     }
@@ -43,6 +47,81 @@ fn sync(cx: &mut App) {
         }
     }
 }
+
+/// What entries go by; a debug build keeps its own, so it never drops the installed app's.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn entry_id() -> String {
+    let app_id = config::flavor::Flavor::current().app_id();
+    if cfg!(debug_assertions) {
+        format!("{app_id}.debug")
+    } else {
+        app_id.to_string()
+    }
+}
+
+/// Remembers a registration that cannot carry a mark of its own: the portal's and the Run key's.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn record_path() -> anyhow::Result<std::path::PathBuf> {
+    let dirs = config::flavor::project_dirs()
+        .ok_or_else(|| anyhow::anyhow!("cannot determine the data directory"))?;
+    Ok(dirs.data_local_dir().join(if cfg!(debug_assertions) {
+        "autostart-debug"
+    } else {
+        "autostart"
+    }))
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn registered() -> Option<String> {
+    std::fs::read_to_string(record_path().ok()?).ok()
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn record(registration: Option<&str>) -> anyhow::Result<()> {
+    let path = record_path()?;
+    match registration {
+        Some(text) => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, text)?;
+        }
+        None => remove_if_present(&path)?,
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
+fn remove_if_present(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Write the entry at `path`, or remove it without a `body`; one that lacks Kopuz's `marker` is the user's own and stays.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn update_entry(path: &std::path::Path, marker: &str, body: Option<&str>) -> anyhow::Result<()> {
+    let foreign = match std::fs::read(path) {
+        Ok(entry) => !String::from_utf8_lossy(&entry).contains(marker),
+        // A dangling link or an unreadable file is still somebody's.
+        Err(_) => path.symlink_metadata().is_ok(),
+    };
+    if foreign {
+        tracing::info!(path = %path.display(), "leaving an autostart entry Kopuz did not write alone");
+        return Ok(());
+    }
+    let Some(body) = body else {
+        return Ok(remove_if_present(path)?);
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    Ok(std::fs::write(path, body)?)
+}
+
+#[cfg(any(target_os = "linux", test))]
+const DESKTOP_ENTRY_MARKER: &str = "X-Kopuz-Autostart=true";
 
 #[cfg(any(target_os = "linux", test))]
 fn desktop_entry(app_name: &str, app_id: &str, exe: &str) -> String {
@@ -65,9 +144,13 @@ fn desktop_entry(app_name: &str, app_id: &str, exe: &str) -> String {
          Exec={quoted}\n\
          Icon={app_id}\n\
          Terminal=false\n\
-         X-GNOME-Autostart-enabled=true\n"
+         X-GNOME-Autostart-enabled=true\n\
+         {DESKTOP_ENTRY_MARKER}\n"
     )
 }
+
+#[cfg(any(target_os = "macos", test))]
+const LAUNCH_AGENT_MARKER: &str = "<!-- Written by Kopuz -->";
 
 #[cfg(any(target_os = "macos", test))]
 fn launch_agent_plist(app_id: &str, exe: &str) -> String {
@@ -79,6 +162,7 @@ fn launch_agent_plist(app_id: &str, exe: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         {LAUNCH_AGENT_MARKER}\n\
          <plist version=\"1.0\">\n\
          <dict>\n\
            <key>Label</key>\n\
@@ -106,8 +190,9 @@ mod platform {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .ok_or_else(|| anyhow::anyhow!("cannot determine XDG config directory"))?;
-        let app_id = config::flavor::Flavor::current().app_id();
-        Ok(base.join("autostart").join(format!("{app_id}.desktop")))
+        Ok(base
+            .join("autostart")
+            .join(format!("{}.desktop", super::entry_id())))
     }
 
     /// A sandbox has an autostart folder of its own, which no login reads, so the portal registers the app.
@@ -132,10 +217,12 @@ mod platform {
             outcome.ok_or_else(|| anyhow::anyhow!("the portal did not answer"))?;
         let granted = results
             .get("autostart")
-            .and_then(|value| bool::try_from(value).ok())
-            .unwrap_or(false);
+            .and_then(|value| bool::try_from(value).ok());
+        if let Some(granted) = granted {
+            super::record(granted.then_some("portal"))?;
+        }
         anyhow::ensure!(
-            code == 0 && granted == enabled,
+            code == 0 && granted.unwrap_or(false) == enabled,
             "the desktop declined (response {code})"
         );
         Ok(())
@@ -152,28 +239,21 @@ mod platform {
                 })?;
             return Ok(());
         }
-        let path = entry_path()?;
-        if !enabled {
-            if path.exists() {
-                std::fs::remove_file(&path)?;
-            }
-            return Ok(());
-        }
-        let exe = std::env::var_os("APPIMAGE")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or(std::env::current_exe()?);
+        let body = enabled.then(launch_entry).transpose()?;
+        super::update_entry(&entry_path()?, super::DESKTOP_ENTRY_MARKER, body.as_deref())
+    }
+
+    fn launch_entry() -> anyhow::Result<String> {
+        let exe = match std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
+            Some(image) => PathBuf::from(image),
+            None => std::env::current_exe()?,
+        };
         let flavor = config::flavor::Flavor::current();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let body = super::desktop_entry(
+        Ok(super::desktop_entry(
             flavor.display_name(),
             flavor.app_id(),
             &exe.to_string_lossy(),
-        );
-        std::fs::write(&path, body)?;
-        Ok(())
+        ))
     }
 }
 
@@ -185,37 +265,32 @@ mod platform {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or_else(|| anyhow::anyhow!("cannot determine HOME directory"))?;
-        let app_id = config::flavor::Flavor::current().app_id();
         Ok(home
             .join("Library")
             .join("LaunchAgents")
-            .join(format!("{app_id}.plist")))
+            .join(format!("{}.plist", super::entry_id())))
     }
 
     pub(super) fn set_enabled(enabled: bool) -> anyhow::Result<()> {
-        let path = plist_path()?;
-        if !enabled {
-            if path.exists() {
-                std::fs::remove_file(&path)?;
-            }
-            return Ok(());
-        }
-        let exe = std::env::current_exe()?;
-        let app_id = config::flavor::Flavor::current().app_id();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let body = super::launch_agent_plist(app_id, &exe.to_string_lossy());
-        std::fs::write(&path, body)?;
-        Ok(())
+        let body = if enabled {
+            let exe = std::env::current_exe()?;
+            Some(super::launch_agent_plist(
+                &super::entry_id(),
+                &exe.to_string_lossy(),
+            ))
+        } else {
+            None
+        };
+        super::update_entry(&plist_path()?, super::LAUNCH_AGENT_MARKER, body.as_deref())
     }
 }
 
 #[cfg(target_os = "windows")]
 mod platform {
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
-        RegCreateKeyExW, RegDeleteValueW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_ANY,
+        RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegSetValueExW,
     };
     use windows::core::PCWSTR;
 
@@ -223,9 +298,75 @@ mod platform {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    enum RunValue {
+        Missing,
+        Command(String),
+        Unreadable,
+    }
+
+    fn read_value(subkey: &[u16], name: &[u16]) -> RunValue {
+        let (subkey, name) = (PCWSTR(subkey.as_ptr()), PCWSTR(name.as_ptr()));
+        let mut text = vec![0u16; 1024];
+        let mut bytes = (text.len() * 2) as u32;
+        // SAFETY: both strings are null-terminated, and `bytes` is the buffer's size.
+        let (present, read) = unsafe {
+            (
+                RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    subkey,
+                    name,
+                    RRF_RT_ANY,
+                    None,
+                    None,
+                    None,
+                ),
+                RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    subkey,
+                    name,
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(text.as_mut_ptr().cast()),
+                    Some(&mut bytes),
+                ),
+            )
+        };
+        if present == ERROR_FILE_NOT_FOUND {
+            return RunValue::Missing;
+        }
+        if read.is_err() {
+            return RunValue::Unreadable;
+        }
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        RunValue::Command(String::from_utf16_lossy(&text[..end]))
+    }
+
     pub(super) fn set_enabled(enabled: bool) -> anyhow::Result<()> {
         let subkey = wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
-        let value_name = wide(config::flavor::Flavor::current().display_name());
+        let name = config::flavor::Flavor::current().display_name();
+        // A debug build keeps its own value, so it never drops the installed app's.
+        let value_name = if cfg!(debug_assertions) {
+            wide(&format!("{name} (debug)"))
+        } else {
+            wide(name)
+        };
+        let ours = match read_value(&subkey, &value_name) {
+            RunValue::Missing => true,
+            RunValue::Command(command) => super::registered() == Some(command),
+            RunValue::Unreadable => false,
+        };
+        if !ours {
+            tracing::info!("leaving a Run value Kopuz did not write alone");
+            return Ok(());
+        }
+        let command = if enabled {
+            Some(format!("\"{}\"", std::env::current_exe()?.display()))
+        } else {
+            None
+        };
+        if let Some(command) = &command {
+            super::record(Some(command))?;
+        }
         let mut hkey = HKEY::default();
         // SAFETY: Registry key handle is closed before returning.
         unsafe {
@@ -242,10 +383,8 @@ mod platform {
             )
             .ok()?;
         }
-        let result = if enabled {
-            let exe = std::env::current_exe()?;
-            let command = format!("\"{}\"", exe.display());
-            let data = wide(&command);
+        let result = if let Some(command) = &command {
+            let data = wide(command);
             let bytes =
                 unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), data.len() * 2) };
             unsafe {
@@ -260,7 +399,7 @@ mod platform {
             .ok()
         } else {
             let err = unsafe { RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr())) };
-            if err.is_ok() || err == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
+            if err.is_ok() || err == ERROR_FILE_NOT_FOUND {
                 Ok(())
             } else {
                 err.ok()
@@ -269,7 +408,11 @@ mod platform {
         unsafe {
             let _ = RegCloseKey(hkey);
         }
-        result.map_err(Into::into)
+        result?;
+        if !enabled {
+            super::record(None)?;
+        }
+        Ok(())
     }
 }
 
@@ -300,5 +443,55 @@ mod tests {
         assert!(content.contains("<string>moe.kopuz.kopuz</string>"));
         assert!(content.contains("/Applications/Kopuz &amp; Co.app/kopuz"));
         assert!(content.contains("<key>RunAtLoad</key>"));
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("kopuz-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::canonicalize(dir).unwrap()
+    }
+
+    #[test]
+    fn only_an_entry_kopuz_wrote_is_replaced_or_removed() {
+        let dir = scratch("autostart-entry");
+        let path = dir.join("autostart/kopuz.desktop");
+        let update = |body: Option<&String>| {
+            update_entry(&path, DESKTOP_ENTRY_MARKER, body.map(String::as_str)).unwrap();
+        };
+        let [old, new] =
+            ["/old/kopuz", "/new/kopuz"].map(|exe| desktop_entry("Kopuz", "moe.kopuz.kopuz", exe));
+
+        update(None);
+        update(Some(&old));
+        update(Some(&new));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
+        update(None);
+        assert!(!path.exists());
+
+        let own = "[Desktop Entry]\nExec=/opt/mine/kopuz --offline\n";
+        std::fs::write(&path, own).unwrap();
+        update(None);
+        update(Some(&new));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), own);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_is_left_alone() {
+        let dir = scratch("autostart-link");
+        let path = dir.join("kopuz.desktop");
+        let target = dir.join("gone");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        update_entry(&path, DESKTOP_ENTRY_MARKER, Some("new")).unwrap();
+        update_entry(&path, DESKTOP_ENTRY_MARKER, None).unwrap();
+        assert!(path.symlink_metadata().is_ok() && !target.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_launch_agent_carries_its_marker() {
+        assert!(launch_agent_plist("moe.kopuz.kopuz", "/kopuz").contains(LAUNCH_AGENT_MARKER));
     }
 }
