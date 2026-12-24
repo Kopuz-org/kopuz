@@ -58,10 +58,9 @@ MouseArea {
         parent = flick
         flick.interactive = Qt.binding(() => Desktop.touchNavigation && (wheel.inPopup || Nav.openPopups === 0 || wheel.insideOverlay()))
     }
-    Connections {
-        target: wheel.flick
-        function onMovingChanged() { if (wheel.flick.moving) glide.stop() }
-    }
+    // Qt 6.11 can crash connecting a Connections handler if garbage collection runs meanwhile.
+    readonly property bool flicking: flick.moving
+    onFlickingChanged: if (flicking) glide.stop()
 
     FontMetrics { id: metrics; font: Application.font }
 
