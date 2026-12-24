@@ -66,6 +66,11 @@ TestCase {
         layout.groupBy("album")
         layout.press("album")
         compare(layout.sortedRows(songs).map(track => track.key), ["b", "c", "a"])
+        layout.groupBy("artist")
+        const mixed = Array.from({ length: 40 }, (_, at) => ({ key: String(at), title: "T", artist: "A",
+            album: at % 2 ? "Beta" : "Alpha", trackNumber: Math.floor(at / 2) + 1 }))
+        compare(layout.sortedRows(mixed).map(track => track.album + track.trackNumber),
+            Array.from({ length: 40 }, (_, at) => (at < 20 ? "Alpha" : "Beta") + (at % 20 + 1)))
         layout.press("bitrate")
         compare(layout.group, "")
         compare(layout.sortedRows(songs).map(track => track.key), ["b", "c", "a"])

@@ -230,9 +230,9 @@ QtObject {
             const left = value(a)
             const right = value(b)
             const delta = typeof left === "number" ? left - right : left.toLowerCase().localeCompare(right.toLowerCase())
-            if (delta || field !== "album")
+            if (delta)
                 return descending ? -delta : delta
-            return (a.discNumber || 0) - (b.discNumber || 0) || (a.trackNumber || 0) - (b.trackNumber || 0)
+            return (a.album || "").localeCompare(b.album || "") || (a.discNumber || 0) - (b.discNumber || 0) || (a.trackNumber || 0) - (b.trackNumber || 0)
                 || (a.title || "").localeCompare(b.title || "")
         })
         return group ? sorted.map(track => Object.assign({}, track, { groupLabel: groupTitle(track) })) : sorted
