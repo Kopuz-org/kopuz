@@ -4,8 +4,10 @@ import Kopuz
 
 QtObject {
     readonly property var fixedKeys: defaults.filter(command => command.fixed).reduce((keys, command) => keys.concat(command.keys), [])
+    // Reading values here would rebuild every Shortcut on each saved preference.
+    readonly property var shortcuts: UiPrefs.values.shortcuts
     readonly property var list: defaults.map(command => {
-        const keys = UiPrefs.values.shortcuts[command.id]
+        const keys = shortcuts[command.id]
         return Array.isArray(keys) && !command.fixed
             ? Object.assign({}, command, { keys: keys.filter(key => !fixedKeys.includes(key)) }) : command
     })
