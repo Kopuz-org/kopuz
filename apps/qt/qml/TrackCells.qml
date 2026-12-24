@@ -106,6 +106,7 @@ Row {
                     color: cell.title ? (cells.row.current && !Theme.material ? Theme.primaryText : cells.row.ink) : cells.row.detail
                     StateLayer {
                         id: linkArea
+                        focusable: false
                         disabled: !cell.link || cells.row.picking
                         role: Accessible.Link
                         onPressed: mouse => {
@@ -139,6 +140,7 @@ Row {
     IconButton {
         anchors.verticalCenter: parent.verticalCenter
         objectName: "trackActions"
+        focusable: false
         size: cells.table.end
         icon: "more"
         iconColor: cells.row.detail

@@ -11,6 +11,17 @@ Item {
     readonly property int perPage: columns * UiPrefs.values.dialRows
     readonly property int rows: Math.max(1, Math.min(UiPrefs.values.dialRows, Math.ceil(items.length / columns)))
     readonly property int pageCount: Math.max(1, Math.ceil(items.length / perPage))
+    // Tab stops on this tile, and the arrows move it.
+    property int cursor: 0
+    function focusTile(at) {
+        if (at < 0 || at >= items.length)
+            return false
+        cursor = at
+        shelf.showPage(Math.floor(at / perPage))
+        shelf.viewport.forceLayout()
+        shelf.viewport.itemAtIndex(Math.floor(at / perPage))?.focusTile(at % perPage)
+        return true
+    }
     readonly property int currentPage: Math.min(pageCount - 1, shelf.currentPage)
 
     Layout.fillWidth: true
@@ -40,15 +51,30 @@ Item {
         delegate: Grid {
             id: grid
             required property int index
+            function focusTile(at) { tiles.itemAt(at)?.focusTile() }
             width: shelf.pageWidth
             height: shelf.rowHeight
             columns: dial.columns
             spacing: Theme.spacing.normal
             Repeater {
+                id: tiles
                 model: dial.items.slice(grid.index * dial.perPage, (grid.index + 1) * dial.perPage)
                 delegate: Item {
                     id: tile
                     required property var modelData
+                    required property int index
+                    readonly property int slot: grid.index * dial.perPage + index
+                    function focusTile() { area.forceActiveFocus(Qt.TabFocusReason) }
+                    function step(event) {
+                        const by = { [Qt.Key_Left]: Api.rtl ? 1 : -1, [Qt.Key_Right]: Api.rtl ? -1 : 1,
+                            [Qt.Key_Up]: -dial.columns, [Qt.Key_Down]: dial.columns }[event.key]
+                        return Nav.plain(event) && by ? by : 0
+                    }
+                    Keys.onShortcutOverride: event => event.accepted = step(event) !== 0
+                    Keys.onPressed: event => {
+                        const by = step(event)
+                        event.accepted = by !== 0 && dial.focusTile(slot + by)
+                    }
                     width: shelf.tileWidth
                     height: width
                     visible: width > 0 && height > 0
@@ -140,6 +166,8 @@ Item {
                         radius: tile.radius
                         color: "#ffffff"
                         label: tile.modelData.title || ""
+                        focusable: tile.slot === Math.min(dial.cursor, dial.items.length - 1)
+                        onActiveFocusChanged: if (activeFocus && dial.currentPage !== grid.index) shelf.showPage(grid.index)
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onActivated: tile.openItem()
                         onMenuRequested: (x, y) => tile.openMenu(x, y)

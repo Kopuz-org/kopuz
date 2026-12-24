@@ -15,6 +15,7 @@ Item {
     property int position: -1
     property bool playing: false
     property bool tintTitle: false
+    readonly property bool listed: !!ListView.view || !!GridView.view
     readonly property bool focusedCard: activeFocus || rowArea.activeFocus
         || (!!ListView.view && ListView.view.activeFocus && ListView.isCurrentItem)
         || (!!GridView.view && GridView.view.activeFocus && GridView.isCurrentItem)
@@ -57,6 +58,8 @@ Item {
 
     StateLayer {
         id: rowArea
+        // The list takes the focus and moves through its tiles with the arrows.
+        focusable: !tile.listed
         radius: tile.asRow ? Theme.rounding.small : (tile.round ? Theme.rounding.normal : Theme.material ? Theme.rounding.large : Theme.rounding.normal)
         label: tile.subtitle ? tile.title + ", " + tile.subtitle : tile.title
         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -75,6 +78,7 @@ Item {
 
     IconButton {
         id: rowPlay
+        focusable: !tile.listed
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         visible: tile.asRow && tile.playable

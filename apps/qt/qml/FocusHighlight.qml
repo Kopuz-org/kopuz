@@ -7,5 +7,5 @@ Rectangle {
     color: "transparent"
     border.width: 2
     border.color: Theme.primaryIndicator
-    visible: Desktop.keyboardNavigation && !!view && view.activeFocus && view.count > 0
+    visible: Desktop.keyboardNavigation && !!view && view.Window.activeFocusItem === view && view.count > 0
 }

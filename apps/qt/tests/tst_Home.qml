@@ -18,6 +18,23 @@ TestCase {
         { key: "t3", title: "Three", artist: "Group", uid: "w", credits: [{ key: "g2", name: "Group" }] }
     ]
     SignalSpy { id: prompt; target: Nav; signalName: "promptRequested" }
+    Component { id: quickDial; QuickDial { width: 900 } }
+    function test_dial_keys() {
+        const dial = createTemporaryObject(quickDial, test, { items: Array.from({ length: 30 }, (_, at) => ({
+            kind: "album", title: "Album " + at, item: { id: "d" + at, title: "Album " + at } })) })
+        waitForRendering(dial)
+        const label = () => test.Window.activeFocusItem?.label
+        verify(dial.focusTile(0))
+        compare(label(), "Album 0")
+        keyClick(Qt.Key_Right)
+        compare(label(), "Album 1")
+        keyClick(Qt.Key_Left)
+        keyClick(Qt.Key_Left)
+        compare(label(), "Album 0")
+        verify(dial.focusTile(dial.perPage))
+        compare(label(), "Album " + dial.perPage)
+        compare(dial.currentPage, 1)
+    }
     function init() {
         Store.network = {}
         Store.downloads = new Set()

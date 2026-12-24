@@ -273,13 +273,14 @@ Item {
                 size: 32
                 iconColor: row.favorite ? (Theme.material ? Theme.readable(Theme.tertiary, row.rowFill, 3) : Theme.primaryIndicator) : row.detail
                 tip: row.favorite ? Api.t("remove_from_favorites") : Api.t("add_to_favorites")
-                focusable: true
+                focusable: false
                 opacity: row.favorite || area.containsMouse || containsMouse || focused ? 1 : 0
                 onClicked: Store.setFavorite(row.track.key, !row.favorite)
             }
 
             IconButton {
                 objectName: "trackActions"
+                focusable: false
                 icon: "more"
                 iconColor: row.detail
                 size: Theme.spacing.extraLarge
