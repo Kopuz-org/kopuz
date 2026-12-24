@@ -16,6 +16,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await Daemon.shared.run() }
     }
 
+    /// Music plays on without the library window, and the Mini Player may still be open.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard Daemon.shared.pausesOnQuit else { return .terminateNow }
+        Task {
+            await Daemon.shared.pauseForQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     /// Command and an arrow move the caret in a text field; the Controls menu uses the same keys
     /// for next, previous and volume, and as key equivalents they would win over the field.
     @MainActor
@@ -28,14 +40,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Space plays and pauses, like Music, unless a text field has the focus: as a menu key
-    /// equivalent it would also take the spaces typed into search.
+    /// equivalent it would also take the spaces typed into search. A focused control keeps its
+    /// Space, except a list, which has no use for it.
     @MainActor
     private static func playPause(on event: NSEvent) -> Bool {
         guard event.keyCode == 49,
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty,
               let window = event.window, window.attachedSheet == nil,
               window.sheetParent == nil, !event.isARepeat,
-              !(window.firstResponder is NSControl), !NSApp.isFullKeyboardAccessEnabled,
+              !(window.firstResponder is NSControl) || window.firstResponder is NSTableView, !NSApp.isFullKeyboardAccessEnabled,
               !(window.firstResponder is NSText),
               Daemon.shared.track != nil else { return false }
         Daemon.shared.toggle()
@@ -78,7 +91,7 @@ struct KopuzApp: App {
                 PlaybackOptions()
                 if daemon.track != nil {
                     Divider()
-                    item(.currentSong)
+                    mainItem(.currentSong)
                     Button("Start Station from Song") {
                         if let track = daemon.track { daemon.play(.trackRadio(track.key)) }
                     }
@@ -102,29 +115,29 @@ struct KopuzApp: App {
                 }
             }
             CommandGroup(after: .newItem) {
-                Button("New Playlist…") { Command.newPlaylist.run() }
+                Button("New Playlist…") { inMain { Command.newPlaylist.run() } }
                     .keyboardShortcut(.newPlaylist)
                     .disabled(daemon.capabilities.playlists == .none)
-                Button("Import Playlist…") { shell.importingPlaylist = true }
+                Button("Import Playlist…") { inMain { shell.importingPlaylist = true } }
                     .disabled(daemon.capabilities.playlists == .none)
             }
             CommandGroup(after: .sidebar) {
-                Button("Command Palette…") { Command.palette.run() }
+                Button("Command Palette…") { inMain { Command.palette.run() } }
                     .keyboardShortcut(.palette)
                 Divider()
-                item(.nowPlaying)
+                mainItem(.nowPlaying)
                 Button("Mini Player") { openWindow(id: "mini") }
                 Button("Now Playing in Separate Window") { openWindow(id: "presentation") }
                 Divider()
-                item(.queue)
-                item(.lyrics)
+                mainItem(.queue)
+                mainItem(.lyrics)
                 Divider()
-                item(.back).disabled(shell.path.isEmpty || shell.fullPlayer)
-                item(.forward).disabled(!shell.canGoForward || shell.fullPlayer)
-                item(.home)
-                item(.library)
-                item(.discover)
-                item(.radio)
+                mainItem(.back).disabled(shell.path.isEmpty || shell.fullPlayer)
+                mainItem(.forward).disabled(!shell.canGoForward || shell.fullPlayer)
+                mainItem(.home)
+                mainItem(.library)
+                mainItem(.discover)
+                mainItem(.radio)
             }
         }
 
@@ -139,5 +152,16 @@ struct KopuzApp: App {
     private func item(_ command: Command) -> some View {
         Button(command.title) { command.run() }
             .keyboardShortcut(command)
+    }
+
+    /// A command that shows something in the library window, opened first when it is closed.
+    private func mainItem(_ command: Command) -> some View {
+        Button(command.title) { inMain { command.run() } }
+            .keyboardShortcut(command)
+    }
+
+    private func inMain(_ action: () -> Void) {
+        openWindow(id: "main")
+        action()
     }
 }

@@ -49,7 +49,7 @@ struct PlayerBar: View {
             BarRows {
                 Transport(modes: full)
             } lower: {
-                SeekRow(times: full)
+                SeekRowHost(times: full)
             }
             .frame(minWidth: full ? 260 : compact ? 104 : 200, idealWidth: full ? 260 : compact ? 150 : 200, maxWidth: BarZones.centreMax)
             Extras(slider: density == .full, volume: !compact)
@@ -231,6 +231,20 @@ extension View {
     }
 }
 
+/// The seek row in a hosting view of its own, so its clock redraws it without laying out the
+/// window, which costs frames while a page scrolls. An overlay, so measuring the bar's
+/// layouts never asks the hosting view.
+private struct SeekRowHost: View {
+    @Environment(\.self) private var environment
+    let times: Bool
+
+    var body: some View {
+        Color.clear.overlay {
+            IsolatedHost { SeekRow(times: times).environment(\.self, environment) }
+        }
+    }
+}
+
 /// The elapsed time, the seek bar with its thumb and the total time, redrawn twice a second
 /// while playing and the bar is on screen. The thumb has to move with the clock, so the fill
 /// sits at the playhead too rather than advancing on its own in Core Animation.
@@ -273,13 +287,13 @@ private struct SeekRow: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
+        .onChange(of: daemon.track?.key) { scrub = nil }
     }
 }
 
 struct SeekLine: View {
     private var daemon: Daemon { .shared }
     @Binding var scrub: Double?
-    let expanded: Bool
 
     var body: some View {
         let duration = daemon.duration
@@ -287,9 +301,9 @@ struct SeekLine: View {
         Scrubber(
             label: "Position",
             value: duration > 0 ? position / duration : 0,
-            rate: scrub == nil && daemon.playing && duration > 0 ? daemon.speed / duration : 0,
+            rate: scrub == nil && daemon.advancing && duration > 0 ? daemon.speed / duration : 0,
             thickness: 2.5,
-            expanded: expanded,
+            expanded: true,
             change: { scrub = $0 * duration },
             commit: {
                 daemon.seek(to: $0 * duration)
@@ -298,6 +312,7 @@ struct SeekLine: View {
         )
         .frame(height: 8)
         .disabled(duration <= 0 || daemon.track?.seekable == false)
+        .onChange(of: daemon.track?.key) { scrub = nil }
     }
 }
 
@@ -443,25 +458,6 @@ private struct BarButton: ButtonStyle {
             .onHover { hovering = $0 }
             .animation(motion, value: configuration.isPressed)
             .animation(motion, value: hovering)
-    }
-}
-
-/// An icon button whose whole circle takes the click, not just the glyph: the frame and hit
-/// shape sit inside the style, so glass or a highlight drawn around it stays clickable too.
-struct CircleButton: ButtonStyle {
-    var size: CGFloat
-    /// A soft fill behind the glyph, for the selected one of a set of toggles.
-    var lit = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .labelStyle(.iconOnly)
-            .frame(width: size, height: size, alignment: .center)
-            .background {
-                if lit { Circle().fill(.white.opacity(0.22)) }
-            }
-            .contentShape(.circle)
-            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 

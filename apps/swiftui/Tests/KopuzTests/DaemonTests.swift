@@ -1,6 +1,7 @@
 import Foundation
 import GRPCCore
 import KopuzProto
+import SwiftUI
 import Testing
 @testable import Kopuz
 
@@ -180,4 +181,39 @@ private func silentWave() -> Data {
     #expect(Daemon.describe(locked) == fluent("error_setting_locked"))
     let conflict = RPCError(code: .alreadyExists, message: "name")
     #expect(Daemon.describe(conflict) == fluent("error_code_conflict", ["detail": "name"]))
+}
+
+@Test @MainActor func preloadingTheNextSongIsNotLoading() async throws {
+    let player = Daemon()
+    var state = Kopuz_V1_PlayerState.with {
+        $0.phase = .playing
+        $0.intent.loading.token = 2
+        $0.position.playing = true
+    }
+    try await player.handle(.with { $0.playerState = state })
+    #expect(player.playing && player.advancing && !player.loading)
+    state.position.playing = false
+    try await player.handle(.with { $0.playerState = state })
+    #expect(player.playing && player.loading && !player.advancing)
+    state.phase = .idle
+    try await player.handle(.with { $0.playerState = state })
+    #expect(player.playing && player.loading)
+}
+
+@Test func queueMovesMatchTheListsOwnMove() {
+    let base: UInt32 = 3
+    let rows = Array(0..<6)
+    for mask in 1..<(1 << rows.count) {
+        let offsets = IndexSet(rows.filter { mask & (1 << $0) != 0 })
+        for destination in 0...rows.count {
+            var expected = rows
+            expected.move(fromOffsets: offsets, toOffset: destination)
+            var moved = rows
+            for move in Daemon.queueMoves(offsets, to: destination, base: base) {
+                moved.insert(moved.remove(at: Int(move.from - base)), at: Int(move.to - base))
+            }
+            #expect(moved == expected)
+        }
+    }
+    #expect(Daemon.queueMoves([1, 2], to: 1, base: base).isEmpty)
 }

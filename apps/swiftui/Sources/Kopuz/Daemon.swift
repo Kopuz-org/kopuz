@@ -63,7 +63,13 @@ final class Daemon {
     @ObservationIgnored private var revision: UInt64?
     @ObservationIgnored private var seekStarted: TimeInterval?
     @ObservationIgnored private var installingUpdate = false
-    private var anchor = Kopuz_V1_PositionAnchor()
+    @ObservationIgnored private var wantedVolume: Float?
+    @ObservationIgnored private var volumeWriter: Task<Void, Never>?
+    @ObservationIgnored private var queueEdits: Task<Void, Never>?
+    @ObservationIgnored private var favoritesLoads = 0
+    @ObservationIgnored private var sourcesLoads = 0
+    @ObservationIgnored private var playlistsLoads = 0
+    private(set) var anchor = Kopuz_V1_PositionAnchor()
     @ObservationIgnored private var clockOffset: Double = 0
     @ObservationIgnored private(set) var api: KopuzClient?
 
@@ -78,6 +84,9 @@ final class Daemon {
         guard let track, track.hasDurationMs else { return 0 }
         return Double(track.durationMs) / 1000
     }
+
+    /// The playhead moves right now; `playing` also holds while a song loads or its stream stalls.
+    var advancing: Bool { playing && anchor.playing }
 
     func generation(_ table: Kopuz_V1_Table) -> Int { generations[table, default: 0] }
 
@@ -110,7 +119,9 @@ final class Daemon {
         do {
             transport = try HTTP2ClientTransport.Posix(
                 target: .unixDomainSocket(path: socket, authority: "localhost"),
-                transportSecurity: .plaintext
+                transportSecurity: .plaintext,
+                // Calls fail until the next attempt, which the default puts up to two minutes away.
+                config: .defaults { $0.backoff.max = .seconds(2) }
             )
         } catch {
             status = error.localizedDescription
@@ -200,7 +211,7 @@ final class Daemon {
         case .libraryInvalidated(let invalidated):
             generations[invalidated.table, default: 0] += 1
             switch invalidated.table {
-            case .hub: await Hub.shared.load()
+            case .hub: Hub.shared.refresh()
             case .servers: await loadSources()
             case .plugins: await Plugins.shared.load()
             case .favorites: await loadFavorites()
@@ -281,12 +292,15 @@ final class Daemon {
         if track != self.track { self.track = track }
         sleepTimer = SleepTimer(state)
         var loading = false
-        if case .loading = state.intent.kind { loading = true }
+        // Preloading the next song also counts as loading while the current one still sounds.
+        if case .loading = state.intent.kind { loading = !(state.phase == .playing && state.position.playing) }
         let playing = loading || state.phase == .playing
         if playing != self.playing { self.playing = playing }
         if loading != self.loading { self.loading = loading }
-        if state.volume != volume { volume = state.volume }
-        if state.muted != muted { muted = state.muted }
+        if volumeWriter == nil {
+            if state.volume != volume { volume = state.volume }
+            if state.muted != muted { muted = state.muted }
+        }
         guard state.queue.rev >= queueRevision else { return }
         let context = state.queue.hasContext ? state.queue.context : nil
         if context != self.context { self.context = context }
@@ -335,13 +349,16 @@ final class Daemon {
     }
 
     private func loadFavorites() async {
-        guard let api, let answer = try? await api.getFavorites(.init()) else { return }
+        favoritesLoads += 1
+        let load = favoritesLoads
+        guard let api, let answer = try? await api.getFavorites(.init()), load == favoritesLoads else { return }
         favorites = Set(answer.refs)
     }
 
     /// Show `notice`, and clear it after a few seconds unless a newer one replaced it.
     func raise(_ notice: Notice) {
         self.notice = notice
+        AccessibilityNotification.Announcement(notice.text).post()
         Task {
             try? await Task.sleep(for: .seconds(notice.level == .error || notice.undo != nil ? 8 : 4))
             if self.notice?.id == notice.id { self.notice = nil }
@@ -374,12 +391,16 @@ final class Daemon {
     }
 
     func loadSources() async {
-        guard let api, let answer = try? await api.getSources(.init()) else { return }
+        sourcesLoads += 1
+        let load = sourcesLoads
+        guard let api, let answer = try? await api.getSources(.init()), load == sourcesLoads else { return }
         sources = answer.sources
     }
 
     func loadPlaylists() async {
-        guard let api, let answer = try? await api.getPlaylists(.init()) else { return }
+        playlistsLoads += 1
+        let load = playlistsLoads
+        guard let api, let answer = try? await api.getPlaylists(.init()), load == playlistsLoads else { return }
         playlists = answer.playlists
         folders = answer.folders
     }
@@ -435,10 +456,25 @@ final class Daemon {
 
     func stop() { send { try await $0.stop(.init()) } }
 
+    /// Names the action the button showed: the daemon's own toggle starts a loading song over.
     func toggle() {
+        let pause = playing
         if track != nil { playing.toggle() }
-        send { try await $0.toggle(.init()) }
+        send { pause ? try await $0.pause(.init()) : try await $0.play(.init()) }
     }
+
+    /// Quitting would leave the daemon playing with no app. One the person chose to share is left alone.
+    var pausesOnQuit: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return connected && playing && ["KOPUZ_SOCKET", "KOPUZ_DAEMON_ADDR"].allSatisfy { environment[$0, default: ""].isEmpty }
+    }
+
+    func pauseForQuit() async {
+        var options = CallOptions.defaults
+        options.timeout = .seconds(1)
+        _ = try? await api?.pause(.init(), options: options)
+    }
+
     func next() { send { try await $0.next(.init()) } }
     func previous() { send { try await $0.previous(.init()) } }
 
@@ -476,10 +512,22 @@ final class Daemon {
         send { try await $0.setSpeed(.with { $0.speed = Float(speed) }) }
     }
 
+    /// A drag sets the volume many times a second. One call runs at a time and the latest value
+    /// goes next, so an older one never lands last.
     func setVolume(_ volume: Float) {
         self.volume = volume
         muted = false
-        send { try await $0.setVolume(.with { $0.volume = volume }) }
+        wantedVolume = volume
+        guard volumeWriter == nil else { return }
+        volumeWriter = Task {
+            var refused = false
+            while let next = wantedVolume {
+                wantedVolume = nil
+                refused = await perform({ try await $0.setVolume(.with { $0.volume = next }) }) == nil
+            }
+            volumeWriter = nil
+            if refused, let state = try? await api?.getPlayerState(.init()) { show(state) }
+        }
     }
 
     func toggleMute() {
@@ -580,21 +628,49 @@ final class Daemon {
         }
     }
 
-    func editQueue(_ op: Kopuz_V1_QueueEditRequest.OneOf_Op) {
-        send { try await $0.editQueue(.with { $0.op = op }) }
-    }
+    func editQueue(_ op: Kopuz_V1_QueueEditRequest.OneOf_Op) { editQueue([op]) }
 
-    /// Remove queue entries one call after another, highest index first, so each index still
-    /// names the entry it did when the person chose it.
-    func removeFromQueue(_ indexes: [UInt32]) {
-        guard !indexes.isEmpty else { return }
-        Task {
-            for index in Set(indexes).sorted(by: >) {
-                guard await perform({ try await $0.editQueue(.with {
-                    $0.remove = .with { $0.index = index }
-                }) }) != nil else { break }
+    /// One call after another, since each index counts on the edits before it, an undo's included.
+    /// A refusal rereads the queue, which the pane may already show edited.
+    func editQueue(_ ops: [Kopuz_V1_QueueEditRequest.OneOf_Op]) {
+        guard !ops.isEmpty else { return }
+        let previous = queueEdits
+        queueEdits = Task {
+            await previous?.value
+            for op in ops {
+                guard await perform({ try await $0.editQueue(.with { $0.op = op }) }) != nil else {
+                    queueEpoch += 1
+                    break
+                }
             }
         }
+    }
+
+    /// The single moves that take the rows at `offsets` to `destination`, both counted from the
+    /// entry at `base` the way a list reports a drag. Rows going down move last first and rows going
+    /// up first to last, so no move shifts a row still waiting for its own.
+    nonisolated static func queueMoves(
+        _ offsets: IndexSet, to destination: Int, base: UInt32
+    ) -> [Kopuz_V1_QueueEditRequest.Move] {
+        var moves: [(from: Int, to: Int)] = []
+        for (count, offset) in offsets.filter({ $0 < destination }).reversed().enumerated() {
+            moves.append((offset, destination - 1 - count))
+        }
+        for (count, offset) in offsets.filter({ $0 >= destination }).enumerated() {
+            moves.append((offset, destination + count))
+        }
+        return moves.filter { $0.from != $0.to }.map { move in
+            .with {
+                $0.from = base + UInt32(move.from)
+                $0.to = base + UInt32(move.to)
+            }
+        }
+    }
+
+    /// Remove queue entries highest index first, so each index still names the entry it did when
+    /// the person chose it.
+    func removeFromQueue(_ indexes: [UInt32]) {
+        editQueue(Set(indexes).sorted(by: >).map { index in .remove(.with { $0.index = index }) })
     }
 
     static func runningJobs(in snapshot: Kopuz_V1_JobList) -> [String: Kopuz_V1_JobProgress] {
