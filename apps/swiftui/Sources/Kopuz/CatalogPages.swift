@@ -14,6 +14,7 @@ struct CatalogShelfView: View {
     var compact = false
     /// A shelf of search results, where a song row follows the source's search behaviour.
     var searching = false
+    @State private var hover = ShelfHover()
 
     var body: some View {
         let tracks = shelf.items.filter(\.hasTrack).map(\.track)
@@ -21,10 +22,12 @@ struct CatalogShelfView: View {
         let mixed = shelf.layout == .list || shelf.layout == .trackGrid
         // Items with no picture at all (moods, genres) are links by name, not covers.
         let bare = !shelf.items.isEmpty && !shelf.items.contains(where: \.hasArtwork)
-        if bare, shelf.layout == .grid, !compact {
-            VStack(alignment: .leading, spacing: 10) {
-                heading
-                    .padding(.horizontal, 28)
+        // One view at the root: a lazy stack opens each shelf it passes to count what is in it
+        // unless the root is known to be a single view.
+        VStack(alignment: .leading, spacing: 10) {
+            heading
+                .padding(.horizontal, 28)
+            if bare, shelf.layout == .grid, !compact {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 18)], alignment: .leading, spacing: 18) {
                     ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
                         CategoryCard(title: item.title) { shell.open(item) }
@@ -32,11 +35,7 @@ struct CatalogShelfView: View {
                     }
                 }
                 .padding(.horizontal, 28)
-            }
-        } else if bare {
-            VStack(alignment: .leading, spacing: 10) {
-                heading
-                    .padding(.horizontal, 28)
+            } else if bare {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 8) {
                         ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
@@ -49,63 +48,63 @@ struct CatalogShelfView: View {
                 }
                 .scrollIndicators(.never)
                 .shelfOverflow()
+            } else {
+                items(tracks: tracks, rows: rows, mixed: mixed)
             }
-        } else {
-            shelfBody(tracks: tracks, rows: rows, mixed: mixed)
         }
     }
 
     @ViewBuilder
-    private func shelfBody(tracks: [Track], rows: Bool, mixed: Bool) -> some View {
+    private func items(tracks: [Track], rows: Bool, mixed: Bool) -> some View {
         switch rows ? .list : (mixed ? .carousel : shelf.layout) {
         case .list:
-            VStack(alignment: .leading, spacing: 10) {
-                heading
-                    .padding(.horizontal, 28)
-                LazyVGrid(columns: shelf.layout == .trackGrid
-                    ? [GridItem(.adaptive(minimum: 340), spacing: 18)]
-                    : [GridItem(.flexible())], spacing: 0) {
-                    ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
-                        TrackRow(track: track, index: index, showsAlbum: shelf.layout == .list, catalog: shelf.items[index]) {
-                            if searching, daemon.capabilities.searchRadio {
-                                Playback.shared.playSong(track, radio: true)
-                            } else if searching {
-                                Playback.shared.play(row: index, of: tracks, in: list)
-                            } else {
-                                Playback.shared.playSong(shelf.items[index])
-                            }
+            LazyVGrid(columns: shelf.layout == .trackGrid
+                ? [GridItem(.adaptive(minimum: 340), spacing: 18)]
+                : [GridItem(.flexible())], spacing: 0) {
+                ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
+                    TrackRow(track: track, index: index, showsAlbum: shelf.layout == .list, catalog: shelf.items[index]) {
+                        if searching, daemon.capabilities.searchRadio {
+                            Playback.shared.playSong(track, radio: true)
+                        } else if searching {
+                            Playback.shared.play(row: index, of: tracks, in: list)
+                        } else {
+                            Playback.shared.playSong(shelf.items[index])
                         }
                     }
                 }
-                .padding(.horizontal, 18)
             }
+            .padding(.horizontal, 18)
         case .grid:
-            VStack(alignment: .leading, spacing: 10) {
-                heading
-                    .padding(.horizontal, 28)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 18, alignment: .top)], alignment: .leading, spacing: 24) {
-                    ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
-                        tile(item)
-                    }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 18, alignment: .top)], alignment: .leading, spacing: 24) {
+                ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
+                    tile(item)
                 }
-                .padding(.horizontal, 28)
             }
+            .padding(.horizontal, 28)
         default:
-            VStack(alignment: .leading, spacing: 10) {
-                heading
-                    .padding(.horizontal, 28)
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 18) {
-                        ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
-                            tile(item)
-                                .frame(width: shelf.layout == .hero ? 300 : 150)
-                        }
+            let tileWidth: CGFloat = shelf.layout == .hero ? 300 : 150
+            let spacing: CGFloat = 18
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: spacing) {
+                    ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
+                        tile(item, width: tileWidth, hover: hover, index: index)
                     }
-                    .padding(.bottom, 6)
                 }
-                .scrollIndicators(.never)
-                .shelfOverflow()
+                .padding(.bottom, 6)
+                .modifier(ShelfInteraction(
+                    hover: hover,
+                    stride: tileWidth + spacing,
+                    tileWidth: tileWidth,
+                    count: shelf.items.count,
+                    onTap: { index in shell.open(shelf.items[index]) },
+                    contextMenu: { index in
+                        let item = shelf.items[index]
+                        return (AnyView(CatalogItemMenu(item: item)), item.hasArtwork ? item.artwork : nil, item.title)
+                    }
+                ))
             }
+            .scrollIndicators(.never)
+            .shelfOverflow()
         }
     }
 
@@ -134,7 +133,7 @@ struct CatalogShelfView: View {
         }
     }
 
-    private func tile(_ item: CatalogItem) -> some View {
+    private func tile(_ item: CatalogItem, width: CGFloat? = nil, hover: ShelfHover? = nil, index: Int? = nil) -> some View {
         Tile(
             title: item.title,
             subtitle: item.hasSubtitle ? item.subtitle : "",
@@ -144,7 +143,10 @@ struct CatalogShelfView: View {
             target: item.kind.playable ? Self.target(item) : nil,
             play: item.kind.playable ? { play(item) } : nil,
             open: { shell.open(item) },
-            menu: AnyView(CatalogItemMenu(item: item))
+            width: width,
+            shelfHover: hover,
+            shelfIndex: index,
+            lazyMenu: { AnyView(CatalogItemMenu(item: item)) }
         )
     }
 

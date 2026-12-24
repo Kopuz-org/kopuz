@@ -293,6 +293,44 @@ private struct FavoriteButtonBacking: ViewModifier {
     }
 }
 
+/// Tracks which tile in a horizontal shelf is under the pointer using a single hover observer on
+/// the shelf instead of one tracking area and HoverResponder per tile.
+@MainActor @Observable
+final class ShelfHover {
+    private(set) var index: Int?
+    @ObservationIgnored private var pending: (x: CGFloat, stride: CGFloat, tileWidth: CGFloat, count: Int)?
+
+    static func hitIndex(x: CGFloat, stride: CGFloat, tileWidth: CGFloat, count: Int) -> Int? {
+        guard x >= 0, stride > 0 else { return nil }
+        let i = Int(x / stride)
+        return i >= 0 && i < count && (x - CGFloat(i) * stride) <= tileWidth ? i : nil
+    }
+
+    func update(x: CGFloat, stride: CGFloat, tileWidth: CGFloat, count: Int) {
+        if ScrollActivity.active {
+            if index != nil { index = nil }
+            pending = (x, stride, tileWidth, count)
+            ScrollActivity.whenIdle { [weak self] in self?.flushPending() }
+            return
+        }
+        pending = nil
+        let next = Self.hitIndex(x: x, stride: stride, tileWidth: tileWidth, count: count)
+        if index != next { index = next }
+    }
+
+    func end() {
+        pending = nil
+        if index != nil { index = nil }
+    }
+
+    private func flushPending() {
+        guard let pending, !ScrollActivity.active else { return }
+        self.pending = nil
+        let next = Self.hitIndex(x: pending.x, stride: pending.stride, tileWidth: pending.tileWidth, count: pending.count)
+        if index != next { index = next }
+    }
+}
+
 /// A cover with a title and a subtitle under it, for grids and shelves.
 struct Tile: View {
     let title: String
@@ -303,44 +341,66 @@ struct Tile: View {
     /// What `play` plays, so the cover's button pauses and resumes it once the player is on it.
     var target: PlayTarget?
     var play: (() -> Void)?
-    /// What a click on the tile does. Given, the tile is a real button; left out, the caller's own
-    /// tap gesture opens it.
-    var open: (() -> Void)?
+    let open: () -> Void
+    /// The tile's width where the caller fixes it, so its cover needs no measuring.
+    var width: CGFloat?
+    /// Shared hover tracker from an enclosing horizontal shelf, avoiding per-tile hover, tap, and
+    /// context-menu responders.
+    var shelfHover: ShelfHover?
+    var shelfIndex: Int?
     /// Items for the hover "more" button and the context menu.
     var menu: AnyView?
-    @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    /// Lazy menu builder used by shelf tiles so menus are never boxed while scrolling past.
+    var lazyMenu: (() -> AnyView)?
 
-    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    @Environment(\.themeColors) private var colors
 
     var body: some View {
         // One view, not a group: a lazy grid opens each tile it passes to count what is in it
         // unless the tile's root is known to be a single view.
-        ZStack {
-            if let open {
-                Button(action: open) { card }
-                    .buttonStyle(TilePressStyle())
-            } else {
-                card
-                    .accessibilityAddTraits(.isButton)
-            }
+        if let shelfHover, let shelfIndex {
+            shelfBody(hover: shelfHover, index: shelfIndex)
+        } else {
+            TileStandalone(
+                title: title,
+                artwork: artwork,
+                round: round,
+                target: target,
+                play: play,
+                open: open,
+                width: width,
+                menu: menu ?? lazyMenu?(),
+                card: card
+            )
         }
-        .overlay(alignment: .top) { controls }
-        .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
-        .onDisappear { hovering = false }
-        .modifier(TileMenu(menu: menu, artwork: artwork, name: title))
-        .hoverHelp(title, hovering)
     }
 
-    @Environment(\.themeColors) private var colors
+    /// Lightweight shelf tile: hover, tap, and context menu live once on the enclosing shelf,
+    /// leaving zero gesture/hover/menu responders or preference keys per tile during scroll.
+    private func shelfBody(hover: ShelfHover, index: Int) -> some View {
+        card
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { open() }
+            .overlay(alignment: .top) {
+                TileShelfControls(
+                    hover: hover,
+                    index: index,
+                    title: title,
+                    round: round,
+                    width: width,
+                    target: target,
+                    play: play,
+                    menu: menu,
+                    lazyMenu: lazyMenu
+                )
+            }
+            .frame(width: width)
+    }
 
     private var card: some View {
         VStack(alignment: round ? .center : .leading, spacing: 2) {
-            Artwork(ref: artwork, symbol: symbol)
-                .overlay {
-                    if hovering { Color.black.opacity(0.18) }
-                }
-                .cover(radius: round ? 1000 : 8)
+            Artwork(ref: artwork, symbol: symbol, size: width)
+                .cover(width, radius: round ? 1000 : 8)
                 .padding(.bottom, 6)
             Text(title)
                 .font(.system(size: 13))
@@ -354,49 +414,164 @@ struct Tile: View {
             }
         }
         .multilineTextAlignment(round ? .center : .leading)
-        .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
+}
 
-    private var playState: Playback.State {
-        target.map { Playback.shared.state(of: $0) } ?? .idle
+/// Hover overlay + controls for a tile inside a horizontal shelf. Isolated in its own view so
+/// neither playback updates nor pointer motion rebuild `Tile` or `Artwork`.
+private struct TileShelfControls: View {
+    let hover: ShelfHover
+    let index: Int
+    let title: String
+    let round: Bool
+    let width: CGFloat?
+    let target: PlayTarget?
+    let play: (() -> Void)?
+    let menu: AnyView?
+    let lazyMenu: (() -> AnyView)?
+
+    var body: some View {
+        let hovering = hover.index == index
+        let state = target.map { Playback.shared.state(of: $0) } ?? .idle
+        let active = state == .loading || state == .playing
+        if hovering || active {
+            TileCoverOverlay(
+                hovering: hovering,
+                state: state,
+                title: title,
+                round: round,
+                width: width,
+                target: target,
+                play: play,
+                menu: hovering ? (menu ?? lazyMenu?()) : nil
+            )
+        }
+    }
+}
+
+/// Grid/standalone tile that manages its own hover state when not inside a horizontal shelf.
+private struct TileStandalone<Card: View>: View {
+    let title: String
+    let artwork: Kopuz_V1_ArtworkRef?
+    let round: Bool
+    let target: PlayTarget?
+    let play: (() -> Void)?
+    let open: () -> Void
+    let width: CGFloat?
+    let menu: AnyView?
+    let card: Card
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+
+    var body: some View {
+        Button(action: open) { card.contentShape(.rect) }
+            .buttonStyle(TilePressStyle())
+            .overlay(alignment: .top) {
+                TilePlaybackOverlay(
+                    hovering: hovering,
+                    title: title,
+                    round: round,
+                    width: width,
+                    target: target,
+                    play: play,
+                    menu: menu
+                )
+            }
+            .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
+            .modifier(TileMenu(menu: menu, artwork: artwork, name: title))
+            .tileHelp(title, $hovering)
+            .frame(width: width)
+    }
+}
+
+private struct TilePlaybackOverlay: View {
+    let hovering: Bool
+    let title: String
+    let round: Bool
+    let width: CGFloat?
+    let target: PlayTarget?
+    let play: (() -> Void)?
+    let menu: AnyView?
+
+    var body: some View {
+        let state = target.map { Playback.shared.state(of: $0) } ?? .idle
+        let active = state == .loading || state == .playing
+        if hovering || active {
+            TileCoverOverlay(
+                hovering: hovering,
+                state: state,
+                title: title,
+                round: round,
+                width: width,
+                target: target,
+                play: play,
+                menu: menu
+            )
+        }
+    }
+}
+
+/// Cover dim, floating play/more buttons, and tooltip rendered only while hovered or playing.
+private struct TileCoverOverlay: View {
+    let hovering: Bool
+    let state: Playback.State
+    let title: String
+    let round: Bool
+    let width: CGFloat?
+    let target: PlayTarget?
+    let play: (() -> Void)?
+    let menu: AnyView?
+
+    var body: some View {
+        coverArea
+            .overlay {
+                if hovering {
+                    if round {
+                        Circle().fill(Color.black.opacity(0.18)).allowsHitTesting(false)
+                    } else {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.black.opacity(0.18))
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if !round, let play {
+                    Button {
+                        if let target { Playback.shared.press(target, start: play) } else { play() }
+                    } label: {
+                        CoverGlyph { PlayGlyph(state: state) }
+                    }
+                    .buttonStyle(CoverGlyphStyle())
+                    .help(state.help)
+                    .accessibilityLabel(state.help)
+                    .padding(8)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !round, let menu, hovering {
+                    Menu { menu } label: { CoverGlyph { Image(systemName: "ellipsis") } }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("More")
+                        .accessibilityLabel("More")
+                        .padding(8)
+                }
+            }
+            .hoverHelp(title, hovering)
     }
 
-    /// The round buttons Music floats over a hovered cover: play bottom left, more bottom right.
-    /// The play button stays while its item starts or plays, so the cover shows what it is doing.
     @ViewBuilder
-    private var controls: some View {
-        let state = playState
-        let active = state == .loading || state == .playing
-        if hovering || active, !round, play != nil || menu != nil {
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .overlay(alignment: .bottomLeading) {
-                    if let play {
-                        Button {
-                            if let target { Playback.shared.press(target, start: play) } else { play() }
-                        } label: {
-                            CoverGlyph { PlayGlyph(state: state) }
-                        }
-                        .buttonStyle(CoverGlyphStyle())
-                        .help(state.help)
-                        .accessibilityLabel(state.help)
-                        .padding(8)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if let menu, hovering {
-                        Menu { menu } label: { CoverGlyph { Image(systemName: "ellipsis") } }
-                            .menuStyle(.button)
-                            .buttonStyle(.plain)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
-                            .help("More")
-                            .accessibilityLabel("More")
-                            .padding(8)
-                    }
-                }
-                .transition(.opacity)
+    private var coverArea: some View {
+        if let width {
+            Color.clear.frame(width: width, height: width)
+        } else {
+            Color.clear.aspectRatio(1, contentMode: .fit)
         }
     }
 }
@@ -429,7 +604,6 @@ struct RowCard: View {
             HStack(spacing: 12) {
                 Artwork(ref: artwork, symbol: symbol)
                     .cover(coverSize, radius: 5)
-                    .pictureMenu(artwork, name: title) { menu }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 13, weight: .medium))
@@ -466,15 +640,13 @@ struct RowCard: View {
                 .help(state.help)
                 .accessibilityLabel(state.help)
                 .padding(.trailing, 10)
-                .transition(.opacity)
             }
         }
         .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
-        .onDisappear { hovering = false }
-        .modifier(TileMenu(menu: menu))
+        .modifier(TileMenu(menu: menu, artwork: artwork, name: title))
         .modifier(SongDrag(key: drag))
         .accessibilityAction(named: "Play") { Playback.shared.press(target, start: play) }
-        .hoverHelp(title, hovering)
+        .tileHelp(title, $hovering)
     }
 }
 
@@ -635,74 +807,161 @@ struct Shelf<Content: View>: View {
     var tileWidth: CGFloat = 170
     /// Opens the shelf's full page from the header's "See All" link.
     var seeAll: (() -> Void)?
+    /// When set, the shelf owns hover, tap, and context menu handling via one observer instead of
+    /// one per tile.
+    var hover: ShelfHover?
+    var itemCount = 0
+    var onTap: ((Int) -> Void)?
+    var contextMenu: ((Int) -> (menu: AnyView?, artwork: Kopuz_V1_ArtworkRef?, name: String))?
     @ViewBuilder var content: Content
     @State private var position = ScrollPosition(edge: .leading)
-    @State private var metrics = Metrics()
-    @State private var offset = Offset()
+    @State private var scroll = ShelfScroll()
     @Environment(\.windowIsFullScreen) private var fullScreen
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-
-    /// The offset itself, not observed: the shelf only redraws when an arrow turns on or off.
-    @MainActor private final class Offset { var x: CGFloat = 0 }
-
-    private struct Metrics: Equatable {
-        var visible: CGFloat = 0
-        var content: CGFloat = 0
-        var leading: CGFloat = 0
-        var trailing: CGFloat = 0
-        var back = false
-        var forward = false
-        var maxOffset: CGFloat { max(0, content + leading + trailing - visible) }
-    }
 
     private static var margin: CGFloat { 28 }
 
     var body: some View {
+        let spacing: CGFloat = fullScreen ? shelfSpacing(width: scroll.visible, tile: tileWidth) : 18
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: title, seeAll: seeAll) {
-                if maxOffset > 1 { pager }
+                ShelfPager(scroll: scroll, position: $position)
             }
             .padding(.horizontal, Self.margin)
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: metrics.visible, tile: tileWidth) : 18) {
+                LazyHStack(alignment: .top, spacing: spacing) {
                     content
                 }
                 .scrollTargetLayout()
                 .padding(.bottom, 6)
+                .modifier(ShelfInteraction(
+                    hover: hover,
+                    stride: tileWidth + spacing,
+                    tileWidth: tileWidth,
+                    count: itemCount,
+                    onTap: onTap,
+                    contextMenu: contextMenu
+                ))
             }
             .scrollIndicators(.never)
             .scrollPosition($position)
             .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
-            .onScrollGeometryChange(for: Metrics.self) { geometry in
-                var metrics = Metrics(
-                    visible: geometry.containerSize.width,
-                    content: geometry.contentSize.width,
-                    leading: geometry.contentInsets.leading,
-                    trailing: geometry.contentInsets.trailing
-                )
-                let x = geometry.contentOffset.x + geometry.contentInsets.leading
-                metrics.back = x > 1
-                metrics.forward = x < metrics.maxOffset - 1
-                return metrics
-            } action: { _, new in
-                metrics = new
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentOffset.x + geometry.contentInsets.leading
-            } action: { _, x in
-                offset.x = x
+            .onScrollGeometryChange(for: ShelfScroll.Extent.self) { ShelfScroll.Extent($0) } action: { _, extent in
+                scroll.update(extent)
             }
             .shelfOverflow()
         }
     }
+}
 
-    /// Offsets count from the resting position, so 0 is the first tile at the page margin.
-    private var maxOffset: CGFloat { metrics.maxOffset }
+/// Attaches a single hover observer, tap handler, and context menu to a shelf's horizontal stack.
+struct ShelfInteraction: ViewModifier {
+    let hover: ShelfHover?
+    let stride: CGFloat
+    let tileWidth: CGFloat
+    let count: Int
+    var onTap: ((Int) -> Void)?
+    var contextMenu: ((Int) -> (menu: AnyView?, artwork: Kopuz_V1_ArtworkRef?, name: String))?
 
-    private var pager: some View {
-        HStack(spacing: 2) {
-            pageButton("chevron.backward", label: "Previous Page", enabled: metrics.back) { page(by: -1) }
-            pageButton("chevron.forward", label: "Next Page", enabled: metrics.forward) { page(by: 1) }
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let hover {
+            content
+                .contentShape(.rect)
+                .onTapGesture(coordinateSpace: .local) { point in
+                    if let onTap, let index = ShelfHover.hitIndex(x: point.x, stride: stride, tileWidth: tileWidth, count: count) {
+                        onTap(index)
+                    }
+                }
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point):
+                        hover.update(x: point.x, stride: stride, tileWidth: tileWidth, count: count)
+                    case .ended:
+                        hover.end()
+                    }
+                }
+                .contextMenu {
+                    if let contextMenu {
+                        ShelfContextMenu(hover: hover, count: count, build: contextMenu)
+                    }
+                }
+                .onDisappear { hover.end() }
+        } else {
+            content
+        }
+    }
+}
+
+/// Isolated view so only the context menu updates when the pointer moves between shelf tiles.
+private struct ShelfContextMenu: View {
+    let hover: ShelfHover
+    let count: Int
+    let build: (Int) -> (menu: AnyView?, artwork: Kopuz_V1_ArtworkRef?, name: String)
+
+    var body: some View {
+        if let index = hover.index, index >= 0, index < count {
+            let entry = build(index)
+            if let menu = entry.menu { menu }
+            if let artwork = entry.artwork { PictureItems(ref: artwork, name: entry.name) }
+        }
+    }
+}
+
+/// Where a shelf has scrolled to. Its tiles do not depend on it, so only the pager redraws, and
+/// only when an arrow turns on or off.
+@MainActor @Observable
+private final class ShelfScroll {
+    /// The sideways part of the scroll geometry, which stays equal while the page scrolls past.
+    nonisolated struct Extent: Equatable {
+        var visible: CGFloat = 0
+        var content: CGFloat = 0
+        var leading: CGFloat = 0
+        var trailing: CGFloat = 0
+        /// Counted from the resting position, so 0 is the first tile at the page margin.
+        var offset: CGFloat = 0
+        var maxOffset: CGFloat { max(0, content + leading + trailing - visible) }
+
+        init() {}
+
+        init(_ geometry: ScrollGeometry) {
+            visible = geometry.containerSize.width
+            content = geometry.contentSize.width
+            leading = geometry.contentInsets.leading
+            trailing = geometry.contentInsets.trailing
+            offset = geometry.contentOffset.x + geometry.contentInsets.leading
+        }
+    }
+
+    private(set) var visible: CGFloat = 0
+    private(set) var overflows = false
+    private(set) var back = false
+    private(set) var forward = false
+    @ObservationIgnored private(set) var extent = Extent()
+
+    func update(_ next: Extent) {
+        extent = next
+        if visible != next.visible { visible = next.visible }
+        if overflows != (next.maxOffset > 1) { overflows.toggle() }
+        if back != (next.offset > 1) { back.toggle() }
+        if forward != (next.offset < next.maxOffset - 1) { forward.toggle() }
+    }
+}
+
+private struct ShelfPager: View {
+    let scroll: ShelfScroll
+    @Binding var position: ScrollPosition
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    var body: some View {
+        // The room is kept even without arrows: they appear once the row is measured, and a
+        // header growing then would lay out the whole page again.
+        Color.clear.frame(width: 46, height: 22).overlay {
+            if scroll.overflows {
+                HStack(spacing: 2) {
+                    pageButton("chevron.backward", label: "Previous Page", enabled: scroll.back) { page(by: -1) }
+                    pageButton("chevron.forward", label: "Next Page", enabled: scroll.forward) { page(by: 1) }
+                }
+            }
         }
     }
 
@@ -724,10 +983,11 @@ struct Shelf<Content: View>: View {
     }
 
     private func page(by direction: CGFloat) {
-        let step = max(120, metrics.visible - metrics.leading - metrics.trailing)
-        let target = min(maxOffset, max(0, offset.x + direction * step))
+        let extent = scroll.extent
+        let step = max(120, extent.visible - extent.leading - extent.trailing)
+        let target = min(extent.maxOffset, max(0, extent.offset + direction * step))
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
-            position.scrollTo(x: target - metrics.leading)
+            position.scrollTo(x: target - extent.leading)
         }
     }
 }
@@ -1172,16 +1432,41 @@ extension View {
 enum ScrollActivity {
     private static var last: TimeInterval = 0
     private static var monitor: Any?
+    private static var idleWork: DispatchWorkItem?
+    private static var onIdle: (() -> Void)?
 
     static func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
             last = event.timestamp
+            if onIdle != nil { scheduleIdle() }
             return event
         }
     }
 
     static var active: Bool { ProcessInfo.processInfo.systemUptime - last < 0.12 }
+
+    static func whenIdle(_ action: @escaping () -> Void) {
+        onIdle = action
+        scheduleIdle()
+    }
+
+    private static func scheduleIdle() {
+        idleWork?.cancel()
+        let work = DispatchWorkItem {
+            MainActor.assumeIsolated {
+                guard !active else {
+                    scheduleIdle()
+                    return
+                }
+                let action = onIdle
+                onIdle = nil
+                action?()
+            }
+        }
+        idleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
+    }
 }
 
 /// AppKit picks a nested scroll view's axis from the first event of a trackpad swipe, which
@@ -1250,6 +1535,15 @@ extension View {
     /// its own, and one per row or tile is most of what a list costs to scroll.
     func hoverHelp(_ text: String, _ hovering: Bool) -> some View {
         background { if hovering { Color.clear.help(text) } }
+    }
+
+    /// `hoverHelp` that also clears the hover when a lazy stack drops the tile under the pointer.
+    func tileHelp(_ text: String, _ hovering: Binding<Bool>) -> some View {
+        background {
+            if hovering.wrappedValue {
+                Color.clear.help(text).onDisappear { hovering.wrappedValue = false }
+            }
+        }
     }
 }
 

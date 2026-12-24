@@ -194,6 +194,9 @@ struct QueuePane<Header: View>: View {
                 // instead of jumping back to the oldest song at the top of the list.
                 scroll(proxy, to: anchor, placement: expanded ? .center : .top, animated: true)
             }
+            // The queue arrives into a new list: AppKit re-enters its own row layout, with a
+            // warning, when a list on screen takes in this many rows at once.
+            .id(items.isEmpty)
             .modifier(OptionalBar(edge: .bottom, shown: remaining > upcoming.count, floating: floating) {
                 footer(shown: upcoming.count, of: remaining)
             })

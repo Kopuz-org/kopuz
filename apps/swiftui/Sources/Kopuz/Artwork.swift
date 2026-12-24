@@ -175,46 +175,60 @@ struct Artwork: View {
     var hq = false
     /// Off where the cover is only a source of color, so a missing one draws nothing.
     var showsPlaceholder = true
+    /// The square edge it is drawn at, where known: a flexible cover has to measure itself, which
+    /// costs a second layout for every cover a scroll brings in.
+    var size: CGFloat?
     @State private var image: NSImage?
     @State private var shown: Kopuz_V1_ArtworkRef?
     @State private var pixels: CGFloat = 0
     @State private var held = Held()
+    /// Set while a cover fades in over its placeholder.
+    @State private var fading = false
+    @State private var visible = true
 
     var body: some View {
-        GeometryReader { proxy in
-            let needed = max(proxy.size.width, proxy.size.height) * scale
-            let targetPixels = max(needed, pixels)
-            let drawn = (shown == ref ? image : nil) ?? ref.flatMap {
-                ArtworkStore.shared.cached(for: $0, hq: hq, pixels: targetPixels, scale: scale)
-            }
-            ZStack {
-                // Dropped once the cover covers it, so a list of loaded covers does not keep
-                // drawing a gradient and a shadowed glyph under each one. The unit scale is a
-                // removal that changes nothing on screen but keeps it under the cover until the
-                // fade-in ends.
-                if drawn == nil, showsPlaceholder {
-                    placeholder(size: proxy.size)
-                        .transition(.scale(scale: 1))
-                }
-                if let drawn {
-                    Image(nsImage: held.keep(drawn))
-                        .resizable()
-                        .interpolation(.medium)
-                        .scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .transition(.opacity)
-                }
-            }
-            // Keyed on the measured size itself: writing the size to state first would run the
-            // body and start the load twice for every tile a scroll brings in.
-            .task(id: Load(ref: ref, bucket: Int((targetPixels / 32).rounded(.up)), scale: scale)) {
-                await load(targetPixels)
-            }
+        if let size {
+            drawing(CGSize(width: size, height: size))
+                .clipped()
+        } else {
+            GeometryReader { proxy in drawing(proxy.size) }
+                .clipped()
         }
-        .clipped()
+    }
+
+    private func drawing(_ size: CGSize) -> some View {
+        let targetPixels = max(max(size.width, size.height) * scale, pixels)
+        let drawn = (shown == ref ? image : nil) ?? ref.flatMap {
+            ArtworkStore.shared.cached(for: $0, hq: hq, pixels: targetPixels, scale: scale)
+        }
+        // Only spawn a load task when the image is missing, needs a larger bucket, or is mid-fade:
+        // a cached cover scrolling back in skips structured-concurrency task setup entirely.
+        let needsTask = fading || (ref != nil && (drawn == nil || (shown == ref && pixels < targetPixels)))
+        // The image is always there and only the placeholder comes and goes, so a list of loaded
+        // covers carries no conditional layer, transition or hidden placeholder per cover.
+        return Image(nsImage: drawn.map(held.keep) ?? Self.blank)
+            .resizable()
+            .interpolation(.medium)
+            .scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .opacity(visible || shown != ref ? 1 : 0)
+            .background {
+                if drawn == nil || fading, showsPlaceholder { placeholder(size: size) }
+                if needsTask {
+                    Color.clear
+                        .task(id: Load(ref: ref, bucket: Int((targetPixels / 32).rounded(.up)), scale: scale)) {
+                            await load(targetPixels)
+                        }
+                }
+            }
     }
 
     private func load(_ target: CGFloat) async {
+        // A load cancelled in the middle of its fade leaves its cover hidden.
+        if fading || !visible {
+            fading = false
+            visible = true
+        }
         guard let ref else {
             if image != nil || shown != nil {
                 image = nil
@@ -229,12 +243,20 @@ struct Artwork: View {
         // Only a cover that arrives over the placeholder fades in; a cached or resized one swaps
         // without a flash, and one landing mid-scroll without keeping the page animating.
         let fade = !wasDrawn && loaded != nil && !reduceMotion && !ScrollActivity.active
-        withAnimation(fade ? .easeOut(duration: 0.22) : nil) {
-            image = loaded
-            shown = ref
-            pixels = target
-        }
+        image = loaded
+        shown = ref
+        pixels = target
+        fading = fade
+        visible = !fade
+        guard fade else { return }
+        // The hidden cover has to be drawn once before showing it can animate.
+        guard (try? await Task.sleep(for: .milliseconds(20))) != nil else { return }
+        withAnimation(.easeOut(duration: 0.22)) { visible = true }
+        guard (try? await Task.sleep(for: .milliseconds(240))) != nil else { return }
+        fading = false
     }
+
+    private static let blank = NSImage(size: NSSize(width: 1, height: 1))
 
     /// Keeps a cover drawn straight from the cache alive while it is on screen, so the cache
     /// dropping it does not blank the view. Not observed: holding it must not redraw anything.
@@ -264,22 +286,45 @@ struct Artwork: View {
     }
 }
 
+extension Artwork {
+    /// `cover`, telling the artwork its size so it does not have to measure it.
+    func cover(_ size: CGFloat? = nil, radius: CGFloat = 8) -> some View {
+        var sized = self
+        sized.size = size
+        return sized.modifier(CoverShape(size: size, radius: radius))
+    }
+}
+
 extension View {
     /// A square cover with the continuous corners and hairline edge macOS uses for album art.
-    @ViewBuilder
     func cover(_ size: CGFloat? = nil, radius: CGFloat = 8) -> some View {
+        modifier(CoverShape(size: size, radius: radius))
+    }
+}
+
+private struct CoverShape: ViewModifier {
+    let size: CGFloat?
+    let radius: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let size {
+            shaped(content.frame(width: size, height: size))
+        } else {
+            shaped(content.aspectRatio(1, contentMode: .fit))
+        }
+    }
+
+    @ViewBuilder
+    private func shaped<C: View>(_ square: C) -> some View {
         if radius >= 500 {
-            self
-                .aspectRatio(1, contentMode: .fit)
-                .frame(width: size, height: size)
+            square
                 .clipShape(.circle)
                 .overlay {
                     Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                 }
         } else {
-            self
-                .aspectRatio(1, contentMode: .fit)
-                .frame(width: size, height: size)
+            square
                 .clipShape(.rect(cornerRadius: radius, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)

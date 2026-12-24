@@ -6,6 +6,9 @@ struct ContentView: View {
     private var shell: Shell { .shared }
     @FocusState private var searchFocused: Bool
     @State private var width: CGFloat = 1280
+    /// The first connection has loaded everything the sidebar lists. Until then the window is
+    /// covered, and rows added one load at a time would only be laid out again and again.
+    @State private var started = false
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -15,9 +18,15 @@ struct ContentView: View {
         // least 375 points between them for the header actions and transport.
         let extra = max(0, width - 900)
         NavigationSplitView {
-            Sidebar()
-                .themedColumn()
-                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: shell.inspector ? min(300, 225 + extra * 0.4) : 300)
+            Group {
+                if started {
+                    Sidebar()
+                } else {
+                    List {}.listStyle(.sidebar)
+                }
+            }
+            .themedColumn()
+            .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: shell.inspector ? min(300, 225 + extra * 0.4) : 300)
         } detail: {
             NavigationStack(path: $shell.path) {
                 page
@@ -49,6 +58,7 @@ struct ContentView: View {
         .searchable(text: $shell.query, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFocused)
         .onChange(of: shell.focusSearch) { searchFocused = true }
+        .onChange(of: daemon.connected, initial: true) { if daemon.connected { started = true } }
         .searchSuggestions { SearchSuggestionList() }
         .task(id: shell.query) { await shell.loadSuggestions() }
         .inspector(isPresented: $shell.inspector) {
