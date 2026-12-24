@@ -2678,6 +2678,7 @@ mac_none = Нет
 
 visualizer = Визуализатор
 visualizer_description = Необязательный аудиовизуализатор в реальном времени.
+visualizer_needs_motion = Анимация выключена, поэтому визуализатор скрыт.
 visualizer_bars = Полосы
 visualizer_wave = Волна
 visualizer_mirror = Зеркало

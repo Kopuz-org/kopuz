@@ -2592,6 +2592,7 @@ mac_none = எதுவுமில்லை
 
 visualizer = ஒலி காட்சிப்படுத்தி
 visualizer_description = இசை இயக்கத்திற்கு ஏற்ப இயங்கும் விருப்ப நேரலை ஒலி காட்சிப்படுத்தி.
+visualizer_needs_motion = இயக்கம் ஆஃப் செய்யப்பட்டுள்ளது, எனவே ஒலி காட்சிப்படுத்தி மறைக்கப்பட்டுள்ளது.
 visualizer_bars = பட்டைகள்
 visualizer_wave = அலை
 visualizer_mirror = கண்ணாடி

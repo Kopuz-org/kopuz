@@ -2540,6 +2540,7 @@ mac_none = 없음
 
 visualizer = 비주얼라이저
 visualizer_description = 재생 중인 음악에 반응하는 선택적 실시간 오디오 비주얼라이저입니다.
+visualizer_needs_motion = 모션이 꺼져 있어 비주얼라이저가 표시되지 않습니다.
 visualizer_bars = 막대
 visualizer_wave = 파형
 visualizer_mirror = 미러

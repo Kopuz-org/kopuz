@@ -2561,6 +2561,7 @@ mac_none = なし
 
 visualizer = ビジュアライザー
 visualizer_description = 再生に合わせて動く任意のライブオーディオビジュアライザー。
+visualizer_needs_motion = モーションがオフのため、ビジュアライザーは表示されません。
 visualizer_bars = バー
 visualizer_wave = ウェーブ
 visualizer_mirror = ミラー

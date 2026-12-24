@@ -2588,6 +2588,7 @@ mac_none = Geen
 
 visualizer = Visualisator
 visualizer_description = Optionele live audiovisuallatie die op het afspelen reageert.
+visualizer_needs_motion = Beweging staat uit, dus de visualisator is verborgen.
 visualizer_bars = Balken
 visualizer_wave = Golf
 visualizer_mirror = Spiegel

@@ -2584,6 +2584,7 @@ mac_none = Ingen
 
 visualizer = Visualiserare
 visualizer_description = Valfri ljudvisualiserare i realtid som reagerar på uppspelning.
+visualizer_needs_motion = Rörelse är av, så visualiseraren är dold.
 visualizer_bars = Staplar
 visualizer_wave = Våg
 visualizer_mirror = Spegel

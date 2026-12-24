@@ -2554,6 +2554,7 @@ mac_none = Wala
 
 visualizer = Visualizer
 visualizer_description = Opsyonal na live audio visualizer na tumutugon sa tugtog.
+visualizer_needs_motion = Naka-off ang motion, kaya nakatago ang visualizer.
 visualizer_bars = Mga Bar
 visualizer_wave = Alon
 visualizer_mirror = Salamin

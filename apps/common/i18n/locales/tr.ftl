@@ -2549,6 +2549,7 @@ mac_none = Yok
 
 visualizer = Görselleştirici
 visualizer_description = Oynatmaya tepki veren isteğe bağlı canlı ses görselleştiricisi.
+visualizer_needs_motion = Hareket kapalı olduğu için görselleştirici gizli.
 visualizer_bars = Çubuklar
 visualizer_wave = Dalga
 visualizer_mirror = Ayna

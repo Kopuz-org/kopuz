@@ -2621,6 +2621,7 @@ mac_none = Niciunul
 
 visualizer = Vizualizator
 visualizer_description = Vizualizator audio live opțional care reacționează la redare.
+visualizer_needs_motion = Mișcarea este oprită, așa că vizualizatorul este ascuns.
 visualizer_bars = Bare
 visualizer_wave = Undă
 visualizer_mirror = Oglindă

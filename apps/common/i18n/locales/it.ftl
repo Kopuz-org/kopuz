@@ -2583,6 +2583,7 @@ mac_none = Nessuno
 
 visualizer = Visualizzatore
 visualizer_description = Visualizzatore audio dal vivo opzionale che reagisce alla riproduzione.
+visualizer_needs_motion = Il movimento è disattivato, quindi il visualizzatore è nascosto.
 visualizer_bars = Barre
 visualizer_wave = Onda
 visualizer_mirror = Specchio

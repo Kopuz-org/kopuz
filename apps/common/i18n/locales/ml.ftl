@@ -2596,6 +2596,7 @@ mac_none = ഒന്നുമില്ല
 
 visualizer = വിഷ്വലൈസർ
 visualizer_description = പ്ലേബാക്കിനനുസരിച്ച് പ്രതികരിക്കുന്ന ഐച്ഛിക ലൈവ് ഓഡിയോ വിഷ്വലൈസർ.
+visualizer_needs_motion = ചലനം ഓഫാണ്, അതിനാൽ വിഷ്വലൈസർ മറച്ചിരിക്കുന്നു.
 visualizer_bars = ബാറുകൾ
 visualizer_wave = തരംഗം
 visualizer_mirror = മിറർ

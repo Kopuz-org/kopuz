@@ -2600,6 +2600,7 @@ mac_none = ללא
 
 visualizer = תצוגה חזותית
 visualizer_description = תצוגת שמע חיה אופציונלית המגיבה להשמעה.
+visualizer_needs_motion = התנועה כבויה, ולכן התצוגה החזותית מוסתרת.
 visualizer_bars = עמודות
 visualizer_wave = גל
 visualizer_mirror = מראה

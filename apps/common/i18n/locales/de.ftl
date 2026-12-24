@@ -2606,6 +2606,7 @@ mac_none = Keine Angabe
 
 visualizer = Visualisierung
 visualizer_description = Optionale Live-Audiovisualisierung, die auf die Wiedergabe reagiert.
+visualizer_needs_motion = Bewegung ist aus, daher ist die Visualisierung ausgeblendet.
 visualizer_bars = Balken
 visualizer_wave = Welle
 visualizer_mirror = Spiegel

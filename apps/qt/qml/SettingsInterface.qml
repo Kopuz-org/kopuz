@@ -547,7 +547,7 @@ SettingsPane {
         SettingChoice {
             objectName: "visualizerStyle"
             title: Api.t("visualizer")
-            subtitle: UiPrefs.values.motion === "off" ? Api.t("interface_motion_off") : Api.t("visualizer_description")
+            subtitle: Api.t(UiPrefs.values.motion === "off" ? "visualizer_needs_motion" : "visualizer_description")
             disabled: UiPrefs.values.motion === "off"
             preference: "visualizer"
             options: [

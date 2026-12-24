@@ -2654,6 +2654,7 @@ mac_none = Brak
 
 visualizer = Wizualizator
 visualizer_description = Opcjonalny wizualizator dźwięku na żywo reagujący na odtwarzanie.
+visualizer_needs_motion = Ruch jest wyłączony, więc wizualizator jest ukryty.
 visualizer_bars = Słupki
 visualizer_wave = Fala
 visualizer_mirror = Lustro

@@ -2563,6 +2563,7 @@ mac_none = 无
 
 visualizer = 可视化器
 visualizer_description = 随播放实时响应的可选音频可视化效果。
+visualizer_needs_motion = 动效已关闭，因此可视化器不会显示。
 visualizer_bars = 柱状
 visualizer_wave = 波形
 visualizer_mirror = 镜像

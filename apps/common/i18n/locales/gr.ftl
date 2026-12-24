@@ -2590,6 +2590,7 @@ mac_none = Κανένα
 
 visualizer = Οπτικοποιητής
 visualizer_description = Προαιρετικός ζωντανός οπτικοποιητής ήχου που αντιδρά στην αναπαραγωγή.
+visualizer_needs_motion = Η κίνηση είναι ανενεργή, γι' αυτό ο οπτικοποιητής είναι κρυφός.
 visualizer_bars = Μπάρες
 visualizer_wave = Κύμα
 visualizer_mirror = Καθρέφτης

@@ -2562,6 +2562,7 @@ mac_none = Nincs
 
 visualizer = Vizualizáció
 visualizer_description = Választható élő hangvizualizáció, amely a lejátszásra reagál.
+visualizer_needs_motion = A mozgás ki van kapcsolva, ezért a vizualizáció rejtve van.
 visualizer_bars = Sávok
 visualizer_wave = Hullám
 visualizer_mirror = Tükör

@@ -2565,6 +2565,7 @@ mac_none = 󱤂
 
 visualizer = sitelen kalama
 visualizer_description = sitelen kalama pi wile sina tawa musi.
+visualizer_needs_motion = tawa li pini la sitelen kalama li lukin ala.
 visualizer_bars = palisa
 visualizer_wave = linja tawa
 visualizer_mirror = sama tu

@@ -2654,6 +2654,7 @@ mac_none = بلا
 
 visualizer = المؤثر البصري
 visualizer_description = مؤثر بصري صوتي اختياري يتفاعل مباشرة مع التشغيل.
+visualizer_needs_motion = الحركة متوقفة، لذلك المؤثر البصري مخفي.
 visualizer_bars = أعمدة
 visualizer_wave = موجة
 visualizer_mirror = مرآة

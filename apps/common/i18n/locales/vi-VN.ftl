@@ -2534,6 +2534,7 @@ mac_none = Không có
 
 visualizer = Trình hiển thị sóng nhạc
 visualizer_description = Hiệu ứng sóng nhạc trực tiếp tùy chọn phản ứng theo phát lại.
+visualizer_needs_motion = Chuyển động đang tắt nên trình hiển thị sóng nhạc bị ẩn.
 visualizer_bars = Cột
 visualizer_wave = Sóng
 visualizer_mirror = Đối xứng

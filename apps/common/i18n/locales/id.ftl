@@ -2563,6 +2563,7 @@ mac_none = Tidak ada
 
 visualizer = Visualisator
 visualizer_description = Visualisator audio langsung opsional yang bereaksi terhadap pemutaran.
+visualizer_needs_motion = Gerakan dimatikan, jadi visualisator disembunyikan.
 visualizer_bars = Batang
 visualizer_wave = Gelombang
 visualizer_mirror = Cermin

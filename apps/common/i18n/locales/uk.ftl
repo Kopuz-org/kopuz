@@ -2671,6 +2671,7 @@ mac_none = Немає
 
 visualizer = Візуалізатор
 visualizer_description = Необов'язковий живий аудіовізуалізатор, що реагує на відтворення.
+visualizer_needs_motion = Анімацію вимкнено, тому візуалізатор приховано.
 visualizer_bars = Смуги
 visualizer_wave = Хвиля
 visualizer_mirror = Дзеркало

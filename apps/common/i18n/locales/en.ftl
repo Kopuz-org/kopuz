@@ -2606,6 +2606,7 @@ mac_none = None
 
 visualizer = Visualizer
 visualizer_description = Optional live audio visualizer reacting to playback.
+visualizer_needs_motion = Motion is off, so the visualizer is hidden.
 visualizer_bars = Bars
 visualizer_wave = Wave
 visualizer_mirror = Mirror

@@ -2596,6 +2596,7 @@ mac_none = Nenhum
 
 visualizer = Visualizador
 visualizer_description = Visualizador de áudio em direto opcional que reage à reprodução.
+visualizer_needs_motion = O movimento está desativado, por isso o visualizador está oculto.
 visualizer_bars = Barras
 visualizer_wave = Onda
 visualizer_mirror = Espelho
