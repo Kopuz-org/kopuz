@@ -10,10 +10,12 @@ const LIMITER_KNEE: f64 = 0.944_060_88;
 const LIMITER_CEIL: f64 = 0.999;
 /// Up to 20 parametric bands + 2 Bass/Treble shelves.
 pub const MAX_EQ_STAGES: usize = EQ_MAX_PARAMETRIC_BANDS + 2;
+/// How long a changed curve fades in over the one before it.
+const FADE_SECONDS: f64 = 0.03;
 
 /// Precomputed POD equalizer state passed from the actor thread to the real-time
 /// audio callback so the audio thread never allocates, frees, or scans frequencies.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct PreparedEq {
     pub enabled: bool,
     pub limiter: bool,
@@ -81,10 +83,6 @@ impl Biquad {
         }
     }
 
-    fn set_coefficients(&mut self, coeffs: BiquadCoeffs) {
-        self.coeffs = coeffs;
-    }
-
     fn reset(&mut self) {
         self.z1 = 0.0;
         self.z2 = 0.0;
@@ -124,15 +122,22 @@ impl Stage {
         }
     }
 
-    fn set_coefficients(&mut self, coeffs: BiquadCoeffs) {
-        for filter in &mut self.filters {
-            filter.set_coefficients(coeffs);
-        }
+    fn coeffs(&self) -> BiquadCoeffs {
+        self.filters[0].coeffs
     }
 
-    fn reset(&mut self) {
-        for filter in &mut self.filters {
-            filter.reset();
+    /// Take `coeffs`, going on from `same`, a stage that already ran them on
+    /// `scale` times quieter input, or from silence.
+    fn load(&mut self, coeffs: BiquadCoeffs, same: Option<&Stage>, scale: f64) {
+        for (channel, filter) in self.filters.iter_mut().enumerate() {
+            filter.coeffs = coeffs;
+            match same {
+                Some(same) => {
+                    filter.z1 = same.filters[channel].z1 * scale;
+                    filter.z2 = same.filters[channel].z2 * scale;
+                }
+                None => filter.reset(),
+            }
         }
     }
 
@@ -143,84 +148,132 @@ impl Stage {
     }
 }
 
+/// One whole curve with its own filter memory.
+#[derive(Clone)]
+struct Bank {
+    prepared: PreparedEq,
+    on: bool,
+    stages: Vec<Stage>,
+}
+
+impl Bank {
+    /// Take over `prepared` in place of `previous`. Filters both run keep their
+    /// memory, so a narrow one does not ring up again.
+    fn load(&mut self, prepared: PreparedEq, previous: &Bank) {
+        self.on = prepared.modifies_audio();
+        self.prepared = prepared;
+        let running = match previous.on {
+            true => previous.active(),
+            false => &[],
+        };
+        let scale = prepared.output_gain / previous.prepared.output_gain;
+        for (stage, &coeffs) in self.stages.iter_mut().zip(&prepared.stages) {
+            let same = running.iter().find(|old| old.coeffs() == coeffs);
+            stage.load(coeffs, same, scale);
+        }
+    }
+
+    fn active(&self) -> &[Stage] {
+        &self.stages[..self.prepared.stage_count.min(self.stages.len())]
+    }
+
+    #[inline]
+    fn process(&mut self, channel: usize, sample: f64) -> f64 {
+        if !self.on {
+            return sample;
+        }
+        let mut value = sample * self.prepared.output_gain;
+        for stage in self.stages.iter_mut().take(self.prepared.stage_count) {
+            value = stage.process(channel, value);
+        }
+        if !value.is_finite() {
+            value = 0.0;
+        }
+        if self.prepared.limiter {
+            soft_limit(value)
+        } else {
+            value.clamp(-1.0, 1.0)
+        }
+    }
+}
+
+/// Two banks, so a change fades from the old curve to the new one: swapping
+/// coefficients under live filter memory thumps.
 pub struct Equalizer {
     sample_rate: u32,
     channels: usize,
-    enabled: bool,
-    limiter: bool,
-    stage_count: usize,
-    stages: Vec<Stage>,
-    output_gain: f64,
+    live: Bank,
+    outgoing: Bank,
+    fade_frames: u32,
+    fade_left: u32,
+    /// The latest change, waiting for a running fade to finish.
+    queued: Option<PreparedEq>,
 }
 
 impl Equalizer {
     pub fn new(sample_rate: u32, channels: usize) -> Self {
-        let ch = channels.max(1);
-        // Pre-allocate all MAX_EQ_STAGES up front so apply_prepared never allocates on the audio thread.
-        let stages = (0..MAX_EQ_STAGES)
-            .map(|_| Stage::new(ch, BiquadCoeffs::identity()))
-            .collect();
+        let sample_rate = sample_rate.max(1);
+        let channels = channels.max(1);
+        // Every stage is allocated up front, so the audio thread never allocates.
+        let bank = Bank {
+            prepared: PreparedEq {
+                enabled: false,
+                limiter: true,
+                output_gain: 1.0,
+                stage_count: 0,
+                stages: [BiquadCoeffs::identity(); MAX_EQ_STAGES],
+            },
+            on: false,
+            stages: vec![Stage::new(channels, BiquadCoeffs::identity()); MAX_EQ_STAGES],
+        };
         Self {
-            sample_rate: sample_rate.max(1),
-            channels: ch,
-            enabled: false,
-            limiter: true,
-            stage_count: 0,
-            stages,
-            output_gain: 1.0,
+            sample_rate,
+            channels,
+            live: bank.clone(),
+            outgoing: bank,
+            fade_frames: ((f64::from(sample_rate) * FADE_SECONDS) as u32).max(1),
+            fade_left: 0,
+            queued: None,
         }
     }
 
+    /// Start with `settings`, before any audio: nothing fades.
     pub fn set_settings(&mut self, settings: EqualizerSettings) {
-        let prepared = PreparedEq::from_settings(&settings, self.sample_rate);
-        self.apply_prepared(prepared);
+        self.start(PreparedEq::from_settings(&settings, self.sample_rate));
+        self.fade_left = 0;
     }
 
     /// Real-time safe update: zero heap allocations, frees, or frequency scans.
     pub fn apply_prepared(&mut self, prepared: PreparedEq) {
-        let prev_count = self.stage_count;
-        self.enabled = prepared.enabled;
-        self.limiter = prepared.limiter;
-        self.output_gain = prepared.output_gain;
-        self.stage_count = prepared.stage_count.min(self.stages.len());
-        for (idx, stage) in self.stages.iter_mut().enumerate() {
-            if idx < self.stage_count {
-                stage.set_coefficients(prepared.stages[idx]);
-                if idx >= prev_count {
-                    stage.reset();
-                }
-            } else if idx < prev_count {
-                stage.reset();
-            }
-        }
+        self.queued = (prepared != self.live.prepared).then_some(prepared);
+    }
+
+    fn start(&mut self, prepared: PreparedEq) {
+        std::mem::swap(&mut self.live, &mut self.outgoing);
+        self.live.load(prepared, &self.outgoing);
+        self.fade_left = self.fade_frames;
     }
 
     pub fn process_in_place(&mut self, samples: &mut [f32]) {
-        // Bypass completely when disabled OR completely flat (preserving bit-perfect masters).
-        if !self.enabled || (self.stage_count == 0 && (self.output_gain - 1.0).abs() < 1e-9) {
-            return;
-        }
-        let channels = self.channels.max(1);
-        let gain = self.output_gain;
-        let limiter = self.limiter;
-        let active = &mut self.stages[..self.stage_count];
-
-        for frame in samples.chunks_exact_mut(channels) {
+        for frame in samples.chunks_exact_mut(self.channels) {
+            if self.fade_left == 0 {
+                if let Some(next) = self.queued.take() {
+                    self.start(next);
+                } else if !self.live.on {
+                    // Off or flat: the rest stays bit-exact.
+                    return;
+                }
+            }
+            let outgoing_share = f64::from(self.fade_left) / f64::from(self.fade_frames);
             for (channel, sample) in frame.iter_mut().enumerate() {
-                let mut value = f64::from(*sample) * gain;
-                for stage in active.iter_mut() {
-                    value = stage.process(channel, value);
+                let dry = f64::from(*sample);
+                let mut out = self.live.process(channel, dry);
+                if self.fade_left > 0 {
+                    out += (self.outgoing.process(channel, dry) - out) * outgoing_share;
                 }
-                if !value.is_finite() {
-                    value = 0.0;
-                }
-                let out = if limiter {
-                    soft_limit(value)
-                } else {
-                    value.clamp(-1.0, 1.0)
-                };
                 *sample = out as f32;
             }
+            self.fade_left = self.fade_left.saturating_sub(1);
         }
     }
 }
@@ -244,7 +297,7 @@ fn db_to_linear(db: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::Equalizer;
+    use super::{Equalizer, PreparedEq};
     use config::{EqFilterKind, EqPreset, EqualizerSettings, ParametricBand};
 
     #[test]
@@ -260,6 +313,81 @@ mod tests {
         equalizer.process_in_place(&mut samples);
 
         assert_eq!(samples, original);
+    }
+
+    /// The loudest sample in the 100 ms after `from` changes to `to` under a
+    /// `hz` tone, and the loudest once `to` has settled.
+    fn change(from: EqualizerSettings, to: EqualizerSettings, hz: f64) -> (f32, f32) {
+        let tone = |at: usize| -> Vec<f32> {
+            (at..at + 48_000)
+                .map(|i| (0.25 * (std::f64::consts::TAU * hz * i as f64 / 48_000.0).sin()) as f32)
+                .collect()
+        };
+        let peak = |samples: &[f32]| samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+
+        let mut eq = Equalizer::new(48_000, 1);
+        eq.set_settings(from);
+        let (mut before, mut after) = (tone(0), tone(48_000));
+        eq.process_in_place(&mut before);
+        eq.apply_prepared(PreparedEq::from_settings(&to, 48_000));
+        eq.process_in_place(&mut after);
+        (peak(&after[..4_800]), peak(&after[40_000..]))
+    }
+
+    #[test]
+    fn a_band_leaving_zero_does_not_thump() {
+        let curve = |first: f32| EqualizerSettings {
+            enabled: true,
+            preset: EqPreset::Custom,
+            bands: [first, 0.0, -12.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 12.0],
+            ..Default::default()
+        };
+        let (peak, settled) = change(curve(0.0), curve(0.5), 100.0);
+        assert!(peak < settled * 1.1, "burst of {peak} over {settled}");
+    }
+
+    #[test]
+    fn a_narrow_notch_stays_shut_while_another_band_moves() {
+        let curve = |gain_db: f32| EqualizerSettings {
+            enabled: true,
+            parametric_mode: true,
+            parametric_bands: vec![
+                ParametricBand {
+                    gain_db,
+                    frequency: 8_000.0,
+                    ..Default::default()
+                },
+                ParametricBand {
+                    kind: EqFilterKind::Notch,
+                    frequency: 50.0,
+                    q: 24.0,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        // The band goes flat, so the notch moves up a stage, and the headroom goes with it.
+        let (peak, _) = change(curve(3.0), curve(0.0), 50.0);
+        assert!(peak < 0.005, "the hum came back at {peak}");
+    }
+
+    #[test]
+    fn switching_off_ends_bit_exact() {
+        let on = EqualizerSettings {
+            enabled: true,
+            bass_db: 6.0,
+            ..Default::default()
+        };
+        let mut eq = Equalizer::new(48_000, 2);
+        eq.set_settings(on);
+        eq.apply_prepared(PreparedEq::from_settings(
+            &EqualizerSettings::default(),
+            48_000,
+        ));
+        let mut samples = vec![0.3_f32; 9_600];
+        eq.process_in_place(&mut samples);
+        assert!(samples[0] != 0.3, "it fades rather than steps");
+        assert!(samples[2_880..].iter().all(|s| *s == 0.3));
     }
 
     #[test]
