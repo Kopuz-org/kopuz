@@ -1,46 +1,22 @@
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
-
 const FAILED: &str = "Could not install Soloist. Install it from Spotify or choose browser playback in Spotify settings.";
-const CHANGED: &str =
-    "The Soloist download has changed. Install the latest version from Spotify or update Kopuz.";
-const BUILDS: &[(&str, &str, &str, &str)] = &[
-    (
-        "macos",
-        "aarch64",
-        "osx_arm64.tar.gz",
-        "a22cb9f1d41eaca3da4912fa274fb2add81dbc3170f38262dff2bd5b5c47e97e",
-    ),
-    (
-        "linux",
-        "aarch64",
-        "arm64.tar.gz",
-        "78a50cfb5bb4dbe3cc053fabbd0cef4dbdcc7146dc3eb9cda04dfa1dea7a1921",
-    ),
-    (
-        "linux",
-        "arm",
-        "arm32.tar.gz",
-        "91f5298e4449757cf80217a41e289694b5b9c55bbc9018a1dcde0aaf795d398f",
-    ),
-    (
-        "linux",
-        "x86_64",
-        "x86_64.tar.gz",
-        "d8ef34deea63951466f695521d4f090302b34eeaf6adc339d2420053dbe6007f",
-    ),
-    (
-        "windows",
-        "x86_64",
-        "windows_x86_64.zip",
-        "410cdbe4b15d241d752215ab8608596d9fc408394c2a4b36b38c78b9c668c1c7",
-    ),
+/// Spotify's archives, by OS and architecture. Their addresses name no version and Spotify
+/// publishes no checksums, so a download is trusted for coming from Spotify over HTTPS.
+const BUILDS: &[(&str, &str, &str)] = &[
+    ("macos", "aarch64", "osx_arm64.tar.gz"),
+    ("linux", "aarch64", "arm64.tar.gz"),
+    ("linux", "arm", "arm32.tar.gz"),
+    ("linux", "x86_64", "x86_64.tar.gz"),
+    ("windows", "x86_64", "windows_x86_64.zip"),
 ];
+const MAX_ARCHIVE_BYTES: usize = 40 * 1024 * 1024;
+const MAX_BINARY_BYTES: u64 = 200 * 1024 * 1024;
 
-pub(super) async fn executable() -> Result<PathBuf, &'static str> {
+/// The person's own Soloist, or the one kopuz keeps. `replace` downloads the latest over that one.
+pub(super) async fn executable(replace: bool) -> Result<PathBuf, &'static str> {
     let name = if cfg!(windows) {
         "soloist.exe"
     } else {
@@ -54,20 +30,19 @@ pub(super) async fn executable() -> Result<PathBuf, &'static str> {
     }) {
         return Ok(path);
     }
-    let (_, _, file, hash) = BUILDS
+    let (_, _, file) = BUILDS
         .iter()
-        .find(|(os, arch, _, _)| *os == std::env::consts::OS && *arch == std::env::consts::ARCH)
+        .find(|(os, arch, _)| *os == std::env::consts::OS && *arch == std::env::consts::ARCH)
         .ok_or(
             "Soloist is unavailable on this platform. Choose browser playback or Spotify Connect.",
         )?;
-    let dir = config::flavor::project_dirs()
+    let path = config::flavor::project_dirs()
         .ok_or(FAILED)?
         .data_local_dir()
         .join("soloist")
-        .join(hash);
-    let path = dir.join(name);
-    if !path.is_file() {
-        download(file, hash, &path).await?;
+        .join(name);
+    if replace || !path.is_file() {
+        download(file, &path).await?;
     }
     Ok(path)
 }
@@ -87,9 +62,10 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-async fn download(file: &str, hash: &str, path: &Path) -> Result<(), &'static str> {
+async fn download(file: &str, path: &Path) -> Result<(), &'static str> {
     let mut response = utils::http::builder()
         .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(60))
         .build()
         .map_err(|_| FAILED)?
@@ -102,19 +78,23 @@ async fn download(file: &str, hash: &str, path: &Path) -> Result<(), &'static st
         .map_err(|_| FAILED)?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| FAILED)? {
-        if bytes.len() + chunk.len() > 40 * 1024 * 1024 {
+        if bytes.len() + chunk.len() > MAX_ARCHIVE_BYTES {
             return Err(FAILED);
         }
         bytes.extend_from_slice(&chunk);
-    }
-    if hex::encode(Sha256::digest(&bytes)) != hash {
-        return Err(CHANGED);
     }
     let destination = path.to_owned();
     tokio::task::spawn_blocking(move || unpack(&bytes, &destination))
         .await
         .map_err(|_| FAILED)?
         .map_err(|_| FAILED)
+}
+
+fn copy(from: impl Read, to: &mut std::fs::File) -> std::io::Result<()> {
+    if std::io::copy(&mut from.take(MAX_BINARY_BYTES + 1), to)? > MAX_BINARY_BYTES {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(())
 }
 
 fn unpack(bytes: &[u8], destination: &Path) -> std::io::Result<()> {
@@ -127,15 +107,15 @@ fn unpack(bytes: &[u8], destination: &Path) -> std::io::Result<()> {
     let result = (|| {
         if bytes.starts_with(b"PK") {
             let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-            std::io::copy(&mut archive.by_name("soloist.exe")?, &mut out)?;
+            copy(archive.by_name("soloist.exe")?, &mut out)?;
         } else {
             let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
             for entry in archive.entries()? {
-                let mut entry = entry?;
+                let entry = entry?;
                 if entry.header().entry_type().is_file()
                     && entry.path()?.as_ref() == Path::new("soloist")
                 {
-                    std::io::copy(&mut entry, &mut out)?;
+                    copy(entry, &mut out)?;
                     break;
                 }
             }
@@ -160,7 +140,6 @@ fn unpack(bytes: &[u8], destination: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
 
     #[test]
     fn incomplete_download_never_replaces_installed_player() {
@@ -172,13 +151,34 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
+    #[test]
+    fn a_newer_build_replaces_the_installed_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("soloist");
+        std::fs::write(&dest, b"expired").unwrap();
+        let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(6);
+        header.set_mode(0o755);
+        archive
+            .append_data(&mut header, "soloist", &b"latest"[..])
+            .unwrap();
+        let bytes = archive.into_inner().unwrap().finish().unwrap();
+        unpack(&bytes, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"latest");
+        assert!(cfg!(windows) || is_executable(&dest));
+    }
+
     #[tokio::test]
     #[ignore = "downloads the current desktop archives from Spotify"]
-    async fn official_archives_match_and_extract() {
+    async fn official_archives_extract() {
         let dir = tempfile::tempdir().unwrap();
-        for (_, _, file, hash) in BUILDS {
+        for (_, _, file) in BUILDS {
             let dest = dir.path().join(file).join("binary");
-            download(file, hash, &dest).await.unwrap();
+            download(file, &dest).await.unwrap();
             let mut magic = [0u8; 4];
             std::fs::File::open(dest)
                 .unwrap()

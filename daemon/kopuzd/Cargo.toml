@@ -45,7 +45,7 @@ semver = { workspace = true }
 hex = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_UI_Shell"] }
+windows = { workspace = true, features = ["Win32_UI_Shell", "Win32_System_Threading", "Win32_Foundation"] }
 windows-registry = { workspace = true }
 base64 = { workspace = true }
 

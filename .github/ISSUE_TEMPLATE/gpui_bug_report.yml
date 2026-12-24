@@ -1,0 +1,120 @@
+name: GPUI desktop bug report
+description: Report a reproducible problem in the GPUI desktop app
+title: "[GPUI]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report problems specific to the GPUI desktop app here. For Android issues use the Android bug report template. Include logs, screenshots, and exact steps; see the [AI policy](https://github.com/Kopuz-org/kopuz/blob/master/CONTRIBUTING.md#ai-policy).
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+      placeholder: When I..., the desktop app...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the exact steps needed to trigger the issue.
+      placeholder: |
+        1. Open...
+        2. Click...
+        3. Play...
+        4. See error...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Desktop platform
+      options:
+        - Linux desktop
+        - Windows desktop
+        - macOS desktop
+        - Flatpak
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: package
+    attributes:
+      label: Install source
+      options:
+        - Release build
+        - Nightly build
+        - Flatpak
+        - AUR
+        - Nix
+        - Built from source
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Kopuz version
+      description: App version, commit hash, or "latest git".
+      placeholder: v0.x.y, nightly, or commit hash
+    validations:
+      required: true
+
+  - type: input
+    id: compositor
+    attributes:
+      label: Display server or compositor
+      description: Wayland, X11, or compositor on Linux; leave blank on Windows and macOS.
+      placeholder: Wayland (KWin), X11 (i3), etc.
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Music source
+      options:
+        - Local library
+        - Jellyfin
+        - Subsonic / Navidrome
+        - YouTube Music
+        - SoundCloud
+        - Spotify
+        - Bandcamp / Clippsly
+        - Multiple / mixed
+        - Other
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or console output
+      description: Paste terminal output or logs from Settings -> Logs -> Export logs.
+      render: shell
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or recordings
+      description: Required for visual or audio bugs. Drag and drop images or videos here.
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Include related settings, window mode, file formats, or anything else relevant.
+
+  - type: checkboxes
+    id: ai_usage
+    attributes:
+      label: AI usage
+      options:
+        - label: I used an LLM to write this issue.

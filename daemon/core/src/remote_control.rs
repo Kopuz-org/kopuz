@@ -627,6 +627,7 @@ async fn apply_jellyfin_command(
                 let _ = session
                     .player_command(PlayerCommand::Seek {
                         position_ms: ticks / 10_000,
+                        expected_token: None,
                     })
                     .await;
             }
@@ -661,6 +662,7 @@ fn map_playstate(
         JellyfinPlaystateCommand::PreviousTrack => PlayerCommand::Previous,
         JellyfinPlaystateCommand::Seek => PlayerCommand::Seek {
             position_ms: seek_position_ticks? / 10_000,
+            expected_token: None,
         },
     })
 }
@@ -1113,7 +1115,8 @@ mod tests {
         assert_eq!(
             map_playstate(JellyfinPlaystateCommand::Seek, Some(123_450_000)),
             Some(PlayerCommand::Seek {
-                position_ms: 12_345
+                position_ms: 12_345,
+                expected_token: None,
             })
         );
         assert_eq!(

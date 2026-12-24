@@ -2,6 +2,7 @@
 
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -142,6 +143,7 @@ internal fun KopuzNowPlaying(
     val shuffle = player?.queue?.shuffle == true
     val loop = player?.queue?.loop ?: LoopMode.LOOP_MODE_NONE
     var pane by remember { mutableStateOf<Pane?>(null) }
+    BackHandler(enabled = pane != null) { pane = null }
     val view by viewModel.config.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -191,7 +193,7 @@ internal fun KopuzNowPlaying(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             ) {
-                QuietButton(Icons.Rounded.Shuffle, t("shuffle"), onClick = { haptics.toggle(!shuffle); viewModel.toggleShuffle() }, glyph = 20.dp, lit = shuffle)
+                QuietButton(Icons.Rounded.Shuffle, t("shuffle"), onClick = { haptics.toggle(!shuffle); viewModel.toggleShuffle() }, glyph = 20.dp, lit = shuffle, toggleable = true)
                 QuietButton(Icons.Rounded.SkipPrevious, t("previous_track"), onClick = { haptics.tick(); viewModel.previous() }, size = 56.dp, glyph = 28.dp)
                 QuietButton(
                     if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -214,17 +216,18 @@ internal fun KopuzNowPlaying(
                     glyph = 20.dp,
                     lit = loop != LoopMode.LOOP_MODE_NONE,
                     dot = loop == LoopMode.LOOP_MODE_QUEUE,
+                    toggleable = true,
                 )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
                 QuietButton(Icons.AutoMirrored.Rounded.QueueMusic, t("up_next"), onClick = {
                     haptics.tick()
                     pane = if (pane == Pane.Queue) null else Pane.Queue
-                }, glyph = 20.dp, lit = pane == Pane.Queue)
+                }, glyph = 20.dp, lit = pane == Pane.Queue, toggleable = true)
                 QuietButton(Icons.Rounded.Lyrics, t("lyrics"), onClick = {
                     haptics.tick()
                     pane = if (pane == Pane.Lyrics) null else Pane.Lyrics
-                }, glyph = 20.dp, lit = pane == Pane.Lyrics)
+                }, glyph = 20.dp, lit = pane == Pane.Lyrics, toggleable = true)
             }
         }
     }
@@ -261,6 +264,7 @@ private fun Stage(track: TrackInfo, cover: CoverLoader, favorite: Boolean, viewM
                     tone = Tone.Soft,
                     lit = favorite,
                     dot = false,
+                    toggleable = true,
                 )
             }
         }
@@ -273,7 +277,7 @@ private fun ThinSeek(track: TrackInfo, playhead: StateFlow<Playhead>, onSeek: (L
     val position = rememberPosition(playhead)
     val seconds by rememberSeconds(position)
     val duration = track.durationMs.coerceAtLeast(1)
-    var scrub by remember { mutableStateOf<Float?>(null) }
+    var scrub by remember(track.key) { mutableStateOf<Float?>(null) }
     val seekable = track.seekable && track.hasDurationMs()
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
@@ -282,7 +286,7 @@ private fun ThinSeek(track: TrackInfo, playhead: StateFlow<Playhead>, onSeek: (L
     val fill = MaterialTheme.colorScheme.onSurface
     val rest = wash(Wash.ACTIVE)
     val slider = remember { SliderState() }
-    LaunchedEffect(slider, duration) {
+    LaunchedEffect(slider, duration, track.key) {
         snapshotFlow { scrub ?: (position.value.toFloat() / duration).coerceIn(0f, 1f) }.collect { slider.value = it }
     }
     val clock = TextStyle(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFeatureSettings = "tnum")

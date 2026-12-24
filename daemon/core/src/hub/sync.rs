@@ -119,17 +119,23 @@ impl HubSyncService {
 
     pub async fn status(&self) -> Result<HubSyncStatus, ApiError> {
         let enabled = self.hub.is_sync_enabled();
-        let pending_ops = self.db.hub_sync_pending_count().await.unwrap_or(0);
-        let (last_server_seq, last_synced_at_unix) =
+        let (pending_ops, last_server_seq, last_synced_at_unix) =
             if let Some(user_id) = self.hub.current_user_id() {
                 let url = self.hub.hub_url().await;
-                self.db
+                let pending = self
+                    .db
+                    .hub_sync_pending_count(&user_id, &url)
+                    .await
+                    .unwrap_or(0);
+                let (seq, synced) = self
+                    .db
                     .hub_sync_cursor(&user_id, &url)
                     .await
                     .map(|c| (c.last_server_seq, c.last_synced_at))
-                    .unwrap_or((0, 0))
+                    .unwrap_or((0, 0));
+                (pending, seq, synced)
             } else {
-                (0, 0)
+                (0, 0, 0)
             };
         let (connected, syncing, last_error) =
             self.with_state(|s| (s.connected, s.syncing, s.last_error.clone()));
@@ -149,7 +155,7 @@ impl HubSyncService {
     /// queued, key by key, so what an inbound op wrote meanwhile stays and a
     /// change that failed to queue is found again next time.
     pub async fn capture_local_changes(&self) -> Result<usize, ApiError> {
-        let Some(user_id) = self.hub.current_user_id() else {
+        let Ok((user_id, account_key)) = self.hub.account_key_snapshot() else {
             return Ok(0);
         };
         let hub_url = self.hub.hub_url().await;
@@ -200,6 +206,7 @@ impl HubSyncService {
 
         let now_ms = unix_now_ms();
         let now_secs = unix_now_secs();
+        let key_fingerprint = crypto::account_key_fingerprint(&account_key);
         let mut enqueued = 0usize;
 
         for track_key in fav_added {
@@ -216,7 +223,15 @@ impl HubSyncService {
             })
             .map_err(|e| ApiError::internal(format!("encoding favorite op: {e}")))?;
             self.db
-                .hub_sync_enqueue_op(&user_id, &hub_url, NS_FAVORITES, now_ms, &payload, now_secs)
+                .hub_sync_enqueue_op(
+                    &user_id,
+                    &hub_url,
+                    NS_FAVORITES,
+                    now_ms,
+                    &payload,
+                    now_secs,
+                    &key_fingerprint,
+                )
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing favorite op: {e}")))?;
             self.with_state(|state| {
@@ -243,7 +258,15 @@ impl HubSyncService {
             })
             .map_err(|e| ApiError::internal(format!("encoding unfavorite op: {e}")))?;
             self.db
-                .hub_sync_enqueue_op(&user_id, &hub_url, NS_FAVORITES, now_ms, &payload, now_secs)
+                .hub_sync_enqueue_op(
+                    &user_id,
+                    &hub_url,
+                    NS_FAVORITES,
+                    now_ms,
+                    &payload,
+                    now_secs,
+                    &key_fingerprint,
+                )
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing unfavorite op: {e}")))?;
             self.with_state(|state| {
@@ -276,6 +299,7 @@ impl HubSyncService {
                     now_ms,
                     &payload,
                     now_secs,
+                    &key_fingerprint,
                 )
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing play op: {e}")))?;
@@ -294,10 +318,11 @@ impl HubSyncService {
     pub async fn import_account_key(
         &self,
         code: String,
+        replace: bool,
     ) -> Result<api::HubAccountKeyStatus, ApiError> {
         let _guard = self.sync_lock.lock().await;
         let previous = self.hub.account_key();
-        let result = self.hub.import_account_key(code).await?;
+        let result = self.hub.import_account_key(code, replace).await?;
         if previous != self.hub.account_key() {
             self.with_state(|s| s.replay_for = self.hub.current_user_id());
         }
@@ -352,17 +377,31 @@ impl HubSyncService {
     }
 
     async fn push_pending(&self) -> Result<(), ApiError> {
-        let (user_id, key) = self.hub.e2ee_key(SYNC_DOMAIN)?;
+        let (user_id, account_key) = self.hub.account_key_snapshot()?;
+        let key = crypto::derive_domain_key(&account_key, SYNC_DOMAIN);
+        let fingerprint = crypto::account_key_fingerprint(&account_key);
+        let hub_url = self.hub.hub_url().await;
         let (device_id, _, _, _) = self.hub.ensure_device_identity().await?;
 
         loop {
-            let pending = self
+            let mut pending = self
                 .db
-                .hub_sync_pending_ops(PUSH_BATCH_LIMIT)
+                .hub_sync_pending_ops(&user_id, &hub_url, PUSH_BATCH_LIMIT)
                 .await
                 .map_err(|e| ApiError::internal(format!("reading sync outbox: {e}")))?;
             if pending.is_empty() {
                 return Ok(());
+            }
+            let matching = pending
+                .iter()
+                .take_while(|op| op.key_fingerprint == fingerprint)
+                .count();
+            pending.truncate(matching);
+            if pending.is_empty() {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "pending sync changes were queued with a different encryption key; restore the original recovery code before syncing",
+                ));
             }
 
             let max_client_seq = pending.last().map(|op| op.client_seq).unwrap_or_default();
@@ -394,7 +433,7 @@ impl HubSyncService {
                 .await?;
 
             self.db
-                .hub_sync_ack_outbox(max_client_seq)
+                .hub_sync_ack_outbox(&user_id, &hub_url, max_client_seq)
                 .await
                 .map_err(|e| ApiError::internal(format!("acking sync outbox: {e}")))?;
         }
@@ -494,14 +533,21 @@ impl HubSyncService {
         op: &EncryptedOp,
     ) -> Result<(), ApiError> {
         let aad = op_aad(user_id, &op.namespace, &op.device_id, op.client_seq);
-        let payload: SyncOpPayload =
-            match crypto::decrypt_json(key, &aad, &op.ciphertext, &op.nonce) {
-                Ok(payload) => payload,
-                Err(error) => {
-                    tracing::debug!(%error, seq = op.server_seq, "skipping undecryptable sync op");
-                    return Ok(());
-                }
-            };
+        let plaintext = match crypto::decrypt_bytes(key, &aad, &op.ciphertext, &op.nonce) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                // Skip undecryptable ops so a mixed-key op never wedges the sync cursor for compatible ops.
+                tracing::warn!(%error, seq = op.server_seq, "skipping sync op that did not decrypt with this key");
+                return Ok(());
+            }
+        };
+        let payload: SyncOpPayload = match serde_json::from_slice(&plaintext) {
+            Ok(payload) => payload,
+            Err(error) => {
+                tracing::debug!(%error, seq = op.server_seq, "skipping undecodable sync op payload");
+                return Ok(());
+            }
+        };
         match payload {
             SyncOpPayload::FavoriteSet {
                 source,
@@ -1106,7 +1152,7 @@ mod tests {
         first.profile.get().unwrap().sync(&first.hub).await.unwrap();
         let nonce = server.store.lock().await.snapshot.nonce.clone();
         let target = second.profile.get().unwrap();
-        second.hub.save_account_key(&[2; 32]).await.unwrap();
+        second.hub.save_account_key(&[2; 32], true).await.unwrap();
         let error = target.sync(&second.hub).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::Conflict);
         assert!(
@@ -1119,10 +1165,68 @@ mod tests {
             .await
             .unwrap();
         let code = first.hub.export_account_key().await.unwrap();
-        second.import_account_key(code).await.unwrap();
+        second.import_account_key(code, true).await.unwrap();
         target.sync(&second.hub).await.unwrap();
         check_profile(&second, &sources).await;
         assert_eq!(server.store.lock().await.snapshot.nonce, nonce);
+    }
+
+    #[tokio::test]
+    async fn a_plugin_that_fails_to_restore_stays_in_the_shared_profile() {
+        let server = MockSyncServer::default();
+        let url = serve_sync(server.clone()).await;
+        let (_dir, _db, phone) = build_device(&url, "phone").await;
+        let (user, key) = phone.hub.e2ee_key("gpui-profile-v1").unwrap();
+        let aad = format!("gpui-profile-v1:{user}");
+        let shared = serde_json::json!({
+            "settings": {}, "themes": {}, "layout": {}, "providers": [],
+            "plugins": { "missing.plugin": ["example.org"] },
+        });
+        let (ciphertext, nonce) = crypto::encrypt_json(&key, aad.as_bytes(), &shared).unwrap();
+        server.store.lock().await.snapshot = SnapshotResponse {
+            found: true,
+            meta: Some(SnapshotMeta {
+                kind: "gpui-profile-v1".into(),
+                device_id: "desktop".into(),
+                key_version: 1,
+                ..Default::default()
+            }),
+            ciphertext,
+            nonce,
+        };
+        let sources = crate::SourceService::new(
+            phone.db.clone(),
+            phone.session.clone(),
+            phone.hub.config.clone(),
+            phone.session.sources(),
+        );
+        let prefs = crate::PrefsService::new(phone.db.clone(), phone.session.clone());
+        // An index that does not exist, so the install fails without the network.
+        let plugins = crate::PluginService::new("file:///nonexistent/kopuz-index.json".into());
+        phone.attach_profile(crate::hub::profile::ProfileSync::new(
+            prefs,
+            sources,
+            Arc::new(plugins),
+        ));
+        let profile = phone.profile.get().unwrap();
+        profile.sync(&phone.hub).await.unwrap();
+
+        phone
+            .hub
+            .config
+            .edit(vec![config::SettingsEdit::Ui(config::UiEdit::Theme(
+                "ocean".into(),
+            ))])
+            .await
+            .unwrap();
+        profile.sync(&phone.hub).await.unwrap();
+
+        let uploaded = server.store.lock().await.snapshot.clone();
+        assert_eq!(uploaded.meta.unwrap().device_id, "phone");
+        let value: serde_json::Value =
+            crypto::decrypt_json(&key, aad.as_bytes(), &uploaded.ciphertext, &uploaded.nonce)
+                .unwrap();
+        assert_eq!(value["plugins"]["missing.plugin"][0], "example.org");
     }
 
     async fn serve_sync(server: MockSyncServer) -> String {
@@ -1161,6 +1265,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mixed_keys_allow_the_oldest_batch_to_drain() {
+        let server = MockSyncServer::default();
+        let store = server.store.clone();
+        let url = serve_sync(server).await;
+        let (_dir, db, sync) = build_device(&url, "device-a").await;
+        let (user, key) = sync.hub.account_key_snapshot().unwrap();
+        for fingerprint in [crypto::account_key_fingerprint(&key), "another-key".into()] {
+            db.hub_sync_enqueue_op(&user, &url, NS_FAVORITES, 1, "{}", 1, &fingerprint)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            sync.push_pending().await.unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        assert_eq!(store.lock().await.ops.len(), 1);
+        let remaining = db.hub_sync_pending_ops(&user, &url, 10).await.unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].key_fingerprint, "another-key");
+    }
+
+    #[tokio::test]
     async fn e2ee_sync_pushes_ciphertext_and_converges_on_peer_device() {
         let server = MockSyncServer::default();
         let store = server.store.clone();
@@ -1193,7 +1319,7 @@ mod tests {
             );
         }
 
-        sync_b.hub.save_account_key(&[2; 32]).await.unwrap();
+        sync_b.hub.save_account_key(&[2; 32], true).await.unwrap();
         sync_b.pull_all().await.unwrap();
         assert!(
             !db_b
@@ -1202,7 +1328,7 @@ mod tests {
                 .unwrap()
         );
         let code = sync_a.hub.export_account_key().await.unwrap();
-        sync_b.import_account_key(code).await.unwrap();
+        sync_b.import_account_key(code, true).await.unwrap();
 
         // Device B pulls, decrypts, and applies the favorite locally.
         let status_b = sync_b.sync_now().await.expect("sync b");

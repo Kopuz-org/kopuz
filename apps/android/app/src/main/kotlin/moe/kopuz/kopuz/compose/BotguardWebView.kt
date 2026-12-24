@@ -27,6 +27,8 @@ object BotguardWebView {
     private val main = Handler(Looper.getMainLooper())
     private val pending = ConcurrentHashMap<Int, CompletableFuture<String>>()
     private val ids = AtomicInteger()
+    // The calls handed to the current page. A reset fails these only: a call queued after it belongs to the next page.
+    private val sent = ConcurrentHashMap.newKeySet<Int>()
 
     // Main thread only.
     private var view: WebView? = null
@@ -51,6 +53,7 @@ object BotguardWebView {
             "e => $BRIDGE.fail($id, String((e && e.stack) || e)))"
         main.post {
             try {
+                sent.add(id)
                 evaluate(script)
             } catch (error: Throwable) {
                 // No WebView, or one mid-update: fail this call rather than the main thread.
@@ -64,6 +67,7 @@ object BotguardWebView {
             "-" + ((error.cause ?: error).message ?: error.toString())
         } finally {
             pending.remove(id)
+            sent.remove(id)
         }
     }
 
@@ -79,6 +83,13 @@ object BotguardWebView {
         view = null
         loaded = false
         queued.clear()
+        failSent(IllegalStateException("the BotGuard WebView was reset"))
+    }
+
+    // Main thread only.
+    private fun failSent(error: Exception) {
+        sent.toList().forEach { id -> pending[id]?.completeExceptionally(error) }
+        sent.clear()
     }
 
     private fun evaluate(script: String) {
@@ -106,8 +117,7 @@ object BotguardWebView {
                     view = null
                     loaded = false
                     queued.clear()
-                    val gone = IllegalStateException("the BotGuard renderer went away")
-                    pending.values.forEach { it.completeExceptionally(gone) }
+                    failSent(IllegalStateException("the BotGuard renderer went away"))
                 }
                 page.destroy()
                 return true

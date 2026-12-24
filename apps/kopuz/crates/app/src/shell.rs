@@ -191,6 +191,9 @@ pub struct Shell {
     toasts_at: (Pixels, bool),
     // Painted bounds of `content_frame` so wheel events in its side margins forward into the page.
     page_frame_bounds: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
+    log_consent_open: bool,
+    // Read by the open dialog while the shell renders, when the shell itself cannot be read.
+    log_consent_saving: std::rc::Rc<std::cell::Cell<bool>>,
     // On its own timer: GPUI only renders on a change, and an idle app is when covers want releasing.
     _heartbeat: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -392,6 +395,8 @@ impl Shell {
             phone_bar: now_playing::has_content(cx),
             toasts_at: (px(0.), false),
             page_frame_bounds: std::rc::Rc::new(std::cell::Cell::new(gpui_kit::Bounds::default())),
+            log_consent_open: false,
+            log_consent_saving: std::rc::Rc::default(),
             _heartbeat: Self::heartbeat(window, cx),
             _subscriptions: subscriptions,
         }
@@ -769,6 +774,7 @@ impl Render for Shell {
             let first_run = self.render_first_run(window, cx);
             return framed(first_run, true, window, cx);
         }
+        self.maybe_prompt_log_consent(window, cx);
         // The guide's focused button leaves with it, and with nothing focused no shortcut fires.
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
@@ -1059,6 +1065,165 @@ impl Render for Shell {
         // Compact has no top bar to drag the window by.
         framed(shell, compact, window, cx)
     }
+}
+
+impl Shell {
+    /// Prompt once after launch or update when the user has not chosen a log-collection preference yet.
+    fn maybe_prompt_log_consent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::WindowExt as _;
+        if self.log_consent_open || !self.connection.read(cx).is_connected() {
+            return;
+        }
+        let config = ConfigModel::global(cx).read(cx);
+        if !config.is_loaded() || config.is_saving() {
+            return;
+        }
+        if config.config().system.log_collection_enabled.is_some()
+            || config.is_locked("log_collection_enabled")
+        {
+            return;
+        }
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        self.log_consent_open = true;
+        let saving = self.log_consent_saving.clone();
+        let shell = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            open_log_consent_dialog(shell, saving, window, cx);
+        });
+    }
+}
+
+fn save_log_consent(
+    enabled: bool,
+    shell: gpui_kit::WeakEntity<Shell>,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    use gpui_kit::component::WindowExt as _;
+    let started = shell
+        .update(cx, |this, cx| {
+            if !this.log_consent_open || this.log_consent_saving.get() {
+                return false;
+            }
+            this.log_consent_saving.set(true);
+            cx.notify();
+            true
+        })
+        .unwrap_or(false);
+    if !started {
+        return;
+    }
+    let edit =
+        config::SettingsEdit::System(config::SystemEdit::LogCollectionEnabled(Some(enabled)));
+    let call =
+        link::Link::global(cx).call(move |api| async move { api.edit_config(vec![edit]).await });
+    window
+        .spawn(cx, async move |cx| match call.await {
+            Ok(report) => {
+                let outcome = report.outcomes.first().cloned();
+                let settled = matches!(
+                    outcome,
+                    Some(api::EditOutcome::Applied | api::EditOutcome::Locked)
+                );
+                let _ = cx.update(|window, cx| {
+                    ConfigModel::global(cx).update(cx, |model, cx| model.adopt(report.view, cx));
+                    let should_close = shell
+                        .update(cx, |this, cx| {
+                            this.log_consent_saving.set(false);
+                            let was_open = this.log_consent_open;
+                            if settled {
+                                this.log_consent_open = false;
+                            }
+                            cx.notify();
+                            settled && was_open
+                        })
+                        .unwrap_or(false);
+                    if should_close {
+                        window.close_dialog(cx);
+                    } else if let Some(api::EditOutcome::Invalid { reason }) = outcome {
+                        store::Notices::error(reason, cx);
+                    }
+                });
+            }
+            Err(error) => {
+                let _ = cx.update(|_, cx| {
+                    let _ = shell.update(cx, |this, cx| {
+                        this.log_consent_saving.set(false);
+                        cx.notify();
+                    });
+                    store::Notices::failed(&error, cx);
+                });
+            }
+        })
+        .detach();
+}
+
+fn open_log_consent_dialog(
+    shell: gpui_kit::WeakEntity<Shell>,
+    saving: std::rc::Rc<std::cell::Cell<bool>>,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    use components::format::t;
+    use gpui_kit::component::Disableable as _;
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+    use gpui_kit::component::dialog::{DialogDescription, DialogFooter};
+
+    window.open_dialog(cx, move |dialog, window, cx| {
+        let viewport = window.viewport_size();
+        let width = components::dialogs::DialogSize::Form
+            .width()
+            .min((viewport.width - px(32.)).max(px(0.)));
+        let top = if components::phone::is_compact(cx) {
+            theme::mobile::safe_insets(cx).top + px(16.)
+        } else {
+            ((viewport.height - px(260.)) * 0.42).max(px(72.))
+        };
+        let saving = saving.get();
+        let shell_decline = shell.clone();
+        let shell_accept = shell.clone();
+        let shell_close = shell.clone();
+        dialog
+            .title(t("log_collection_prompt_title"))
+            .close_button(false)
+            .overlay_closable(false)
+            .margin_top(top)
+            .w(width)
+            .on_close(move |_, _, cx| {
+                let _ = shell_close.update(cx, |this, cx| {
+                    this.log_consent_open = false;
+                    this.log_consent_saving.set(false);
+                    cx.notify();
+                });
+            })
+            .child(DialogDescription::new().child(t("log_collection_prompt_body")))
+            .footer(
+                DialogFooter::new()
+                    .gap_2()
+                    .child(components::phone::touch_height(
+                        Button::new("log-consent-decline")
+                            .label(t("log_collection_keep_disabled"))
+                            .disabled(saving)
+                            .on_click(move |_, window, cx| {
+                                save_log_consent(false, shell_decline.clone(), window, cx);
+                            }),
+                        cx,
+                    ))
+                    .child(components::phone::touch_height(
+                        Button::new("log-consent-accept")
+                            .with_variant(ButtonVariant::Primary)
+                            .label(t("log_collection_enable"))
+                            .disabled(saving)
+                            .on_click(move |_, window, cx| {
+                                save_log_consent(true, shell_accept.clone(), window, cx);
+                            }),
+                        cx,
+                    )),
+            )
+    });
 }
 
 /// Wraps `content_frame(cx)` so wheel events in the empty side margins outside

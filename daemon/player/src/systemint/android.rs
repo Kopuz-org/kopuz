@@ -502,6 +502,7 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_now_playing(
     title: &str,
     artist: &str,
@@ -509,6 +510,7 @@ pub fn update_now_playing(
     duration: f64,
     position: f64,
     playing: bool,
+    speed: f32,
     artwork_path: Option<&str>,
 ) {
     init();
@@ -541,7 +543,7 @@ pub fn update_now_playing(
         env.call_static_method(
             &class,
             "updateNowPlaying",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZLjava/lang/String;)V",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZFLjava/lang/String;)V",
             &[
                 JValue::Object(&activity),
                 JValue::Object(&j_title),
@@ -550,6 +552,7 @@ pub fn update_now_playing(
                 JValue::Long(duration_ms),
                 JValue::Long(position_ms),
                 JValue::Bool(playing as u8),
+                JValue::Float(speed),
                 JValue::Object(j_art),
             ],
         )?

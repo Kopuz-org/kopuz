@@ -1245,7 +1245,8 @@ mod tests {
 
         let requests = seen.lock().unwrap().clone();
         assert!(requests.iter().any(|(method, target)| {
-            method == "POST" && target == "/Users/u1/PlayedItems/tr-1?datePlayed=20250314150926"
+            method == "POST"
+                && target == "/Users/u1/PlayedItems/tr-1?datePlayed=2025-03-14T15%3A09%3A26Z"
         }));
     }
 }

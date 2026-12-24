@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -148,11 +149,14 @@ fun HomeScreen(
     val source = sources.firstOrNull { it.active }
     var data by remember(source?.id) { mutableStateOf<HomeData?>(null) }
     var loadingMore by remember { mutableStateOf(false) }
+    var moreFailed by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     LaunchedEffect(reload, library.loading, library.tracks.size, source?.id, capabilities) {
+        loadingMore = false
+        moreFailed = false
         if (library.loading) return@LaunchedEffect
         val catalog = async { if (capabilities.discover) viewModel.catalog() else null }
         val history = async {
@@ -186,10 +190,18 @@ fun HomeScreen(
         loadingMore = true
         scope.launch {
             val page = viewModel.catalog(cursor)
-            data = home.copy(
-                shelves = home.shelves + page?.shelvesList.orEmpty(),
-                continuation = page?.takeIf { it.hasContinuation() }?.continuation,
-            )
+            if (data?.continuation != cursor) {
+                loadingMore = false
+                return@launch
+            }
+            if (page != null) {
+                data = home.copy(
+                    shelves = home.shelves + page.shelvesList,
+                    continuation = page.takeIf { it.hasContinuation() }?.continuation,
+                )
+            } else {
+                moreFailed = true
+            }
             loadingMore = false
         }
     }
@@ -251,7 +263,11 @@ fun HomeScreen(
             Centered(padding) { LoadingIndicator() }
             return@Scaffold
         }
-        val empty = home.recent.isEmpty() && home.added.isEmpty() && home.shelves.isEmpty() && home.history.isEmpty()
+        val discoverEmpty = home.discover.let { rows ->
+            rows == null || (rows.mixesCount == 0 && rows.neverPlayedCount == 0 && rows.forgottenFavoritesCount == 0)
+        }
+        val empty = home.recent.isEmpty() && home.added.isEmpty() && home.shelves.isEmpty() &&
+            home.history.isEmpty() && discoverEmpty
         if (empty && capabilities.pagesCount == 0) {
             if (library.tracks.isEmpty()) {
                 Centered(padding) { Message(t("add_music_to_get_started"), null) }
@@ -326,8 +342,14 @@ fun HomeScreen(
                 }
                 if (home.continuation != null) {
                     item(key = "more") {
-                        LaunchedEffect(home.continuation) { more() }
-                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+                        if (moreFailed) {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = { moreFailed = false; more() }) { Text(t("retry")) }
+                            }
+                        } else {
+                            LaunchedEffect(home.continuation) { more() }
+                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+                        }
                     }
                 }
             }
@@ -580,8 +602,18 @@ fun CatalogScreen(
     onBack: () -> Unit,
 ) {
     var detail by remember(item.kind, item.id) { mutableStateOf<CatalogDetail?>(null) }
-    LaunchedEffect(item.kind, item.id) { detail = viewModel.catalogDetail(item.kind, item.id) }
     var loadingMore by remember { mutableStateOf(false) }
+    var moreFailed by remember { mutableStateOf(false) }
+    var loadFailed by remember(item.kind, item.id) { mutableStateOf(false) }
+    var attempt by remember(item.kind, item.id) { mutableIntStateOf(0) }
+    var actionSeq by remember(item.kind, item.id) { mutableIntStateOf(0) }
+    LaunchedEffect(item.kind, item.id, attempt) {
+        loadingMore = false
+        moreFailed = false
+        loadFailed = false
+        detail = viewModel.catalogDetail(item.kind, item.id)
+        loadFailed = detail == null
+    }
     var menu by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -592,9 +624,13 @@ fun CatalogScreen(
         if (!page.hasContinuation() || loadingMore) return
         loadingMore = true
         scope.launch {
-            viewModel.fetch { catalogPage(item.kind, item.id, page.continuation) }?.let { next ->
-                detail = page.toBuilder().addAllTracks(next.tracksList).addAllShelves(next.shelvesList)
-                    .apply { if (next.hasContinuation()) setContinuation(next.continuation) else clearContinuation() }.build()
+            val fetched = viewModel.fetch { catalogPage(item.kind, item.id, page.continuation) }
+            val current = detail
+            if (fetched != null && current != null && current.hasContinuation() && current.continuation == page.continuation) {
+                detail = current.toBuilder().addAllTracks(fetched.tracksList).addAllShelves(fetched.shelvesList)
+                    .apply { if (fetched.hasContinuation()) setContinuation(fetched.continuation) else clearContinuation() }.build()
+            } else if (fetched == null && current != null && current.hasContinuation() && current.continuation == page.continuation) {
+                moreFailed = true
             }
             loadingMore = false
         }
@@ -602,7 +638,11 @@ fun CatalogScreen(
     fun act(next: CatalogActions, block: suspend moe.kopuz.kopuz.compose.Daemon.() -> Unit) {
         val page = detail ?: return
         detail = page.toBuilder().setActions(next).build()
-        viewModel.command(block)
+        val seq = ++actionSeq
+        // Undo only this action, and only while no later one has been taken; the rest of the page stays.
+        viewModel.command(onFailure = {
+            if (seq == actionSeq) detail = detail?.toBuilder()?.setActions(page.actions)?.build() ?: detail
+        }) { block() }
     }
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -669,7 +709,9 @@ fun CatalogScreen(
     ) { padding ->
         val page = detail
         if (page == null) {
-            Centered(padding) { LoadingIndicator() }
+            Centered(padding) {
+                if (loadFailed) TextButton(onClick = { attempt++ }) { Text(t("retry")) } else LoadingIndicator()
+            }
             return@Scaffold
         }
         val tracks = page.tracksList
@@ -720,8 +762,14 @@ fun CatalogScreen(
             }
             if (page.hasContinuation()) {
                 item(key = "more") {
-                    LaunchedEffect(page.continuation) { more() }
-                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+                    if (moreFailed) {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            TextButton(onClick = { moreFailed = false; more() }) { Text(t("retry")) }
+                        }
+                    } else {
+                        LaunchedEffect(page.continuation) { more() }
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+                    }
                 }
             }
         }

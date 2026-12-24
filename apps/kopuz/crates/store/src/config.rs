@@ -269,7 +269,7 @@ impl ConfigModel {
     }
 
     /// Take the daemon's view, unless an older one lost the race, keeping every unanswered edit on top.
-    fn adopt(&mut self, view: ConfigView, cx: &mut Context<Self>) {
+    pub fn adopt(&mut self, view: ConfigView, cx: &mut Context<Self>) {
         if self.loaded && view.revision < self.view.revision {
             return;
         }
