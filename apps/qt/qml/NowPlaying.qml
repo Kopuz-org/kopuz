@@ -119,6 +119,8 @@ Rectangle {
     Loader {
         id: sheetVisualizer
         objectName: "sheetVisualizer"
+        // onLeft is already the physical side.
+        LayoutMirroring.enabled: false
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom

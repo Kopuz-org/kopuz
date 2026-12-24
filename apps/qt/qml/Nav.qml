@@ -661,7 +661,7 @@ QtObject {
 
     function visualizerMenu() {
         const current = UiPrefs.values.visualizer
-        const locked = UiPrefs.locked("visualizer")
+        const locked = UiPrefs.locked("visualizer") || UiPrefs.values.motion === "off"
         return [
             { value: "off", label: Api.t("disabled") },
             { value: "bars", label: Api.t("visualizer_bars") },

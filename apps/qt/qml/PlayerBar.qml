@@ -70,7 +70,7 @@ Rectangle {
         sourceComponent: Visualizer {
             anchors.fill: parent
             compact: true
-            live: bar.visible
+            live: bar.visible && (!Nav.nowPlaying || !!Store.config.fullscreenUsePlayerBar)
         }
     }
 
