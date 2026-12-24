@@ -7,6 +7,7 @@ RowLayout {
     property real buttonSize: Theme.spacing.large * 2
     property real sliderWidth: Theme.font.normal * 7
     property real notches: 0
+    property color ink: Theme.m3onSurfaceVariant
     spacing: Theme.unit
 
     WheelHandler {
@@ -32,6 +33,7 @@ RowLayout {
         objectName: "mute"
         icon: Store.muted || !Store.volume ? "volume_off" : Store.volume < 0.5 ? "volume_low" : "volume"
         size: control.buttonSize
+        ink: control.ink
         tip: Commands.tip("player.mute", Api.t(Store.muted || !Store.volume ? "unmute" : "toggle_mute"))
         onClicked: Store.toggleMute()
     }

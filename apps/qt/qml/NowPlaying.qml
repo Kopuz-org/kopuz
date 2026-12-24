@@ -41,6 +41,11 @@ Rectangle {
     readonly property bool radialVisualizer: showVisualizer && UiPrefs.values.visualizer === "radial"
     readonly property string stats: UiPrefs.values.quality ? UiPrefs.quality
         : song?.bitrate ? Api.t("bitrate_kbps", { kbps: song.bitrate }) : ""
+    // The blurred cover shows through its wash, so read against the brightest or darkest it can get.
+    readonly property real darkening: 0.68
+    readonly property color subtle: Theme.readable(Theme.m3onSurfaceVariant,
+        UiPrefs.values.backdrop === "artwork" ? Theme.mix(Theme.surface.hslLightness < 0.5 ? "white" : "black", Theme.surface, darkening)
+            : UiPrefs.values.backdrop === "palette" ? Theme.primaryContainer : Theme.surface)
     property var current: null
     property var leaving: null
     property real reveal: 1
@@ -110,7 +115,7 @@ Rectangle {
         property var track
         anchors.fill: parent
         image: UiPrefs.values.backdrop === "artwork" ? Api.art(track?.artwork || null, false) : ""
-        darkening: 0.68
+        darkening: player.darkening
         blurPixels: 48
     }
     Wash { track: player.leaving }
@@ -308,7 +313,7 @@ Rectangle {
                 AppText {
                     visible: !!player.song?.album && !!player.song?.artist
                     text: "·"
-                    color: Theme.m3onSurfaceVariant
+                    color: player.subtle
                 }
                 Link {
                     objectName: "sheetAlbum"
@@ -333,7 +338,7 @@ Rectangle {
                     tip: Commands.tip("player.favorite", Api.t(player.liked ? "remove_from_favorites" : "add_to_favorites"))
                     disabled: !player.song
                     icon: player.liked ? "favorite" : "favorite_border"
-                    iconColor: player.liked ? Theme.error : Theme.m3onSurfaceVariant
+                    iconColor: player.liked ? Theme.error : player.subtle
                     size: player.buttonSize
                     onClicked: Store.setFavorite(player.song.key, !player.liked)
                 }
@@ -343,6 +348,7 @@ Rectangle {
                     disabled: !player.song || player.liked
                     tip: Api.t("dont_recommend")
                     icon: "remove"
+                    ink: player.subtle
                     size: player.buttonSize
                     onClicked: Nav.dontRecommend(player.song)
                 }
@@ -350,6 +356,7 @@ Rectangle {
                     tip: Api.t("share")
                     disabled: !player.song
                     icon: "link"
+                    ink: player.subtle
                     size: player.buttonSize
                     onClicked: Nav.copyLink(player.song)
                 }
@@ -357,6 +364,7 @@ Rectangle {
                     id: more
                     objectName: "sheetMore"
                     icon: "more_horiz"
+                    ink: player.subtle
                     size: player.buttonSize
                     tip: Api.t("more_actions_for", { name: player.song?.title || "" })
                     onClicked: Nav.menu(player.menu(), more, 0, more.height)
@@ -367,7 +375,7 @@ Rectangle {
                 Layout.maximumWidth: column.width
                 visible: !!text
                 text: player.stats
-                color: Theme.m3onSurfaceVariant
+                color: player.subtle
                 font.pixelSize: Theme.font.smaller
                 elide: Text.ElideRight
             }
@@ -377,15 +385,18 @@ Rectangle {
                 Layout.maximumHeight: implicitHeight
                 visible: !player.useBar
                 remaining: true
+                ink: player.subtle
                 hit: Theme.spacing.extraLarge
             }
             Transport {
                 large: true
+                ink: player.subtle
                 visible: !player.useBar
                 spacing: player.tight ? Theme.spacing.small : Theme.spacing.larger
             }
             VolumeControl {
                 objectName: "sheetVolume"
+                ink: player.subtle
                 Layout.alignment: Qt.AlignHCenter
                 visible: !player.useBar
                 sliderWidth: Math.min(column.width * 0.6, Theme.font.normal * 18)
@@ -446,7 +457,7 @@ Rectangle {
         signal open()
         visible: !!text
         Layout.minimumWidth: 0
-        color: link.clickable && hit.containsMouse ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+        color: link.clickable && hit.containsMouse ? Theme.m3onSurface : player.subtle
         font.pixelSize: player.tight ? Theme.font.normal : Theme.font.larger
         font.underline: link.clickable && hit.containsMouse
         elide: Text.ElideRight

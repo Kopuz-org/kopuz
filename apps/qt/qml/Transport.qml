@@ -7,6 +7,7 @@ RowLayout {
     LayoutMirroring.childrenInherit: true
     property real factor: 1
     property bool large: false
+    property color ink: Theme.m3onSurfaceVariant
     readonly property real buttonSize: Math.round(Theme.spacing.large * 2 * factor)
     readonly property real skipSize: large ? Theme.spacing.extraLarge * 2 : buttonSize
     readonly property bool connected: !large && Theme.material
@@ -18,6 +19,7 @@ RowLayout {
         connected: controls.connected
         first: true
         icon: "shuffle"
+        ink: controls.ink
         size: controls.buttonSize
         toggle: true
         checked: Store.shuffle
@@ -56,6 +58,7 @@ RowLayout {
         connected: controls.connected
         last: true
         icon: Store.loop === "LOOP_MODE_TRACK" ? "repeat_one" : "repeat"
+        ink: controls.ink
         size: controls.buttonSize
         toggle: true
         checked: Store.loop !== "LOOP_MODE_NONE"

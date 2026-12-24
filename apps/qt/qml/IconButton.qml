@@ -18,6 +18,7 @@ Item {
     property bool focusable: true
     readonly property bool dot: !Theme.material && toggle && checked
     property color filledColor: Theme.primary
+    property color ink: Theme.m3onSurfaceVariant
     property color iconColor: {
         if (connected)
             return checked ? Theme.m3onPrimary : Theme.m3onSurface
@@ -27,7 +28,7 @@ Item {
             return toggle && checked ? Theme.m3onSecondary : Theme.m3onSecondaryContainer
         if (toggle && checked)
             return Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText
-        return Theme.m3onSurfaceVariant
+        return ink
     }
 
     signal clicked

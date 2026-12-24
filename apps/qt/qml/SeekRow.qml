@@ -7,6 +7,7 @@ RowLayout {
     LayoutMirroring.enabled: false
     LayoutMirroring.childrenInherit: true
     property bool clocks: true
+    property color ink: Theme.m3onSurfaceVariant
     property bool remaining: false
     property real factor: 1
     property real hit: Theme.spacing.large * factor
@@ -62,7 +63,7 @@ RowLayout {
         Layout.preferredWidth: Math.ceil(metrics.advanceWidth)
         horizontalAlignment: Text.AlignRight
         text: Api.clock(row.readingSec * 1000)
-        color: Theme.m3onSurfaceVariant
+        color: row.ink
         font.pixelSize: Math.round(Theme.font.small * row.factor)
         font.features: { "tnum": 1 }
     }
@@ -99,7 +100,7 @@ RowLayout {
         Layout.fillHeight: true
         verticalAlignment: Text.AlignVCenter
         text: row.trailing
-        color: Theme.m3onSurfaceVariant
+        color: row.ink
         font: elapsed.font
         StateLayer {
             objectName: "toggleRemaining"
