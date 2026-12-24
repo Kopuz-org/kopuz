@@ -120,6 +120,35 @@ fn update_entry(path: &std::path::Path, marker: &str, body: Option<&str>) -> any
     Ok(std::fs::write(path, body)?)
 }
 
+/// Nix starts `.kopuz-wrapped` through a `kopuz` script, both under a store path the next upgrade leaves behind.
+#[cfg(any(target_os = "linux", test))]
+fn login_path(
+    mut exe: std::path::PathBuf,
+    search: Option<&std::ffi::OsStr>,
+    store: &std::path::Path,
+) -> std::path::PathBuf {
+    let wrapper = exe
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix('.')?.strip_suffix("-wrapped"))
+        .map(|name| exe.with_file_name(name))
+        .filter(|wrapper| wrapper.is_file());
+    if let Some(wrapper) = wrapper {
+        exe = wrapper;
+    }
+    if !exe.starts_with(store) {
+        return exe;
+    }
+    // Any installed version will do: after an upgrade the profile no longer leads to this one.
+    let installed = exe.file_name().zip(search).and_then(|(name, search)| {
+        std::env::split_paths(search)
+            .filter(|dir| dir.is_absolute() && !dir.starts_with(store))
+            .map(|dir| dir.join(name))
+            .find(|path| std::fs::canonicalize(path).is_ok_and(|real| real.starts_with(store)))
+    });
+    installed.unwrap_or(exe)
+}
+
 #[cfg(any(target_os = "linux", test))]
 const DESKTOP_ENTRY_MARKER: &str = "X-Kopuz-Autostart=true";
 
@@ -246,7 +275,11 @@ mod platform {
     fn launch_entry() -> anyhow::Result<String> {
         let exe = match std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
             Some(image) => PathBuf::from(image),
-            None => std::env::current_exe()?,
+            None => super::login_path(
+                std::env::current_exe()?,
+                std::env::var_os("PATH").as_deref(),
+                std::path::Path::new("/nix/store"),
+            ),
         };
         let flavor = config::flavor::Flavor::current();
         Ok(super::desktop_entry(
@@ -493,5 +526,33 @@ mod tests {
     #[test]
     fn the_launch_agent_carries_its_marker() {
         assert!(launch_agent_plist("moe.kopuz.kopuz", "/kopuz").contains(LAUNCH_AGENT_MARKER));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_starts_the_nix_wrapper_through_the_profile() {
+        let dir = scratch("autostart-nix");
+        let store = dir.join("store");
+        for version in ["1", "2"] {
+            let bin = store.join(version).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("kopuz"), "").unwrap();
+            std::fs::write(bin.join(".kopuz-wrapped"), "").unwrap();
+        }
+        let profile = dir.join("profile/bin");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::os::unix::fs::symlink(store.join("2/bin/kopuz"), profile.join("kopuz")).unwrap();
+
+        let old = store.join("1/bin/.kopuz-wrapped");
+        let search =
+            std::env::join_paths([store.join("1/bin"), dir.join("none"), profile.clone()]).unwrap();
+        assert_eq!(
+            login_path(old.clone(), Some(&search), &store),
+            profile.join("kopuz")
+        );
+        assert_eq!(login_path(old, None, &store), store.join("1/bin/kopuz"));
+        let plain = std::path::PathBuf::from("/usr/bin/kopuz");
+        assert_eq!(login_path(plain.clone(), Some(&search), &store), plain);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
