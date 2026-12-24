@@ -14,6 +14,7 @@ mod lrc;
 mod request;
 pub mod romanize;
 mod server;
+mod title;
 
 pub use cache::prime;
 use cache::{LyricsInflightGuard, lyrics_cache, remember_lyrics, try_begin_lyrics_fetch};
