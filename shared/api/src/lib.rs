@@ -59,7 +59,7 @@ pub use library::{
     TrackFilter, TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
     total_duration_secs,
 };
-pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
+pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch, parse_release_date};
 pub use player::{
     BufferedRange, ExternalDevice, ExternalPlayback, FadingState, Intent, LoopMode, OutputDevice,
     OutputKind, OutputMode, OutputRoute, Phase, PlayerCommand, PlayerState, PositionAnchor,

@@ -171,8 +171,9 @@ impl TagFieldGrid {
             h_flex()
                 .gap_3()
                 .items_start()
-                .child(div().flex_1().child(left))
-                .child(div().flex_1().child(right))
+                // Without it, a long problem under one box squeezes the other.
+                .child(div().flex_1().min_w_0().child(left))
+                .child(div().flex_1().min_w_0().child(right))
                 .into_any_element(),
         );
         self

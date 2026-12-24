@@ -138,6 +138,8 @@ impl MutationService {
             }
         };
 
+        let release_date = patch.release_date.as_deref().map(typed_date).transpose()?;
+
         let edits = reader::TrackEdits {
             title: title.clone(),
             artist: artist.clone(),
@@ -154,7 +156,7 @@ impl MutationService {
             publisher: patch.publisher,
             isrc: patch.isrc,
             comment: patch.comment,
-            release_date: patch.release_date,
+            release_date,
             keep_dates: patch.keep_dates,
         };
         let written = path.clone();
@@ -437,6 +439,16 @@ impl MutationService {
             let _ = tokio::fs::remove_file(previous).await;
         }
     }
+}
+
+/// A release date to write, blank to clear it.
+fn typed_date(raw: &str) -> Result<String, ApiError> {
+    if raw.trim().is_empty() {
+        return Ok(String::new());
+    }
+    api::parse_release_date(raw).ok_or_else(|| {
+        ApiError::invalid_input("the release date must be YYYY, YYYY-MM or YYYY-MM-DD")
+    })
 }
 
 /// Decode the image before storing it, with bounds, so a malformed or

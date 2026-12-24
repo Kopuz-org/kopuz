@@ -783,6 +783,7 @@ secret_saved = saved ••••
 waiting_for_browser = Waiting for your browser…
 signed_in = Signed in
 metadata_number_invalid = Enter a number, or leave it empty to clear the tag.
+metadata_date_invalid = יש להזין YYYY, ‏YYYY-MM או YYYY-MM-DD, או להשאיר ריק כדי למחוק את התג.
 metadata_batch_keep = Leave unchanged
 metadata_batch_partial = Saved { $saved } of { $total } tracks, then: { $error }
 metadata_batch_count =

@@ -414,6 +414,13 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
     use lofty::config::WriteOptions;
     use lofty::file::AudioFile;
 
+    let release_date = match edits.release_date.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => {
+            Some(normalize_iso_date(raw).ok_or_else(|| format!("not a release date: {raw}"))?)
+        }
+        cleared => cleared.map(str::to_string),
+    };
+
     let saved_mtime = if edits.keep_dates {
         std::fs::metadata(track_path)
             .ok()
@@ -537,23 +544,15 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
             tag.set_comment(trimmed.to_string());
         }
     }
-    if let Some(raw_date) = &edits.release_date {
-        let trimmed = raw_date.trim();
+    if let Some(iso) = &release_date {
         tag.remove_key(ItemKey::RecordingDate);
         tag.remove_key(ItemKey::ReleaseDate);
         tag.remove_key(ItemKey::OriginalReleaseDate);
         tag.remove_key(ItemKey::Year);
-        if !trimmed.is_empty() {
-            if let Some(iso) = normalize_iso_date(trimmed) {
-                tag.insert_text(ItemKey::RecordingDate, iso.clone());
-                tag.insert_text(ItemKey::ReleaseDate, iso.clone());
-                if let Some(year) = iso.get(..4) {
-                    tag.insert_text(ItemKey::Year, year.to_string());
-                }
-            } else {
-                tag.insert_text(ItemKey::RecordingDate, trimmed.to_string());
-                tag.insert_text(ItemKey::ReleaseDate, trimmed.to_string());
-            }
+        if let Some(year) = iso.get(..4) {
+            tag.insert_text(ItemKey::RecordingDate, iso.clone());
+            tag.insert_text(ItemKey::ReleaseDate, iso.clone());
+            tag.insert_text(ItemKey::Year, year.to_string());
         }
     }
 
@@ -1007,6 +1006,23 @@ mod tests {
         assert_eq!(decimal, Some(127.6));
         assert_eq!(integer, Some(128.0));
         assert_eq!(zero, None);
+    }
+
+    #[test]
+    fn a_date_that_is_not_one_leaves_the_file_alone() {
+        let dir = std::env::temp_dir().join(format!("kopuz-bad-date-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("song.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+        for date in ["17.05.2020", "17/05/2020", "05-2020", "soon"] {
+            let edits = TrackEdits {
+                release_date: Some(date.into()),
+                ..Default::default()
+            };
+            assert!(write_tags(&path, &edits).is_err(), "{date}");
+            assert_eq!(std::fs::read(&path).expect("read"), silent_wav(), "{date}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

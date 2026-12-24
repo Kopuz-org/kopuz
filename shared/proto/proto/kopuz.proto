@@ -1619,6 +1619,7 @@ message TrackMetadataPatch {
   optional string publisher = 16;
   optional string isrc = 17;
   optional string comment = 18;
+  // YYYY, YYYY-MM or YYYY-MM-DD; anything else is refused.
   optional string release_date = 19;
   bool keep_dates = 20;
 }

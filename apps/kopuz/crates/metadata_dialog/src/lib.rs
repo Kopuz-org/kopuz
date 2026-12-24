@@ -200,12 +200,14 @@ impl MetadataDialog {
         let track_total = cx.new(|cx| InputState::new(window, cx));
         let disc_number = cx.new(|cx| InputState::new(window, cx));
         let disc_total = cx.new(|cx| InputState::new(window, cx));
-        // A number that will not parse is flagged as it is typed, not when Save is pressed.
+        let release_date = cx.new(|cx| InputState::new(window, cx));
+        // A number or date that will not parse is flagged as it is typed, not when Save is pressed.
         let subscriptions = vec![
             cx.subscribe(&track_number, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&track_total, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&disc_number, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&disc_total, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&release_date, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.observe(&FavoritesModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe(&PlaylistsModel::global(cx), |_, _, cx| cx.notify()),
         ];
@@ -230,7 +232,7 @@ impl MetadataDialog {
             track_total,
             disc_number,
             disc_total,
-            release_date: cx.new(|cx| InputState::new(window, cx)),
+            release_date,
             composer: cx.new(|cx| InputState::new(window, cx)),
             publisher: cx.new(|cx| InputState::new(window, cx)),
             isrc: cx.new(|cx| InputState::new(window, cx)),
@@ -362,11 +364,25 @@ impl MetadataDialog {
         )
     }
 
+    /// Whether the release date was changed to something the daemon will not write.
+    fn bad_date(&self, cx: &Context<Self>) -> bool {
+        misdated(
+            &self.loaded.release_date,
+            &self.value(&self.release_date, cx),
+        )
+    }
+
     /// Only the fields that differ from what was loaded are sent, and a blank changed number clears that tag.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (bad_track, bad_track_total, bad_disc, bad_disc_total) = self.unreadable(cx);
         // Saving now would leave unreadable tags untouched, which is not what the box says.
-        if self.saving || bad_track || bad_track_total || bad_disc || bad_disc_total {
+        if self.saving
+            || bad_track
+            || bad_track_total
+            || bad_disc
+            || bad_disc_total
+            || self.bad_date(cx)
+        {
             return;
         }
         if !self.dirty(cx) {
@@ -496,7 +512,8 @@ impl MetadataDialog {
                             .problem(invalid(bad_disc_total)),
                     )
                     .pair(
-                        LabeledInput::new(t("release_date"), &self.release_date),
+                        LabeledInput::new(t("release_date"), &self.release_date)
+                            .problem(self.bad_date(cx).then(|| t("metadata_date_invalid"))),
                         LabeledInput::new(t("isrc"), &self.isrc),
                     )
                     .pair(
@@ -748,7 +765,8 @@ impl Render for MetadataDialog {
         };
         let editing = self.editing;
         let (bad_track, bad_track_total, bad_disc, bad_disc_total) = self.unreadable(cx);
-        let blocked = bad_track || bad_track_total || bad_disc || bad_disc_total;
+        let blocked =
+            bad_track || bad_track_total || bad_disc || bad_disc_total || self.bad_date(cx);
         // Keying the fade on the mode makes each switch a fresh entrance rather than a cut.
         let mode = if editing { "edit" } else { "read" };
         let switched = Presence::new(("metadata-mode", mode), true)
@@ -885,6 +903,11 @@ fn numbered(text: &str) -> Numbered {
     }
 }
 
+/// A date as loaded stays savable whatever its shape, since it is not sent.
+fn misdated(was: &str, is: &str) -> bool {
+    was != is && !is.trim().is_empty() && api::parse_release_date(is).is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -968,6 +991,14 @@ mod tests {
         assert_eq!(patch.track_total, Some(12));
         assert_eq!(patch.publisher, None);
         assert!(patch.keep_dates);
+    }
+
+    #[test]
+    fn only_a_changed_date_can_be_wrong() {
+        assert!(misdated("2020", "17.05.2020"));
+        assert!(!misdated("", "2020-05-17"));
+        assert!(!misdated("2020", " "));
+        assert!(!misdated("Spring 2020", "Spring 2020"));
     }
 
     #[test]

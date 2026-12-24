@@ -781,6 +781,7 @@ secret_saved = saved ••••
 waiting_for_browser = Waiting for your browser…
 signed_in = Signed in
 metadata_number_invalid = Enter a number, or leave it empty to clear the tag.
+metadata_date_invalid = YYYY, YYYY-MM അല്ലെങ്കിൽ YYYY-MM-DD ഉപയോഗിക്കുക, അല്ലെങ്കിൽ ടാഗ് നീക്കം ചെയ്യാൻ ശൂന്യമായി വിടുക.
 metadata_batch_keep = Leave unchanged
 metadata_batch_partial = Saved { $saved } of { $total } tracks, then: { $error }
 metadata_batch_count =

@@ -2061,13 +2061,11 @@ async fn shelves(api: &dyn KopuzApi) -> (Vec<String>, Vec<String>) {
     (artists, albums)
 }
 
-/// A tag edit files what a rescan of the file would, splits no names, and leaves no emptied album or artist behind.
-#[tokio::test]
-async fn a_tag_edit_files_what_a_rescan_would() {
-    let pair = spawn_pair().await;
+/// A library folder holding one untagged file, scanned: the file and its key.
+async fn one_scanned_file(pair: &Pair, name: &str) -> (std::path::PathBuf, String) {
     let music = pair._dir.path().join("music");
     std::fs::create_dir_all(&music).expect("music dir");
-    std::fs::write(music.join("one.wav"), wav_bytes(1)).expect("write wav");
+    std::fs::write(music.join(name), wav_bytes(1)).expect("write wav");
     pair.wire
         .set_source_settings(
             "local".into(),
@@ -2078,7 +2076,7 @@ async fn a_tag_edit_files_what_a_rescan_would() {
         )
         .await
         .expect("point the library at the temp dir");
-    run_scan(&pair).await;
+    run_scan(pair).await;
     let key = pair
         .wire
         .tracks(TrackFilter::default(), Page::default())
@@ -2086,9 +2084,42 @@ async fn a_tag_edit_files_what_a_rescan_would() {
         .expect("tracks")
         .items
         .into_iter()
-        .find(|track| track.title.contains("one"))
+        .find(|track| track.key.ends_with(name))
         .expect("the scanned file")
         .key;
+    (music.join(name), key)
+}
+
+/// A date only some formats can hold is refused before the file is touched, whichever way it is sent.
+#[tokio::test]
+async fn a_release_date_out_of_shape_never_reaches_the_file() {
+    let pair = spawn_pair().await;
+    let (file, key) = one_scanned_file(&pair, "one.wav").await;
+    let before = std::fs::read(&file).expect("read");
+    for date in ["17.05.2020", "05-2020", "2020-13", "soon"] {
+        let patch = api::TrackMetadataPatch {
+            key: key.clone(),
+            release_date: Some(date.into()),
+            ..Default::default()
+        };
+        let local = pair.local.update_track_metadata(patch.clone()).await;
+        let wire = pair.wire.update_track_metadata(patch).await;
+        for answer in [local, wire] {
+            assert_eq!(
+                answer.err().map(|error| error.code),
+                Some(ErrorCode::InvalidInput),
+                "{date}"
+            );
+        }
+    }
+    assert_eq!(std::fs::read(&file).expect("read"), before);
+}
+
+/// A tag edit files what a rescan of the file would, splits no names, and leaves no emptied album or artist behind.
+#[tokio::test]
+async fn a_tag_edit_files_what_a_rescan_would() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "one.wav").await;
 
     pair.wire
         .update_track_metadata(api::TrackMetadataPatch {
