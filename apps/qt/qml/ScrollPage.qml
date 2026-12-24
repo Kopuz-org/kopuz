@@ -22,6 +22,23 @@ Flickable {
     clip: true
     property Wheel wheel: Wheel { flick: page }
 
+    readonly property Item focusItem: Window.activeFocusItem
+    onFocusItemChanged: if (Desktop.keyboardNavigation && focusItem) Qt.callLater(showFocus)
+    function showFocus() {
+        if (!visible || !focusItem || focusItem instanceof Flickable)
+            return
+        let view = focusItem.parent
+        while (view && !(view instanceof Flickable && view.contentHeight > view.height))
+            view = view.parent
+        if (view !== page)
+            return
+        const margin = Theme.spacing.large
+        const top = focusItem.mapToItem(page, 0, 0).y - margin
+        const under = top + focusItem.height + 2 * margin - (height - controls)
+        if (top < 0 || under > 0)
+            wheel.move(top < 0 ? top : Math.min(top, under), false)
+    }
+
     ScrollBar.vertical: ThemedScrollBar {
         id: indicator
         controlInset: page.controls
