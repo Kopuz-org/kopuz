@@ -1382,6 +1382,16 @@ mod tests {
             None
         );
         assert_eq!(filename_track_number(Path::new("/m/NoNumber.flac")), None);
+        for title in [
+            "24-7 Love",
+            "3.5 Inches",
+            "9-5",
+            "1-800-273-8255",
+            "12-25-2024 Live",
+        ] {
+            let path = format!("/m/{title}.flac");
+            assert_eq!(filename_track_number(Path::new(&path)), None, "{title}");
+        }
 
         assert!(is_artist_image_file(Path::new("/m/Artist/banner.webp")));
         assert!(is_artist_banner_file(Path::new("/m/Artist/banner.webp")));

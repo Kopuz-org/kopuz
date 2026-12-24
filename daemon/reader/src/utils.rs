@@ -222,6 +222,10 @@ pub fn filename_disc_and_track(path: &Path) -> (Option<u32>, Option<u32>) {
             }
         }
     }
+    // A digit after the delimiter makes it part of the title: `24-7 Love`, `3.5 Inches`, `9-5`.
+    if rest.starts_with(['-', '.']) && rest[1..].starts_with(|c: char| c.is_ascii_digit()) {
+        return (None, None);
+    }
     // Require an explicit delimiter (`-`, `_`, `.`, `)`) or a zero-padded / space-then-dash
     // prefix (`01 Song`, `11 - Song`) so artist names like `50 Cent` or `21 Savage` aren't parsed as track numbers.
     if rest.starts_with(['-', '_', '.', ')'])
