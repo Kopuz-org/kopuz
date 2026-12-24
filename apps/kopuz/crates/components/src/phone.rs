@@ -3,9 +3,10 @@
 //! Only read behind [`is_compact`], which is true under the Android host alone, so desktop never sees them;
 //! [`is_tablet`] marks the touch layouts with a tablet's room.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{
@@ -419,17 +420,22 @@ pub fn touch_height<E: gpui_kit::Styled>(element: E, cx: &App) -> E {
 /// How far a detail page's rows scroll before its header folds into [`slim_header`].
 pub const COLLAPSE: Pixels = px(24.);
 
-/// Whether rows scrolled `scrolled` from the top fold their page's header away.
-pub fn collapsed(scrolled: Pixels) -> bool {
-    scrolled > COLLAPSE
-}
-
-/// Whether a header stays folded: it folds past `COLLAPSE` and unfolds only back at the top, so a short list cannot bounce it.
-pub fn folds(was: bool, scrolled: Pixels) -> bool {
+/// Whether a header is folded: from past `COLLAPSE` until back at the top, and only if the rows would still overflow by `room` less the `header` it frees.
+pub fn folds(was: bool, scrolled: Pixels, room: Pixels, header: Pixels) -> bool {
     match was {
         true => scrolled > px(1.),
-        false => scrolled > COLLAPSE,
+        false => scrolled > COLLAPSE && room > header + COLLAPSE,
     }
+}
+
+/// `header` in full, noting its height for [`folds`].
+pub fn foldable(header: impl IntoElement, height: &Rc<Cell<Pixels>>) -> AnyElement {
+    let height = height.clone();
+    div()
+        .w_full()
+        .on_prepaint(move |bounds, _, _| height.set(bounds.size.height))
+        .child(header)
+        .into_any_element()
 }
 
 /// A detail page's header once its rows scroll: a small cover, the title and play, so the rows get the screen.
@@ -486,7 +492,6 @@ pub fn slim_header(
 mod tests {
     use super::*;
     use gpui_kit::{Context, Render, ScrollDelta, TestAppContext, TouchEvent, TouchId, point};
-    use std::cell::Cell;
 
     struct GestureFixture {
         events: Rc<RefCell<Vec<Pan>>>,
@@ -592,14 +597,52 @@ mod tests {
 
     #[test]
     fn a_header_folds_only_past_the_threshold() {
-        assert!(!folds(false, px(24.)));
-        assert!(folds(false, px(25.)));
+        let (room, header) = (px(2000.), px(300.));
+        assert!(!folds(false, px(24.), room, header));
+        assert!(folds(false, px(25.), room, header));
     }
 
     #[test]
     fn a_folded_header_holds_until_the_top() {
-        assert!(folds(true, px(10.)));
-        assert!(!folds(true, px(0.)));
+        let (room, header) = (px(2000.), px(300.));
+        assert!(folds(true, px(10.), room, header));
+        assert!(!folds(true, px(0.), room, header));
+    }
+
+    /// Wheels a list of `rows` px to its end, the header folding as the pages fold it; where it stops, and its last header.
+    fn wheel_to_end(rows: f32, page: f32, full: f32, slim: f32) -> (f32, f32) {
+        let (mut folded, mut offset) = (false, 0.);
+        for _ in 0..200 {
+            let view = |folded: bool| page - if folded { slim } else { full };
+            let room = (rows - view(folded)).max(0.);
+            offset = (offset + 60_f32).min(room);
+            folded = folds(folded, px(offset), px(room), px(full));
+            offset = offset.min((rows - view(folded)).max(0.));
+            folded = folds(
+                folded,
+                px(offset),
+                px((rows - view(folded)).max(0.)),
+                px(full),
+            );
+        }
+        (offset, if folded { slim } else { full })
+    }
+
+    #[test]
+    fn a_list_of_any_length_scrolls_to_its_last_row() {
+        for page in [500., 760., 900., 1400.] {
+            for rows in 1..60 {
+                let rows = rows as f32 * 56.;
+                let (offset, header) = wheel_to_end(rows, page, 240., 58.);
+                let hidden = rows - offset - (page - header);
+                assert!(
+                    hidden <= 0.5,
+                    "{rows} px of rows in {page}: {hidden} hidden"
+                );
+            }
+        }
+        // A long list still folds.
+        assert_eq!(wheel_to_end(5000., 900., 240., 58.).1, 58.);
     }
 
     #[gpui_kit::test]

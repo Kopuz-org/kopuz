@@ -1,5 +1,6 @@
 //! One artist: the tracks showcase, or their albums.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use api::{
@@ -71,6 +72,7 @@ pub struct ArtistDetail {
     _similar: Option<Task<()>>,
     /// A phone's header folds into a slim bar once the rows scroll, so it stops covering them.
     collapsed: bool,
+    header_height: Rc<Cell<Pixels>>,
     /// Whether the track list is narrow enough to draw two-line rows, which have no column header.
     stacked: bool,
     _subscriptions: Vec<Subscription>,
@@ -142,7 +144,12 @@ impl ArtistDetail {
             cx.observe(&list, |this, list, cx| {
                 let list = list.read(cx);
                 let (collapsed, stacked) = (
-                    components::phone::folds(this.collapsed, list.scrolled()),
+                    components::phone::folds(
+                        this.collapsed,
+                        list.scrolled(),
+                        list.scroll_room(),
+                        this.header_height.get(),
+                    ),
                     list.stacked(),
                 );
                 if (collapsed, stacked) != (this.collapsed, this.stacked) {
@@ -189,6 +196,7 @@ impl ArtistDetail {
             asked_similar: None,
             _similar: None,
             collapsed: false,
+            header_height: Rc::default(),
             stacked: false,
             _subscriptions: subscriptions,
         }
@@ -587,7 +595,7 @@ impl ArtistDetail {
                             cx,
                         )
                     }
-                    false => self.hero(cx),
+                    false => components::phone::foldable(self.hero(cx), &self.header_height),
                 },
             )
             .children(self.plugin_section(cx))
