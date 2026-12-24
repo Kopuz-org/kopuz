@@ -397,6 +397,8 @@ impl SignalPath {
             && (self.speed - 1.0).abs() < 1e-4
             && (self.volume - 1.0).abs() < 1e-4
             && self.replay_gain_db.is_none_or(|db| db.abs() < 0.01)
+            // A lossy codec's samples were never the master's.
+            && matches!(self.source_codec.as_str(), "FLAC" | "ALAC" | "PCM")
             && self.source_bit_depth.unwrap_or(16) <= 24
             && self.output_bit_depth.unwrap_or(32) >= self.source_bit_depth.unwrap_or(16)
     }
@@ -606,5 +608,11 @@ mod signal_path_tests {
         too_deep.source_bit_depth = Some(32);
         too_deep.output_bit_depth = Some(32);
         assert!(!too_deep.compute_bit_perfect());
+
+        for lossy in ["MP3", "AAC", "HE-AAC", "Opus", "Vorbis"] {
+            let mut path = pure.clone();
+            path.source_codec = lossy.into();
+            assert!(!path.compute_bit_perfect(), "{lossy}");
+        }
     }
 }
