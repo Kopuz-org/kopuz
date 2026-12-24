@@ -279,7 +279,8 @@ QtObject {
 
     // Isolates each part, or one Arabic genre reorders the numbers around it.
     function joined(parts) {
-        return (rtl ? "\u200f" : "\u200e") + parts.filter(Boolean).map(part => "\u2068" + part + "\u2069").join("  ·  ")
+        const shown = parts.filter(Boolean).map(part => "\u2068" + part + "\u2069").join("  ·  ")
+        return shown && (rtl ? "\u200f" : "\u200e") + shown
     }
 
     function clock(ms) {

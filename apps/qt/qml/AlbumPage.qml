@@ -29,6 +29,7 @@ ScrollPage {
     onVisibleChanged: follow()
     // A local album's id comes from its tags, so a rename moves its songs to another id.
     property var moved: null
+    property string anchor
     onMovedChanged: follow()
     function relocate(key) {
         const mine = serial
@@ -77,15 +78,16 @@ ScrollPage {
                 const rows = [].concat(...editions).filter(Boolean)
                 if (ids.length > 1)
                     rows.sort((a, b) => (a.discNumber || 1) - (b.discNumber || 1) || (a.trackNumber || 0) - (b.trackNumber || 0))
-                const before = page.allTracks[0]
                 page.allTracks = rows
                 page.loaded = true
-                if (rows.length)
+                if (rows.length) {
+                    page.anchor = rows[0].key
                     return
+                }
                 if (error)
                     page.failure = error
-                else if (!page.album && before)
-                    page.relocate(before.key)
+                else if (!page.album && page.anchor && Store.capabilities.scanFolders)
+                    page.relocate(page.anchor)
                 else if (!page.album && page.albumId && !Store.offlineReads && Store.capabilities.discover)
                     page.redirect = true
                 else

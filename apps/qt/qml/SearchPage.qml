@@ -25,6 +25,8 @@ ScrollPage {
     readonly property var shelves: results?.shelves || []
     readonly property var recent: UiPrefs.values.history ? UiPrefs.values.recentActions
         .filter(key => typeof key === "string" && key.startsWith("q:")).map(key => key.slice(2)) : []
+    // What the results answer, so typing on does not reorder them.
+    property string searched
     readonly property var artists: {
         const found = new Map()
         function add(key, name) {
@@ -39,7 +41,7 @@ ScrollPage {
         for (const album of albums)
             add(album.artistKey, album.artist)
         const all = Array.from(found.values())
-        const typed = query.toLowerCase()
+        const typed = searched.toLowerCase()
         const matches = artist => artist.name.toLowerCase().includes(typed)
         return all.filter(matches).concat(all.filter(artist => !matches(artist))).slice(0, 16)
     }
@@ -138,6 +140,7 @@ ScrollPage {
         Api.call("Search", request, reply => {
             if (!page || mine !== page.serial)
                 return
+            page.searched = request.query
             page.results = reply
             page.continuation = reply.continuation || ""
             page.loading = false
@@ -365,8 +368,8 @@ ScrollPage {
             && !page.albums.length && !page.shelves.some(shelf => shelf.items?.length)))
         icon: "search"
         error: !!page.failure
-        title: page.failure || Api.t("no_results_found", { query: page.query })
-        detail: page.failure ? "" : Api.t("discover_no_results_hint")
+        title: page.failure ? Api.t("qt_error") : Api.t("no_results_found", { query: page.query })
+        detail: page.failure || Api.t("discover_no_results_hint")
         actionLabel: page.failure ? Api.t(page.signIn ? "library_sign_in" : "update_retry") : ""
         onAction: {
             if (page.signIn) {

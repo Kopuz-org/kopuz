@@ -304,7 +304,8 @@ Item {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: Theme.spacing.extraLarge
             visible: !page.loading && (!!page.failure || page.empty)
-            title: page.failure || Api.t("catalog_page_empty")
+            title: page.failure ? Api.t("qt_error") : Api.t("catalog_page_empty")
+            detail: page.failure
             icon: "explore"
             error: !!page.failure
             actionLabel: page.failure ? Api.t(page.signIn ? "library_sign_in" : "update_retry") : ""

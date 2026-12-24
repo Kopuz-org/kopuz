@@ -13,9 +13,10 @@ ColumnLayout {
     Accessible.role: error ? Accessible.AlertMessage : Accessible.StaticText
     Accessible.name: [title, detail].filter(Boolean).join(". ")
     spacing: Theme.spacing.smaller
-    width: Math.max(0, Math.min(420, parent ? parent.width - 48 : 420))
+    readonly property real room: Math.max(0, Math.min(420, parent ? parent.width - 48 : 420))
+    width: room
     Layout.fillWidth: false
-    Layout.preferredWidth: Math.max(0, Math.min(420, parent ? parent.width - 48 : 420))
+    Layout.preferredWidth: room
 
     Rectangle {
         Layout.alignment: Qt.AlignHCenter

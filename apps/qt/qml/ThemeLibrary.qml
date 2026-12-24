@@ -35,9 +35,9 @@ QtObject {
         edit([{customThemes:{put:{name:id, theme:{name,vars}}}}, {theme:id}], done, fail)
     }
     function apply(id) { edit([{theme:id}]) }
-    function remove(id, done) {
+    function remove(id, done, fail) {
         const edits = [{customThemes:{delete:{name:id}}}]
         if (Store.config.theme === id) edits.push({theme:"default"})
-        edit(edits,done)
+        edit(edits, done, fail)
     }
 }

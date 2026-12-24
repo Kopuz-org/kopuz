@@ -108,11 +108,12 @@ QtObject {
             draft.baselineName = title
             draft.baseline = values
             draft.report(Api.t("setting_saved"))
-        }, reason => {
-            if (!draft) return
-            draft.status = reason
-            draft.failed = true
-        })
+        }, refused)
+    }
+    function refused(reason) {
+        if (!draft) return
+        draft.status = reason
+        draft.failed = true
     }
     function remove() {
         const id = selected
@@ -120,7 +121,7 @@ QtObject {
         const title = ThemeLibrary.saved[id]?.name || id
         Nav.prompt({title:Api.t("delete"),icon:"delete",destructive:true,confirm:Api.t("delete"),
                     text:Api.t(Store.config.theme === id ? "theme_delete_in_use_body" : "theme_delete_body",{name:title}),
-                    done:() => ThemeLibrary.remove(id,() => { if (draft && draft.selected === id) draft.load("") })})
+                    done:() => ThemeLibrary.remove(id,() => { if (draft && draft.selected === id) draft.load("") }, refused)})
     }
 
     function generate(value, fromArtwork) {
