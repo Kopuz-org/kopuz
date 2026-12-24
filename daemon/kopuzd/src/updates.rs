@@ -39,14 +39,22 @@ const fn winui_asset_prefix(flavor: Flavor) -> &'static str {
     }
 }
 
+const fn swiftui_asset_prefix(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::Stable => "Kopuz-SwiftUI_",
+        Flavor::Nightly => "Kopuz-Nightly-SwiftUI_",
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    not(any(target_os = "windows", test)),
-    expect(dead_code, reason = "only Windows constructs NSIS frontends")
+    not(test),
+    expect(dead_code, reason = "each platform builds only its own frontends")
 )]
 enum Frontend {
     Gpui,
     WinUi,
+    SwiftUi,
 }
 
 pub struct Updater {
@@ -89,6 +97,7 @@ enum InstallKind {
     },
     MacApp {
         bundle: PathBuf,
+        frontend: Frontend,
     },
 }
 
@@ -409,6 +418,10 @@ fn select_asset(
             frontend: Frontend::WinUi,
             ..
         } => winui_asset_prefix(flavor),
+        InstallKind::MacApp {
+            frontend: Frontend::SwiftUi,
+            ..
+        } => swiftui_asset_prefix(flavor),
         _ => asset_prefix(flavor),
     };
     let asset = assets
@@ -503,7 +516,18 @@ fn detect_platform_install(_exe: &Path) -> Option<InstallKind> {
 #[cfg(target_os = "macos")]
 fn detect_platform_install(exe: &Path) -> Option<InstallKind> {
     let bundle = mac_bundle_of(exe)?;
-    dir_is_writable(bundle.parent()?).then_some(InstallKind::MacApp { bundle })
+    if bundle
+        .join("Contents/Resources/disable-self-update")
+        .exists()
+    {
+        return None;
+    }
+    let frontend = if bundle.join("Contents/Resources/swiftui-frontend").exists() {
+        Frontend::SwiftUi
+    } else {
+        Frontend::Gpui
+    };
+    dir_is_writable(bundle.parent()?).then_some(InstallKind::MacApp { bundle, frontend })
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -720,7 +744,7 @@ fn stage(kind: &InstallKind, download: &Path, pids: &[u32]) -> Result<(), String
 
 #[cfg(target_os = "macos")]
 fn stage(kind: &InstallKind, download: &Path, pids: &[u32]) -> Result<(), String> {
-    let InstallKind::MacApp { bundle } = kind else {
+    let InstallKind::MacApp { bundle, .. } = kind else {
         return Err("not an app bundle install".into());
     };
     let parent = bundle.parent().ok_or("app bundle has no parent")?;
@@ -939,6 +963,7 @@ mod tests {
         );
         let mac = InstallKind::MacApp {
             bundle: PathBuf::from("/Applications/Kopuz.app"),
+            frontend: Frontend::Gpui,
         };
         assert_eq!(
             pick(mac.clone(), "aarch64").as_deref(),
@@ -1048,6 +1073,33 @@ mod tests {
         assert_eq!(classify(user, false, false), None);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_preview_does_not_install_the_stable_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Kopuz.app");
+        let exe = bundle.join("Contents/Helpers/Kopuz.app/Contents/MacOS/kopuzd");
+        let resources = bundle.join("Contents/Resources");
+        std::fs::create_dir_all(&resources).unwrap();
+        assert_eq!(
+            detect_platform_install(&exe),
+            Some(InstallKind::MacApp {
+                bundle: bundle.clone(),
+                frontend: Frontend::Gpui,
+            })
+        );
+        std::fs::write(resources.join("swiftui-frontend"), []).unwrap();
+        assert_eq!(
+            detect_platform_install(&exe),
+            Some(InstallKind::MacApp {
+                bundle: bundle.clone(),
+                frontend: Frontend::SwiftUi,
+            })
+        );
+        std::fs::write(resources.join("disable-self-update"), []).unwrap();
+        assert!(detect_platform_install(&exe).is_none());
+    }
+
     #[test]
     fn mac_bundle_is_found_only_inside_an_app() {
         assert_eq!(
@@ -1127,5 +1179,34 @@ mod tests {
         .expect("script");
         assert!(script.contains("Kopuz.exe'"), "{script}");
         assert!(!script.contains("kopuz-nightly.exe"), "{script}");
+    }
+
+    #[test]
+    fn swiftui_installs_pick_the_swiftui_dmg() {
+        let assets: Vec<_> = [
+            "Kopuz_1.0.0_aarch64.dmg",
+            "Kopuz_1.0.0_aarch64.dmg.sha256",
+            "Kopuz-SwiftUI_1.0.0_aarch64.dmg",
+            "Kopuz-SwiftUI_1.0.0_aarch64.dmg.sha256",
+            "Kopuz-Nightly_1.0.0-nightly.20261224_aarch64.dmg",
+            "Kopuz-Nightly_1.0.0-nightly.20261224_aarch64.dmg.sha256",
+            "Kopuz-Nightly-SwiftUI_1.0.0-nightly.20261224_aarch64.dmg",
+            "Kopuz-Nightly-SwiftUI_1.0.0-nightly.20261224_aarch64.dmg.sha256",
+        ]
+        .into_iter()
+        .map(asset)
+        .collect();
+        let swiftui = InstallKind::MacApp {
+            bundle: PathBuf::from("/Applications/Kopuz.app"),
+            frontend: Frontend::SwiftUi,
+        };
+        let stable =
+            select_asset(Flavor::Stable, swiftui.clone(), "aarch64", &assets).expect("stable");
+        assert_eq!(stable.asset_name, "Kopuz-SwiftUI_1.0.0_aarch64.dmg");
+        let nightly = select_asset(Flavor::Nightly, swiftui, "aarch64", &assets).expect("nightly");
+        assert_eq!(
+            nightly.asset_name,
+            "Kopuz-Nightly-SwiftUI_1.0.0-nightly.20261224_aarch64.dmg"
+        );
     }
 }

@@ -73,6 +73,8 @@ struct SyncRuntime {
     connected: bool,
     syncing: bool,
     last_error: Option<String>,
+    replay_for: Option<String>,
+    profile_locked: bool,
     /// Last observed local favorites per source key so we only enqueue real diffs.
     known_favorites: HashMap<String, HashSet<String>>,
     /// Last observed local play counts per source key.
@@ -313,6 +315,20 @@ impl HubSyncService {
     }
 
     /// Run a full push + pull E2EE sync cycle immediately.
+    pub async fn import_account_key(
+        &self,
+        code: String,
+        replace: bool,
+    ) -> Result<api::HubAccountKeyStatus, ApiError> {
+        let _guard = self.sync_lock.lock().await;
+        let previous = self.hub.account_key();
+        let result = self.hub.import_account_key(code, replace).await?;
+        if previous != self.hub.account_key() {
+            self.with_state(|s| s.replay_for = self.hub.current_user_id());
+        }
+        Ok(result)
+    }
+
     pub async fn sync_now(&self) -> Result<HubSyncStatus, ApiError> {
         if !self.hub.is_signed_in() {
             return Err(ApiError::new(
@@ -340,15 +356,23 @@ impl HubSyncService {
     }
 
     async fn run_sync_cycle(&self) -> Result<(), ApiError> {
-        self.capture_local_changes().await?;
-        self.push_pending().await?;
-        self.pull_all().await?;
         if let Some(profile) = self.profile.get()
             && self.hub.is_sync_enabled()
             && config::is_public_hub(&self.hub.hub_url().await)
         {
-            profile.sync(&self.hub).await?;
+            let result = profile.sync(&self.hub).await;
+            self.with_state(|s| {
+                s.profile_locked = result
+                    .as_ref()
+                    .is_err_and(|e| e.code == ErrorCode::Conflict);
+            });
+            result?;
+        } else {
+            self.with_state(|s| s.profile_locked = false);
         }
+        self.capture_local_changes().await?;
+        self.push_pending().await?;
+        self.pull_all().await?;
         Ok(())
     }
 
@@ -419,12 +443,16 @@ impl HubSyncService {
         let (user_id, key) = self.hub.e2ee_key(SYNC_DOMAIN)?;
         let hub_url = self.hub.hub_url().await;
         let (own_device_id, _, _, _) = self.hub.ensure_device_identity().await?;
-        let mut since = self
-            .db
-            .hub_sync_cursor(&user_id, &hub_url)
-            .await
-            .map(|c| c.last_server_seq)
-            .unwrap_or(0);
+        let replay = self.with_state(|s| s.replay_for.as_ref() == Some(&user_id));
+        let mut since = if replay {
+            0
+        } else {
+            self.db
+                .hub_sync_cursor(&user_id, &hub_url)
+                .await
+                .map(|c| c.last_server_seq)
+                .unwrap_or(0)
+        };
 
         loop {
             let resp = self
@@ -460,6 +488,9 @@ impl HubSyncService {
                 .await
                 .map_err(|e| ApiError::internal(format!("updating sync cursor: {e}")))?;
             if !resp.has_more || max_seq == since {
+                if replay {
+                    self.with_state(|s| s.replay_for = None);
+                }
                 return Ok(());
             }
             since = max_seq;
@@ -602,7 +633,23 @@ impl HubSyncService {
                     continue;
                 }
 
+                let key = service.hub.account_key();
                 let _ = service.sync_now().await;
+                if service.with_state(|s| s.profile_locked) {
+                    service.with_state(|s| s.connected = false);
+                    while service.hub.is_sync_enabled()
+                        && service.hub.account_key() == key
+                        && service.with_state(|s| s.profile_locked)
+                    {
+                        if wait_for_sync_wake(&mut settings, &mut events)
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    continue;
+                }
 
                 match service.watch_loop(&mut settings, &mut events).await {
                     WatchExit::Shutdown => return,
@@ -694,6 +741,9 @@ impl HubSyncService {
         tokio::pin!(delay);
 
         loop {
+            if self.with_state(|s| s.profile_locked) {
+                return WatchExit::ConfigChanged;
+            }
             tokio::select! {
                 incoming = stream.next() => match incoming {
                     Some(Ok(op)) => {
@@ -1092,6 +1142,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn recovery_code_unlocks_the_existing_profile_without_overwriting_it() {
+        let server = MockSyncServer::default();
+        let url = serve_sync(server.clone()).await;
+        let (_dir_a, _a, first) = build_device(&url, "device-a").await;
+        let (_dir_b, _b, second) = build_device(&url, "device-b").await;
+        attach_test_profile(&first, true).await;
+        let sources = attach_test_profile(&second, false).await;
+        first.profile.get().unwrap().sync(&first.hub).await.unwrap();
+        let nonce = server.store.lock().await.snapshot.nonce.clone();
+        let target = second.profile.get().unwrap();
+        second.hub.save_account_key(&[2; 32], true).await.unwrap();
+        let error = target.sync(&second.hub).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Conflict);
+        assert!(
+            super::super::profile::verify_replacement(&second.hub, "user-99", &[3; 32])
+                .await
+                .is_err()
+        );
+        assert_eq!(server.store.lock().await.snapshot.nonce, nonce);
+        super::super::profile::verify_replacement(&second.hub, "user-99", &[1; 32])
+            .await
+            .unwrap();
+        let code = first.hub.export_account_key().await.unwrap();
+        second.import_account_key(code, true).await.unwrap();
+        target.sync(&second.hub).await.unwrap();
+        check_profile(&second, &sources).await;
+        assert_eq!(server.store.lock().await.snapshot.nonce, nonce);
+    }
+
+    #[tokio::test]
     async fn a_plugin_that_fails_to_restore_stays_in_the_shared_profile() {
         let server = MockSyncServer::default();
         let url = serve_sync(server.clone()).await;
@@ -1238,6 +1318,17 @@ mod tests {
                 "ciphertext must not contain plaintext track key"
             );
         }
+
+        sync_b.hub.save_account_key(&[2; 32], true).await.unwrap();
+        sync_b.pull_all().await.unwrap();
+        assert!(
+            !db_b
+                .is_favorite(local.as_str(), "secret-track-key")
+                .await
+                .unwrap()
+        );
+        let code = sync_a.hub.export_account_key().await.unwrap();
+        sync_b.import_account_key(code, true).await.unwrap();
 
         // Device B pulls, decrypts, and applies the favorite locally.
         let status_b = sync_b.sync_now().await.expect("sync b");

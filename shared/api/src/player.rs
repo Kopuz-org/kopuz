@@ -94,6 +94,10 @@ pub struct ExternalDevice {
     pub active: bool,
     /// Set on a target the daemon's own player sends its output to, rather than a device a service plays on.
     pub output: Option<OutputKind>,
+    /// The id of the AirPlay output context this target plays through. Its
+    /// speakers are chosen in the system AirPlay picker bound to that id, which
+    /// the frontend shows once the target is selected.
+    pub picker: Option<String>,
 }
 
 /// An audio output the daemon's own player can open.

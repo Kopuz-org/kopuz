@@ -245,6 +245,87 @@ jobs:
             dist/*.dmg.sha256
           if-no-files-found: error
 
+  macos-swiftui:
+    runs-on: macos-26
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: swiftui-macos
+
+      - name: Install protoc for the gRPC code generator
+        run: brew install protobuf
+
+      - uses: actions/cache@v4
+        with:
+          path: apps/swiftui/.build-native
+          key: swiftui-${{ runner.os }}-${{ hashFiles('apps/swiftui/Package.resolved') }}
+
+      - name: Read and verify version
+        id: version
+        shell: bash
+        run: bash scripts/release-version.sh
+
+      - name: Build the daemon
+        env:
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+          # Keep host proc macros loadable with the macOS linker.
+          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP: none
+          SQLX_OFFLINE: "true"
+        run: cargo build --release --locked -p kopuz-kopuzd
+
+      - name: Bundle SwiftUI macOS application
+        working-directory: apps/swiftui
+        env:
+          KOPUZD: ${{ github.workspace }}/target/release/kopuzd
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+          KOPUZ_VERSION: ${{ steps.version.outputs.version }}
+        run: ./bundle.sh release
+
+      - name: Free disk space for DMG
+        run: |
+          cargo clean
+          df -h /
+
+      - name: Create DMG and checksum
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PRODUCT: ${{ steps.version.outputs.product }}
+          ASSET: ${{ steps.version.outputs.asset }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+          app="apps/swiftui/build/${PRODUCT}.app"
+          test -d "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          dmg="dist/${ASSET}-SwiftUI_${VERSION}_aarch64.dmg"
+          hdiutil create -volname "$PRODUCT" -srcfolder "$app" -ov -format UDZO "$dmg"
+          for attempt in 1 2 3 4 5; do
+            hdiutil verify "$dmg" && break
+            [[ $attempt == 5 ]] && exit 1
+            sleep 10
+          done
+          shasum -a 256 "$dmg" > "${dmg}.sha256"
+
+      - name: Upload SwiftUI macOS packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-macos-swiftui' || format('kopuz-release-macos-swiftui-{0}', steps.version.outputs.version) }}
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          if-no-files-found: error
+
   windows:
     runs-on: windows-latest
     # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
@@ -602,7 +683,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [source, linux, macos, windows, windows-winui-arm64, android]
+    needs: [source, linux, macos, macos-swiftui, windows, windows-winui-arm64, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -615,7 +696,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Verify both WinUI installers before publishing
+      - name: Verify WinUI and SwiftUI packages before publishing
         working-directory: dist
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -627,6 +708,9 @@ jobs:
             # PowerShell writes Windows line endings.
             tr -d '\r' < "$file.sha256" | cmp - <(sha256sum "$file")
           done
+          dmg="${prefix}-SwiftUI_${version}_aarch64.dmg"
+          test -s "$dmg"
+          cmp <(cut -d' ' -f1 "$dmg.sha256") <(sha256sum "$dmg" | cut -d' ' -f1)
 
       - name: Upload Kopuz Nightly as a pre-release
         if: contains(github.ref_name, '-nightly.')

@@ -209,7 +209,32 @@ impl HubService {
         replace: bool,
     ) -> Result<HubAccountKeyStatus, ApiError> {
         let key = crypto::decode_recovery_code(&code)?;
-        self.save_account_key(&key, replace).await
+        let verified = self.verify_replacement(&key).await?;
+        self.save_account_key(&key, replace || verified).await
+    }
+
+    /// Whether `key` replaces another and opens the account's synced profile, which proves it is
+    /// the account's own. One that does not open it is refused.
+    async fn verify_replacement(
+        &self,
+        key: &[u8; crypto::ACCOUNT_KEY_LEN],
+    ) -> Result<bool, ApiError> {
+        if self.account_key().is_none_or(|held| held == *key)
+            || !config::is_public_hub(&self.hub_url().await)
+        {
+            return Ok(false);
+        }
+        let user_id = self.current_user_id().ok_or_else(|| {
+            ApiError::new(ErrorCode::SourceAuthExpired, "not signed in to Kopuzer hub")
+        })?;
+        profile::verify_replacement(self, &user_id, key).await?;
+        if self.current_user_id().as_ref() != Some(&user_id) {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "Account changed during key import",
+            ));
+        }
+        Ok(true)
     }
 
     pub async fn export_account_key(&self) -> Result<String, ApiError> {

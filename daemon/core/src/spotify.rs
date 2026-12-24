@@ -172,6 +172,7 @@ impl SpotifySink {
                 icon: device_icon(&device.kind),
                 kind: device.kind,
                 output: None,
+                picker: None,
             })
             .collect())
     }

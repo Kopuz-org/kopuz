@@ -1,0 +1,83 @@
+name: SwiftUI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/swiftui/**"
+      - "apps/common/i18n/locales/**"
+      - "shared/proto/proto/**"
+      - "shared/api/src/lib.rs"
+      - "scripts/macos-daemon-helper.sh"
+      - "daemon/kopuzd/src/updates.rs"
+      - ".github/workflows/swiftui.yml"
+  push:
+    branches: [master, swiftui]
+    paths:
+      - "apps/swiftui/**"
+      - "apps/common/i18n/locales/**"
+      - "shared/proto/proto/**"
+      - "shared/api/src/lib.rs"
+      - "scripts/macos-daemon-helper.sh"
+      - "daemon/kopuzd/src/updates.rs"
+      - ".github/workflows/swiftui.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (macOS)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install protoc for the gRPC code generator
+        run: brew install protobuf
+
+      - uses: actions/cache@v4
+        with:
+          path: apps/swiftui/.build-native
+          key: swiftui-${{ runner.os }}-${{ hashFiles('apps/swiftui/Package.resolved') }}
+
+      - name: Build kopuzd
+        env:
+          # Keep host proc macros loadable with the macOS linker.
+          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP: none
+          SQLX_OFFLINE: "true"
+        run: cargo build --release --locked -p kopuz-kopuzd
+
+      - name: Test against kopuzd
+        working-directory: apps/swiftui
+        env:
+          KOPUZ_TEST_DAEMON: ${{ github.workspace }}/target/release/kopuzd
+        run: swift test --build-system native --scratch-path .build-native
+
+      - name: Build the app bundle
+        env:
+          KOPUZD: ${{ github.workspace }}/target/release/kopuzd
+        working-directory: apps/swiftui
+        run: ./bundle.sh release
+
+      - name: Package
+        run: |
+          app=apps/swiftui/build/Kopuz.app
+          test -x "$app/Contents/Helpers/Kopuz.app/Contents/MacOS/kopuzd"
+          codesign --verify --deep --strict "$app"
+          mkdir -p dist
+          ditto -c -k --keepParent apps/swiftui/build/Kopuz.app dist/kopuz-swiftui-macos.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kopuz-swiftui-macos
+          path: dist/*.zip
+          if-no-files-found: error

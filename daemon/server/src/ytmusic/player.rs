@@ -1074,11 +1074,24 @@ pub struct YtVideoStream {
 /// Taller is wasted on a now-playing view and costs bandwidth the audio needs.
 const MAX_VIDEO_HEIGHT: u64 = 1080;
 
-/// Resolve the picture of a music video. The anonymous client hands out plain
-/// URLs for video formats, so it goes first even for a signed-in account; the
-/// deciphered signed-in path is the fallback for what it refuses.
 #[tracing::instrument(name = "yt.resolve_video", skip(cookies), fields(video_id = %video_id))]
 pub async fn resolve_video(video_id: &str, cookies: Option<&str>) -> Result<YtVideoStream, String> {
+    if cookies.is_some() {
+        let player = decipher::player_js(video_id).await?;
+        let extras = PlayerExtras {
+            signature_timestamp: Some(player.1),
+            visitor_data: visitor_data(cookies).await.ok(),
+            ..Default::default()
+        };
+        let json = innertube::player(WEB_REMIX, video_id, cookies, extras).await?;
+        if let Some(format) = pick_video_format(&json, false) {
+            let url = decipher::deciphered_url(&player.0, format).await?;
+            if let Some(stream) = video_stream_from(format, url, WEB_REMIX) {
+                return Ok(stream);
+            }
+        }
+        return Err("YouTube Music returned no video format for this account".into());
+    }
     let visitor = visitor_data(None).await.ok();
     let anonymous = async |extras: PlayerExtras<'_>| -> Result<YtVideoStream, String> {
         let json = innertube::player(VISIONOS, video_id, None, extras)
@@ -1122,22 +1135,6 @@ pub async fn resolve_video(video_id: &str, cookies: Option<&str>) -> Result<YtVi
             Ok(stream) => return Ok(stream),
             Err(with_pot) => error = format!("{error}; with pot: {with_pot}"),
         }
-    }
-    if cookies.is_some() {
-        let player = decipher::player_js(video_id).await?;
-        let extras = PlayerExtras {
-            signature_timestamp: Some(player.1),
-            visitor_data: visitor_data(cookies).await.ok(),
-            ..Default::default()
-        };
-        let json = innertube::player(WEB_REMIX, video_id, cookies, extras).await?;
-        if let Some(format) = pick_video_format(&json, false) {
-            let url = decipher::deciphered_url(&player.0, format).await?;
-            if let Some(stream) = video_stream_from(format, url, WEB_REMIX) {
-                return Ok(stream);
-            }
-        }
-        error = format!("{error}; signed-in: WEB_REMIX returned no video format");
     }
     Err(error)
 }
