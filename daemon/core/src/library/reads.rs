@@ -83,6 +83,22 @@ impl LibraryService {
             .collect())
     }
 
+    /// The track behind each key, in order: the library's row, else one this session has met, else the
+    /// audio file at that path. What came off the disk is remembered, so queueing it reads no file again.
+    pub async fn find_files(
+        &self,
+        keys: &[Option<String>],
+    ) -> Result<Vec<Option<api::TrackInfo>>, ApiError> {
+        let offline = self.offline();
+        let wanted: Vec<String> = keys.iter().flatten().cloned().collect();
+        let found = self.known_tracks(&wanted).await?;
+        Ok(keys
+            .iter()
+            .map(|key| found.get(key.as_ref()?))
+            .map(|track| track.map(|track| crate::wire::track_info(track, &offline)))
+            .collect())
+    }
+
     /// A public page for a track: the source's own where it has one, else the
     /// MusicBrainz page its metadata names. SoundCloud's is looked up here,
     /// since its id alone does not spell the address. A row the library has

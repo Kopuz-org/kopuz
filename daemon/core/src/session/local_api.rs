@@ -763,6 +763,24 @@ impl api::LibraryApi for LocalApi {
         self.library()?.tracks_by_keys(&keys).await
     }
 
+    async fn find_files(&self, files: api::FileList) -> Result<api::FoundFiles, ApiError> {
+        let (names, keys) = match files {
+            api::FileList::Paths(paths) => (paths.clone(), paths.into_iter().map(Some).collect()),
+            api::FileList::Playlist { m3u, base_dir } => {
+                self.playlists()?.locate(&m3u, base_dir).await?
+            }
+        };
+        let found = self.library()?.find_files(&keys).await?;
+        let (mut tracks, mut missing) = (Vec::new(), Vec::new());
+        for (name, track) in names.into_iter().zip(found) {
+            match track {
+                Some(track) => tracks.push(track),
+                None => missing.push(name),
+            }
+        }
+        Ok(api::FoundFiles { tracks, missing })
+    }
+
     async fn albums(&self, query: api::AlbumQuery, page: Page) -> Result<api::AlbumPage, ApiError> {
         self.acted();
         self.library()?.albums(query, page).await

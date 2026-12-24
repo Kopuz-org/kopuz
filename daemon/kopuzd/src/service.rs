@@ -405,6 +405,30 @@ impl Kopuz for KopuzGrpc {
         }))
     }
 
+    async fn find_files(
+        &self,
+        request: Request<proto::FindFilesRequest>,
+    ) -> Result<Response<proto::FoundFiles>, Status> {
+        use proto::find_files_request::Files;
+        let files = match request.into_inner().files {
+            Some(Files::Paths(list)) => api::FileList::Paths(list.paths),
+            Some(Files::Playlist(file)) => api::FileList::Playlist {
+                m3u: file.m3u,
+                base_dir: file.base_dir,
+            },
+            None => return Err(failed(ApiError::invalid_input("no files were named"))),
+        };
+        let found = self.0.api.find_files(files).await.map_err(failed)?;
+        Ok(Response::new(proto::FoundFiles {
+            tracks: found
+                .tracks
+                .iter()
+                .map(convert::track_info_to_proto)
+                .collect(),
+            missing: found.missing,
+        }))
+    }
+
     async fn get_albums(
         &self,
         request: Request<proto::AlbumsRequest>,

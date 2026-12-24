@@ -53,10 +53,10 @@ pub use jobs::{
 };
 pub use library::{
     AlbumInfo, AlbumPage, AlbumQuery, ArtistCredit, ArtistDetail, ArtistInfo, ArtistInfoView,
-    ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, LetterOffset, ListeningStats,
-    LyricChunkView, LyricLineView, LyricsView, Page, Ranked, RankedTrack, SearchRequest,
-    SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart, TrackFilter,
-    TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
+    ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, FileList, FoundFiles, LetterOffset,
+    ListeningStats, LyricChunkView, LyricLineView, LyricsView, Page, Ranked, RankedTrack,
+    SearchRequest, SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart,
+    TrackFilter, TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
     total_duration_secs,
 };
 pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
@@ -245,6 +245,10 @@ pub trait LibraryApi: Send + Sync {
     /// Rows for specific keys, in the order asked for. Keys the library does
     /// not hold are skipped rather than erroring.
     async fn tracks_by_keys(&self, keys: Vec<String>) -> Result<Vec<TrackInfo>, ApiError>;
+
+    /// The tracks behind files on the daemon's machine, from the library or
+    /// read off the disk. Their keys can be queued; nothing is stored.
+    async fn find_files(&self, files: FileList) -> Result<FoundFiles, ApiError>;
 
     /// A window of the albums `query` selects; `total` counts the whole filtered set.
     async fn albums(&self, query: AlbumQuery, page: Page) -> Result<AlbumPage, ApiError>;

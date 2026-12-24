@@ -744,6 +744,41 @@ impl LibraryService {
             .next()
     }
 
+    /// The tracks `keys` name without asking a source: library rows, rows met this session, and audio
+    /// files on disk, which are then remembered. A key with none is left out.
+    async fn known_tracks(&self, keys: &[String]) -> Result<HashMap<String, Track>, ApiError> {
+        let known = self
+            .db
+            .tracks_by_keys(&self.query_source(), keys)
+            .await
+            .map_err(db_error)?;
+        let mut by_key: HashMap<String, Track> = known
+            .into_iter()
+            .map(|track| (track.id.key().to_string(), track))
+            .collect();
+        let mut seen_missing = HashSet::new();
+        let missing: Vec<&String> = keys
+            .iter()
+            .filter(|key| !by_key.contains_key(*key) && seen_missing.insert((*key).as_str()))
+            .collect();
+        let mut on_disk = Vec::new();
+        for key in missing {
+            match self.transient_track(key) {
+                Some(track) => {
+                    by_key.insert(key.clone(), track);
+                }
+                None => on_disk.push(key.clone()),
+            }
+        }
+        let read = Self::probe_local_files(on_disk, self.cover_cache.clone()).await;
+        self.register_transient(&read);
+        by_key.extend(
+            read.into_iter()
+                .map(|track| (track.id.key().to_string(), track)),
+        );
+        Ok(by_key)
+    }
+
     /// Keys the database does not know but that exist as local audio files are
     /// probed directly, so ad-hoc file playback keeps working alongside the
     /// library.
@@ -791,36 +826,7 @@ impl QueueMaterializer for LibraryService {
     async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
         match context {
             QueueContext::Tracks { keys } => {
-                let known = self
-                    .db
-                    .tracks_by_keys(&self.query_source(), keys)
-                    .await
-                    .map_err(db_error)?;
-                let mut by_key: HashMap<String, Track> = known
-                    .into_iter()
-                    .map(|track| (track.id.key().to_string(), track))
-                    .collect();
-
-                let mut seen_missing = HashSet::new();
-                let missing: Vec<String> = keys
-                    .iter()
-                    .filter(|key| {
-                        !by_key.contains_key(*key) && seen_missing.insert((*key).as_str())
-                    })
-                    .cloned()
-                    .collect();
-                let mut on_disk = Vec::new();
-                for key in missing {
-                    match self.transient_track(&key) {
-                        Some(track) => {
-                            by_key.insert(key, track);
-                        }
-                        None => on_disk.push(key),
-                    }
-                }
-                for track in Self::probe_local_files(on_disk, self.cover_cache.clone()).await {
-                    by_key.insert(track.id.key().to_string(), track);
-                }
+                let mut by_key = self.known_tracks(keys).await?;
                 // Anything left was never listed this session; only the source can name it.
                 let mut seen_unresolved = HashSet::new();
                 let unresolved: Vec<&String> = keys

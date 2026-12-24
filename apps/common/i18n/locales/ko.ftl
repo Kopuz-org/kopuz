@@ -1752,10 +1752,11 @@ comment = Comment
 keep_file_dates = Preserve file modification date
 keep_file_dates_description = Keep the audio file's original modified timestamp when saving tags.
 
-favorites_only = Favorites only
-random_order = Random order
-reshuffle = Re-shuffle
-dropped_tracks_queued = Queued { $count } dropped tracks
+random_order = 무작위 순서
+reshuffle = 다시 섞기
+dropped_tracks_queued = { $count }곡을 대기열에 추가함
+dropped_files_skipped = { $count }개를 추가할 수 없음
+dropped_nothing_found = 드롭한 항목에 재생할 곡이 없습니다
 
 artwork = Artwork
 view_full_cover = View full-size cover

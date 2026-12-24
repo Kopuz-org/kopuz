@@ -353,6 +353,30 @@ impl api::LibraryApi for GrpcApi {
             .collect())
     }
 
+    async fn find_files(&self, files: api::FileList) -> Result<api::FoundFiles, ApiError> {
+        use proto::find_files_request::Files;
+        let files = match files {
+            api::FileList::Paths(paths) => Files::Paths(proto::FilePaths { paths }),
+            api::FileList::Playlist { m3u, base_dir } => {
+                Files::Playlist(proto::PlaylistFile { m3u, base_dir })
+            }
+        };
+        let found = self
+            .client()
+            .find_files(Request::new(proto::FindFilesRequest { files: Some(files) }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(api::FoundFiles {
+            tracks: found
+                .tracks
+                .iter()
+                .map(convert::track_info_from_proto)
+                .collect(),
+            missing: found.missing,
+        })
+    }
+
     async fn albums(&self, query: api::AlbumQuery, page: Page) -> Result<api::AlbumPage, ApiError> {
         let albums = self
             .client()

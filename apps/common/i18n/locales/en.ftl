@@ -1793,7 +1793,13 @@ keep_file_dates_description = Keep the audio file's original modified timestamp 
 favorites_only = Favorites only
 random_order = Random order
 reshuffle = Re-shuffle
-dropped_tracks_queued = Queued { $count } dropped tracks
+dropped_tracks_queued =
+    { $count ->
+        [one] Queued { $count } dropped track
+       *[other] Queued { $count } dropped tracks
+    }
+dropped_files_skipped = { $count } could not be added
+dropped_nothing_found = Nothing to play in what was dropped
 
 artwork = Artwork
 view_full_cover = View full-size cover

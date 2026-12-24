@@ -130,11 +130,13 @@ fn fold(value: &str) -> String {
     value.trim().to_lowercase()
 }
 
-/// The library key each entry plays as, in the file's order; `None` for an entry nothing answers to.
+/// The key each entry plays as, in the file's order; `None` for an entry nothing answers to. A file
+/// `on_disk` where the entry says plays as its own path, ahead of a library track that only looks like it.
 pub fn match_entries(
     entries: &[Entry],
     base_dir: Option<&str>,
     library: &[LibraryTrack],
+    on_disk: impl Fn(&str) -> bool,
 ) -> Vec<Option<String>> {
     let keys: HashMap<String, usize> = library
         .iter()
@@ -165,9 +167,11 @@ pub fn match_entries(
         .iter()
         .map(|entry| {
             let path = resolve(&entry.location, base_dir);
-            let found = keys
-                .get(&path)
-                .copied()
+            let held = keys.get(&path).copied();
+            if held.is_none() && on_disk(&path) {
+                return Some(path);
+            }
+            let found = held
                 .or_else(|| by_path_tail(&path, &by_name))
                 .or_else(|| by_info(entry, &by_tags, &by_title));
             found.map(|index| library[index].key.clone())
@@ -281,7 +285,7 @@ mod tests {
              gone.mp3\n\
              nothing.mp3\n",
         );
-        let matched = match_entries(&entries, Some("/old"), &library);
+        let matched = match_entries(&entries, Some("/old"), &library, |_| false);
         assert_eq!(
             matched,
             [
@@ -290,6 +294,20 @@ mod tests {
                 None,
                 Some("/lib/Dee/Solo/track.flac".to_string()),
                 None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_where_the_entry_says_beats_a_library_track_of_the_same_name() {
+        let library = library(&[("/lib/Ada/song.mp3", "Ada", "Song")]);
+        let entries = parse("song.mp3\nAda/song.mp3\n");
+        let on_disk = |path: &str| path == "/usb/song.mp3";
+        assert_eq!(
+            match_entries(&entries, Some("/usb"), &library, on_disk),
+            [
+                Some("/usb/song.mp3".to_string()),
+                Some("/lib/Ada/song.mp3".to_string()),
             ]
         );
     }

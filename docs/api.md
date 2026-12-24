@@ -178,6 +178,7 @@ Library:
 | `GetTracks` | `TracksRequest {filter, page}` | `{total, offset, items: [TrackInfo]}` |
 | `GetFolderTracks` | `{prefix, page}` | same shape |
 | `GetTracksByKeys` | `{keys}` | rows in the order asked for |
+| `FindFiles` | `{paths}` or `{playlist: {m3u, base_dir?}}` | `{tracks, missing}`: rows for files in or out of the library, to queue by key |
 | `GetAlbums` / `GetAlbum` / `GetAlbumTracks` | | album rows and their tracks |
 | `GetRecentlyAddedAlbums` | `Page` | newest first, by each album's newest track |
 | `GetArtists` / `GetArtistTracks` / `GetArtistSampleTracks` | | artist rows and their tracks |

@@ -1791,10 +1791,15 @@ comment = Comment
 keep_file_dates = Preserve file modification date
 keep_file_dates_description = Keep the audio file's original modified timestamp when saving tags.
 
-favorites_only = Favorites only
-random_order = Random order
-reshuffle = Re-shuffle
-dropped_tracks_queued = Queued { $count } dropped tracks
+random_order = ക്രമരഹിത ക്രമം
+reshuffle = വീണ്ടും ഷഫിൾ ചെയ്യുക
+dropped_tracks_queued =
+    { $count ->
+        [one] { $count } ട്രാക്ക് ക്യൂവിൽ ചേർത്തു
+       *[other] { $count } ട്രാക്കുകൾ ക്യൂവിൽ ചേർത്തു
+    }
+dropped_files_skipped = { $count } എണ്ണം ചേർക്കാനായില്ല
+dropped_nothing_found = ഇട്ടവയിൽ പ്ലേ ചെയ്യാനൊന്നുമില്ല
 
 artwork = Artwork
 view_full_cover = View full-size cover

@@ -1823,10 +1823,16 @@ comment = Comment
 keep_file_dates = Preserve file modification date
 keep_file_dates_description = Keep the audio file's original modified timestamp when saving tags.
 
-favorites_only = Favorites only
-random_order = Random order
-reshuffle = Re-shuffle
-dropped_tracks_queued = Queued { $count } dropped tracks
+random_order = Випадковий порядок
+reshuffle = Перемішати знову
+dropped_tracks_queued =
+    { $count ->
+        [one] { $count } трек додано до черги
+        [few] { $count } треки додано до черги
+       *[other] { $count } треків додано до черги
+    }
+dropped_files_skipped = Не вдалося додати: { $count }
+dropped_nothing_found = Серед перетягнутого немає чого відтворити
 
 artwork = Artwork
 view_full_cover = View full-size cover

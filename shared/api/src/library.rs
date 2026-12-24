@@ -58,6 +58,25 @@ pub struct TrackInfo {
     pub counterpart: Option<TrackCounterpart>,
 }
 
+/// Files someone wants to play, which the library need not hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileList {
+    Paths(Vec<String>),
+    /// An M3U file's text; `base_dir` is its folder, for entries written relative to it.
+    Playlist {
+        m3u: String,
+        base_dir: Option<String>,
+    },
+}
+
+/// The tracks a [`FileList`] came to, in its order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FoundFiles {
+    pub tracks: Vec<TrackInfo>,
+    /// What no track answers to, as the list wrote it.
+    pub missing: Vec<String>,
+}
+
 /// Which cut of a recording a row is, for a source that has both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrackVersion {

@@ -2816,6 +2816,53 @@ async fn an_m3u_import_over_the_wire_keeps_the_songs_the_library_has() {
 }
 
 #[tokio::test]
+async fn an_m3u_is_found_over_the_wire_without_making_a_playlist() {
+    let pair = spawn_pair().await;
+    let before = pair.local.playlists().await.expect("catalog");
+    let found = pair
+        .wire
+        .find_files(api::FileList::Playlist {
+            m3u: "#EXTM3U\nseed-1.flac\n/old/gone.flac\n/old/music/seed-0.flac\n".into(),
+            base_dir: Some("/lib".into()),
+        })
+        .await
+        .expect("find over the wire");
+    let keys: Vec<&str> = found
+        .tracks
+        .iter()
+        .map(|track| track.key.as_str())
+        .collect();
+    assert_eq!(keys, ["/lib/seed-1.flac", "/lib/seed-0.flac"]);
+    assert_eq!(found.missing, ["/old/gone.flac"]);
+    assert_eq!(pair.local.playlists().await.expect("catalog"), before);
+}
+
+#[tokio::test]
+async fn paths_are_found_in_order_and_the_ones_that_are_not_are_named() {
+    let pair = spawn_pair().await;
+    let found = pair
+        .wire
+        .find_files(api::FileList::Paths(vec![
+            "/lib/seed-1.flac".into(),
+            "/nowhere/gone.mp3".into(),
+            "/lib/seed-0.flac".into(),
+            "/lib/seed-1.flac".into(),
+        ]))
+        .await
+        .expect("find over the wire");
+    let keys: Vec<&str> = found
+        .tracks
+        .iter()
+        .map(|track| track.key.as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        ["/lib/seed-1.flac", "/lib/seed-0.flac", "/lib/seed-1.flac"]
+    );
+    assert_eq!(found.missing, ["/nowhere/gone.mp3"]);
+}
+
+#[tokio::test]
 async fn playlists_round_trip_across_transports() {
     let pair = spawn_pair().await;
 
