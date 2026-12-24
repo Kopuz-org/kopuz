@@ -327,23 +327,19 @@ ApplicationWindow {
         padding: 0
         readonly property PopupCount counter: PopupCount { shown: libraryPopup.visible }
         Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, 0.45) }
-        x: scene.x + (contentArea.rightPanel ? scene.width - width - Theme.paneGap * window.uiScale : Theme.paneGap * window.uiScale)
-        y: scene.y + contentArea.y * window.uiScale + Theme.paneGap * window.uiScale
-        width: Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) * window.uiScale
-        height: contentArea.height * window.uiScale - Theme.paneGap * 2 * window.uiScale
+        scale: window.uiScale
+        transformOrigin: Popup.TopLeft
+        x: scene.x + (contentArea.rightPanel ? scene.width - (width + Theme.paneGap) * scale : Theme.paneGap * scale)
+        y: scene.y + (contentArea.y + Theme.paneGap) * scale
+        width: Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth)
+        height: contentArea.height - Theme.paneGap * 2
         background: null
         contentItem: Loader {
             active: libraryPopup.visible
-            sourceComponent: Item {
-                PlaylistsPanel {
-                    width: parent.width / window.uiScale
-                    height: parent.height / window.uiScale
-                    transformOrigin: Item.TopLeft
-                    scale: window.uiScale
-                    onRight: contentArea.rightPanel
-                    floating: true
-                    onNavigated: libraryPopup.close()
-                }
+            sourceComponent: PlaylistsPanel {
+                onRight: contentArea.rightPanel
+                floating: true
+                onNavigated: libraryPopup.close()
             }
         }
     }
@@ -546,28 +542,7 @@ ApplicationWindow {
                 WindowDrag {}
             }
             WindowButtons { id: rightButtons; side: 1; host: window }
-            RowLayout {
-                id: controls
-                visible: window.customTitle && !Desktop.gnome && !Desktop.plasma
-                Layout.rightMargin: 8
-                spacing: 4
-                IconButton { icon: "remove"; size: 32; tip: Api.t("minimize"); onClicked: window.showMinimized() }
-                IconButton {
-                    icon: "open_full"
-                    size: 32
-                    tip: window.visibility === Window.Maximized ? Api.t("restore_window") : Api.t("maximize")
-                    onClicked: window.toggleMaximized()
-                }
-                IconButton {
-                    icon: "close"
-                    kind: "filled"
-                    filledColor: containsMouse ? Theme.errorFill : Theme.secondaryContainer
-                    iconColor: containsMouse ? Theme.m3onError : Theme.m3onSecondaryContainer
-                    size: 32
-                    tip: Api.t("close")
-                    onClicked: window.close()
-                }
-            }
+            PlainWindowButtons { id: controls; host: window }
         }
 
         StatusBanner {
@@ -927,14 +902,16 @@ ApplicationWindow {
 
     property bool geometryRestored: false
     property var normalGeometry: null
+    function centerWindow() {
+        if (wayland || !screen) return
+        x = screen.virtualX + Math.max(0, Math.round((screen.width - width) / 2))
+        y = screen.virtualY + Math.max(0, Math.round((screen.height - height) / 2))
+    }
     function restoreGeometry(pref) {
         geometryRestored = true
         if (shot.path || compactWindow.saved || Daemon.page.split(",").includes("minimum")) return
         if (!pref) {
-            if (!wayland && screen) {
-                x = screen.virtualX + Math.max(0, Math.round((screen.width - width) / 2))
-                y = screen.virtualY + Math.max(0, Math.round((screen.height - height) / 2))
-            }
+            centerWindow()
             return
         }
         let saved
@@ -946,31 +923,22 @@ ApplicationWindow {
         normalGeometry = saved
         // The compositor sizes a tile. Asking for another size draws past its edge.
         if (tiled) return
-        const screens = Application.screens
-        let targetScreen = null
-        if (saved.x !== undefined && saved.y !== undefined) {
-            for (const item of screens) {
-                if (saved.x + 80 >= item.virtualX && saved.x <= item.virtualX + item.width - 80
-                        && saved.y + 80 >= item.virtualY && saved.y <= item.virtualY + item.height - 80) {
-                    targetScreen = item
-                    break
-                }
-            }
-        }
-        const screenWidth = targetScreen?.width || Screen.desktopAvailableWidth || 1920
-        const screenHeight = targetScreen?.height || Screen.desktopAvailableHeight || 1080
+        const screens = Array.from(Application.screens)
+        // A window dragged past the left or top edge comes back inside it.
+        const left = Math.max(saved.x, Math.min(...screens.map(item => item.virtualX)))
+        const top = Math.max(saved.y, Math.min(...screens.map(item => item.virtualY)))
+        const placed = screens.some(item => left + saved.width - 80 >= item.virtualX && left <= item.virtualX + item.width - 80
+            && top >= item.virtualY && top <= item.virtualY + item.height - 80)
         if (saved.width > 0 && saved.height > 0) {
-            width = Math.max(minimumWidth, Math.min(saved.width, screenWidth) + 2 * shadowMargin)
-            height = Math.max(minimumHeight, Math.min(saved.height, screenHeight) + 2 * shadowMargin)
+            const room = placed || !screen ? Infinity : 0
+            width = Math.max(minimumWidth, Math.min(saved.width, Screen.desktopAvailableWidth || 1920, room || screen.width) + 2 * shadowMargin)
+            height = Math.max(minimumHeight, Math.min(saved.height, Screen.desktopAvailableHeight || 1080, room || screen.height) + 2 * shadowMargin)
         }
-        if (targetScreen) {
-            x = Math.max(targetScreen.virtualX, Math.min(saved.x, targetScreen.virtualX + targetScreen.width - 80))
-            y = Math.max(targetScreen.virtualY, Math.min(saved.y, targetScreen.virtualY + targetScreen.height - 80))
-        } else if (saved.x !== undefined && saved.y !== undefined && saved.x >= 0 && saved.y >= 0
-                && saved.x < screenWidth - 80 && saved.y < screenHeight - 80) {
-            x = saved.x
-            y = saved.y
-        }
+        if (placed) {
+            x = left
+            y = top
+        } else
+            centerWindow()
         if (saved.maximized)
             showMaximized()
     }
@@ -1186,9 +1154,11 @@ ApplicationWindow {
             } else {
                 miniLoader.active = false
                 compactWindow.restore()
-                if (!window.visible)
-                    window.visibility = [Window.Maximized, Window.FullScreen].includes(window.miniVisibility)
-                        ? window.miniVisibility : Window.Windowed
+                if (!window.visible) {
+                    if (window.miniVisibility === Window.Maximized) window.showMaximized()
+                    else if (window.miniVisibility === Window.FullScreen) window.showFullScreen()
+                    else window.showNormal()
+                }
                 if (Store.connected) {
                     window.raise()
                     window.requestActivate()
@@ -1281,7 +1251,7 @@ ApplicationWindow {
         // Swapping top and bottom anchors sets both for a moment, which stretches the column for good.
         y: Nav.nowPlaying ? Theme.spacing.larger
             + (window.topPlayer && Store.config.fullscreenUsePlayerBar ? full.anchors.topMargin
-                : window.trafficLights > 0 ? window.titlebarHeight : 0)
+                : window.titleRow ? window.titlebarHeight : 0)
             : parent.height - height - window.bottomInset - Theme.spacing.larger - window.floatingInset * window.uiScale
         anchors.horizontalCenter: parent.horizontalCenter
         z: 20

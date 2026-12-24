@@ -3,6 +3,12 @@ import Qt.labs.platform as Platform
 
 Platform.MenuBar {
     id: bar
+    readonly property bool ready: Store.connected && !bar.window.setupOpen
+    // The menu bar outlives a closed window, where nothing it opened would show.
+    function show(id) {
+        bar.window.reopen()
+        Commands.run(id)
+    }
 
     Platform.Menu {
         title: Api.t("edit")
@@ -24,12 +30,12 @@ Platform.MenuBar {
     }
     Platform.Menu {
         title: Api.t("view")
-        Platform.MenuItem { text: Api.t("command_palette"); enabled: Store.connected; onTriggered: Commands.run("app.palette") }
+        Platform.MenuItem { text: Api.t("command_palette"); enabled: bar.ready; onTriggered: bar.show("app.palette") }
         Platform.MenuSeparator {}
-        Platform.MenuItem { text: Api.t("mac_show_up_next"); enabled: Store.connected; onTriggered: Commands.run("view.queue") }
-        Platform.MenuItem { text: Api.t("mac_show_lyrics"); enabled: Store.connected; onTriggered: Commands.run("view.lyrics") }
-        Platform.MenuItem { text: Api.t("now_playing"); enabled: Store.connected; onTriggered: Commands.run("view.fullscreen") }
-        Platform.MenuItem { text: Api.t("mini_player"); enabled: Store.connected; onTriggered: Commands.run("view.mini_player") }
+        Platform.MenuItem { text: Api.t("mac_show_up_next"); enabled: bar.ready; onTriggered: bar.show("view.queue") }
+        Platform.MenuItem { text: Api.t("mac_show_lyrics"); enabled: bar.ready; onTriggered: bar.show("view.lyrics") }
+        Platform.MenuItem { text: Api.t("now_playing"); enabled: bar.ready; onTriggered: bar.show("view.fullscreen") }
+        Platform.MenuItem { text: Api.t("mini_player"); enabled: bar.ready; onTriggered: Commands.run("view.mini_player") }
         Platform.MenuSeparator {}
         Platform.MenuItem { text: Api.t("zoom_in"); enabled: !UiPrefs.locked(Nav.nowPlaying ? "playerZoom" : "scale"); onTriggered: Commands.run("view.zoom_in") }
         Platform.MenuItem { text: Api.t("zoom_out"); enabled: !UiPrefs.locked(Nav.nowPlaying ? "playerZoom" : "scale"); onTriggered: Commands.run("view.zoom_out") }

@@ -145,7 +145,7 @@ Rectangle {
     }
 
     Item {
-        visible: !player.stageWindow && (Desktop.mac || !!player.host?.customTitle)
+        visible: player.leadingInset > 0 || !!player.host?.customTitle
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
@@ -163,7 +163,9 @@ Rectangle {
         x: atRight ? player.width - width - player.inset : player.inset
         y: closeButton.y + (closeButton.height - height) / 2
         z: 1
-        sourceComponent: WindowButtons { side: group.side; host: player.host }
+        sourceComponent: side === 1 && !Desktop.gnome && !Desktop.plasma ? plain : themed
+        Component { id: themed; WindowButtons { side: group.side; host: player.host } }
+        Component { id: plain; PlainWindowButtons { host: player.host } }
     }
     HeaderButtons { id: startButtons; side: 0 }
     HeaderButtons { id: endButtons; side: 1; objectName: "sheetWindowButtons" }
