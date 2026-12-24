@@ -40,6 +40,10 @@ TestCase {
         verify(Api.waiting.some(call => call.name === "SetMode" && call.request.shuffle === Store.shuffle))
         player.requestActivate()
         tryVerify(() => player.active)
+        Daemon.connected = true
+        Api.waiting = []
+        keyClick(Qt.Key_Right, Qt.ControlModifier)
+        verify(Api.waiting.some(call => call.name === "Next"))
         keyClick(Qt.Key_Escape)
         tryCompare(expanded, "count", 1)
         restore.clicked()

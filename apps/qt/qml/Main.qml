@@ -288,6 +288,7 @@ ApplicationWindow {
         }
     }
     readonly property bool popupOpen: Nav.openPopups > 0
+    property int miniVisibility: Window.Windowed
 
     Shortcut {
         sequence: "Ctrl+B"
@@ -1169,7 +1170,10 @@ ApplicationWindow {
                 if (miniLoader.item) {
                     miniLoader.item.present(window.screen)
                     if (miniLoader.item.visible) {
-                        if (UiPrefs.values.miniHidesMain) window.hide()
+                        if (UiPrefs.values.miniHidesMain) {
+                            window.miniVisibility = window.visibility
+                            window.hide()
+                        }
                         return
                     }
                 }
@@ -1178,7 +1182,9 @@ ApplicationWindow {
             } else {
                 miniLoader.active = false
                 compactWindow.restore()
-                if (!window.visible) window.show()
+                if (!window.visible)
+                    window.visibility = [Window.Maximized, Window.FullScreen].includes(window.miniVisibility)
+                        ? window.miniVisibility : Window.Windowed
                 if (Store.connected) {
                     window.raise()
                     window.requestActivate()
@@ -1200,7 +1206,7 @@ ApplicationWindow {
     Loader {
         id: miniLoader
         active: false
-        sourceComponent: MiniPlayer { onExpand: Nav.mini = false }
+        sourceComponent: MiniPlayer { mainVisible: window.visible; onExpand: Nav.mini = false }
     }
 
     Loader {

@@ -1,7 +1,9 @@
 import QtQuick
+import QtQml
 
 Window {
     id: mini
+    property bool mainVisible: false
     readonly property alias controls: controls
     minimumWidth: controls.implicitWidth
     minimumHeight: controls.implicitHeight
@@ -16,6 +18,17 @@ Window {
 
     signal expand()
     Shortcut { sequence: "Escape"; enabled: mini.visible; onActivated: mini.expand() }
+    // Qt ignores the main window's shortcuts while it is hidden.
+    Instantiator {
+        model: Commands.list.filter(command => /^(player\.|view\.mini_player$)/.test(command.id) && command.keys.length)
+        delegate: Shortcut {
+            required property var modelData
+            sequences: modelData.keys
+            autoRepeat: /^player\.(seek|volume)/.test(modelData.id)
+            enabled: mini.visible && !mini.mainVisible && Store.connected
+            onActivated: Commands.run(modelData.id)
+        }
+    }
     onClosing: close => {
         close.accepted = false
         mini.expand()
