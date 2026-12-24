@@ -72,6 +72,11 @@ pub fn parse_dealer_frame(raw: &str) -> Option<DealerEvent> {
     if msg_type == "pong" {
         return Some(DealerEvent::Pong);
     }
+    // A command to this device is a request, and names itself in `message_ident`.
+    if msg_type == "request" {
+        let ident = val.get("message_ident").and_then(Value::as_str);
+        return Some(DealerEvent::Other(ident.unwrap_or_default().to_string()));
+    }
     let uri = val.get("uri").and_then(Value::as_str).unwrap_or_default();
     if uri.starts_with("hm://pusher/v1/connections/")
         && let Some(cid) = val
@@ -89,27 +94,27 @@ pub fn parse_dealer_frame(raw: &str) -> Option<DealerEvent> {
     if uri.starts_with("hm://connect-state/") {
         return Some(DealerEvent::ConnectStateChanged);
     }
-    if uri.starts_with("hm://social-connect/") {
+    // Spotify sends this one without the `hm://` the others have.
+    if uri
+        .strip_prefix("hm://")
+        .unwrap_or(uri)
+        .starts_with("social-connect/")
+    {
+        let session_id_in = |update: &Value| {
+            let session = update.get("session").unwrap_or(update);
+            session
+                .get("session_id")
+                .or_else(|| session.get("sessionId"))
+                .and_then(Value::as_str)
+                .map(String::from)
+        };
         let session_id = val
-            .get("payloads")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(|p| match p {
-                Value::Object(obj) => obj
-                    .get("session_id")
-                    .or_else(|| obj.get("sessionId"))
-                    .and_then(Value::as_str)
-                    .map(String::from),
-                Value::String(raw_payload) => serde_json::from_str::<Value>(raw_payload)
-                    .ok()
-                    .and_then(|parsed| {
-                        parsed
-                            .get("session_id")
-                            .or_else(|| parsed.get("sessionId"))
-                            .and_then(Value::as_str)
-                            .map(String::from)
-                    }),
-                _ => None,
+            .pointer("/payloads/0")
+            .and_then(|payload| match payload {
+                Value::String(raw_payload) => {
+                    session_id_in(&serde_json::from_str::<Value>(raw_payload).ok()?)
+                }
+                payload => session_id_in(payload),
             });
         return Some(DealerEvent::JamUpdated { session_id });
     }
@@ -203,6 +208,19 @@ mod tests {
             Some(DealerEvent::JamUpdated {
                 session_id: Some("jam-9".into())
             })
+        );
+        let nested = r#"{"type":"message","uri":"social-connect/v2/session_update","payloads":[{"session":{"session_id":"jam-9"},"reason":"USER_JOINED"}]}"#;
+        assert_eq!(parse_dealer_frame(nested), parse_dealer_frame(jam));
+    }
+
+    #[test]
+    fn a_dealer_request_is_named_by_its_ident() {
+        let request = r#"{"type":"request","message_ident":"hm://connect-state/v1/player/command","key":"1/2","payload":{"compressed":""}}"#;
+        assert_eq!(
+            parse_dealer_frame(request),
+            Some(DealerEvent::Other(
+                "hm://connect-state/v1/player/command".into()
+            ))
         );
     }
 
