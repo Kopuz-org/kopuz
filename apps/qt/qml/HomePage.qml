@@ -171,16 +171,19 @@ ScrollPage {
     EmptyState {
         Layout.alignment: Qt.AlignHCenter
         visible: homePage.empty
+        readonly property bool signedOut: !homePage.allHidden && !Store.offlineReads
+            && !!Store.activeSource && !Store.activeSource.authenticated && !Store.activeSource.anonymous
         icon: homePage.allHidden ? "tune" : Store.offlineReads ? "download" : "album"
-        error: !homePage.allHidden && !Store.offlineReads && !!homePage.library.failure
-        title: Api.t(homePage.allHidden ? "customize_home" : Store.offlineReads ? "library_empty_offline" : error ? "library_read_failed" : "no_albums_found")
-        detail: homePage.allHidden ? "" : Store.offlineReads ? Api.t("library_empty_offline_detail") : homePage.library.failure || Api.t("add_music_to_get_started")
-        actionLabel: homePage.allHidden ? Api.t("customize_home") : Store.offlineReads ? "" : Api.t(error ? "retry" : "add_source")
+        error: !homePage.allHidden && !Store.offlineReads && !signedOut && !!homePage.library.failure
+        title: Api.t(homePage.allHidden ? "customize_home" : Store.offlineReads ? "library_empty_offline" : signedOut ? "library_empty_signed_out" : error ? "library_read_failed" : "no_albums_found")
+        detail: homePage.allHidden ? "" : Store.offlineReads ? Api.t("library_empty_offline_detail") : signedOut ? Store.activeSource.name || "" : homePage.library.failure || Api.t("add_music_to_get_started")
+        actionLabel: homePage.allHidden ? Api.t("customize_home") : Store.offlineReads ? "" : Api.t(signedOut ? "library_sign_in" : error ? "retry" : "add_source")
         onAction: {
             if (homePage.allHidden) {
                 homePage.editing = true
                 homePage.forceActiveFocus()
-            } else if (error) homePage.library.read()
+            } else if (signedOut) Store.signIn(Store.activeSource)
+            else if (error) homePage.library.read()
             else Nav.setupRequested()
         }
     }
