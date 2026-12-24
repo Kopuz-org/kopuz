@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use gpui_kit::{
     App, Bounds, ContentMask, Element, ElementId, GlobalElementId, HighlightStyle, Hsla,
-    InspectorElementId, IntoElement, LayoutId, Pixels, SharedString, StyledText, TextAlign,
-    TextRun, Window, WrappedLine, point, px, size,
+    InspectorElementId, IntoElement, LayoutId, LineLayout, Pixels, SharedString, StyledText,
+    TextAlign, TextRun, Window, WrappedLine, point, px, size,
 };
 
 // The soft band either side of the wipe's edge, as a share of the syllable: the Dioxus gradient's 8% of 220%.
@@ -23,11 +23,31 @@ pub struct Syllable {
 /// One visual row of the wrapped text: its byte range, shaped line, and where it is drawn.
 struct Row {
     range: Range<usize>,
-    shaped: std::sync::Arc<gpui_kit::LineLayout>,
+    shaped: std::sync::Arc<LineLayout>,
     left: Pixels,
     x: Pixels,
     y: Pixels,
     offset: usize,
+}
+
+/// The left and right edge of the glyphs of `range`, whichever order the platform lists them in.
+fn extent(line: &LineLayout, range: Range<usize>) -> Option<(Pixels, Pixels)> {
+    let mut glyphs: Vec<(Pixels, usize)> = line
+        .runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| (glyph.position.x, glyph.index))
+        .collect();
+    // macOS lists right-to-left glyphs from the left edge, Linux from the right.
+    glyphs.sort_by(|a, b| a.0.as_f32().total_cmp(&b.0.as_f32()));
+    let mut edges: Option<(Pixels, Pixels)> = None;
+    for (at, &(left, index)) in glyphs.iter().enumerate() {
+        if range.contains(&index) {
+            let right = glyphs.get(at + 1).map_or(line.width, |next| next.0);
+            edges = Some((edges.map_or(left, |held| held.0), right));
+        }
+    }
+    edges
 }
 
 /// Whether a byte slice begins with or predominantly uses a right-to-left script
@@ -185,8 +205,8 @@ impl KaraokeText {
                 .chain([line.len()]);
             let mut start = 0;
             for end in ends {
-                let left = shaped.x_for_index(start);
-                let width = shaped.x_for_index(end) - left;
+                let (left, right) = extent(shaped, start..end).unwrap_or_default();
+                let width = right - left;
                 let inset = match align {
                     TextAlign::Center => (bounds.size.width - width) / 2.,
                     TextAlign::Right => bounds.size.width - width,
@@ -216,7 +236,7 @@ impl KaraokeText {
         height: Pixels,
     ) -> (Vec<Bounds<Pixels>>, bool) {
         let snapped = snap_cluster_range(source, range);
-        let mut rtl = is_rtl_text(&source[snapped.clone()]);
+        let rtl = is_rtl_text(&source[snapped.clone()]);
         let mut segments = Vec::new();
         for row in rows {
             let start = snapped.start.max(row.range.start);
@@ -226,47 +246,8 @@ impl KaraokeText {
             }
             let rel_start = start - row.offset;
             let rel_end = end - row.offset;
-            // Scan shaped glyph positions directly so RTL/BiDi runs map to their true visual bounds.
-            let visual_glyphs: Vec<(usize, Pixels)> = row
-                .shaped
-                .runs
-                .iter()
-                .flat_map(|run| run.glyphs.iter().map(|g| (g.index, g.position.x)))
-                .collect();
-            let mut min_x: Option<Pixels> = None;
-            let mut max_x: Option<Pixels> = None;
-            let mut prev_matched_idx: Option<usize> = None;
-            for (pos, &(g_idx, gx)) in visual_glyphs.iter().enumerate() {
-                if g_idx >= rel_start && g_idx < rel_end {
-                    let next_x = visual_glyphs
-                        .get(pos + 1)
-                        .map(|&(_, nx)| nx)
-                        .unwrap_or(row.shaped.width);
-                    let (g_left, g_right) = if next_x >= gx {
-                        (gx, next_x)
-                    } else {
-                        (next_x, gx)
-                    };
-                    min_x = Some(min_x.map_or(g_left, |cur| cur.min(g_left)));
-                    max_x = Some(max_x.map_or(g_right, |cur| cur.max(g_right)));
-                    if let Some(prev) = prev_matched_idx
-                        && g_idx < prev
-                    {
-                        rtl = true;
-                    }
-                    prev_matched_idx = Some(g_idx);
-                }
-            }
-            let (left, right) = match (min_x, max_x) {
-                (Some(l), Some(r)) if r > l => (l, r),
-                _ => {
-                    let from = row.shaped.x_for_index(rel_start);
-                    let to = row.shaped.x_for_index(rel_end);
-                    if to < from {
-                        rtl = true;
-                    }
-                    if to >= from { (from, to) } else { (to, from) }
-                }
+            let Some((left, right)) = extent(&row.shaped, rel_start..rel_end) else {
+                continue;
             };
             if right > left {
                 segments.push(Bounds::new(
@@ -522,6 +503,35 @@ mod tests {
         let base_end = 'س'.len_utf8();
         let snapped_ar = snap_cluster_range(arabic, &(0..base_end));
         assert_eq!(&arabic[snapped_ar], "سَ");
+    }
+
+    #[test]
+    fn a_right_to_left_word_has_the_same_box_in_either_glyph_order() {
+        let line = |glyphs: [(usize, f32); 4]| LineLayout {
+            width: px(40.),
+            len: 8,
+            runs: vec![gpui_kit::ShapedRun {
+                font_id: gpui_kit::FontId(0),
+                glyphs: glyphs
+                    .map(|(index, x)| gpui_kit::ShapedGlyph {
+                        id: gpui_kit::GlyphId(0),
+                        position: point(px(x), px(0.)),
+                        index,
+                        is_emoji: false,
+                    })
+                    .to_vec(),
+            }],
+            ..Default::default()
+        };
+        // Four two-byte letters, the first of them at the right edge.
+        let logical = line([(0, 30.), (2, 20.), (4, 10.), (6, 0.)]);
+        let visual = line([(6, 0.), (4, 10.), (2, 20.), (0, 30.)]);
+        for shaped in [logical, visual] {
+            assert_eq!(extent(&shaped, 0..4), Some((px(20.), px(40.))));
+            assert_eq!(extent(&shaped, 4..8), Some((px(0.), px(20.))));
+            assert_eq!(extent(&shaped, 0..8), Some((px(0.), px(40.))));
+            assert_eq!(extent(&shaped, 8..8), None);
+        }
     }
 
     #[test]
