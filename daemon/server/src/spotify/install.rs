@@ -66,10 +66,31 @@ pub(super) async fn executable() -> Result<PathBuf, &'static str> {
         .join("soloist")
         .join(hash);
     let path = dir.join(name);
-    if !path.is_file() {
+    if path.is_file() {
+        // An install from before these pointers existed is recorded here, so the next update knows what it replaced.
+        record_current(&path);
+    } else {
         download(file, hash, &path).await?;
     }
     Ok(path)
+}
+
+/// Point `.current` at `installed`, and `.prev` at the install it takes over from.
+fn record_current(installed: &Path) {
+    let Some(root) = installed.parent().and_then(Path::parent) else {
+        return;
+    };
+    let current_ptr = root.join(".current");
+    if let Ok(prev) = std::fs::read_to_string(&current_ptr) {
+        let prev = Path::new(prev.trim());
+        if prev == installed {
+            return;
+        }
+        if prev.is_file() {
+            let _ = std::fs::write(root.join(".prev"), prev.to_string_lossy().as_bytes());
+        }
+    }
+    let _ = std::fs::write(&current_ptr, installed.to_string_lossy().as_bytes());
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -154,16 +175,7 @@ fn unpack(bytes: &[u8], destination: &Path) -> std::io::Result<()> {
             let backup = destination.with_extension("bak");
             let _ = std::fs::copy(destination, &backup);
         }
-        if let Some(root) = dir.parent() {
-            let current_ptr = root.join(".current");
-            if let Ok(prev) = std::fs::read_to_string(&current_ptr) {
-                let prev = prev.trim();
-                if !prev.is_empty() && Path::new(prev) != destination && Path::new(prev).is_file() {
-                    let _ = std::fs::write(root.join(".prev"), prev);
-                }
-            }
-            let _ = std::fs::write(&current_ptr, destination.to_string_lossy().as_bytes());
-        }
+        record_current(destination);
         std::fs::rename(&tmp, destination)
     })();
     if result.is_err() {
@@ -205,6 +217,26 @@ mod tests {
         assert!(unpack(b"incomplete", &dest).is_err());
         assert_eq!(std::fs::read(dest).unwrap(), b"existing");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn an_install_from_before_the_pointers_can_be_rolled_back_to() {
+        let root = tempfile::tempdir().unwrap();
+        let [old, new] = ["hash1", "hash2"].map(|hash| root.path().join(hash).join("soloist"));
+        for path in [&old, &new] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"binary").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        record_current(&old);
+        record_current(&old);
+        assert_eq!(rollback_previous(&old), None);
+        record_current(&new);
+        assert_eq!(rollback_previous(&new), Some(old));
     }
 
     #[tokio::test]
