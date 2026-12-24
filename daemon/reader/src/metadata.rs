@@ -168,39 +168,28 @@ fn days_in_month(year: u16, month: u8) -> u8 {
     }
 }
 
-/// Normalize a raw tag date string (`2024-05-19T00:00:00Z`, `2024/05/19`, `2024-05`, `2024`)
-/// into a clean ISO date prefix (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`).
+/// Normalize a raw tag date string (`2024-05-19T00:00:00Z`, `2024/5/19`, `2024-05`, `2024`)
+/// into a clean ISO date (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`), up to the first part that is not a date.
 pub fn normalize_iso_date(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.len() < 4 {
-        return None;
-    }
     let year: u16 = trimmed.get(..4)?.parse().ok()?;
     if !(1000..=9999).contains(&year) {
         return None;
     }
-    let rest = trimmed.get(4..).unwrap_or("");
-    if let Some(after_sep) = rest.strip_prefix('-').or_else(|| rest.strip_prefix('/')) {
-        let month_str = after_sep.get(..2)?;
-        let month = month_str.parse::<u8>().ok()?;
-        if !(1..=12).contains(&month) {
-            return None;
-        }
-        let after_month = after_sep.get(2..).unwrap_or("");
-        if let Some(after_sep2) = after_month
-            .strip_prefix('-')
-            .or_else(|| after_month.strip_prefix('/'))
-        {
-            let day_str = after_sep2.get(..2)?;
-            let day = day_str.parse::<u8>().ok()?;
-            if day < 1 || day > days_in_month(year, month) {
-                return None;
-            }
-            return Some(format!("{year:04}-{month:02}-{day:02}"));
-        }
-        return Some(format!("{year:04}-{month:02}"));
-    }
-    Some(format!("{year:04}"))
+    let rest = trimmed[4..].strip_prefix(['-', '/']).unwrap_or("");
+    let mut parts = rest.splitn(2, ['-', '/']).map(|part| {
+        let digits = part.find(|c: char| !c.is_ascii_digit());
+        part[..digits.unwrap_or(part.len())].parse::<u8>().ok()
+    });
+    let month = parts.next().flatten().filter(|m| (1..=12).contains(m));
+    let Some(month) = month else {
+        return Some(format!("{year:04}"));
+    };
+    let days = 1..=days_in_month(year, month);
+    Some(match parts.next().flatten().filter(|d| days.contains(d)) {
+        Some(day) => format!("{year:04}-{month:02}-{day:02}"),
+        None => format!("{year:04}-{month:02}"),
+    })
 }
 
 fn release_year(tag: Option<&Tag>) -> u16 {
@@ -1062,6 +1051,29 @@ mod tests {
             release_date(repaired.as_ref()).as_deref(),
             Some("2020-05-17")
         );
+    }
+
+    #[test]
+    fn a_date_tag_keeps_as_much_as_it_got_right() {
+        for (tagged, date) in [
+            ("2005-00-00", "2005"),
+            ("2005-13-01", "2005"),
+            ("2005/2006", "2005"),
+            ("2005-1-5", "2005-01-05"),
+            ("2005-02-30", "2005-02"),
+            ("2005-02-", "2005-02"),
+            ("2005-é", "2005"),
+            ("20050517", "2005"),
+        ] {
+            assert_eq!(
+                normalize_iso_date(tagged).as_deref(),
+                Some(date),
+                "{tagged}"
+            );
+        }
+        for junk in ["", "99", "17.05.2020", "0000-00-00", "Spring 2005", "200é"] {
+            assert_eq!(normalize_iso_date(junk), None, "{junk}");
+        }
     }
 
     #[test]
