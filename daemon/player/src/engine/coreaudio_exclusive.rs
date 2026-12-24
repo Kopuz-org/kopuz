@@ -114,8 +114,11 @@ mod platform {
 
     impl Drop for CoreAudioExclusiveHold {
         fn drop(&mut self) {
-            if let Some(prev) = self.previous_rate {
-                let _ = write_scalar(self.device, kAudioDevicePropertyNominalSampleRate, &prev);
+            // The switch is asynchronous, and a hold taken right after this one reads the rate as the device's own.
+            if let Some(prev) = self.previous_rate
+                && write_scalar(self.device, kAudioDevicePropertyNominalSampleRate, &prev).is_ok()
+            {
+                wait_for_rate(self.device, prev);
             }
             if self.hog_owned {
                 let release: i32 = -1;
