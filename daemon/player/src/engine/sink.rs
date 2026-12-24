@@ -312,6 +312,15 @@ impl CpalSink {
         self.caps = Some(caps.clone());
         Ok((caps, pick))
     }
+
+    /// Whether the next `open` would hold its device alone. One that had to
+    /// share keeps its stream until the hardware device is there again.
+    fn opens_exclusive(&self) -> bool {
+        self.exclusive()
+            && (self.config.is_none_or(|open| open.mode.is_exclusive())
+                || crate::output::pick_device(self.preferred.as_deref(), true)
+                    .is_some_and(|(_, pick)| pick == crate::output::Pick::Exclusive))
+    }
 }
 
 /// Whether the data callback can write this format from the engine's f32.
@@ -639,17 +648,14 @@ impl AudioSink for CpalSink {
             }
         }
         let caps = self.caps()?;
-        let supported = choose_config(
-            &caps,
-            desired_sample_rate,
-            self.exclusive(),
-            self.source_bit_depth,
-        )?;
+        let exclusive = self.opens_exclusive();
+        let supported =
+            choose_config(&caps, desired_sample_rate, exclusive, self.source_bit_depth)?;
         let sample_format = supported.sample_format();
         let (stream_config, buffer_frames) =
             Self::preferred_stream_config(&supported, self.buffer_frames);
         let (bit_depth, format_label) = sample_format_meta(sample_format);
-        let mode = if self.exclusive() {
+        let mode = if exclusive {
             #[cfg(target_os = "windows")]
             {
                 OutputMode::WasapiExclusive
@@ -671,7 +677,7 @@ impl AudioSink for CpalSink {
             OutputMode::Shared
         };
         #[cfg(target_os = "windows")]
-        let sample_rate = if self.exclusive() {
+        let sample_rate = if exclusive {
             desired_sample_rate.unwrap_or(stream_config.sample_rate)
         } else {
             stream_config.sample_rate
