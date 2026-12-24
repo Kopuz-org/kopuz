@@ -28,7 +28,7 @@ ScrollPage {
     readonly property var artists: {
         const found = new Map()
         function add(key, name) {
-            if (key && name?.trim() && found.size < 16 && !found.has(key))
+            if (key && name?.trim() && !found.has(key))
                 found.set(key, { key, name: name.trim() })
         }
         for (const track of tracks) {
@@ -38,7 +38,10 @@ ScrollPage {
         }
         for (const album of albums)
             add(album.artistKey, album.artist)
-        return Array.from(found.values())
+        const all = Array.from(found.values())
+        const typed = query.toLowerCase()
+        const matches = artist => artist.name.toLowerCase().includes(typed)
+        return all.filter(matches).concat(all.filter(artist => !matches(artist))).slice(0, 16)
     }
 
     Component.onCompleted: {
