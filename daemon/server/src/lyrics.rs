@@ -785,9 +785,9 @@ fn lyrics_terminal_debug_enabled() -> bool {
     std::env::var_os("KOPUZ_LYRICS_DEBUG").is_some()
 }
 
-/// Bumped whenever the chain gains a provider, so a miss remembered before
-/// that provider could answer is not served in place of asking it.
-const PROVIDER_REVISION: u32 = 4;
+/// Bumped whenever the chain gains a provider or reads one better, so what was
+/// remembered before that is not served in place of asking again.
+const PROVIDER_REVISION: u32 = 5;
 
 fn lyrics_cache_key(
     artist: &str,
