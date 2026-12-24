@@ -498,6 +498,38 @@ fn needs_server_fetch(cover: &reader::CoverRef) -> bool {
     )
 }
 
+/// The first credited artist's photo that is on a public host, else one filed under the artist line's name.
+fn public_artist_photo(
+    photos: &std::collections::HashMap<(String, String), reader::ArtistImageRef>,
+    source: &str,
+    credits: &[reader::ArtistCredit],
+    artist: &str,
+) -> Option<String> {
+    let public = |photo: &reader::ArtistImageRef| match photo {
+        reader::ArtistImageRef::Remote(url)
+            if discord_presence::cover_art::is_public_image(url) =>
+        {
+            Some(url.clone())
+        }
+        _ => None,
+    };
+    let credited = credits
+        .iter()
+        .filter_map(|credit| credit.key.clone())
+        .find_map(|key| photos.get(&(source.to_string(), key)).and_then(public));
+    credited.or_else(|| {
+        let normalized = utils::artist::normalize_artist_key(artist);
+        let plain = artist.trim().to_lowercase();
+        photos
+            .iter()
+            .filter(|((filed_source, key), _)| {
+                let key = key.trim().to_lowercase();
+                filed_source == source && (key == normalized || key == plain)
+            })
+            .find_map(|(_, photo)| public(photo))
+    })
+}
+
 /// The song `key` and what plays after it, when the active source's keys mean the same song on another install.
 fn listen_queue(
     db: db::Db,
@@ -1172,44 +1204,10 @@ fn project_at(
                         }
                     }
                 };
-                let source_active = sources.active.as_str().to_string();
-                let credit_keys: Vec<String> = track
-                    .as_ref()
-                    .map(|t| t.credits.iter().filter_map(|c| c.key.clone()).collect())
-                    .unwrap_or_default();
-                let artist_photo = db
-                    .artist_images()
-                    .await
-                    .ok()
-                    .and_then(|(_, source_images)| {
-                        for k in &credit_keys {
-                            if let Some(reader::ArtistImageRef::Remote(url)) =
-                                source_images.get(&(source_active.clone(), k.clone()))
-                                && url.starts_with("https://")
-                            {
-                                return Some(url.clone());
-                            }
-                        }
-                        let norm = utils::artist::normalize_artist_key(&artist_c);
-                        source_images.into_iter().find_map(|((src, k), image_ref)| {
-                            if src != source_active {
-                                return None;
-                            }
-                            if k.trim().to_lowercase() != norm
-                                && k.trim().to_lowercase() != artist_c.trim().to_lowercase()
-                            {
-                                return None;
-                            }
-                            match image_ref {
-                                reader::ArtistImageRef::Remote(url)
-                                    if url.starts_with("https://") =>
-                                {
-                                    Some(url)
-                                }
-                                _ => None,
-                            }
-                        })
-                    });
+                let credits = track.as_ref().map_or(&[][..], |track| &track.credits);
+                let artist_photo = db.artist_images().await.ok().and_then(|(_, photos)| {
+                    public_artist_photo(&photos, sources.active.as_str(), credits, &artist_c)
+                });
                 let _ = tx.send((
                     song_key,
                     Found::Cover {
@@ -2064,6 +2062,41 @@ mod tests {
         )));
         assert!(!needs_server_fetch(&CoverRef::Local("/music/a.jpg".into())));
         assert!(!needs_server_fetch(&CoverRef::None));
+    }
+
+    #[test]
+    fn a_self_hosted_artist_photo_never_reaches_discord() {
+        let signed = "https://jelly.example.org/Items/a/Images/Primary?api_key=SECRET";
+        let public = "https://cdn-images.dzcdn.net/images/artist/1/1000x1000.jpg";
+        let photo = |url: &str| reader::ArtistImageRef::Remote(url.into());
+        let filed = |key: &str| ("home".to_string(), key.to_string());
+        let credit = reader::ArtistCredit {
+            key: Some("artist-id".into()),
+            ..reader::ArtistCredit::unlinked("Mira Vale")
+        };
+        let credits = std::slice::from_ref(&credit);
+
+        let private = std::collections::HashMap::from([
+            (filed("artist-id"), photo(signed)),
+            (filed("mira vale"), photo(signed)),
+        ]);
+        assert_eq!(
+            public_artist_photo(&private, "home", credits, "Mira Vale"),
+            None
+        );
+
+        let by_credit = std::collections::HashMap::from([(filed("artist-id"), photo(public))]);
+        let by_name = std::collections::HashMap::from([(filed("mira vale"), photo(public))]);
+        for photos in [&by_credit, &by_name] {
+            assert_eq!(
+                public_artist_photo(photos, "home", credits, "Mira Vale").as_deref(),
+                Some(public)
+            );
+            assert_eq!(
+                public_artist_photo(photos, "other", credits, "Mira Vale"),
+                None
+            );
+        }
     }
 
     fn youtube(token: &str, anonymous: bool) -> server::sources::Sources {

@@ -38,7 +38,36 @@ pub fn source_cover_art_url(track: &Track) -> Option<String> {
         }
     }
 
-    Some(url)
+    is_public_image(&url).then_some(url)
+}
+
+/// Whether `url` is an image on a service's public host, the only kind of source picture Discord may be told of.
+/// An allow-list, since a self-hosted server's URL can carry its access token under any name.
+pub fn is_public_image(url: &str) -> bool {
+    const HOSTS: &[&str] = &[
+        "lh3.googleusercontent.com",
+        "yt3.googleusercontent.com",
+        "yt3.ggpht.com",
+        "ytimg.com",
+        "sndcdn.com",
+        "scdn.co",
+        "spotifycdn.com",
+        "mzstatic.com",
+        "dzcdn.net",
+    ];
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.port().is_none()
+        && parsed.host_str().is_some_and(|host| {
+            HOSTS.iter().any(|allowed| {
+                host.strip_suffix(allowed)
+                    .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+            })
+        })
 }
 
 fn build_client() -> Result<reqwest::Client, reqwest::Error> {
@@ -359,6 +388,45 @@ mod tests {
         assert_eq!(
             source_cover_art_url(&track(MusicService::YtMusic, Some(signed))).as_deref(),
             Some("https://i.ytimg.com/vi/video-id/hqdefault.jpg")
+        );
+    }
+
+    #[test]
+    fn only_images_on_public_service_hosts_are_public() {
+        for url in [
+            "https://lh3.googleusercontent.com/a=w544-h544",
+            "https://yt3.ggpht.com/photo=s512",
+            "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+            "https://i1.sndcdn.com/avatars-1-t500x500.jpg",
+            "https://i.scdn.co/image/ab67616d",
+            "https://image-cdn-ak.spotifycdn.com/image/ab67",
+            "https://is1-ssl.mzstatic.com/image/thumb/a.jpg",
+            "https://cdn-images.dzcdn.net/images/artist/1/1000x1000.jpg",
+        ] {
+            assert!(is_public_image(url), "{url}");
+        }
+        for url in [
+            "https://jelly.example.org/Items/a/Images/Primary?tag=t&api_key=SECRET",
+            "https://jelly.example.org/Items/a/Images/Primary",
+            "https://plex.example.org/library/metadata/1/thumb?X-Plex-Token=SECRET",
+            "https://203.0.113.7/cover.jpg",
+            "https://user:SECRET@i.scdn.co/image/a",
+            "https://i.scdn.co:8443/image/a",
+            "http://i.scdn.co/image/a",
+            "https://eviliscdn.co/image/a",
+            "https://i.scdn.co.example.org/image/a",
+            "https://7.113.0.203.bc.googleusercontent.com/jellyfin/a.jpg",
+            "subsonic:ar-1",
+            "",
+        ] {
+            assert!(!is_public_image(url), "{url}");
+        }
+        assert_eq!(
+            source_cover_art_url(&track(
+                MusicService::AppleMusic,
+                Some("https://my.server.example/cover?token=SECRET")
+            )),
+            None
         );
     }
 
