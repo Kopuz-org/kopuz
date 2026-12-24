@@ -157,9 +157,9 @@ Item {
         kicker: page.kind === "CATALOG_ITEM_ARTIST" ? Api.t("artist") : page.playlist ? Api.t("pinned_playlist") : page.shownKind === "CATALOG_ITEM_ALBUM" ? Api.t("album") : ""
         title: page.heading
         subtitle: page.detail ? page.detail.subtitle || page.detail.owner || "" : ""
-        detail: page.detail ? [page.detail.year, page.detail.monthlyListeners, page.detail.plays,
+        detail: page.detail ? Api.joined([page.detail.year, page.detail.monthlyListeners, page.detail.plays,
             page.album && page.tracks.length ? Api.t("showcase_song_count", { count:page.tracks.length }) : "",
-            page.totalMs ? Api.clock(page.totalMs) : ""].filter(Boolean).join("  ·  ") : ""
+            page.totalMs ? Api.clock(page.totalMs) : ""]) : ""
 
         TextButton {
             visible: page.songs.length > 0 || (page.catalog && !!page.detail?.playbackId)

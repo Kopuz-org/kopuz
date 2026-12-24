@@ -196,9 +196,9 @@ ScrollPage {
         pickCover: Store.capabilities.editTags ? () => Nav.pickArtwork({ artistKey: page.artistKey }) : null
         coverMenu: () => Nav.artistMenu({ key: page.artistKey, name: page.info ? page.info.name : page.name })
         title: page.info ? page.info.name : page.name
-        detail: [page.info ? Api.t("album_count", { count: page.info.albumCount || 0 }) : "",
+        detail: Api.joined([page.info ? Api.t("album_count", { count: page.info.albumCount || 0 }) : "",
             page.readingTracks ? "" : Api.t("showcase_song_count", { count: page.tracks.length }),
-            page.totalMs ? Api.clock(page.totalMs) : ""].filter(Boolean).join("  ·  ")
+            page.totalMs ? Api.clock(page.totalMs) : ""])
 
         TextButton {
             text: Api.t("play")

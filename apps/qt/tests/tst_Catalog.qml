@@ -49,7 +49,7 @@ TestCase {
             tryVerify(() => page.split && hero.stacked && hero.visible)
             compare(hero.title, "Dusk")
             compare(hero.subtitle, "Duo")
-            compare(hero.detail, "2010  ·  showcase_song_count  ·  3:30")
+            compare(hero.detail, Api.joined(["2010", "showcase_song_count", "3:30"]))
             verify(!!hero.openSubtitle)
             const cover = findChild(hero, "heroCover")
             tryCompare(cover, "width", 300)

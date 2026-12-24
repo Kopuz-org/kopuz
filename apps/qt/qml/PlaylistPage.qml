@@ -151,8 +151,7 @@ ScrollPage {
         pickCover: page.editable ? () => Nav.pickArtwork({ playlist: page.playlistId }) : null
         coverMenu: page.playlist ? () => Nav.playlistMenu(page.playlist) : null
         title: page.playlist ? page.playlist.name : page.title
-        detail: [page.tracks.length > 0 ? Api.t("showcase_song_count", {count:page.tracks.length}) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""]
-            .filter(part => !!part).join("  ·  ")
+        detail: Api.joined([page.tracks.length > 0 ? Api.t("showcase_song_count", {count:page.tracks.length}) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""])
 
         TextButton {
             text: Api.t("play")

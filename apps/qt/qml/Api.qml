@@ -277,6 +277,11 @@ QtObject {
         return t("duration_minutes", { minutes })
     }
 
+    // Isolates each part, or one Arabic genre reorders the numbers around it.
+    function joined(parts) {
+        return (rtl ? "\u200f" : "\u200e") + parts.filter(Boolean).map(part => "\u2068" + part + "\u2069").join("  ·  ")
+    }
+
     function clock(ms) {
         const total = Math.max(0, Math.floor((ms || 0) / 1000))
         const hours = Math.floor(total / 3600)
