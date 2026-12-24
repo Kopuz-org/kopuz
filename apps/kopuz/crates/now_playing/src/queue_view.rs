@@ -1,6 +1,5 @@
 //! The queue: what has been played, what is playing, and what is next, in one list.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -22,6 +21,8 @@ use gpui_kit::{
 use store::layout::QueueStyle;
 use store::{ConfigModel, LayoutModel, PlaylistsModel, QueueModel, SourcesModel, Target};
 
+use crate::queue_selection::{Selection, Uids, follow};
+
 // Above this point in a row a drop lands before it, below it after.
 const DROP_SPLIT: Pixels = px(23.);
 const TOOL_GLYPH: Pixels = px(13.);
@@ -41,109 +42,32 @@ enum Line {
 /// One or more queue rows dragged over the list, to reorder or drag out to remove.
 #[derive(Clone)]
 struct QueueRowDrag {
-    indices: Vec<u32>,
+    rows: Vec<u32>,
+    /// The queue those rows were counted in, which can change before the drop.
+    uids: Uids,
     label: SharedString,
+}
+
+impl QueueRowDrag {
+    /// Where the rows held are by now.
+    fn rows_now(&self, cx: &App) -> Vec<u32> {
+        let now: Vec<String> = queue_uids(cx).map(String::from).collect();
+        let held = self.rows.iter().map(|&row| row as usize);
+        follow(&self.uids, held, &now)
+            .map(|row| row as u32)
+            .collect()
+    }
+}
+
+fn queue_uids(cx: &App) -> impl Iterator<Item = &str> + Clone {
+    let queue = QueueModel::global(cx).read(cx);
+    queue.items().iter().map(|track| track.uid.as_str())
 }
 
 impl Render for QueueRowDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         components::DragChip::new(self.label.clone())
     }
-}
-
-/// Remove a set of queue indices (in descending order) and show an Undo toast restoring them.
-fn remove_indices_with_undo(indices: &[u32], cx: &mut App) {
-    if indices.is_empty() {
-        return;
-    }
-    let mut sorted: Vec<u32> = indices.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    if sorted.len() == 1 {
-        store::actions::queue_remove(sorted[0], cx);
-        return;
-    }
-    let snapshot: Vec<(u32, String)> = {
-        let queue = QueueModel::global(cx).read(cx);
-        sorted
-            .iter()
-            .filter_map(|&idx| {
-                queue
-                    .items()
-                    .get(idx as usize)
-                    .map(|track| (idx, track.key.clone()))
-            })
-            .collect()
-    };
-    if snapshot.is_empty() {
-        return;
-    }
-    let count = snapshot.len();
-    QueueModel::global(cx).update(cx, |queue, cx| {
-        for &(idx, _) in snapshot.iter().rev() {
-            queue.remove(idx, cx);
-        }
-    });
-    store::Notices::undo(
-        t_with("removed_from_queue_many", &[("count", count.into())]),
-        move |cx| {
-            let restore = snapshot.clone();
-            QueueModel::global(cx).update(cx, |queue, cx| {
-                for (idx, key) in restore {
-                    queue.insert(idx, vec![key], cx);
-                }
-            });
-        },
-        cx,
-    );
-}
-
-/// Move one or more sorted queue indices to land at `insert_at`.
-fn move_indices(indices: &[u32], insert_at: u32, count: u32, cx: &mut App) {
-    if indices.is_empty() || count == 0 {
-        return;
-    }
-    if indices.len() == 1 {
-        if let Some(to) = move_target(indices[0], insert_at, count) {
-            let from = indices[0];
-            QueueModel::global(cx).update(cx, move |queue, cx| queue.move_item(from, to, cx));
-        }
-        return;
-    }
-    let mut sorted = indices.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    let before_target = sorted.iter().filter(|&&i| i < insert_at).count() as u32;
-    let keys: Vec<String> = {
-        let queue = QueueModel::global(cx).read(cx);
-        sorted
-            .iter()
-            .filter_map(|&idx| queue.items().get(idx as usize).map(|t| t.key.clone()))
-            .collect()
-    };
-    if keys.is_empty() {
-        return;
-    }
-    let dest = insert_at.saturating_sub(before_target);
-    QueueModel::global(cx).update(cx, |queue, cx| {
-        for &idx in sorted.iter().rev() {
-            queue.remove(idx, cx);
-        }
-        queue.insert(dest, keys, cx);
-    });
-}
-
-/// An insertion point turned into the index `QueueEdit::Move` wants, or nothing when it is a no-op.
-fn move_target(from: u32, insert_at: u32, count: u32) -> Option<u32> {
-    if from >= count || insert_at > count {
-        return None;
-    }
-    let to = if from < insert_at {
-        insert_at.saturating_sub(1)
-    } else {
-        insert_at
-    };
-    (to < count && to != from).then_some(to)
 }
 
 fn insert_at(at: u32, keys: Vec<String>, cx: &mut App) {
@@ -297,9 +221,8 @@ pub struct QueueView {
     auto_follow: bool,
     history_open: bool,
     followed: Option<u32>,
-    /// Multi-selected queue indices (`Ctrl`/`Shift` click).
-    selected: BTreeSet<usize>,
-    anchor: Option<usize>,
+    /// The rows picked with `Ctrl` or `Shift` held.
+    selection: Selection,
     /// One tab stop for the rows; the arrows move the cursor over list slots.
     roving: Roving,
     /// The row the cursor should land on once the queue reports the move just asked for.
@@ -339,8 +262,7 @@ impl QueueView {
             auto_follow: true,
             history_open: false,
             followed: None,
-            selected: BTreeSet::new(),
-            anchor: None,
+            selection: Selection::default(),
             roving: Roving::new(Axis::Column, cx),
             cursor_to: None,
             _subscriptions: subscriptions,
@@ -352,11 +274,7 @@ impl QueueView {
     /// The section layout, recomputed where the queue changes rather than once a frame.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.build_lines(cx);
-        let len = QueueModel::global(cx).read(cx).len();
-        self.selected.retain(|&idx| idx < len);
-        if self.anchor.is_some_and(|idx| idx >= len) {
-            self.anchor = None;
-        }
+        self.selection.sync(queue_uids(cx));
         self.roving.set_len(self.lines.len());
         if let Some(index) = self.cursor_to.take()
             && let Some(slot) = self.slot_of(index)
@@ -575,18 +493,16 @@ impl QueueView {
             }
             return;
         }
-        if keystroke.key == "escape" && !self.selected.is_empty() {
-            self.selected.clear();
-            self.anchor = None;
+        if keystroke.key == "escape" && !self.selection.is_empty() {
+            self.selection.clear();
             cx.notify();
             return;
         }
         if matches!(keystroke.key.as_str(), "delete" | "backspace") {
-            if !self.selected.is_empty() {
-                let indices: Vec<u32> = self.selected.iter().map(|&i| i as u32).collect();
-                self.selected.clear();
-                self.anchor = None;
-                remove_indices_with_undo(&indices, cx);
+            if !self.selection.is_empty() {
+                let rows = self.selection.rows();
+                self.selection.clear();
+                store::actions::queue_remove_rows(&rows, cx);
                 cx.notify();
                 return;
             }
@@ -633,26 +549,26 @@ impl QueueView {
                 insert_at(at as u32, drag.keys.to_vec(), cx)
             })
             .on_drop::<QueueRowDrag>(move |drag, to, _, cx| {
-                move_indices(&drag.indices, to as u32, count, cx);
+                let rows = drag.rows_now(cx);
+                QueueModel::global(cx)
+                    .update(cx, |queue, cx| queue.move_rows(&rows, to as u32, cx));
                 drop_view
                     .update(cx, |this, cx| {
-                        this.selected.clear();
-                        this.anchor = None;
+                        this.selection.clear();
                         cx.notify();
                     })
                     .ok();
             });
 
-        let is_selected = self.selected.contains(&index);
-        let drag_indices: Vec<u32> = if is_selected && self.selected.len() > 1 {
-            self.selected.iter().map(|&i| i as u32).collect()
-        } else {
-            vec![at]
+        let is_selected = self.selection.contains(index);
+        let drag_rows = match is_selected {
+            true => self.selection.rows(),
+            false => vec![at],
         };
-        let drag_label = if drag_indices.len() > 1 {
+        let drag_label = if drag_rows.len() > 1 {
             t_with(
                 "selected_tracks_count",
-                &[("count", drag_indices.len().into())],
+                &[("count", drag_rows.len().into())],
             )
         } else {
             title
@@ -681,8 +597,7 @@ impl QueueView {
             // A song picked by hand is followed even out of a list scrolled away from the old one.
             view.update(cx, |this, _| {
                 this.auto_follow = true;
-                this.selected.clear();
-                this.anchor = Some(index);
+                this.selection.restart(index);
             })
             .ok();
             QueueModel::global(cx).update(cx, |queue, cx| queue.jump(at, cx));
@@ -697,7 +612,8 @@ impl QueueView {
         })
         .on_remove(move |_, cx| store::actions::queue_remove(at, cx))
         .drag(QueueRowDrag {
-            indices: drag_indices,
+            rows: drag_rows,
+            uids: self.selection.uids().clone(),
             label: drag_label,
         })
         .drop_zones(zones);
@@ -708,40 +624,20 @@ impl QueueView {
             .when(is_selected, |el| el.bg(cx.theme().primary.opacity(0.18)))
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                 let mods = event.modifiers;
-                if mods.shift {
-                    cx.stop_propagation();
-                    select_view
-                        .update(cx, |this, cx| {
-                            let start = this.anchor.unwrap_or(index);
-                            let (lo, hi) = if start <= index {
-                                (start, index)
-                            } else {
-                                (index, start)
-                            };
-                            if !mods.control && !mods.platform {
-                                this.selected.clear();
-                            }
-                            for i in lo..=hi {
-                                this.selected.insert(i);
-                            }
-                            if this.anchor.is_none() {
-                                this.anchor = Some(index);
-                            }
-                            cx.notify();
-                        })
-                        .ok();
-                } else if mods.control || mods.platform {
-                    cx.stop_propagation();
-                    select_view
-                        .update(cx, |this, cx| {
-                            if !this.selected.remove(&index) {
-                                this.selected.insert(index);
-                            }
-                            this.anchor = Some(index);
-                            cx.notify();
-                        })
-                        .ok();
+                let toggles = mods.control || mods.platform;
+                if !mods.shift && !toggles {
+                    return;
                 }
+                cx.stop_propagation();
+                select_view
+                    .update(cx, |this, cx| {
+                        match mods.shift {
+                            true => this.selection.extend(index, toggles),
+                            false => this.selection.toggle(index),
+                        }
+                        cx.notify();
+                    })
+                    .ok();
             })
             .child(row)
             .into_any_element()
@@ -778,9 +674,8 @@ impl QueueView {
             .pt_1()
             .pb_2()
             .on_drop::<QueueRowDrag>(cx.listener(|this, drag: &QueueRowDrag, _, cx| {
-                this.selected.clear();
-                this.anchor = None;
-                remove_indices_with_undo(&drag.indices, cx);
+                this.selection.clear();
+                store::actions::queue_remove_rows(&drag.rows_now(cx), cx);
                 cx.notify();
             }))
             .drag_over::<QueueRowDrag>(|bar, _, _, cx| {
@@ -957,21 +852,6 @@ fn tool(id: &'static str, glyph: &'static str, cx: &App) -> Button {
 
 #[cfg(test)]
 mod tests {
-    use super::move_target;
-
-    #[test]
-    fn an_insertion_point_below_the_row_loses_the_row_itself() {
-        assert_eq!(move_target(0, 3, 5), Some(2));
-        assert_eq!(move_target(4, 1, 5), Some(1));
-    }
-
-    #[test]
-    fn dropping_a_row_back_where_it_was_moves_nothing() {
-        assert_eq!(move_target(2, 2, 5), None);
-        assert_eq!(move_target(2, 3, 5), None);
-        assert_eq!(move_target(5, 1, 5), None);
-    }
-
     #[test]
     fn external_drop_classifies_playlists_audio_and_ignores_other_files() {
         let classified = super::classify_external_paths(&[

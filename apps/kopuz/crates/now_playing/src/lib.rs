@@ -8,6 +8,7 @@ mod mini;
 mod output;
 mod panel;
 mod phone;
+mod queue_selection;
 mod queue_view;
 mod quick;
 mod seek;

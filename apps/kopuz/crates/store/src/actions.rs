@@ -307,20 +307,29 @@ pub fn dont_recommend(key: String, cx: &mut App) {
     .detach();
 }
 
-/// Drop a queued row, with six seconds to put it back.
+/// Take one row out of the queue, with an undo.
 pub fn queue_remove(index: u32, cx: &mut App) {
-    let removed = crate::QueueModel::global(cx).update(cx, |queue, cx| queue.remove(index, cx));
-    let Some(track) = removed else { return };
-    let key = track.key.clone();
-    Notices::undo(
-        i18n::t_with(
+    queue_remove_rows(&[index], cx);
+}
+
+/// Take rows out of the queue together, with one undo for them all; the playing one stays.
+pub fn queue_remove_rows(rows: &[u32], cx: &mut App) {
+    let removed = crate::QueueModel::global(cx).update(cx, |queue, cx| queue.remove_rows(rows, cx));
+    let Some(removal) = removed else { return };
+    let message = match removal.only() {
+        Some(track) => i18n::t_with(
             "removed_from_queue",
             &[("title", track.title.clone().into())],
         ),
+        None => i18n::t_with(
+            "removed_from_queue_many",
+            &[("count", removal.count().into())],
+        ),
+    };
+    Notices::undo(
+        message,
         move |cx| {
-            let key = key.clone();
-            crate::QueueModel::global(cx)
-                .update(cx, |queue, cx| queue.insert(index, vec![key], cx));
+            crate::QueueModel::global(cx).update(cx, |queue, cx| queue.restore(&removal, cx));
         },
         cx,
     );

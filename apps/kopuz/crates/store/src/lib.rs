@@ -84,7 +84,7 @@ pub use playlist_io::{
 };
 pub use playlists::PlaylistsModel;
 pub use query::{FirstRead, Query};
-pub use queue::{QueueModel, QueueSummary};
+pub use queue::{QueueModel, QueuePlace, QueueSummary, Removal};
 pub use settings_filter::SettingsFilter;
 pub use settings_section::{SettingsSection, ask_settings_section};
 pub use setup::{Decision, SetupModel};
