@@ -636,9 +636,7 @@ impl ArtistDetail {
             key: self.key.clone(),
             name: name.clone(),
         });
-        let folded = self.collapsed;
         DetailHeader::new(name)
-            .folded(folded)
             .round(true)
             .when(::theme::mobile::is_compact(cx), |header| {
                 header.layout(HeaderLayout::Column).size(PHONE_COVER)
