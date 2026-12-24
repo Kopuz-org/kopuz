@@ -310,6 +310,8 @@ impl NowPlaying {
             px(20.)
         };
         let controls_policy = store::layout(cx).sheet.controls_policy;
+        let controls_focused =
+            self.controls_focus.contains_focused(window, cx) && window.last_input_was_keyboard();
 
         v_flex()
             .group("sheet-stage")
@@ -443,7 +445,11 @@ impl NowPlaying {
                                             == store::layout::FullscreenControlsPolicy::Automatic,
                                         |controls| {
                                             controls
-                                                .opacity(0.18)
+                                                .track_focus(&self.controls_focus)
+                                                .opacity(match controls_focused {
+                                                    true => 1.0,
+                                                    false => 0.18,
+                                                })
                                                 .group_hover("sheet-stage", |f| f.opacity(1.0))
                                         },
                                     )

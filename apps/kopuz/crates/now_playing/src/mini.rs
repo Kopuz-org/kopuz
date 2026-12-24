@@ -133,6 +133,8 @@ impl NowPlaying {
             .size(metrics.side, metrics.side_glyph);
 
         let mini_tab = self.mini_tab;
+        let restore_focused =
+            self.restore_focus.contains_focused(window, cx) && window.last_input_was_keyboard();
         let accent = cx.theme().primary;
         let body = match mini_tab {
             MiniTab::Artwork => h_flex()
@@ -211,13 +213,12 @@ impl NowPlaying {
                     .right_2()
                     .gap_1()
                     .track_focus(&self.restore_focus)
-                    .opacity(if mini_tab == MiniTab::Artwork {
-                        0.
-                    } else {
-                        0.85
+                    .opacity(match (restore_focused, mini_tab) {
+                        (true, _) => 1.,
+                        (false, MiniTab::Artwork) => 0.,
+                        (false, _) => 0.85,
                     })
                     .group_hover(GROUP, |restore| restore.opacity(1.))
-                    .in_focus(|restore| restore.opacity(1.))
                     .child(
                         IconButton::new("mini-tab-artwork", icons::DISC)
                             .size(RESTORE)

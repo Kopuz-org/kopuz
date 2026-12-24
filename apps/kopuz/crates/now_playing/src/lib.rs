@@ -155,6 +155,8 @@ pub struct NowPlaying {
     sheet_bar: Option<Entity<NowPlaying>>,
     // Around the mini restore button, so keyboard focus shows it as hover does.
     restore_focus: FocusHandle,
+    // Around the sheet's controls, which "Automatic" fades until hovered or focused.
+    controls_focus: FocusHandle,
     /// The bar's button for plugin controls; only the main bar has one.
     quick: Option<(Entity<quick::QuickControls>, Subscription)>,
     _devices_fetch: Option<Task<()>>,
@@ -324,6 +326,7 @@ impl NowPlaying {
             sheet_bar: (presentation == Presentation::Sheet)
                 .then(|| cx.new(|cx| Self::new(Presentation::SheetBar, window, cx))),
             restore_focus: cx.focus_handle(),
+            controls_focus: cx.focus_handle(),
             quick: (presentation == Presentation::Bar).then(|| {
                 let quick = cx.new(|cx| quick::QuickControls::new(window, cx));
                 let subscription = cx.observe(&quick, |_, _, cx| cx.notify());
