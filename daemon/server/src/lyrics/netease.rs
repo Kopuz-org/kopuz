@@ -13,7 +13,7 @@ const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/201001
 const REFERER: &str = "https://music.163.com/";
 /// How far a candidate's length may stray from the track's before it is another recording.
 const DURATION_SLACK_MS: u64 = 5_000;
-/// Credit lines NetEase puts at the top of a song's lyrics, which are not sung.
+/// Credit lines NetEase and Kugou put at the top of a song's lyrics, which are not sung.
 const CREDIT_LABELS: &[&str] = &[
     "作词",
     "作曲",
@@ -31,9 +31,18 @@ const CREDIT_LABELS: &[&str] = &[
     "监制",
     "出品",
     "发行",
+    "合声",
     "词",
     "曲",
+    "Lyrics by",
+    "Composed by",
+    "Written by",
+    "Produced by",
+    "Arranged by",
+    "Music by",
 ];
+/// The longest label read as a role within a known one, as `录音工程` is within `录音`.
+const ROLE_LABEL_CHARS: usize = 6;
 
 pub(super) async fn fetch_from_netease(
     artist: &str,
@@ -207,17 +216,25 @@ fn lrc_time(ms: u64) -> String {
 }
 
 /// The LRC with the credit lines at its top taken out, so they are not shown as sung words.
-fn without_credits(lrc: &str) -> String {
+pub(super) fn without_credits(lrc: &str) -> String {
     lrc.lines()
         .filter(|line| {
-            let text = line.rsplit(']').next().unwrap_or(line).trim();
-            !CREDIT_LABELS.iter().any(|label| {
-                text.strip_prefix(label)
-                    .is_some_and(|rest| rest.trim_start().starts_with([':', '：']))
-            })
+            let text = line.rsplit(']').next().unwrap_or(line);
+            !text
+                .split_once([':', '：'])
+                .is_some_and(|(label, _)| is_credit_label(label.trim()))
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn is_credit_label(label: &str) -> bool {
+    CREDIT_LABELS.iter().any(|known| {
+        label.eq_ignore_ascii_case(known)
+            || (known.chars().count() > 1
+                && label.starts_with(known)
+                && label.chars().count() <= ROLE_LABEL_CHARS)
+    })
 }
 
 #[cfg(test)]

@@ -854,6 +854,19 @@ fn lyrics_match_score(candidate: &str, query: &str) -> f64 {
     (2 * shared) as f64 * 100.0 / (candidate_tokens.len() + query_tokens.len()) as f64
 }
 
+/// How much of the shorter text's words the other one holds, from 0 to 1.
+fn word_overlap(a: &str, b: &str) -> f64 {
+    let (a, b) = (
+        normalized_lyric_match_tokens(a),
+        normalized_lyric_match_tokens(b),
+    );
+    let shorter = a.len().min(b.len());
+    if shorter == 0 {
+        return 0.0;
+    }
+    a.intersection(&b).count() as f64 / shorter as f64
+}
+
 fn normalized_lyric_match_tokens(value: &str) -> HashSet<String> {
     value
         .to_lowercase()

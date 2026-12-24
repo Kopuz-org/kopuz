@@ -4,7 +4,8 @@ use base64::Engine as _;
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
-use super::{Lyrics, ProviderReach, from_lrc, lyrics_match_score};
+use super::netease::without_credits;
+use super::{Lyrics, ProviderReach, from_lrc, lyrics_match_score, untagged, word_overlap};
 
 const SEARCH_URL: &str = "https://krcs.kugou.com/search";
 const DOWNLOAD_URL: &str = "https://krcs.kugou.com/download";
@@ -110,7 +111,10 @@ pub(super) async fn fetch_from_kugou(
         "kugou request elapsed_ms={}",
         started.elapsed().as_millis()
     );
-    decode_kugou_lrc(&download.content)
+    decode_kugou_lrc(
+        &download.content,
+        &format!("{} {}", candidate.song, candidate.singer),
+    )
 }
 
 /// Kugou names a song `Artist - Title`, and finds next to nothing asked in any other order.
@@ -149,7 +153,21 @@ fn best_candidate<'a>(
         .map(|(_, candidate)| candidate)
 }
 
-fn decode_kugou_lrc(encoded: &str) -> Option<Lyrics> {
+/// The LRC without its first line when that only names the song, like `Artist - Title`.
+fn without_heading(lrc: &str, song: &str) -> String {
+    let heading = lrc.lines().position(|line| !untagged(line).is_empty());
+    lrc.lines()
+        .enumerate()
+        .filter(|(index, line)| {
+            let text = untagged(line);
+            Some(*index) != heading || !text.contains(" - ") || word_overlap(&text, song) <= 0.5
+        })
+        .map(|(_, line)| line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn decode_kugou_lrc(encoded: &str, song: &str) -> Option<Lyrics> {
     let trimmed = encoded.trim();
     if trimmed.is_empty() {
         return None;
@@ -158,7 +176,8 @@ fn decode_kugou_lrc(encoded: &str) -> Option<Lyrics> {
         .decode(trimmed)
         .ok()?;
     let text = String::from_utf8(bytes).ok()?;
-    from_lrc(text.trim_start_matches('\u{feff}'))
+    let text = without_heading(text.trim_start_matches('\u{feff}'), song);
+    from_lrc(&without_credits(&text))
 }
 
 #[cfg(test)]
@@ -170,7 +189,7 @@ mod tests {
         let lrc = "[00:05.00]First line\n[00:10.00]Second line";
         let encoded = base64::engine::general_purpose::STANDARD.encode(lrc);
         assert!(matches!(
-            decode_kugou_lrc(&encoded),
+            decode_kugou_lrc(&encoded, "Hello Adele"),
             Some(Lyrics::Synced(lines)) if lines.len() == 2
         ));
     }
@@ -184,6 +203,43 @@ mod tests {
         );
         assert_eq!(keyword("", "Hello").as_deref(), Some("Hello"));
         assert_eq!(keyword("Adele", " "), None);
+    }
+
+    fn sung(lrc: &str, song: &str) -> Vec<String> {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(lrc);
+        match decode_kugou_lrc(&encoded, song) {
+            Some(Lyrics::Synced(lines)) => lines.into_iter().map(|line| line.text).collect(),
+            other => panic!("expected synced lyrics, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_heading_and_credits_are_not_sung() {
+        let lrc = "\u{feff}[ti:Song]\n[offset:0]\n\
+            [00:00.00]Song (歌) (Remastered 2011) - Someone (某人)\n\
+            [00:01.00]Lyrics by：A. Writer\n[00:02.00]Composed by：B. Writer/C. Writer\n\
+            [00:02.50]Produced by：D\n[00:03.00]合声编写：E\n[00:03.50]录音工程：F（G Studio）\n\
+            [00:04.00]词：H\n[00:10.00]First sung line\n[00:14.00]Second sung line";
+        assert_eq!(
+            sung(lrc, "Song Someone"),
+            ["First sung line", "Second sung line"]
+        );
+        assert_eq!(
+            sung(
+                "[00:00.00]某人 - 歌\n[00:05.00]一二三\n[00:09.00]四五六",
+                "歌 某人"
+            ),
+            ["一二三", "四五六"]
+        );
+    }
+
+    #[test]
+    fn a_first_line_that_is_sung_is_kept() {
+        let lrc = "[00:01.00]La la - oh la\n[00:05.00]She said: stay\n[00:09.00]Song - Someone";
+        assert_eq!(
+            sung(lrc, "Song Someone"),
+            ["La la - oh la", "She said: stay", "Song - Someone"]
+        );
     }
 
     #[test]
