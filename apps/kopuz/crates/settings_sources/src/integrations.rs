@@ -686,11 +686,11 @@ fn discord_preview(
     let artist = shown("Pink Floyd", |t| &t.artist, "Kopuz");
     let album = shown("The Dark Side of the Moon", |t| &t.album, "");
     let sources = store::SourcesModel::global(cx).read(cx);
-    // The daemon names the service in English on the card, and a folder library "Local".
+    // The card names the service in English, whatever the language here.
     let service = sources
         .active()
         .and_then(|source| config::MusicService::from_id(&source.service.id));
-    let source_name = service.map_or("Local", |service| service.display_name());
+    let source_name = config::MusicService::card_name(service);
     let named_artist = match cfg.discord_presence_name_template {
         config::DiscordNameTemplate::AlbumArtist => album_artist.unwrap_or(artist),
         _ => artist,

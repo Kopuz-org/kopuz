@@ -1011,7 +1011,7 @@ fn project_at(
     let suppressed_remote = options.hide_remote && elsewhere;
     let enabled = options.enabled && !suppressed_remote;
     let paused_enabled = options.paused;
-    let provider_name = service.map_or("Local", |service| service.display_name());
+    let provider_name = config::MusicService::card_name(service);
     let playing = state.phase == Phase::Playing;
     let track = state.track.as_ref();
     let title = track.map(|t| t.title.clone()).unwrap_or_default();

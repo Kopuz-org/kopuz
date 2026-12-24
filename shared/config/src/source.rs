@@ -184,6 +184,11 @@ impl MusicService {
         Self::ALL.iter().copied().find(|service| service.id() == id)
     }
 
+    /// What a Discord card calls the source behind `service`; a folder library has none.
+    pub fn card_name(service: Option<Self>) -> &'static str {
+        service.map_or("Local", |service| service.display_name())
+    }
+
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::Jellyfin => "Jellyfin",
