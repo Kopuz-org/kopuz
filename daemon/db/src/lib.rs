@@ -586,6 +586,9 @@ pub trait ReadStore: Send + Sync {
     /// Every downloaded copy, item id to file path.
     async fn offline_tracks(&self) -> Result<std::collections::HashMap<String, String>, DbError>;
 
+    /// The downloaded items `source` knows and no other source does.
+    async fn downloads_only_of(&self, source: &Source) -> Result<Vec<String>, DbError>;
+
     /// Every cached copy, least recently played first.
     async fn offline_cache(&self) -> Result<Vec<CachedTrackRow>, DbError>;
 

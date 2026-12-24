@@ -236,6 +236,7 @@ async fn spawn_pair_with(targets: daemon::targets::Targets) -> Pair {
         config_service.clone(),
         session.sources(),
     );
+    sources.attach_downloads(downloads.clone());
     sources.watch_active(session.sources_watch());
     let presence_pause = daemon::PresencePause::load(&database)
         .await

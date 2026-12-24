@@ -473,6 +473,10 @@ impl ReadStore for Native {
         cfg_store::offline_tracks(&self.pool()).await
     }
 
+    async fn downloads_only_of(&self, source: &crate::Source) -> Result<Vec<String>, DbError> {
+        cfg_store::downloads_only_of(&self.pool(), source).await
+    }
+
     async fn offline_cache(&self) -> Result<Vec<crate::CachedTrackRow>, DbError> {
         offline_cache::all(&self.pool()).await
     }

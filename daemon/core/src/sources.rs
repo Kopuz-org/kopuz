@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use api::{
@@ -58,6 +58,7 @@ pub struct SourceService {
     /// Held by every write of a source's credentials, so a refresh that read
     /// them before a sign-out or sign-in cannot write them back after it.
     credentials: tokio::sync::Mutex<()>,
+    downloads: OnceLock<Arc<crate::DownloadsService>>,
 }
 
 struct HeldSources {
@@ -445,7 +446,13 @@ impl SourceService {
             removable: tokio::sync::Mutex::new(HashMap::new()),
             soloist_keys: tokio::sync::Mutex::new(()),
             credentials: tokio::sync::Mutex::new(()),
+            downloads: OnceLock::new(),
         })
+    }
+
+    /// Whose copies go with a deleted source.
+    pub fn attach_downloads(&self, downloads: Arc<crate::DownloadsService>) {
+        let _ = self.downloads.set(downloads);
     }
 
     pub async fn snapshot(&self) -> Arc<Sources> {
@@ -1024,9 +1031,16 @@ impl SourceService {
 
     pub async fn delete_source(&self, id: &str) -> Result<(), ApiError> {
         match config::Source::from_column(id) {
-            config::Source::LocalLibrary(_) => self.delete_folder_source(id).await,
-            config::Source::Server(_) => self.delete_server(id).await,
-        }?;
+            config::Source::LocalLibrary(_) => self.delete_folder_source(id).await?,
+            source @ config::Source::Server(_) => {
+                // The rows saying whose they are go with the source.
+                let downloaded = self.db.downloads_only_of(&source).await.map_err(db_error)?;
+                self.delete_server(id).await?;
+                if let Some(downloads) = self.downloads.get() {
+                    downloads.remove_items(&downloaded).await;
+                }
+            }
+        }
         self.forget_left_source(Some(id));
         self.session.offline().cache().forget_source(id).await;
         Ok(())
@@ -2220,13 +2234,14 @@ impl SourceService {
         });
     }
 
-    /// Ask about the internet when playback fails for want of a connection, as a failed request does.
+    /// Ask about the internet when playback fails for want of a connection, as a failed request does, and whether the active source still answers.
     pub fn watch_network(self: &Arc<Self>) {
         use tokio::sync::broadcast::error::RecvError;
         let service = self.clone();
         let mut events = self.session.subscribe();
         self.runtime.spawn(async move {
             let mut failing = false;
+            let mut probing: Option<tokio::task::JoinHandle<()>> = None;
             loop {
                 match events.recv().await {
                     Ok(ApiEvent::PlayerState(state)) => {
@@ -2239,6 +2254,24 @@ impl SourceService {
                             && let Some(id) = service.snapshot().await.active.server_id()
                         {
                             service.after_unreachable(id);
+                            let refused_offline = state.error.as_ref().is_some_and(|error| {
+                                error.reason == Some(ErrorReason::OfflineMode)
+                            });
+                            let settled = matches!(
+                                service.status(id),
+                                Some(SourceState::Offline | SourceState::Checking)
+                            );
+                            if !settled
+                                && !refused_offline
+                                && probing.as_ref().is_none_or(|probe| probe.is_finished())
+                            {
+                                let (service, id) = (service.clone(), id.to_string());
+                                probing = Some(tokio::spawn(async move {
+                                    if let Err(error) = service.probe(&id, false).await {
+                                        tracing::debug!(%error, source = %id, "probing the unreachable source failed");
+                                    }
+                                }));
+                            }
                         }
                         failing = unreachable;
                     }
@@ -2872,6 +2905,118 @@ mod tests {
         );
         sources.delete_source(id).await.unwrap();
         assert_eq!(sources.soloist_key(id).await.unwrap(), None);
+    }
+
+    /// A download goes with the only source that knows it: not one another source holds too, nor one nobody claims.
+    #[tokio::test]
+    async fn a_deleted_source_takes_its_own_downloads_along() {
+        let fixture = signed_in(Arc::new(FakeUpstream::default())).await;
+        let sources = &fixture.sources;
+        let session = &sources.session;
+        let cache = fixture._dir.path().join("downloads");
+        std::fs::create_dir(&cache).expect("downloads");
+        sources.attach_downloads(crate::DownloadsService::new(
+            fixture.db.clone(),
+            session.clone(),
+            cache.clone(),
+        ));
+        let song = |id: &str| crate::session::tests::song(&format!("ytm-{id}"));
+        let row = |column: &str, ids: &[&str]| {
+            let source = config::Source::from_column(column);
+            let songs: Vec<reader::Track> = ids.iter().map(|id| song(id)).collect();
+            let db = fixture.db.clone();
+            async move { db.upsert_tracks(&source, &songs).await.expect("tracks") }
+        };
+        row("yt", &["own", "stuck", "shared"]).await;
+        row("other", &["shared", "theirs"]).await;
+        let place = |id: &str| cache.join(format!("{id}.m4a"));
+        for id in ["own", "shared", "theirs", "unclaimed"] {
+            std::fs::write(place(id), b"audio").expect("a copy");
+        }
+        // A directory in its place is a file that will not go.
+        std::fs::create_dir(place("stuck")).expect("a stuck copy");
+        for id in ["own", "stuck", "shared", "theirs", "unclaimed"] {
+            session
+                .offline()
+                .set(
+                    &fixture.db,
+                    &format!("ytm-{id}"),
+                    Some(place(id).to_string_lossy().into_owned()),
+                )
+                .await
+                .expect("registered");
+        }
+
+        sources.delete_source("yt").await.expect("deleted");
+
+        let mut kept = session.offline().ids();
+        kept.sort();
+        assert_eq!(kept, ["ytm-shared", "ytm-theirs", "ytm-unclaimed"]);
+        let mut rows: Vec<String> = fixture
+            .db
+            .offline_tracks()
+            .await
+            .expect("rows")
+            .into_keys()
+            .collect();
+        rows.sort();
+        assert_eq!(rows, kept);
+        assert!(!place("own").exists());
+        for id in ["shared", "theirs", "unclaimed"] {
+            assert!(place(id).exists(), "{id}");
+        }
+    }
+
+    /// Playback finding the active source unreachable probes it once, so it shows offline before anyone asks.
+    #[tokio::test]
+    async fn an_unreachable_song_probes_the_source_until_it_is_known_to_be_offline() {
+        let upstream = Arc::new(FakeUpstream::default());
+        let fixture = signed_in(upstream.clone()).await;
+        let sources = &fixture.sources;
+        sources.validate_source("yt").await.expect("probe");
+        assert_eq!(sources.status("yt"), Some(SourceState::Online));
+        upstream
+            .validations
+            .lock()
+            .expect("script")
+            .extend([AuthOutcome::Unreachable, AuthOutcome::Valid]);
+        sources.watch_network();
+        let fail = |code, reason| {
+            let error = api::ErrorBody {
+                code,
+                message: "couldn't load this track".into(),
+                reason,
+            };
+            for error in [Some(error), None] {
+                sources
+                    .session
+                    .emit_event(ApiEvent::PlayerState(Box::new(api::PlayerState {
+                        error,
+                        ..sources.session.state()
+                    })));
+            }
+        };
+        let settle = || tokio::time::sleep(Duration::from_millis(100));
+
+        fail(ErrorCode::NotFound, None);
+        fail(ErrorCode::SourceUnreachable, Some(ErrorReason::OfflineMode));
+        settle().await;
+        assert_eq!(sources.status("yt"), Some(SourceState::Online));
+
+        fail(ErrorCode::SourceUnreachable, None);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while sources.status("yt") != Some(SourceState::Offline) {
+            assert!(std::time::Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        fail(ErrorCode::SourceUnreachable, None);
+        settle().await;
+        assert_eq!(
+            upstream.validations.lock().expect("script").len(),
+            1,
+            "a source known to be offline waits for the retry"
+        );
     }
 
     #[tokio::test]

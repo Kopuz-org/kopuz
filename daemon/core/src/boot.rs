@@ -313,6 +313,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
         config_service.clone(),
         sources,
     );
+    sources.attach_downloads(downloads.clone());
     favorites.attach_sources(&sources);
     playlists.attach_sources(&sources);
     sources.spawn_credential_upkeep();

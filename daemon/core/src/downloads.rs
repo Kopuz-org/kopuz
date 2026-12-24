@@ -433,13 +433,31 @@ impl DownloadsService {
         let Some(path) = self.session.offline().path(&item_id) else {
             return Err(ApiError::not_found("no offline copy for this track"));
         };
-        match self.remove_cache_file(Path::new(&path)) {
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(%error, %path, "offline file removal failed; unregistering anyway");
+        self.discard(&item_id, &path).await?;
+        self.session.invalidate(Table::Tracks);
+        Ok(())
+    }
+
+    /// Remove the copies of these items, going on past one that will not go.
+    pub(crate) async fn remove_items(&self, item_ids: &[String]) {
+        for item_id in item_ids {
+            let Some(path) = self.session.offline().path(item_id) else {
+                continue;
+            };
+            if let Err(error) = self.discard(item_id, &path).await {
+                tracing::warn!(%error, item = %item_id, "removing a download failed");
             }
         }
-        self.register(&item_id, None).await
+        if !item_ids.is_empty() {
+            self.session.invalidate(Table::Tracks);
+        }
+    }
+
+    async fn discard(&self, item_id: &str, path: &str) -> Result<(), ApiError> {
+        if let Err(error) = self.remove_cache_file(Path::new(path)) {
+            tracing::warn!(%error, %path, "offline file removal failed; unregistering anyway");
+        }
+        self.session.offline().set(&self.db, item_id, None).await
     }
 }
 
