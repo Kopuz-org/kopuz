@@ -215,6 +215,8 @@ TestCase {
         compare(Store.playbackError, "")
         show("b")
         compare(Store.playbackError, "Unavailable")
+        Store.show({row:{key:"c"}})
+        compare(Store.playbackError, "")
         Store.show({})
     }
     function test_settings_data() { return test_validation_data() }

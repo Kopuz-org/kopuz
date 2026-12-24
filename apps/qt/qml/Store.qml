@@ -369,7 +369,7 @@ Item {
         const token = state.intent?.loading?.token ?? state.intent?.committed?.token ?? null
         const row = state.fading?.row || state.row || null
         if (row?.key !== track?.key || token !== playbackToken)
-            lastPlaybackError = ""
+            playbackError = lastPlaybackError = ""
         showError(state.error)
         const offset = (state.nowMs || 0) - Date.now()
         if (!clockSet || offset > clockOffset || clockOffset - offset > 1000) {
