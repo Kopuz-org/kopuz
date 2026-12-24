@@ -710,19 +710,14 @@ async fn resolve_play_keys(
     if query.is_empty() {
         return Err(ApiError::invalid_input("search query cannot be empty"));
     }
-    let tracks = api
-        .tracks(
-            api::TrackFilter {
-                search: Some(query),
-                ..Default::default()
-            },
-            api::Page {
-                offset: 0,
-                limit: 1,
-            },
-        )
+    let found = api
+        .search(api::SearchRequest {
+            query,
+            filter: None,
+            continuation: None,
+        })
         .await?;
-    if let Some(first) = tracks.items.into_iter().next() {
+    if let Some(first) = found.tracks.into_iter().next() {
         return Ok(vec![first.key]);
     }
     Err(ApiError::not_found("no matching tracks found"))
