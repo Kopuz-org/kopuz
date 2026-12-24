@@ -58,20 +58,24 @@ final class Pins {
     /// goes back to the stored list when the daemon refuses it; the write's own
     /// FrontendPrefsChanged event then reloads the list, as it does for a pin made elsewhere.
     func toggle(_ pin: Pin) {
-        if isPinned(pin.kind, pin.rawID) {
-            pins.removeAll { $0.id == pin.id }
-        } else {
+        let adding = !isPinned(pin.kind, pin.rawID)
+        if adding {
             pins.append(pin)
+        } else {
+            pins.removeAll { $0.id == pin.id }
         }
-        let desired = pins
         let previous = writeTask
         writeTask = Task {
             await previous?.value
             guard var panel = await readPanel() else {
-                await load()
+                pins.removeAll { $0.id == pin.id }
+                if !adding { pins.append(pin) }
                 return
             }
-            panel["pins"] = desired.map { ["kind": $0.kind.rawValue, "id": $0.rawID, "name": $0.name] }
+            var stored = panel["pins"] as? [[String: Any]] ?? []
+            stored.removeAll { $0["kind"] as? String == pin.kind.rawValue && $0["id"] as? String == pin.rawID }
+            if adding { stored.append(["kind": pin.kind.rawValue, "id": pin.rawID, "name": pin.name]) }
+            panel["pins"] = stored
             guard let data = try? JSONSerialization.data(withJSONObject: panel),
                   let json = String(data: data, encoding: .utf8) else {
                 await load()
@@ -101,13 +105,15 @@ final class Pins {
     private func readPanel() async -> [String: Any]? {
         guard let list = await daemon.perform({ try await $0.getFrontendPrefs(.with { $0.frontend = Self.frontend }) }) else { return nil }
         guard let pref = list.prefs.first(where: { $0.key == Self.key }) else { return [:] }
-        return (try? JSONSerialization.jsonObject(with: Data(pref.value.utf8))) as? [String: Any] ?? [:]
+        return (try? JSONSerialization.jsonObject(with: Data(pref.value.utf8))) as? [String: Any]
     }
 
+    /// Read one by one, so a pin of a kind this app does not know hides only itself.
     private static func pins(in panel: [String: Any]) -> [Pin] {
-        guard let raw = panel["pins"],
-              let data = try? JSONSerialization.data(withJSONObject: raw) else { return [] }
-        return (try? JSONDecoder().decode([Pin].self, from: data)) ?? []
+        (panel["pins"] as? [[String: Any]] ?? []).compactMap { pin in
+            guard let kind = (pin["kind"] as? String).flatMap(Pin.Kind.init), let id = pin["id"] as? String else { return nil }
+            return Pin(kind: kind, id: id, name: pin["name"] as? String ?? id)
+        }
     }
 }
 

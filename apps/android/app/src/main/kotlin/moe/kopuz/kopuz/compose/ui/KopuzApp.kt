@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kopuz.v1.KopuzOuterClass.SearchSuggestion
 import kopuz.v1.KopuzOuterClass.CatalogItemKind
 import kopuz.v1.KopuzOuterClass.ArtistPresentation
+import kopuz.v1.KopuzOuterClass.AlbumPresentation
 import moe.kopuz.kopuz.compose.I18n
 import moe.kopuz.kopuz.compose.searchIn
 import moe.kopuz.kopuz.compose.openListenLink
@@ -98,6 +99,8 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInHorizontally
 import moe.kopuz.kopuz.compose.genres
@@ -149,9 +152,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kopuz.v1.KopuzOuterClass.AlbumInfo
 import kopuz.v1.KopuzOuterClass.ArtistInfo
+import kopuz.v1.KopuzOuterClass.ConfigEdit
+import kopuz.v1.KopuzOuterClass.OptionalBool
 import kopuz.v1.KopuzOuterClass.Phase
 import kopuz.v1.KopuzOuterClass.PlaylistInfo
 import kopuz.v1.KopuzOuterClass.SearchResults
+import kopuz.v1.KopuzOuterClass.SettingKey
 import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.KopuzViewModel
@@ -210,6 +216,9 @@ fun KopuzApp(
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     val network by viewModel.network.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
+    val configView by viewModel.config.collectAsStateWithLifecycle()
+    var savingLogConsent by remember { mutableStateOf(false) }
+    val consentScope = rememberCoroutineScope()
     val services by viewModel.services.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
     var welcome by rememberSaveable { mutableStateOf(!onboarded) }
@@ -260,6 +269,7 @@ fun KopuzApp(
                     }
                 }
             } else if (shortcut.startsWith("shared:")) {
+                if (library.loading) return@LaunchedEffect
                 val text = shortcut.removePrefix("shared:")
                 val link = Regex("https?://\\S+").find(text)?.value ?: text
                 val opened = viewModel.attempt { openListenLink(link) }.isSuccess
@@ -406,7 +416,7 @@ fun KopuzApp(
         }
         Scaffold(
             modifier = Modifier.weight(1f),
-            snackbarHost = { SnackbarHost(snackbar) },
+            snackbarHost = { if (!expanded || track == null) SnackbarHost(snackbar) },
             bottomBar = {
                 val bars = if (wide) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier
                 Column(bars) {
@@ -513,7 +523,16 @@ fun KopuzApp(
                     onPage = { open(Route.SettingsSub(it)) },
                     onDownloads = { open(Route.Downloads) },
                 ) { open(Route.Sources(it)) }
-                is Route.Album -> AlbumScreen(route.id, viewModel, current, favorites, actions, padding, nav) { adding = it }
+                is Route.Album -> if (capabilities.albums == AlbumPresentation.ALBUM_PRESENTATION_REMOTE) {
+                    CatalogScreen(
+                        CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_ALBUM).setId(route.id).build(),
+                        viewModel, current, favorites, actions, padding,
+                        onCatalog = { open(Route.Catalog(it)) },
+                        onBack = ::back,
+                    )
+                } else {
+                    AlbumScreen(route.id, viewModel, current, favorites, actions, padding, nav) { adding = it }
+                }
                 is Route.Artist -> if (capabilities.artists == ArtistPresentation.ARTIST_PRESENTATION_REMOTE) {
                     CatalogScreen(
                         CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_ARTIST).setId(route.key).build(),
@@ -606,6 +625,12 @@ fun KopuzApp(
                         target?.let { { expanded = false; open(it) } }
                     },
                 )
+                SnackbarHost(
+                    snackbar,
+                    Modifier.align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                        .padding(16.dp),
+                )
                 }
             }
         }
@@ -613,6 +638,40 @@ fun KopuzApp(
     }
 
     TrackDialogHost(viewModel, trackDialog) { trackDialog = null }
+
+    val showLogConsent = configView?.let { view ->
+        !view.config.hasLogCollectionEnabled() &&
+            view.locksList.none { it.key == SettingKey.SETTING_KEY_LOG_COLLECTION_ENABLED }
+    } == true
+    if (showLogConsent) {
+        fun submitConsent(enabled: Boolean) {
+            if (savingLogConsent) return
+            consentScope.launch {
+                savingLogConsent = true
+                viewModel.submitConfigEdit(
+                    ConfigEdit.newBuilder()
+                        .setLogCollectionEnabled(OptionalBool.newBuilder().setValue(enabled))
+                        .build(),
+                ).onFailure(viewModel::failed)
+                savingLogConsent = false
+            }
+        }
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(t("log_collection_prompt_title")) },
+            text = { Text(t("log_collection_prompt_body")) },
+            confirmButton = {
+                TextButton(enabled = !savingLogConsent, onClick = { submitConsent(true) }) {
+                    Text(t("log_collection_enable"))
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !savingLogConsent, onClick = { submitConsent(false) }) {
+                    Text(t("log_collection_keep_disabled"))
+                }
+            },
+        )
+    }
 
     adding?.let { tracks ->
         PlaylistPicker(
@@ -673,15 +732,18 @@ private enum class TrackOrder(val label: String) {
     fun apply(tracks: List<TrackInfo>, descending: Boolean): List<TrackInfo> {
         val comparator: Comparator<TrackInfo> = when (this) {
             Library -> return if (descending) tracks.asReversed() else tracks
-            Title -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-            Artist -> compareBy<TrackInfo, String>(String.CASE_INSENSITIVE_ORDER) { it.artist }
+            Title -> if (descending) compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.title }
+                else compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+            Artist -> (if (descending) compareByDescending<TrackInfo, String>(String.CASE_INSENSITIVE_ORDER) { it.artist }
+                else compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
                 .thenBy { it.discNumber }.thenBy { it.trackNumber }
-            Album -> compareBy<TrackInfo, String>(String.CASE_INSENSITIVE_ORDER) { it.album }
+            Album -> (if (descending) compareByDescending<TrackInfo, String>(String.CASE_INSENSITIVE_ORDER) { it.album }
+                else compareBy(String.CASE_INSENSITIVE_ORDER) { it.album })
                 .thenBy { it.discNumber }.thenBy { it.trackNumber }
-            Duration -> compareBy { it.durationMs }
+            Duration -> if (descending) compareByDescending { it.durationMs } else compareBy { it.durationMs }
         }
-        return tracks.sortedWith(if (descending) comparator.reversed() else comparator)
+        return tracks.sortedWith(comparator)
     }
 }
 
@@ -1087,6 +1149,14 @@ private fun SearchScreen(
 ) {
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Only on a fresh search: coming back from a result keeps the list in view.
+    LaunchedEffect(Unit) {
+        if (query.isNotBlank()) return@LaunchedEffect
+        runCatching { searchFocus.requestFocus() }
+        keyboard?.show()
+    }
     val genres by produceState(emptyList<String>()) { value = viewModel.fetch { genres() }.orEmpty() }
     val history by produceState(emptyList<SearchSuggestion>(), query.isBlank()) {
         if (query.isBlank()) value = viewModel.fetch { suggestions("") }.orEmpty().filter { it.fromHistory }
@@ -1100,10 +1170,15 @@ private fun SearchScreen(
     }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<SearchResults?>(null) }
+    // The query and filter [results] answer, so a page is never asked for or added under another search.
+    var resultsFor by remember { mutableStateOf<Any?>(null) }
     var suggestions by remember { mutableStateOf<List<SearchSuggestion>>(emptyList()) }
     var loadingMore by remember { mutableStateOf(false) }
+    var moreFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(query, filter) {
+        loadingMore = false
+        moreFailed = false
         if (query.isBlank()) {
             results = null
             suggestions = emptyList()
@@ -1113,25 +1188,33 @@ private fun SearchScreen(
         results = null
         launch { suggestions = viewModel.fetch { suggestions(query) }.orEmpty() }
         results = viewModel.fetch { searchIn(query, filter, null) }
+        resultsFor = query to filter
     }
     fun more() {
         val found = results ?: return
-        if (!found.hasContinuation() || loadingMore) return
+        if (!found.hasContinuation() || loadingMore || resultsFor != (query to filter)) return
+        val askedQuery = query
+        val askedFilter = filter
         loadingMore = true
         scope.launch {
-            viewModel.fetch { searchIn(query, filter, found.continuation) }?.let { next ->
-                results = found.toBuilder()
-                    .addAllTracks(next.tracksList).addAllAlbums(next.albumsList).addAllShelves(next.shelvesList)
-                    .apply { if (next.hasContinuation()) setContinuation(next.continuation) else clearContinuation() }
-                    .build()
+            val next = viewModel.fetch { searchIn(askedQuery, askedFilter, found.continuation) }
+            if (results === found && askedQuery == query && askedFilter == filter) {
+                if (next != null) {
+                    results = found.toBuilder()
+                        .addAllTracks(next.tracksList).addAllAlbums(next.albumsList).addAllShelves(next.shelvesList)
+                        .apply { if (next.hasContinuation()) setContinuation(next.continuation) else clearContinuation() }
+                        .build()
+                } else {
+                    moreFailed = true
+                }
+                loadingMore = false
             }
-            loadingMore = false
         }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(top = padding.calculateTopPadding()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SearchField(query, { query = it }, t("search_placeholder"), Modifier.weight(1f))
+            SearchField(query, { query = it }, t("search_placeholder"), Modifier.weight(1f), searchFocus)
             val context = LocalContext.current
             FilledTonalIconButton(shapes = IconButtonDefaults.shapes(), onClick = { identifySong(context) }) {
                 Icon(Icons.Rounded.GraphicEq, t("identify_song"))
@@ -1155,7 +1238,7 @@ private fun SearchScreen(
             if (query.isNotBlank() && suggestions.isNotEmpty()) {
                 item(key = "suggestions") {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(suggestions.take(8), key = { "s:" + it.text }) { suggestion ->
+                        itemsIndexed(suggestions.take(8), key = { i, s -> "s:$i:${s.text}" }) { _, suggestion ->
                             AssistChip(
                                 onClick = {
                                     if (suggestion.hasItem()) onCatalog(suggestion.item) else query = suggestion.text
@@ -1176,7 +1259,7 @@ private fun SearchScreen(
                     if (history.isNotEmpty()) {
                         item(key = "history") {
                             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(history.take(12), key = { "h:" + it.text }) { past ->
+                                itemsIndexed(history.take(12), key = { i, past -> "h:$i:${past.text}" }) { _, past ->
                                     AssistChip(
                                         onClick = { if (past.hasItem()) onCatalog(past.item) else query = past.text },
                                         label = { Text(past.text) },
@@ -1238,8 +1321,14 @@ private fun SearchScreen(
                     }
                     if (found.hasContinuation()) {
                         item(key = "more") {
-                            LaunchedEffect(found.continuation) { more() }
-                            Centered(PaddingValues(16.dp)) { LoadingIndicator() }
+                            if (moreFailed) {
+                                Centered(PaddingValues(16.dp)) {
+                                    TextButton(onClick = { moreFailed = false; more() }) { Text(t("retry")) }
+                                }
+                            } else {
+                                LaunchedEffect(found.continuation) { more() }
+                                Centered(PaddingValues(16.dp)) { LoadingIndicator() }
+                            }
                         }
                     }
                 }

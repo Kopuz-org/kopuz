@@ -84,8 +84,8 @@ struct CatalogShelfView: View {
                 heading
                     .padding(.horizontal, 28)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 18, alignment: .top)], alignment: .leading, spacing: 24) {
-                    ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
-                        tile(item, index: index, tracks: tracks)
+                    ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
+                        tile(item)
                     }
                 }
                 .padding(.horizontal, 28)
@@ -96,8 +96,8 @@ struct CatalogShelfView: View {
                     .padding(.horizontal, 28)
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 18) {
-                        ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
-                            tile(item, index: index, tracks: tracks)
+                        ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
+                            tile(item)
                                 .frame(width: shelf.layout == .hero ? 300 : 150)
                         }
                     }
@@ -134,7 +134,7 @@ struct CatalogShelfView: View {
         }
     }
 
-    private func tile(_ item: CatalogItem, index: Int, tracks: [Track]) -> some View {
+    private func tile(_ item: CatalogItem) -> some View {
         Tile(
             title: item.title,
             subtitle: item.hasSubtitle ? item.subtitle : "",
@@ -142,7 +142,7 @@ struct CatalogShelfView: View {
             symbol: item.kind.symbol,
             round: item.kind == .artist,
             target: item.kind.playable ? Self.target(item) : nil,
-            play: item.kind.playable ? { play(item, tracks: tracks) } : nil,
+            play: item.kind.playable ? { play(item) } : nil,
             open: { shell.open(item) },
             menu: AnyView(CatalogItemMenu(item: item))
         )
@@ -155,7 +155,7 @@ struct CatalogShelfView: View {
         item.hasTrack ? .track(item.track.key) : .catalog(item.kind, item.id)
     }
 
-    private func play(_ item: CatalogItem, tracks: [Track]) {
+    private func play(_ item: CatalogItem) {
         if item.hasTrack {
             Playback.shared.playSong(item)
         } else {
@@ -269,7 +269,10 @@ struct CatalogDetailPage: View {
                         chips(detail.chips)
                     }
                 }
-                Loadable(value: detail, error: error, isEmpty: Self.isEmpty, empty: ("Nothing Here", kind.symbol)) { detail in
+                Loadable(value: detail, error: error, isEmpty: Self.isEmpty, empty: ("Nothing Here", kind.symbol), retry: {
+                    error = nil
+                    Task { await load() }
+                }) { detail in
                     content(detail)
                 }
             }
@@ -492,7 +495,7 @@ struct CatalogDetailPage: View {
                 Divider()
                 Button("Edit Details…", systemImage: "pencil") { editing = true }
             }
-            if capabilities.playlists != .none, owned || detail.actions.hasSaveRef {
+            if capabilities.playlists != .none, owned || marks.isOn(.save, detail.actions) {
                 if !(owned && capabilities.playlistDetails) { Divider() }
                 Button(owned ? "Delete Playlist…" : "Remove from Library…", systemImage: "trash", role: .destructive) {
                     deleteAtSource(detail, owned: owned)
@@ -536,6 +539,7 @@ struct CatalogDetailPage: View {
                     Button(item.label) { chip = item.id }
                         .glassButton(prominent: selected)
                         .buttonBorderShape(.capsule)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             .padding(.vertical, 2)
@@ -754,7 +758,7 @@ struct DiscoverPage: View {
         let landingPages = pages.filter(\.landing)
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
-                PageHeader(title: "Discover") {
+                PageHeader(verbatim: fluent("discover")) {
                     Button { Task { await refresh() } } label: {
                         Label {
                             Text("Refresh")
@@ -779,9 +783,6 @@ struct DiscoverPage: View {
                 } else if loadingPages && pageRows.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 240)
-                } else if !landingPages.isEmpty && pageRows.isEmpty && pages.isEmpty {
-                    ContentUnavailableView("Nothing to Discover Yet", systemImage: "sparkles")
-                        .frame(maxWidth: .infinity, minHeight: 240)
                 }
                 ForEach(landingPages, id: \.id) { page in
                     if let shelf = pageRows[page.id] {
@@ -791,7 +792,7 @@ struct DiscoverPage: View {
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Discover")
+        .navigationTitle(fluent("discover"))
         .onChange(of: daemon.activeSource?.id) {
             rows = nil
             forYou = nil

@@ -277,7 +277,11 @@ final class VideoSession {
             lastSeek = nil
             lead = 0
         }
-        if queue.isEmpty { try append(desired) }
+        if queue.isEmpty {
+            // The sound can run a little past the picture; the last segment is not loaded again for it.
+            if let last = index?.segments.last, position >= last.start + last.duration - 0.5 { return }
+            try append(desired)
+        }
         if let index, queue.count == 1, desired + 1 < index.segments.count {
             try append(desired + 1)
         }

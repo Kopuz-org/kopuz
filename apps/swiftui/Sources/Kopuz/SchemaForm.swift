@@ -33,6 +33,22 @@ struct FormAnswers: Equatable {
             }
     }
 
+    /// Only the answers that differ from what the daemon holds, which leaves an absent key alone.
+    /// Sending the rest too would refuse the whole save when one of them is pinned.
+    func changes(from fields: [FieldSpec]) -> [Kopuz_V1_FieldValue] {
+        (fieldValues(fields, secrets: false) + fieldValues(fields, secrets: true)).filter { answer in
+            fields.contains { $0.key == answer.key && ($0.hasValue ? $0.value : "") != answer.value }
+        }
+    }
+
+    /// These answers over fields the daemon has since changed: what was typed stays, the rest is taken.
+    func rebased(from old: [FieldSpec], to new: [FieldSpec]) -> FormAnswers {
+        let before = FormAnswers(old)
+        var after = FormAnswers(new)
+        for field in new where self[field.key] != before[field.key] { after[field.key] = self[field.key] }
+        return after
+    }
+
     func visible(_ field: FieldSpec) -> Bool {
         guard field.hasShowWhen else { return true }
         return values[field.showWhen.key, default: ""] == field.showWhen.value
@@ -82,8 +98,10 @@ struct SchemaField: View {
     let remote: Source?
 
     var body: some View {
+        let lock = field.hasConfigKey ? Preferences.shared.lock(named: field.configKey) : nil
         VStack(alignment: .leading, spacing: 4) {
-            control
+            control.disabled(lock != nil)
+            if let lock { LockNote(text: lock) }
             if field.hasHelp, field.kind.tag != .note, field.kind.tag != .toggle {
                 Text(field.help.string)
                     .font(.caption)

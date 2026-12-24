@@ -1254,6 +1254,17 @@ impl Session {
         command: PlayerCommand,
         state_tx: &watch::Sender<PlayerState>,
     ) -> Result<CommandAck, ApiError> {
+        if let PlayerCommand::Seek {
+            expected_token: Some(expected),
+            ..
+        } = command
+            && self.visible_token() != expected
+        {
+            return Err(ApiError::new(
+                api::ErrorCode::Conflict,
+                "playback changed before the seek",
+            ));
+        }
         // Media keys, MPRIS and every frontend send the same commands whoever
         // is playing; while an integration owns playback they go to it, since
         // the engine has nothing to act on. Toggle resolves here because only
@@ -1293,6 +1304,17 @@ impl Session {
                 }
                 return Ok(self.publish(state_tx, shuffle.is_some()));
             }
+            // The integration has nothing of the queue's left to resume once its track ended.
+            let ended = self
+                .external
+                .as_ref()
+                .is_some_and(|external| external.completed_key.is_some());
+            if matches!(command, PlayerCommand::Play)
+                && ended
+                && self.start_load(self.model.current_position(), false)
+            {
+                return Ok(self.publish(state_tx, false));
+            }
             let command = match command {
                 PlayerCommand::SetVolume { volume } => {
                     self.set_volume(volume);
@@ -1325,7 +1347,7 @@ impl Session {
             PlayerCommand::Next => self.play_next(false, state_tx)?,
             PlayerCommand::Previous => self.play_previous(state_tx)?,
             PlayerCommand::Stop => self.stop(state_tx),
-            PlayerCommand::Seek { position_ms } => self.seek(position_ms, state_tx)?,
+            PlayerCommand::Seek { position_ms, .. } => self.seek(position_ms, state_tx)?,
             PlayerCommand::SetVolume { volume } => {
                 self.set_volume(volume);
                 self.player.set_volume(self.output_volume());
@@ -2029,7 +2051,10 @@ impl Session {
             && self.displayed_position().as_secs() > 3
         {
             if self.external.is_some() {
-                self.dispatch_external(PlayerCommand::Seek { position_ms: 0 });
+                self.dispatch_external(PlayerCommand::Seek {
+                    position_ms: 0,
+                    expected_token: None,
+                });
             } else {
                 let _ = self.seek(0, state_tx);
             }
@@ -2253,6 +2278,10 @@ impl Session {
             return;
         }
         external.device = report.device;
+        // Playing again after its end, the track has a new end to reach.
+        if report.playing && !report.completed {
+            external.completed_key = None;
+        }
         // The tab reports only what its SDK knows (no album id, sometimes no art); when it is the track kopuz queued, show the library's row.
         let reported = report.track.map(|track| match self.model.current_track() {
             Some(queued) if queued.id.uid() == track.id.uid() => queued.clone(),
@@ -2343,7 +2372,7 @@ impl Session {
     /// never reaches for the system integration itself.
     fn push_external_now_playing(&self) {
         let Some(track) = self.external.as_ref().and_then(|it| it.track.as_ref()) else {
-            player::systemint::update_now_playing("", "", "", 0.0, 0.0, false, None);
+            player::systemint::update_now_playing("", "", "", 0.0, 0.0, false, 1.0, None);
             return;
         };
         let artwork = self.external.as_ref().and_then(|it| it.artwork.clone());
@@ -2356,6 +2385,7 @@ impl Session {
                 .map(|anchor| anchor.ms as f64 / 1000.0)
                 .unwrap_or_default(),
             self.phase == ApiPhase::Playing,
+            1.0,
             artwork.as_deref(),
         );
     }
@@ -2387,7 +2417,7 @@ impl Session {
                 PlayerCommand::Stop => player.stop().await,
                 PlayerCommand::Next => player.next().await,
                 PlayerCommand::Previous => player.previous().await,
-                PlayerCommand::Seek { position_ms } => player.seek(position_ms).await,
+                PlayerCommand::Seek { position_ms, .. } => player.seek(position_ms).await,
                 PlayerCommand::SetVolume { volume } => player.set_volume(volume).await,
                 PlayerCommand::Toggle
                 | PlayerCommand::SetMuted { .. }

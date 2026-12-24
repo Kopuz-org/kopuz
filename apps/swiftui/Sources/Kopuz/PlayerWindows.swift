@@ -126,7 +126,7 @@ private struct MiniPlayer: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
-            SeekLine(scrub: $scrub, expanded: true)
+            SeekLine(scrub: $scrub)
                 .frame(height: 16)
         }
         .padding(12)

@@ -233,14 +233,14 @@ private struct SourceDetail: View {
                         Button("Save") { save() }
                             .glassButton(prominent: true)
                             .keyboardShortcut(.defaultAction)
-                            .disabled(saving || answers == FormAnswers(source.settings))
+                            .disabled(saving || answers.changes(from: source.settings).isEmpty)
                     }
                 }
             }
         }
         .scrollContentBackground(.hidden)
-        .onChange(of: source.settings) { _, updated in
-            answers = FormAnswers(updated)
+        .onChange(of: source.settings) { old, updated in
+            answers = answers.rebased(from: old, to: updated)
         }
         .sheet(isPresented: $signingIn) {
             PasswordSignIn(source: source)
@@ -249,8 +249,7 @@ private struct SourceDetail: View {
 
     private func save() {
         saving = true
-        let values = answers.fieldValues(source.settings, secrets: false)
-            + answers.fieldValues(source.settings, secrets: true)
+        let values = answers.changes(from: source.settings)
         Task {
             let done = await daemon.perform { try await $0.setSourceSettings(.with {
                 $0.id = source.id
@@ -625,13 +624,15 @@ struct AddSourceSheet: View {
                     return
                 }
                 let source = try await api.upsertSource(draft)
-                if check.signIn == .browser, browserAvailable {
-                    _ = try? await api.authenticateSource(.with { $0.id = source.id })
-                }
                 await daemon.loadSources()
                 if offer == nil, daemon.activeSource == nil { daemon.selectSource(source.id) }
                 added(source.id)
-                if check.signIn == .password, linkedOffer != nil {
+                if check.signIn == .browser, browserAvailable {
+                    // The source is added, and the browser can take minutes: don't hold the sheet open for it.
+                    dismiss()
+                    _ = await daemon.perform { try await $0.authenticateSource(.with { $0.id = source.id }) }
+                    await daemon.loadSources()
+                } else if check.signIn == .password, linkedOffer != nil {
                     passwordSource = source
                 } else {
                     dismiss()
@@ -643,23 +644,13 @@ struct AddSourceSheet: View {
     }
 }
 
-/// Scrobblers and other services Kopuz reports to, each with its own form, and Discord.
+/// Discord, scrobblers and other services Kopuz reports to, each with the form the daemon gives it.
 struct IntegrationsSettings: View {
     private var daemon: Daemon { .shared }
-    private var preferences: Preferences { .shared }
     @State private var integrations: [Kopuz_V1_IntegrationInfo] = []
 
     var body: some View {
-        let config = preferences.config
         SettingsForm {
-            Section {
-                optionalToggle("Show what's playing on Discord", config.hasDiscordPresence ? config.discordPresence : nil, key: .discordPresence, edit: { .discordPresence($0) }, apply: { $0.discordPresence = $1 })
-                optionalToggle("Show the source", config.hasDiscordPresenceSource ? config.discordPresenceSource : nil, key: .discordPresenceSource, edit: { .discordPresenceSource($0) }, apply: { $0.discordPresenceSource = $1 })
-                optionalToggle("Upload local artwork", config.hasDiscordPresenceUploadCover ? config.discordPresenceUploadCover : nil, key: .discordPresenceUploadCover, edit: { .discordPresenceUploadCover($0) }, apply: { $0.discordPresenceUploadCover = $1 })
-                optionalToggle("Add a Listen button", config.hasDiscordPresenceListenButton ? config.discordPresenceListenButton : nil, key: .discordPresenceListenButton, edit: { .discordPresenceListenButton($0) }, apply: { $0.discordPresenceListenButton = $1 })
-            } header: {
-                Text("Discord")
-            }
             IntegrationControls()
             ForEach(integrations, id: \.id) { integration in
                 IntegrationSection(integration: integration) { await load() }
@@ -673,21 +664,6 @@ struct IntegrationsSettings: View {
             integrations = list.integrations
         }
     }
-
-    /// An optional setting the daemon leaves unset until it is chosen; unset reads as on.
-    private func optionalToggle(
-        _ title: LocalizedStringKey,
-        _ value: Bool?,
-        key: Kopuz_V1_SettingKey,
-        edit: @escaping (Kopuz_V1_OptionalBool) -> Kopuz_V1_ConfigEdit.OneOf_Edit,
-        apply: @escaping (inout Kopuz_V1_Config, Bool) -> Void
-    ) -> some View {
-        Toggle(title, isOn: Binding(
-            get: { value ?? true },
-            set: { on in Preferences.shared.edit(edit(.with { $0.value = on })) { apply(&$0, on) } }
-        ))
-        .setting(key)
-    }
 }
 
 private struct IntegrationSection: View {
@@ -696,6 +672,8 @@ private struct IntegrationSection: View {
     var reload: () async -> Void
     @State private var answers: FormAnswers
     @State private var profiles: [Kopuz_V1_BrowserProfile] = []
+    @State private var disconnecting = false
+    @State private var connecting = false
 
     init(integration: Kopuz_V1_IntegrationInfo, reload: @escaping () async -> Void) {
         self.integration = integration
@@ -708,15 +686,19 @@ private struct IntegrationSection: View {
             LabeledContent {
                 HStack {
                     if integration.configured {
-                        Button("Disconnect") {
-                            run { try await $0.clearIntegration(.with { $0.id = integration.id }) }
-                        }
+                        Button("Disconnect") { disconnecting = true }
+                            .confirmationDialog("Disconnect \(integration.name.string)?", isPresented: $disconnecting) {
+                                Button("Disconnect", role: .destructive) {
+                                    run { try await $0.clearIntegration(.with { $0.id = integration.id }) }
+                                }
+                            }
                     }
                     switch integration.connect {
                     case .webSignIn:
                         Button(integration.configured ? "Reconnect" : "Connect…") {
-                            run { try await $0.authenticateIntegration(.with { $0.id = integration.id }) }
+                            connect { try await $0.authenticateIntegration(.with { $0.id = integration.id }) }
                         }
+                        .disabled(connecting)
                     case .browserProfile:
                         Menu(integration.configured ? "Reconnect" : "Connect") {
                             if profiles.isEmpty {
@@ -724,7 +706,7 @@ private struct IntegrationSection: View {
                             } else {
                                 ForEach(profiles, id: \.id) { profile in
                                     Button("\(profile.browser): \(profile.name)") {
-                                        run { try await $0.connectIntegrationFromBrowser(.with {
+                                        connect { try await $0.connectIntegrationFromBrowser(.with {
                                             $0.id = integration.id
                                             $0.profile = profile.id
                                         }) }
@@ -733,6 +715,7 @@ private struct IntegrationSection: View {
                             }
                         }
                         .fixedSize()
+                        .disabled(connecting)
                         .task {
                             if let list = await daemon.perform({ try await $0.getBrowserProfiles(.init()) }) {
                                 profiles = list.profiles
@@ -754,23 +737,37 @@ private struct IntegrationSection: View {
                 ForEach(integration.fields.filter(answers.visible), id: \.key) { field in
                     SchemaField(field: field, value: $answers[field.key], problem: nil, remote: nil)
                 }
-                if answers != FormAnswers(integration.fields) {
+                let values = answers.changes(from: integration.fields)
+                if !values.isEmpty {
                     HStack {
                         Spacer()
                         Button("Save") {
-                            let values = answers.fieldValues(integration.fields, secrets: false) + answers.fieldValues(integration.fields, secrets: true)
-                            run { try await $0.setIntegrationSettings(.with {
-                                $0.id = integration.id
-                                $0.values = values
-                            }) }
+                            Task {
+                                let stored = await daemon.perform { try await $0.setIntegrationSettings(.with {
+                                    $0.id = integration.id
+                                    $0.values = values
+                                }) }
+                                // A saved secret leaves the fields as they were, so nothing else would clear it.
+                                if let stored { answers = FormAnswers(stored.fields) }
+                                await reload()
+                            }
                         }
                         .glassButton(prominent: true)
                     }
                 }
             }
         }
-        .onChange(of: integration.fields) { _, updated in
-            answers = FormAnswers(updated)
+        .onChange(of: integration.fields) { old, updated in
+            answers = answers.rebased(from: old, to: updated)
+        }
+    }
+
+    private func connect(_ call: @escaping @Sendable (KopuzClient) async throws -> Kopuz_V1_IntegrationInfo) {
+        connecting = true
+        Task {
+            _ = await daemon.perform(call)
+            connecting = false
+            await reload()
         }
     }
 

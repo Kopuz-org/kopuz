@@ -48,7 +48,7 @@ pub(crate) async fn read_profile_cookies(
         && super::cdp::pipe_reaches(&bin)
     {
         match super::cdp::read_headless(&bin, profile_root, args, domain).await {
-            Ok(cookies) => {
+            Ok(cookies) if !cookies.is_empty() => {
                 tracing::trace!(
                     browser = browser.id(),
                     domain,
@@ -56,6 +56,13 @@ pub(crate) async fn read_profile_cookies(
                     "read cookies over DevTools"
                 );
                 return Ok(cookies);
+            }
+            Ok(_) => {
+                tracing::debug!(
+                    browser = browser.id(),
+                    domain,
+                    "headless cookie read returned no cookies; decrypting the store instead"
+                );
             }
             Err(e) => {
                 tracing::debug!(error = %e, "headless cookie read failed; decrypting the store instead");

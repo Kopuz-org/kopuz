@@ -18,7 +18,7 @@ struct SearchPage: View {
             VStack(alignment: .leading, spacing: 34) {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Search")
+                        Text(fluent("search"))
                             .font(.largeTitle.bold())
                             .accessibilityAddTraits(.isHeader)
                         Text("Results for \u{201C}\(query)\u{201D}")
@@ -56,7 +56,7 @@ struct SearchPage: View {
             .padding(.bottom, 24)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
-        .navigationTitle("Search")
+        .navigationTitle(fluent("search"))
         .task(id: "\(query)-\(filter ?? "")") {
             let key = "\(query)-\(filter ?? "")"
             error = nil
@@ -146,7 +146,7 @@ struct SearchPage: View {
         }
         let artists = artists(results)
         if !artists.isEmpty, filter == nil {
-            Shelf(title: "Artists", tileWidth: 150) {
+            Shelf(title: LocalizedStringKey(fluent("artists")), tileWidth: 150) {
                 ForEach(artists, id: \.key) { artist in
                     Tile(
                         title: artist.name,
@@ -162,7 +162,7 @@ struct SearchPage: View {
             }
         }
         if !results.albums.isEmpty {
-            Shelf(title: "Albums") {
+            Shelf(title: LocalizedStringKey(fluent("albums"))) {
                 ForEach(results.albums, id: \.id) { album in
                     Tile(
                         title: album.title,
@@ -178,7 +178,7 @@ struct SearchPage: View {
             }
         }
         if !playlists.isEmpty {
-            Shelf(title: "Playlists") {
+            Shelf(title: LocalizedStringKey(fluent("playlists"))) {
                 ForEach(playlists, id: \.id) { playlist in
                     Tile(
                         title: playlist.name,
@@ -248,7 +248,7 @@ struct SearchPage: View {
         let perColumn = Int((Double(shown.count) / Double(columns)).rounded(.up))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                SectionHeading(title: "Songs")
+                SectionHeading(verbatim: fluent("search_filter_songs"))
                 Spacer()
                 if tracks.count > limit {
                     Button(allSongs ? "Show Less" : "Show All") {
@@ -281,6 +281,7 @@ struct SearchPage: View {
         }
         .glassButton(prominent: selected)
         .buttonBorderShape(.capsule)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func more() {
@@ -288,13 +289,13 @@ struct SearchPage: View {
         loadingMore = true
         let (query, filter, token) = (query, filter, current.continuation)
         Task {
-            defer { if self.query == query, self.filter == filter { loadingMore = false } }
+            defer { if self.filter == filter { loadingMore = false } }
             if let page = await daemon.perform({ try await $0.search(.with {
                 $0.query = query
                 if let filter { $0.filter = filter }
                 $0.continuation = token
             }) }) {
-                guard self.query == query, self.filter == filter, results?.continuation == token else { return }
+                guard self.filter == filter, results?.continuation == token else { return }
                 var merged = current
                 merged.tracks += page.tracks
                 merged.albums += page.albums

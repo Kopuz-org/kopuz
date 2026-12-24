@@ -110,17 +110,22 @@ fun AlbumScreen(
     val album by produceState<K.AlbumInfo?>(null, id, revision) { value = viewModel.fetch { album(id) } }
     var deleting by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf<List<K.TrackInfo>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val pickCover = rememberImagePicker { type, bytes ->
-        viewModel.command { uploadArtwork(K.ArtworkTarget.newBuilder().setAlbum(id).build(), type, bytes) }
-        revision++
+        viewModel.command {
+            uploadArtwork(K.ArtworkTarget.newBuilder().setAlbum(id).build(), type, bytes)
+            viewModel.invalidateCover(Art.Album(id))
+            tracks.forEach { viewModel.invalidateCover(Art.Track(it.key)) }
+            revision++
+        }
     }
     DetailScreen(
         title = album?.title.orEmpty(),
         subtitle = album?.artist,
         art = Art.Album(id),
         reloadKey = revision,
-        load = { viewModel.albumTracks(id).also { tracks = it } },
+        load = { viewModel.albumTracks(id).also { tracks = it; loaded = true } },
         current, favorites, viewModel::cover, actions, padding,
         onShuffle = viewModel::shuffle,
         onBack = nav.back,
@@ -133,16 +138,16 @@ fun AlbumScreen(
                     viewModel.playContext(K.QueueContext.newBuilder().setAlbumRadio(K.QueueContext.Id.newBuilder().setId(id)).build())
                 })
             }
-            DropdownMenuItem(text = { Text(t("add_all_to_queue")) }, onClick = {
+            DropdownMenuItem(enabled = loaded || tracks.isNotEmpty(), text = { Text(t("add_all_to_queue")) }, onClick = {
                 close()
-                tracks.forEach(viewModel::addToQueue)
+                viewModel.addToQueue(tracks)
             })
-            DropdownMenuItem(text = { Text(t("add_all_to_playlist")) }, onClick = {
+            DropdownMenuItem(enabled = loaded || tracks.isNotEmpty(), text = { Text(t("add_all_to_playlist")) }, onClick = {
                 close()
                 onAddAll(tracks)
             })
             if (capabilities.downloads) {
-                DropdownMenuItem(text = { Text(t("download_offline")) }, onClick = {
+                DropdownMenuItem(enabled = loaded || tracks.isNotEmpty(), text = { Text(t("download_offline")) }, onClick = {
                     close()
                     viewModel.download(tracks.map { it.key })
                 })
@@ -167,7 +172,7 @@ fun AlbumScreen(
         },
         below = {
             item(key = "panels") {
-                PluginPanels(viewModel, K.PanelPlace.PANEL_PLACE_ALBUM, actions) { it.setAlbumId(id) }
+                PluginPanels(viewModel, K.PanelPlace.PANEL_PLACE_ALBUM, actions, targetKey = id) { it.setAlbumId(id) }
             }
         },
     )
@@ -193,7 +198,7 @@ fun ArtistScreen(
 ) {
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     val artist by produceState<K.ArtistInfo?>(null, key) { value = viewModel.fetch { artist(key) } }
-    val about by produceState<K.ArtistAbout?>(null, key) { value = if (capabilities.artistInfo) viewModel.fetch { artistAbout(key) } else null }
+    val about by produceState<K.ArtistAbout?>(null, key, capabilities.artistInfo) { value = if (capabilities.artistInfo) viewModel.fetch { artistAbout(key) } else null }
     val albums by produceState(emptyList<K.AlbumInfo>(), key) { value = viewModel.fetch { artistAlbums(key) }.orEmpty() }
     var expanded by rememberSaveable { mutableStateOf(false) }
     DetailScreen(
@@ -216,7 +221,10 @@ fun ArtistScreen(
             }
             DropdownMenuItem(text = { Text(t("refresh_artist_image")) }, onClick = {
                 close()
-                viewModel.command { refreshArtistArtwork(listOf(key)) }
+                viewModel.command {
+                    refreshArtistArtwork(listOf(key))
+                    viewModel.invalidateCover(Art.Artist(key))
+                }
             })
             PluginActionItems(viewModel, K.ActionPlace.ACTION_PLACE_ARTIST, close) { it.setArtistKey(key) }
         },
@@ -251,7 +259,7 @@ fun ArtistScreen(
                 if (similar.isNotEmpty()) {
                     SectionTitle(t("similar_artists"))
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(similar, key = { it.name }) { other ->
+                        itemsIndexed(similar, key = { i, it -> "$i:${it.name}" }) { _, other ->
                             AssistChip(
                                 onClick = { if (other.hasKey()) nav.artist(other.key) },
                                 enabled = other.hasKey(),
@@ -266,7 +274,7 @@ fun ArtistScreen(
         },
         below = {
             item(key = "panels") {
-                PluginPanels(viewModel, K.PanelPlace.PANEL_PLACE_ARTIST, actions) { it.setArtistKey(key) }
+                PluginPanels(viewModel, K.PanelPlace.PANEL_PLACE_ARTIST, actions, targetKey = key) { it.setArtistKey(key) }
             }
         },
     )
@@ -363,7 +371,7 @@ fun FoldersScreen(viewModel: KopuzViewModel, padding: PaddingValues, nav: Naviga
     val folders = view?.config?.folderSourcesList.orEmpty().flatMap { source -> source.directoriesList.map { source.name to it } }
     ListPage(t("folders"), padding, nav.back) {
         if (folders.isEmpty()) item { Centered(PaddingValues(32.dp)) { Message(t("no_music_folders"), null) } }
-        items(folders, key = { it.second }) { (name, path) ->
+        itemsIndexed(folders, key = { i, it -> "$i:${it.second}" }) { _, (name, path) ->
             ListItem(
                 modifier = Modifier.clickable { nav.folder(path, path.substringAfterLast('/').ifBlank { name }) },
                 headlineContent = { Text(path.substringAfterLast('/').ifBlank { path }) },

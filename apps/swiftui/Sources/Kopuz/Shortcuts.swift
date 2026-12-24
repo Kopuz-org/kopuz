@@ -27,6 +27,13 @@ struct KeyCombo: Hashable {
         123: "left", 124: "right", 125: "down", 126: "up", 49: "space", 36: "return", 48: "tab", 51: "delete",
     ]
 
+    /// Keys every Mac app answers to: quit, close, minimize, hide, Settings and editing text.
+    var isReserved: Bool {
+        guard command, !control else { return false }
+        if option { return !shift && ["h", "m", "w"].contains(key) }
+        return shift ? key == "z" : ["q", "w", "m", "h", ",", "x", "c", "v", "a", "z"].contains(key)
+    }
+
     var shortcut: KeyboardShortcut {
         var modifiers: EventModifiers = []
         if command { modifiers.insert(.command) }
@@ -308,7 +315,7 @@ private struct ShortcutRecorder: View {
             } else if event.keyCode == 51, !chord {
                 shortcuts.set(command, to: nil)
                 recording = nil
-            } else if chord, let combo = KeyCombo(event: event) {
+            } else if chord, let combo = KeyCombo(event: event), !combo.isReserved {
                 // A bare key would be taken from every text field, so one is never recorded.
                 shortcuts.set(command, to: combo)
                 recording = nil

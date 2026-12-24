@@ -148,7 +148,9 @@ struct BatchMetadataEditor: View {
             for patch in patches {
                 if Task.isCancelled { return }
                 do {
-                    _ = try await api.updateTrackMetadata(patch)
+                    // Its own task, so Cancel stops after this song: the daemon writes the file first
+                    // and a dropped call would leave the library showing the old tags.
+                    _ = try await Task { try await api.updateTrackMetadata(patch) }.value
                     done += 1
                 } catch {
                     if Task.isCancelled { return }

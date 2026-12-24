@@ -1090,7 +1090,7 @@ impl JellyfinClient {
         let path = format!("/Users/{}/PlayedItems/{item_id}", self.user_id()?);
         let mut request = self.authorized(reqwest::Method::POST, &path)?;
         if let Some(ts) = played_at_unix {
-            let formatted = crate::source::format_compact_utc(ts);
+            let formatted = crate::source::format_rfc3339_utc(ts);
             request = request.query(&[("datePlayed", formatted.as_str())]);
         }
         let response = request.send().await.map_err(SourceError::from_request)?;

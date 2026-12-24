@@ -40,6 +40,7 @@ struct DownloadsPage: View {
     @State private var kept: [Track] = []
     @State private var history: [Kopuz_V1_DownloadHistoryEntry] = []
     @State private var options = false
+    @State private var clearing = false
 
     var body: some View {
         ScrollView {
@@ -74,14 +75,13 @@ struct DownloadsPage: View {
                     .help("Downloader options")
             }
         }
-        .sheet(isPresented: $options) { ServiceOptionsSheet(kind: .downloader) }
+        .sheet(isPresented: $options) { DownloaderOptionsSheet() }
         .task(id: daemon.connected) { await loadFormats() }
-        .task(id: "\(daemon.jobs.values.map { "\($0.id):\($0.phase):\($0.current)" }.sorted().joined(separator: ","))-\(daemon.generation(.tracks))") {
+        .task(id: "\(daemon.jobs.values.map { "\($0.id):\($0.phase)" }.sorted().joined(separator: ","))-\(daemon.generation(.tracks))") {
             await load()
         }
-        .task(id: active.isEmpty) {
-            guard !active.isEmpty else { return }
-            while !Task.isCancelled && !active.isEmpty {
+        .task(id: pending) {
+            while !Task.isCancelled && pending {
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled else { return }
                 await load()
@@ -89,6 +89,9 @@ struct DownloadsPage: View {
         }
         .onDisappear { searchTask?.cancel() }
     }
+
+    /// A failed song stays in the list until the next download, so it alone is nothing to wait for.
+    private var pending: Bool { active.contains { $0.state != .downloadItemFailed } }
 
     private var fetch: some View {
         Group {
@@ -100,7 +103,9 @@ struct DownloadsPage: View {
                     if !formats.isEmpty {
                         Picker("Format", selection: $format) {
                             ForEach(formats, id: \.value) { option in
-                                Text(option.label.string).tag(option.value)
+                                Text(option.hasUnavailable ? "\(option.label.string) (\(option.unavailable.string))" : option.label.string)
+                                    .tag(option.value)
+                                    .disabled(option.hasUnavailable)
                             }
                         }
                         .labelsHidden()
@@ -208,13 +213,16 @@ struct DownloadsPage: View {
             HStack(alignment: .firstTextBaseline) {
                 SectionHeading(title: "History")
                 Spacer()
-                Button("Clear History") {
-                    Task {
-                        _ = await daemon.perform { try await $0.clearDownloaderHistory(.init()) }
-                        await load()
-                    }
-                }
-                .buttonStyle(.link)
+                Button("Clear History") { clearing = true }
+                    .buttonStyle(.link)
+                    .confirmationDialog("Clear the download history?", isPresented: $clearing) {
+                        Button("Clear History", role: .destructive) {
+                            Task {
+                                _ = await daemon.perform { try await $0.clearDownloaderHistory(.init()) }
+                                await load()
+                            }
+                        }
+                    } message: { Text("The downloaded files stay.") }
             }
             .padding(.horizontal, 28)
             ForEach(Array(history.enumerated()), id: \.offset) { _, entry in
@@ -273,7 +281,7 @@ struct DownloadsPage: View {
         guard let api = daemon.api, let answer = try? await api.getDownloadFormats(.init()) else { return }
         formats = answer.formats
         if format.isEmpty || !formats.contains(where: { $0.value == format }) {
-            format = formats.first?.value ?? ""
+            format = (formats.first { !$0.hasUnavailable } ?? formats.first)?.value ?? ""
         }
     }
 
@@ -282,20 +290,24 @@ struct DownloadsPage: View {
         async let statuses = api.getDownloadStatuses(.init())
         async let downloads = api.getDownloads(.init())
         async let past = api.getDownloaderHistory(.init())
-        active = (try? await statuses.items) ?? []
-        history = (try? await past.entries)?.reversed() ?? []
-        let keys = (try? await downloads.keys) ?? []
-        let wanted = keys + active.map(\.key)
-        let found = wanted.isEmpty ? [] : ((try? await api.getTracksByKeys(.with { $0.keys = wanted }))?.items ?? [])
+        // A read that failed or was overtaken keeps what is shown: an empty page would read as lost downloads.
+        guard let (items, keys, entries) = try? await (statuses.items, downloads.keys, past.entries) else { return }
+        let wanted = keys + items.map(\.key)
+        var found: [Track] = []
+        if !wanted.isEmpty {
+            guard let answer = try? await api.getTracksByKeys(.with { $0.keys = wanted }) else { return }
+            found = answer.items
+        }
+        guard !Task.isCancelled else { return }
+        active = items
+        history = entries.reversed()
         let byKey = Dictionary(found.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         activeTracks = byKey
         kept = keys.compactMap { byKey[$0] }
     }
 }
 
-struct ServiceOptionsSheet: View {
-    enum Kind { case downloader, artwork }
-    let kind: Kind
+private struct DownloaderOptionsSheet: View {
     @State private var error: String?
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
@@ -304,14 +316,10 @@ struct ServiceOptionsSheet: View {
     @State private var loaded = false
     @State private var saving = false
 
-    private var title: LocalizedStringKey {
-        kind == .downloader ? "Downloader Options" : "Artwork Options"
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(title).font(.headline)
+                Text("Downloader Options").font(.headline)
                 Spacer()
             }
             .padding(.horizontal, 20)
@@ -332,6 +340,7 @@ struct ServiceOptionsSheet: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         SchemaFields(fields: fields, answers: $answers)
+                            .disabled(saving)
                     }
                 }
             }
@@ -342,13 +351,15 @@ struct ServiceOptionsSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(saving)
                 Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!loaded || saving || answers == FormAnswers(fields))
+                    .disabled(!loaded || saving || answers.changes(from: fields).isEmpty)
             }
             .padding(16)
         }
         .frame(width: 480)
+        .interactiveDismissDisabled(saving)
         .task {
             guard let api = daemon.api else {
                 error = fluent("daemon_unreachable")
@@ -356,10 +367,7 @@ struct ServiceOptionsSheet: View {
                 return
             }
             do {
-                switch kind {
-                case .artwork: fields = try await api.getArtworkSettings(.init()).fields
-                case .downloader: fields = try await api.getDownloaderSettings(.init()).fields
-                }
+                fields = try await api.getDownloaderSettings(.init()).fields
                 answers = FormAnswers(fields)
             } catch { self.error = Daemon.describe(error) }
             loaded = true
@@ -368,7 +376,7 @@ struct ServiceOptionsSheet: View {
 
     private func save() {
         saving = true
-        let values = answers.fieldValues(fields, secrets: false) + answers.fieldValues(fields, secrets: true)
+        let values = answers.changes(from: fields)
         Task {
             defer { saving = false }
             guard let api = daemon.api else {
@@ -376,10 +384,7 @@ struct ServiceOptionsSheet: View {
                 return
             }
             do {
-                switch kind {
-                case .artwork: _ = try await api.setArtworkSettings(.with { $0.values = values })
-                case .downloader: _ = try await api.setDownloaderSettings(.with { $0.values = values })
-                }
+                _ = try await api.setDownloaderSettings(.with { $0.values = values })
                 dismiss()
             } catch { self.error = Daemon.describe(error) }
         }

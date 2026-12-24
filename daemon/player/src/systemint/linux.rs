@@ -466,6 +466,7 @@ pub async fn wait_event() -> Option<SystemEvent> {
     guard.recv().await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_now_playing(
     title: &str,
     artist: &str,
@@ -473,6 +474,7 @@ pub fn update_now_playing(
     duration: f64,
     position: f64,
     playing: bool,
+    _speed: f32,
     artwork_path: Option<&str>,
 ) {
     setup();

@@ -10,7 +10,8 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::{Mutex, Semaphore};
 use wasmtime::component::ResourceAny;
 
-use crate::plugin::{Instance, Plugin};
+use crate::plugin::{Instance, Plugin, Source};
+use crate::v01::{self, Modern};
 use crate::{PluginError, wit};
 
 const MAX_INSTANCES: usize = 4;
@@ -180,14 +181,31 @@ impl Session {
             .await?;
         let guest = plugin.guest_connection(&self.connection);
         let constructed = plugin
-            .starting(
-                "opening a session",
-                instance
-                    .bindings
-                    .kopuz_plugin_source()
-                    .session()
-                    .call_constructor(&mut instance.store, &guest),
-            )
+            .starting("opening a session", async {
+                match &instance.bindings {
+                    Source::Current(source) => {
+                        source
+                            .kopuz_plugin_source()
+                            .session()
+                            .call_constructor(&mut instance.store, &guest)
+                            .await
+                    }
+                    Source::Legacy(source) => {
+                        source
+                            .kopuz_plugin_source()
+                            .session()
+                            .call_constructor(&mut instance.store, &guest)
+                            .await
+                    }
+                    Source::V01(source) => {
+                        source
+                            .kopuz_plugin_source()
+                            .session()
+                            .call_constructor(&mut instance.store, &v01::connection(&guest))
+                            .await
+                    }
+                }
+            })
             .await?;
         let session = constructed.map_err(|error| plugin.trapped(error))?;
         Ok(Live {
@@ -220,6 +238,81 @@ impl Session {
     }
 }
 
+macro_rules! legacy_call {
+    ($guest:expr, $store:expr, $session:expr, call_upload_track, $file:expr, $data:expr, $album:expr) => {
+        if $album.is_some() {
+            Ok(Err(wit::SourceError::Unsupported("uploading into an album".into())))
+        } else {
+            $guest.call_upload_track($store, $session, $file, $data).await
+        }
+    };
+    ($guest:expr, $store:expr, $session:expr, call_upload_album, $($arg:expr),*) => {
+        Ok(Err(wit::SourceError::Unsupported("uploading albums".into())))
+    };
+    ($guest:expr, $store:expr, $session:expr, call_upload_targets) => {
+        Ok(Ok(wit::UploadTargets { albums: Vec::new(), new_albums: false }))
+    };
+    ($guest:expr, $store:expr, $session:expr, $call:ident $(, $arg:expr)*) => {
+        $guest.$call($store, $session, $($arg),*).await
+    };
+}
+
+/// A call to a source built against 0.1, answering for the calls it lacks.
+macro_rules! v01_call {
+    ($guest:expr, $store:expr, $session:expr, call_upload_track, $file:expr, $data:expr, $album:expr) => {
+        if $album.is_some() {
+            Ok(Err(wit::SourceError::Unsupported("uploading into an album".into())))
+        } else {
+            $guest.call_upload_track($store, $session, $file, $data).await.map(Modern::modern)
+        }
+    };
+    ($guest:expr, $store:expr, $session:expr, call_upload_targets) => {
+        Ok(Ok(wit::UploadTargets { albums: Vec::new(), new_albums: false }))
+    };
+    ($guest:expr, $store:expr, $session:expr, call_upload_album, $($arg:expr),*) => {
+        v01_call!(@lacks "uploading albums")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_set_rating, $($arg:expr),*) => {
+        v01_call!(@lacks "ratings")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_start_mix, $($arg:expr),*) => {
+        v01_call!(@lacks "mixes")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_sonic_path, $($arg:expr),*) => {
+        v01_call!(@lacks "sonic paths")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_fetch_artist_info, $($arg:expr),*) => {
+        v01_call!(@lacks "artist details")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_fetch_radio_stations) => {
+        v01_call!(@lacks "radio stations")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_remove_from_playlist, $playlist:expr, $entry:expr, $position:expr) => {
+        $guest
+            .call_remove_from_playlist($store, $session, $playlist, &v01::entry($entry), $position)
+            .await
+            .map(Modern::modern)
+    };
+    ($guest:expr, $store:expr, $session:expr, call_reorder_playlist, $playlist:expr, $ordered:expr, $moved:expr, $index:expr) => {
+        $guest
+            .call_reorder_playlist($store, $session, $playlist, &v01::entries($ordered), &v01::entry($moved), $index)
+            .await
+            .map(Modern::modern)
+    };
+    ($guest:expr, $store:expr, $session:expr, call_resolve_stream, $item:expr, $quality:expr) => {
+        $guest
+            .call_resolve_stream($store, $session, $item, v01::quality($quality))
+            .await
+            .map(Modern::modern)
+    };
+    (@lacks $what:literal) => {
+        Ok(Err(wit::SourceError::Unsupported(concat!($what, " in a plugin built for API 0.1").into())))
+    };
+    ($guest:expr, $store:expr, $session:expr, $call:ident $(, $arg:expr)*) => {
+        $guest.$call($store, $session, $($arg),*).await.map(Modern::modern)
+    };
+}
+
 /// One method per session call. An instance that trapped is dropped, since
 /// its memory may be half-written.
 macro_rules! calls {
@@ -241,8 +334,14 @@ macro_rules! calls {
                         .await
                         .map_err(|_| PluginError::Runtime("plugins have stopped".into()))?;
                     let mut live = self.checkout().await?;
-                    let guest = live.instance.bindings.kopuz_plugin_source().session();
-                    let call = guest.$call(&mut live.instance.store, live.session, $( $pass ),*);
+                    let call = async {
+                        let store = &mut live.instance.store;
+                        match &live.instance.bindings {
+                            Source::Current(source) => source.kopuz_plugin_source().session().$call(store, live.session, $( $pass ),*).await,
+                            Source::Legacy(_source) => legacy_call!(_source.kopuz_plugin_source().session(), store, live.session, $call $(, $pass)*),
+                            Source::V01(_source) => v01_call!(_source.kopuz_plugin_source().session(), store, live.session, $call $(, $pass)*),
+                        }
+                    };
                     match tokio::time::timeout(CALL_LIMIT, call).await {
                         Ok(Ok(value)) => {
                             self.keep_details(&mut live);

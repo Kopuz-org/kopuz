@@ -477,7 +477,7 @@ struct PaletteView: View {
     private var places: [PaletteItem] {
         let destinations = Sidebar.listen(daemon.capabilities) + Sidebar.library(daemon.capabilities) + [.playlists]
         var items = destinations.map { destination in
-            PaletteItem(id: "go-\(destination)", section: .places, title: String(localized: destination.resource), symbol: destination.symbol, keywords: ["go", "open", "page"], remembered: true) {
+            PaletteItem(id: "go-\(destination)", section: .places, title: destination.name, symbol: destination.symbol, keywords: ["go", "open", "page"], remembered: true) {
                 shell.fullPlayer = false
                 shell.select(destination)
             }
@@ -532,21 +532,21 @@ struct PaletteView: View {
 
 extension Destination {
     /// The page's name for places that show it as plain text.
-    var resource: String.LocalizationValue {
+    var name: String {
         switch self {
-        case .home: "Home"
-        case .artists: "Artists"
-        case .albums: "Albums"
-        case .library: "Songs"
-        case .favorites: "Favorites"
-        case .playlists: "All Playlists"
-        case .discover: "Discover"
-        case .radio: "Radio"
-        case .genres: "Genres"
-        case .stats: "Listening"
-        case .downloads: "Downloads"
-        case .folders: "Folders"
-        case .playlist: "Playlist"
+        case .home: fluent("home")
+        case .artists: fluent("artists")
+        case .albums: fluent("albums")
+        case .library: fluent("search_filter_songs")
+        case .favorites: fluent("favorites")
+        case .playlists: fluent("playlists")
+        case .discover: fluent("discover")
+        case .radio: fluent("radio")
+        case .genres: fluent("genres")
+        case .stats: String(localized: "Listening")
+        case .downloads: fluent("downloads")
+        case .folders: fluent("folders")
+        case .playlist: fluent("pinned_playlist")
         }
     }
 }

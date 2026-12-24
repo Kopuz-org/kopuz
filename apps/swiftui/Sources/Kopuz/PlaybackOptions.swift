@@ -27,17 +27,26 @@ struct SleepTimer {
 
 struct PlaybackOptions: View {
     private var daemon: Daemon { .shared }
+    @Environment(\.openWindow) private var openWindow
+    /// Set in Now Playing, which shows the video itself.
+    var inPlayer = false
 
     var body: some View {
         let timer = daemon.sleepTimer
         if daemon.capabilities.musicVideos, let cut = daemon.track?.cut {
             Button(cut == .song ? "Switch to Video" : "Switch to Song") {
                 daemon.setVersion(cut == .song ? .video : .song)
-                if cut == .song { Shell.shared.fullPlayer = true }
+                if cut == .song, !inPlayer {
+                    openWindow(id: "main")
+                    Shell.shared.fullPlayer = true
+                }
             }
             .disabled(daemon.loading)
         }
-        Button("Integration Controls…", systemImage: "switch.2") { Shell.shared.quickControls = true }
+        Button("Integration Controls…", systemImage: "switch.2") {
+            openWindow(id: "main")
+            Shell.shared.quickControls = true
+        }
         Menu("Playback Speed", systemImage: "speedometer") {
             Picker("Playback Speed", selection: Binding(get: { daemon.speed }, set: { daemon.setSpeed($0) })) {
                 ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { speed in

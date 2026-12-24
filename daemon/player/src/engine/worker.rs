@@ -7,17 +7,17 @@
 //! later `Seek` resumes in place instead of stranding the session (the
 //! seek-after-end hang this refactor removes).
 
-use std::io::{Seek as _, SeekFrom};
-use std::sync::Arc;
+use std::io::{Read, Seek as _, SeekFrom};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use symphonia::core::audio::GenericAudioBufferRef;
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track, TrackType};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
 use symphonia::core::units::{Time, TimeBase};
@@ -196,6 +196,135 @@ enum SeekOutcome {
     NeedsReprobe(Duration),
 }
 
+type SharedMediaSource = Arc<Mutex<Option<Box<dyn MediaSource>>>>;
+
+struct ReclaimableSource {
+    inner: SharedMediaSource,
+    seekable: bool,
+    byte_len: Option<u64>,
+}
+
+impl ReclaimableSource {
+    fn new(source: Box<dyn MediaSource>) -> (Self, SharedMediaSource) {
+        let seekable = source.is_seekable();
+        let byte_len = source.byte_len();
+        let inner = Arc::new(Mutex::new(Some(source)));
+        let handle = Arc::clone(&inner);
+        (
+            Self {
+                inner,
+                seekable,
+                byte_len,
+            },
+            handle,
+        )
+    }
+}
+
+impl Read for ReclaimableSource {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| std::io::Error::other("media source lock poisoned"))?;
+        match guard.as_mut() {
+            Some(src) => src.read(buf),
+            None => Err(std::io::Error::other("media source reclaimed")),
+        }
+    }
+}
+
+impl std::io::Seek for ReclaimableSource {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| std::io::Error::other("media source lock poisoned"))?;
+        match guard.as_mut() {
+            Some(src) => src.seek(pos),
+            None => Err(std::io::Error::other("media source reclaimed")),
+        }
+    }
+}
+
+impl MediaSource for ReclaimableSource {
+    fn is_seekable(&self) -> bool {
+        self.seekable
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.byte_len
+    }
+}
+
+struct OpenedPipeline {
+    format: Box<dyn FormatReader>,
+    track_id: u32,
+    time_base: Option<TimeBase>,
+    audio_params: AudioCodecParameters,
+    source_sample_rate: Option<u32>,
+    decoder: Box<dyn AudioDecoder>,
+    kind: crate::decoder::DecoderKind,
+}
+
+struct ProbeFailure {
+    message: String,
+    try_ffmpeg: bool,
+}
+
+fn probe_and_open(
+    source: Box<dyn MediaSource>,
+    hint: &Hint,
+) -> Result<OpenedPipeline, ProbeFailure> {
+    let mss = MediaSourceStream::new(source, Default::default());
+    let format: Box<dyn FormatReader> = symphonia::default::get_probe()
+        .probe(
+            hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|e| ProbeFailure {
+            try_ffmpeg: matches!(e, symphonia::core::errors::Error::Unsupported(_)),
+            message: format!("symphonia probe error: {e}"),
+        })?;
+
+    let Some(track) = format.first_track(TrackType::Audio) else {
+        return Err(ProbeFailure {
+            message: "no supported audio tracks found".to_string(),
+            try_ffmpeg: true,
+        });
+    };
+    let track_id = track.id;
+    let time_base = track.time_base;
+
+    let Some(audio_params) = audio_params_for_track(track) else {
+        return Err(ProbeFailure {
+            message: "no audio codec parameters".to_string(),
+            try_ffmpeg: true,
+        });
+    };
+    let source_sample_rate = audio_params.sample_rate;
+
+    let (decoder, kind) =
+        crate::decoder::audio_decoder(&audio_params, &AudioDecoderOptions::default()).map_err(
+            |e| ProbeFailure {
+                try_ffmpeg: matches!(e, symphonia::core::errors::Error::Unsupported(_)),
+                message: format!("symphonia codec error: {e}"),
+            },
+        )?;
+
+    Ok(OpenedPipeline {
+        format,
+        track_id,
+        time_base,
+        audio_params,
+        source_sample_rate,
+        decoder,
+        kind,
+    })
+}
+
 fn run(
     token: u64,
     factory: SourceFactory,
@@ -211,39 +340,77 @@ fn run(
         send(WorkerMsg::Failed { token, error });
     };
 
-    let (source, hint) = match factory() {
+    let (source, mut hint) = match factory() {
         Ok(parts) => parts,
         Err(e) => return fail(Failure::opening(&e)),
     };
     let seekable = source.is_seekable();
 
-    let mss = MediaSourceStream::new(source, Default::default());
-    let mut format: Box<dyn FormatReader> = match symphonia::default::get_probe().probe(
-        &hint,
-        mss,
-        FormatOptions::default(),
-        MetadataOptions::default(),
-    ) {
-        Ok(format) => format,
-        Err(e) => return fail(Failure::from(format!("symphonia probe error: {e}"))),
+    let (probe_source, reclaim) = if seekable {
+        let (wrapped, handle) = ReclaimableSource::new(source);
+        (Box::new(wrapped) as Box<dyn MediaSource>, Some(handle))
+    } else {
+        (source, None)
     };
 
-    let Some(track) = format.first_track(TrackType::Audio) else {
-        return fail(Failure::from("no supported audio tracks found".to_string()));
+    let opened = match probe_and_open(probe_source, &hint) {
+        Ok(opened) => opened,
+        Err(primary_err) => {
+            if !primary_err.try_ffmpeg {
+                return fail(Failure::from(primary_err.message));
+            }
+            let reclaimed = reclaim.and_then(|handle| handle.lock().ok()?.take());
+            let Some(original_source) = reclaimed else {
+                return fail(Failure::from(primary_err.message));
+            };
+            // A discarded load drops the command sender; stop converting then.
+            let cancelled = || {
+                matches!(
+                    cmd_rx.try_recv(),
+                    Ok(WorkerCmd::Stop) | Err(TryRecvError::Disconnected)
+                )
+            };
+            match crate::ffmpeg::transcode_to_wav(original_source, &cancelled) {
+                Ok((wav_source, wav_hint)) => {
+                    hint = wav_hint;
+                    match probe_and_open(wav_source, &hint) {
+                        Ok(opened) => {
+                            tracing::info!(token, "decoded unsupported format via ffmpeg fallback");
+                            opened
+                        }
+                        Err(wav_err) => {
+                            return fail(Failure::from(format!(
+                                "{} (ffmpeg fallback probe failed: {})",
+                                primary_err.message, wav_err.message
+                            )));
+                        }
+                    }
+                }
+                Err(crate::ffmpeg::FallbackError::Cancelled) => {
+                    tracing::debug!(token, "ffmpeg decode fallback cancelled");
+                    return;
+                }
+                Err(crate::ffmpeg::FallbackError::NotAvailable) => {
+                    tracing::debug!(token, "ffmpeg not found for decode fallback");
+                    return fail(Failure::from(primary_err.message));
+                }
+                Err(crate::ffmpeg::FallbackError::Failed(ffmpeg_err)) => {
+                    tracing::warn!(token, error = %ffmpeg_err, "ffmpeg decode fallback failed");
+                    return fail(Failure::from(primary_err.message));
+                }
+            }
+        }
     };
-    let mut track_id = track.id;
-    let time_base = track.time_base;
 
-    let Some(audio_params) = audio_params_for_track(track) else {
-        return fail(Failure::from("no audio codec parameters".to_string()));
-    };
-    let source_sample_rate = audio_params.sample_rate;
-
-    let (mut decoder, kind) =
-        match crate::decoder::audio_decoder(&audio_params, &AudioDecoderOptions::default()) {
-            Ok(made) => made,
-            Err(e) => return fail(Failure::from(format!("symphonia codec error: {e}"))),
-        };
+    let OpenedPipeline {
+        mut format,
+        mut track_id,
+        time_base,
+        audio_params,
+        source_sample_rate,
+        mut decoder,
+        kind,
+    } = opened;
     let output_gain = match kind {
         crate::decoder::DecoderKind::Symphonia => 1.0,
         crate::decoder::DecoderKind::Libopus => {

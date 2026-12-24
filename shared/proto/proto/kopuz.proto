@@ -268,6 +268,7 @@ message EventEnvelope {
 
 message Seek {
   uint64 position_ms = 1;
+  optional uint64 expected_token = 2;
 }
 
 message SetSpeed {
@@ -999,6 +1000,7 @@ message WebUrl {
 message RefreshArtistArtworkRequest {
   reserved 1; // were names, now keys
   repeated string keys = 2;
+  bool force = 3;
 }
 
 message SearchResults {
@@ -2279,6 +2281,8 @@ message ConfigEdit {
     bool hub_sync_enabled = 95;
     bool hub_remote_control_enabled = 96;
     bool hub_public_remote_control_enabled = 97;
+    OptionalBool log_collection_enabled = 98;
+    string log_collection_url = 99;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2414,6 +2418,8 @@ enum SettingKey {
   SETTING_KEY_HUB_SYNC_ENABLED = 95;
   SETTING_KEY_HUB_REMOTE_CONTROL_ENABLED = 96;
   SETTING_KEY_HUB_PUBLIC_REMOTE_CONTROL_ENABLED = 97;
+  SETTING_KEY_LOG_COLLECTION_ENABLED = 98;
+  SETTING_KEY_LOG_COLLECTION_URL = 99;
 }
 
 message GetFrontendPrefsRequest {
@@ -2752,6 +2758,9 @@ message Config {
   optional bool hub_sync_enabled = 95;
   optional bool hub_remote_control_enabled = 96;
   optional bool hub_public_remote_control_enabled = 97;
+  // Absent means the user has not chosen yet (disabled until opted in).
+  optional bool log_collection_enabled = 98;
+  optional string log_collection_url = 99;
 }
 
 message DownloaderOptions {
@@ -3211,7 +3220,9 @@ enum HubOauthProvider {
 
 message GetHubStatusRequest {}
 message HubListPasskeysRequest {}
-message HubLogoutRequest {}
+message HubLogoutRequest {
+  string user_id = 1;
+}
 message HubListDevicesRequest {}
 
 message HubRegisterRequest {
@@ -3453,6 +3464,7 @@ message ExportHubAccountKeyRequest {}
 
 message ImportHubAccountKeyRequest {
   string recovery_code = 1;
+  bool replace = 2;
 }
 
 message HubAccountKeyStatus {

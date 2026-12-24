@@ -1,0 +1,92 @@
+<UserControl
+    x:Class="Kopuz.Controls.SidePanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz"
+    xmlns:controls="using:Kopuz.Controls"
+    IsTabStop="False">
+
+    <Grid RowSpacing="4" Padding="0,8,0,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid x:Name="Header" Padding="12,0,8,0" ColumnSpacing="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <SelectorBar x:Name="Tabs" SelectionChanged="OnTabChanged">
+                <SelectorBarItem x:Name="QueueTab" Text="Up next" Tag="Queue" />
+                <SelectorBarItem x:Name="LyricsTab" Text="Lyrics" Tag="Lyrics" />
+            </SelectorBar>
+            <Button x:Name="QueueMenu" Grid.Column="1" Style="{StaticResource SubtleButton}" VerticalAlignment="Center"
+                    AutomationProperties.Name="Queue options" ToolTipService.ToolTip="Queue options">
+                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="QueueMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="OnQueueMenuOpening">
+                        <MenuFlyoutItem Text="Shuffle upcoming" Click="OnShuffleUpcoming">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B1;" /></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem x:Name="SaveQueueItem" Text="Save as playlist…" Click="OnSaveQueue">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F4;" /></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="Clear upcoming" Click="OnClearUpcoming">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE894;" /></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="Undo queue replacement" Click="OnRestoreQueue">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7A7;" /></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+            <Button x:Name="CloseButton" Grid.Column="2" Style="{StaticResource SubtleButton}" VerticalAlignment="Center" Click="OnClose"
+                    AutomationProperties.Name="Close pane" ToolTipService.ToolTip="Close">
+                <FontIcon Glyph="&#xE711;" FontSize="14" />
+            </Button>
+        </Grid>
+
+        <Grid x:Name="QueueView" Grid.Row="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid x:Name="Summary" Padding="16,4,8,4" ColumnSpacing="8" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SummaryText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <HyperlinkButton x:Name="JumpButton" Grid.Column="1" Content="Jump to current song" Padding="4,2" Click="OnJumpToCurrent" />
+            </Grid>
+            <ListView x:Name="QueueList" Grid.Row="1" DragOver="OnQueueDragOver" Drop="OnQueueDrop" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnQueueClick"
+                      ShowsScrollingPlaceholders="False"
+                      CanDragItems="True" CanReorderItems="True" AllowDrop="True" DragItemsStarting="OnDragStarting" DragItemsCompleted="OnDragCompleted"
+                      ItemContainerStyle="{StaticResource PaneListItem}" ItemsPanel="{StaticResource TrackListPanel}" Padding="0,4,0,16" AutomationProperties.Name="Up next">
+                <ListView.Header>
+                    <Button x:Name="LoadEarlierButton" Content="Load earlier songs" HorizontalAlignment="Center" Margin="0,4,0,8"
+                            Visibility="Collapsed" Click="OnLoadEarlier" />
+                </ListView.Header>
+                <ListView.Footer>
+                    <Button x:Name="LoadMoreButton" Content="Load more songs" HorizontalAlignment="Center" Margin="0,8,0,8"
+                            Visibility="Collapsed" Click="OnLoadMore" />
+                </ListView.Footer>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:TrackItem">
+                        <controls:TrackRow />
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <StackPanel x:Name="QueueEmpty" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Padding="24"
+                        IsHitTestVisible="False" Visibility="Collapsed">
+                <FontIcon Glyph="&#xE90B;" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <TextBlock x:Name="QueueEmptyText" Text="Nothing's queued yet." TextAlignment="Center" TextWrapping="Wrap"
+                           Style="{StaticResource Secondary}" TextTrimming="None" />
+            </StackPanel>
+        </Grid>
+        <controls:LyricsView x:Name="Lyrics" Grid.Row="1" Visibility="Collapsed" />
+    </Grid>
+</UserControl>

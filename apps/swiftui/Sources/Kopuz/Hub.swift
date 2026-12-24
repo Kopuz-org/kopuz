@@ -47,9 +47,25 @@ final class Hub {
     private(set) var status: Kopuz_V1_HubStatus?
     private(set) var error: String?
     private(set) var jam = Kopuz_V1_JamStatus()
+    @ObservationIgnored private var refreshing = false
+    @ObservationIgnored private var stale = false
 
     var signedIn: Bool { status?.signedIn == true }
     var room: Kopuz_V1_JamRoomState? { jam.hasActive ? jam.active : nil }
+
+    /// Load without holding up the caller. Calls that arrive during a load share one more after it.
+    func refresh() {
+        stale = true
+        guard !refreshing else { return }
+        refreshing = true
+        Task {
+            while stale {
+                stale = false
+                await load()
+            }
+            refreshing = false
+        }
+    }
 
     func load() async {
         guard let api = Daemon.shared.api else { return }
@@ -73,6 +89,7 @@ final class Hub {
     }
 
     func enqueue(_ keys: [String], next: Bool = false) {
+        guard !keys.isEmpty else { return }
         Task {
             let done = await Daemon.shared.perform { try await $0.jamEnqueue(.with {
                 $0.trackKeys = keys
@@ -275,6 +292,8 @@ private struct SignedInSections: View {
     @State private var importing = false
     @State private var importingBusy = false
     @State private var importError: String?
+    @State private var replacing = false
+    @State private var revoking: Kopuz_V1_HubDeviceInfo?
     @State private var code = ""
 
     var body: some View {
@@ -347,18 +366,22 @@ private struct SignedInSections: View {
                 }
                 HStack {
                     Spacer()
-                    if Preferences.shared.config.usesPublicHub {
-                        Button("Import…") { importing = true }
-                    }
+                    Button("Import…") { importing = true }
                     Button("Copy Recovery Code") {
                         Task {
                             guard let answer = await daemon.perform({ try await $0.exportHubAccountKey(.init()) }) else { return }
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(answer.recoveryCode, forType: .string)
+                            // The code opens everything that syncs: keep it off the other devices' shared
+                            // clipboard and out of clipboard histories.
+                            let board = NSPasteboard.general
+                            board.prepareForNewContents(with: .currentHostOnly)
+                            board.setString(answer.recoveryCode, forType: .string)
+                            board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
                             daemon.raise(Notice(level: .info, text: String(localized: "Recovery code copied")))
                         }
                     }
                 }
+            } else if key == nil {
+                ProgressView().frame(maxWidth: .infinity)
             } else {
                 Text(Preferences.shared.config.usesPublicHub ? fluent("hub_public_key_missing")
                      : "Your account key encrypts what syncs. Create one on your first device, then import its recovery code on the others.")
@@ -399,11 +422,16 @@ private struct SignedInSections: View {
                     }
                     Spacer()
                     if !device.isCurrent {
-                        Button("Remove", role: .destructive) { revoke(device) }
+                        Button("Remove", role: .destructive) { revoking = device }
                     }
                 }
             }
         }
+        .confirmationDialog("Remove this device?", isPresented: Binding(
+            get: { revoking != nil }, set: { if !$0 { revoking = nil } }
+        ), presenting: revoking) { device in
+            Button("Remove", role: .destructive) { revoke(device) }
+        } message: { device in Text("\(device.name) is signed out of the Hub.") }
         .sheet(isPresented: $importing, onDismiss: {
             code = ""
             importError = nil
@@ -430,29 +458,16 @@ private struct SignedInSections: View {
                     Button("Cancel", role: .cancel) { importing = false }
                         .keyboardShortcut(.cancelAction)
                         .disabled(importingBusy)
-                    Button("Import") {
-                        let code = code
-                        importingBusy = true
-                        importError = nil
-                        Task {
-                            defer { importingBusy = false }
-                            guard let api = daemon.api else {
-                                importError = fluent("daemon_unreachable")
-                                return
-                            }
-                            do {
-                                key = try await api.importHubAccountKey(.with { $0.recoveryCode = code })
-                                importing = false
-                                if sync?.enabled == true {
-                                    sync = try? await api.hubSyncNow(.init())
-                                }
-                            } catch {
-                                importError = Daemon.describe(error)
-                            }
-                        }
+                    Button(key?.present == true ? "Replace…" : "Import") {
+                        if key?.present == true { replacing = true } else { importKey(replace: false) }
                     }
                     .keyboardShortcut(.defaultAction)
                     .disabled(importingBusy || code.isEmpty)
+                    .confirmationDialog("Replace this device's account key?", isPresented: $replacing) {
+                        Button("Replace Key", role: .destructive) { importKey(replace: true) }
+                    } message: {
+                        Text("If you don't have the current recovery code, what only that key can open is lost.")
+                    }
                 }
             }
             .padding(20)
@@ -464,6 +479,7 @@ private struct SignedInSections: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 if let updated = try? await daemon.api?.getHubSyncStatus(.init()) { sync = updated }
+                if key == nil { key = try? await daemon.api?.getHubAccountKeyStatus(.init()) }
             }
         }
     }
@@ -487,9 +503,35 @@ private struct SignedInSections: View {
         async let devices = api.hubListDevices(.init())
         async let sync = api.getHubSyncStatus(.init())
         async let key = api.getHubAccountKeyStatus(.init())
-        self.devices = (try? await devices.devices) ?? []
-        self.sync = try? await sync
+        // The devices come from the Hub and can be slow; the other two are this Mac's own.
         self.key = try? await key
+        self.sync = try? await sync
+        self.devices = (try? await devices.devices) ?? []
+    }
+
+    private func importKey(replace: Bool) {
+        let code = code
+        importingBusy = true
+        importError = nil
+        Task {
+            defer { importingBusy = false }
+            guard let api = daemon.api else {
+                importError = fluent("daemon_unreachable")
+                return
+            }
+            do {
+                key = try await api.importHubAccountKey(.with {
+                    $0.recoveryCode = code
+                    $0.replace = replace
+                })
+                importing = false
+                if sync?.enabled == true {
+                    sync = try? await api.hubSyncNow(.init())
+                }
+            } catch {
+                importError = Daemon.describe(error)
+            }
+        }
     }
 
     private func revoke(_ device: Kopuz_V1_HubDeviceInfo) {
@@ -501,8 +543,9 @@ private struct SignedInSections: View {
     }
 
     private func signOut() {
+        let user = status.user.userID
         Task {
-            _ = await daemon.perform { try await $0.hubLogout(.init()) }
+            _ = await daemon.perform { try await $0.hubLogout(.with { $0.userID = user }) }
             await Hub.shared.load()
         }
     }

@@ -18,7 +18,7 @@ struct RadioPage: View {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
-                PageHeader(title: "Radio") {
+                PageHeader(verbatim: fluent("radio")) {
                     TextField("Search Stations", text: $query, prompt: Text("Search Stations"))
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 240)
@@ -51,7 +51,7 @@ struct RadioPage: View {
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Radio")
+        .navigationTitle(fluent("radio"))
         .task(id: daemon.generation(.stations)) { await load() }
         .task(id: query) {
             let text = query.trimmingCharacters(in: .whitespaces)
@@ -88,7 +88,15 @@ struct RadioPage: View {
     private func load() async {
         guard let api = daemon.api else { return }
         do {
-            stations = try await api.getRadioStations(.init()).stations
+            let loaded = try await api.getRadioStations(.init()).stations
+            stations = loaded
+            // Search hits carry the pin they had when they were found.
+            let pinned = Set(loaded.filter(\.pinned).map(\.id))
+            results = results?.map { station in
+                var station = station
+                station.pinned = pinned.contains(station.id)
+                return station
+            }
             error = nil
         } catch {
             if !Task.isCancelled, !Daemon.cancelled(error), stations == nil {
@@ -219,7 +227,7 @@ struct GenresPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                PageHeader("Genres")
+                PageHeader(verbatim: fluent("genres"))
                 Loadable(value: genres, error: error, isEmpty: \.isEmpty, empty: ("No Genres", "guitars")) { genres in
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 18)], alignment: .leading, spacing: 18) {
                         ForEach(genres, id: \.self) { genre in
@@ -231,14 +239,14 @@ struct GenresPage: View {
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Genres")
+        .navigationTitle(fluent("genres"))
         .task(id: daemon.generation(.tracks)) {
             guard let api = daemon.api else { return }
             do {
                 genres = try await api.getGenres(.init()).genres.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
                 error = nil
             } catch {
-                if genres == nil { self.error = Daemon.describe(error) }
+                if !Task.isCancelled, !Daemon.cancelled(error), genres == nil { self.error = Daemon.describe(error) }
             }
         }
     }
@@ -385,13 +393,13 @@ struct StatsPage: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
                         figure("Plays", "\(stats.plays)", "play.circle")
                         figure("Listening time", Duration.seconds(Int64(stats.seconds)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)), "clock")
-                        figure("Artists", "\(stats.artists.count)", "music.microphone")
+                        figure("Artists", stats.artists.count < Self.artistLimit ? "\(stats.artists.count)" : "\(Self.artistLimit)+", "music.microphone")
                     }
                     .padding(.horizontal, 28)
                     if days != 1, stats.days.count > 1 {
                         Chart(stats.days, id: \.day) { day in
                             BarMark(
-                                x: .value("Day", Date(timeIntervalSince1970: TimeInterval(day.day) * 86400), unit: .day),
+                                x: .value("Day", Self.date(ofDay: day.day), unit: .day),
                                 y: .value("Plays", day.plays)
                             )
                             .foregroundStyle(.tint)
@@ -438,13 +446,26 @@ struct StatsPage: View {
         }
     }
 
+    /// The daemon ranks no more artists than this, so a full list says only that there are at least as many.
+    private static let artistLimit = 15
+
+    /// The daemon counts days in UTC. The chart draws local ones, which start a day early west of Greenwich.
+    private static func date(ofDay day: Int64) -> Date {
+        let midnight = Date(timeIntervalSince1970: TimeInterval(day) * 86400)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = .current
+        return local.date(from: utc.dateComponents([.year, .month, .day], from: midnight)) ?? midnight
+    }
+
     private var periodPicker: some View {
         Picker("Period", selection: $days) {
             Text(fluent("listening_day")).tag(UInt32(1))
-            Text("Week").tag(UInt32(7))
-            Text("Month").tag(UInt32(30))
-            Text("Year").tag(UInt32(365))
-            Text("All Time").tag(UInt32(0))
+            Text(fluent("listening_week")).tag(UInt32(7))
+            Text(fluent("listening_month")).tag(UInt32(30))
+            Text(fluent("listening_year")).tag(UInt32(365))
+            Text(fluent("listening_all_time")).tag(UInt32(0))
         }
         .labelsHidden()
     }

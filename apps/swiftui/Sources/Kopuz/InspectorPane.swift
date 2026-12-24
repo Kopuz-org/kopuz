@@ -283,7 +283,7 @@ struct QueuePane<Header: View>: View {
                 Button("Shuffle Up Next", systemImage: "shuffle") { daemon.editQueue(.shuffleUpcoming(.init())) }
                     .help("Shuffle Up Next")
                     .disabled(upcoming.count < 2)
-                Button("Clear Up Next", systemImage: "trash") { clear(upcoming) }
+                Button("Clear Up Next", systemImage: "trash") { clear() }
                     .help("Clear Up Next")
                     .disabled(upcoming.isEmpty)
                 if daemon.capabilities.mixRadio, !items.isEmpty {
@@ -331,7 +331,7 @@ struct QueuePane<Header: View>: View {
         if picked.count == 1, let index = picked.first?.index, let item = picked.first {
             let last = items.map(\.index).max() ?? index
             TrackMenu(track: item.track, play: { daemon.jump(to: index) }, edits: RowEdits(
-                moveUp: index > 0 ? { shift(index, to: index - 1) } : nil,
+                moveUp: index > 0 && index != current.map({ $0 + 1 }) ? { shift(index, to: index - 1) } : nil,
                 moveDown: index < last ? { shift(index, to: index + 1) } : nil,
                 remove: { remove([index]) },
                 removeTitle: "Remove from Queue"
@@ -360,12 +360,12 @@ struct QueuePane<Header: View>: View {
         let what = removed.count == 1 ? first.track.title : counted(removed.count, "song")
         daemon.raise(Notice(level: .info, text: String(localized: "Removed \(what) from Queue")) { [daemon] in
             // Lowest index first, so each song lands back where it was.
-            for item in removed {
-                daemon.editQueue(.insert(.with {
+            daemon.editQueue(removed.map { item in
+                .insert(.with {
                     $0.index = item.index
                     $0.keys = [item.track.key]
-                }))
-            }
+                })
+            })
         })
     }
 
@@ -394,25 +394,23 @@ struct QueuePane<Header: View>: View {
         }
     }
 
-    private func clear(_ upcoming: [Kopuz_V1_QueueItem]) {
-        let keys = upcoming.map(\.track.key)
-        daemon.editQueue(.clearUpcoming_p(.init()))
-        daemon.raise(Notice(level: .info, text: String(localized: "Cleared Up Next")) { [daemon] in
-            daemon.editQueue(.replaceUpcoming(.with { $0.keys = keys }))
-        })
+    /// Undo needs every song that goes, and the pane may have loaded only the first of them.
+    private func clear() {
+        Task {
+            guard let queue = await daemon.perform({ try await $0.getQueueSnapshot(.init()) }) else { return }
+            let keys = queue.items.dropFirst(queue.hasPosition ? Int(queue.position) + 1 : 0).map(\.key)
+            guard await daemon.perform({ try await $0.editQueue(.with { $0.clearUpcoming_p = .init() }) }) != nil else { return }
+            daemon.raise(Notice(level: .info, text: String(localized: "Cleared Up Next")) { [daemon] in
+                daemon.editQueue(.replaceUpcoming(.with { $0.keys = keys }))
+            })
+        }
     }
 
     private func move(_ upcoming: [Kopuz_V1_QueueItem], from offsets: IndexSet, to destination: Int) {
-        guard let first = offsets.first else { return }
-        let from = upcoming[first].index
-        let to: UInt32 = destination >= upcoming.count
-            ? (upcoming.last?.index ?? from)
-            : upcoming[destination > first ? destination - 1 : destination].index
-        guard from != to else { return }
-        daemon.editQueue(.move(.with {
-            $0.from = from
-            $0.to = to
-        }))
+        guard let base = upcoming.first?.index else { return }
+        let moves = Daemon.queueMoves(offsets, to: destination, base: base)
+        guard !moves.isEmpty else { return }
+        daemon.editQueue(moves.map { .move($0) })
         var reordered = upcoming
         reordered.move(fromOffsets: offsets, toOffset: destination)
         items = items.filter { $0.index <= (current ?? 0) && current != nil } + reordered
@@ -514,10 +512,25 @@ struct LyricsPane: View {
         return min(0.35, max(0, gap / 2000))
     }
 
+    /// Seconds until the first line after `time` starts, or nil past the last one.
+    static func wait(at time: TimeInterval, in lines: [Kopuz_V1_LyricLine], speed: Double) -> TimeInterval? {
+        let now = UInt64(max(0, time) * 1000)
+        guard let next = lines.first(where: { $0.startMs > now }) else { return nil }
+        return max(0.002, (Double(next.startMs) / 1000 - time) / speed)
+    }
+
     private var daemon: Daemon { .shared }
     var large = false
     @State private var lyrics: Kopuz_V1_Lyrics?
     @State private var loading = false
+    @State private var failed = false
+    @State private var attempt = 0
+
+    private struct Load: Hashable {
+        let key: String?
+        let connected: Bool
+        let attempt: Int
+    }
 
     /// The last song's lyrics, so a pane that opens shows them on its first frame and travels in
     /// with Now Playing or the inspector instead of popping in after the fetch.
@@ -552,6 +565,15 @@ struct LyricsPane: View {
             } else if loading {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if failed {
+                ContentUnavailableView {
+                    Label("No Lyrics", systemImage: "quote.bubble")
+                } description: {
+                    Text("Lyrics couldn’t be loaded.")
+                } actions: {
+                    Button("Try Again") { attempt += 1 }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView(
                     "No Lyrics",
@@ -563,7 +585,8 @@ struct LyricsPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: daemon.track?.key) {
+        .task(id: Load(key: daemon.track?.key, connected: daemon.connected, attempt: attempt)) {
+            failed = false
             guard let key = daemon.track?.key, let api = daemon.api else {
                 loading = false
                 lyrics = nil
@@ -580,6 +603,7 @@ struct LyricsPane: View {
             guard !Task.isCancelled else { return }
             loading = false
             lyrics = fetched
+            failed = fetched == nil
             if fetched != nil { Self.cache = (key, fetched) }
         }
     }
@@ -613,6 +637,37 @@ private extension View {
                 Color.black
                 LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
                     .frame(height: 88)
+            }
+        }
+    }
+}
+
+/// Moves `active` to the line at the playhead, waking only when the next line starts.
+private struct LineClock: View {
+    private struct Run: Equatable {
+        let anchor: Kopuz_V1_PositionAnchor
+        let speed: Double
+        let delay: TimeInterval
+        let running: Bool
+    }
+
+    private var daemon: Daemon { .shared }
+    let lines: [Kopuz_V1_LyricLine]
+    let delay: TimeInterval
+    let inView: Bool
+    let line: (TimeInterval) -> Int?
+    @Binding var active: Int?
+
+    var body: some View {
+        let run = Run(anchor: daemon.anchor, speed: daemon.speed, delay: delay, running: daemon.advancing && inView)
+        Color.clear.task(id: run) {
+            while !Task.isCancelled {
+                let position = daemon.position()
+                let current = line(position)
+                if current != active { active = current }
+                guard run.running,
+                      let wait = LyricsPane.wait(at: position - delay, in: lines, speed: run.speed) else { return }
+                try? await Task.sleep(for: .seconds(wait), tolerance: .milliseconds(5))
             }
         }
     }
@@ -672,7 +727,10 @@ private struct SyncedLyrics: View {
                             line: nil,
                             large: large,
                             style: style(-1),
-                            seek: { daemon.seek(to: 0) }
+                            seek: {
+                                guard daemon.track?.seekable != false else { return }
+                                daemon.seek(to: 0)
+                            }
                         )
                         .id(-1)
                     }
@@ -728,11 +786,7 @@ private struct SyncedLyrics: View {
                 follow(proxy, animated: true)
             }
             .background {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !daemon.playing || !inView)) { _ in
-                    let current = line(at: daemon.position())
-                    Color.clear
-                        .onChange(of: current, initial: true) { _, current in active = current }
-                }
+                LineClock(lines: lines, delay: delay, inView: inView, line: line(at:), active: $active)
             }
             .onChange(of: active) { old, new in
                 guard !detached else { return }

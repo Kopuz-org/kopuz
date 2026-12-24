@@ -115,7 +115,7 @@ private struct MusicUploadSheet: View {
                 Text("From File Tags").tag(Destination.tags)
                 if targets.newAlbums { Text("New Album").tag(Destination.new) }
                 ForEach(targets.albums, id: \.id) { album in
-                    Text(album.hasArtist ? "\(album.title) — \(album.artist)" : album.title)
+                    Text(album.hasArtist ? "\(album.title) · \(album.artist)" : album.title)
                         .tag(Destination.existing(album.id))
                 }
             }

@@ -58,6 +58,18 @@ struct NowPlayingView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, Metrics.controlInset)
         }
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if let notice = daemon.notice {
+                    NoticeToast(notice: notice)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, Metrics.controlInset)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .onTapGesture { daemon.notice = nil }
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy, value: daemon.notice)
+        }
         .environment(\.colorScheme, .dark)
         .background {
             FullScreenToolbarPassThrough(active: fullScreen && (separateWindow || shell.fullPlayer))
@@ -204,7 +216,7 @@ private struct PlayerColumn: View {
                 Menu {
                     TrackMenu(track: track, play: nil)
                     Divider()
-                    PlaybackOptions()
+                    PlaybackOptions(inPlayer: true)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .bold))
@@ -355,7 +367,7 @@ private struct LargeSeekBar: View {
             Scrubber(
                 label: "Position",
                 value: duration > 0 ? (scrub ?? daemon.position()) / duration : 0,
-                rate: scrub == nil && daemon.playing && duration > 0 ? daemon.speed / duration : 0,
+                rate: scrub == nil && daemon.advancing && duration > 0 ? daemon.speed / duration : 0,
                 thickness: 5,
                 change: { scrub = $0 * duration },
                 commit: {
@@ -376,6 +388,7 @@ private struct LargeSeekBar: View {
                 .foregroundStyle(.white.opacity(0.6))
             }
         }
+        .onChange(of: daemon.track?.key) { scrub = nil }
     }
 }
 
@@ -683,6 +696,7 @@ struct MetadataEditor: View {
 
     private var canSave: Bool {
         !saving && !title.trimmingCharacters(in: .whitespaces).isEmpty
+            && [number, disc].allSatisfy { $0.isEmpty || UInt32($0) != nil }
     }
 
     private func save() {

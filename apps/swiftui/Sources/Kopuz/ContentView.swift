@@ -113,6 +113,14 @@ struct ContentView: View {
             MetadataEditor(track: track)
         }
         .sheet(item: Bindable(TagSheets.shared).sheet) { $0 }
+        // The daemon also moves to another source by itself, when the internet drops, and every open
+        // page and result belongs to the source it left. What plays stays on screen.
+        .onChange(of: daemon.activeSource?.id) { old, new in
+            guard let old, let new, old != new else { return }
+            let playerOpen = shell.fullPlayer
+            shell.select(.home)
+            shell.fullPlayer = playerOpen
+        }
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") {
             await Preferences.shared.load()
             await Plugins.shared.load()
@@ -287,10 +295,10 @@ private struct ShellChrome: ViewModifier {
             }
             .toolbar {
                 ToolbarItemGroup(placement: .navigation) {
-                    Button("Back", systemImage: "chevron.left") { Command.back.run() }
+                    Button("Back", systemImage: "chevron.backward") { Command.back.run() }
                         .disabled(shell.path.isEmpty)
                         .help("Back")
-                    Button("Forward", systemImage: "chevron.right") { Command.forward.run() }
+                    Button("Forward", systemImage: "chevron.forward") { Command.forward.run() }
                         .disabled(!shell.canGoForward)
                         .help("Forward")
                 }
@@ -321,6 +329,7 @@ private struct Reselection: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Probe { Probe() }
     func updateNSView(_ probe: Probe, context: Context) {
+        guard probe.themed != themed else { return }
         probe.themed = themed
         DispatchQueue.main.async { probe.styleTable() }
     }
@@ -373,8 +382,6 @@ private struct Reselection: NSViewRepresentable {
     }
 }
 
-/// A sidebar glyph fitted to one box, so wide symbols such as the theatre masks line up with
-/// the rest instead of drawing at their natural, larger width.
 extension EnvironmentValues {
     /// The label color of a sidebar row a theme draws as selected.
     @Entry var themedSelection: Color? = nil
@@ -412,6 +419,8 @@ private struct ThemedSelection: ViewModifier {
     }
 }
 
+/// A sidebar glyph fitted to one box, so wide symbols such as the theatre masks line up with
+/// the rest instead of drawing at their natural, larger width.
 private struct SidebarIcon: View {
     let symbol: String
     @Environment(\.themeColors) private var colors
@@ -478,7 +487,10 @@ private struct PlaylistRow: View {
         .dropDestination(for: String.self) { keys, _ in
             Task {
                 guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
-                daemon.add(found.items, to: playlist)
+                // A streamed song need not be in the library to join a playlist. A folder source takes
+                // only what it holds, since dropped text would otherwise be stored as a song.
+                let tracks = daemon.capabilities.scanFolders ? found.items : keys.map { key in Track.with { $0.key = key } }
+                if !tracks.isEmpty { daemon.add(tracks, to: playlist) }
             }
             return true
         }
@@ -613,7 +625,19 @@ struct SourceMenu: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .help("Music source")
+        .help(stateText.map { "Music source: \($0)" } ?? "Music source")
+        .accessibilityValue(stateText ?? "")
+    }
+
+    private var stateText: String? {
+        guard let source = daemon.activeSource, source.hasState else { return nil }
+        return switch source.state {
+        case .online: fluent("source_state_online")
+        case .checking: fluent("source_state_checking")
+        case .authExpired: fluent("source_state_auth_expired")
+        case .offline: fluent("source_state_offline")
+        default: nil
+        }
     }
 
     private var stateColor: Color {
@@ -655,6 +679,11 @@ private struct Connecting: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.windowBackground)
+        // By now it is not a slow start, and the reason must not stay folded away.
+        .task {
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { details = true }
+        }
     }
 }
 

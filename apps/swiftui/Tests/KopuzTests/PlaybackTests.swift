@@ -397,3 +397,12 @@ import SwiftUI
     #expect(Kopuz_V1_OutputKind.builtIn.symbol == "hifispeaker")
     #expect(Kopuz_V1_OutputKind.unspecified.symbol == "hifispeaker")
 }
+
+@Test @MainActor func lyricsWaitUntilTheNextLineStarts() throws {
+    let lines = [3000, 5000].map { time in Kopuz_V1_LyricLine.with { $0.startMs = UInt64(time) } }
+    #expect(LyricsPane.wait(at: 1, in: lines, speed: 1) == 2)
+    #expect(LyricsPane.wait(at: 3, in: lines, speed: 2) == 1)
+    #expect(LyricsPane.wait(at: -1, in: lines, speed: 1) == 4)
+    #expect(try #require(LyricsPane.wait(at: 2.9999, in: lines, speed: 1)) >= 0.002)
+    #expect(LyricsPane.wait(at: 5, in: lines, speed: 1) == nil)
+}

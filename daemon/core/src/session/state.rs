@@ -104,6 +104,17 @@ impl Session {
     }
 
     pub(super) fn displayed_position(&self) -> Duration {
+        // The engine is idle while an integration plays, so its position is not the track's.
+        if self.external.is_some() {
+            return Duration::from_millis(self.position.map_or(0, |anchor| {
+                let since = if anchor.playing {
+                    self.now_ms().saturating_sub(anchor.at_ms)
+                } else {
+                    0
+                };
+                anchor.ms.saturating_add(since)
+            }));
+        }
         if self.pending_transition.is_some()
             && let Some(position) = self.player.fading_position()
         {

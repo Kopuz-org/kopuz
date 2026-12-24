@@ -15,6 +15,8 @@ final class Preferences {
     }
     private(set) var error: String?
     private var daemon: Daemon { .shared }
+    @ObservationIgnored private var writes: Task<Void, Never>?
+    @ObservationIgnored private var unsettled = 0
 
     var config: Kopuz_V1_Config { view?.config ?? .init() }
 
@@ -32,8 +34,9 @@ final class Preferences {
     func load() async {
         guard let api = daemon.api else { return }
         do {
-            view = try await api.getConfig(.init())
+            let stored = try await api.getConfig(.init())
             error = nil
+            if unsettled == 0, stored.revision >= view?.revision ?? 0 { view = stored }
         } catch {
             self.error = Daemon.describe(error)
         }
@@ -50,32 +53,75 @@ final class Preferences {
         }
     }
 
-    func edit(_ edit: Kopuz_V1_ConfigEdit.OneOf_Edit, apply: (inout Kopuz_V1_Config) -> Void = { _ in }) {
+    /// The same for a form field, which names its setting by its key in the settings file.
+    func lock(named name: String) -> String? {
+        let name = name.replacingOccurrences(of: "_", with: "").lowercased()
+        return Kopuz_V1_SettingKey.allCases.first { String(describing: $0).lowercased() == name }.flatMap { lock($0) }
+    }
+
+    /// Save one edit; the task answers why it was refused, or nil once it is stored.
+    @discardableResult
+    func edit(_ edit: Kopuz_V1_ConfigEdit.OneOf_Edit, apply: (inout Kopuz_V1_Config) -> Void = { _ in }) -> Task<String?, Never> {
         editAll([edit], apply: apply)
     }
 
-    func editAll(_ edits: [Kopuz_V1_ConfigEdit.OneOf_Edit], apply: (inout Kopuz_V1_Config) -> Void = { _ in }) {
-        if view != nil { apply(&view!.config) }
-        Task {
-            let report = await daemon.perform { api in
-                try await api.editConfig(.with { $0.edits = edits.map { edit in .with { $0.edit = edit } } })
-            }
-            guard let report else {
-                await load()
-                return
-            }
-            view = report.view
+    @discardableResult
+    func editAll(_ edits: [Kopuz_V1_ConfigEdit.OneOf_Edit], apply: (inout Kopuz_V1_Config) -> Void = { _ in }) -> Task<String?, Never> {
+        write(apply) { api in
+            let report = try await api.editConfig(.with { $0.edits = edits.map { edit in .with { $0.edit = edit } } })
+            var refusal: String?
             for outcome in report.outcomes {
                 switch outcome.outcome {
-                case .locked:
-                    daemon.raise(.init(level: .warning, text: String(localized: "That setting is locked by a settings file.")))
-                case .invalid(let invalid):
-                    daemon.raise(.init(level: .error, text: invalid.reason))
-                default:
-                    break
+                case .locked: refusal = String(localized: "That setting is locked by a settings file.")
+                case .invalid(let invalid): refusal = invalid.reason
+                default: break
                 }
             }
+            return (report.view, refusal)
         }
+    }
+
+    /// The daemon refuses this one as a config edit: its artwork service owns it.
+    func setAutoFetchCovers(_ on: Bool) {
+        write { $0.autoFetchCovers = on } _: { api in
+            _ = try await api.setArtworkSettings(.with {
+                $0.values = [.with { $0.key = "auto_fetch_covers"; $0.value = on ? "true" : "false" }]
+            })
+            return (nil, nil)
+        }
+    }
+
+    /// Writes go out one after another, and only the last one's answer replaces what is shown,
+    /// so an answer that left before a newer change cannot put the old value back.
+    @discardableResult
+    private func write(
+        _ apply: (inout Kopuz_V1_Config) -> Void,
+        _ send: @escaping @Sendable (KopuzClient) async throws -> (Kopuz_V1_ConfigView?, String?)
+    ) -> Task<String?, Never> {
+        if var next = view {
+            apply(&next.config)
+            view = next
+        }
+        unsettled += 1
+        let previous = writes
+        let task = Task { () -> String? in
+            await previous?.value
+            var stored: Kopuz_V1_ConfigView?
+            var refusal: String?
+            if let api = daemon.api {
+                do { (stored, refusal) = try await send(api) } catch { refusal = Daemon.describe(error) }
+            } else {
+                refusal = fluent("daemon_unreachable")
+            }
+            unsettled -= 1
+            if let refusal { daemon.raise(.init(level: .error, text: refusal)) }
+            if unsettled == 0 {
+                if let stored { view = stored } else { await load() }
+            }
+            return refusal
+        }
+        writes = Task { _ = await task.value }
+        return task
     }
 
     /// A control's binding to one setting: reads the stored value, writes through `edit`.
@@ -132,6 +178,14 @@ struct SettingsView: View {
             } else if preferences.view == nil, let error = preferences.error {
                 ContentUnavailableView("Couldn't Read Settings", systemImage: "exclamationmark.triangle", description: Text(error))
                     .background(.windowBackground)
+            }
+        }
+        // The main window's toast can be closed or behind this one.
+        .overlay(alignment: .bottom) {
+            if let notice = daemon.notice {
+                NoticeToast(notice: notice)
+                    .padding(16)
+                    .onTapGesture { daemon.notice = nil }
             }
         }
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") { await preferences.load() }
@@ -226,7 +280,7 @@ struct LockNote: View {
 }
 
 private struct GeneralSettings: View {
-    @State private var artwork = false
+    private static let intervals: [UInt32] = [0, 15, 30, 60, 360, 720, 1440, 10080]
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
 
@@ -238,18 +292,25 @@ private struct GeneralSettings: View {
                 UpdateRow()
             }
             Section {
-                Toggle("Fetch missing artwork automatically", isOn: preferences.binding(\.autoFetchCovers) { .autoFetchCovers($0) })
-                    .setting(.autoFetchCovers)
-                Button("Artwork Settings…") { artwork = true }
-                    .sheet(isPresented: $artwork) { ServiceOptionsSheet(kind: .artwork) }
-                if daemon.capabilities.sync {
-                    Picker("Sync with the server", selection: preferences.binding(\.syncIntervalMinutes) { .syncIntervalMinutes($0) }) {
+                Toggle("Fetch missing artwork automatically", isOn: Binding(
+                    get: { preferences.config.autoFetchCovers },
+                    set: { preferences.setAutoFetchCovers($0) }
+                ))
+                .setting(.autoFetchCovers)
+                if daemon.capabilities.sync || daemon.capabilities.scanFolders {
+                    Picker(daemon.capabilities.sync ? "Sync with the server" : "Rescan folders", selection: preferences.binding(\.syncIntervalMinutes) { .syncIntervalMinutes($0) }) {
                         Text("Never").tag(UInt32(0))
                         Text("Every 15 minutes").tag(UInt32(15))
                         Text("Every 30 minutes").tag(UInt32(30))
                         Text("Every hour").tag(UInt32(60))
                         Text("Every 6 hours").tag(UInt32(360))
+                        Text("Every 12 hours").tag(UInt32(720))
                         Text("Every day").tag(UInt32(1440))
+                        Text("Every week").tag(UInt32(10080))
+                        let current = preferences.config.syncIntervalMinutes
+                        if !Self.intervals.contains(current) {
+                            Text("Every \(counted(current, "minute"))").tag(current)
+                        }
                     }
                     .setting(.syncIntervalMinutes)
                 }
@@ -300,6 +361,7 @@ private struct OfflineSection: View {
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
     @State private var status: Kopuz_V1_OfflineCacheStatus?
+    @State private var clearing = false
 
     var body: some View {
         let config = preferences.config
@@ -340,13 +402,18 @@ private struct OfflineSection: View {
             .setting(.offlineQuality)
             if let status {
                 LabeledContent {
-                    Button("Clear") {
-                        Task {
-                            _ = await daemon.perform { try await $0.clearOfflineCache(.init()) }
-                            await load()
+                    Button("Clear") { clearing = true }
+                        .disabled(status.tracks == 0)
+                        .confirmationDialog("Clear the songs kept offline?", isPresented: $clearing) {
+                            Button("Clear", role: .destructive) {
+                                Task {
+                                    _ = await daemon.perform { try await $0.clearOfflineCache(.init()) }
+                                    await load()
+                                }
+                            }
+                        } message: {
+                            Text("They won't play without a connection until they are streamed again. Your downloads are kept.")
                         }
-                    }
-                    .disabled(status.tracks == 0)
                 } label: {
                     Text("In use")
                     Text("\(counted(status.tracks, "song")), \(ByteCountFormatter.string(fromByteCount: Int64(status.usedBytes), countStyle: .file))")
@@ -925,6 +992,8 @@ private struct AdvancedSettings: View {
     @State private var listen = ""
     @State private var hub = ""
     @State private var status: Kopuz_V1_DaemonStatus?
+    /// The text the daemon turned down in each field and why, so it is not sent again as it is.
+    @State private var refused: [Field: (text: String, reason: String)] = [:]
     @FocusState private var focused: Field?
 
     var body: some View {
@@ -937,8 +1006,9 @@ private struct AdvancedSettings: View {
                         .labelsHidden()
                         .frame(width: 220)
                         .focused($focused, equals: .listen)
-                        .onSubmit(commitListen)
+                        .onSubmit { commitListen(retry: true) }
                 }
+                refusal(.listen, listen)
                 .setting(.listenAddress)
             } header: {
                 Text("Remote access")
@@ -952,8 +1022,9 @@ private struct AdvancedSettings: View {
                         .labelsHidden()
                         .frame(width: 260)
                         .focused($focused, equals: .hub)
-                        .onSubmit(commitHub)
+                        .onSubmit { commitHub(retry: true) }
                 }
+                refusal(.hub, hub)
                 .setting(.hubURL)
                 HubControls()
             }
@@ -963,6 +1034,14 @@ private struct AdvancedSettings: View {
                     Text("Write a trace of what the music service does, for bug reports.")
                 }
                 .setting(.tracingEnabled)
+                Toggle(isOn: Binding(
+                    get: { config.logCollectionEnabled },
+                    set: { on in preferences.edit(.logCollectionEnabled(.with { $0.value = on })) { $0.logCollectionEnabled = on } }
+                )) {
+                    Text(fluent("log_collection"))
+                    Text(fluent("log_collection_description"))
+                }
+                .setting(.logCollectionEnabled)
                 if let status {
                     LabeledContent("Version", value: status.version)
                     LabeledContent("Running for", value: Duration.seconds(Int64(status.uptimeSecs)).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2)))
@@ -979,10 +1058,8 @@ private struct AdvancedSettings: View {
             if old == .listen { commitListen() }
             if old == .hub { commitHub() }
         }
-        .onDisappear {
-            commitListen()
-            commitHub()
-        }
+        // The address stays out of this: closing the window mid-edit would open whatever was typed so far.
+        .onDisappear { commitHub() }
         .task(id: preferences.view?.revision) {
             if focused != .listen { listen = config.listenAddress }
             if focused != .hub { hub = config.hasHubURL ? config.hubURL : "" }
@@ -990,16 +1067,28 @@ private struct AdvancedSettings: View {
         }
     }
 
-    private func commitListen() {
-        guard listen != preferences.config.listenAddress, preferences.lock(.listenAddress) == nil else { return }
-        let value = listen
-        preferences.edit(.listenAddress(value)) { $0.listenAddress = value }
+    @ViewBuilder private func refusal(_ field: Field, _ text: String) -> some View {
+        if let refused = refused[field], refused.text == text {
+            Text(refused.reason)
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
-    private func commitHub() {
+    private func commitListen(retry: Bool = false) {
+        guard listen != preferences.config.listenAddress, retry || listen != refused[.listen]?.text,
+              preferences.lock(.listenAddress) == nil else { return }
+        let value = listen
+        let saved = preferences.edit(.listenAddress(value)) { $0.listenAddress = value }
+        Task { refused[.listen] = await saved.value.map { (value, $0) } }
+    }
+
+    private func commitHub(retry: Bool = false) {
         let current = preferences.config.hasHubURL ? preferences.config.hubURL : ""
-        guard hub != current, preferences.lock(.hubURL) == nil else { return }
+        guard hub != current, retry || hub != refused[.hub]?.text, preferences.lock(.hubURL) == nil else { return }
         let value = hub
-        preferences.edit(.hubURL(value)) { $0.hubURL = value }
+        let saved = preferences.edit(.hubURL(value)) { $0.hubURL = value }
+        Task { refused[.hub] = await saved.value.map { (value, $0) } }
     }
 }

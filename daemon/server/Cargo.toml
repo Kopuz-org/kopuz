@@ -66,6 +66,12 @@ unicode-script = { workspace = true }
 [build-dependencies]
 cc = "1"
 
+# The NDK's MediaDrm and MediaCodec, which play Apple Music on Android.
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-sys = { version = "0.6", features = ["media"] }
+jni = "0.21"
+ndk-context = "0.1"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
 
@@ -76,15 +82,18 @@ libc = { workspace = true }
 [target.'cfg(not(any(target_os = "windows", target_os = "android")))'.dependencies]
 rookie = "0.5"
 
-# Desktop-only, so both are in one table. Headless JS for YouTube (no V8 on
-# Android): deno_core runs the sig/n decipher solver and rustypipe-botguard
-# mints PoTokens, sharing one V8; versions (incl. the deno_core lock) live in
-# the workspace manifest. sqlx reads a Gecko sign-in profile's cookies.sqlite,
-# which is unencrypted (NOT rusqlite — that would double-link libsqlite3).
+# sqlx reads a Gecko sign-in profile's cookies.sqlite, which is unencrypted
+# (NOT rusqlite — that would double-link libsqlite3).
 [target.'cfg(not(target_os = "android"))'.dependencies]
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite"] }
+
+# Headless JS for YouTube (no V8 on Android or Windows ARM64, where rusty_v8
+# publishes no prebuilt archive): deno_core runs the sig/n decipher solver and
+# rustypipe-botguard mints PoTokens, sharing one V8; versions (incl. the
+# deno_core lock) live in the workspace manifest.
+[target.'cfg(not(any(target_os = "android", all(target_os = "windows", target_arch = "aarch64"))))'.dependencies]
 deno_core = { workspace = true }
 rustypipe-botguard = { workspace = true }
-sqlx = { workspace = true, features = ["runtime-tokio", "sqlite"] }
 
 # Hands the DevTools pipe ends to a browser as fds 3 and 4.
 [target.'cfg(unix)'.dependencies]

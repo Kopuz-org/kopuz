@@ -193,6 +193,15 @@ fn chromium_store(dir: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Windows Chromium profiles with an app-bound key encrypt cookies as `v20`,
+/// which kopuz cannot decrypt from another browser's profile even once closed.
+#[cfg(any(target_os = "windows", test))]
+fn has_app_bound_key(state: &serde_json::Value) -> bool {
+    state["os_crypt"]["app_bound_encrypted_key"]
+        .as_str()
+        .is_some_and(|key| !key.trim().is_empty())
+}
+
 /// The profiles `Local State` knows about that still have a cookie store, in
 /// the browser's own order.
 fn chromium_profiles(browser: Browser, root: &Path) -> Vec<BrowserProfile> {
@@ -202,6 +211,14 @@ fn chromium_profiles(browser: Browser, root: &Path) -> Vec<BrowserProfile> {
     let Ok(state) = serde_json::from_str::<serde_json::Value>(&text) else {
         return Vec::new();
     };
+    #[cfg(target_os = "windows")]
+    if has_app_bound_key(&state) {
+        tracing::debug!(
+            browser = browser.id(),
+            "skipping app-bound encrypted browser profiles on Windows"
+        );
+        return Vec::new();
+    }
     let Some(cache) = state["profile"]["info_cache"].as_object() else {
         return Vec::new();
     };
@@ -538,6 +555,33 @@ mod tests {
             .map(|p| p.name)
             .collect();
         assert_eq!(names, ["Work", "Personal"]);
+    }
+
+    #[test]
+    fn detects_app_bound_encrypted_key_in_local_state() {
+        let abe: serde_json::Value =
+            serde_json::from_str(r#"{"os_crypt":{"app_bound_encrypted_key":"QVBQQg=="}}"#).unwrap();
+        let dpapi_only: serde_json::Value =
+            serde_json::from_str(r#"{"os_crypt":{"encrypted_key":"RFBBUEk="}}"#).unwrap();
+        let blank: serde_json::Value =
+            serde_json::from_str(r#"{"os_crypt":{"app_bound_encrypted_key":"  "}}"#).unwrap();
+        assert!(has_app_bound_key(&abe));
+        assert!(!has_app_bound_key(&dpapi_only));
+        assert!(!has_app_bound_key(&blank));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn skips_app_bound_chromium_profiles_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            &root.join("Local State"),
+            r#"{"os_crypt":{"app_bound_encrypted_key":"QVBQQg==","encrypted_key":"RFBBUEk="},
+                "profile":{"info_cache":{"Default":{"name":"Personal"}}}}"#,
+        );
+        write(&root.join("Default/Network/Cookies"), "");
+        assert!(chromium_profiles(Browser::Chrome, root).is_empty());
     }
 
     #[cfg(target_os = "windows")]

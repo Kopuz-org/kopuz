@@ -35,18 +35,21 @@ internal fun Podcasts(
         var query by rememberSaveable { mutableStateOf("") }
         var detail by remember { mutableStateOf<K.CatalogDetail?>(null) }
         var failed by remember { mutableStateOf(false) }
+        var failure by remember { mutableStateOf("") }
         suspend fun load(cursor: String?) {
             if (page == null) return
             val kind = K.CatalogItemKind.CATALOG_ITEM_PAGE
-            val result = if (cursor == null) model.catalogDetail(kind, page.id)
-            else model.fetch { catalogPage(kind, page.id, cursor) }
-            if (result == null) {
+            val result = if (cursor == null) model.attempt { catalogDetail(kind, page.id) }
+            else model.attempt { catalogPage(kind, page.id, cursor) }
+            val loaded = result.getOrElse {
                 failed = true
+                failure = it.message.orEmpty()
                 return
             }
-            detail = if (cursor == null) result else detail?.toBuilder()
-                ?.addAllTracks(result.tracksList)?.addAllShelves(result.shelvesList)?.apply {
-                    if (result.hasContinuation() && result.continuation != cursor) setContinuation(result.continuation)
+            failed = false
+            detail = if (cursor == null) loaded else detail?.toBuilder()
+                ?.addAllTracks(loaded.tracksList)?.addAllShelves(loaded.shelvesList)?.apply {
+                    if (loaded.hasContinuation() && loaded.continuation != cursor) setContinuation(loaded.continuation)
                     else clearContinuation()
                 }?.build()
         }
@@ -68,7 +71,12 @@ internal fun Podcasts(
                 SearchField(query, { query = it }, t("library_filter_placeholder"), Modifier.fillMaxWidth().padding(16.dp))
             }
             val data = detail
-            if (failed || page == null) item { Text(t("discover_failed"), Modifier.padding(16.dp)) }
+            if (failed || page == null) item {
+                Text(
+                    t("discover_failed", "error" to failure.ifBlank { t("retry_failed") }),
+                    Modifier.padding(16.dp),
+                )
+            }
             else if (data == null) item { LoadingIndicator() }
             if (data != null) {
                 itemsIndexed(tracks) { index, row ->

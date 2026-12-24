@@ -79,13 +79,14 @@ fun PluginPanels(
     viewModel: KopuzViewModel,
     place: K.PanelPlace,
     actions: TrackActions,
+    targetKey: Any? = null,
     target: (K.RenderPluginPanelRequest.Builder) -> K.RenderPluginPanelRequest.Builder,
 ) {
     val panels by produceState(emptyList<K.PluginPanel>()) { value = viewModel.pluginPanels().filter { place in it.placesList } }
     Column {
         panels.forEach { panel ->
             var revision by remember(panel.id) { mutableIntStateOf(0) }
-            val blocks by produceState(emptyList<K.PanelBlock>(), panel.id, revision) {
+            val blocks by produceState(emptyList<K.PanelBlock>(), panel.id, revision, targetKey) {
                 value = viewModel.fetch { renderPanel(target(K.RenderPluginPanelRequest.newBuilder().setPlugin(panel.plugin).setId(panel.id)).build()) }.orEmpty()
             }
             if (blocks.isNotEmpty()) {

@@ -175,7 +175,10 @@ struct AddToPlaylistMenu: View {
     var body: some View {
         Menu(title, systemImage: "text.badge.plus") {
             Button("New Playlist…", systemImage: "plus") {
-                Task { shell.prompt = .newPlaylist(await tracks()) }
+                Task {
+                    let picked = await tracks()
+                    if !picked.isEmpty { shell.prompt = .newPlaylist(picked) }
+                }
             }
             if !daemon.playlists.isEmpty { Divider() }
             ForEach(daemon.playlists, id: \.id) { playlist in
@@ -249,7 +252,15 @@ struct CatalogRateItems: View {
             if await daemon.perform({ try await $0.rate(.with {
                 $0.itemRef = ref
                 $0.rating = rating
-            }) }) != nil { changed() }
+            }) }) != nil {
+                let text = switch rating {
+                case .like: String(localized: "Added to Your Likes")
+                case .dislike: String(localized: "Marked as Disliked")
+                default: String(localized: "Rating Removed")
+                }
+                daemon.raise(Notice(level: .info, text: text))
+                changed()
+            }
         }
     }
 }
@@ -269,7 +280,10 @@ struct CatalogHistoryItem: View {
             Button("Remove from History", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") {
                 let token = item.actions.historyToken
                 Task {
-                    if await daemon.perform({ try await $0.removeFromHistory(.with { $0.token = token }) }) != nil { changed() }
+                    if await daemon.perform({ try await $0.removeFromHistory(.with { $0.token = token }) }) != nil {
+                        daemon.raise(Notice(level: .info, text: String(localized: "Removed from History")))
+                        changed()
+                    }
                 }
             }
         }
@@ -322,7 +336,8 @@ struct AlbumMenu: View {
             }
             Button("Remove Download", systemImage: "arrow.down.circle.dotted") {
                 Task {
-                    let kept = await songs().filter(\.offline).map(\.key)
+                    guard let songs = await daemon.albumTracks(id) else { return }
+                    let kept = songs.filter(\.offline).map(\.key)
                     if kept.isEmpty {
                         daemon.raise(Notice(level: .info, text: String(localized: "No downloaded songs to remove")))
                     } else {
@@ -357,7 +372,7 @@ struct AlbumMenu: View {
 
     private func songs() async -> [Track] {
         if let tracks { return tracks }
-        return await daemon.albumTracks(id)
+        return await daemon.albumTracks(id) ?? []
     }
 }
 
@@ -393,7 +408,7 @@ struct ArtistMenu: View {
             ArtworkActions(target: .with { $0.artistKey = key })
         }
         Button("Refresh Artist Artwork", systemImage: "arrow.clockwise") {
-            Task { _ = await daemon.perform { [key] in try await $0.refreshArtistArtwork(.with { $0.keys = [key] }) } }
+            Task { _ = await daemon.perform { [key] in try await $0.refreshArtistArtwork(.with { $0.keys = [key]; $0.force = true }) } }
         }
         if let tracks, !tracks.isEmpty, capabilities.downloads {
             Divider()
@@ -409,7 +424,7 @@ struct ArtistMenu: View {
 
     private func songs() async -> [Track] {
         if let tracks { return tracks }
-        return await daemon.artistTracks(key)
+        return await daemon.artistTracks(key) ?? []
     }
 }
 
@@ -459,33 +474,53 @@ struct FolderMenu: View {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let id = folder.id
         Task {
-            _ = await daemon.perform { try await $0.deletePlaylistFolder(.with { $0.id = id }) }
+            if await daemon.perform({ try await $0.deletePlaylistFolder(.with { $0.id = id }) }) != nil {
+                Shell.shared.leave(.playlistFolder(id))
+            }
             await daemon.loadPlaylists()
         }
     }
 }
 
+extension Shell {
+    /// Take a page off the stack once what it showed is deleted.
+    func leave(_ route: Route) {
+        path = path.filter { $0 != route }
+    }
+}
+
 extension Daemon {
-    func albumTracks(_ id: String) async -> [Track] {
-        guard let api else { return [] }
-        return (try? await readAll { page in
+    /// An album's songs; nil after saying why when they cannot be read.
+    func albumTracks(_ id: String) async -> [Track]? {
+        await songs { api, page in
             let answer = try await api.getAlbumTracks(.with {
                 $0.id = id
                 $0.page = page
             })
             return (answer.items, answer.total)
-        }) ?? []
+        }
     }
 
-    func artistTracks(_ key: String) async -> [Track] {
-        guard let api else { return [] }
-        return (try? await readAll { page in
+    func artistTracks(_ key: String) async -> [Track]? {
+        await songs { api, page in
             let answer = try await api.getArtistTracks(.with {
                 $0.key = key
                 $0.page = page
             })
             return (answer.items, answer.total)
-        }) ?? []
+        }
+    }
+
+    private func songs(_ fetch: (KopuzClient, Kopuz_V1_Page) async throws -> ([Track], UInt32)) async -> [Track]? {
+        guard let api else { return nil }
+        do {
+            return try await readAll { page in try await fetch(api, page) }
+        } catch {
+            if !Task.isCancelled, !Self.cancelled(error) {
+                raise(Notice(level: .error, text: Self.describe(error)))
+            }
+            return nil
+        }
     }
 
     func removeDownloads(_ keys: [String]) {
@@ -500,7 +535,8 @@ extension Daemon {
 
     func copyTrackLink(_ key: String) {
         Task {
-            if let page = await perform({ try await $0.getTrackWebUrl(.with { $0.key = key }) }), page.hasURL {
+            guard let page = await perform({ try await $0.getTrackWebUrl(.with { $0.key = key }) }) else { return }
+            if page.hasURL {
                 copyLink(page.url)
             } else {
                 raise(Notice(level: .error, text: fluent("share_no_page")))

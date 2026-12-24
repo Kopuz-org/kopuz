@@ -1,0 +1,133 @@
+name: Android bug report
+description: Report a reproducible problem in the Compose Android app
+title: "[Android]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report problems specific to the Android app here. For desktop issues use the GPUI desktop bug report template. Include logs, screenshots, and exact steps; see the [AI policy](https://github.com/Kopuz-org/kopuz/blob/master/CONTRIBUTING.md#ai-policy).
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+      placeholder: When I..., the Android app...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the exact steps needed to trigger the issue.
+      placeholder: |
+        1. Open...
+        2. Tap...
+        3. Play...
+        4. See error...
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Device model and manufacturer.
+      placeholder: Pixel 8
+    validations:
+      required: true
+
+  - type: input
+    id: android_version
+    attributes:
+      label: Android version
+      description: Android release and API level.
+      placeholder: Android 16 (API 36)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: package
+    attributes:
+      label: Install source
+      options:
+        - Google Play
+        - F-Droid
+        - Nightly APK
+        - Built from source
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Kopuz version
+      description: App version, commit hash, or "latest git".
+      placeholder: v0.x.y, nightly, or commit hash
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Phone UI
+        - Playback / audio
+        - Background playback
+        - Android Auto
+        - Notifications / media controls
+        - Sign-in / account
+        - Library sync
+        - Downloads
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Music source
+      options:
+        - Local library
+        - Jellyfin
+        - Subsonic / Navidrome
+        - YouTube Music
+        - SoundCloud
+        - Spotify
+        - Bandcamp / Clippsly
+        - Multiple / mixed
+        - Other
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or console output
+      description: Paste logs from Settings -> Logs -> Export logs or adb logcat output.
+      render: shell
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or recordings
+      description: Required for visual or audio bugs. Drag and drop images or videos here.
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Include playback route (Bluetooth, wired, speaker), related settings, or anything else relevant.
+
+  - type: checkboxes
+    id: ai_usage
+    attributes:
+      label: AI usage
+      options:
+        - label: I used an LLM to write this issue.

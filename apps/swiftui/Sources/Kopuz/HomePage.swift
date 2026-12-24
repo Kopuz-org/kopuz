@@ -53,7 +53,7 @@ struct HomePage: View {
         let track = daemon.track
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                PageHeader("Home")
+                PageHeader(verbatim: fluent("home"))
                     .padding(.top, fullScreen ? 12 : 0)
                 Loadable(
                     value: feed ?? (track == nil ? nil : Feed()),
@@ -80,7 +80,7 @@ struct HomePage: View {
                             }
                         }
                         if !feed.added.isEmpty {
-                            Shelf(title: "Recently Added", tileWidth: 150, seeAll: { shell.section = .albums }) {
+                            Shelf(title: LocalizedStringKey(fluent("recently_added")), tileWidth: 150, seeAll: { shell.section = .albums }) {
                                 ForEach(feed.added, id: \.id) { album in
                                     albumTile(album)
                                 }
@@ -126,7 +126,7 @@ struct HomePage: View {
                             CatalogFeed()
                         }
                         if !daemon.playlists.isEmpty {
-                            Shelf(title: "Playlists", tileWidth: 150, seeAll: { shell.section = .playlists }) {
+                            Shelf(title: LocalizedStringKey(fluent("playlists")), tileWidth: 150, seeAll: { shell.section = .playlists }) {
                                 ForEach(daemon.playlists, id: \.id) { playlist in
                                     Tile(
                                         title: playlist.name,
@@ -148,7 +148,7 @@ struct HomePage: View {
                 }
             }
         }
-        .navigationTitle("Home")
+        .navigationTitle(fluent("home"))
         .task(id: [daemon.generation(.recents), daemon.generation(.albums)]) { await load() }
     }
 
@@ -295,11 +295,11 @@ private struct NowPlayingCard: View {
                     .scaleEffect(1.4)
                     .blur(radius: 50, opaque: true)
                     .saturation(1.3)
-                    .drawingGroup()
-                    .opacity(0.20)
                     .mask {
                         LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
                     }
+                    .drawingGroup()
+                    .opacity(0.20)
             }
         }
         .clipShape(.rect(cornerRadius: 14, style: .continuous))
@@ -348,7 +348,7 @@ private struct NowPlayingCard: View {
                         .lineLimit(1)
                 }
             case .album(let album):
-                details("Jump Back In", album.title, byline(album.artist, album.year))
+                details(String(localized: "Jump Back In"), album.title, byline(album.artist, album.year))
             }
             ViewThatFits(in: .horizontal) {
                 buttons
@@ -368,7 +368,7 @@ private struct NowPlayingCard: View {
 
     private var queuePosition: String? {
         guard let index = daemon.queueIndex, daemon.queueLength > 0 else { return nil }
-        return "Track \((Int(index) + 1).formatted()) of \(Int(daemon.queueLength).formatted()) in queue"
+        return String(localized: "Track \((Int(index) + 1).formatted()) of \(Int(daemon.queueLength).formatted()) in queue")
     }
 
     @ViewBuilder
