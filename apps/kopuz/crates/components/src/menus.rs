@@ -46,7 +46,10 @@ pub fn build(
         .try_global::<Menus>()
         .and_then(|menus| menus.build.clone());
     match builder {
-        Some(builder) => builder(target, menu, window, cx),
+        // The mini player's window is shorter than a track's menu.
+        Some(builder) => builder(target, menu, window, cx)
+            .scrollable(true)
+            .max_h(window.viewport_size().height - WINDOW_EDGE * 2.),
         None => {
             tracing::warn!("no menu builder is registered");
             menu
@@ -194,6 +197,9 @@ fn picture_items(popup: PopupMenu, picture: &Picture, cx: &App) -> PopupMenu {
                 .build(cx),
         )
 }
+
+/// The room a menu leaves between itself and the window's top and bottom.
+const WINDOW_EDGE: Pixels = px(12.);
 
 /// How wide a touch screen's menus open, so a finger-sized entry is not a sliver.
 pub const TOUCH_MENU_WIDTH: Pixels = px(240.);
