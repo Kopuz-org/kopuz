@@ -1390,6 +1390,16 @@ mod tests {
     }
 
     #[test]
+    fn an_artist_folder_with_several_images_has_one_favorite() {
+        let mut images = ["banner.webp", "artist.png", "banner.png", "Banner.JPG"];
+        images.sort_by_key(|name| super::super::utils::artist_image_rank(Path::new(name)));
+        assert_eq!(
+            images,
+            ["artist.png", "Banner.JPG", "banner.png", "banner.webp"]
+        );
+    }
+
+    #[test]
     fn iso_release_date_and_extended_tags_with_keep_dates_round_trip() {
         assert_eq!(
             normalize_iso_date("2024-05-19T12:00:00Z").as_deref(),

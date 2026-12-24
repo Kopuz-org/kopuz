@@ -138,6 +138,16 @@ pub fn is_artist_banner_file(path: &Path) -> bool {
         })
 }
 
+/// Where an artist image comes among several, lowest first: `artist.*` before `banner.*`, then jpg, jpeg, png, webp.
+pub fn artist_image_rank(path: &Path) -> (bool, usize) {
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    let formats = ["jpg", "jpeg", "png", "webp"];
+    let format = formats
+        .iter()
+        .position(|format| extension.eq_ignore_ascii_case(format));
+    (is_artist_banner_file(path), format.unwrap_or(formats.len()))
+}
+
 /// Parse `(disc, track)` from common audio filenames when tags omit track numbers:
 /// `01 - Song.flac`, `11. Title.mp3`, `04_Intro.wav`, `2-03 Track.flac`, `CD1-05 Track.mp3`.
 /// Four-digit prefixes (>= 1000, e.g. `1999 - Live.flac`) are treated as years, not tracks.
