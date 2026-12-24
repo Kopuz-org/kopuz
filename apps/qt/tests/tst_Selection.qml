@@ -21,6 +21,33 @@ TestCase {
         Nav.clearSelection()
     }
 
+    Component {
+        id: page
+        ScrollPage {
+            property alias list: list
+            width: test.width
+            height: test.height
+            TrackColumn { id: list; primaryList: true }
+        }
+    }
+    function test_long_list() {
+        const view = createTemporaryObject(page, test)
+        const list = view.list
+        list.tracks = Array.from({ length: 1000 }, (_, at) => ({ key: "k" + at, title: "Song " + at }))
+        waitForRendering(view)
+        const built = () => list.children.filter(child => !!child.trackRow).length
+        verify(built() > 5 && built() < 80, "built " + built())
+        compare(list.children[999].trackRow, null)
+        list.forceActiveFocus()
+        list.move(999)
+        verify(!!list.children[999].trackRow)
+        tryVerify(() => list.children[999].mapToItem(view, 0, 0).y < view.height)
+        verify(built() < 80)
+        view.contentY = 0
+        verify(!!list.children[0].trackRow)
+        compare(list.currentRow().track.key, "k999")
+    }
+
     function test_ranges() {
         const picked = createTemporaryObject(model, test)
         verify(!picked.click(2, Qt.ShiftModifier))

@@ -22,7 +22,9 @@ Item {
     readonly property bool selected: !!selection && selection.count > 0 && selection.has(selection.idFor(track))
 
     property var reorder: null
+    readonly property alias dragging: dragger.active
     RowDrag {
+        id: dragger
         kind: "tracks"
         position: row.position
         owner: row.selection

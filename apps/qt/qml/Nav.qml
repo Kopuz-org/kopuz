@@ -350,6 +350,8 @@ QtObject {
             return null
         if (item.open !== undefined || item.play !== undefined)
             return item
+        if (item.trackRow)
+            return item.trackRow
         for (const child of item.children)
             if (child.open !== undefined || child.play !== undefined)
                 return child

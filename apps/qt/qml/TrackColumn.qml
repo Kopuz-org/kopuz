@@ -42,13 +42,41 @@ ColumnLayout {
         current = Math.min(current, Math.max(0, tracks.length - 1))
     }
 
+    readonly property real rowHeight: table ? table.rowHeight : Math.max(Theme.trackHeight, Theme.font.normal * 2.5 + 10)
+    readonly property Flickable view: {
+        let item = parent
+        while (item && !(item instanceof Flickable))
+            item = item.parent
+        return item
+    }
+    // Rows load a screen ahead, and in steps, so scrolling does not touch every row on each pixel.
+    readonly property real stride: rowHeight * 10
+    readonly property int band: {
+        if (!view)
+            return 0
+        // mapFromItem is not tracked, so name what moves the list.
+        view.contentY; view.contentHeight; y
+        return Math.floor(mapFromItem(view, 0, 0).y / stride)
+    }
+    readonly property int reach: view ? Math.ceil(view.height / stride) + 2 : 0
+    function shows(index) {
+        const at = Math.floor(index * rowHeight / stride)
+        return !view || at >= band - 2 && at <= band + reach
+    }
+    function currentRow() {
+        const entry = rows.itemAt(current)
+        if (entry)
+            entry.loaded = true
+        return entry?.trackRow ?? null
+    }
+
     activeFocusOnTab: tracks.length > 0
     Accessible.role: Accessible.List
     Keys.onUpPressed: column.move(column.current - 1)
     Keys.onDownPressed: column.move(column.current + 1)
-    Keys.onReturnPressed: event => Nav.activateRow(rows.itemAt(column.current)?.trackRow, event.modifiers)
-    Keys.onEnterPressed: event => Nav.activateRow(rows.itemAt(column.current)?.trackRow, event.modifiers)
-    Keys.onMenuPressed: Nav.rowMenu(rows.itemAt(column.current)?.trackRow)
+    Keys.onReturnPressed: event => Nav.activateRow(column.currentRow(), event.modifiers)
+    Keys.onEnterPressed: event => Nav.activateRow(column.currentRow(), event.modifiers)
+    Keys.onMenuPressed: Nav.rowMenu(column.currentRow())
     Keys.onPressed: event => {
         if (column.selectable && column.selection.handles(event)) {
             column.selection.key(event, column.current)
@@ -63,7 +91,7 @@ ColumnLayout {
         else if (event.key === Qt.Key_PageUp)
             column.move(column.current - 10)
         else if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))
-            Nav.rowMenu(rows.itemAt(column.current)?.trackRow)
+            Nav.rowMenu(column.currentRow())
         else
             return
         event.accepted = true
@@ -74,9 +102,6 @@ ColumnLayout {
             return
         current = Math.max(0, Math.min(tracks.length - 1, to))
         const row = rows.itemAt(current)
-        let view = column.parent
-        while (view && view.contentY === undefined)
-            view = view.parent
         if (!row || !view)
             return
         const top = row.mapToItem(view.contentItem, 0, 0).y
@@ -113,41 +138,53 @@ ColumnLayout {
             id: entry
             required property var modelData
             required property int index
-            property alias trackRow: row
+            readonly property Item trackRow: slot.item
+            readonly property bool near: column.shows(index)
+            property bool loaded: near
+            // A row being dragged has to outlive the scrolling it causes.
+            onNearChanged: loaded = near || !!trackRow?.dragging
             Layout.fillWidth: true
             Layout.fillHeight: false
             spacing: 0
-            RowLayout {
-                visible: column.multiDisc && (!entry.index || (column.tracks[entry.index - 1]?.discNumber || 1) !== (entry.modelData.discNumber || 1))
+            Loader {
+                active: column.multiDisc && (!entry.index || (column.tracks[entry.index - 1]?.discNumber || 1) !== (entry.modelData.discNumber || 1))
+                visible: active
                 Layout.topMargin: Theme.spacing.large
                 Layout.bottomMargin: Theme.spacing.small
-                Icon { name: "album"; color: Theme.primaryIndicator }
-                AppText {
-                    color: Theme.m3onSurface
-                    text: Api.t("disc_heading", { number: entry.modelData.discNumber || 1 })
-                    font.pixelSize: Theme.font.larger
-                    font.weight: Font.DemiBold
+                sourceComponent: RowLayout {
+                    Icon { name: "album"; color: Theme.primaryIndicator }
+                    AppText {
+                        color: Theme.m3onSurface
+                        text: Api.t("disc_heading", { number: entry.modelData.discNumber || 1 })
+                        font.pixelSize: Theme.font.larger
+                        font.weight: Font.DemiBold
+                    }
                 }
             }
-            TrackRow {
-                id: row
+            Loader {
+                id: slot
                 Layout.fillWidth: true
-                track: entry.modelData
-                table: column.table
-                reorder: column.reorder
-                position: entry.index
-                last: entry.index === column.tracks.length - 1
-                numbered: column.numbered
-                showsAlbum: column.showsAlbum
-                markCurrent: !column.context?.playlist || column.samePlaylist
-                selection: column.selectable ? column.selection : null
-                keyed: column.activeFocus && column.current === entry.index
-                onPlay: column.playAt(entry.index)
-                onMenu: (x, y) => {
-                    let entries = Nav.trackMenu(entry.modelData, { actions: column.actions[entry.index], canDelete: column.menuDelete })
-                    if (column.extraMenu)
-                        entries = entries.concat([{ divider: true }], column.extraMenu(entry.modelData, entry.index))
-                    Nav.menu(entries, row, x, y)
+                Layout.preferredHeight: column.rowHeight
+                active: entry.loaded
+                sourceComponent: TrackRow {
+                    id: row
+                    track: entry.modelData
+                    table: column.table
+                    reorder: column.reorder
+                    position: entry.index
+                    last: entry.index === column.tracks.length - 1
+                    numbered: column.numbered
+                    showsAlbum: column.showsAlbum
+                    markCurrent: !column.context?.playlist || column.samePlaylist
+                    selection: column.selectable ? column.selection : null
+                    keyed: column.activeFocus && column.current === entry.index
+                    onPlay: column.playAt(entry.index)
+                    onMenu: (x, y) => {
+                        let entries = Nav.trackMenu(entry.modelData, { actions: column.actions[entry.index], canDelete: column.menuDelete })
+                        if (column.extraMenu)
+                            entries = entries.concat([{ divider: true }], column.extraMenu(entry.modelData, entry.index))
+                        Nav.menu(entries, row, x, y)
+                    }
                 }
             }
         }
