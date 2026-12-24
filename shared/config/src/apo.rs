@@ -241,7 +241,7 @@ pub fn active_biquads(settings: &EqualizerSettings, sample_rate: u32) -> Vec<Biq
     stages
 }
 
-/// Peak positive boost (in dB, >= 0) across the audible band for `stages`.
+/// Peak positive boost (in dB, >= 0) from 20 Hz up for `stages`.
 pub fn peak_boost_db(stages: &[BiquadCoeffs], sample_rate: u32) -> f32 {
     peak_boost_db_with_centers(stages, sample_rate, &[])
 }
@@ -258,9 +258,10 @@ pub fn peak_boost_db_with_centers(
     }
     let fs = f64::from(sample_rate);
     let nyquist_cap = fs * 0.49;
-    let max_freq = (fs * 0.45).min(20_000.0);
+    // Up to the last frequency a filter can sit at: a boost past 20 kHz clips just the same.
+    let max_freq = nyquist_cap * 0.999;
     let min_freq = 20.0_f64;
-    let steps = 96usize;
+    let steps = 480usize;
     let mut peak_db = 0.0_f64;
     let mut probe = |freq: f64| {
         if !freq.is_finite() || freq <= 0.0 || freq >= nyquist_cap {
@@ -730,6 +731,18 @@ Filter 6: ON NO Fc 60 Hz Q 10.0
         assert_eq!(parsed.bands[0].kind, EqFilterKind::Peak);
         assert!((parsed.bands[0].gain_db - 4.5).abs() < 0.01);
         assert_eq!(parsed.bands[1].kind, EqFilterKind::LowPass);
+    }
+
+    #[test]
+    fn the_peak_of_a_steep_or_high_shelf_is_found() {
+        for (kind, frequency, q, peak) in [
+            (EqFilterKind::HighShelf, 19_000.0, 0.7, 12.0),
+            (EqFilterKind::LowShelf, 100.0, 8.0, 27.6),
+        ] {
+            let stage = biquad_coefficients(48_000, kind, frequency, 12.0, q);
+            let found = peak_boost_db(&[stage], 48_000);
+            assert!((found - peak).abs() < 0.2, "{kind:?}: {found} of {peak}");
+        }
     }
 
     #[test]
