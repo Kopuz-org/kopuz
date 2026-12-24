@@ -75,6 +75,8 @@ pub struct Equalizer {
     bands: Vec<Entity<SliderState>>,
     touched: Option<usize>,
     drag_baseline: Option<EqualizerSettings>,
+    /// The output whose curve the sliders show.
+    route: Option<String>,
     undo_stack: VecDeque<EqualizerSettings>,
     redo_stack: Vec<EqualizerSettings>,
     _subscriptions: Vec<Subscription>,
@@ -98,24 +100,20 @@ impl Equalizer {
         let player = PlayerModel::global(cx);
         let mut subscriptions = vec![
             cx.observe_in(&config, window, |this, _, window, cx| this.sync(window, cx)),
-            cx.observe(&player, |_, _, cx| cx.notify()),
+            cx.observe_in(&player, window, |this, _, window, cx| {
+                // Another output can play another rule's curve.
+                match route_id(cx) == this.route {
+                    true => cx.notify(),
+                    false => this.sync(window, cx),
+                }
+            }),
             cx.subscribe(&preamp, |this, _, event: &SliderEvent, cx| {
                 let (value, settled) = match event {
                     SliderEvent::Change(value) => (value, false),
                     SliderEvent::Release(value) => (value, true),
                 };
+                this.track_drag(settled, cx);
                 let mut settings = current(cx);
-                if !settled {
-                    if this.drag_baseline.is_none() {
-                        this.drag_baseline = Some(settings.clone());
-                    }
-                } else {
-                    let prior = this
-                        .drag_baseline
-                        .take()
-                        .unwrap_or_else(|| settings.clone());
-                    this.record_undo(&prior);
-                }
                 settings.preamp_db = value.end();
                 apply(settings, settled, cx);
             }),
@@ -124,18 +122,8 @@ impl Equalizer {
                     SliderEvent::Change(value) => (value, false),
                     SliderEvent::Release(value) => (value, true),
                 };
+                this.track_drag(settled, cx);
                 let mut settings = current(cx);
-                if !settled {
-                    if this.drag_baseline.is_none() {
-                        this.drag_baseline = Some(settings.clone());
-                    }
-                } else {
-                    let prior = this
-                        .drag_baseline
-                        .take()
-                        .unwrap_or_else(|| settings.clone());
-                    this.record_undo(&prior);
-                }
                 settings.bass_db = value.end();
                 apply(settings, settled, cx);
             }),
@@ -144,18 +132,8 @@ impl Equalizer {
                     SliderEvent::Change(value) => (value, false),
                     SliderEvent::Release(value) => (value, true),
                 };
+                this.track_drag(settled, cx);
                 let mut settings = current(cx);
-                if !settled {
-                    if this.drag_baseline.is_none() {
-                        this.drag_baseline = Some(settings.clone());
-                    }
-                } else {
-                    let prior = this
-                        .drag_baseline
-                        .take()
-                        .unwrap_or_else(|| settings.clone());
-                    this.record_undo(&prior);
-                }
                 settings.treble_db = value.end();
                 apply(settings, settled, cx);
             }),
@@ -167,14 +145,7 @@ impl Equalizer {
                     SliderEvent::Release(value) => (value, true),
                 };
                 this.touched = Some(index);
-                if !settled {
-                    if this.drag_baseline.is_none() {
-                        this.drag_baseline = Some(current(cx));
-                    }
-                } else {
-                    let prior = this.drag_baseline.take().unwrap_or_else(|| current(cx));
-                    this.record_undo(&prior);
-                }
+                this.track_drag(settled, cx);
                 set_band(index, value.end(), settled, cx);
             }));
         }
@@ -186,6 +157,7 @@ impl Equalizer {
             bands,
             touched: None,
             drag_baseline: None,
+            route: route_id(cx),
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
             _subscriptions: subscriptions,
@@ -203,22 +175,46 @@ impl Equalizer {
         self.redo_stack.clear();
     }
 
+    /// One undo step per drag: the settings before its first change.
+    fn track_drag(&mut self, settled: bool, cx: &App) {
+        let prior = self.drag_baseline.take().unwrap_or_else(|| stored(cx));
+        match settled {
+            true => self.record_undo(&prior),
+            false => self.drag_baseline = Some(prior),
+        }
+    }
+
+    /// Keep `next`, an edited copy of what `current` shows.
     fn commit(&mut self, next: EqualizerSettings, cx: &mut Context<Self>) {
-        let prior = current(cx);
+        self.store(stored(cx).keep_edit(next, route_id(cx).as_deref()), cx);
+    }
+
+    fn store(&mut self, next: EqualizerSettings, cx: &mut Context<Self>) {
+        let prior = stored(cx);
         if prior == next {
             return;
         }
         self.record_undo(&prior);
-        apply(next, true, cx);
+        write(next, true, cx);
         cx.notify();
+    }
+
+    /// Bind `device` to a profile, or let it go; the user's own curve is not touched.
+    fn set_rule(&mut self, device: &str, profile: Option<String>, cx: &mut Context<Self>) {
+        let mut next = stored(cx);
+        match profile {
+            Some(name) => next.device_profiles.insert(device.to_string(), name),
+            None => next.device_profiles.remove(device),
+        };
+        self.store(next, cx);
     }
 
     fn undo(&mut self, cx: &mut Context<Self>) {
         let Some(prev) = self.undo_stack.pop_back() else {
             return;
         };
-        self.redo_stack.push(current(cx));
-        apply(prev, true, cx);
+        self.redo_stack.push(stored(cx));
+        write(prev, true, cx);
         cx.notify();
     }
 
@@ -226,12 +222,12 @@ impl Equalizer {
         let Some(next) = self.redo_stack.pop() else {
             return;
         };
-        let prior = current(cx);
+        let prior = stored(cx);
         if self.undo_stack.len() >= MAX_UNDO_STEPS {
             self.undo_stack.pop_front();
         }
         self.undo_stack.push_back(prior);
-        apply(next, true, cx);
+        write(next, true, cx);
         cx.notify();
     }
 
@@ -341,6 +337,7 @@ impl Equalizer {
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.route = route_id(cx);
         let settings = current(cx);
         set_slider(&self.preamp, settings.preamp_db, window, cx);
         set_slider(&self.bass, settings.bass_db, window, cx);
@@ -415,6 +412,9 @@ impl Render for Equalizer {
         let can_redo = !self.redo_stack.is_empty() && !locked;
 
         let route = PlayerModel::global(cx).read(cx).state().output.clone();
+        let ruling = settings
+            .rule_profile(route.as_ref().map(|route| route.id.as_str()))
+            .map(|profile| profile.name.clone());
 
         // Graphic 10-band sliders
         let columns: Vec<Div> = self
@@ -525,7 +525,8 @@ impl Render for Equalizer {
                                 .ok();
                             }
                         })
-                        .lock(locked),
+                        // A profile holds a parametric curve only.
+                        .lock(locked || ruling.is_some()),
                     )
                     .child(
                         Button::new("eq-undo")
@@ -559,6 +560,14 @@ impl Render for Equalizer {
                             .on_click(cx.listener(|this, _, _, cx| this.export_apo(cx))),
                     ),
             )
+            .when_some(ruling, |root, name| {
+                root.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(t_with("eq_device_rule_plays", &[("name", name.into())])),
+                )
+            })
             // Preset (graphic) + Preamp + Auto-Preamp + Limiter row
             .child(
                 h_flex()
@@ -1196,6 +1205,11 @@ fn profiles_and_device_rules(
     }
 
     let route_id = route.map(|r| r.id.clone());
+    // Under a rule there is always a profile; the rule itself is what lets go of it.
+    let mut active_choices = profile_choices.clone();
+    if settings.rule_profile(route_id.as_deref()).is_some() {
+        active_choices.remove(0);
+    }
     let route_name = route
         .map(|r| r.name.clone())
         .unwrap_or_else(|| t("eq_current_device").to_string());
@@ -1227,7 +1241,7 @@ fn profiles_and_device_rules(
                     Choice::new(
                         "eq-active-profile",
                         settings.active_profile.clone(),
-                        profile_choices.clone(),
+                        active_choices,
                     )
                     .on_change({
                         let this = this.clone();
@@ -1331,18 +1345,7 @@ fn profiles_and_device_rules(
                                 )
                                 .on_change(move |picked: Option<String>, cx| {
                                     this.update(cx, |this, cx| {
-                                        let mut next = current(cx);
-                                        match picked {
-                                            Some(name) => {
-                                                next.device_profiles
-                                                    .insert(dev_id.clone(), name.clone());
-                                                apply_profile_by_name(&mut next, &name);
-                                            }
-                                            None => {
-                                                next.device_profiles.remove(&dev_id);
-                                            }
-                                        }
-                                        this.commit(next, cx);
+                                        this.set_rule(&dev_id, picked, cx);
                                     })
                                     .ok();
                                 })
@@ -1371,32 +1374,7 @@ fn profiles_and_device_rules(
                             )
                             .on_change(move |picked: Option<String>, cx| {
                                 this.update(cx, |this, cx| {
-                                    let mut next = current(cx);
-                                    let active_id = PlayerModel::global(cx)
-                                        .read(cx)
-                                        .state()
-                                        .output
-                                        .as_ref()
-                                        .map(|route| route.id.clone());
-                                    match picked {
-                                        Some(name) => {
-                                            next.device_profiles.insert(
-                                                EQ_DEVICE_FALLBACK_KEY.to_string(),
-                                                name.clone(),
-                                            );
-                                            let has_explicit =
-                                                active_id.as_ref().is_some_and(|id| {
-                                                    next.device_profiles.contains_key(id)
-                                                });
-                                            if !has_explicit {
-                                                apply_profile_by_name(&mut next, &name);
-                                            }
-                                        }
-                                        None => {
-                                            next.device_profiles.remove(EQ_DEVICE_FALLBACK_KEY);
-                                        }
-                                    }
-                                    this.commit(next, cx);
+                                    this.set_rule(EQ_DEVICE_FALLBACK_KEY, picked, cx);
                                 })
                                 .ok();
                             })
@@ -1496,7 +1474,7 @@ fn panel(cx: &App) -> Div {
         .bg(style::white(style::RAISED, cx))
 }
 
-fn current(cx: &App) -> EqualizerSettings {
+fn stored(cx: &App) -> EqualizerSettings {
     ConfigModel::global(cx)
         .read(cx)
         .config()
@@ -1505,14 +1483,23 @@ fn current(cx: &App) -> EqualizerSettings {
         .clone()
 }
 
-fn apply_profile_by_name(settings: &mut EqualizerSettings, name: &str) {
-    if let Some(profile) = settings.profiles.iter().find(|p| p.name == name).cloned() {
-        settings.apply_profile(&profile);
-    }
+fn route_id(cx: &App) -> Option<String> {
+    let state = PlayerModel::global(cx).read(cx).state();
+    state.output.as_ref().map(|route| route.id.clone())
 }
 
-fn apply(settings: EqualizerSettings, settled: bool, cx: &mut App) {
-    let preview = settings.clone();
+/// What plays on the current output, the way the daemon resolves its rule.
+fn current(cx: &App) -> EqualizerSettings {
+    stored(cx).resolved_for_device(route_id(cx).as_deref())
+}
+
+fn apply(edited: EqualizerSettings, settled: bool, cx: &mut App) {
+    let next = stored(cx).keep_edit(edited, route_id(cx).as_deref());
+    write(next, settled, cx);
+}
+
+fn write(settings: EqualizerSettings, settled: bool, cx: &mut App) {
+    let preview = settings.resolved_for_device(route_id(cx).as_deref());
     ConfigModel::edit(
         cx,
         SettingsEdit::Playback(PlaybackEdit::Equalizer(settings)),

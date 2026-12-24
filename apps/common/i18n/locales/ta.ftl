@@ -1773,6 +1773,7 @@ eq_delete_profile = Delete profile
 eq_current_device = Current output
 eq_device_rule_for = Auto profile for { $device }
 eq_device_rule_fallback = Fallback profile for other devices
+eq_device_rule_plays = இந்த வெளியீட்டிற்கான விதி { $name } சுயவிவரத்தை இயக்குகிறது. வளைவில் செய்யும் மாற்றங்கள் அதில் சேமிக்கப்படும்.
 
 
 spatialize_stereo = Spatialize Stereo (macOS)

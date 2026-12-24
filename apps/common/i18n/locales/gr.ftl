@@ -1771,6 +1771,7 @@ eq_delete_profile = Delete profile
 eq_current_device = Current output
 eq_device_rule_for = Auto profile for { $device }
 eq_device_rule_fallback = Fallback profile for other devices
+eq_device_rule_plays = Ο κανόνας για αυτήν την έξοδο παίζει το { $name }. Οι αλλαγές στην καμπύλη αποθηκεύονται σε αυτό το προφίλ.
 
 
 spatialize_stereo = Spatialize Stereo (macOS)

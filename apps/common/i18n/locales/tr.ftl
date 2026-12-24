@@ -1724,6 +1724,7 @@ eq_delete_profile = Profili sil
 eq_current_device = Geçerli çıkış
 eq_device_rule_for = { $device } için otomatik profil
 eq_device_rule_fallback = Diğer tüm çıkışlar için yedek profil
+eq_device_rule_plays = Bu çıkışın kuralı { $name } profilini çalıyor. Eğrideki değişiklikler o profile kaydedilir.
 
 
 spatialize_stereo = Stereoyu Uzamsallaştır (macOS)

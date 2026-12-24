@@ -1765,6 +1765,7 @@ eq_delete_profile = Delete profile
 eq_current_device = Current output
 eq_device_rule_for = Auto profile for { $device }
 eq_device_rule_fallback = Fallback profile for other devices
+eq_device_rule_plays = Regeln för den här utgången spelar { $name }. Ändringar av kurvan sparas i den profilen.
 
 
 spatialize_stereo = Spatialize Stereo (macOS)

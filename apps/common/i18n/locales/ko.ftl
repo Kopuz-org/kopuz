@@ -1734,6 +1734,7 @@ eq_delete_profile = Delete profile
 eq_current_device = Current output
 eq_device_rule_for = Auto profile for { $device }
 eq_device_rule_fallback = Fallback profile for other devices
+eq_device_rule_plays = 이 출력의 규칙이 { $name } 프로필을 재생합니다. 곡선 변경 사항은 그 프로필에 저장됩니다.
 
 
 spatialize_stereo = Spatialize Stereo (macOS)

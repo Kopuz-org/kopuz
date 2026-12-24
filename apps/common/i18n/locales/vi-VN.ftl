@@ -1728,6 +1728,7 @@ eq_delete_profile = Delete profile
 eq_current_device = Current output
 eq_device_rule_for = Auto profile for { $device }
 eq_device_rule_fallback = Fallback profile for other devices
+eq_device_rule_plays = Quy tắc cho đầu ra này đang phát { $name }. Các thay đổi đường cong được lưu vào hồ sơ đó.
 
 
 spatialize_stereo = Spatialize Stereo (macOS)

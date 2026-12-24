@@ -2166,26 +2166,11 @@ impl Session {
         for key in changed {
             match key {
                 SettingKey::Playback(PlaybackKey::Equalizer) => {
-                    let prev_eq = &self.settings.playback.equalizer;
-                    let next_eq = &settings.playback.equalizer;
-                    let only_device_rules_changed = next_eq.device_profiles
-                        != prev_eq.device_profiles
-                        && next_eq.enabled == prev_eq.enabled
-                        && next_eq.parametric_mode == prev_eq.parametric_mode
-                        && next_eq.bands == prev_eq.bands
-                        && next_eq.parametric_bands == prev_eq.parametric_bands
-                        && next_eq.preamp_db == prev_eq.preamp_db
-                        && next_eq.bass_db == prev_eq.bass_db
-                        && next_eq.treble_db == prev_eq.treble_db
-                        && next_eq.auto_preamp == prev_eq.auto_preamp
-                        && next_eq.limiter == prev_eq.limiter
-                        && next_eq.active_profile == prev_eq.active_profile;
-                    let effective = if only_device_rules_changed {
-                        let route = self.player.output_route();
-                        next_eq.resolved_for_device(route.as_ref().map(|r| r.id.as_str()))
-                    } else {
-                        next_eq.clone()
-                    };
+                    let route = self.player.output_route();
+                    let effective = settings
+                        .playback
+                        .equalizer
+                        .resolved_for_device(route.as_ref().map(|r| r.id.as_str()));
                     self.player.set_equalizer(effective);
                 }
                 SettingKey::Playback(PlaybackKey::ReplayGain) => {

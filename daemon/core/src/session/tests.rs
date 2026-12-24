@@ -2790,6 +2790,52 @@ async fn an_unreadable_queue_is_not_saved_over() {
     assert!(saves_of_b() > 0, "a queue built on B is saved again");
 }
 
+/// The device rule decides what plays, whatever else about the equalizer is edited.
+#[tokio::test]
+async fn an_equalizer_edit_leaves_the_device_rule_playing() {
+    let harness = harness(|config| {
+        config.playback.equalizer = config::EqualizerSettings {
+            enabled: true,
+            profiles: vec![config::EqProfile {
+                name: "quiet".into(),
+                preamp_db: -24.0,
+                bands: Vec::new(),
+                auto_preamp: false,
+            }],
+            device_profiles: HashMap::from([(
+                config::EQ_DEVICE_FALLBACK_KEY.to_string(),
+                "quiet".to_string(),
+            )]),
+            ..Default::default()
+        };
+    });
+    let session = &harness.api.session;
+    harness
+        .api
+        .set_queue(replace(&["track-0"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    let mut settings = session.settings_watch().borrow().clone();
+    settings.playback.equalizer.limiter = false;
+    session.set_settings(
+        settings,
+        vec![config::SettingKey::Playback(config::PlaybackKey::Equalizer)],
+        1,
+    );
+    session.persist_now().await;
+
+    // Past the fade between the two curves.
+    let mut heard = Vec::new();
+    for _ in 0..50 {
+        heard = harness.sink.pull(1024);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let peak = heard.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+    assert!(peak > 0.0, "something plays");
+    assert!(peak < 0.1, "the rule's profile plays at -24 dB: {peak}");
+}
+
 /// An equalizer preview reaches the engine without becoming the session's settings.
 #[tokio::test]
 async fn an_equalizer_preview_leaves_the_settings_alone() {

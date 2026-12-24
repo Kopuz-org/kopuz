@@ -617,21 +617,55 @@ impl EqualizerSettings {
         }
     }
 
-    /// Resolve per-output-device EQ rules for `device_id`, falling back to the
-    /// wildcard `"*"` rule if present, or returning `self` unchanged.
-    pub fn resolved_for_device(&self, device_id: Option<&str>) -> Self {
-        let profile_name = device_id
+    /// The profile the per-output-device rules play on `device_id`: that of its
+    /// own rule, or of the wildcard `"*"` rule when it has none.
+    pub fn rule_profile(&self, device_id: Option<&str>) -> Option<&EqProfile> {
+        let name = device_id
             .and_then(|id| self.device_profiles.get(id))
-            .or_else(|| self.device_profiles.get(EQ_DEVICE_FALLBACK_KEY));
-        let Some(name) = profile_name else {
-            return self.clone();
-        };
-        let Some(profile) = self.profiles.iter().find(|p| p.name == *name) else {
-            return self.clone();
-        };
+            .or_else(|| self.device_profiles.get(EQ_DEVICE_FALLBACK_KEY))?;
+        self.profiles.iter().find(|profile| profile.name == *name)
+    }
+
+    /// What plays on `device_id`: its rule's profile, or these settings as they are.
+    pub fn resolved_for_device(&self, device_id: Option<&str>) -> Self {
         let mut resolved = self.clone();
-        resolved.apply_profile(profile);
+        if let Some(profile) = self.rule_profile(device_id) {
+            resolved.apply_profile(profile);
+        }
         resolved
+    }
+
+    /// The settings to store after `edited`, a changed [`Self::resolved_for_device`].
+    /// Where a rule plays, its profile takes the new curve and the user's own
+    /// curve stays; another profile picked there becomes the device's rule.
+    pub fn keep_edit(&self, mut edited: Self, device_id: Option<&str>) -> Self {
+        let Some(ruling) = self.rule_profile(device_id) else {
+            return edited;
+        };
+        let picked = edited
+            .profiles
+            .iter_mut()
+            .find(|profile| edited.active_profile.as_ref() == Some(&profile.name));
+        if let Some(profile) = picked {
+            profile.preamp_db = edited.preamp_db;
+            profile.auto_preamp = edited.auto_preamp;
+            profile.bands = edited.parametric_bands;
+            if profile.name != ruling.name {
+                let device = device_id.unwrap_or(EQ_DEVICE_FALLBACK_KEY).to_string();
+                edited.device_profiles.insert(device, profile.name.clone());
+            }
+        }
+        edited.preset = self.preset;
+        edited.bands = self.bands;
+        edited.preamp_db = self.preamp_db;
+        edited.auto_preamp = self.auto_preamp;
+        edited.parametric_mode = self.parametric_mode;
+        edited.parametric_bands = self.parametric_bands.clone();
+        edited.active_profile = self
+            .active_profile
+            .clone()
+            .filter(|name| edited.profiles.iter().any(|profile| profile.name == *name));
+        edited
     }
 
     /// Play `profile`'s curve; the tone shelves and limiter stay as they are.
@@ -2355,6 +2389,82 @@ mod tests {
     fn settings_without_the_loudness_key_normalise() {
         let settings: ReplayGainSettings = serde_json::from_str(r#"{"mode":"Off"}"#).unwrap();
         assert!(settings.normalize_loudness);
+    }
+
+    /// Manual +3 preamp; profiles "a" and "b"; "a" is the rule for `dac`.
+    fn ruled_equalizer() -> EqualizerSettings {
+        let profile = |name: &str, preamp_db| super::EqProfile {
+            name: name.into(),
+            preamp_db,
+            bands: Vec::new(),
+            auto_preamp: false,
+        };
+        EqualizerSettings {
+            enabled: true,
+            preamp_db: 3.0,
+            profiles: vec![profile("a", -1.0), profile("b", -2.0)],
+            device_profiles: [("dac".to_string(), "a".to_string())].into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_edit_under_a_device_rule_changes_its_profile_and_not_the_manual_curve() {
+        let stored = ruled_equalizer();
+        let mut edited = stored.resolved_for_device(Some("dac"));
+        assert_eq!(edited.preamp_db, -1.0);
+        edited.preamp_db = -6.0;
+        edited.limiter = false;
+
+        let kept = stored.keep_edit(edited.clone(), Some("dac"));
+        assert_eq!(
+            kept.resolved_for_device(Some("dac")),
+            edited_view(&kept, &edited)
+        );
+        assert_eq!(kept.preamp_db, 3.0, "the manual curve stays");
+        assert!(!kept.limiter, "the limiter belongs to every output");
+        assert_eq!(kept.profiles[0].preamp_db, -6.0);
+        assert_eq!(kept.device_profiles, stored.device_profiles);
+        assert_eq!(kept.resolved_for_device(Some("phones")).preamp_db, 3.0);
+    }
+
+    /// `edited` with the profiles the edit was kept in.
+    fn edited_view(kept: &EqualizerSettings, edited: &EqualizerSettings) -> EqualizerSettings {
+        EqualizerSettings {
+            profiles: kept.profiles.clone(),
+            ..edited.clone()
+        }
+    }
+
+    #[test]
+    fn a_profile_picked_under_a_device_rule_becomes_the_rule() {
+        let stored = ruled_equalizer();
+        let mut edited = stored.resolved_for_device(Some("dac"));
+        edited.apply_profile(&stored.profiles[1]);
+        let kept = stored.keep_edit(edited, Some("dac"));
+        assert_eq!(kept.device_profiles["dac"], "b");
+        assert_eq!(kept.profiles, stored.profiles);
+        assert_eq!(kept.preamp_db, 3.0);
+    }
+
+    #[test]
+    fn deleting_the_ruling_profile_returns_to_the_manual_curve() {
+        let stored = ruled_equalizer();
+        let mut edited = stored.resolved_for_device(Some("dac"));
+        edited.profiles.remove(0);
+        edited.device_profiles.clear();
+        edited.active_profile = None;
+        let kept = stored.keep_edit(edited, Some("dac"));
+        assert_eq!(kept.resolved_for_device(Some("dac")).preamp_db, 3.0);
+        assert_eq!(kept.active_profile, None);
+    }
+
+    #[test]
+    fn without_a_rule_an_edit_is_the_manual_curve() {
+        let stored = ruled_equalizer();
+        let mut edited = stored.resolved_for_device(Some("phones"));
+        edited.preamp_db = 1.0;
+        assert_eq!(stored.keep_edit(edited.clone(), Some("phones")), edited);
     }
 
     #[test]

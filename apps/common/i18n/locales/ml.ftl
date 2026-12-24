@@ -1773,6 +1773,7 @@ eq_delete_profile = Delete profile
 eq_current_device = Current output
 eq_device_rule_for = Auto profile for { $device }
 eq_device_rule_fallback = Fallback profile for other devices
+eq_device_rule_plays = ഈ ഔട്ട്പുട്ടിന്റെ നിയമം { $name } പ്ലേ ചെയ്യുന്നു. കർവിലെ മാറ്റങ്ങൾ ആ പ്രൊഫൈലിൽ സംരക്ഷിക്കപ്പെടും.
 
 
 spatialize_stereo = Spatialize Stereo (macOS)

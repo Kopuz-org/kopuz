@@ -1805,6 +1805,7 @@ eq_delete_profile = Delete profile
 eq_current_device = Current output
 eq_device_rule_for = Auto profile for { $device }
 eq_device_rule_fallback = Fallback profile for other devices
+eq_device_rule_plays = Reguła tego wyjścia odtwarza { $name }. Zmiany krzywej są zapisywane w tym profilu.
 
 
 spatialize_stereo = Spatialize Stereo (macOS)
