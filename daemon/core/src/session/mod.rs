@@ -2986,8 +2986,6 @@ impl OfflineGate {
 /// avoiding false positives on regular artists or titles.
 pub(crate) fn is_ai_generated(track: &Track) -> bool {
     const BRACKETED: &[&str] = &[
-        "[ai]",
-        "(ai)",
         "[ai generated]",
         "(ai generated)",
         "(ai cover)",
@@ -3018,7 +3016,9 @@ pub(crate) fn is_ai_generated(track: &Track) -> bool {
     };
     let matches_marker = |text: &str| {
         let lower = text.to_ascii_lowercase();
-        BRACKETED.iter().any(|m| lower.contains(m))
+        // Only in capitals: "(Ai)" is a common romanized title.
+        ["[AI]", "(AI)"].iter().any(|m| text.contains(m))
+            || BRACKETED.iter().any(|m| lower.contains(m))
             || PHRASES.iter().any(|m| has_word_bounded(&lower, m))
     };
     matches_marker(&track.title)
@@ -3139,6 +3139,12 @@ mod ai_filter_tests {
             "Someone",
             "Covers"
         )));
+        for marked in ["Neon Rain [AI]", "Neon Rain (AI)"] {
+            assert!(is_ai_generated(&make_track(marked, "Synth", "Album")));
+        }
+        for romanized in ["愛 (Ai)", "ai (ai)"] {
+            assert!(!is_ai_generated(&make_track(romanized, "Ai", "Album")));
+        }
         // Real artists / words containing "ai" must never trigger.
         assert!(!is_ai_generated(&make_track(
             "Sail Away",
