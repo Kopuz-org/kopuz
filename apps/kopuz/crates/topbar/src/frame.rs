@@ -5,9 +5,9 @@ use components::{icons, style};
 use config::TitlebarMode;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{
-    AnyElement, App, Decorations, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, Point, ResizeEdge, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled, TitlebarOptions, Window, WindowControlArea,
+    AnyElement, App, Decorations, Div, ElementId, Global, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Point, ResizeEdge, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled, TitlebarOptions, Window, WindowControlArea,
     WindowDecorations, WindowOptions, div, point, px,
 };
 use store::ConfigModel;
@@ -90,13 +90,24 @@ pub fn drag_region(id: impl Into<ElementId>, window: &Window, cx: &App) -> State
     region
         // Windows answers its own hit test from this, which is what gives the strip snap and a double click.
         .window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
+        .on_mouse_down(MouseButton::Left, |event, window, cx| {
             if event.click_count >= 2 {
                 double_click(window);
             } else {
+                cx.default_global::<Grabs>().0 += 1;
                 window.start_window_move();
             }
         })
+}
+
+/// How often a drag region has been grabbed, the one sign of a window move that Wayland gives.
+#[derive(Default)]
+struct Grabs(usize);
+
+impl Global for Grabs {}
+
+pub fn grabs(cx: &App) -> usize {
+    cx.try_global::<Grabs>().map_or(0, |grabs| grabs.0)
 }
 
 /// Whether the app moves the window itself: asked to, or left without a server titlebar.

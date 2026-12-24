@@ -379,7 +379,7 @@ fun KopuzApp(
         stack.clear()
         stack += tab.route
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().stirs(viewModel.snowLaunch.snow)) {
         Row(Modifier.fillMaxSize()) {
         val kopuz = kopuzLook()
         val entries = tabs.map { tab -> NavEntry(tab.label, tab.icon, stack.first() == tab.route) { select(tab) } }
@@ -634,6 +634,7 @@ fun KopuzApp(
                 }
             }
         }
+        Snowfall(viewModel)
     }
     }
 

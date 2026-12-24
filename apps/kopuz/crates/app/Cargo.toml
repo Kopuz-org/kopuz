@@ -68,6 +68,8 @@ anyhow = { workspace = true }
 futures = { workspace = true }
 image = { workspace = true }
 url = { workspace = true }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+fastrand = "2"
 
 library = { path = "../library" }
 discover = { path = "../discover" }

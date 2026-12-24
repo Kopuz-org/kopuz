@@ -181,6 +181,7 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         ApplyLayout();
         SyncTrayState();
+        if (_snowPending && _firstRun is null) LetItSnow();
         _ = RefreshDynamicThemeAsync();
     }
 
