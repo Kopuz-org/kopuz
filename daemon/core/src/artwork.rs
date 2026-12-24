@@ -494,10 +494,16 @@ impl ArtworkService {
         reach: Option<&server::plugins::Reach>,
     ) -> Result<ArtworkPayload, ApiError> {
         // A megabyte for each song opened full-window would soon outgrow every other cover.
-        if size == ArtworkSize::Full {
-            let (bytes, content_type) = self.download(url, size, reach).await?;
-            return Ok(self.payload(bytes, content_type));
-        }
+        let size = match size {
+            ArtworkSize::Full => match self.download(url, size, reach).await {
+                Ok((bytes, content_type)) => return Ok(self.payload(bytes, content_type)),
+                Err(error) => {
+                    tracing::debug!(%error, "no full-size cover; the cached one will do");
+                    ArtworkSize::Hq
+                }
+            },
+            size => size,
+        };
         let cache_path = self.cache_dir.join(format!(
             "remote_{}_{cache_name}",
             if size == ArtworkSize::Hq {
