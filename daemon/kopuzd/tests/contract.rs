@@ -2304,7 +2304,9 @@ async fn the_tcp_transport_serves_a_client_without_a_token() {
     let pair = spawn_pair().await;
 
     let over_socket = pair.wire.player_state().await.expect("socket");
-    let over_tcp = pair.tcp.player_state().await.expect("tcp without a token");
+    let mut over_tcp = pair.tcp.player_state().await.expect("tcp without a token");
+    // Each snapshot carries the clock of its own read.
+    over_tcp.now_ms = over_socket.now_ms;
     assert_eq!(over_socket, over_tcp);
 }
 

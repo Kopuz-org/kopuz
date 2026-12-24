@@ -354,6 +354,7 @@ pub struct SessionHandle {
     materializer: Arc<dyn QueueMaterializer>,
     offline: crate::offline::OfflineIndex,
     meter: Arc<player::meter::AudioMeter>,
+    epoch: Instant,
 }
 
 impl SessionHandle {
@@ -473,6 +474,7 @@ impl SessionHandle {
         // A fresh start is not a clear, and must not wipe what another device saved before the boot adopt reads it.
         session.remote_loaded = Some(session.remote_mark());
         let (state_tx, state_rx) = watch::channel(session.build_state());
+        let epoch = session.epoch;
         tokio::spawn(session.run(cmd_rx, engine_events, state_tx));
         Self {
             cmd_tx,
@@ -483,6 +485,7 @@ impl SessionHandle {
             materializer,
             offline: services.offline,
             meter,
+            epoch,
         }
     }
 
@@ -503,8 +506,11 @@ impl SessionHandle {
         Self::spawn_inner(materializer, player, services, Some(factory_override))
     }
 
+    /// The last published state, stamped with the clock as it reads now.
     pub fn state(&self) -> PlayerState {
-        self.state_rx.borrow().clone()
+        let mut state = self.state_rx.borrow().clone();
+        state.now_ms = self.epoch.elapsed().as_millis() as u64;
+        state
     }
 
     /// Resolve a track the database has never seen: live search results live
@@ -984,7 +990,8 @@ impl Session {
                     let Some(event) = event else { break };
                     self.handle_engine_event(event, &state_tx);
                 }
-                _ = correction.tick(), if self.phase == ApiPhase::Playing => {
+                // An integration reports its own position; the engine's reads 0 meanwhile.
+                _ = correction.tick(), if self.phase == ApiPhase::Playing && self.external.is_none() => {
                     self.publish_position_anchor(&state_tx, None, None, true);
                 }
                 _ = persist.tick(), if self.queue_dirty => {

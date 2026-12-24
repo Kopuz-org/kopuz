@@ -2592,6 +2592,46 @@ async fn transport_commands_reach_the_integration_that_owns_playback() {
     );
 }
 
+/// The engine is stopped and reads 0 while an integration plays, so its place is not a correction.
+#[tokio::test(start_paused = true)]
+async fn an_integrations_position_outlives_the_correction_tick() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .session
+        .attach_external(Arc::new(StubExternal::default()));
+    harness.api.session.report_external(crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 42_000,
+        playing: true,
+        ..Default::default()
+    });
+    wait_state(&harness.api, "external track shown", |state| {
+        state.external.is_some() && state.track.is_some()
+    })
+    .await;
+
+    tokio::time::sleep(POSITION_CORRECTION_INTERVAL + Duration::from_secs(1)).await;
+    let state = harness.api.player_state().await.expect("state");
+    assert_eq!(state.position.map(|anchor| anchor.ms), Some(42_000));
+}
+
+#[tokio::test]
+async fn a_snapshot_carries_the_clock_of_when_it_was_read() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .set_queue(replace(&["track-0"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    let first = harness.api.player_state().await.expect("state");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let second = harness.api.player_state().await.expect("state");
+    assert_eq!(second.position, first.position, "no new anchor meanwhile");
+    assert!(second.now_ms >= first.now_ms + 300);
+}
+
 /// An integration has no mute of its own: muting sends volume zero, unmuting the level back.
 #[tokio::test]
 async fn muting_an_integration_zeroes_its_volume_and_unmuting_restores_it() {
