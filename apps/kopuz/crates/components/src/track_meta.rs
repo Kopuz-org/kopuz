@@ -16,7 +16,7 @@ use crate::format::t;
 use crate::icon_button::{IconButton, IconTone};
 use crate::link::{Link, Tone};
 use crate::menu_button::{MenuButton, MenuVariant};
-use crate::menus::WithContextMenu as _;
+use crate::menus::{Menu, Spot, WithContextMenu as _};
 use crate::{icons, menus, motion, skin, style};
 
 const ROOM: u64 = 1;
@@ -239,6 +239,18 @@ pub struct NowPlayingMeta {
     footer: Option<AnyElement>,
     before: Option<Press>,
     scale: f32,
+    artist_spot: Option<Spot>,
+}
+
+/// What a right-click on `track`'s artist offers.
+pub fn artist_menu(track: &api::TrackInfo) -> Option<Menu> {
+    let Some(Route::Artist(key)) = Route::artist_of(track) else {
+        return None;
+    };
+    Some(menus::menu_for(Target::Artist {
+        key,
+        name: track.artist.clone().into(),
+    }))
 }
 
 impl NowPlayingMeta {
@@ -253,7 +265,14 @@ impl NowPlayingMeta {
             footer: None,
             before: None,
             scale: 1.,
+            artist_spot: None,
         }
+    }
+
+    /// Where a bar layout notes its artist for the block's own menu, which would open over one nested in it.
+    pub fn artist_spot(mut self, spot: Spot) -> Self {
+        self.artist_spot = Some(spot);
+        self
     }
 
     pub fn layout(mut self, layout: MetaLayout) -> Self {
@@ -314,15 +333,7 @@ impl RenderOnce for NowPlayingMeta {
         let album_route =
             (!track.album_id.is_empty()).then(|| Route::Album(track.album_id.clone().into()));
         let artist_route = Route::artist_of(&track);
-        let artist_menu = artist_route.as_ref().and_then(|route| {
-            let Route::Artist(artist_key) = route else {
-                return None;
-            };
-            Some(menus::menu_for(Target::Artist {
-                key: artist_key.clone(),
-                name: artist.clone(),
-            }))
-        });
+        let (artist_menu, artist_spot) = (artist_menu(&track), self.artist_spot);
         let id = self.id;
         let key = |name: &str| SharedString::from(format!("{id}-{name}"));
         let before = self.before;
@@ -351,9 +362,10 @@ impl RenderOnce for NowPlayingMeta {
                 )
                 .child(
                     div()
-                        .id(key("artist-menu"))
                         .min_w_0()
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .when_some(artist_spot, |artist, spot| {
+                            artist.on_prepaint(move |bounds, _, _| spot.drawn(bounds))
+                        })
                         .child(
                             Link::new(key("artist"))
                                 .label(artist)
@@ -361,8 +373,7 @@ impl RenderOnce for NowPlayingMeta {
                                 .tone(Tone::Muted)
                                 .underline(true)
                                 .text_size(rems(0.75 * scale)),
-                        )
-                        .with_context_menu(artist_menu),
+                        ),
                 )
                 .children(origin)
                 .into_any_element(),
@@ -392,10 +403,11 @@ impl RenderOnce for NowPlayingMeta {
                 )
                 .child(
                     div()
-                        .id(key("artist-menu"))
                         .flex_shrink_0()
                         .max_w(relative(0.4))
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .when_some(artist_spot, |artist, spot| {
+                            artist.on_prepaint(move |bounds, _, _| spot.drawn(bounds))
+                        })
                         .child(
                             Link::new(key("artist"))
                                 .label(artist)
@@ -404,8 +416,7 @@ impl RenderOnce for NowPlayingMeta {
                                 .underline(true)
                                 .truncate()
                                 .text_size(rems(0.6875 * scale)),
-                        )
-                        .with_context_menu(artist_menu),
+                        ),
                 )
                 .into_any_element(),
             MetaLayout::Hero => v_flex()

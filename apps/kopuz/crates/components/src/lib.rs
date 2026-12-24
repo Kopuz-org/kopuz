@@ -158,7 +158,9 @@ pub use track_header::TrackHeader;
 pub use track_list::{
     NowPlaying, TrackActions, TrackDrag, TrackList, TrackListEvent, TrackListOptions,
 };
-pub use track_meta::{MarqueeText, MetaLayout, NowPlayingMeta, PlayingFromLink, TrackMarks};
+pub use track_meta::{
+    MarqueeText, MetaLayout, NowPlayingMeta, PlayingFromLink, TrackMarks, artist_menu,
+};
 pub use track_row::TrackRow;
 pub use track_section::TrackSection;
 pub use transport::{

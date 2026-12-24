@@ -154,6 +154,18 @@ pub fn pictured(menu: Option<Menu>, picture: Option<Picture>) -> Option<Menu> {
     }))
 }
 
+/// `menu`, giving way to `inner` when the right-click landed on `spot`: of two nested context menus both would open.
+pub fn yielding(menu: Option<Menu>, spot: Spot, inner: Option<Menu>) -> Option<Menu> {
+    let Some(inner) = inner else {
+        return menu;
+    };
+    let menu = menu?;
+    Some(Rc::new(move |popup, window, cx| match spot.under(window) {
+        true => inner(popup, window, cx),
+        false => menu(popup, window, cx),
+    }))
+}
+
 fn picture_items(popup: PopupMenu, picture: &Picture, cx: &App) -> PopupMenu {
     let (artwork, copy, save, of, view_of) = (
         picture.artwork.clone(),
