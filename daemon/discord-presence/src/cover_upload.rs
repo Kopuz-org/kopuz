@@ -274,8 +274,8 @@ fn order_hosts<'a>(
             (false, true) => builtin_cooling.push(host),
         }
     }
-    custom_healthy.extend(custom_cooling);
     custom_healthy.extend(builtin_healthy);
+    custom_healthy.extend(custom_cooling);
     custom_healthy.extend(builtin_cooling);
     custom_healthy
 }
@@ -667,6 +667,16 @@ mod tests {
                 UploadHost::Custom("https://custom.example/upload"),
                 UploadHost::PomfLainLa,
                 UploadHost::TmpFiles,
+                UploadHost::Litterbox,
+            ]
+        );
+        failed.insert("https://custom.example/upload".to_string(), now);
+        assert_eq!(
+            order_hosts(&hosts, &failed, now),
+            vec![
+                UploadHost::PomfLainLa,
+                UploadHost::TmpFiles,
+                UploadHost::Custom("https://custom.example/upload"),
                 UploadHost::Litterbox,
             ]
         );
