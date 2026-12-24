@@ -129,7 +129,9 @@ ColumnLayout {
         })
     }
 
+    property bool permanent: false
     function choose(chosen, existing = null) {
+        permanent = !!existing?.permanent
         service = chosen
         answers = Object.assign(Api.formAnswers(chosen.fields), Api.formAnswers(existing?.settings))
         name.text = existing?.name || ""
@@ -265,7 +267,7 @@ ColumnLayout {
     }
 
     SettingsCard {
-        visible: !!dialog.service
+        visible: !!dialog.service && !dialog.permanent
         enabled: !dialog.busy
         SettingRow {
             title: Api.t("source_name")
