@@ -91,7 +91,9 @@ fn is_cluster_continuation(ch: char) -> bool {
             | 0x0AE2..=0x0AE3
             | 0x0B01..=0x0B03
             | 0x0B3C..=0x0B4D
-            | 0x0B82..=0x0BCD
+            | 0x0B82
+            | 0x0BBE..=0x0BCD
+            | 0x0BD7
             | 0x0C00..=0x0C04
             | 0x0C3E..=0x0C4D
             | 0x0C81..=0x0C83
@@ -503,6 +505,20 @@ mod tests {
         let base_end = 'س'.len_utf8();
         let snapped_ar = snap_cluster_range(arabic, &(0..base_end));
         assert_eq!(&arabic[snapped_ar], "سَ");
+    }
+
+    #[test]
+    fn tamil_words_snap_to_themselves() {
+        let words = ["காதல் ", "என்றும் ", "வாழ்க ", "நண்பா"];
+        let line = words.concat();
+        let mut start = 0;
+        for word in words {
+            let range = start..start + word.len();
+            assert_eq!(snap_cluster_range(&line, &range), range, "{word}");
+            start = range.end;
+        }
+        // A vowel sign still stays with its consonant.
+        assert_eq!(snap_cluster_range("கா", &(0..3)), 0..6);
     }
 
     #[test]
