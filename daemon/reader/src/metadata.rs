@@ -4,7 +4,7 @@ use lofty::error::ErrorKind;
 use lofty::file::TaggedFileExt;
 use lofty::picture::{Picture, PictureType};
 use lofty::prelude::*;
-use lofty::tag::ItemKey;
+use lofty::tag::{ItemKey, ItemValue, TagItem};
 use lofty::{file::TaggedFile, probe::Probe, properties::FileProperties, tag::Tag};
 use std::path::Path;
 use symphonia::core::formats::FormatOptions;
@@ -413,6 +413,42 @@ pub fn read(track_path: &Path, _cover_cache: &Path, library: &mut Library) -> Op
     Some(scanned.track)
 }
 
+/// The comment a person reads: one with a description, such as `iTunNORM`, holds a program's data.
+fn user_comment(tag: &Tag) -> Option<&TagItem> {
+    tag.get_items(ItemKey::Comment)
+        .filter(|item| item.description().is_empty())
+        // By language, since a rewrite can reorder the frames.
+        .min_by_key(|item| (item.lang() != b"eng", *item.lang()))
+}
+
+/// Replace what [`user_comment`] finds, leaving described comments and those in other languages.
+fn set_user_comment(tag: &mut Tag, comment: &str) {
+    let shown = user_comment(tag).cloned();
+    // Not `Tag::take`, which moves the first item of the tag and so reorders an artist list.
+    let kept: Vec<TagItem> = tag
+        .get_items(ItemKey::Comment)
+        .filter(|item| {
+            !item.description().is_empty()
+                || shown
+                    .as_ref()
+                    .is_none_or(|shown| item.value() != shown.value())
+        })
+        .cloned()
+        .collect();
+    tag.remove_key(ItemKey::Comment);
+    if !comment.is_empty() {
+        let mut item = TagItem::new(ItemKey::Comment, ItemValue::Text(comment.to_string()));
+        if let Some(shown) = shown {
+            item.set_lang(*shown.lang());
+        }
+        // First, so it is the one read back.
+        tag.push(item);
+    }
+    for item in kept {
+        tag.push(item);
+    }
+}
+
 /// Write `edits` back into the audio file's primary tag, as [`TrackEdits`]
 /// reads them. A file without one gets the format's default type, holding what
 /// its other tag did. This rewrites the file in place — there's no undo.
@@ -519,9 +555,9 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
             tag.insert_text(ItemKey::AlbumArtist, parts.join(", "));
             if parts.len() > 1 {
                 for name in &parts {
-                    tag.push(lofty::tag::TagItem::new(
+                    tag.push(TagItem::new(
                         ItemKey::AlbumArtists,
-                        lofty::tag::ItemValue::Text(name.clone()),
+                        ItemValue::Text(name.clone()),
                     ));
                 }
             }
@@ -545,18 +581,12 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
     };
     write_opt_text(tag, publisher_key, &edits.publisher);
     write_opt_text(tag, ItemKey::Isrc, &edits.isrc);
-    if let Some(raw_comment) = &edits.comment {
-        let trimmed = raw_comment.trim();
-        if trimmed.is_empty() {
-            tag.remove_comment();
-        } else {
-            tag.set_comment(trimmed.to_string());
-        }
+    if let Some(comment) = &edits.comment {
+        set_user_comment(tag, comment.trim());
     }
     if let Some(iso) = &release_date {
         tag.remove_key(ItemKey::RecordingDate);
         tag.remove_key(ItemKey::ReleaseDate);
-        tag.remove_key(ItemKey::OriginalReleaseDate);
         tag.remove_key(ItemKey::Year);
         if let Some(year) = iso.get(..4) {
             tag.insert_text(ItemKey::RecordingDate, iso.clone());
@@ -1155,6 +1185,78 @@ mod tests {
             (track.title.as_str(), track.artist.as_str()),
             ("Song", "Ada")
         );
+    }
+
+    #[test]
+    fn a_comment_edit_keeps_an_artist_list_in_order() {
+        let artists = ["Ada", "Bob", "Cy"];
+        let mut tag = Tag::new(TagType::Id3v2);
+        for artist in artists {
+            let name = ItemValue::Text(artist.into());
+            tag.push(TagItem::new(ItemKey::AlbumArtists, name));
+        }
+        tag.set_comment("Mine".into());
+        set_user_comment(&mut tag, "");
+        let kept: Vec<&str> = tag.get_strings(ItemKey::AlbumArtists).collect();
+        assert_eq!(kept, artists);
+    }
+
+    #[test]
+    fn a_comment_or_date_edit_leaves_its_neighbours() {
+        let dir = std::env::temp_dir().join(format!("kopuz-neighbours-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("song.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+        let mut tag = Tag::new(lofty::tag::TagType::Id3v2);
+        for (lang, description, text) in [
+            (*b"eng", "iTunNORM", " 00000A"),
+            (*b"eng", "", "Mine"),
+            (*b"deu", "", "Deutsch"),
+        ] {
+            let mut item = TagItem::new(ItemKey::Comment, ItemValue::Text(text.into()));
+            item.set_lang(lang);
+            item.set_description(description.into());
+            tag.push(item);
+        }
+        tag.insert_text(ItemKey::RecordingDate, "2011".into());
+        tag.insert_text(ItemKey::OriginalReleaseDate, "1971".into());
+        tag.save_to_path(&path, lofty::config::WriteOptions::default())
+            .expect("tag");
+
+        let edit = |comment: &str, date: &str| {
+            let edits = TrackEdits {
+                comment: Some(comment.into()),
+                release_date: Some(date.into()),
+                ..no_edits()
+            };
+            write_tags(&path, &edits).expect("write");
+            let tagged = Probe::open(&path).expect("open").read().expect("read");
+            let tag = tagged.primary_tag().expect("tag").clone();
+            assert_eq!(tag.get_string(ItemKey::OriginalReleaseDate), Some("1971"));
+            if !comment.is_empty() {
+                let shown = user_comment(&tag).and_then(|item| item.value().text());
+                assert_eq!(shown, Some(comment));
+            }
+            let date = tag.get_string(ItemKey::RecordingDate).map(str::to_string);
+            let mut comments: Vec<String> = tag
+                .get_strings(ItemKey::Comment)
+                .map(str::to_string)
+                .collect();
+            comments.sort();
+            (date, comments)
+        };
+        assert_eq!(
+            edit("Yours", "2020-05"),
+            (
+                Some("2020-05".into()),
+                vec![" 00000A".into(), "Deutsch".into(), "Yours".into()]
+            )
+        );
+        assert_eq!(
+            edit("", ""),
+            (None, vec![" 00000A".into(), "Deutsch".into()])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
