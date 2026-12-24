@@ -65,7 +65,7 @@ struct IntegrationControls: View {
                 }
             }
         }
-        .task(id: revision) {
+        .task(id: "\(revision)-\(daemon.connected)") {
             guard let api = daemon.api else {
                 loaded = true
                 return

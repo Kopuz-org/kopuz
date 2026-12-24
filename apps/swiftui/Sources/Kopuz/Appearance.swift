@@ -428,7 +428,8 @@ struct AppearanceSettings: View {
 }
 
 private extension Preferences {
-    func saveTheme(id: String? = nil, name: String, vars: ThemeColors.Variables) {
+    @discardableResult
+    func saveTheme(id: String? = nil, name: String, vars: ThemeColors.Variables) -> Task<String?, Never> {
         let slug = name.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
         let base = "custom-" + (slug.isEmpty ? "theme" : slug)
         var key = id ?? base
@@ -443,7 +444,7 @@ private extension Preferences {
             $0.put.theme.vars = vars
         })]
         if lock(.theme) == nil { edits.append(.theme(key)) }
-        editAll(edits)
+        return editAll(edits)
     }
 }
 
@@ -456,6 +457,8 @@ private struct ThemeEditor: View {
     @State private var confirming = false
     @State private var submitting = false
     @State private var result: String?
+    @State private var saving = false
+    @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -489,20 +492,33 @@ private struct ThemeEditor: View {
                     }
                 }
             }
+            .disabled(saving)
             Divider()
             HStack {
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
                 Spacer()
-                Button("Save") {
-                    Preferences.shared.saveTheme(id: id, name: trimmedName, vars: vars)
-                    dismiss()
+                if let error {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .disabled(trimmedName.isEmpty)
+                Button("Save") {
+                    saving = true
+                    let saved = Preferences.shared.saveTheme(id: id, name: trimmedName, vars: vars)
+                    Task {
+                        error = await saved.value
+                        saving = false
+                        if error == nil { dismiss() }
+                    }
+                }
+                .disabled(saving || trimmedName.isEmpty)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(16)
         }
         .frame(width: 460, height: 540)
+        .interactiveDismissDisabled(saving)
         .confirmationDialog("Publish this theme, author name and description to the community?", isPresented: $confirming) {
             Button("Submit") { submit() }
         }

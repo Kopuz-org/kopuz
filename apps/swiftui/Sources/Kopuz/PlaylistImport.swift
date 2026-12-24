@@ -8,7 +8,9 @@ enum PlaylistInput: Equatable {
 
     init(url: URL, data: Data) {
         let name = url.deletingPathExtension().lastPathComponent
-        let text = String(decoding: data, as: UTF8.self)
+        // Older players write .m3u in the system's code page, and a mangled path finds no song.
+        let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
+            ?? String(decoding: data, as: UTF8.self)
         let contents = text.hasPrefix("\u{feff}") ? String(text.dropFirst()) : text
         if url.pathExtension.lowercased() == "csv" {
             self = .external(.with { $0.csv = .with {

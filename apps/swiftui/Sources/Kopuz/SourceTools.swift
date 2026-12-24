@@ -17,8 +17,8 @@ struct DraftTest: View {
                     LabeledContent(folder.path) {
                         if !folder.exists { Text("Not found") }
                         else if !folder.readable { Text("No read access") }
-                        else if folder.atLeast { Text("At least \(folder.audioFiles) audio files") }
-                        else { Text("\(folder.audioFiles) audio files") }
+                        else if folder.atLeast { Text("At least \(counted(folder.audioFiles, "audio file"))") }
+                        else { Text(counted(folder.audioFiles, "audio file")) }
                     }
                 }
             case .server(let server):
@@ -186,7 +186,7 @@ struct RadioRegistries: View {
             guard let api = Daemon.shared.api else { return }
             do {
                 let info = try await api.validateRadioRegistry(.with { $0.url = entry.url })
-                result = String(localized: "\(info.stations) stations")
+                result = counted(info.stations, "station")
                 put(entry)
                 if address.trimmingCharacters(in: .whitespacesAndNewlines) == entry.url { address = "" }
             } catch { result = Daemon.describe(error) }
