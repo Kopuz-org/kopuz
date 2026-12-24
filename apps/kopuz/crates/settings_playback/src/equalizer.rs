@@ -25,7 +25,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, Styled, Subscription,
-    Window, div, px, rems,
+    Window, div, px, relative, rems,
 };
 use link::Link;
 use store::{ConfigModel, Notices, PlayerModel};
@@ -66,6 +66,11 @@ fn response_frequencies() -> [f32; RESPONSE_POINTS] {
         let t = i as f32 / (RESPONSE_POINTS - 1) as f32;
         20.0 * (20_000.0_f32 / 20.0).powf(t)
     })
+}
+
+/// Where `hz` lies on the graph's logarithmic axis, from 0 to 1.
+fn response_position(hz: f32) -> f32 {
+    (hz / 20.0).log10() / 3.0
 }
 
 pub struct Equalizer {
@@ -897,17 +902,31 @@ fn response_graph(settings: &EqualizerSettings, cx: &App) -> impl IntoElement {
                 ),
         )
         .child(
-            h_flex()
+            div()
+                .relative()
                 .w_full()
-                .justify_between()
+                .h(rems(1.))
                 .text_size(style::text_11())
                 .text_color(style::ink(BAND_LABEL, cx))
-                .child("20 Hz")
-                .child("100 Hz")
-                .child("500 Hz")
-                .child("1 kHz")
-                .child("5 kHz")
-                .child("20 kHz"),
+                .child(div().absolute().left_0().child("20 Hz"))
+                .children(
+                    [
+                        (100.0, "100 Hz"),
+                        (500.0, "500 Hz"),
+                        (1_000.0, "1 kHz"),
+                        (5_000.0, "5 kHz"),
+                    ]
+                    .map(|(hz, label)| {
+                        // A box without a width centres its label on the frequency.
+                        h_flex()
+                            .absolute()
+                            .left(relative(response_position(hz)))
+                            .w_0()
+                            .justify_center()
+                            .child(div().flex_none().whitespace_nowrap().child(label))
+                    }),
+                )
+                .child(div().absolute().right_0().child("20 kHz")),
         )
 }
 
@@ -1538,6 +1557,15 @@ fn preset_label(preset: EqPreset) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_labels_sit_where_the_curve_is_sampled() {
+        let freqs = response_frequencies();
+        for (index, hz) in freqs.into_iter().enumerate() {
+            let sampled_at = index as f32 / (RESPONSE_POINTS - 1) as f32;
+            assert!((response_position(hz) - sampled_at).abs() < 1e-3, "{hz} Hz");
+        }
+    }
 
     #[test]
     fn preamp_stack_threshold_sits_above_the_floor() {
