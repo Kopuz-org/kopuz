@@ -211,7 +211,7 @@ ScrollPage {
             icon: "shuffle"
             kind: "tonal"
             disabled: !page.tracks.length
-            onClicked: Store.playTracks(page.tracks, 0, true)
+            onClicked: Store.playTracks(page.tracks, null, true)
         }
         TextButton {
             visible: !!Store.capabilities.artistRadio

@@ -138,7 +138,7 @@ Item {
         else if (playContext)
             Store.play(playContext, null, shuffled)
         else if (songs.length)
-            Store.playTracks(songs, 0, shuffled)
+            Store.playTracks(songs, null, shuffled)
     }
 
     Hero {

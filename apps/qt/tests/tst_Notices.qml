@@ -11,6 +11,13 @@ TestCase {
     when: windowShown
     Component { id: toast; Toast {} }
     Component { id: tray; Tray { window: test } }
+    function test_shuffle_start() {
+        Api.waiting = []
+        Store.playTracks([{key:"a"},{key:"b"}], null, true)
+        verify(!("startIndex" in Api.waiting[0].request))
+        Store.playTracks([{key:"a"},{key:"b"}], 1, true)
+        compare(Api.waiting[1].request.startIndex, 1)
+    }
     function init() {
         UiPrefs.load([])
         Api.waiting = []

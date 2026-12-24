@@ -195,7 +195,7 @@ Item {
                 visible: page.liked && page.total > 0
                 icon: "shuffle"
                 tip: Api.t("shuffle")
-                onClicked: page.play(0, true)
+                onClicked: page.play(null, true)
             }
             IconButton {
                 objectName: "favoritesRadio"

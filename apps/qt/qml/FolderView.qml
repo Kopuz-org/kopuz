@@ -190,7 +190,7 @@ ScrollPage {
             text: Api.t("shuffle")
             icon: "shuffle"
             kind: "tonal"
-            onClicked: Store.playTracks(page.tracks, 0, true)
+            onClicked: Store.playTracks(page.tracks, null, true)
         }
     }
 

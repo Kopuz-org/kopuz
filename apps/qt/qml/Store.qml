@@ -830,7 +830,7 @@ Item {
     }
 
     function playTracks(tracks, index, shuffled) {
-        play({ tracks: { keys: tracks.map(track => track.key) } }, index || 0, shuffled)
+        play({ tracks: { keys: tracks.map(track => track.key) } }, shuffled ? index : index || 0, shuffled)
     }
 
     function enqueue(tracks, next) {

@@ -114,7 +114,7 @@ ScrollPage {
             icon: "shuffle"
             kind: "tonal"
             disabled: page.tracks.length === 0
-            onClicked: Store.playTracks(page.tracks, 0, true)
+            onClicked: Store.playTracks(page.tracks, null, true)
         }
     }
 

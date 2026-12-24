@@ -95,7 +95,7 @@ ScrollPage {
         if (context)
             Store.play(context, null, shuffle)
         else
-            Store.playTracks(tracks, 0, shuffle)
+            Store.playTracks(tracks, null, shuffle)
     }
 
     RipDialog { id: rip; tracks: page.tracks }
