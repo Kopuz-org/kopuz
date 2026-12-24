@@ -75,6 +75,8 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     val hideGenerated = PhoneOption(app, "hide_generated")
     val clipRevision = androidx.compose.runtime.mutableIntStateOf(0)
     val motionArtwork = PhoneOption(app, "motion_artwork")
+    val christmasSnow = PhoneOption(app, "christmas_snow", default = true)
+    internal val snowLaunch = moe.kopuz.kopuz.compose.ui.SnowLaunch()
     private var daemon: Daemon? = null
 
     private val _library = MutableStateFlow(LibraryState())

@@ -918,6 +918,8 @@ pub struct Interface {
     pub queue_side: Side,
     /// The docked queue and lyrics column, as last dragged; `None` keeps the default.
     pub queue_width: Option<f32>,
+    /// Snow at launch on Christmas Eve and Christmas Day.
+    pub snow: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -938,6 +940,7 @@ impl Default for Interface {
             similar_artists: false,
             queue_side: Side::Right,
             queue_width: None,
+            snow: true,
         }
     }
 }
@@ -1174,6 +1177,11 @@ impl LayoutModel {
         &self.layout
     }
 
+    /// Whether the daemon's stored preferences have been read, rather than the defaults standing in for them.
+    pub fn is_loaded(&self) -> bool {
+        self.import_checked
+    }
+
     /// The skin picked before `ui_style` existed, until `forget_legacy_skin` deletes it.
     pub fn legacy_skin(&self) -> Option<&str> {
         self.legacy_skin.as_deref()
@@ -1270,7 +1278,10 @@ impl LayoutModel {
             }
         }
         self.synced = fields(&remote);
-        self.import_checked = true;
+        if !self.import_checked {
+            self.import_checked = true;
+            cx.notify();
+        }
         self.send_imported |= imported.is_some();
         let layout = overlay(&Layout::default(), &merged);
         if layout != self.layout {
@@ -1902,6 +1913,14 @@ mod tests {
         assert_eq!(layout.library_view.as_deref(), Some("albums"));
         assert_eq!(layout.panel, Panel::default());
         assert_eq!(layout.motion, Motion::default());
+    }
+
+    #[test]
+    fn preferences_stored_before_the_snow_existed_have_it_on() {
+        let stored = Fields::from([("interface".to_string(), "{\"scale\": 1.1}".to_string())]);
+        let layout = overlay(&Layout::default(), &stored);
+        assert_eq!(layout.interface.scale, 1.1);
+        assert!(layout.interface.snow);
     }
 
     #[test]

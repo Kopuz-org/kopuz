@@ -440,6 +440,7 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
             }
         }
         item {
+            val snow by viewModel.christmasSnow.enabled.collectAsStateWithLifecycle()
             SettingsGroup {
                 setting(
                     t("reduce_animations"),
@@ -447,6 +448,7 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
                     locks.lock(SettingKey.SETTING_KEY_REDUCE_ANIMATIONS),
                     t("reduce_animations_description"),
                 ) { viewModel.editConfig(ConfigEdit.newBuilder().setReduceAnimations(it).build()) }
+                toggle(t("interface_snow"), snow, t("interface_snow_description"), onChange = viewModel.christmasSnow::set)
                 setting(
                     t("show_row_images"),
                     config.showRowImages,
