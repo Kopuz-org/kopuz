@@ -527,6 +527,26 @@ impl SourceService {
         }
     }
 
+    /// Drop what a probe found out about credentials `id` no longer has.
+    fn forget_status(&self, id: &str) {
+        if let Ok(mut status) = self.status.lock() {
+            status.remove(id);
+        }
+    }
+
+    /// Probe `id` in the background, so a caller holding the credentials lock does not wait on a recovery that needs it.
+    fn probe_soon(&self, id: &str) {
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        let id = id.to_string();
+        self.runtime.spawn(async move {
+            if let Err(error) = me.probe(&id, true).await {
+                tracing::debug!(%error, source = %id, "probing the signed-in source failed");
+            }
+        });
+    }
+
     async fn current(&self) -> config::Settings {
         self.config.snapshot().await
     }
@@ -1438,7 +1458,9 @@ impl SourceService {
         if active && user_changed {
             self.session.reset_playback().await?;
         }
+        self.forget_status(&provision.server_id);
         self.session.invalidate(Table::Servers);
+        self.probe_soon(&provision.server_id);
         self.source_info(&provision.server_id).await
     }
 
@@ -1459,7 +1481,12 @@ impl SourceService {
             .with_plugin_service(server.plugin_service)
             .login(request.username.trim(), &request.password)
             .await
-            .map_err(source_error)?;
+            .map_err(|error| match error {
+                server::source::SourceError::Auth => {
+                    ApiError::new(source_error_code(&error), "wrong username or password")
+                }
+                error => source_error(error),
+            })?;
         self.provision_credentials(CredentialProvision {
             server_id: request.server_id,
             secret: auth.access_token,
@@ -1490,6 +1517,8 @@ impl SourceService {
             .set_server_credentials(id, None, None)
             .await
             .map_err(db_error)?;
+        // Before the active source changes, which probes it again.
+        self.forget_status(id);
         if active {
             self.mutate(move |sources| sources.server = Some(server))
                 .await?;
@@ -3333,6 +3362,104 @@ mod tests {
             1,
             "not probed again without a recovered session"
         );
+    }
+
+    #[tokio::test]
+    async fn new_credentials_replace_the_old_probe_answer() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(None));
+        upstream
+            .validations
+            .lock()
+            .expect("script")
+            .push_back(AuthOutcome::Expired);
+        let fixture = signed_in(upstream).await;
+        fixture.sources.validate_source("yt").await.expect("probe");
+        assert_eq!(fixture.sources.status("yt"), Some(SourceState::AuthExpired));
+
+        let info = fixture
+            .sources
+            .provision_credentials(CredentialProvision {
+                server_id: "yt".into(),
+                secret: "SAPISID=signed-in".into(),
+                user_id: None,
+                browser: None,
+            })
+            .await
+            .expect("sign in");
+        assert_ne!(info.state, Some(SourceState::AuthExpired));
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while fixture.sources.status("yt") != Some(SourceState::Online) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the sign-in is probed without anyone asking");
+
+        fixture
+            .sources
+            .clear_credentials("yt")
+            .await
+            .expect("sign out");
+        let info = fixture.sources.source_info("yt").await.expect("info");
+        assert_eq!(info.state, None, "signed out is no longer online");
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_blames_the_password_and_not_the_session() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("addr"));
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                    match stream.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&chunk[..read]),
+                    }
+                }
+                let body = r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":40,"message":"Wrong username or password"}}}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+        });
+        let fixture = signed_in(Arc::new(FakeUpstream::default())).await;
+        let mut server = config::MusicServer::new_with_service(
+            "Navidrome".into(),
+            url,
+            config::MusicService::Subsonic,
+        );
+        server.id = Some("navi".into());
+        fixture
+            .sources
+            .mutate(move |sources| {
+                sources
+                    .servers
+                    .push(config::SavedServer::from_music_server(&server))
+            })
+            .await
+            .expect("saved");
+
+        let refused = fixture
+            .sources
+            .login_source(SourceLoginRequest {
+                server_id: "navi".into(),
+                username: "ada".into(),
+                password: "nope".into(),
+            })
+            .await
+            .expect_err("refused");
+
+        assert_eq!(refused.code, ErrorCode::SourceAuthExpired);
+        assert_eq!(refused.message, "wrong username or password");
     }
 
     #[tokio::test]
