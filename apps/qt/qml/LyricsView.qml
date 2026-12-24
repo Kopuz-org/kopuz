@@ -48,10 +48,11 @@ Item {
         follow()
     }
     function follow() {
-        if (!following || trackingOnly || active < 0 || !visible || list.height <= 0 || !list.count) return
+        const at = active < 0 && synced && position < lines[0].startMs ? 0 : active
+        if (!following || trackingOnly || at < 0 || !visible || list.height <= 0 || !list.count) return
         const from = list.contentY
-        if (!list.itemAtIndex(active)) list.positionViewAtIndex(active, ListView.Center)
-        const line = list.itemAtIndex(active)
+        if (!list.itemAtIndex(at)) list.positionViewAtIndex(at, ListView.Center)
+        const line = list.itemAtIndex(at)
         if (!line) return
         const to = wheel.clamp(line.y - list.height * 0.42)
         glide.stop()
