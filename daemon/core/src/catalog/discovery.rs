@@ -74,14 +74,13 @@ fn days_in_month(year: i32, month: u32) -> u32 {
     }
 }
 
-/// Parse an ISO `YYYY-MM-DD` date into `(year, month, day)`.
+/// Parse an ISO `YYYY-MM-DD` date, with or without a time, into `(year, month, day)`.
 pub fn parse_iso_date(date: &str) -> Option<(i32, u32, u32)> {
-    let mut parts = date.trim().split('-');
+    // The time goes first: its UTC offset may hold a `-` too.
+    let mut parts = date.trim().split(['T', ' ']).next()?.split('-');
     let year: i32 = parts.next()?.parse().ok()?;
     let month: u32 = parts.next()?.parse().ok()?;
-    let day_str = parts.next()?;
-    let day_part = day_str.split(['T', ' ']).next().unwrap_or(day_str);
-    let day: u32 = day_part.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
     if parts.next().is_some() || !(1..=12).contains(&month) {
         return None;
     }
@@ -303,6 +302,20 @@ mod tests {
                 month: 10
             }
         );
+    }
+
+    #[test]
+    fn a_release_date_reads_with_any_time_and_offset() {
+        for date in [
+            "2026-12-20",
+            "2026-12-20T00:00:00Z",
+            "2026-12-20T00:00:00-05:00",
+            "2026-12-20 00:00:00 -0500",
+        ] {
+            assert_eq!(parse_iso_date(date), Some((2026, 12, 20)), "{date}");
+        }
+        assert_eq!(parse_iso_date("2026-12-20-05"), None);
+        assert_eq!(parse_iso_date("2026-12"), None);
     }
 
     #[test]
