@@ -811,10 +811,12 @@ pub fn check(service: MusicService, draft: &SourceDraft) -> (SignInKind, Vec<For
         }
     }
     let plugin_service = (service == MusicService::Plugin).then_some(draft.service.as_str());
-    (
-        draft_sign_in(service, plugin_service, anonymous_draft(draft)),
-        problems,
-    )
+    let sign_in = match value_of(&draft.values, AUTH_METHOD) {
+        // The draft brings its own token, so no browser is needed.
+        Some(MANUAL) => SignInKind::None,
+        _ => draft_sign_in(service, plugin_service, anonymous_draft(draft)),
+    };
+    (sign_in, problems)
 }
 
 /// Fold a draft's answers into the row that is stored.
@@ -1358,6 +1360,45 @@ mod webview_tests {
     fn audio_cd_is_discovered_instead_of_manually_configured() {
         assert!(!all().iter().any(|service| service.id == "cdda"));
         assert!(add_fields(MusicService::AudioCd).is_empty());
+    }
+
+    #[test]
+    fn a_pasted_token_needs_no_browser() {
+        let check_draft = |service: MusicService, method: &str, token: &str| {
+            let draft = SourceDraft {
+                name: "Draft".into(),
+                service: service.id().into(),
+                values: vec![
+                    FieldValue::new(URL, "http://nas:32400"),
+                    FieldValue::new(STOREFRONT, "us"),
+                    FieldValue::new(AUTH_METHOD, method),
+                ],
+                secrets: vec![FieldValue::new(TOKEN, token)],
+                ..SourceDraft::default()
+            };
+            let (sign_in, problems) = check(service, &draft);
+            (sign_in, problems.first().map(|problem| problem.reason))
+        };
+        for (service, missing) in [
+            (MusicService::Plex, ErrorReason::PlexTokenRequired),
+            (
+                MusicService::AppleMusic,
+                ErrorReason::AppleMusicTokenRequired,
+            ),
+        ] {
+            assert_eq!(
+                check_draft(service, MANUAL, "token"),
+                (SignInKind::None, None)
+            );
+            assert_eq!(
+                check_draft(service, MANUAL, " "),
+                (SignInKind::None, Some(missing))
+            );
+            assert_eq!(
+                check_draft(service, BY_BROWSER, ""),
+                (SignInKind::Browser, None)
+            );
+        }
     }
 
     #[test]
