@@ -8,13 +8,14 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, FontWeight, Global, Hsla, InteractiveElement as _,
+    AnyElement, App, Div, ElementId, Entity, FontWeight, Global, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Rems, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled, Toggled, Window, div, px, rems,
 };
 use store::layout::Ordered;
 use store::{Layout, LayoutModel, SettingsFilter};
 
+use crate::bidi::wrapped;
 use crate::format::t;
 use crate::icon_button::{IconButton, IconTone};
 use crate::thin_slider::{self, KeyStep};
@@ -63,6 +64,20 @@ pub fn when_unfiltered<E: IntoElement>(element: E, cx: &App) -> Option<E> {
 /// Remember a searchable line, so "nothing matched" can tell itself from "nothing drawn yet".
 fn note(text: &SharedString, cx: &App) {
     SettingsFilter::global(cx).read(cx).note(text);
+}
+
+/// Whether something said as `lines` survives the filter, counted as one of the page's searchable things.
+pub fn finds(lines: &[SharedString], cx: &App) -> bool {
+    lines.iter().for_each(|line| note(line, cx));
+    let lines: Vec<&str> = lines.iter().map(SharedString::as_ref).collect();
+    matches(&lines, cx)
+}
+
+/// A column of sections. A search empties most of them, so there each one drawn spaces itself instead.
+pub fn sections(cx: &App) -> Div {
+    v_flex()
+        .w_full()
+        .when(query(cx).is_none(), |column| column.gap_4().pb_4())
 }
 
 /// `w-55`, the width every enumerated setting's trigger shares.
@@ -474,17 +489,27 @@ const THUMB_GAP: f32 = 3.;
 /// The accent wash the palette leaves on the row it sent someone to.
 const MARKED: f32 = 0.14;
 
+/// What a row titled `title` rests on: the mark while it carries one, else the pointer's lift.
+pub(crate) fn wash(title: &SharedString, over: bool, cx: &App) -> Hsla {
+    match highlighted(cx).is_some_and(|held| held == *title) {
+        true => style::accent(MARKED, cx),
+        false => style::white(if over { style::RAISED } else { 0. }, cx),
+    }
+}
+
 /// Settings cards and the category rail share a translucent theme surface over ambient light.
 pub fn panel_background(opacity: f32, cx: &App) -> Hsla {
-    let transparent_window =
-        store::layout(cx).interface.window_backdrop != store::layout::WindowBackdrop::Opaque;
-    if transparent_window {
+    if has_transparent_window(cx) {
         cx.theme().popover.opacity(opacity * 0.40)
     } else if theme::ambient(cx).is_some() {
         cx.theme().popover.opacity(opacity * 0.6)
     } else {
         style::black(opacity, cx)
     }
+}
+
+fn has_transparent_window(cx: &App) -> bool {
+    store::layout(cx).interface.window_backdrop != store::layout::WindowBackdrop::Opaque
 }
 
 /// `min-h-[3.25rem]`, the height a settings row never goes under.
@@ -567,7 +592,12 @@ impl RenderOnce for Section {
             .border_1()
             .border_color(style::white(CARD_BORDER, cx))
             .bg(panel_background(CARD_BG, cx))
-            .shadow_lg()
+            // GPUI paints a shadow under the whole card, where it greys one the light shines through.
+            .when(
+                !has_transparent_window(cx) && theme::ambient(cx).is_none(),
+                |card| card.shadow_lg(),
+            )
+            .when(searching, |card| card.mb_4())
             .child(
                 div()
                     .id(scoped("section-frame", &self.title))
@@ -659,6 +689,7 @@ type Control = Box<dyn FnOnce(bool) -> AnyElement>;
 pub struct SettingRow {
     title: SharedString,
     description: Option<SharedString>,
+    group: Option<SharedString>,
     locked: bool,
     lock_cause: Option<SharedString>,
     stacked: bool,
@@ -675,6 +706,7 @@ impl SettingRow {
             key: None,
             config: None,
             description: None,
+            group: None,
             locked: false,
             lock_cause: None,
             stacked: false,
@@ -688,6 +720,12 @@ impl SettingRow {
         self
     }
 
+    /// The heading it sits under: never drawn on the row, but a search for it finds the row.
+    pub fn group(mut self, group: impl Into<SharedString>) -> Self {
+        self.group = Some(group.into());
+        self
+    }
+
     /// The debounced write for this key just landed; the row says so and then stops.
     pub fn saved(mut self, saved: bool) -> Self {
         self.saved = saved;
@@ -696,16 +734,13 @@ impl SettingRow {
 
     /// Nothing when the Settings search box is filtering this row out.
     pub fn shown(self, cx: &App) -> Option<Self> {
-        let hit = {
-            note(&self.title, cx);
-            let mut fields = vec![self.title.as_str()];
-            if let Some(description) = self.description.as_ref() {
-                note(description, cx);
-                fields.push(description.as_str());
-            }
-            matches(&fields, cx)
-        };
-        hit.then_some(self)
+        let lines = [
+            Some(&self.title),
+            self.description.as_ref(),
+            self.group.as_ref(),
+        ];
+        let lines: Vec<SharedString> = lines.into_iter().flatten().cloned().collect();
+        finds(&lines, cx).then_some(self)
     }
 
     /// A managed settings file pins this row's key; its control is inert and says so.
@@ -771,18 +806,55 @@ fn state_id(
     }
 }
 
+/// The bound row last worked with, and its config key; rows sharing the key leave the saved tick to it.
+struct Worked {
+    row: SharedString,
+    config: SharedString,
+}
+
+impl Global for Worked {}
+
+/// Whether a write of `config` was not made on another row that shares it.
+fn ticks(row: &SharedString, config: &SharedString, cx: &App) -> bool {
+    cx.try_global::<Worked>()
+        .is_none_or(|worked| worked.config != *config || worked.row == *row)
+}
+
+/// Note the row as the one being worked with, from a press or a key inside it.
+fn worked_in<E: InteractiveElement>(row: E, id: &SharedString, config: Option<SharedString>) -> E {
+    let Some(config) = config else {
+        return row;
+    };
+    let note = {
+        let id = id.clone();
+        Rc::new(move |cx: &mut App| {
+            cx.set_global(Worked {
+                row: id.clone(),
+                config: config.clone(),
+            })
+        })
+    };
+    let pressed = note.clone();
+    row.capture_any_mouse_down(move |_, _, cx| pressed(cx))
+        .capture_key_down(move |_, _, cx| note(cx))
+}
+
 impl RenderOnce for SettingRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let compact = phone::is_compact(cx);
         let id = state_id(self.key.as_ref(), self.config.as_ref(), &self.title);
+        let saved = self.saved
+            && self
+                .config
+                .as_ref()
+                .is_none_or(|config| ticks(&id, config, cx));
         let (over, hovered) = motion::hovered(scoped("row-hover", &id), window, cx);
-        let marked = highlighted(cx).is_some_and(|held| held == self.title);
-        let lift = if over { style::RAISED } else { 0. };
-        let resting = match marked {
-            true => style::accent(MARKED, cx),
-            false => style::white(lift, cx),
-        };
-        let surface = motion::color(scoped("row-bg", &id), resting, window, cx);
+        let surface = motion::color(
+            scoped("row-bg", &id),
+            wash(&self.title, over, cx),
+            window,
+            cx,
+        );
         let held = motion::amount(
             scoped("row-lock", &id),
             if self.locked { LOCKED_OPACITY } else { 1. },
@@ -816,7 +888,7 @@ impl RenderOnce for SettingRow {
                             })
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(style::white(style::TEXT_STRONG, cx))
-                            .child(self.title.clone()),
+                            .child(wrapped(self.title.clone())),
                     )
                     .when(self.locked, |heading| {
                         heading.child(
@@ -837,11 +909,11 @@ impl RenderOnce for SettingRow {
                             false => line.text_xs(),
                         })
                         .text_color(style::slate_400(cx))
-                        .child(description),
+                        .child(wrapped(description)),
                 )
             })
             .when_some(cause, |column, cause| column.child(lock_note(cause, cx)));
-        let tick = self.saved.then(|| {
+        let tick = saved.then(|| {
             h_flex()
                 .gap_1()
                 .items_center()
@@ -859,8 +931,7 @@ impl RenderOnce for SettingRow {
                     .when(held < 1., |fading| fading.opacity(held))
                     .child(control(locked))
             });
-            return v_flex()
-                .id(scoped("row", &id))
+            return worked_in(v_flex().id(scoped("row", &id)), &id, self.config)
                 .relative()
                 .w_full()
                 .min_h(row_height())
@@ -896,8 +967,7 @@ impl RenderOnce for SettingRow {
                         .child(control(locked)),
                 )
         });
-        h_flex()
-            .id(scoped("row", &id))
+        worked_in(h_flex().id(scoped("row", &id)), &id, self.config)
             .relative()
             .w_full()
             .min_h(row_height())
@@ -1149,6 +1219,17 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_search_for_the_heading_finds_the_rows_under_it(cx: &mut TestAppContext) {
+        init(cx);
+        cx.update(|cx| {
+            set_query("lyrics source", cx);
+            assert!(SettingRow::new("LRCLIB").shown(cx).is_none());
+            let row = SettingRow::new("LRCLIB").group("Lyrics source priority");
+            assert!(row.shown(cx).is_some());
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_locked_switch_is_inert(cx: &mut TestAppContext) {
         init(cx);
         let calls = Rc::new(RefCell::new(Vec::new()));
@@ -1188,6 +1269,33 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.simulate_keystrokes("space");
         assert_eq!(*calls.borrow(), vec![true, true]);
+    }
+
+    #[gpui_kit::test]
+    fn rows_sharing_a_key_leave_the_saved_tick_to_the_changed_one(cx: &mut TestAppContext) {
+        struct Rows;
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                v_flex()
+                    .w(px(700.))
+                    .child(SettingRow::new("One").key("one").bind("skip", cx))
+                    .child(SettingRow::new("Two").key("two").bind("skip", cx))
+            }
+        }
+        init(cx);
+        let (_, cx) = cx.add_window_view(|_, _| Rows);
+        let ticks = |row: &str, config: &str, cx: &App| {
+            super::ticks(&row.to_string().into(), &config.to_string().into(), cx)
+        };
+        cx.update(|_, cx| assert!(ticks("one", "skip", cx) && ticks("two", "skip", cx)));
+
+        cx.run_until_parked();
+        cx.simulate_click(point(px(20.), px(20.)), Default::default());
+        cx.update(|_, cx| {
+            assert!(ticks("one", "skip", cx));
+            assert!(!ticks("two", "skip", cx));
+            assert!(ticks("other", "theme", cx));
+        });
     }
 
     #[test]

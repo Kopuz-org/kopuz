@@ -409,6 +409,16 @@ fn soloist_field() -> FieldSpec {
     }
 }
 
+fn plex_token_field() -> FieldSpec {
+    FieldSpec {
+        key: TOKEN.to_string(),
+        label: Text::literal("X-Plex-Token"),
+        placeholder: Some(Text::literal("X-Plex-Token")),
+        kind: FieldKind::Secret,
+        ..Default::default()
+    }
+}
+
 /// A row that is only an explanation. It carries no answer, so its key is
 /// never read back and its label is the help text below it.
 fn note_field() -> FieldSpec {
@@ -563,10 +573,8 @@ pub fn add_fields(service: MusicService) -> Vec<FieldSpec> {
                 )
             },
             FieldSpec {
-                label: Text::literal("X-Plex-Token"),
-                placeholder: Some(Text::literal("X-Plex-Token")),
                 show_when: Some(FieldValue::new(AUTH_METHOD, MANUAL)),
-                ..text_field(TOKEN, "X-Plex-Token", FieldKind::Secret)
+                ..plex_token_field()
             },
         ],
         MusicService::Clippsly => vec![FieldSpec {
@@ -651,6 +659,7 @@ pub fn settings(server: &ServerView<'_>, config: &Settings) -> Vec<FieldSpec> {
             },
             browser_field(browser.as_deref(), None),
         ],
+        MusicService::Plex => vec![plex_token_field()],
         MusicService::Spotify => {
             let mut hosts = vec![ChoiceOption {
                 value: AUTOMATIC.to_string(),
@@ -790,7 +799,7 @@ pub fn check(service: MusicService, draft: &SourceDraft) -> (SignInKind, Vec<For
                     .unwrap_or_default()
                     .is_empty()
             {
-                problems.push(FormProblem::on(TOKEN, ErrorReason::ApiKeyMissing));
+                problems.push(FormProblem::on(TOKEN, ErrorReason::PlexTokenRequired));
             }
         }
         MusicService::YtMusic | MusicService::SoundCloud | MusicService::Clippsly => {}
@@ -811,10 +820,12 @@ pub fn check(service: MusicService, draft: &SourceDraft) -> (SignInKind, Vec<For
         }
     }
     let plugin_service = (service == MusicService::Plugin).then_some(draft.service.as_str());
-    (
-        draft_sign_in(service, plugin_service, anonymous_draft(draft)),
-        problems,
-    )
+    let sign_in = match value_of(&draft.values, AUTH_METHOD) {
+        // The draft brings its own token, so no browser is needed.
+        Some(MANUAL) => SignInKind::None,
+        _ => draft_sign_in(service, plugin_service, anonymous_draft(draft)),
+    };
+    (sign_in, problems)
 }
 
 /// Fold a draft's answers into the row that is stored.
@@ -934,6 +945,7 @@ impl FormProblem {
             ErrorReason::SpotifyClientIdRequired => "a Spotify source needs a client id",
             ErrorReason::AppleMusicStorefrontRequired => "an Apple Music source needs a storefront",
             ErrorReason::AppleMusicTokenRequired => "an Apple Music token sign-in needs a token",
+            ErrorReason::PlexTokenRequired => "a Plex token sign-in needs a token",
             ErrorReason::InvalidSmbUrl => "not an SMB address",
             ErrorReason::InvalidServerUrl => "the server address must be an http(s) URL",
             _ => "the source form is not complete",
@@ -1357,6 +1369,45 @@ mod webview_tests {
     fn audio_cd_is_discovered_instead_of_manually_configured() {
         assert!(!all().iter().any(|service| service.id == "cdda"));
         assert!(add_fields(MusicService::AudioCd).is_empty());
+    }
+
+    #[test]
+    fn a_pasted_token_needs_no_browser() {
+        let check_draft = |service: MusicService, method: &str, token: &str| {
+            let draft = SourceDraft {
+                name: "Draft".into(),
+                service: service.id().into(),
+                values: vec![
+                    FieldValue::new(URL, "http://nas:32400"),
+                    FieldValue::new(STOREFRONT, "us"),
+                    FieldValue::new(AUTH_METHOD, method),
+                ],
+                secrets: vec![FieldValue::new(TOKEN, token)],
+                ..SourceDraft::default()
+            };
+            let (sign_in, problems) = check(service, &draft);
+            (sign_in, problems.first().map(|problem| problem.reason))
+        };
+        for (service, missing) in [
+            (MusicService::Plex, ErrorReason::PlexTokenRequired),
+            (
+                MusicService::AppleMusic,
+                ErrorReason::AppleMusicTokenRequired,
+            ),
+        ] {
+            assert_eq!(
+                check_draft(service, MANUAL, "token"),
+                (SignInKind::None, None)
+            );
+            assert_eq!(
+                check_draft(service, MANUAL, " "),
+                (SignInKind::None, Some(missing))
+            );
+            assert_eq!(
+                check_draft(service, BY_BROWSER, ""),
+                (SignInKind::Browser, None)
+            );
+        }
     }
 
     #[test]

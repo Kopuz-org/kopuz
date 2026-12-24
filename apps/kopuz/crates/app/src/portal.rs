@@ -10,7 +10,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 /// A service that stops answering must not hold its caller for good.
-const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
 type Outcome = (u32, HashMap<String, OwnedValue>);
 
@@ -24,8 +24,7 @@ pub fn is_sandboxed() -> bool {
     std::path::Path::new("/.flatpak-info").exists()
 }
 
-/// Call `method`, whose arguments `body` builds around the options, and wait up to `patience`
-/// for the outcome; `None` when the portal has not said by then.
+/// Call `method` with what `body` builds around the options, and wait up to `patience` for the outcome.
 pub fn request<B>(
     conn: &Connection,
     interface: &str,

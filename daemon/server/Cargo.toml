@@ -62,6 +62,7 @@ tar = { workspace = true }
 pinyin = { workspace = true }
 any_ascii = { workspace = true }
 unicode-script = { workspace = true }
+unicode-normalization = { workspace = true }
 
 [build-dependencies]
 cc = "1"

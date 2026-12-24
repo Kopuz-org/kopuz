@@ -155,7 +155,6 @@ struct SwipeNavigator {
     accum_y: f32,
     triggered: bool,
     last_event: Option<std::time::Instant>,
-    cooldown_until: Option<std::time::Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,13 +167,19 @@ impl SwipeNavigator {
     const THRESHOLD: f32 = 64.0;
     const HORIZONTAL_RATIO: f32 = 1.6;
     const IDLE_RESET: std::time::Duration = std::time::Duration::from_millis(250);
-    const MOMENTUM_COOLDOWN: std::time::Duration = std::time::Duration::from_millis(300);
 
     fn feed(&mut self, event: &gpui_kit::ScrollWheelEvent) -> Option<SwipeNav> {
+        self.feed_at(event, std::time::Instant::now())
+    }
+
+    fn feed_at(
+        &mut self,
+        event: &gpui_kit::ScrollWheelEvent,
+        now: std::time::Instant,
+    ) -> Option<SwipeNav> {
         let gpui_kit::ScrollDelta::Pixels(delta) = event.delta else {
             return None;
         };
-        let now = std::time::Instant::now();
         let dx = f32::from(delta.x);
         let dy = f32::from(delta.y);
         match event.touch_phase {
@@ -182,14 +187,10 @@ impl SwipeNavigator {
                 self.accum_x = 0.0;
                 self.accum_y = 0.0;
                 self.triggered = false;
-                self.cooldown_until = None;
                 self.last_event = Some(now);
                 None
             }
             gpui_kit::TouchPhase::Moved => {
-                if self.cooldown_until.is_some_and(|until| now < until) {
-                    return None;
-                }
                 if self
                     .last_event
                     .is_some_and(|prev| now.saturating_duration_since(prev) > Self::IDLE_RESET)
@@ -208,7 +209,6 @@ impl SwipeNavigator {
                     && self.accum_x.abs() > self.accum_y.abs() * Self::HORIZONTAL_RATIO
                 {
                     self.triggered = true;
-                    self.cooldown_until = Some(now + Self::MOMENTUM_COOLDOWN);
                     return Some(if self.accum_x > 0.0 {
                         SwipeNav::Back
                     } else {
@@ -220,11 +220,9 @@ impl SwipeNavigator {
             gpui_kit::TouchPhase::Ended | gpui_kit::TouchPhase::Cancelled => {
                 self.accum_x = 0.0;
                 self.accum_y = 0.0;
-                if self.triggered {
-                    self.cooldown_until = Some(now + Self::MOMENTUM_COOLDOWN);
-                }
-                self.triggered = false;
-                self.last_event = None;
+                // Momentum still arrives as `Moved`; only a pause or a new touch starts another swipe.
+                self.triggered = true;
+                self.last_event = Some(now);
                 None
             }
         }
@@ -358,6 +356,10 @@ impl Shell {
                 cx.notify();
             }),
             cx.observe(&chrome, |_, _, cx| cx.notify()),
+            #[cfg(not(target_os = "android"))]
+            cx.observe_in(&chrome, window, |_, _, window, cx| {
+                crate::inhibit::sync_window(window, cx)
+            }),
             #[cfg(not(target_os = "android"))]
             cx.observe_window_bounds(window, |_, window, cx| {
                 crate::inhibit::sync_window(window, cx)
@@ -815,11 +817,7 @@ impl Shell {
             .track_focus(&self.focus)
             .key_context("FirstRun")
             .on_scroll_wheel(|event, _, _| components::scroll::saw_wheel(event))
-            .bg(match store::layout(cx).interface.window_backdrop {
-                store::layout::WindowBackdrop::Opaque => cx.theme().background,
-                store::layout::WindowBackdrop::Blurred
-                | store::layout::WindowBackdrop::Transparent => cx.theme().transparent,
-            })
+            .bg(shell_background(cx))
             .text_color(cx.theme().foreground)
             .when(theme::mobile::is_touch(cx), |shell| {
                 shell.child(components::phone::touch_gestures())
@@ -880,11 +878,11 @@ impl Render for Shell {
                 .child(loader)
                 .children(Root::render_notification_layer(window, cx))
                 .into_any_element();
-            return framed(loader, true, window, cx);
+            return framed(loader, true, false, window, cx);
         }
         if store::SetupModel::global(cx).read(cx).showing() {
             let first_run = self.render_first_run(window, cx);
-            return framed(first_run, true, window, cx);
+            return framed(first_run, true, false, window, cx);
         }
         self.maybe_prompt_log_consent(window, cx);
         // The guide's focused button leaves with it, and with nothing focused no shortcut fires.
@@ -1122,16 +1120,23 @@ impl Render for Shell {
                 .into_any_element()
         };
 
+        let backdrop = match compact {
+            true => None,
+            false => crate::backdrop::layer(window, cx),
+        };
+        let backed = backdrop.is_some();
         let shell = components::focus::watch(topbar::mouse_history(div()))
             .size_full()
             .track_focus(&self.focus)
             .key_context("Shell")
             .on_action(cx.listener(|this, _: &TogglePlayback, window, cx| {
-                // In keyboard mode a focused control keeps its own Space; a pointer user always gets play/pause.
+                use gpui_kit::component::WindowExt as _;
+                // In keyboard mode a focused control keeps its own Space; a pointer user gets play/pause unless a dialog is open.
                 let elsewhere = window
                     .focused(cx)
                     .is_some_and(|focused| focused != this.focus);
-                if elsewhere && components::focus::keyboard(cx) {
+                let covered = window.has_active_dialog(cx);
+                if covered || (elsewhere && components::focus::keyboard(cx)) {
                     cx.propagate();
                     return;
                 }
@@ -1168,19 +1173,12 @@ impl Render for Shell {
                     }
                 }),
             )
-            .bg(match store::layout(cx).interface.window_backdrop {
-                store::layout::WindowBackdrop::Opaque => cx.theme().background,
-                store::layout::WindowBackdrop::Blurred
-                | store::layout::WindowBackdrop::Transparent => cx.theme().transparent,
-            })
+            .bg(shell_background(cx))
             .text_color(cx.theme().foreground)
             .when(theme::mobile::is_touch(cx), |shell| {
                 shell.child(components::phone::touch_gestures())
             })
-            .children(match compact {
-                true => None,
-                false => crate::backdrop::layer(window, cx),
-            })
+            .children(backdrop)
             .child(body)
             .when(sheet_open && connected && !compact, |shell| {
                 shell.child(div().absolute().inset_0().child(self.fullscreen.clone()))
@@ -1194,7 +1192,7 @@ impl Render for Shell {
             .children(Root::render_notification_layer(window, cx))
             .into_any_element();
         // Compact has no top bar to drag the window by.
-        framed(shell, compact, window, cx)
+        framed(shell, compact, backed, window, cx)
     }
 }
 
@@ -1420,17 +1418,23 @@ fn safe_area(content: gpui_kit::Div, cx: &gpui_kit::App) -> gpui_kit::Div {
 }
 
 fn window_backdrop_color(cx: &gpui_kit::App) -> gpui_kit::Hsla {
+    let opacity = store::layout(cx).interface.window_backdrop.opacity();
+    cx.theme().background.opacity(opacity)
+}
+
+/// What the shell paints itself: nothing under a see-through backdrop, which its frame washes.
+fn shell_background(cx: &gpui_kit::App) -> gpui_kit::Hsla {
     match store::layout(cx).interface.window_backdrop {
         store::layout::WindowBackdrop::Opaque => cx.theme().background,
-        store::layout::WindowBackdrop::Blurred => cx.theme().background.opacity(0.68),
-        store::layout::WindowBackdrop::Transparent => cx.theme().background.opacity(0.45),
+        _ => cx.theme().transparent,
     }
 }
 
-/// `content` inside the window's frame: the app-drawn titlebar above it and the resize edges around it; `bare` is a screen without the top bar to move the window by.
+/// `content` inside the window's frame: the app-drawn titlebar above it and the resize edges around it; `bare` is a screen without the top bar to move the window by, and `backed` one that draws its own backdrop.
 fn framed(
     content: gpui_kit::AnyElement,
     bare: bool,
+    backed: bool,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> gpui_kit::AnyElement {
@@ -1451,6 +1455,8 @@ fn framed(
     let backdrop_mode = iface.window_backdrop;
     let corners = iface.window_corners;
     let root_bg = window_backdrop_color(cx);
+    // Two see-through washes, one on the other, would leave little of the desktop.
+    let backed = backed && backdrop_mode != store::layout::WindowBackdrop::Opaque;
     let round_corners = !window.is_maximized()
         && !window.is_fullscreen()
         && corners == store::layout::WindowCorners::Rounded;
@@ -1465,13 +1471,23 @@ fn framed(
     v_flex()
         .size_full()
         .relative()
-        .bg(root_bg)
+        .when(!backed, |frame| frame.bg(root_bg))
         .when(round_corners, |frame| {
             frame
                 .rounded(components::style::radius_xl())
                 .overflow_hidden()
         })
-        .children(titlebar)
+        .children(titlebar.map(|bar| {
+            match backed {
+                true => div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .bg(root_bg)
+                    .child(bar)
+                    .into_any_element(),
+                false => bar,
+            }
+        }))
         .child(div().relative().w_full().flex_1().min_h_0().child(content))
         .children(drag)
         .children(handles)
@@ -1577,6 +1593,41 @@ mod tests {
             swipe.feed(&make(gpui_kit::TouchPhase::Moved, -80., 5.)),
             Some(SwipeNav::Forward)
         );
+    }
+
+    #[test]
+    fn a_long_swipe_or_its_momentum_navigates_once() {
+        use gpui_kit::TouchPhase::{Ended, Moved, Started};
+        let fired = |events: Vec<(u64, gpui_kit::TouchPhase, f32)>| {
+            let mut swipe = SwipeNavigator::default();
+            let start = std::time::Instant::now();
+            events
+                .into_iter()
+                .filter(|&(at, phase, dx)| {
+                    let event = gpui_kit::ScrollWheelEvent {
+                        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(dx), px(0.))),
+                        touch_phase: phase,
+                        ..Default::default()
+                    };
+                    let now = start + std::time::Duration::from_millis(at);
+                    swipe.feed_at(&event, now).is_some()
+                })
+                .count()
+        };
+        // Wayland reports a touchpad as `Moved` alone.
+        let long: Vec<_> = (0..112).map(|step| (step * 8, Moved, 8.)).collect();
+        assert_eq!(fired(long.clone()), 1);
+        // A second swipe after a pause is its own gesture.
+        let again = long.iter().map(|&(at, phase, dx)| (at + 1_200, phase, dx));
+        assert_eq!(fired(long.iter().copied().chain(again).collect()), 2);
+        // macOS follows the lifted fingers with momentum, `Moved` as well.
+        let mut flick = vec![(0, Started, 0.)];
+        flick.extend((1..15).map(|step| (step * 8, Moved, 30.)));
+        flick.push((121, Ended, 0.));
+        flick.extend(
+            (0..160).map(|step| (125 + step * 8, Moved, 30. * 0.975_f32.powi(step as i32))),
+        );
+        assert_eq!(fired(flick), 1);
     }
 
     #[test]

@@ -26,3 +26,6 @@ percent-encoding = { workspace = true }
 gpui-kit = { workspace = true }
 futures = { workspace = true }
 anyhow = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

@@ -106,7 +106,6 @@ pub fn output_mode_to_proto(value: api::OutputMode) -> OutputMode {
         api::OutputMode::WasapiExclusive => OutputMode::WasapiExclusive,
         api::OutputMode::CoreAudioHog => OutputMode::CoreAudioHog,
         api::OutputMode::AlsaHardware => OutputMode::AlsaHardware,
-        api::OutputMode::AndroidExclusive => OutputMode::AndroidExclusive,
     }
 }
 
@@ -116,7 +115,6 @@ pub fn output_mode_from_proto(value: i32) -> api::OutputMode {
         OutputMode::WasapiExclusive => api::OutputMode::WasapiExclusive,
         OutputMode::CoreAudioHog => api::OutputMode::CoreAudioHog,
         OutputMode::AlsaHardware => api::OutputMode::AlsaHardware,
-        OutputMode::AndroidExclusive => api::OutputMode::AndroidExclusive,
     }
 }
 
@@ -135,6 +133,7 @@ pub fn signal_path_to_proto(value: &api::SignalPath) -> SignalPath {
         output_device: value.output_device.clone(),
         output_mode: output_mode_to_proto(value.output_mode) as i32,
         output_sample_rate: value.output_sample_rate,
+        output_channels: value.output_channels,
         output_bit_depth: value.output_bit_depth,
         output_format: value.output_format.clone(),
         buffer_frames: value.buffer_frames,
@@ -157,6 +156,7 @@ pub fn signal_path_from_proto(value: &SignalPath) -> api::SignalPath {
         output_device: value.output_device.clone(),
         output_mode: output_mode_from_proto(value.output_mode),
         output_sample_rate: value.output_sample_rate,
+        output_channels: value.output_channels,
         output_bit_depth: value.output_bit_depth,
         output_format: value.output_format.clone(),
         buffer_frames: value.buffer_frames,

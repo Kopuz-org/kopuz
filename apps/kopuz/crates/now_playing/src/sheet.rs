@@ -298,8 +298,6 @@ impl NowPlaying {
         let hero = store::layout(cx).sheet.cover;
         let stage_size = self.stage.map(|bounds| bounds.size);
         let side = hero_in_box(hero.side().map(px), stage_size);
-        let extent = self.root.map_or(window.viewport_size(), |root| root.size);
-        let stacked = is_stacked(extent);
         let version = crate::video::current_version(cx);
         let video = self.video();
         let open = self.detached || Chrome::global(cx).read(cx).is_sheet_open();
@@ -310,6 +308,8 @@ impl NowPlaying {
             px(20.)
         };
         let controls_policy = store::layout(cx).sheet.controls_policy;
+        let controls_focused =
+            self.controls_focus.contains_focused(window, cx) && window.last_input_was_keyboard();
 
         v_flex()
             .group("sheet-stage")
@@ -366,6 +366,18 @@ impl NowPlaying {
                         // The hero cover is drawn by the flying layer; this only says where it lands.
                         div()
                             .id("sheet-hero-slot")
+                            // First, because after the video the probe would be placed below it.
+                            .on_prepaint(move |bounds, _, cx| {
+                                owner
+                                    .update(cx, |this, cx| {
+                                        // A closing sheet's cover is headed for the bar, not back to this slot.
+                                        if this.sheet_focus.open && this.hero != Some(bounds) {
+                                            this.hero = Some(bounds);
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                            })
                             .map(|slot| match video {
                                 Some(video) => {
                                     let (max_w, max_h) =
@@ -383,23 +395,7 @@ impl NowPlaying {
                                         .h(width / VIDEO_ASPECT)
                                         .child(video)
                                 }
-                                None => match slot_box(side, stacked) {
-                                    SlotBox::Fixed(side) => slot.flex_shrink_0().size(side),
-                                    SlotBox::Fill { width, max } => {
-                                        slot.w(width).max_h(max).flex_1().min_h_0()
-                                    }
-                                },
-                            })
-                            .on_prepaint(move |bounds, _, cx| {
-                                owner
-                                    .update(cx, |this, cx| {
-                                        // A closing sheet's cover is headed for the bar, not back to this slot.
-                                        if this.sheet_focus.open && this.hero != Some(bounds) {
-                                            this.hero = Some(bounds);
-                                            cx.notify();
-                                        }
-                                    })
-                                    .ok();
+                                None => slot.flex_shrink_0().size(side),
                             }),
                     )
                     .on_prepaint(move |bounds, window, cx| {
@@ -416,7 +412,6 @@ impl NowPlaying {
             )
             .child(
                 // Stationary multimedia block pinned to the bottom of the stage.
-                // Keep track title/metadata visible; apply controls_policy only to transport/seek/volume.
                 v_flex()
                     .flex_shrink_0()
                     .w_full()
@@ -442,7 +437,11 @@ impl NowPlaying {
                                             == store::layout::FullscreenControlsPolicy::Automatic,
                                         |controls| {
                                             controls
-                                                .opacity(0.18)
+                                                .track_focus(&self.controls_focus)
+                                                .opacity(match controls_focused {
+                                                    true => 1.0,
+                                                    false => 0.18,
+                                                })
                                                 .group_hover("sheet-stage", |f| f.opacity(1.0))
                                         },
                                     )
@@ -641,7 +640,10 @@ impl NowPlaying {
                         .into_any_element(),
                 )
             }
-            Backdrop::Artwork => components::backdrop::layer(artwork, SHEET_DARKENING, window, cx),
+            // The page is right behind the sheet, so it stays solid in a see-through window.
+            Backdrop::Artwork => {
+                components::backdrop::layer(artwork, SHEET_DARKENING, 1., window, cx)
+            }
         }
     }
 }
@@ -685,23 +687,6 @@ fn hero_side(preset: Option<Pixels>, stage: Option<Size<Pixels>>, max_height: f3
         None => fit,
     }
     .max(px(0.))
-}
-
-/// How the hero slot is sized: a fixed square beside the panel, or, stacked, as much of `side` as the rest leaves.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum SlotBox {
-    Fixed(Pixels),
-    Fill { width: Pixels, max: Pixels },
-}
-
-fn slot_box(side: Pixels, stacked: bool) -> SlotBox {
-    match stacked {
-        true => SlotBox::Fill {
-            width: side,
-            max: side,
-        },
-        false => SlotBox::Fixed(side),
-    }
 }
 
 /// Whether the sheet is tall and narrow enough to put the panel under the stage.

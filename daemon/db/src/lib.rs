@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 mod backend;
 pub mod legacy;
+mod private;
 
 pub use backend::{QueuedScrobbleRow, ScrobbleService};
 
@@ -1112,6 +1113,7 @@ pub async fn init(db_path: &std::path::Path) -> Result<Db, DbError> {
 /// A consistent copy of the database at `from` written to `to`, safe while another process has `from` open.
 pub async fn snapshot(from: &std::path::Path, to: &std::path::Path) -> Result<(), DbError> {
     use sqlx::ConnectOptions as _;
+    private::restrict(to);
     let mut connection = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(from)
         .read_only(true)

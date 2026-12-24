@@ -75,6 +75,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     val sponsorBlock = PhoneOption(app, "skip_sponsors")
     val hideGenerated = PhoneOption(app, "hide_generated")
     val clipRevision = androidx.compose.runtime.mutableIntStateOf(0)
+    val lyricsRevision = androidx.compose.runtime.mutableIntStateOf(0)
     val motionArtwork = PhoneOption(app, "motion_artwork")
     private var daemon: Daemon? = null
 
@@ -228,6 +229,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
             Event.KindCase.LIBRARY_INVALIDATED -> daemon?.let {
                 when (event.libraryInvalidated.table) {
                     Table.TABLE_SERVERS, Table.TABLE_PLUGINS -> loadSources(it)
+                    Table.TABLE_LYRICS -> lyricsRevision.intValue++
                     else -> {
                         loadLibrary(it)
                         runCatching { _favorites.value = it.favorites() }

@@ -250,6 +250,7 @@ fn capabilities(source: &dyn server::source::MediaSource) -> SourceCapabilities 
             .filter(|_| caps.radio.playlist)
             .map(str::to_string),
         search_radio: caps.radio.track && caps.radio.search,
+        listen_links: source.listen_links(),
         playlists: match caps.playlists {
             PlaylistOps::None => PlaylistCapability::None,
             PlaylistOps::AddRemove => PlaylistCapability::AddRemove,
@@ -319,7 +320,9 @@ pub(crate) fn source_error_code(error: &server::source::SourceError) -> ErrorCod
     use server::source::{Refusal, SourceError};
     match error {
         SourceError::Unsupported(_) => ErrorCode::Unsupported,
-        SourceError::InvalidInput(_) => ErrorCode::InvalidInput,
+        SourceError::InvalidInput(_) | SourceError::Refused(Refusal::NotAllowed, _) => {
+            ErrorCode::InvalidInput
+        }
         SourceError::Backend(_) => ErrorCode::Internal,
         SourceError::Auth | SourceError::Refused(Refusal::SessionExpired, _) => {
             ErrorCode::SourceAuthExpired
@@ -331,6 +334,14 @@ pub(crate) fn source_error_code(error: &server::source::SourceError) -> ErrorCod
         SourceError::Refused(Refusal::ServiceRefused, _) => ErrorCode::SourceRefused,
         SourceError::Refused(Refusal::Unavailable, _) => ErrorCode::ItemUnavailable,
     }
+}
+
+/// Who a Plex token signs in as, which is the server itself; an error when the server refuses it.
+async fn plex_user(url: &str, token: &str) -> Result<String, ApiError> {
+    server::plex::PlexClient::new(url, token)
+        .ping()
+        .await
+        .map_err(source_error)
 }
 
 impl SourceService {
@@ -525,6 +536,10 @@ impl SourceService {
         if previous.map(|(_, was)| was) != Some(state) {
             self.session.publish_source_status(id, state);
         }
+        // A failed load records no status, so its error can outlast one that never left online.
+        if state == SourceState::Online {
+            self.session.signed_in(id);
+        }
     }
 
     async fn current(&self) -> config::Settings {
@@ -692,6 +707,14 @@ impl SourceService {
                     .access_token
                     .as_deref()
                     .is_some_and(|t| !t.is_empty());
+                if signed_in
+                    && let Some(field) = info
+                        .settings
+                        .iter_mut()
+                        .find(|field| field.key == crate::services::TOKEN)
+                {
+                    field.placeholder = Some(api::schema::Text::key("secret_saved"));
+                }
                 if info.active
                     && signed_in
                     && !server.yt_anonymous
@@ -1076,6 +1099,13 @@ impl SourceService {
                 .server
                 .as_ref()
                 .is_some_and(|server| server.service != saved.service || server.url != saved.url);
+        // Asked before anything is stored, so a refused token leaves no source behind.
+        let user_id = match &secret {
+            Some(token) if service == config::MusicService::Plex => {
+                plex_user(&saved.url, token).await?
+            }
+            _ => "me".to_string(),
+        };
         self.mutate(move |sources| {
             match sources
                 .servers
@@ -1147,7 +1177,7 @@ impl SourceService {
                 .provision_credentials(api::CredentialProvision {
                     server_id: id,
                     secret,
-                    user_id: Some("me".to_string()),
+                    user_id: Some(user_id),
                     browser: None,
                 })
                 .await;
@@ -1184,6 +1214,19 @@ impl SourceService {
             );
         }
         self.config.ensure_unlocked(&config_keys).await?;
+        if service == config::MusicService::Plex
+            && let Some(token) = api::schema::value_of(&values, crate::services::TOKEN)
+            && !token.trim().is_empty()
+        {
+            let token = token.trim();
+            self.provision_credentials(CredentialProvision {
+                server_id: id.to_string(),
+                secret: token.to_string(),
+                user_id: Some(plex_user(&existing.url, token).await?),
+                browser: None,
+            })
+            .await?;
+        }
         if service == config::MusicService::Spotify
             && let Some(key) = api::schema::value_of(&values, crate::services::SOLOIST_KEY)
             && !key.trim().is_empty()
@@ -1249,6 +1292,9 @@ impl SourceService {
             .find(|server| server.id == id)
             .map(|server| server.service);
         let was_active = current.active.server_id() == Some(id);
+        if service.is_none() && !was_active {
+            return Err(ApiError::not_found("no such server"));
+        }
         // Complete Soloist credential and profile cleanup before removing the
         // source row so a cleanup failure stays retryable.
         if service == Some(config::MusicService::Spotify) {
@@ -1292,8 +1338,18 @@ impl SourceService {
     /// comes back out of this service contains it.
     pub async fn provision_credentials(
         &self,
-        provision: CredentialProvision,
+        mut provision: CredentialProvision,
     ) -> Result<SourceInfo, ApiError> {
+        // A bare Plex token is checked, and naming its server tells a renewed one from another account.
+        if provision.user_id.is_none()
+            && let Some(server) = self
+                .snapshot()
+                .await
+                .find_saved_server(&provision.server_id)
+                .filter(|server| server.service == config::MusicService::Plex)
+        {
+            provision.user_id = Some(plex_user(&server.url, &provision.secret).await?);
+        }
         self.store_credentials(provision, None).await
     }
 
@@ -1518,9 +1574,14 @@ impl SourceService {
         }
         #[cfg(target_os = "android")]
         {
-            let (secret, user_id) = crate::android_signin::sign_in(server.service, server.url)
-                .await
-                .map_err(ApiError::internal)?;
+            let device_id = self.snapshot().await.device_id.clone();
+            let (secret, mut user_id) =
+                crate::android_signin::sign_in(server.service, server.url.clone(), &device_id)
+                    .await
+                    .map_err(ApiError::internal)?;
+            if server.service == config::MusicService::Plex {
+                user_id = Some(plex_user(&server.url, &secret).await?);
+            }
             self.provision_credentials(CredentialProvision {
                 server_id: id.to_string(),
                 secret,
@@ -1586,18 +1647,14 @@ impl SourceService {
                     )
                 }
                 config::MusicService::Plex => {
-                    let secret = server::plex::signin::launch_signin_and_extract(SIGNIN_TIMEOUT)
-                        .await
-                        .map_err(ApiError::internal)?;
-                    let machine_id = server::plex::PlexClient::new(&server.url, &secret)
-                        .ping()
-                        .await
-                        .map_err(source_error)?;
-                    let user = if machine_id.is_empty() {
-                        "me".to_string()
-                    } else {
-                        machine_id
-                    };
+                    let secret = server::plex::signin::launch_signin_and_extract(
+                        &server.url,
+                        &self.snapshot().await.device_id,
+                        SIGNIN_TIMEOUT,
+                    )
+                    .await
+                    .map_err(ApiError::internal)?;
+                    let user = plex_user(&server.url, &secret).await?;
                     (secret, user)
                 }
                 _ => {
@@ -1899,6 +1956,16 @@ impl SourceService {
         if announce {
             self.record_status(id, probe, SourceState::Checking);
         }
+        let state = self.ask(id).await?;
+        self.record_status(id, probe, state);
+        if state == SourceState::Offline {
+            self.after_unreachable(id);
+        }
+        Ok(state)
+    }
+
+    /// How `id` answers now, its session recovered first when it can be.
+    async fn ask(&self, id: &str) -> Result<SourceState, ApiError> {
         let seen = self.recovery.epoch();
         let outcome = once_more(
             || async {
@@ -1909,16 +1976,11 @@ impl SourceService {
             || self.recover(id, seen),
         )
         .await?;
-        let state = match outcome {
+        Ok(match outcome {
             AuthOutcome::Valid => SourceState::Online,
             AuthOutcome::Expired => SourceState::AuthExpired,
             AuthOutcome::Unreachable => SourceState::Offline,
-        };
-        self.record_status(id, probe, state);
-        if state == SourceState::Offline {
-            self.after_unreachable(id);
-        }
-        Ok(state)
+        })
     }
 
     pub async fn recovering<T, A>(&self, attempt: impl FnMut() -> A) -> Result<T, ApiError>
@@ -2010,6 +2072,21 @@ impl SourceService {
         self.runtime.spawn(async move {
             if me.needs_internet(&id).await {
                 me.check_network(false).await;
+            }
+        });
+    }
+
+    /// A source refused to play over its sign-in: record that if it says so when asked.
+    /// Any other answer is left out, since recording it would dismiss the playback error.
+    fn after_refused(&self, id: &str) {
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        let id = id.to_string();
+        let probe = self.probes.fetch_add(1, Ordering::Relaxed) + 1;
+        self.runtime.spawn(async move {
+            if let Ok(SourceState::AuthExpired) = me.ask(&id).await {
+                me.record_status(&id, probe, SourceState::AuthExpired);
             }
         });
     }
@@ -2206,27 +2283,27 @@ impl SourceService {
         });
     }
 
-    /// Ask about the internet when playback fails for want of a connection, as a failed request does.
-    pub fn watch_network(self: &Arc<Self>) {
+    /// Ask about the internet or the sign-in when playback fails for want of one, as a failed request does.
+    pub fn watch_playback(self: &Arc<Self>) {
         use tokio::sync::broadcast::error::RecvError;
         let service = self.clone();
         let mut events = self.session.subscribe();
         self.runtime.spawn(async move {
-            let mut failing = false;
+            let mut failed = None;
             loop {
                 match events.recv().await {
                     Ok(ApiEvent::PlayerState(state)) => {
-                        let unreachable = state
-                            .error
-                            .as_ref()
-                            .is_some_and(|error| error.code == ErrorCode::SourceUnreachable);
-                        if unreachable
-                            && !failing
+                        let code = state.error.as_ref().map(|error| error.code);
+                        if code != failed
                             && let Some(id) = service.snapshot().await.active.server_id()
                         {
-                            service.after_unreachable(id);
+                            match code {
+                                Some(ErrorCode::SourceUnreachable) => service.after_unreachable(id),
+                                Some(ErrorCode::SourceAuthExpired) => service.after_refused(id),
+                                _ => {}
+                            }
                         }
-                        failing = unreachable;
+                        failed = code;
                     }
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => break,
@@ -2599,12 +2676,15 @@ fn ytmusic_account(server: &config::MusicServer) -> Vec<String> {
 /// Opens the page a plugin's sign-in sends the person to.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn plugin_browser() -> plugin_host::Opener {
-    std::sync::Arc::new(|url: &str| webbrowser::open(url).map_err(|error| error.to_string()))
+    std::sync::Arc::new(|url: &str| {
+        server::open_url::open_url(url).map_err(|error| error.to_string())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::tests::{test_track, wait_state};
 
     /// The seeded `SAPISID=leftover` session after Google rotated it.
     const RENEWED: &str = "SAPISID=leftover; __Secure-1PSIDTS=fresh";
@@ -2780,7 +2860,10 @@ mod tests {
             Arc::new(NoLibrary),
             player,
             crate::PlaybackServices::default(),
-            Arc::new(|_| Some(crate::session::tests::wav_factory(6))),
+            Arc::new(|track| {
+                let plex = track.id.service() == Some(config::MusicService::Plex);
+                (!plex).then(|| crate::session::tests::wav_factory(6))
+            }),
         );
         config.attach_session(session.clone());
         let sources =
@@ -2816,6 +2899,154 @@ mod tests {
                     .and_then(|server| server.access_token))
             })
             .await
+    }
+
+    /// A Plex server that takes only the token "good".
+    async fn plex_server() -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0u8; 4096];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]).to_lowercase();
+                let (status, body) = match request.contains("x-plex-token: good\r\n") {
+                    true => (200, r#"{"MediaContainer":{"machineIdentifier":"abc"}}"#),
+                    false => (401, ""),
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn a_plex_token_is_checked_before_it_is_stored() {
+        let fixture = signed_in(Arc::new(FakeUpstream::recovering_to(None))).await;
+        let sources = fixture.sources;
+        let url = plex_server().await;
+        let token = |token: &str| api::FieldValue::new(crate::services::TOKEN, token);
+        let draft = |secret: &str| api::SourceDraft {
+            name: "Plex".into(),
+            service: "plex".into(),
+            values: vec![
+                api::FieldValue::new(crate::services::URL, url.clone()),
+                api::FieldValue::new(crate::services::AUTH_METHOD, "manual"),
+            ],
+            secrets: vec![token(secret)],
+            ..Default::default()
+        };
+        let before = sources.snapshot().await.servers.len();
+        let refused = sources.upsert_source(draft("bad")).await.expect_err("bad");
+        assert_eq!(refused.code, ErrorCode::SourceAuthExpired);
+        assert_eq!(sources.snapshot().await.servers.len(), before);
+
+        let id = sources.upsert_source(draft("good")).await.expect("good").id;
+        let stored = async || {
+            let server = fixture.db.load_server(&id).await.unwrap().unwrap();
+            (server.access_token, server.user_id)
+        };
+        let good = (Some("good".to_string()), Some("abc".to_string()));
+        assert_eq!(stored().await, good);
+
+        assert!(
+            sources
+                .set_source_settings(&id, vec![token("bad")])
+                .await
+                .is_err()
+        );
+        assert_eq!(stored().await, good);
+        // As `kopuzctl source token` sends it, with no account named.
+        let bare = |secret: &str| CredentialProvision {
+            server_id: id.clone(),
+            secret: secret.into(),
+            user_id: None,
+            browser: None,
+        };
+        let refused = sources.provision_credentials(bare("bad")).await;
+        assert_eq!(refused.expect_err("bad").code, ErrorCode::SourceAuthExpired);
+        assert_eq!(stored().await, good);
+        sources.provision_credentials(bare("good")).await.unwrap();
+        assert_eq!(stored().await, good, "the same server is the same account");
+
+        sources.clear_credentials(&id).await.unwrap();
+        let info = sources
+            .set_source_settings(&id, vec![token(" good ")])
+            .await
+            .unwrap();
+        assert!(info.authenticated);
+        assert_eq!(stored().await, good);
+
+        sources.delete_source(&id).await.unwrap();
+        let again = sources.delete_source(&id).await.expect_err("gone");
+        assert_eq!(again.code, ErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn signing_in_again_clears_a_failure_over_the_old_sign_in() {
+        let fixture = signed_in(Arc::new(FakeUpstream::default())).await;
+        let sources = &fixture.sources;
+        let session = &sources.session;
+        let draft = api::SourceDraft {
+            name: "Plex".into(),
+            service: "plex".into(),
+            values: vec![
+                api::FieldValue::new(crate::services::URL, plex_server().await),
+                api::FieldValue::new(crate::services::AUTH_METHOD, "manual"),
+            ],
+            secrets: vec![api::FieldValue::new(crate::services::TOKEN, "good")],
+            ..Default::default()
+        };
+        let id = sources.upsert_source(draft).await.expect("plex").id;
+        let sign_in = async |secret: &str| {
+            let provision = CredentialProvision {
+                server_id: id.clone(),
+                secret: secret.into(),
+                user_id: Some("abc".into()),
+                browser: None,
+            };
+            let stored = sources.provision_credentials(provision).await;
+            stored.expect("stored");
+        };
+        sign_in("revoked").await;
+        sources.switch_source(&id).await.expect("switch");
+        sources.watch_active(session.sources_watch());
+        let online = async {
+            while sources.status(&id) != Some(SourceState::Online) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let limit = Duration::from_secs(10);
+        tokio::time::timeout(limit, online).await.expect("online");
+
+        let mut track = test_track(&"song".to_string());
+        track.id = reader::TrackId::Server {
+            service: config::MusicService::Plex,
+            item_id: "1".into(),
+        };
+        let queue = db::QueueSnapshot {
+            version: 1,
+            queue: vec![track],
+            ..Default::default()
+        };
+        session.restore_queue(queue).await.expect("queue");
+        let play = session.player_command(api::PlayerCommand::Play).await;
+        play.expect("play");
+        let api = crate::LocalApi::new(session.clone());
+        let failed = wait_state(&api, "the refusal", |state| state.error.is_some()).await;
+        let code = failed.error.map(|error| error.code);
+        assert_eq!(code, Some(ErrorCode::SourceAuthExpired));
+        assert_eq!(sources.status(&id), Some(SourceState::Online));
+
+        sign_in("good").await;
+        wait_state(&api, "the failure to go", |state| state.error.is_none()).await;
     }
 
     #[tokio::test]
@@ -3348,6 +3579,60 @@ mod tests {
             1,
             "not probed again without a recovered session"
         );
+    }
+
+    #[tokio::test]
+    async fn a_track_refused_over_the_sign_in_marks_the_source() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(None));
+        let script = [AuthOutcome::Valid, AuthOutcome::Valid, AuthOutcome::Expired];
+        upstream.validations.lock().expect("script").extend(script);
+        let fixture = signed_in(upstream.clone()).await;
+        let sources = &fixture.sources;
+        sources.watch_playback();
+        sources.validate_source("yt").await.expect("probe");
+        let mut events = sources.session.subscribe();
+        let refused = api::ErrorBody {
+            code: ErrorCode::SourceAuthExpired,
+            message: "signed out".into(),
+            reason: None,
+        };
+        let refuse = || {
+            for error in [Some(refused.clone()), None] {
+                let state = api::PlayerState {
+                    error,
+                    ..Default::default()
+                };
+                let event = ApiEvent::PlayerState(Box::new(state));
+                sources.session.emit_event(event);
+            }
+        };
+
+        refuse();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while upstream.validations.lock().expect("script").len() > 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the source is asked");
+        assert_eq!(sources.status("yt"), Some(SourceState::Online));
+
+        refuse();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let event = events.recv().await.expect("event");
+                if let ApiEvent::SourceStatus {
+                    state: SourceState::AuthExpired,
+                    ..
+                } = event
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the source is marked");
+        assert_eq!(sources.status("yt"), Some(SourceState::AuthExpired));
     }
 
     #[tokio::test]

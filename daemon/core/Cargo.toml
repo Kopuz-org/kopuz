@@ -23,7 +23,6 @@ hub-proto = { workspace = true }
 rustls = { workspace = true }
 discord-presence = { workspace = true }
 scrobble = { workspace = true }
-webbrowser = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
 uuid = { workspace = true }
@@ -47,6 +46,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 directories = { workspace = true }
 tempfile = { workspace = true }
+urlencoding = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 libc = { workspace = true }

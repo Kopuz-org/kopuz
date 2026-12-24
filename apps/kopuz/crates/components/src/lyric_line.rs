@@ -1,4 +1,4 @@
-//! One line of synced lyrics: its colouring, its karaoke fill or interlude bar, and the seek its click asks for.
+//! One line of synced lyrics: its colouring, its karaoke fill or interlude dots, and the seek its click asks for.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -7,11 +7,13 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, App, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, ease_out_quint, px, relative, rems,
+    Animation, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ease_out_quint, px, relative, rems,
 };
 
+use crate::bidi::wrapped;
+use crate::motion::MotionExt as _;
 use crate::{KaraokeText, Syllable, motion};
 
 // A background line is quieter than a main one even once it is lit.
@@ -80,7 +82,7 @@ enum Body {
     Words,
     /// Per-syllable fills and glows over the line's text.
     Karaoke(Vec<Syllable>),
-    /// An instrumental stretch: a bar that fills over it, 0..1.
+    /// An instrumental stretch: dots that fill over it, 0..1.
     Interlude(f32),
 }
 
@@ -346,19 +348,20 @@ impl RenderOnce for LyricLine {
                 } else {
                     resting_ink(rest, backdrop, UNSUNG, DIM_RATIO)
                 };
-                body.child(KaraokeText::new(self.text, sung.alpha(tint), unsung, fills))
+                let lit = sung.alpha(tint);
+                body.child(KaraokeText::line(self.text, lit, unsung, fills))
                     .children(reading)
             }
             Body::Karaoke(_) | Body::Words => match blur {
                 Some(radius) => body
                     .child(blurred(self.text, base, hover, radius, group))
                     .children(reading),
-                None => body.child(self.text).children(reading),
+                None => body.child(wrapped(self.text)).children(reading),
             },
         };
         match motion::span(LIGHT_UP, cx).filter(|_| lit) {
             Some(duration) => row
-                .with_animation(
+                .with_motion(
                     ("lyric-lit", self.index),
                     Animation::new(duration).with_easing(ease_out_quint()),
                     |row, delta| row.opacity(LIGHT_FROM + (1. - LIGHT_FROM) * delta),
@@ -401,7 +404,7 @@ fn blurred(
             div()
                 .text_color(ink.alpha(ink.a * BLUR_CENTRE))
                 .group_hover(group.clone(), move |style| style.text_color(hover))
-                .child(text.clone()),
+                .child(wrapped(text.clone())),
         )
         .children(copies.map(move |(x, y, ring)| {
             div()
@@ -411,7 +414,7 @@ fn blurred(
                 .w_full()
                 .text_color(ring)
                 .group_hover(group.clone(), |style| style.opacity(0.))
-                .child(text.clone())
+                .child(wrapped(text.clone()))
         }))
 }
 

@@ -126,6 +126,9 @@ pub struct Home {
     // One scroller per shelf, kept across rebuilds so new data does not throw a row back to its start.
     scroll: HashMap<&'static str, ScrollHandle>,
     page: ScrollHandle,
+    // Where each shelf landed, so off-screen shelves stand in as spacers on scroll.
+    windowed: components::scroll::Windowed,
+    last_layout: (u32, bool),
     // The catalog section, and the source and page it was built for.
     catalog: Option<(String, CatalogViews)>,
     // The feed Home last claimed the opening line of.
@@ -230,7 +233,8 @@ impl Home {
         });
         let genre = cx.new(|cx| {
             Query::new(
-                &[Table::Tracks],
+                // Play counts pick the genre, and a play is announced as `Recents`.
+                &[Table::Tracks, Table::Recents],
                 |client| async move { client.top_genre().await },
                 cx,
             )
@@ -265,6 +269,7 @@ impl Home {
             }),
         ];
 
+        let page = ScrollHandle::default();
         Self {
             albums,
             recently_added,
@@ -283,7 +288,9 @@ impl Home {
                 .iter()
                 .map(|name| (*name, ScrollHandle::default()))
                 .collect(),
-            page: ScrollHandle::default(),
+            windowed: components::scroll::Windowed::new(page.clone()),
+            page,
+            last_layout: (0, false),
             catalog: None,
             handed: None,
             seed: seed(),
@@ -351,6 +358,7 @@ impl Home {
             self.hero_album = hero_album.clone();
             point_hero(&self.hero_tracks, hero_album, cx);
         }
+        self.windowed.clear();
         cx.notify();
     }
 
@@ -478,6 +486,10 @@ impl Render for Home {
             layout.ui.hero_height,
             layout.ui.listen_now_style == ListenNowStyle::List,
         );
+        if (hero_height, listed) != self.last_layout {
+            self.last_layout = (hero_height, listed);
+            self.windowed.clear();
+        }
         // Keys fetched for another album leave the heart off until this one's arrive.
         let hero_keys = match self.hero_tracks.read(cx).value() {
             Some((album, keys)) if *album == self.hero_album => keys.clone(),
@@ -486,35 +498,37 @@ impl Render for Home {
         let mut rows: Vec<AnyElement> = Vec::with_capacity(arranged.len());
         // The chips head For you, or the feed where For you is not shown, whichever comes first.
         let mut chips = catalog.as_ref().map(|views| views.chips.clone());
-        let headed = |chips: &mut Option<AnyView>, row: AnyElement| match chips.take() {
-            Some(chips) => v_flex().child(chips).child(row).into_any_element(),
-            None => row,
-        };
+        let windowed = self.windowed.clone();
         for row in &arranged {
             let drawn: Option<AnyElement> = match row.drawn {
                 None => None,
-                Some(Drawn::Catalog) => catalog
-                    .as_ref()
-                    .map(|views| headed(&mut chips, views.feed.clone().into_any_element())),
+                Some(Drawn::Catalog) => catalog.as_ref().map(|views| {
+                    let feed = views.feed.clone().into_any_element();
+                    match chips.take() {
+                        Some(chips) => v_flex().child(chips).child(feed).into_any_element(),
+                        None => feed,
+                    }
+                }),
                 Some(Drawn::Shelf(index)) => {
                     let shelf = &self.shelves[index];
+                    let row_chips = (shelf.name == "for_you").then(|| chips.take()).flatten();
                     let handle = self.scroll.get(shelf.name).cloned().unwrap_or_default();
-                    // A ranking is a list and a shelf is a row; `Form` is what says which a name gets.
-                    Some(match shelf.form {
-                        data::Form::Featured => hero::hero(
-                            hero::Hero {
-                                tile: shelf.tiles.first(),
-                                height: hero_height,
-                                keys: &hero_keys,
-                                editing,
-                            },
-                            window,
-                            cx,
-                        ),
-                        data::Form::Ranked => ranked::ranked(shelf, cx),
-                        _ if shelf.name == "for_you" => headed(
-                            &mut chips,
-                            for_you::row(
+                    let build = |window: &mut Window, cx: &mut Context<Self>| {
+                        let shelf = &self.shelves[index];
+                        // A ranking is a list and a shelf is a row; `Form` is what says which a name gets.
+                        let body = match shelf.form {
+                            data::Form::Featured => hero::hero(
+                                hero::Hero {
+                                    tile: shelf.tiles.first(),
+                                    height: hero_height,
+                                    keys: &hero_keys,
+                                    editing,
+                                },
+                                window,
+                                cx,
+                            ),
+                            data::Form::Ranked => ranked::ranked(shelf, cx),
+                            _ if shelf.name == "for_you" => for_you::row(
                                 shelf,
                                 &shared,
                                 &self.for_you_last,
@@ -523,11 +537,19 @@ impl Render for Home {
                                 window,
                                 cx,
                             ),
-                        ),
-                        _ if shelf.name == "listen_now" && listed => {
-                            shelf::rows(shelf, &shared.now, window, cx)
+                            _ if shelf.name == "listen_now" && listed => {
+                                shelf::rows(shelf, &shared.now, window, cx)
+                            }
+                            _ => shelf::shelf(shelf, &handle, &shared.now, cards::tile_size(cx)),
+                        };
+                        match row_chips {
+                            Some(chips) => v_flex().child(chips).child(body).into_any_element(),
+                            None => body,
                         }
-                        _ => shelf::shelf(shelf, &handle, &shared.now, cards::tile_size(cx)),
+                    };
+                    Some(match editing {
+                        true => build(window, cx),
+                        false => windowed.section(shelf.name, window, cx, build),
                     })
                 }
             };

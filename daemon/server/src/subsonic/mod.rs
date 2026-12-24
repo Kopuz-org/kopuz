@@ -1,6 +1,5 @@
 //! Subsonic and OpenSubsonic REST API client.
 
-pub mod smart_playlist;
 pub mod stats;
 
 use std::time::Duration;
@@ -12,7 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::OnceCell;
 
-use crate::source::{MixBasis, SourceError};
+use crate::source::{MixBasis, Refusal, SourceError};
 
 const SUBSONIC_API_VERSION: &str = "1.16.1";
 const CLIENT_NAME: &str = "kopuz";
@@ -221,8 +220,6 @@ pub struct SubsonicPlaylist {
     pub id: String,
     pub name: String,
     pub cover_art: Option<String>,
-    #[serde(default)]
-    pub created: Option<String>,
 }
 
 /// Songs like a seed, and which kind of lookup found them.
@@ -501,35 +498,6 @@ pub struct SubsonicRadioStation {
     pub name: String,
     pub stream_url: String,
     pub home_page_url: Option<String>,
-    #[serde(default)]
-    pub cover_art: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubsonicShare {
-    pub id: String,
-    pub url: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub expires: Option<String>,
-    #[serde(default)]
-    pub visit_count: Option<u64>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SharesContainer {
-    #[serde(default)]
-    share: Vec<SubsonicShare>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SharesData {
-    #[serde(default)]
-    shares: Option<SharesContainer>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1183,71 +1151,6 @@ impl SubsonicClient {
         self.stream_url_for_quality(item_id, StreamQuality::High)
     }
 
-    pub fn stream_url_with_transcode(
-        &self,
-        item_id: &str,
-        format: Option<&str>,
-        max_bit_rate: Option<u32>,
-    ) -> Result<String, SourceError> {
-        let mut url =
-            reqwest::Url::parse(&format!("{}/rest/stream.view", self.base_url)).map_err(|_| {
-                SourceError::InvalidInput(format!("invalid Subsonic base URL '{}'", self.base_url))
-            })?;
-        {
-            let mut pairs = url.query_pairs_mut();
-            for (key, value) in self.auth_params() {
-                pairs.append_pair(&key, &value);
-            }
-            pairs.append_pair("id", item_id);
-            if !self.bandcamp {
-                if let Some(fmt) = format.filter(|s| !s.trim().is_empty()) {
-                    pairs.append_pair("format", fmt.trim());
-                }
-                if let Some(kbps) = max_bit_rate.filter(|&k| k > 0) {
-                    pairs.append_pair("maxBitRate", &kbps.to_string());
-                }
-            }
-        }
-        Ok(url.to_string())
-    }
-
-    /// Create a public share link on the Subsonic/Navidrome server (`createShare.view`).
-    pub async fn create_share(
-        &self,
-        item_ids: &[String],
-        description: Option<&str>,
-        expires_ms: Option<u64>,
-    ) -> Result<Option<SubsonicShare>, SourceError> {
-        let mut params: Vec<(String, String)> = item_ids
-            .iter()
-            .map(|id| ("id".to_string(), id.clone()))
-            .collect();
-        if let Some(desc) = description.filter(|s| !s.trim().is_empty()) {
-            params.push(("description".to_string(), desc.trim().to_string()));
-        }
-        if let Some(exp) = expires_ms {
-            params.push(("expires".to_string(), exp.to_string()));
-        }
-        let data = self.call::<SharesData>("createShare.view", params).await?;
-        Ok(data.shares.and_then(|c| c.share.into_iter().next()))
-    }
-
-    /// List existing public share links (`getShares.view`).
-    pub async fn get_shares(&self) -> Result<Vec<SubsonicShare>, SourceError> {
-        let data = self.call::<SharesData>("getShares.view", vec![]).await?;
-        Ok(data.shares.map(|c| c.share).unwrap_or_default())
-    }
-
-    /// Delete a public share link (`deleteShare.view`).
-    pub async fn delete_share(&self, share_id: &str) -> Result<(), SourceError> {
-        self.call::<EmptyData>(
-            "deleteShare.view",
-            vec![("id".to_string(), share_id.to_string())],
-        )
-        .await
-        .map(|_| ())
-    }
-
     pub fn stream_url_for_quality(
         &self,
         item_id: &str,
@@ -1550,13 +1453,23 @@ fn unwrap_response<T>(parsed: SubsonicEnvelope<T>) -> Result<SubsonicResponse<T>
     }
 }
 
+/// The error in the body of a call answered with something other than its envelope, such as a stream.
+pub(crate) fn refusal(body: &str) -> Option<SourceError> {
+    let parsed: SubsonicEnvelope<EmptyData> = serde_json::from_str(body).ok()?;
+    unwrap_response(parsed).err()
+}
+
 /// How an error the server answered with begins, as opposed to a request that got no answer.
 const ENVELOPE_FAILED: &str = "Subsonic request failed (";
 
-/// 40 is wrong credentials, 44 an invalid API key (OpenSubsonic) and 50 an account not allowed to do it.
+/// 40 is wrong credentials and 44 an invalid API key (OpenSubsonic). 50 is one call the account may not make, such as an edit of a smart playlist; its sign-in is fine.
 fn envelope_error(code: i32, message: &str) -> SourceError {
     match code {
-        40 | 44 | 50 => SourceError::Auth,
+        40 | 44 => SourceError::Auth,
+        50 => SourceError::Refused(
+            Refusal::NotAllowed,
+            format!("the server does not let this account do that ({message})"),
+        ),
         _ => SourceError::Backend(format!("{ENVELOPE_FAILED}{code}): {message}")),
     }
 }
@@ -1663,9 +1576,13 @@ mod tests {
 
     #[test]
     fn only_a_credential_code_is_an_auth_failure() {
-        for code in [40, 44, 50] {
+        for code in [40, 44] {
             assert_eq!(envelope_error(code, "m"), SourceError::Auth, "{code}");
         }
+        assert!(matches!(
+            envelope_error(50, "m"),
+            SourceError::Refused(Refusal::NotAllowed, _)
+        ));
         for code in [0, 10, 30, 41, 70] {
             assert!(
                 matches!(envelope_error(code, "m"), SourceError::Backend(_)),

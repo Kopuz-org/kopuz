@@ -111,6 +111,7 @@ enum Item {
     Download(ToggleAct),
     Delete(Act),
     Share(Act),
+    KopuzLink(Act),
     Artist(Option<String>),
     Extra(AnyElement),
 }
@@ -225,6 +226,15 @@ impl DetailActions {
 
     pub fn share(mut self, share: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.items.push(Item::Share(Rc::new(share)));
+        self
+    }
+
+    /// Copy a link that opens on any source.
+    pub fn kopuz_link(
+        mut self,
+        copy: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.items.push(Item::KopuzLink(Rc::new(copy)));
         self
     }
 
@@ -347,6 +357,10 @@ impl RenderOnce for DetailActions {
                 Item::Share(share) => small("share", icons::SHARE)
                     .tooltip(t("share"))
                     .on_click(move |event, window, cx| share(event, window, cx))
+                    .into_any_element(),
+                Item::KopuzLink(copy) => small("kopuz-link", icons::LINK)
+                    .tooltip(t("copy_kopuz_link"))
+                    .on_click(move |event, window, cx| copy(event, window, cx))
                     .into_any_element(),
                 Item::Artist(key) => match key {
                     Some(key) => small("artist", icons::MIC)

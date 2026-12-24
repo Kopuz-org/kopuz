@@ -23,6 +23,10 @@ use crate::style;
 #[derive(Debug, Clone)]
 pub struct FieldChanged(pub FieldValue);
 
+/// A box was typed in, ahead of the answer it gives once left; what was said about its old text no longer holds.
+#[derive(Debug, Clone)]
+pub struct FieldTyped;
+
 /// A form over daemon-supplied fields; a text box answers when it blurs or Enter is pressed, never per keystroke.
 pub struct SchemaForm {
     specs: Vec<FieldSpec>,
@@ -34,6 +38,8 @@ pub struct SchemaForm {
     locked: Vec<String>,
     // Secret keys the daemon already holds a value for, since a secret never comes back to prefill.
     saved: Vec<String>,
+    // What the fields sit under in Settings, whose search then reaches them; none anywhere else.
+    headings: Vec<SharedString>,
 }
 
 /// A text box and what it was built for, so a respec that leaves its field alone keeps the box, its caret and its typing.
@@ -51,6 +57,8 @@ impl Held {
 }
 
 impl EventEmitter<FieldChanged> for SchemaForm {}
+
+impl EventEmitter<FieldTyped> for SchemaForm {}
 
 /// Whether a field is typed into, which is what gets a box.
 fn typed(spec: &FieldSpec) -> bool {
@@ -75,6 +83,7 @@ impl SchemaForm {
             problems: Vec::new(),
             locked: Vec::new(),
             saved: Vec::new(),
+            headings: Vec::new(),
         }
     }
 
@@ -137,19 +146,27 @@ impl SchemaForm {
             let placeholder = spec.placeholder.as_ref().map(text).unwrap_or_default();
             let secret = matches!(spec.kind, FieldKind::Secret);
             let state = cx.new(|cx| {
-                let state = InputState::new(window, cx).placeholder(placeholder);
+                let state = InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .masked(secret);
                 // A secret is write-only, so its stored value never comes back to prefill.
                 match secret {
                     true => state,
                     false => state.default_value(initial),
                 }
             });
-            let subscription = cx.subscribe(&state, move |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    let value = state.read(cx).value().to_string();
-                    this.answer(&key, value, cx);
-                }
-            });
+            let subscription =
+                cx.subscribe(
+                    &state,
+                    move |this, state, event: &InputEvent, cx| match event {
+                        InputEvent::Change => this.typed(&key, cx),
+                        InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                            let value = state.read(cx).value().to_string();
+                            this.answer(&key, value, cx);
+                        }
+                        InputEvent::Focus => {}
+                    },
+                );
             self.inputs.insert(
                 spec.key.clone(),
                 Held {
@@ -270,6 +287,13 @@ impl SchemaForm {
         cx.notify();
     }
 
+    fn typed(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.problems
+            .retain(|problem| problem.field.as_deref() != Some(key));
+        cx.notify();
+        cx.emit(FieldTyped);
+    }
+
     fn answer(&mut self, key: &str, value: String, cx: &mut Context<Self>) {
         if self.values.get(key).is_some_and(|held| held == &value) {
             return;
@@ -292,6 +316,28 @@ impl SchemaForm {
                 .get(&condition.key)
                 .is_some_and(|value| value == &condition.value)
         })
+    }
+
+    /// Follow the Settings search, which finds every field by one of `headings` and each by its own text.
+    pub fn follow_search(&mut self, headings: Vec<SharedString>) {
+        self.headings = headings;
+    }
+
+    /// Whether the search leaves any field to draw.
+    pub fn is_found(&self, cx: &App) -> bool {
+        self.specs
+            .iter()
+            .any(|spec| self.is_visible(spec) && self.finds(spec, cx))
+    }
+
+    fn finds(&self, spec: &FieldSpec, cx: &App) -> bool {
+        if self.headings.is_empty() {
+            return true;
+        }
+        let mut lines = self.headings.clone();
+        lines.push(text(&spec.label));
+        lines.extend(spec.section.iter().chain(&spec.help).map(text));
+        crate::settings::finds(&lines, cx)
     }
 
     fn problem_for(&self, key: &str) -> Option<SharedString> {
@@ -538,7 +584,7 @@ impl Render for SchemaForm {
         let mut section: Option<SharedString> = None;
         let mut rows = Vec::new();
         for spec in self.specs.clone() {
-            if !self.is_visible(&spec) {
+            if !self.is_visible(&spec) || !self.finds(&spec, cx) {
                 continue;
             }
             let heading = spec.section.as_ref().map(text);
@@ -593,6 +639,62 @@ mod tests {
             config_key: Some("music_folders".into()),
             show_when: None,
         }
+    }
+
+    fn init(cx: &mut gpui_kit::TestAppContext) {
+        // The link talks to its tokio runtime from another thread, which the test scheduler refuses by default.
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let nowhere = link::Address::Socket("/nonexistent/kopuz.sock".into());
+            link::init(nowhere, false, cx).expect("an unconnected link");
+            store::init(cx);
+            theme::apply_named("default", None, cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_settings_search_reaches_a_field_by_its_text_or_its_heading(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        init(cx);
+        let (form, cx) =
+            cx.add_window_view(|window, cx| SchemaForm::new(vec![folders(&[])], window, cx));
+        let found = |query: &str, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| crate::settings::set_query(query, cx));
+            form.read_with(cx, |form, cx| form.is_found(cx))
+        };
+        assert!(found("badge", cx), "a form elsewhere ignores the search");
+        form.update(cx, |form, _| form.follow_search(vec!["Discord".into()]));
+        assert!(!found("badge", cx));
+        assert!(found("folder", cx));
+        assert!(found("discord", cx));
+    }
+
+    #[gpui_kit::test]
+    fn typing_in_a_field_drops_what_was_wrong_with_it(cx: &mut gpui_kit::TestAppContext) {
+        let secret = |key: &str| FieldSpec {
+            key: key.into(),
+            kind: FieldKind::Secret,
+            ..folders(&[])
+        };
+        let problem = |field: &str| Problem {
+            field: Some(field.into()),
+            label: Text::literal("Needed"),
+        };
+        init(cx);
+        let (form, cx) = cx.add_window_view(|window, cx| {
+            let mut form = SchemaForm::new(vec![secret("token"), secret("key")], window, cx);
+            form.set_problems(vec![problem("token"), problem("key")], cx);
+            form
+        });
+        let token = form.read_with(cx, |form, _| form.inputs["token"].state.clone());
+        cx.update(|window, cx| token.update(cx, |state, cx| state.focus(window, cx)));
+        cx.simulate_input("abc");
+        form.read_with(cx, |form, _| {
+            assert!(form.problem_for("token").is_none());
+            assert!(form.problem_for("key").is_some());
+        });
     }
 
     #[gpui_kit::test]

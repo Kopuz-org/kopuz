@@ -1,14 +1,17 @@
 //! The mini player's own window: a layer-shell overlay where the compositor offers one, else a small window.
 
-use components::style;
-use gpui_kit::component::{ActiveTheme as _, Root};
+use std::time::Duration;
+
+use components::{focus, style};
+use gpui_kit::component::{ActiveTheme as _, Root, window_paddings};
 #[cfg(target_os = "linux")]
 use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Global,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Render, Size, Styled, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowDecorations, WindowKind, WindowOptions, div, point, px, size,
+    PlatformDisplay, Point, Render, Size, Styled, Subscription, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowKind,
+    WindowOptions, div, point, px, size,
 };
 use store::Chrome;
 
@@ -19,6 +22,8 @@ const WIDTH: Pixels = px(380.);
 const HEIGHT: Pixels = px(148.);
 const EXPANDED_HEIGHT: Pixels = px(380.);
 const DRAG_STRIP: Pixels = px(10.);
+const REACHABLE: Size<Pixels> = size(px(120.), px(40.));
+const MOVE_SETTLES: Duration = Duration::from_millis(300);
 // How far the overlay sits from the corner it is anchored to.
 #[cfg(target_os = "linux")]
 const MARGIN: Pixels = px(24.);
@@ -39,6 +44,8 @@ pub struct MiniWindow {
     player: Entity<NowPlaying>,
     frameless: bool,
     focus: FocusHandle,
+    moved: store::Debounce,
+    _bounds: Subscription,
 }
 
 impl MiniWindow {
@@ -49,6 +56,13 @@ impl MiniWindow {
             player: cx.new(|cx| NowPlaying::mini(window, cx)),
             frameless,
             focus,
+            moved: store::Debounce::default(),
+            // Quitting from the tray closes no window, so where it sits is noted as it moves.
+            _bounds: cx.observe_window_bounds(window, |this, window, cx| {
+                let place = Place::of(window, cx);
+                this.moved
+                    .run(MOVE_SETTLES, cx, move |_, cx| place.remember(cx));
+            }),
         }
     }
 }
@@ -57,7 +71,7 @@ impl Render for MiniWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The app-wide shortcuts are bound in the main window's context; wearing it here lets them
         // reach their handlers from this window too.
-        div()
+        focus::watch(div())
             .id("mini-window")
             .track_focus(&self.focus)
             .key_context("Shell")
@@ -85,6 +99,37 @@ impl Render for MiniWindow {
     }
 }
 
+/// Where the mini player sits, and its display when the origin is counted from that.
+struct Place {
+    origin: Point<Pixels>,
+    display: Option<[u8; 16]>,
+}
+
+impl Place {
+    fn of(window: &Window, cx: &App) -> Self {
+        Self {
+            origin: window.bounds().origin,
+            // Elsewhere the origin covers every display, or the compositor places the window.
+            display: cfg!(target_os = "macos")
+                .then(|| window.display(cx))
+                .flatten()
+                .and_then(|display| uuid(display.as_ref())),
+        }
+    }
+
+    fn remember(self, cx: &mut App) {
+        store::LayoutModel::edit(cx, move |layout| {
+            layout.window.mini_x = Some(f32::from(self.origin.x));
+            layout.window.mini_y = Some(f32::from(self.origin.y));
+            layout.window.mini_display = self.display;
+        });
+    }
+}
+
+fn uuid(display: &dyn PlatformDisplay) -> Option<[u8; 16]> {
+    display.uuid().ok().map(|uuid| uuid.into_bytes())
+}
+
 fn drag_strip() -> impl IntoElement {
     div()
         .id("mini-drag")
@@ -107,8 +152,13 @@ pub(crate) fn resize_mini(window: &mut Window, expanded: bool, cx: &App) {
     if mini_window(cx).is_none_or(|h| h.window_id() != window.window_handle().window_id()) {
         return;
     }
-    let target = size(WIDTH, if expanded { EXPANDED_HEIGHT } else { HEIGHT });
-    window.resize(target);
+    let height = if expanded { EXPANDED_HEIGHT } else { HEIGHT };
+    // The window is resized with its shadow, which the toolkit draws inside it on Linux.
+    let shadow = window_paddings(window);
+    window.resize(size(
+        WIDTH + shadow.left + shadow.right,
+        height + shadow.top + shadow.bottom,
+    ));
 }
 
 fn options(kind: WindowKind, bounds: Bounds<Pixels>, frameless: bool) -> WindowOptions {
@@ -153,35 +203,42 @@ fn overlay() -> WindowKind {
     }
 }
 
+/// Whether enough of the window is on the display to see it and drag it back.
+fn reachable(window: &Bounds<Pixels>, display: &Bounds<Pixels>) -> bool {
+    let shown = window.intersect(display).size;
+    shown.width >= REACHABLE.width && shown.height >= REACHABLE.height
+}
+
 fn open_window(kind: WindowKind, frameless: bool, cx: &mut App) -> Option<AnyWindowHandle> {
     let saved = store::layout(cx).window;
     let mini_size = dimensions();
-    let saved_origin = saved
+    let displays = cx.displays();
+    let home = saved.mini_display.and_then(|id| {
+        let mut displays = displays.iter();
+        displays.find(|display| uuid(display.as_ref()) == Some(id))
+    });
+    let saved_place = saved
         .mini_x
         .zip(saved.mini_y)
-        .map(|(x, y)| point(px(x), px(y)))
-        .filter(|origin| {
-            let candidate = Bounds {
-                origin: *origin,
-                size: mini_size,
-            };
-            let displays = cx.displays();
-            displays.is_empty() || displays.iter().any(|d| d.bounds().intersects(&candidate))
+        .map(|(x, y)| Bounds::new(point(px(x), px(y)), mini_size))
+        .filter(|place| match saved.mini_display {
+            Some(_) => home.is_some_and(|home| reachable(place, &home.bounds())),
+            None => {
+                displays.is_empty()
+                    || displays
+                        .iter()
+                        .any(|display| reachable(place, &display.bounds()))
+            }
         });
-    let bounds = match saved_origin {
-        Some(origin) => Bounds {
-            origin,
-            size: mini_size,
-        },
-        None => Bounds::centered(None, mini_size, cx),
+    let display_id = home.map(|home| home.id());
+    let bounds = saved_place.unwrap_or_else(|| Bounds::centered(display_id, mini_size, cx));
+    let options = WindowOptions {
+        display_id,
+        ..options(kind, bounds, frameless)
     };
-    cx.open_window(options(kind, bounds, frameless), |window, cx| {
+    cx.open_window(options, |window, cx| {
         window.on_window_should_close(cx, |window, cx| {
-            let pos = window.bounds().origin;
-            store::LayoutModel::edit(cx, move |layout| {
-                layout.window.mini_x = Some(f32::from(pos.x));
-                layout.window.mini_y = Some(f32::from(pos.y));
-            });
+            Place::of(window, cx).remember(cx);
             cx.defer(restore_main);
             true
         });
@@ -239,11 +296,7 @@ pub fn close_mini(cx: &mut App) {
         // The restore button runs inside the mini window's own update, where GPUI cannot reach that window.
         cx.defer(move |cx| {
             if let Err(error) = handle.update(cx, |_, window, cx| {
-                let pos = window.bounds().origin;
-                store::LayoutModel::edit(cx, move |layout| {
-                    layout.window.mini_x = Some(f32::from(pos.x));
-                    layout.window.mini_y = Some(f32::from(pos.y));
-                });
+                Place::of(window, cx).remember(cx);
                 window.remove_window();
             }) {
                 tracing::warn!(%error, "could not close the mini player window");
@@ -286,5 +339,24 @@ pub fn toggle_mini(cx: &mut App) {
         close_mini(cx);
     } else {
         open_mini(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_place_counts_only_when_enough_of_the_window_shows() {
+        let display = Bounds::new(point(px(0.), px(0.)), size(px(1600.), px(1000.)));
+        let at = |x: f32, y: f32| {
+            let window = Bounds::new(point(px(x), px(y)), dimensions());
+            reachable(&window, &display)
+        };
+        assert!(at(700., 320.));
+        assert!(at(1480., 960.));
+        assert!(!at(1590., 990.));
+        assert!(!at(-300., 100.));
+        assert!(!at(5000., 5000.));
     }
 }

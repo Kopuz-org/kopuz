@@ -114,7 +114,9 @@ impl Route {
     pub fn redirect(self) -> Route {
         match self {
             // The listings are facets of one library now.
-            Route::Albums | Route::Artists | Route::Playlists => Route::Library,
+            Route::Albums => Route::LibraryView("f=albums".into()),
+            Route::Artists => Route::LibraryView("f=artists".into()),
+            Route::Playlists => Route::LibraryView("f=playlists".into()),
             // Search and Discover are one destination; two keys would cache two of it.
             Route::Search => Route::Discover,
             other => other,
@@ -232,6 +234,14 @@ impl Route {
     }
 }
 
+/// Where `route` lands: the library asked for by name alone opens as it was `left`.
+fn landing(route: Route, left: Option<&str>) -> Route {
+    match (route.redirect(), left) {
+        (Route::Library, Some(view)) => Route::LibraryView(view.to_string().into()),
+        (route, _) => route,
+    }
+}
+
 /// Where a destination the bar does not show is lit instead.
 pub fn parent_destination(name: &str) -> Option<&'static str> {
     match name {
@@ -286,7 +296,7 @@ impl Navigator {
             .or_else(|| Route::destination(&crate::layout(cx).nav.start))
             .unwrap_or(Route::Home);
         Self {
-            current: asked.clone().redirect(),
+            current: landing(asked.clone(), crate::layout(cx).library_view.as_deref()),
             from: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -323,7 +333,7 @@ impl Navigator {
 
     pub fn go(&mut self, route: Route, cx: &mut Context<Self>) {
         let intent = route.intent();
-        let route = route.redirect();
+        let route = landing(route, crate::layout(cx).library_view.as_deref());
         if route == self.current {
             // A redirected route still says what it wanted, even when it lands where it already is.
             if self.intent != intent {
@@ -483,12 +493,30 @@ mod tests {
 
     #[test]
     fn a_route_that_is_no_longer_a_place_lands_somewhere() {
-        for route in [Route::Albums, Route::Artists] {
-            assert_eq!(route.redirect(), Route::Library);
+        for (route, facet) in [
+            (Route::Albums, "f=albums"),
+            (Route::Artists, "f=artists"),
+            (Route::Playlists, "f=playlists"),
+        ] {
+            assert_eq!(route.redirect(), Route::LibraryView(facet.into()));
         }
-        assert_eq!(Route::Playlists.redirect(), Route::Library);
         assert_eq!(Route::Search.redirect(), Route::Discover);
         assert_eq!(Route::Downloader.redirect(), Route::Downloader);
+    }
+
+    #[test]
+    fn the_library_opens_as_it_was_left() {
+        let left = Some("f=albums&fav=1");
+        assert_eq!(
+            landing(Route::Library, left),
+            Route::LibraryView("f=albums&fav=1".into())
+        );
+        assert_eq!(landing(Route::Library, None), Route::Library);
+        assert_eq!(landing(Route::Home, left), Route::Home);
+        assert_eq!(
+            landing(Route::Playlists, left),
+            Route::LibraryView("f=playlists".into())
+        );
     }
 
     #[test]

@@ -246,8 +246,11 @@ impl Shortcuts {
 
 impl Render for Shortcuts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = crate::title();
         self.shown = (0..self.rows.len())
-            .filter(|&index| components::settings::matches(&[self.rows[index].label.as_str()], cx))
+            .filter(|&index| {
+                components::settings::finds(&[self.rows[index].label.clone(), title.clone()], cx)
+            })
             .collect();
         self.roving.set_len(self.shown.len());
         let mut blocks: Vec<AnyElement> = Vec::new();
@@ -280,7 +283,10 @@ impl Render for Shortcuts {
             .gap_0p5()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
             .children(blocks);
-        components::settings::section(crate::title())
+        if self.shown.is_empty() {
+            return components::settings::section(title);
+        }
+        components::settings::section(title)
             .child(
                 div()
                     .w_full()

@@ -342,6 +342,27 @@ jobs:
             Copy-Item "target/release/$binary.exe" "target/release/$binary-nightly.exe"
           }
 
+      - name: Publish the WinUI app
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          FLAVOR: ${{ steps.version.outputs.flavor }}
+        run: |
+          $numeric = $env:VERSION -replace '-.*$', ''
+          $publish = Join-Path $PWD 'apps\winui\bin\publish\win-x64'
+          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 "-p:Version=$numeric" "-p:KopuzFlavor=$env:FLAVOR" -o $publish -nodeReuse:false
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+
+      # The installers pack these, so they are signed first.
+      - name: Sign the apps and daemon (when signing certificate is configured)
+        if: env.HAS_WINDOWS_SIGNING == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: ./scripts/sign-windows.ps1 target/release/kopuz*.exe apps/winui/bin/publish/win-x64/Kopuz.exe
+
       - name: Build installers
         shell: pwsh
         env:
@@ -390,8 +411,6 @@ jobs:
           $numeric = $env:VERSION -replace '-.*$', ''
           $publish = Join-Path $PWD 'apps\winui\bin\publish\win-x64'
           $daemon = Join-Path $PWD 'target\release'
-          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 "-p:Version=$numeric" "-p:KopuzFlavor=$env:FLAVOR" -o $publish -nodeReuse:false
-          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
           if (!$makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
@@ -413,17 +432,7 @@ jobs:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
           WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
-        run: |
-          $pfx = Join-Path $env:RUNNER_TEMP 'kopuz-signing.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
-          $ts = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
-          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-          if (!$signtool) { throw "signtool.exe not found" }
-          Get-ChildItem dist -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object {
-            & $signtool sign /fd SHA256 /tr $ts /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $_.FullName
-            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($_.Name)" }
-          }
-          Remove-Item $pfx -Force
+        run: ./scripts/sign-windows.ps1 dist/*.exe dist/*.msi
 
       - name: Create Windows checksums
         shell: pwsh
@@ -485,24 +494,44 @@ jobs:
             Copy-Item "target/release/$binary.exe" "target/release/$binary-nightly.exe"
           }
 
-      - name: Build GPUI ARM64 installers
+      - name: Publish the WinUI app
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          FLAVOR: ${{ steps.version.outputs.flavor }}
+        run: |
+          $numeric = $env:VERSION -replace '-.*$', ''
+          $publish = Join-Path $PWD 'apps\winui\bin\publish\win-arm64'
+          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-arm64 --self-contained true -p:Platform=ARM64 "-p:Version=$numeric" "-p:KopuzFlavor=$env:FLAVOR" -o $publish -nodeReuse:false
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+
+      # The installers pack these, so they are signed first.
+      - name: Sign the apps and daemon (when signing certificate is configured)
+        if: env.HAS_WINDOWS_SIGNING == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: ./scripts/sign-windows.ps1 target/release/kopuz*.exe apps/winui/bin/publish/win-arm64/Kopuz.exe
+
+      - name: Build GPUI ARM64 installer
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.version }}
           NIGHTLY: ${{ steps.version.outputs.nightly }}
-          PRERELEASE: ${{ steps.version.outputs.prerelease }}
           ASSET: ${{ steps.version.outputs.asset }}
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
 
-          $formats = if ($env:PRERELEASE -eq 'true') { 'nsis' } else { 'nsis,wix' }
+          # cargo-packager's WiX 3.11 cannot target ARM64, so there is no MSI here.
           if ($env:NIGHTLY -eq 'true') {
             $config = 'packaging/kopuz-nightly/kopuz-nightly.ci.toml'
             (Get-Content packaging/kopuz-nightly/kopuz-nightly.toml -Raw).Replace('@VERSION@', $env:VERSION) | Set-Content $config -NoNewline
-            cargo packager --config $config --release -f $formats --out-dir "$PWD\bundle"
+            cargo packager --config $config --release -f nsis --out-dir "$PWD\bundle"
           } else {
             Push-Location apps/kopuz
-            cargo packager -p kopuz --release -f $formats --out-dir "$env:GITHUB_WORKSPACE\bundle"
+            cargo packager -p kopuz --release -f nsis --out-dir "$env:GITHUB_WORKSPACE\bundle"
             Pop-Location
           }
           if ($LASTEXITCODE -ne 0) { throw "cargo packager failed" }
@@ -510,12 +539,6 @@ jobs:
           $exe = @(Get-ChildItem bundle -Filter *-setup.exe)
           if ($exe.Count -ne 1) { throw "Expected one EXE installer, found $($exe.Count)" }
           Move-Item $exe[0].FullName "dist/$($env:ASSET)_$($env:VERSION)_arm64-setup.exe"
-
-          if ($env:PRERELEASE -ne 'true') {
-            $msi = @(Get-ChildItem bundle -Filter *.msi)
-            if ($msi.Count -ne 1) { throw "Expected one MSI installer, found $($msi.Count)" }
-            Move-Item $msi[0].FullName "dist/$($env:ASSET)_$($env:VERSION)_arm64.msi"
-          }
 
       - name: Build WinUI installer
         shell: pwsh
@@ -528,8 +551,6 @@ jobs:
           $numeric = $env:VERSION -replace '-.*$', ''
           $publish = Join-Path $PWD 'apps\winui\bin\publish\win-arm64'
           $daemon = Join-Path $PWD 'target\release'
-          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-arm64 --self-contained true -p:Platform=ARM64 "-p:Version=$numeric" "-p:KopuzFlavor=$env:FLAVOR" -o $publish -nodeReuse:false
-          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
           if (!$makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
@@ -551,22 +572,12 @@ jobs:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
           WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
-        run: |
-          $pfx = Join-Path $env:RUNNER_TEMP 'kopuz-signing.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
-          $ts = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
-          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\*\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-          if (!$signtool) { throw "signtool.exe not found" }
-          Get-ChildItem dist -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object {
-            & $signtool sign /fd SHA256 /tr $ts /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $_.FullName
-            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($_.Name)" }
-          }
-          Remove-Item $pfx -Force
+        run: ./scripts/sign-windows.ps1 dist/*.exe
 
       - name: Create ARM64 checksums
         shell: pwsh
         run: |
-          Get-ChildItem dist -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object {
+          Get-ChildItem dist -Filter *.exe | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
             "$hash  $($_.Name)" | Out-File -FilePath "$($_.FullName).sha256" -Encoding ascii
           }
@@ -578,8 +589,6 @@ jobs:
           path: |
             dist/*.exe
             dist/*.exe.sha256
-            dist/*.msi
-            dist/*.msi.sha256
           if-no-files-found: error
 
   android:
@@ -865,6 +874,42 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
     secrets: inherit
+
+  winget:
+    # Only renders the manifests; opening the winget-pkgs pull request with them is a manual step.
+    if: >-
+      github.ref_type == 'tag' && !contains(github.ref_name, '-nightly.')
+      && !contains(github.ref_name, '-beta.') && !contains(github.ref_name, '-rc.')
+    needs: publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Windows packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: kopuz-release-windows-*
+          path: dist
+          merge-multiple: true
+
+      - name: Render the manifests
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          version="${TAG#v}"
+          sha() { cut -d' ' -f1 "dist/Kopuz_${version}_$1-setup.exe.sha256"; }
+          bash scripts/update-winget.sh "$version" "$(sha x64)" "$(sha arm64)"
+
+      - name: Upload the manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: winget-manifests
+          path: dist/winget
+          if-no-files-found: error
 
   homebrew:
     # The casks carry the released apps; a nightly's or beta's DMG goes only to its pre-release.

@@ -337,6 +337,9 @@ pub fn eq_profile_to_proto(value: &config::EqProfile) -> EqProfile {
         name: value.name.clone(),
         preamp_db: value.preamp_db,
         bands: value.bands.iter().map(parametric_band_to_proto).collect(),
+        auto_preamp: Some(value.auto_preamp),
+        bass_db: value.bass_db,
+        treble_db: value.treble_db,
     }
 }
 
@@ -345,6 +348,9 @@ pub fn eq_profile_from_proto(value: &EqProfile) -> config::EqProfile {
         name: value.name.clone(),
         preamp_db: value.preamp_db,
         bands: value.bands.iter().map(parametric_band_from_proto).collect(),
+        auto_preamp: value.auto_preamp.unwrap_or(true),
+        bass_db: value.bass_db,
+        treble_db: value.treble_db,
     }
 }
 
@@ -529,7 +535,6 @@ pub fn discord_name_template_from_proto(value: i32) -> config::DiscordNameTempla
 pub fn discord_small_badge_to_proto(value: config::DiscordSmallBadge) -> DiscordSmallBadge {
     match value {
         config::DiscordSmallBadge::Off => DiscordSmallBadge::Off,
-        config::DiscordSmallBadge::ProviderIcon => DiscordSmallBadge::ProviderIcon,
         config::DiscordSmallBadge::ArtistPhoto => DiscordSmallBadge::ArtistPhoto,
         config::DiscordSmallBadge::KopuzIcon => DiscordSmallBadge::KopuzIcon,
     }
@@ -538,7 +543,6 @@ pub fn discord_small_badge_to_proto(value: config::DiscordSmallBadge) -> Discord
 pub fn discord_small_badge_from_proto(value: i32) -> config::DiscordSmallBadge {
     match DiscordSmallBadge::try_from(value).unwrap_or(DiscordSmallBadge::Unspecified) {
         DiscordSmallBadge::Off => config::DiscordSmallBadge::Off,
-        DiscordSmallBadge::ProviderIcon => config::DiscordSmallBadge::ProviderIcon,
         DiscordSmallBadge::ArtistPhoto => config::DiscordSmallBadge::ArtistPhoto,
         DiscordSmallBadge::KopuzIcon => config::DiscordSmallBadge::KopuzIcon,
         DiscordSmallBadge::Unspecified => config::DiscordSmallBadge::default(),

@@ -15,7 +15,7 @@ pub enum SourceError {
     Refused(Refusal, String),
 }
 
-/// Why a source refused to play something, as far as its answer tells.
+/// Why a source refused a request, as far as its answer tells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     /// The account's session is no longer accepted.
@@ -29,6 +29,8 @@ pub enum Refusal {
     Network,
     /// This item cannot be played: removed, private or region-locked.
     Unavailable,
+    /// The account may not do this one thing; its sign-in is fine.
+    NotAllowed,
 }
 
 impl SourceError {
@@ -135,7 +137,6 @@ pub struct RadioStation {
     pub name: String,
     pub stream_url: String,
     pub homepage: Option<String>,
-    pub cover_art: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

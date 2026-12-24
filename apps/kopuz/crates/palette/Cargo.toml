@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 api = { workspace = true }
 commands = { workspace = true }
+config = { workspace = true }
 i18n = { workspace = true }
 store = { workspace = true }
 components = { path = "../components" }

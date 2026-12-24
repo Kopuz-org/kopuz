@@ -41,6 +41,7 @@ impl Native {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| DbError::Io(e.to_string()))?;
         }
+        crate::private::restrict(path);
         let pool = open_pool(path).await?;
         // Read once on the pool that applies them, so a boot with nothing pending opens no second pool and runs no fill.
         let pending = migrations::Pending::read(&pool).await?;

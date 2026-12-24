@@ -63,7 +63,7 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@main
 
       # Evaluation alone catches a broken flake or a file missing from a package's source.
-      - name: Evaluate the Nix packages and dev shells
+      - name: Evaluate the Nix packages, modules and dev shells
         run: |
           for output in checks devShells; do
             nix eval --raw ".#$output.${{ matrix.system }}.default.drvPath"

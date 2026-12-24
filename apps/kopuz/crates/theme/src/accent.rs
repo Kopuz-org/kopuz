@@ -99,6 +99,8 @@ pub fn rewear(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     let (background, dark) = (theme.background, theme.is_dark());
     wear(&mut theme.colors, shown, background, dark);
+    // The library fills its primary buttons, checkboxes and radios from this copy, made when a theme is applied.
+    theme.tokens = theme.colors.into();
     Theme::sync_base(cx);
 }
 
@@ -392,6 +394,35 @@ mod tests {
         assert_eq!(colors.background, background);
         assert_eq!(colors.foreground, foreground);
         assert_eq!(colors.primary_foreground, label);
+    }
+
+    #[gpui_kit::test]
+    fn a_worn_accent_reaches_what_the_library_fills_buttons_from(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            for palette in crate::BUILT_IN {
+                cx.set_global(Worn::default());
+                crate::apply_named(palette.name, None, cx);
+                let worn = lend(hsla(80. / 360., 0.8, 0.5, 1.), cx.theme().background);
+                cx.default_global::<Worn>().shown = Some(worn);
+                let others = (cx.theme().tokens.button, cx.theme().tokens.popover);
+                rewear(cx);
+
+                let (theme, name) = (cx.theme(), palette.name);
+                assert_eq!(theme.tokens.primary, worn.into(), "{name}");
+                for fill in [
+                    theme.tokens.button_primary,
+                    theme.tokens.button_primary_hover,
+                    theme.tokens.button_primary_active,
+                ] {
+                    let ratio = contrast(theme.button_primary_foreground, fill.color);
+                    assert!(ratio >= AA - 0.1, "{name} {ratio}");
+                }
+                assert_eq!(others, (theme.tokens.button, theme.tokens.popover));
+            }
+        });
     }
 
     #[test]

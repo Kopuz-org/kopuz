@@ -16,11 +16,10 @@ mod sources;
 pub mod ui;
 mod upload;
 
-use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled, Window,
+    Render, SharedString, Window,
 };
 
 use hub::HubAccount;
@@ -84,11 +83,8 @@ impl SourceSettings {
 impl Render for SourceSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The settings page owns the scroll; this panel is content inside it.
-        v_flex()
+        components::settings::sections(cx)
             .id("source-settings")
-            .w_full()
-            .gap_4()
-            .pb_4()
             .when(self.shows("library"), |panel| {
                 panel.child(self.sources.clone())
             })

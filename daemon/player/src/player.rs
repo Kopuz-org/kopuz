@@ -232,17 +232,25 @@ impl Player {
         }
     }
 
-    pub fn seek(&self, time: Duration) {
+    /// Seek what plays now; returns where that lands.
+    pub fn seek(&self, time: Duration) -> Duration {
         let time = self.clamp_seek(time);
         self.engine.send(Command::Seek {
             position: time,
             token: None,
         });
         self.push_now_playing(time, !self.is_paused());
+        time
     }
 
     pub fn is_paused(&self) -> bool {
         self.status().paused
+    }
+
+    /// Whether `token` is the session being heard, which its event may still be on the way to say.
+    pub fn is_playing(&self, token: u64) -> bool {
+        let status = self.status();
+        status.token == token && status.phase == Phase::Playing
     }
 
     pub fn can_resume(&self) -> bool {
@@ -264,6 +272,11 @@ impl Player {
         self.engine.send(Command::Stop {
             pause_device: false,
         });
+    }
+
+    /// Stop session `token` alone; see [`Command::StopSession`].
+    pub fn stop_session(&self, token: u64) {
+        self.engine.send(Command::StopSession { token });
     }
 
     pub fn set_volume(&self, volume: f32) {
@@ -422,8 +435,8 @@ impl Player {
     }
 
     /// Seek a specific session; the engine ignores it if a completed crossfade
-    /// has since promoted a different one.
-    pub fn seek_for_session(&self, time: Duration, token: u64) {
+    /// has since promoted a different one. Returns where the seek lands.
+    pub fn seek_for_session(&self, time: Duration, token: u64) -> Duration {
         let matches = self.metadata_token == Some(token);
         let time = if matches { self.clamp_seek(time) } else { time };
         self.engine.send(Command::Seek {
@@ -433,6 +446,7 @@ impl Player {
         if matches {
             self.push_now_playing(time, !self.is_paused());
         }
+        time
     }
 
     fn status(&self) -> Arc<EngineStatus> {

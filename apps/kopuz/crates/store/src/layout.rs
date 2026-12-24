@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use api::{ApiEvent, FrontendPref, PrefEntry};
-use config::{AlbumSortField, AlbumViewMode, ArtistSortField, SortCriterion, SortDirection};
+use config::{
+    AlbumSortField, AlbumViewMode, ArtistSortField, SortCriterion, SortDirection, TitlebarMode,
+};
 use futures::channel::oneshot;
-use gpui_kit::{App, Context, Entity, Subscription, Task};
+use gpui_kit::{App, Context, Decorations, Entity, Subscription, Task};
 use link::Link;
 use serde::{Deserialize, Serialize};
 
@@ -194,6 +196,8 @@ pub struct Facet {
     pub density: Density,
     pub tile: TileSize,
     pub sort: Sort,
+    /// The random order a grid is in, over its sort; the same number always gives the same order.
+    pub shuffle: Option<u32>,
     pub group_by: Option<String>,
     pub columns: Vec<Column>,
 }
@@ -950,6 +954,15 @@ impl WindowBackdrop {
             WindowBackdrop::Transparent => gpui_kit::WindowBackgroundAppearance::Transparent,
         }
     }
+
+    /// How much of the desktop the window's background covers.
+    pub fn opacity(self) -> f32 {
+        match self {
+            WindowBackdrop::Opaque => 1.,
+            WindowBackdrop::Blurred => 0.68,
+            WindowBackdrop::Transparent => 0.45,
+        }
+    }
 }
 
 /// Window outer corner rounding mode.
@@ -967,9 +980,20 @@ pub enum WindowCorners {
 #[serde(rename_all = "snake_case")]
 pub enum TrafficLights {
     #[default]
+    #[serde(alias = "native")]
     Auto,
     MacOs,
-    Native,
+}
+
+/// Whether the app draws a titlebar strip with its own window buttons: asked to, or asked for a system one the compositor will not draw (GNOME on Wayland).
+pub fn draws_titlebar(mode: TitlebarMode, decorations: Decorations) -> bool {
+    match mode {
+        TitlebarMode::Custom => cfg!(any(target_os = "linux", target_os = "windows")),
+        TitlebarMode::System => {
+            cfg!(target_os = "linux") && matches!(decorations, Decorations::Client { .. })
+        }
+        TitlebarMode::Off => false,
+    }
 }
 
 /// Frame rate cap for continuous animations.
@@ -992,17 +1016,6 @@ impl FrameCap {
             FrameCap::Fps30 => Some(Duration::from_micros(33_333)),
         }
     }
-}
-
-/// Selectable UI icon pack style.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum IconPack {
-    #[default]
-    Lucide,
-    Minimal,
-    Bold,
-    Classic,
 }
 
 /// Customizable chrome slots along the top/title panel.
@@ -1042,7 +1055,6 @@ pub struct Interface {
     pub traffic_lights: TrafficLights,
     pub frame_cap: FrameCap,
     pub battery_saver: bool,
-    pub icon_pack: IconPack,
     pub compact_folding_headers: bool,
     pub panel_slots: Vec<PanelSlot>,
 }
@@ -1070,7 +1082,6 @@ impl Default for Interface {
             traffic_lights: TrafficLights::Auto,
             frame_cap: FrameCap::Unlimited,
             battery_saver: false,
-            icon_pack: IconPack::Lucide,
             compact_folding_headers: true,
             panel_slots: PanelSlot::default_order(),
         }
@@ -1122,6 +1133,8 @@ pub struct WindowState {
     pub y: Option<f32>,
     pub mini_x: Option<f32>,
     pub mini_y: Option<f32>,
+    /// The display the mini player was on, by uuid, where its place is counted from that display.
+    pub mini_display: Option<[u8; 16]>,
     pub maximized: bool,
 }
 
@@ -1274,6 +1287,7 @@ pub struct LayoutModel {
     _load: Option<Task<()>>,
     _save: Option<Task<()>>,
     _subscription: Subscription,
+    _quit: Subscription,
 }
 
 impl LayoutModel {
@@ -1290,6 +1304,8 @@ impl LayoutModel {
             ApiEvent::Resync => this.reload(cx),
             _ => {}
         });
+        // An edit still inside the save delay would otherwise die with the process.
+        let quit = cx.on_app_quit(|this, cx| this.flush(cx));
         let layout = Layout::default();
         let (ready, waiter) = oneshot::channel();
         Self {
@@ -1305,6 +1321,7 @@ impl LayoutModel {
             _load: None,
             _save: None,
             _subscription: subscription,
+            _quit: quit,
         }
     }
 
@@ -1446,6 +1463,22 @@ impl LayoutModel {
             });
         }
         entries
+    }
+
+    /// Send what the save delay is still holding back.
+    fn flush(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let entries = self.unsent();
+        if entries.is_empty() {
+            return Task::ready(());
+        }
+        let call = Link::global(cx).call(move |api| async move {
+            api.set_frontend_prefs(FRONTEND.to_string(), entries).await
+        });
+        cx.background_executor().spawn(async move {
+            if let Err(error) = call.await {
+                tracing::warn!(%error, "could not store the layout while quitting");
+            }
+        })
     }
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
@@ -1625,6 +1658,15 @@ mod tests {
             toml::from_str("what_is_this = 3\n[panel]\nshown = false\n").expect("deserialise");
         assert!(!layout.panel.shown);
         assert_eq!(layout.nav, Nav::default());
+    }
+
+    #[test]
+    fn the_retired_native_window_controls_read_as_automatic() {
+        let layout: Layout =
+            toml::from_str("[interface]\ntraffic_lights = \"native\"\nbattery_saver = true\n")
+                .expect("deserialise");
+        assert_eq!(layout.interface.traffic_lights, TrafficLights::Auto);
+        assert!(layout.interface.battery_saver);
     }
 
     #[test]

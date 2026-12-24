@@ -9,15 +9,17 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled,
-    Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Window, div, px,
 };
+use store::layout::Pin;
 use store::{CatalogCache, Navigator, Pictured, Route, Target};
 
 use crate::cover::Cover;
 use crate::cover_overlay::CoverOverlay;
 pub use crate::cover_overlay::PlayState;
+use crate::drag::{PinItemDrag, carry};
 use crate::explicit::ExplicitBadge;
 use crate::format::t_with;
 use crate::icon_button::IconTone;
@@ -37,6 +39,8 @@ const COVER: u64 = 3;
 const TITLE: u64 = 4;
 const PLAY: u64 = 5;
 const EXPLICIT: u64 = 6;
+const TITLE_ID: u64 = 7;
+const SUBTITLE_ID: u64 = 8;
 
 /// What a click on a card or row does.
 pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -84,6 +88,35 @@ fn picked_badge(cx: &App) -> gpui_kit::Div {
                 .size(px(12.))
                 .text_color(cx.theme().primary_foreground),
         )
+}
+
+/// A name for assistive technology: `title`, then `second` when there is one.
+pub(crate) fn spoken_name(title: &SharedString, second: &str) -> SharedString {
+    match second.is_empty() {
+        true => title.clone(),
+        false => format!("{title}, {second}").into(),
+    }
+}
+
+/// A card's `root` as the button it is to assistive technology.
+fn spoken(
+    root: Stateful<Div>,
+    title: &SharedString,
+    subtitle: Option<&SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
+    root.role(gpui_kit::Role::Button)
+        .aria_label(spoken_name(title, subtitle.map_or("", |line| line)))
+        .aria_selected(selected)
+}
+
+/// `card`, which can be dragged to the sidebar when `menu` is for something that can be pinned.
+fn pin_draggable(card: Stateful<Div>, menu: Option<&Target>) -> Stateful<Div> {
+    card.when_some(menu.and_then(Pin::of), |card, pin| {
+        card.on_drag(PinItemDrag { pin }, |drag, grabbed, _, cx| {
+            carry(drag, grabbed, cx)
+        })
+    })
 }
 
 /// How a card sits on the page.
@@ -280,12 +313,23 @@ impl Tile {
         self.zoom_speed = duration;
         self
     }
+
+    /// The bare tile, named for assistive technology.
+    pub(crate) fn spoken(&self, id: impl Into<ElementId>) -> Stateful<Div> {
+        spoken(
+            v_flex().id(id),
+            &self.title,
+            self.subtitle.as_ref(),
+            self.selected,
+        )
+    }
 }
 
 impl RenderOnce for Tile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         profile::elements::built();
         let id = self.id.clone();
+        let root = self.spoken(motion::channel(&id, ROOT));
         let framed = self.frame == Frame::Card;
         let radius = match (self.round, framed) {
             (true, _) => self.size / 2.,
@@ -293,11 +337,18 @@ impl RenderOnce for Tile {
             (false, false) => style::to_px(style::radius_xl(), window),
         };
         let (hovered, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
-        let focus = crate::focus::handle(format!("tile-focus:{id}"), window, cx);
-        let focused = focus.is_focused(window);
+        let focus = self
+            .tab_stop
+            .then(|| crate::focus::handle(format!("tile-focus:{id}"), window, cx));
+        let focused = focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window));
+        let within = focus
+            .as_ref()
+            .is_some_and(|handle| crate::focus::within(handle, window, cx));
         let wash = motion::color(
             motion::channel(&id, WASH),
-            match (framed, self.selected, hovered || focused) {
+            match (framed, self.selected, hovered || within) {
                 (true, true, _) => style::selected(cx),
                 (true, false, true) => style::white(style::HOVER, cx),
                 (true, false, false) => style::white(style::RAISED, cx),
@@ -319,7 +370,7 @@ impl RenderOnce for Tile {
         );
         let play_shown = motion::amount(
             motion::channel(&id, PLAY),
-            if hovered || focused { 1. } else { 0. },
+            if hovered || within { 1. } else { 0. },
             motion::FAST,
             window,
             cx,
@@ -339,10 +390,12 @@ impl RenderOnce for Tile {
         if let Some(slot) = &self.slot {
             slot.offer(&click);
         }
-        let more = t_with(
-            "more_actions_for",
-            &[("name", title_text.to_string().into())],
-        );
+        let more_label = || {
+            t_with(
+                "more_actions_for",
+                &[("name", title_text.to_string().into())],
+            )
+        };
         let trailing = (touch && !framed)
             .then(|| self.menu.clone())
             .flatten()
@@ -353,13 +406,14 @@ impl RenderOnce for Tile {
                         glyph: px(20.),
                         tone: IconTone::Scrim,
                     })
-                    .label(more.clone())
+                    .label(more_label())
                     .into_any_element()
             });
 
         let picture = self
             .pictured
             .clone()
+            .filter(|_| self.menu.is_some())
             .and_then(|of| Picture::new(self.artwork.as_ref(), of));
         let cover = CoverOverlay::new(
             id.clone(),
@@ -377,10 +431,10 @@ impl RenderOnce for Tile {
         .play(play)
         .play_shown(play_shown)
         .trailing(trailing)
-        .corner(self.corner.filter(|_| hovered || focused));
+        .corner(self.corner.filter(|_| hovered || within));
 
         let dots = self.menu.clone().filter(|_| framed).map(|target| {
-            let dots = MenuButton::new(id.clone(), menus::menu_for(target)).label(more.clone());
+            let dots = MenuButton::new(id.clone(), menus::menu_for(target)).label(more_label());
             let dots = match touch {
                 true => dots.variant(MenuVariant::Icon {
                     size: phone::TOUCH_TARGET,
@@ -389,7 +443,7 @@ impl RenderOnce for Tile {
                 }),
                 false => dots
                     .variant(MenuVariant::Scrim)
-                    .reveal(hovered || focused || self.cursor),
+                    .reveal(hovered || within || self.cursor),
             };
             dots.into_any_element()
         });
@@ -398,16 +452,12 @@ impl RenderOnce for Tile {
             true => (None, dots),
             false => (dots, None),
         };
-        let a11y_label = match &self.subtitle {
-            Some(sub) => SharedString::from(format!("{} — {}", self.title, sub)),
-            None => self.title.clone(),
-        };
         let title_line = h_flex()
             .gap_1p5()
             .when(self.round, |line| line.justify_center())
             .child(
                 div()
-                    .id(SharedString::from(format!("{id}-title")))
+                    .id(motion::channel(&id, TITLE_ID))
                     .min_w_0()
                     .truncate()
                     .tooltip(tip(self.title.clone()))
@@ -434,7 +484,7 @@ impl RenderOnce for Tile {
         };
         let subtitle_line = self.subtitle.map(|subtitle| {
             let line = div()
-                .id(SharedString::from(format!("{id}-subtitle")))
+                .id(motion::channel(&id, SUBTITLE_ID))
                 .truncate()
                 .tooltip(tip(subtitle.clone()))
                 .text_sm()
@@ -460,23 +510,11 @@ impl RenderOnce for Tile {
             .child(title_line)
             .children(subtitle_line);
 
-        let root = v_flex().id(motion::channel(&id, ROOT));
-        let root = match self.tab_stop {
-            true => crate::focus::tab_stop(root, &focus),
-            false => root,
+        let root = match &focus {
+            Some(focus) => crate::focus::tab_stop(root, focus),
+            None => root,
         };
-        let pin_drag = self
-            .menu
-            .as_ref()
-            .and_then(store::layout::Pin::of)
-            .map(|pin| {
-                let label = SharedString::from(pin.name.clone());
-                crate::PinItemDrag { pin, label }
-            });
-        let tile = root
-            .role(gpui_kit::Role::Button)
-            .aria_label(a11y_label)
-            .aria_selected(self.selected)
+        let tile = pin_draggable(root, self.menu.as_ref())
             .relative()
             .flex_shrink_0()
             .map(|tile| match framed {
@@ -484,9 +522,6 @@ impl RenderOnce for Tile {
                 false => tile.gap_4(),
             })
             .when(click.is_some(), |tile| tile.cursor_pointer())
-            .when_some(pin_drag, |tile, drag| {
-                tile.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-            })
             .on_hover({
                 let track = motion::track(pointer);
                 let prefetch = self.prefetch;
@@ -545,6 +580,7 @@ pub struct TileRow {
     pictured: Option<Pictured>,
     tab_stop: bool,
     slot: Option<Slot>,
+    carded: bool,
 }
 
 impl TileRow {
@@ -568,7 +604,14 @@ impl TileRow {
             pictured: None,
             tab_stop: true,
             slot: None,
+            carded: false,
         }
+    }
+
+    /// The row fills a card of its own, so it leaves no gap for a row under it.
+    pub fn carded(mut self) -> Self {
+        self.carded = true;
+        self
     }
 
     /// Whether the row is a tab stop of its own; a roving group turns it off.
@@ -672,6 +715,16 @@ impl TileRow {
         self.cursor = cursor;
         self
     }
+
+    /// The bare row, named for assistive technology.
+    pub(crate) fn spoken(&self, id: impl Into<ElementId>) -> Stateful<Div> {
+        spoken(
+            h_flex().id(id),
+            &self.title,
+            self.subtitle.as_ref(),
+            self.selected,
+        )
+    }
 }
 
 /// The edge of a row's thumb.
@@ -685,11 +738,18 @@ impl RenderOnce for TileRow {
         profile::elements::built();
         let id = self.id.clone();
         let (hovered, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
-        let focus = crate::focus::handle(format!("row-focus:{id}"), window, cx);
-        let focused = focus.is_focused(window);
+        let focus = self
+            .tab_stop
+            .then(|| crate::focus::handle(format!("row-focus:{id}"), window, cx));
+        let focused = focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window));
+        let within = focus
+            .as_ref()
+            .is_some_and(|handle| crate::focus::within(handle, window, cx));
         let wash = motion::color(
             motion::channel(&id, WASH),
-            match (self.selected, hovered || focused) {
+            match (self.selected, hovered || within) {
                 (true, _) => style::selected(cx),
                 (false, true) => style::white(style::HOVER, cx),
                 (false, false) => style::white(0., cx),
@@ -700,29 +760,26 @@ impl RenderOnce for TileRow {
         let picture = self
             .pictured
             .clone()
-            .filter(|_| self.thumb)
+            .filter(|_| self.thumb && self.menu.is_some())
             .and_then(|of| Picture::new(self.artwork.as_ref(), of));
         let touch = phone::is_touch(cx);
-        let more = t_with(
-            "more_actions_for",
-            &[("name", self.title.to_string().into())],
-        );
+        let title_text = self.title.clone();
         if let Some(slot) = &self.slot {
             slot.offer(&self.click);
         }
-        let root = h_flex().id(motion::channel(&id, ROOT));
-        let root = match self.tab_stop {
-            true => crate::focus::tab_stop(root, &focus),
-            false => root,
+        let root = self.spoken(motion::channel(&id, ROOT));
+        let root = match &focus {
+            Some(focus) => crate::focus::tab_stop(root, focus),
+            None => root,
         };
-        let row = root
+        let row = pin_draggable(root, self.menu.as_ref())
             .relative()
             .w_full()
             .gap_3()
             .items_center()
             .px_3()
             .py_2()
-            .mb_1()
+            .when(!self.carded, |row| row.mb_1())
             .rounded(style::radius_lg())
             .bg(wash)
             .when(self.selected, |row| row.child(picked_badge(cx)))
@@ -762,7 +819,7 @@ impl RenderOnce for TileRow {
                     .min_w_0()
                     .child(
                         div()
-                            .id(SharedString::from(format!("{id}-title")))
+                            .id(motion::channel(&id, TITLE_ID))
                             .truncate()
                             .tooltip(tip(self.title.clone()))
                             .font_weight(FontWeight::MEDIUM)
@@ -775,7 +832,7 @@ impl RenderOnce for TileRow {
                     .when_some(self.subtitle, |lines, subtitle| {
                         lines.child(
                             div()
-                                .id(SharedString::from(format!("{id}-subtitle")))
+                                .id(motion::channel(&id, SUBTITLE_ID))
                                 .truncate()
                                 .tooltip(tip(subtitle.clone()))
                                 .text_sm()
@@ -801,7 +858,7 @@ impl RenderOnce for TileRow {
                 )
             })
             .when_some(
-                self.play.filter(|_| (hovered || focused) && !touch),
+                self.play.filter(|_| (hovered || within) && !touch),
                 |row, (state, click)| {
                     row.child(
                         PlayPauseButton::new(format!("{id}-play"))
@@ -813,14 +870,18 @@ impl RenderOnce for TileRow {
                 },
             )
             .when_some(self.menu.clone(), |row, target| {
-                let dots = MenuButton::new(id.clone(), menus::menu_for(target)).label(more.clone());
+                let more = t_with(
+                    "more_actions_for",
+                    &[("name", title_text.to_string().into())],
+                );
+                let dots = MenuButton::new(id.clone(), menus::menu_for(target)).label(more);
                 let dots = match touch {
                     true => dots.variant(MenuVariant::Icon {
                         size: phone::TOUCH_TARGET,
                         glyph: px(20.),
                         tone: IconTone::Quiet,
                     }),
-                    false => dots.variant(MenuVariant::Scrim).reveal(hovered || focused),
+                    false => dots.variant(MenuVariant::Scrim).reveal(hovered || within),
                 };
                 row.child(div().flex_shrink_0().child(dots))
             })
@@ -928,4 +989,43 @@ pub fn tile_grid() -> gpui_kit::Div {
 /// The full text of a line the card's width cuts short.
 fn tip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
     move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext as _, Context, Render, TestAppContext, VisualTestContext};
+
+    use super::*;
+
+    struct Rows;
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            crate::focus::watch(div())
+                .size_full()
+                .children(["one", "two"].map(|id| {
+                    TileRow::new(id, id)
+                        .play(PlayState::Idle, |_, _, _| {})
+                        .menu(Some(Target::None))
+                }))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn tab_goes_through_a_rows_buttons_to_the_next_row(cx: &mut TestAppContext) {
+        crate::a11y_tests::boot(cx);
+        cx.update(crate::focus::watch_tab);
+        let view = cx.update(|cx| cx.new(|_| Rows));
+        let root = cx.add_window(|window, cx| gpui_kit::component::Root::new(view, window, cx));
+        let mut cx = VisualTestContext::from_window(root.into(), cx);
+        cx.simulate_click(gpui_kit::point(px(80.), px(10.)), Default::default());
+        // Each row, its play button and its dots.
+        let mut stops = Vec::new();
+        for _ in 0..6 {
+            let stop = cx.update(|window, cx| window.focused(cx));
+            assert!(stop.is_some() && !stops.contains(&stop), "{}", stops.len());
+            stops.push(stop);
+            cx.simulate_keystrokes("tab");
+        }
+    }
 }

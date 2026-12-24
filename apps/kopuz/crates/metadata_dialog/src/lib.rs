@@ -2,12 +2,13 @@
 
 use std::path::PathBuf;
 
-use api::{ArtworkChange, StatsView, TrackInfo, TrackMetadataPatch};
+use api::{ApiError, ArtworkChange, StatsView, TrackInfo, TrackMetadataPatch, TrackTags};
 use components::dialogs::{DialogSize, FormDialog, FormFooter};
 use components::format::{duration, t, t_with};
 use components::settings::Toggle;
 use components::{
-    EditableCover, EmptyState, FactList, LabeledInput, Loading, TagFieldGrid, icons, motion, style,
+    EditableCover, EmptyState, FactList, LabeledInput, Loading, TagFieldGrid, icons, motion,
+    scroll, style,
 };
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::base::motion::{Easing, Presence, Transition};
@@ -18,9 +19,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, px,
 };
 use store::{
     FavoritesModel, Link, Navigator, Notice, Notices, PlaylistsModel, Route, SourcesModel, actions,
@@ -32,6 +33,8 @@ const BODY_HEIGHT: Pixels = px(360.);
 const BODY_SHARE: f32 = 1. / 3.;
 /// What the body holds besides its scroller: the cover, the two gaps and a touch-height edit row.
 const IN_BODY: Pixels = px(176.);
+/// What a text box has above its text: its label and padding.
+const FIELD_ROOM: Pixels = px(28.);
 const LOADING_HEIGHT: Pixels = px(160.);
 
 mod batch;
@@ -47,6 +50,10 @@ pub fn register(cx: &mut App) {
 
 fn open(key: String, editable: bool, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| MetadataDialog::new(key, editable, window, cx));
+    show(view, window, cx);
+}
+
+fn show(view: Entity<MetadataDialog>, window: &mut Window, cx: &mut App) {
     let (title, closable, submit, dirty) = (view.clone(), view.clone(), view.clone(), view.clone());
     FormDialog::new(t("metadata"))
         .title_with(move |cx| match title.read(cx).editing {
@@ -111,8 +118,7 @@ fn patch(key: &str, loaded: &Fields, typed: &Fields, keep_dates: bool) -> TrackM
     TrackMetadataPatch {
         key: key.to_string(),
         title: changed(&loaded.title, &typed.title),
-        // Parked: the daemon writes `track.artist` for None, which drops an ARTISTS tag, so the artist is always sent.
-        artist: Some(typed.artist.clone()),
+        artist: changed(&loaded.artist, &typed.artist),
         album: changed(&loaded.album, &typed.album),
         track_number,
         clear_track_number,
@@ -139,6 +145,9 @@ struct MetadataDialog {
     reveal_exists: bool,
     track: Option<TrackInfo>,
     stats: Option<StatsView>,
+    /// What the file holds beyond the row, and why it could not be read.
+    tags: TrackTags,
+    tags_error: Option<SharedString>,
     loaded: Fields,
     read_error: Option<SharedString>,
     editing: bool,
@@ -160,25 +169,34 @@ struct MetadataDialog {
     comment: Entity<InputState>,
     keep_dates: bool,
     cover: CoverEdit,
+    scroll: ScrollHandle,
+    reveal: scroll::Reveal,
+    focus: FocusHandle,
+    /// What held focus when Escape asked about unsaved edits; closing that question focuses it again.
+    asked_from: Option<FocusHandle>,
     _fetch: Option<Task<()>>,
     _save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl MetadataDialog {
-    fn fetch(key: String, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+    fn fetch(key: String, editable: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         let call = Link::global(cx).call(move |api| async move {
-            let rows = api.tracks_by_keys(vec![key]).await?;
+            let rows = api.tracks_by_keys(vec![key.clone()]).await?;
             let stats = api.stats().await.ok();
-            Ok((rows, stats))
+            let tags = match editable {
+                true => api.track_tags(key).await,
+                false => Ok(TrackTags::default()),
+            };
+            Ok((rows, stats, tags))
         });
         cx.spawn_in(window, async move |this, cx| {
             let found = call.await;
             this.update_in(cx, |this, window, cx| match found {
-                Ok((rows, stats)) => {
+                Ok((rows, stats, tags)) => {
                     this.stats = stats;
                     match rows.into_iter().next() {
-                        Some(track) => this.adopt(track, window, cx),
+                        Some(track) => this.adopt(track, tags, window, cx),
                         None => {
                             this.read_error = Some(t("error_code_not_found"));
                             cx.notify();
@@ -195,20 +213,55 @@ impl MetadataDialog {
     }
 
     fn new(key: String, editable: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let fetch = Self::fetch(key.clone(), window, cx);
-        let track_number = cx.new(|cx| InputState::new(window, cx));
-        let track_total = cx.new(|cx| InputState::new(window, cx));
-        let disc_number = cx.new(|cx| InputState::new(window, cx));
-        let disc_total = cx.new(|cx| InputState::new(window, cx));
-        // A number that will not parse is flagged as it is typed, not when Save is pressed.
-        let subscriptions = vec![
-            cx.subscribe(&track_number, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.subscribe(&track_total, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.subscribe(&disc_number, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.subscribe(&disc_total, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.observe(&FavoritesModel::global(cx), |_, _, cx| cx.notify()),
-            cx.observe(&PlaylistsModel::global(cx), |_, _, cx| cx.notify()),
-        ];
+        let fetch = Self::fetch(key.clone(), editable, window, cx);
+        let [
+            title,
+            artist,
+            album,
+            album_artist,
+            track_number,
+            track_total,
+            disc_number,
+            disc_total,
+            release_date,
+            composer,
+            publisher,
+            isrc,
+            comment,
+        ] = std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
+        let mut subscriptions = Vec::from(
+            [
+                &title,
+                &artist,
+                &album,
+                &album_artist,
+                &track_number,
+                &track_total,
+                &disc_number,
+                &disc_total,
+                &release_date,
+                &composer,
+                &publisher,
+                &isrc,
+                &comment,
+            ]
+            .map(|input| {
+                cx.subscribe_in(
+                    input,
+                    window,
+                    |this, input, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::Focus) {
+                            this.reveal(input, window, cx);
+                        }
+                        // A number or date that will not parse is flagged as it is typed, not when Save is pressed.
+                        cx.notify();
+                    },
+                )
+            }),
+        );
+        subscriptions.push(cx.observe(&FavoritesModel::global(cx), |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&PlaylistsModel::global(cx), |_, _, cx| cx.notify()));
+        let scroll = ScrollHandle::new();
         let reveal_path = PathBuf::from(&key);
         let reveal_exists = editable && reveal_path.is_absolute() && reveal_path.exists();
         Self {
@@ -217,34 +270,49 @@ impl MetadataDialog {
             reveal_exists,
             track: None,
             stats: None,
+            tags: TrackTags::default(),
+            tags_error: None,
             loaded: Fields::default(),
             read_error: None,
             editing: false,
             saving: false,
             failure: None,
-            title: cx.new(|cx| InputState::new(window, cx)),
-            artist: cx.new(|cx| InputState::new(window, cx)),
-            album: cx.new(|cx| InputState::new(window, cx)),
-            album_artist: cx.new(|cx| InputState::new(window, cx)),
+            title,
+            artist,
+            album,
+            album_artist,
             track_number,
             track_total,
             disc_number,
             disc_total,
-            release_date: cx.new(|cx| InputState::new(window, cx)),
-            composer: cx.new(|cx| InputState::new(window, cx)),
-            publisher: cx.new(|cx| InputState::new(window, cx)),
-            isrc: cx.new(|cx| InputState::new(window, cx)),
-            comment: cx.new(|cx| InputState::new(window, cx)),
+            release_date,
+            composer,
+            publisher,
+            isrc,
+            comment,
             keep_dates: false,
             cover: CoverEdit::Keep,
+            reveal: scroll::Reveal::new(scroll.clone()),
+            scroll,
+            focus: cx.focus_handle(),
+            asked_from: None,
             _fetch: Some(fetch),
             _save: None,
             _subscriptions: subscriptions,
         }
     }
 
-    /// Take a row as the truth, refilling the editor with it.
-    fn adopt(&mut self, track: TrackInfo, window: &mut Window, cx: &mut Context<Self>) {
+    /// Take a row and its file's tags as the truth, refilling the editor with them.
+    fn adopt(
+        &mut self,
+        track: TrackInfo,
+        tags: Result<TrackTags, ApiError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tags_error = tags.as_ref().err().map(store::human);
+        self.tags = tags.unwrap_or_default();
+        // As the daemon splits a list, since a name can hold a comma.
         let artist = match track.credits.is_empty() {
             true => track.artist.clone(),
             false => track
@@ -252,23 +320,24 @@ impl MetadataDialog {
                 .iter()
                 .map(|credit| credit.name.as_str())
                 .collect::<Vec<_>>()
-                .join(", "),
+                .join("; "),
         };
         self.keep_dates = false;
         self.loaded = Fields {
             title: track.title.clone(),
             artist,
             album: track.album.clone(),
-            album_artist: String::new(),
+            album_artist: self.tags.album_artist.clone(),
             track_number: number(track.track_number),
-            track_total: String::new(),
+            track_total: number(self.tags.track_total),
             disc_number: number(track.disc_number),
-            disc_total: String::new(),
-            release_date: String::new(),
-            composer: String::new(),
-            publisher: String::new(),
-            isrc: String::new(),
-            comment: String::new(),
+            disc_total: number(self.tags.disc_total),
+            release_date: self.tags.release_date.clone(),
+            composer: self.tags.composer.clone(),
+            publisher: self.tags.publisher.clone(),
+            isrc: self.tags.isrc.clone(),
+            // The one-line box would drop the breaks and run the words together.
+            comment: self.tags.comment.lines().collect::<Vec<_>>().join(" "),
         };
         let fields = [
             (&self.title, self.loaded.title.clone()),
@@ -288,6 +357,8 @@ impl MetadataDialog {
         for (input, value) in fields {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
         }
+        // What a one-line box dropped from a value must not count as an edit.
+        self.loaded = self.typed(cx);
         self.track = Some(track);
         self.cover = CoverEdit::Keep;
         cx.notify();
@@ -313,6 +384,17 @@ impl MetadataDialog {
             isrc: self.value(&self.isrc, cx),
             comment: self.value(&self.comment, cx),
         }
+    }
+
+    /// Scroll the box focus moved to into view, once a frame has drawn it and so says where it is.
+    fn reveal(&self, input: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) {
+        let input = input.clone();
+        cx.on_next_frame(window, move |this, _, cx| {
+            let text = input.read(cx).input_bounds();
+            let top = text.top() - FIELD_ROOM - this.reveal.offset();
+            this.reveal.ask(top, text.size.height + FIELD_ROOM * 2.);
+            cx.notify();
+        });
     }
 
     /// Whether the editor holds anything not yet saved.
@@ -343,30 +425,50 @@ impl MetadataDialog {
         });
     }
 
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Back to the read view, taking focus from whatever goes with the editor.
+    fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = false;
+        if self.focus.contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_editing(window, cx);
         self.failure = None;
         if let Some(track) = self.track.clone() {
-            self.adopt(track, window, cx);
+            self.adopt(track, Ok(self.tags.clone()), window, cx);
         }
         cx.notify();
     }
 
-    /// Which number fields hold something that is neither blank nor a number.
-    fn unreadable(&self, cx: &Context<Self>) -> (bool, bool, bool, bool) {
-        (
-            numbered(&self.value(&self.track_number, cx)) == Numbered::Unreadable,
-            numbered(&self.value(&self.track_total, cx)) == Numbered::Unreadable,
-            numbered(&self.value(&self.disc_number, cx)) == Numbered::Unreadable,
-            numbered(&self.value(&self.disc_total, cx)) == Numbered::Unreadable,
+    /// Whether a number field holds something that is neither blank nor a number.
+    fn unreadable(&self, input: &Entity<InputState>, cx: &App) -> bool {
+        numbered(&self.value(input, cx)) == Numbered::Unreadable
+    }
+
+    /// Whether the release date was changed to something the daemon will not write.
+    fn bad_date(&self, cx: &App) -> bool {
+        misdated(
+            &self.loaded.release_date,
+            &self.value(&self.release_date, cx),
         )
+    }
+
+    /// Saving now would leave a tag unlike what its box says.
+    fn blocked(&self, cx: &App) -> bool {
+        let numbers = [
+            &self.track_number,
+            &self.track_total,
+            &self.disc_number,
+            &self.disc_total,
+        ];
+        self.bad_date(cx) || numbers.iter().any(|input| self.unreadable(input, cx))
     }
 
     /// Only the fields that differ from what was loaded are sent, and a blank changed number clears that tag.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (bad_track, bad_track_total, bad_disc, bad_disc_total) = self.unreadable(cx);
-        // Saving now would leave unreadable tags untouched, which is not what the box says.
-        if self.saving || bad_track || bad_track_total || bad_disc || bad_disc_total {
+        if self.saving || self.blocked(cx) {
             return;
         }
         if !self.dirty(cx) {
@@ -403,8 +505,11 @@ impl MetadataDialog {
             };
             let patch = TrackMetadataPatch { cover, ..patch };
             let Ok(call) = this.update(cx, |_, cx| {
-                Link::global(cx)
-                    .call(move |api| async move { api.update_track_metadata(patch).await })
+                Link::global(cx).call(move |api| async move {
+                    let key = patch.key.clone();
+                    let track = api.update_track_metadata(patch).await?;
+                    Ok((track, api.track_tags(key).await))
+                })
             }) else {
                 return;
             };
@@ -412,9 +517,9 @@ impl MetadataDialog {
             this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match updated {
-                    Ok(track) => {
-                        this.editing = false;
-                        this.adopt(track, window, cx);
+                    Ok((track, tags)) => {
+                        this.stop_editing(window, cx);
+                        this.adopt(track, tags, window, cx);
                     }
                     // Closing the editor here threw away every edit the daemon had just refused.
                     Err(error) => this.failed(&error, cx),
@@ -472,8 +577,12 @@ impl MetadataDialog {
     }
 
     fn editor(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (bad_track, bad_track_total, bad_disc, bad_disc_total) = self.unreadable(cx);
-        let invalid = |bad: bool| bad.then(|| t("metadata_number_invalid"));
+        let number = |label: &str, input: &Entity<InputState>| {
+            LabeledInput::new(t(label), input).problem(
+                self.unreadable(input, cx)
+                    .then(|| t("metadata_number_invalid")),
+            )
+        };
         let keep_dates = self.keep_dates;
         v_flex()
             .gap_3()
@@ -484,19 +593,16 @@ impl MetadataDialog {
                     .field(LabeledInput::new(t("album"), &self.album))
                     .field(LabeledInput::new(t("album_artist"), &self.album_artist))
                     .pair(
-                        LabeledInput::new(t("track_number"), &self.track_number)
-                            .problem(invalid(bad_track)),
-                        LabeledInput::new(t("track_total"), &self.track_total)
-                            .problem(invalid(bad_track_total)),
+                        number("track_number", &self.track_number),
+                        number("track_total", &self.track_total),
                     )
                     .pair(
-                        LabeledInput::new(t("disc_number"), &self.disc_number)
-                            .problem(invalid(bad_disc)),
-                        LabeledInput::new(t("disc_total"), &self.disc_total)
-                            .problem(invalid(bad_disc_total)),
+                        number("disc_number", &self.disc_number),
+                        number("disc_total", &self.disc_total),
                     )
                     .pair(
-                        LabeledInput::new(t("release_date"), &self.release_date),
+                        LabeledInput::new(t("release_date"), &self.release_date)
+                            .problem(self.bad_date(cx).then(|| t("metadata_date_invalid"))),
                         LabeledInput::new(t("isrc"), &self.isrc),
                     )
                     .pair(
@@ -543,8 +649,16 @@ impl MetadataDialog {
             .row(t("title"), self.value(&self.title, cx))
             .row(t("artist"), self.value(&self.artist, cx))
             .row(t("album"), self.value(&self.album, cx))
+            .row(t("album_artist"), self.value(&self.album_artist, cx))
             .row(t("track_number"), self.value(&self.track_number, cx))
-            .row(t("disc_number"), self.value(&self.disc_number, cx));
+            .row(t("track_total"), self.value(&self.track_total, cx))
+            .row(t("disc_number"), self.value(&self.disc_number, cx))
+            .row(t("disc_total"), self.value(&self.disc_total, cx))
+            .row(t("release_date"), self.value(&self.release_date, cx))
+            .row(t("composer"), self.value(&self.composer, cx))
+            .row(t("publisher"), self.value(&self.publisher, cx))
+            .row(t("isrc"), self.value(&self.isrc, cx))
+            .row(t("comment"), self.value(&self.comment, cx));
         if let Some(secs) = track.duration_secs().filter(|secs| *secs > 0) {
             facts = facts.row(t("duration"), duration(secs * 1000).to_string());
         }
@@ -586,7 +700,7 @@ impl MetadataDialog {
             .and_then(|s| s.listen_counts.get(&track.uid).copied())
             .filter(|count| *count > 0)
         {
-            facts = facts.row(t("play_count"), plays.to_string());
+            facts = facts.row(t("plays"), plays.to_string());
         }
         if let Some(stars) = self
             .stats
@@ -611,89 +725,31 @@ impl MetadataDialog {
             );
         }
 
-        let muted = cx.theme().muted_foreground;
-        let fg = cx.theme().foreground;
-
-        // Clickable credited artists section.
-        let credits: Vec<_> = track
+        let credits = track
             .credits
             .iter()
             .filter(|credit| !credit.name.trim().is_empty())
-            .cloned()
+            .enumerate()
+            .map(|(i, credit)| {
+                let key = credit.key.clone();
+                link(format!("song-credit-{i}"), &credit.name, cx)
+                    .disabled(key.is_none())
+                    .when_some(key, |button, key| {
+                        button.on_click(leave_to(Route::Artist(key)))
+                    })
+            })
             .collect();
-        let credits_section = (!credits.is_empty()).then(|| {
-            v_flex()
-                .w_full()
-                .gap_1p5()
-                .pt_3()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(muted)
-                        .child(t("song_credits")),
-                )
-                .child(h_flex().w_full().flex_wrap().gap_1p5().children(
-                    credits.into_iter().enumerate().map(|(i, credit)| {
-                        let label = SharedString::from(credit.name);
-                        let artist_key = credit.key;
-                        Button::new(SharedString::from(format!("song-credit-{i}")))
-                            .custom(style::soft_button(fg, cx))
-                            .small()
-                            .disabled(artist_key.is_none())
-                            .label(label)
-                            .on_click(move |_, window, cx| {
-                                if let Some(key) = artist_key.clone() {
-                                    window.close_dialog(cx);
-                                    store::Chrome::global(cx)
-                                        .update(cx, |chrome, cx| chrome.set_sheet(false, cx));
-                                    Navigator::global(cx).update(cx, |nav, cx| {
-                                        nav.go(Route::Artist(key), cx);
-                                    });
-                                }
-                            })
-                    }),
-                ))
-        });
-
-        // Containing playlists section.
-        let containing: Vec<(String, String)> = PlaylistsModel::global(cx)
+        let playlists = PlaylistsModel::global(cx)
             .read(cx)
             .playlists()
             .iter()
-            .filter(|pl| pl.track_keys.iter().any(|k| k == &track.key))
-            .map(|pl| (pl.id.clone(), pl.name.clone()))
+            .filter(|playlist| playlist.track_keys.contains(&track.key))
+            .map(|playlist| {
+                link(format!("song-playlist-{}", playlist.id), &playlist.name, cx)
+                    .icon(icons::icon(icons::LIST))
+                    .on_click(leave_to(Route::Playlist(playlist.id.clone().into())))
+            })
             .collect();
-        let playlists_section = (!containing.is_empty()).then(|| {
-            v_flex()
-                .w_full()
-                .gap_1p5()
-                .pt_3()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(muted)
-                        .child(t("in_playlists")),
-                )
-                .child(h_flex().w_full().flex_wrap().gap_1p5().children(
-                    containing.into_iter().enumerate().map(|(i, (id, name))| {
-                        Button::new(SharedString::from(format!("song-playlist-{i}")))
-                            .custom(style::soft_button(fg, cx))
-                            .small()
-                            .icon(icons::icon(icons::LIST))
-                            .label(SharedString::from(name))
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                store::Chrome::global(cx)
-                                    .update(cx, |chrome, cx| chrome.set_sheet(false, cx));
-                                Navigator::global(cx).update(cx, |nav, cx| {
-                                    nav.go(Route::Playlist(id.clone().into()), cx);
-                                });
-                            })
-                    }),
-                ))
-        });
 
         let can_radio = SourcesModel::global(cx).read(cx).capabilities().track_radio;
         let radio_key = track.key.clone();
@@ -714,10 +770,47 @@ impl MetadataDialog {
         v_flex()
             .w_full()
             .child(facts)
-            .children(credits_section)
-            .children(playlists_section)
+            .children(links("song_credits", credits, cx))
+            .children(links("in_playlists", playlists, cx))
             .children(radio_section)
             .into_any_element()
+    }
+}
+
+/// A heading over the pages this track leads to; nothing when it leads to none.
+fn links(title: &str, buttons: Vec<Button>, cx: &App) -> Option<impl IntoElement> {
+    if buttons.is_empty() {
+        return None;
+    }
+    Some(
+        v_flex()
+            .w_full()
+            .gap_1p5()
+            .pt_3()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(title)),
+            )
+            .child(h_flex().w_full().flex_wrap().gap_1p5().children(buttons)),
+    )
+}
+
+fn link(id: String, label: &str, cx: &App) -> Button {
+    Button::new(SharedString::from(id))
+        .custom(style::soft_button(cx.theme().foreground, cx))
+        .small()
+        .label(label.to_string())
+}
+
+/// Closes the dialog, and the phone's player sheet under it, to show `route`.
+fn leave_to(route: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
+    move |_, window, cx| {
+        window.close_dialog(cx);
+        store::Chrome::global(cx).update(cx, |chrome, cx| chrome.set_sheet(false, cx));
+        Navigator::global(cx).update(cx, |nav, cx| nav.go(route.clone(), cx));
     }
 }
 
@@ -733,7 +826,8 @@ impl Render for MetadataDialog {
                     t("metadata_read_failed"),
                     cx.listener(|this, _, window, cx| {
                         this.read_error = None;
-                        this._fetch = Some(Self::fetch(this.key.clone(), window, cx));
+                        let (key, editable) = (this.key.clone(), this.editable);
+                        this._fetch = Some(Self::fetch(key, editable, window, cx));
                         cx.notify();
                     }),
                 )
@@ -747,8 +841,10 @@ impl Render for MetadataDialog {
                 .into_any_element();
         };
         let editing = self.editing;
-        let (bad_track, bad_track_total, bad_disc, bad_disc_total) = self.unreadable(cx);
-        let blocked = bad_track || bad_track_total || bad_disc || bad_disc_total;
+        let asked_from = self.asked_from.as_ref();
+        if !editing && asked_from.is_some_and(|held| held.is_focused(window)) {
+            self.focus.focus(window, cx);
+        }
         // Keying the fade on the mode makes each switch a fresh entrance rather than a cut.
         let mode = if editing { "edit" } else { "read" };
         let switched = Presence::new(("metadata-mode", mode), true)
@@ -759,7 +855,9 @@ impl Render for MetadataDialog {
             || BODY_HEIGHT.max(window.viewport_size().height * BODY_SHARE),
             |room| (room - IN_BODY).clamp(px(120.), BODY_HEIGHT),
         );
+        scroll::smooth_revealing("metadata-body", &self.reveal, window, cx);
         v_flex()
+            .track_focus(&self.focus)
             .gap_4()
             .on_action(cx.listener(
                 |this, _: &gpui_kit::base::actions::Cancel, window, cx| match (
@@ -769,6 +867,7 @@ impl Render for MetadataDialog {
                     (false, _) => cx.propagate(),
                     (true, false) => this.cancel(window, cx),
                     (true, true) => {
+                        this.asked_from = window.focused(cx);
                         let view = cx.entity().downgrade();
                         components::dialogs::confirm(
                             components::dialogs::ConfirmKind::Discard,
@@ -783,12 +882,13 @@ impl Render for MetadataDialog {
                     }
                 },
             ))
-            .child(div().child(self.cover(editing, cx)))
+            .child(h_flex().child(self.cover(editing, cx)))
             .child(
                 div()
                     .id("metadata-body")
                     .max_h(height)
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .opacity(switched)
                     .child(if editing {
                         self.editor(cx)
@@ -818,6 +918,9 @@ impl Render for MetadataDialog {
                                 .outline()
                                 .icon(icons::icon(icons::EDIT))
                                 .label(t("edit"))
+                                // Blank boxes over tags that could not be read would pass for missing ones.
+                                .disabled(self.tags_error.is_some())
+                                .when_some(self.tags_error.clone(), |edit, why| edit.tooltip(why))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.editing = true;
                                     this.title.update(cx, |state, cx| state.focus(window, cx));
@@ -847,7 +950,7 @@ impl Render for MetadataDialog {
                                 .primary()
                                 .label(if self.saving { t("saving") } else { t("save") })
                                 .loading(self.saving)
-                                .disabled(self.saving || blocked || !self.dirty(cx))
+                                .disabled(self.saving || self.blocked(cx) || !self.dirty(cx))
                                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                             cx,
                         )),
@@ -885,6 +988,11 @@ fn numbered(text: &str) -> Numbered {
     }
 }
 
+/// A date as loaded stays savable whatever its shape, since it is not sent.
+fn misdated(was: &str, is: &str) -> bool {
+    was != is && !is.trim().is_empty() && api::parse_release_date(is).is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -892,7 +1000,7 @@ mod tests {
     fn loaded() -> Fields {
         Fields {
             title: "Song".into(),
-            artist: "A, B".into(),
+            artist: "A; B".into(),
             album: "Album".into(),
             track_number: "3".into(),
             disc_number: "1".into(),
@@ -906,11 +1014,11 @@ mod tests {
     }
 
     #[test]
-    fn an_untouched_editor_sends_only_the_artist() {
+    fn an_untouched_editor_sends_nothing() {
         let patch = patch("k", &loaded(), &loaded(), false);
         assert_eq!(patch.title, None);
         assert_eq!(patch.album, None);
-        assert_eq!(patch.artist.as_deref(), Some("A, B"));
+        assert_eq!(patch.artist, None);
         assert_eq!((patch.track_number, patch.disc_number), (None, None));
         assert!(!patch.clear_track_number && !patch.clear_disc_number);
         assert!(!patch.keep_dates);
@@ -971,6 +1079,14 @@ mod tests {
     }
 
     #[test]
+    fn only_a_changed_date_can_be_wrong() {
+        assert!(misdated("2020", "17.05.2020"));
+        assert!(!misdated("", "2020-05-17"));
+        assert!(!misdated("2020", " "));
+        assert!(!misdated("Spring 2020", "Spring 2020"));
+    }
+
+    #[test]
     fn a_number_that_will_not_parse_never_clears_the_tag() {
         assert_eq!(numbered(""), Numbered::Cleared);
         assert_eq!(numbered("   "), Numbered::Cleared);
@@ -980,5 +1096,108 @@ mod tests {
             assert_eq!(numbered(typo), Numbered::Unreadable, "{typo}");
             assert_eq!(numbered(typo).value(), None, "{typo}");
         }
+    }
+
+    use gpui_kit::component::Root;
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
+    struct Host;
+
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .children(Root::render_dialog_layer(window, cx))
+        }
+    }
+
+    /// The dialog in a window of its own, showing a track with its editor open.
+    fn editing(cx: &mut TestAppContext) -> (Entity<MetadataDialog>, VisualTestContext) {
+        // The link talks to its tokio runtime from another thread, which the test scheduler refuses by default.
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            i18n::init("en");
+            link::init(
+                link::Address::Socket("/nonexistent/kopuz.sock".into()),
+                false,
+                cx,
+            )
+            .expect("a link that has not connected yet");
+            store::init(cx);
+            theme::apply_named("default", None, cx);
+        });
+        let window = cx.add_window(|window, cx| Root::new(cx.new(|_| Host), window, cx));
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let dialog = cx.update(|window, cx| {
+            let dialog = cx.new(|cx| MetadataDialog::new("k".into(), true, window, cx));
+            dialog.update(cx, |dialog, cx| {
+                dialog.adopt(TrackInfo::default(), Ok(TrackTags::default()), window, cx);
+            });
+            show(dialog.clone(), window, cx);
+            window.activate_window();
+            dialog
+        });
+        edit(&dialog, &mut cx);
+        (dialog, cx)
+    }
+
+    fn edit(dialog: &Entity<MetadataDialog>, cx: &mut VisualTestContext) {
+        dialog.update_in(cx, |dialog, window, cx| {
+            dialog.editing = true;
+            dialog.title.update(cx, |state, cx| state.focus(window, cx));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn leaving_the_editor_keeps_focus_in_the_dialog(cx: &mut TestAppContext) {
+        let (dialog, mut cx) = editing(cx);
+        let closed = |cx: &mut VisualTestContext| {
+            dialog.update_in(cx, |dialog, window, _| {
+                !dialog.editing && dialog.focus.is_focused(window)
+            })
+        };
+        cx.simulate_keystrokes("escape");
+        assert!(closed(&mut cx), "nothing typed, nothing asked");
+
+        edit(&dialog, &mut cx);
+        cx.simulate_input("Other");
+        cx.simulate_keystrokes("escape");
+        assert!(!closed(&mut cx), "unsaved edits are asked about");
+        cx.simulate_keystrokes("enter");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(closed(&mut cx), "the question hands focus back");
+    }
+
+    #[gpui_kit::test]
+    fn tab_scrolls_to_the_box_it_reaches(cx: &mut TestAppContext) {
+        let (dialog, mut cx) = editing(cx);
+        let shown = |cx: &mut VisualTestContext,
+                     field: fn(&MetadataDialog) -> &Entity<InputState>| {
+            for _ in 0..4 {
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.executor().advance_clock(scroll::GLIDE);
+                cx.run_until_parked();
+            }
+            dialog.read_with(cx, |dialog, cx| {
+                let text = field(dialog).read(cx).input_bounds();
+                let view = dialog.scroll.bounds();
+                assert!(dialog.scroll.max_offset().y > px(0.), "the editor scrolls");
+                text.top() >= view.top() && text.bottom() <= view.bottom()
+            })
+        };
+        assert!(shown(&mut cx, |dialog| &dialog.title));
+        for _ in 0..12 {
+            cx.simulate_keystrokes("tab");
+        }
+        assert!(shown(&mut cx, |dialog| &dialog.comment));
+        for _ in 0..12 {
+            cx.simulate_keystrokes("shift-tab");
+        }
+        assert!(shown(&mut cx, |dialog| &dialog.title));
     }
 }

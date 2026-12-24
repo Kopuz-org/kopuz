@@ -50,6 +50,15 @@ impl PlaybackRecorder for SourceRecorder {
     }
 }
 
+/// How fast what is heard plays; an integration takes no speed from us.
+pub(crate) fn heard_rate(state: &PlayerState) -> f32 {
+    match state.external {
+        Some(_) => 1.0,
+        None => state.rate(),
+    }
+}
+
+/// Where the track shown is now, for a `state` received at `received`, which may republish an older anchor.
 fn interpolated_ms(state: &PlayerState, received: Instant) -> u64 {
     let Some(anchor) = state.position else {
         return 0;
@@ -57,7 +66,9 @@ fn interpolated_ms(state: &PlayerState, received: Instant) -> u64 {
     if !anchor.playing {
         return anchor.ms;
     }
-    anchor.ms + received.elapsed().as_millis() as u64
+    let elapsed_ms =
+        state.now_ms.saturating_sub(anchor.at_ms) + received.elapsed().as_millis() as u64;
+    anchor.ms + (elapsed_ms as f64 * f64::from(heard_rate(state))) as u64
 }
 
 async fn next_state(
@@ -74,32 +85,33 @@ async fn next_state(
 enum PresenceEvent {
     State(Box<PlayerState>),
     Position {
-        token: u64,
         position_ms: u64,
         at_ms: u64,
         playing: bool,
     },
-    Lagged,
 }
 
 async fn next_presence_event(
     events: &mut broadcast::Receiver<ApiEvent>,
+    session: &SessionHandle,
 ) -> Option<Option<PresenceEvent>> {
     match events.recv().await {
         Ok(ApiEvent::PlayerState(state)) => Some(Some(PresenceEvent::State(state))),
         Ok(ApiEvent::PlayerPosition {
-            token,
             position_ms,
             at_ms,
             playing,
+            ..
         }) => Some(Some(PresenceEvent::Position {
-            token,
             position_ms,
             at_ms,
             playing,
         })),
         Ok(_) => Some(None),
-        Err(broadcast::error::RecvError::Lagged(_)) => Some(Some(PresenceEvent::Lagged)),
+        // A missed state can be the one that changed the card.
+        Err(broadcast::error::RecvError::Lagged(_)) => {
+            Some(Some(PresenceEvent::State(Box::new(session.state()))))
+        }
         Err(broadcast::error::RecvError::Closed) => None,
     }
 }
@@ -411,23 +423,27 @@ struct DiscordState {
     was_playing: bool,
     last_enabled: bool,
     last_signature: String,
-    /// Unix timestamp of the track start last sent to Discord while playing a
-    /// finite-duration track, used to detect loops, gapless resets, and seeks.
-    sent_start_time: Option<i64>,
-    /// Token of the most recent `PlayerPosition` anchor seen, so an older
-    /// track's anchor carried on a gapless `PlayerState` transition is ignored.
-    position_token: Option<u64>,
+    /// Unix timestamps of the start and end last sent to Discord while playing a
+    /// finite-duration track, used to detect loops, gapless resets, seeks and speed changes.
+    sent_times: Option<(i64, i64)>,
+    /// The track the newest anchor was taken for and that anchor's `at_ms`, so the
+    /// outgoing track's anchor carried on a gapless `PlayerState` transition is ignored.
+    anchored: Option<(String, u64)>,
     cover: Option<String>,
     artist_photo: Option<String>,
-    cover_sent: bool,
     cover_song_key: String,
     cover_lookup_attempted: bool,
     cover_task: Option<tokio::task::JoinHandle<()>>,
     /// The song and what follows it, when the active source can put them in a link.
     listen: Option<Listen>,
+    /// The queue revision `listen` was read at, or is being read at.
+    listen_rev: Option<u64>,
+    listen_task: Option<tokio::task::JoinHandle<()>>,
+    /// Who the song's album is billed to, when the library files that album.
+    album_artist: Option<String>,
     db: db::Db,
     sources: watch::Receiver<Arc<server::sources::Sources>>,
-    /// Fetches a server track's cover (signed, within the source's hosts) for upload.
+    /// Fetches a track's cover (signed, within the source's hosts) for upload.
     artwork: Option<Arc<crate::ArtworkService>>,
 }
 
@@ -439,28 +455,90 @@ enum Found {
         cover: Option<String>,
         artist_photo: Option<String>,
     },
+    Album {
+        artist: Option<String>,
+    },
     Listen(Option<Listen>),
 }
 
 impl DiscordState {
+    fn new(
+        db: db::Db,
+        sources: watch::Receiver<Arc<server::sources::Sources>>,
+        artwork: Option<Arc<crate::ArtworkService>>,
+    ) -> Self {
+        Self {
+            last_title: String::new(),
+            last_track_key: String::new(),
+            was_playing: false,
+            last_enabled: false,
+            last_signature: String::new(),
+            sent_times: None,
+            anchored: None,
+            cover: None,
+            artist_photo: None,
+            cover_song_key: String::new(),
+            cover_lookup_attempted: false,
+            cover_task: None,
+            listen: None,
+            listen_rev: None,
+            listen_task: None,
+            album_artist: None,
+            db,
+            sources,
+            artwork,
+        }
+    }
+
     fn cancel_cover_lookup(&mut self) {
         if let Some(task) = self.cover_task.take() {
             task.abort();
         }
     }
+
+    fn cancel_listen_lookup(&mut self) {
+        self.listen_rev = None;
+        if let Some(task) = self.listen_task.take() {
+            task.abort();
+        }
+    }
+
+    fn take_found(&mut self, found: Found) {
+        match found {
+            Found::Cover {
+                cover,
+                artist_photo,
+            } => {
+                self.cover_task.take();
+                // A resume looks the cover up again, and that can fail while the one shown still works.
+                if cover.is_some() {
+                    self.cover = cover;
+                }
+                self.artist_photo = artist_photo;
+            }
+            Found::Album { artist } => self.album_artist = artist,
+            Found::Listen(listen) => self.listen = listen,
+        }
+    }
 }
 
-/// A Subsonic track's own `getCoverArt` image, fetched with the server's
-/// credentials and put on a public host, since Discord cannot reach a private
-/// server and must not see a signed URL.
-async fn uploaded_server_cover(
+/// The song's own picture put on a public host, since Discord cannot reach this
+/// machine or a private server and must not see a signed URL: the one embedded
+/// in its file, else the cover Kopuz shows for it.
+async fn uploaded_own_cover(
     artwork: &crate::ArtworkService,
     sources: &server::sources::Sources,
     track: &reader::Track,
     cover_server: Option<&str>,
 ) -> Option<String> {
+    if let Some(path) = track.id.local_path()
+        && let Some(url) =
+            discord_presence::cover_upload::uploaded_cover_url(path, cover_server).await
+    {
+        return Some(url);
+    }
     let cover = reader::CoverRef::for_track(track);
-    if !needs_server_fetch(&cover) {
+    if !needs_upload(&cover) {
         return None;
     }
     let server = sources.server.as_ref();
@@ -470,7 +548,7 @@ async fn uploaded_server_cover(
     );
     match artwork.fetch_cover(server, cover, false).await {
         Ok(payload) => {
-            discord_presence::cover_upload::uploaded_cover_url_for_bytes_with_server(
+            discord_presence::cover_upload::uploaded_cover_url_for_bytes(
                 &cover_key,
                 payload.bytes,
                 cover_server,
@@ -478,24 +556,57 @@ async fn uploaded_server_cover(
             .await
         }
         Err(error) => {
-            tracing::debug!(%error, "server cover unavailable for Discord");
+            tracing::debug!(%error, "cover unavailable for Discord");
             None
         }
     }
 }
 
-/// Server-authenticated covers (Subsonic, Jellyfin, Plex) need fetching with
-/// the server's credentials before uploading for Discord; public HTTPS URLs
-/// (Spotify, Apple Music, YouTube Music, SoundCloud) are sent directly or via
-/// MusicBrainz/iTunes. The ref carries ids, never a signed URL, so it is safe
-/// to use as a cache key.
-fn needs_server_fetch(cover: &reader::CoverRef) -> bool {
+/// Whether Discord cannot fetch `cover` itself: a picture on disk (a folder
+/// image, or the cached one of a network share), or one behind a server's
+/// sign-in (Subsonic, Jellyfin, Plex). Public HTTPS URLs (Spotify, Apple Music,
+/// YouTube Music, SoundCloud) are sent directly or via MusicBrainz/iTunes. The
+/// ref carries ids, never a signed URL, so it is safe to use as a cache key.
+fn needs_upload(cover: &reader::CoverRef) -> bool {
     matches!(
         cover,
-        reader::CoverRef::SubsonicItem { .. }
+        reader::CoverRef::Local(_)
+            | reader::CoverRef::SubsonicItem { .. }
             | reader::CoverRef::JellyfinItem { .. }
             | reader::CoverRef::PlexThumb { .. }
     )
+}
+
+/// The first credited artist's photo that is on a public host, else one filed under the artist line's name.
+fn public_artist_photo(
+    photos: &std::collections::HashMap<(String, String), reader::ArtistImageRef>,
+    source: &str,
+    credits: &[reader::ArtistCredit],
+    artist: &str,
+) -> Option<String> {
+    let public = |photo: &reader::ArtistImageRef| match photo {
+        reader::ArtistImageRef::Remote(url)
+            if discord_presence::cover_art::is_public_image(url) =>
+        {
+            Some(url.clone())
+        }
+        _ => None,
+    };
+    let credited = credits
+        .iter()
+        .filter_map(|credit| credit.key.clone())
+        .find_map(|key| photos.get(&(source.to_string(), key)).and_then(public));
+    credited.or_else(|| {
+        let normalized = utils::artist::normalize_artist_key(artist);
+        let plain = artist.trim().to_lowercase();
+        photos
+            .iter()
+            .filter(|((filed_source, key), _)| {
+                let key = key.trim().to_lowercase();
+                filed_source == source && (key == normalized || key == plain)
+            })
+            .find_map(|(_, photo)| public(photo))
+    })
 }
 
 /// The song `key` and what plays after it, when the active source's keys mean the same song on another install.
@@ -527,6 +638,7 @@ fn listen_queue(
 impl Drop for DiscordState {
     fn drop(&mut self) {
         self.cancel_cover_lookup();
+        self.cancel_listen_lookup();
     }
 }
 
@@ -551,25 +663,7 @@ pub fn spawn_discord_presence(
             return;
         }
         let (cover_tx, mut cover_rx) = tokio::sync::mpsc::unbounded_channel::<(String, Found)>();
-        let mut discord = DiscordState {
-            last_title: String::new(),
-            last_track_key: String::new(),
-            was_playing: false,
-            last_enabled: false,
-            last_signature: String::new(),
-            sent_start_time: None,
-            position_token: None,
-            cover: None,
-            artist_photo: None,
-            cover_sent: false,
-            cover_song_key: String::new(),
-            cover_lookup_attempted: false,
-            cover_task: None,
-            listen: None,
-            db,
-            sources: sources.clone(),
-            artwork: Some(artwork),
-        };
+        let mut discord = DiscordState::new(db, sources.clone(), Some(artwork));
         let mut last_state: Option<(Box<PlayerState>, Instant)> = None;
         let mut keepalive = tokio::time::interval(Duration::from_secs(DISCORD_TICK_SECS));
         keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -578,7 +672,7 @@ pub fn spawn_discord_presence(
 
         loop {
             tokio::select! {
-                event = next_presence_event(&mut events) => {
+                event = next_presence_event(&mut events, &session) => {
                     let Some(event) = event else { break };
                     let Some(event) = event else { continue };
                     match event {
@@ -591,26 +685,13 @@ pub fn spawn_discord_presence(
                             }
                             last_state = Some((state, received));
                         }
-                        PresenceEvent::Lagged => {
-                            let state = Box::new(session.state());
-                            let received = Instant::now();
-                            let service = sources.borrow().active_service();
-                            let options = PresenceOptions::of(&config.borrow(), &paused);
-                            if !present(&mut presence, options, service, &state, received, &mut discord, &session, &cover_tx) {
-                                break;
-                            }
-                            last_state = Some((state, received));
-                        }
                         PresenceEvent::Position {
-                            token,
                             position_ms,
                             at_ms,
                             playing,
                         } => {
                             if apply_position_update(
                                 &mut last_state,
-                                &mut discord,
-                                token,
                                 position_ms,
                                 at_ms,
                                 playing,
@@ -629,15 +710,7 @@ pub fn spawn_discord_presence(
                 resolved = cover_rx.recv() => {
                     let Some((song_key, found)) = resolved else { break };
                     if song_key == discord.cover_song_key {
-                        match found {
-                            Found::Cover { cover, artist_photo } => {
-                                discord.cover_task.take();
-                                discord.cover = cover;
-                                discord.artist_photo = artist_photo;
-                                discord.cover_sent = false;
-                            }
-                            Found::Listen(listen) => discord.listen = listen,
-                        }
+                        discord.take_found(found);
                         if let Some((state, received)) = &last_state {
                             let service = sources.borrow().active_service();
                             let options = PresenceOptions::of(&config.borrow(), &paused);
@@ -717,10 +790,9 @@ fn hold_connection(slot: &mut Option<Arc<discord_presence::Presence>>, enabled: 
     }
 }
 
+/// A position always describes the track the state shows; near a track's end the intent already names the next one.
 fn apply_position_update(
     last_state: &mut Option<(Box<PlayerState>, Instant)>,
-    discord: &mut DiscordState,
-    token: u64,
     position_ms: u64,
     at_ms: u64,
     playing: bool,
@@ -729,14 +801,7 @@ fn apply_position_update(
     let Some((state, state_received)) = last_state.as_mut() else {
         return false;
     };
-    let current_token = match state.intent {
-        api::Intent::Committed { token } => Some(token),
-        _ => None,
-    };
-    if current_token != Some(token) {
-        return false;
-    }
-    discord.position_token = Some(token);
+    state.now_ms = at_ms;
     state.position = Some(api::PositionAnchor {
         ms: position_ms,
         at_ms,
@@ -785,7 +850,7 @@ fn present(
             discord.cover_lookup_attempted = false;
             discord.was_playing = state.phase == Phase::Playing;
             discord.last_enabled = false;
-            discord.sent_start_time = None;
+            discord.sent_times = None;
             discord.last_signature.clear();
         }
     }
@@ -839,38 +904,6 @@ impl PresenceOptions {
 const KOPUZ_ICON_URL: &str =
     "https://raw.githubusercontent.com/Kopuz-org/kopuz/master/apps/kopuz/assets/logo.png";
 
-fn format_activity_name(
-    template: config::DiscordNameTemplate,
-    show_source: bool,
-    provider_name: &str,
-    title: &str,
-    artist: &str,
-    hide_details: bool,
-) -> Option<String> {
-    use config::DiscordNameTemplate as T;
-    if hide_details {
-        return Some(match template {
-            T::Music => "Music".to_string(),
-            T::Provider => provider_name.to_string(),
-            _ if show_source => format!("Kopuz - on {provider_name}"),
-            _ => "Kopuz".to_string(),
-        });
-    }
-    match template {
-        T::Kopuz => show_source.then(|| format!("Kopuz - on {provider_name}")),
-        T::Provider => Some(provider_name.to_string()),
-        T::Music => Some("Music".to_string()),
-        T::TrackTitle => (!title.trim().is_empty()).then(|| title.to_string()),
-        T::Artist | T::AlbumArtist => (!artist.trim().is_empty()).then(|| artist.to_string()),
-        T::ArtistTitle => match (artist.trim().is_empty(), title.trim().is_empty()) {
-            (false, false) => Some(format!("{artist} - {title}")),
-            (true, false) => Some(title.to_string()),
-            (false, true) => Some(artist.to_string()),
-            (true, true) => None,
-        },
-    }
-}
-
 fn provider_link(
     track_uid: &str,
     service: Option<config::MusicService>,
@@ -880,34 +913,12 @@ fn provider_link(
     if !prefix.eq_ignore_ascii_case(service.id()) {
         return None;
     }
-    let item_id = item_id.trim();
-    if item_id.is_empty()
-        || item_id
-            .chars()
-            .any(|c| c.is_whitespace() || c == '/' || c == '\\')
-    {
-        return None;
-    }
-    match service {
-        config::MusicService::Spotify => Some((
-            "Open on Spotify".to_string(),
-            format!("https://open.spotify.com/track/{item_id}"),
-        )),
-        config::MusicService::YtMusic => Some((
-            "Open on YouTube Music".to_string(),
-            format!("https://music.youtube.com/watch?v={item_id}"),
-        )),
-        config::MusicService::AppleMusic => Some((
-            "Open on Apple Music".to_string(),
-            format!("https://music.apple.com/song/{item_id}"),
-        )),
-        _ => None,
-    }
+    let url = service.song_url(item_id)?;
+    Some((format!("Open on {}", service.display_name()), url))
 }
 
 fn small_badge_asset(
     badge: config::DiscordSmallBadge,
-    service: Option<config::MusicService>,
     artist: &str,
     artist_photo: Option<&str>,
     hide_details: bool,
@@ -922,12 +933,6 @@ fn small_badge_asset(
     match badge {
         B::Off => (None, None),
         B::KopuzIcon => (Some(KOPUZ_ICON_URL.to_string()), Some("Kopuz".to_string())),
-        B::ProviderIcon => {
-            let label = service
-                .map_or("Local", |service| service.display_name())
-                .to_string();
-            (Some(KOPUZ_ICON_URL.to_string()), Some(label))
-        }
         B::ArtistPhoto => match artist_photo {
             Some(url) => (
                 Some(url.to_string()),
@@ -936,6 +941,18 @@ fn small_badge_asset(
             None => (None, None),
         },
     }
+}
+
+/// The artist line of a paused card, cut so that Discord's limit never takes the word "Paused".
+fn paused_line(artist: &str) -> String {
+    const SUFFIX: &str = " • Paused";
+    let artist = match artist.trim() {
+        "" => "Kopuz",
+        artist => artist,
+    };
+    let room = discord_presence::MAX_TEXT_CHARS - SUFFIX.chars().count();
+    let kept: String = artist.chars().take(room).collect();
+    format!("{}{SUFFIX}", kept.trim_end())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -978,10 +995,14 @@ fn project_at(
     session: Option<&SessionHandle>,
     cover_tx: &tokio::sync::mpsc::UnboundedSender<(String, Found)>,
 ) {
-    let suppressed_remote = options.hide_remote && state.external.is_some();
+    let elsewhere = state
+        .external
+        .as_ref()
+        .is_some_and(|it| it.device.is_some());
+    let suppressed_remote = options.hide_remote && elsewhere;
     let enabled = options.enabled && !suppressed_remote;
     let paused_enabled = options.paused;
-    let provider_name = service.map_or("Local", |service| service.display_name());
+    let provider_name = config::MusicService::card_name(service);
     let playing = state.phase == Phase::Playing;
     let track = state.track.as_ref();
     let title = track.map(|t| t.title.clone()).unwrap_or_default();
@@ -998,12 +1019,13 @@ fn project_at(
     );
     if song_key != discord.cover_song_key {
         discord.cancel_cover_lookup();
+        discord.cancel_listen_lookup();
         discord.cover_song_key = song_key.clone();
         discord.cover_lookup_attempted = false;
         discord.cover = None;
         discord.artist_photo = None;
-        discord.cover_sent = false;
         discord.listen = None;
+        discord.album_artist = None;
     }
     let wants_card = enabled && (playing || (paused_enabled && !title.is_empty()));
     if !wants_card {
@@ -1014,25 +1036,23 @@ fn project_at(
         .and_then(|t| t.duration_ms)
         .map(|ms| ms / 1000)
         .unwrap_or(u64::MAX);
-    let state_token = match state.intent {
-        api::Intent::Committed { token } => Some(token),
-        _ => None,
-    };
-    if state.external.is_some() && state_token.is_some() {
-        discord.position_token = state_token;
-    }
     // An anchor left over from the previous track during a gapless move is not
-    // the new track's position; wait for its own `PlayerPosition` event.
-    // External players publish positions through `PlayerState` directly.
-    let stale_anchor = state.external.is_none()
-        && matches!(
-            (state_token, discord.position_token),
-            (Some(current), Some(seen)) if current != seen
-        );
-    let progress_secs = if duration_secs == u64::MAX || stale_anchor {
+    // the new track's position; wait for its own.
+    let stale_anchor = state.position.is_some_and(|anchor| {
+        discord
+            .anchored
+            .as_ref()
+            .is_some_and(|(uid, at_ms)| *at_ms == anchor.at_ms && uid != track_uid)
+    });
+    if let Some(anchor) = state.position
+        && !stale_anchor
+    {
+        discord.anchored = Some((track_uid.to_string(), anchor.at_ms));
+    }
+    let progress_ms = if duration_secs == u64::MAX || stale_anchor {
         0
     } else {
-        interpolated_ms(state, received) / 1000
+        interpolated_ms(state, received)
     };
     let listen_url = discord
         .listen
@@ -1041,7 +1061,7 @@ fn project_at(
         .and_then(|(service, keys)| {
             crate::listen_link::ListenLink::url(
                 *service,
-                crate::listen_link::At::now(progress_secs, playing),
+                crate::listen_link::At::now(progress_ms / 1000, playing),
                 keys.iter().map(String::as_str),
             )
         });
@@ -1049,21 +1069,27 @@ fn project_at(
         .then(|| provider_link(track_uid, service))
         .flatten();
 
-    let activity_name = format_activity_name(
-        options.name_template,
+    let named_artist = match options.name_template {
+        config::DiscordNameTemplate::AlbumArtist => {
+            discord.album_artist.as_deref().unwrap_or(&artist)
+        }
+        _ => artist.as_str(),
+    };
+    let activity_name = options.name_template.activity_name(
         options.source,
         provider_name,
         &title,
-        &artist,
+        named_artist,
         options.hide_details,
     );
     let (small_image, small_text) = small_badge_asset(
         options.small_badge,
-        service,
         &artist,
         discord.artist_photo.as_deref(),
         options.hide_details,
     );
+    // The default name says nothing of the song, so the artist stays in the member list.
+    let name_in_status = options.name_template != config::DiscordNameTemplate::Kopuz;
     let details = if options.hide_details {
         "Listening to music".to_string()
     } else {
@@ -1080,25 +1106,50 @@ fn project_at(
     let large_text = (!options.hide_details && options.show_album && large_image.is_some())
         .then_some(album.as_str());
 
-    let mut owned_buttons: Vec<(String, String)> = Vec::new();
-    if let Some(url) = listen_url.as_ref() {
-        owned_buttons.push(("Listen on Kopuz".to_string(), url.clone()));
-    }
-    if let Some((label, url)) = provider_button.clone() {
-        owned_buttons.push((label, url));
-    }
+    let buttons: Vec<(&str, &str)> = listen_url
+        .as_deref()
+        .map(|url| ("Listen on Kopuz", url))
+        .into_iter()
+        .chain(
+            provider_button
+                .as_ref()
+                .map(|(label, url)| (label.as_str(), url.as_str())),
+        )
+        .collect();
 
-    // Exclude volatile At::now timestamp inside listen_url from signature so
+    // Only the songs that fit, without the volatile At::now timestamp before them, so
     // +-1s jitter doesn't defeat CLOCK_DRIFT_TOLERANCE_SECS.
-    let listen_sig = discord
-        .listen
-        .as_ref()
-        .filter(|_| listen_url.is_some())
-        .map(|(svc, keys)| (svc.id(), keys.as_slice()));
+    let listen_sig = listen_url.as_deref().and_then(|url| url.rsplit('/').next());
     let signature = format!(
         "{enabled}|{playing}|{details}|{base_state}|{activity_name:?}|{large_image:?}|{large_text:?}|{small_image:?}|{small_text:?}|{listen_sig:?}|{provider_button:?}"
     );
     let payload_changed = signature != discord.last_signature;
+
+    if wants_card
+        && options.listen_button
+        && !options.hide_details
+        && !title.is_empty()
+        && discord.listen_rev != Some(state.queue.rev)
+        && let Some(session) = session
+    {
+        // Edits come in bursts, and Discord takes only a few updates in a row.
+        let settle = match discord.listen_rev.replace(state.queue.rev) {
+            Some(_) => Duration::from_secs(1),
+            None => Duration::ZERO,
+        };
+        let (session, tx) = (session.clone(), cover_tx.clone());
+        let (db, sources) = (discord.db.clone(), discord.sources.borrow().clone());
+        let (song_key, key) = (song_key.clone(), track_key.to_string());
+        let lookup = tokio::spawn(async move {
+            tokio::time::sleep(settle).await;
+            let mirror = session.queue_mirror().await;
+            let listen = listen_queue(db, &sources, &mirror, &key);
+            let _ = tx.send((song_key, Found::Listen(listen)));
+        });
+        if let Some(older) = discord.listen_task.replace(lookup) {
+            older.abort();
+        }
+    }
 
     if wants_card && !options.hide_details && !title.is_empty() && !discord.cover_lookup_attempted {
         discord.cover_lookup_attempted = true;
@@ -1107,6 +1158,7 @@ fn project_at(
             let (artist_c, album_c) = (artist.clone(), album.clone());
             let session = session.clone();
             let key = track.map(|t| t.key.clone()).unwrap_or_default();
+            let album_id = track.map(|t| t.album_id.clone()).unwrap_or_default();
             let upload_cover = options.upload_cover;
             let own_cover_only = options.own_cover_only;
             let cover_server =
@@ -1115,16 +1167,20 @@ fn project_at(
             let artwork = discord.artwork.clone();
             discord.cover_task = Some(tokio::spawn(async move {
                 let mirror = session.queue_mirror().await;
-                let listen = listen_queue(db.clone(), &sources, &mirror, &key);
-                let _ = tx.send((song_key.clone(), Found::Listen(listen)));
+                let album = db.album(&sources.active, &album_id).await.ok().flatten();
+                let album_artist = album
+                    .map(|album| album.artist)
+                    .filter(|artist| !artist.trim().is_empty());
+                let _ = tx.send((
+                    song_key.clone(),
+                    Found::Album {
+                        artist: album_artist,
+                    },
+                ));
                 let track = mirror
                     .tracks
                     .into_iter()
                     .find(|track| track.id.key() == key);
-                let local_path = track
-                    .as_ref()
-                    .and_then(|track| track.id.local_path())
-                    .map(std::path::Path::to_path_buf);
                 let resolved = match track
                     .as_ref()
                     .and_then(discord_presence::cover_art::source_cover_art_url)
@@ -1145,71 +1201,24 @@ fn project_at(
                             )
                             .await
                         };
-                        match (found, local_path) {
-                            (Some(url), _) => Some(url),
-                            (None, Some(path)) if upload_cover => {
-                                discord_presence::cover_upload::uploaded_cover_url_with_server(
-                                    &path,
+                        match (found, track.as_ref(), artwork.as_ref()) {
+                            (None, Some(track), Some(artwork)) if upload_cover => {
+                                uploaded_own_cover(
+                                    artwork,
+                                    &sources,
+                                    track,
                                     cover_server.as_deref(),
                                 )
                                 .await
                             }
-                            (None, None) if upload_cover => {
-                                match (track.as_ref(), artwork.as_ref()) {
-                                    (Some(track), Some(artwork)) => {
-                                        uploaded_server_cover(
-                                            artwork,
-                                            &sources,
-                                            track,
-                                            cover_server.as_deref(),
-                                        )
-                                        .await
-                                    }
-                                    _ => None,
-                                }
-                            }
-                            (None, _) => None,
+                            (found, ..) => found,
                         }
                     }
                 };
-                let source_active = sources.active.as_str().to_string();
-                let credit_keys: Vec<String> = track
-                    .as_ref()
-                    .map(|t| t.credits.iter().filter_map(|c| c.key.clone()).collect())
-                    .unwrap_or_default();
-                let artist_photo = db
-                    .artist_images()
-                    .await
-                    .ok()
-                    .and_then(|(_, source_images)| {
-                        for k in &credit_keys {
-                            if let Some(reader::ArtistImageRef::Remote(url)) =
-                                source_images.get(&(source_active.clone(), k.clone()))
-                                && url.starts_with("https://")
-                            {
-                                return Some(url.clone());
-                            }
-                        }
-                        let norm = utils::artist::normalize_artist_key(&artist_c);
-                        source_images.into_iter().find_map(|((src, k), image_ref)| {
-                            if src != source_active {
-                                return None;
-                            }
-                            if k.trim().to_lowercase() != norm
-                                && k.trim().to_lowercase() != artist_c.trim().to_lowercase()
-                            {
-                                return None;
-                            }
-                            match image_ref {
-                                reader::ArtistImageRef::Remote(url)
-                                    if url.starts_with("https://") =>
-                                {
-                                    Some(url)
-                                }
-                                _ => None,
-                            }
-                        })
-                    });
+                let credits = track.as_ref().map_or(&[][..], |track| &track.credits);
+                let artist_photo = db.artist_images().await.ok().and_then(|(_, photos)| {
+                    public_artist_photo(&photos, sources.active.as_str(), credits, &artist_c)
+                });
                 let _ = tx.send((
                     song_key,
                     Found::Cover {
@@ -1221,74 +1230,64 @@ fn project_at(
         }
     }
 
+    // A song still loading is neither playing nor paused, whatever came before it; the card waits.
+    if enabled && !playing && matches!(state.intent, api::Intent::Loading { .. }) {
+        return;
+    }
+
     if playing {
         if enabled {
             let song_changed = title != discord.last_title || track_key != discord.last_track_key;
             let resumed = !discord.was_playing;
             let toggled_on = !discord.last_enabled;
-            let cover_just_resolved = discord.cover.is_some() && !discord.cover_sent;
-            let start_time = now_secs - progress_secs as i64;
-            let clock_drifted = duration_secs != u64::MAX
-                && discord
-                    .sent_start_time
-                    .is_some_and(|sent| (start_time - sent).abs() > CLOCK_DRIFT_TOLERANCE_SECS);
-            if song_changed
-                || resumed
-                || toggled_on
-                || cover_just_resolved
-                || payload_changed
-                || clock_drifted
-            {
+            // Discord counts in real seconds, which at another speed are not the track's.
+            let rate = f64::from(heard_rate(state));
+            let start_time = now_secs - (progress_ms as f64 / 1000.0 / rate) as i64;
+            let end_time = (duration_secs != u64::MAX)
+                .then(|| start_time + (duration_secs as f64 / rate) as i64);
+            let drifted = |sent: i64, now: i64| (now - sent).abs() > CLOCK_DRIFT_TOLERANCE_SECS;
+            let clock_drifted =
+                discord
+                    .sent_times
+                    .zip(end_time)
+                    .is_some_and(|((start, end), end_time)| {
+                        drifted(start, start_time) || drifted(end, end_time)
+                    });
+            if song_changed || resumed || toggled_on || payload_changed || clock_drifted {
                 discord.last_title = title.clone();
                 discord.last_track_key = track_key.to_string();
                 discord.last_signature = signature;
-                let timestamps = if duration_secs == u64::MAX {
-                    discord.sent_start_time = None;
-                    (start_time, None)
-                } else {
-                    discord.sent_start_time = Some(start_time);
-                    (start_time, Some(start_time + duration_secs as i64))
-                };
-                let buttons: Vec<(&str, &str)> = owned_buttons
-                    .iter()
-                    .map(|(l, u)| (l.as_str(), u.as_str()))
-                    .collect();
+                discord.sent_times = end_time.map(|end| (start_time, end));
                 presence.set_activity(discord_presence::ActivityUpdate {
                     details: &details,
                     state: &base_state,
                     name: activity_name.as_deref(),
-                    timestamps: Some(timestamps),
+                    name_in_status,
+                    timestamps: Some((start_time, end_time)),
                     large_image,
                     large_text,
                     small_image: small_image.as_deref(),
                     small_text: small_text.as_deref(),
                     buttons,
                 });
-                if discord.cover.is_some() {
-                    discord.cover_sent = true;
-                }
             }
         } else if !discord.last_signature.is_empty() || discord.last_enabled {
             discord.last_signature.clear();
-            discord.sent_start_time = None;
+            discord.sent_times = None;
             presence.clear_activity();
         }
     } else if enabled && paused_enabled && !title.is_empty() {
-        let cover_just_resolved = discord.cover.is_some() && !discord.cover_sent;
-        if discord.was_playing || !discord.last_enabled || cover_just_resolved || payload_changed {
+        if discord.was_playing || !discord.last_enabled || payload_changed {
             discord.last_title = title.clone();
             discord.last_track_key = track_key.to_string();
             discord.last_signature = signature;
-            discord.sent_start_time = None;
-            let paused_state = format!("{base_state} • Paused");
-            let buttons: Vec<(&str, &str)> = owned_buttons
-                .iter()
-                .map(|(l, u)| (l.as_str(), u.as_str()))
-                .collect();
+            discord.sent_times = None;
+            let paused_state = paused_line(&base_state);
             presence.set_activity(discord_presence::ActivityUpdate {
                 details: &details,
                 state: &paused_state,
                 name: activity_name.as_deref(),
+                name_in_status,
                 timestamps: None,
                 large_image,
                 large_text,
@@ -1296,13 +1295,10 @@ fn project_at(
                 small_text: small_text.as_deref(),
                 buttons,
             });
-            if discord.cover.is_some() {
-                discord.cover_sent = true;
-            }
         }
     } else if !discord.last_signature.is_empty() || discord.was_playing {
         discord.last_signature.clear();
-        discord.sent_start_time = None;
+        discord.sent_times = None;
         presence.clear_activity();
     }
 
@@ -1386,21 +1382,15 @@ fn discord(config: &config::Settings, paused: bool) -> IntegrationInfo {
             config::DiscordNameTemplate::Provider.value_str(),
             "discord_name_provider",
         ),
-        choice_option(
-            config::DiscordNameTemplate::Music.value_str(),
-            "discord_name_music",
-        ),
+        choice_option(config::DiscordNameTemplate::Music.value_str(), "music"),
         choice_option(
             config::DiscordNameTemplate::TrackTitle.value_str(),
-            "discord_name_track_title",
+            "track_title",
         ),
-        choice_option(
-            config::DiscordNameTemplate::Artist.value_str(),
-            "discord_name_artist",
-        ),
+        choice_option(config::DiscordNameTemplate::Artist.value_str(), "artist"),
         choice_option(
             config::DiscordNameTemplate::AlbumArtist.value_str(),
-            "discord_name_album_artist",
+            "album_artist",
         ),
         choice_option(
             config::DiscordNameTemplate::ArtistTitle.value_str(),
@@ -1408,14 +1398,7 @@ fn discord(config: &config::Settings, paused: bool) -> IntegrationInfo {
         ),
     ];
     let badge_options = vec![
-        choice_option(
-            config::DiscordSmallBadge::Off.value_str(),
-            "discord_badge_off",
-        ),
-        choice_option(
-            config::DiscordSmallBadge::ProviderIcon.value_str(),
-            "discord_badge_provider",
-        ),
+        choice_option(config::DiscordSmallBadge::Off.value_str(), "crossfade_off"),
         choice_option(
             config::DiscordSmallBadge::ArtistPhoto.value_str(),
             "discord_badge_artist",
@@ -1841,6 +1824,12 @@ impl IntegrationService {
                     .await?;
             }
         } else {
+            let token = value_of(&values, TOKEN).map(str::trim);
+            if id == LISTENBRAINZ
+                && let Some(token) = token.filter(|token| !token.is_empty())
+            {
+                listenbrainz_user(token).await?;
+            }
             let target = id.to_string();
             self.credentials
                 .update(move |credentials| apply_credentials(&target, &values, credentials))
@@ -1917,18 +1906,7 @@ impl IntegrationService {
                     .because(ErrorReason::BrowserProfileGone)
             })?;
         let token = listenbrainz_token_from(&profile).await?;
-        let user = scrobble::listenbrainz::validate_token(&token)
-            .await
-            .map_err(|error| {
-                ApiError::internal(format!("could not reach ListenBrainz: {error}"))
-                    .because(ErrorReason::IntegrationUnreachable)
-            })?
-            .ok_or_else(|| {
-                ApiError::invalid_input(
-                    "ListenBrainz does not recognise the token from that profile. Paste your token instead.",
-                )
-                .because(ErrorReason::CredentialRejected)
-            })?;
+        let user = listenbrainz_user(&token).await?;
         tracing::info!(%user, browser = profile.browser.id(), "connected to listenbrainz from a browser");
         self.credentials
             .update(move |credentials| credentials.musicbrainz_token = token)
@@ -1948,6 +1926,20 @@ pub fn browser_profiles() -> Vec<api::BrowserProfile> {
             name: profile.name,
         })
         .collect()
+}
+
+/// Whose account a ListenBrainz token is for; an error when the service does not know it.
+async fn listenbrainz_user(token: &str) -> Result<String, ApiError> {
+    scrobble::listenbrainz::validate_token(token)
+        .await
+        .map_err(|error| {
+            ApiError::internal(format!("could not reach ListenBrainz: {error}"))
+                .because(ErrorReason::IntegrationUnreachable)
+        })?
+        .ok_or_else(|| {
+            ApiError::invalid_input("ListenBrainz does not recognise that token")
+                .because(ErrorReason::CredentialRejected)
+        })
 }
 
 /// The ListenBrainz user token of the session in a signed-in browser profile.
@@ -2019,7 +2011,7 @@ async fn web_sign_in(api_key: &str, api_secret: &str) -> Result<String, ApiError
                 .because(ErrorReason::SignInNotStarted)
         })?;
     let url = scrobble::librefm::auth_url(api_key, &token);
-    webbrowser::open(&url).map_err(|error| {
+    server::open_url::open_url(&url).map_err(|error| {
         ApiError::internal(format!("could not open a browser: {error}"))
             .because(ErrorReason::BrowserNotOpened)
     })?;
@@ -2047,23 +2039,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_authenticated_server_covers_are_fetched_for_discord() {
+    fn covers_discord_cannot_fetch_itself_are_uploaded() {
         use reader::CoverRef;
-        assert!(needs_server_fetch(&CoverRef::SubsonicItem {
+        assert!(needs_upload(&CoverRef::SubsonicItem {
             item_id: "al-1".into()
         }));
-        assert!(needs_server_fetch(&CoverRef::JellyfinItem {
+        assert!(needs_upload(&CoverRef::JellyfinItem {
             item_id: "abc".into(),
             tag: None
         }));
-        assert!(needs_server_fetch(&CoverRef::PlexThumb {
+        assert!(needs_upload(&CoverRef::PlexThumb {
             path: "/library/metadata/1/thumb".into()
         }));
-        assert!(!needs_server_fetch(&CoverRef::EmbeddedUrl(
+        assert!(!needs_upload(&CoverRef::EmbeddedUrl(
             "https://i.scdn.co/image/abc".into()
         )));
-        assert!(!needs_server_fetch(&CoverRef::Local("/music/a.jpg".into())));
-        assert!(!needs_server_fetch(&CoverRef::None));
+        assert!(needs_upload(&CoverRef::Local("/music/a.jpg".into())));
+        assert!(!needs_upload(&CoverRef::None));
+    }
+
+    #[test]
+    fn a_self_hosted_artist_photo_never_reaches_discord() {
+        let signed = "https://jelly.example.org/Items/a/Images/Primary?api_key=SECRET";
+        let public = "https://cdn-images.dzcdn.net/images/artist/1/1000x1000.jpg";
+        let photo = |url: &str| reader::ArtistImageRef::Remote(url.into());
+        let filed = |key: &str| ("home".to_string(), key.to_string());
+        let credit = reader::ArtistCredit {
+            key: Some("artist-id".into()),
+            ..reader::ArtistCredit::unlinked("Mira Vale")
+        };
+        let credits = std::slice::from_ref(&credit);
+
+        let private = std::collections::HashMap::from([
+            (filed("artist-id"), photo(signed)),
+            (filed("mira vale"), photo(signed)),
+        ]);
+        assert_eq!(
+            public_artist_photo(&private, "home", credits, "Mira Vale"),
+            None
+        );
+
+        let by_credit = std::collections::HashMap::from([(filed("artist-id"), photo(public))]);
+        let by_name = std::collections::HashMap::from([(filed("mira vale"), photo(public))]);
+        for photos in [&by_credit, &by_name] {
+            assert_eq!(
+                public_artist_photo(photos, "home", credits, "Mira Vale").as_deref(),
+                Some(public)
+            );
+            assert_eq!(
+                public_artist_photo(photos, "other", credits, "Mira Vale"),
+                None
+            );
+        }
     }
 
     fn youtube(token: &str, anonymous: bool) -> server::sources::Sources {
@@ -2220,42 +2247,7 @@ mod tests {
     }
 
     #[test]
-    fn discord_activity_name_templates_and_provider_links_format_correctly() {
-        use config::DiscordNameTemplate as T;
-        assert_eq!(
-            format_activity_name(T::Kopuz, true, "Spotify", "Time", "Pink Floyd", false).as_deref(),
-            Some("Kopuz - on Spotify")
-        );
-        assert_eq!(
-            format_activity_name(T::Provider, true, "Spotify", "Time", "Pink Floyd", false)
-                .as_deref(),
-            Some("Spotify")
-        );
-        assert_eq!(
-            format_activity_name(T::Music, true, "Spotify", "Time", "Pink Floyd", false).as_deref(),
-            Some("Music")
-        );
-        assert_eq!(
-            format_activity_name(T::TrackTitle, true, "Spotify", "Time", "Pink Floyd", false)
-                .as_deref(),
-            Some("Time")
-        );
-        assert_eq!(
-            format_activity_name(T::Artist, true, "Spotify", "Time", "Pink Floyd", false)
-                .as_deref(),
-            Some("Pink Floyd")
-        );
-        assert_eq!(
-            format_activity_name(T::ArtistTitle, true, "Spotify", "Time", "Pink Floyd", false)
-                .as_deref(),
-            Some("Pink Floyd - Time")
-        );
-        assert_eq!(
-            format_activity_name(T::ArtistTitle, false, "Spotify", "Time", "Pink Floyd", true)
-                .as_deref(),
-            Some("Kopuz")
-        );
-
+    fn provider_links_open_the_song_on_its_service() {
         assert_eq!(
             provider_link("spotify:abc123", Some(config::MusicService::Spotify)),
             Some((
@@ -2270,6 +2262,21 @@ mod tests {
                 "https://music.youtube.com/watch?v=dQw4w9WgXcQ".into()
             ))
         );
+        let apple = Some(config::MusicService::AppleMusic);
+        assert_eq!(
+            provider_link("applemusic:1440833098", apple).map(|(_, url)| url),
+            Some("https://music.apple.com/song/1440833098".into())
+        );
+        assert_eq!(provider_link("applemusic:i.ZOMr5KaurEbG7lz", apple), None);
+    }
+
+    #[test]
+    fn a_paused_card_always_says_so() {
+        assert_eq!(paused_line("Mira Vale"), "Mira Vale • Paused");
+        assert_eq!(paused_line("  "), "Kopuz • Paused");
+        let long = paused_line(&"A".repeat(140));
+        assert!(long.ends_with("A • Paused"));
+        assert_eq!(long.chars().count(), discord_presence::MAX_TEXT_CHARS);
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2286,6 +2293,8 @@ mod tests {
     #[derive(Default)]
     struct MockPresence {
         events: std::sync::Mutex<Vec<RecordedPresence>>,
+        /// Every field of the last card sent.
+        card: std::sync::Mutex<String>,
     }
 
     impl MockPresence {
@@ -2296,6 +2305,7 @@ mod tests {
 
     impl PresenceSink for MockPresence {
         fn set_activity(&self, update: discord_presence::ActivityUpdate<'_>) {
+            *self.card.lock().expect("lock") = format!("{update:?}");
             self.events
                 .lock()
                 .expect("lock")
@@ -2321,26 +2331,7 @@ mod tests {
             .await
             .expect("db");
         let sources = watch::channel(Arc::new(server::sources::Sources::default())).1;
-        let state = DiscordState {
-            last_title: String::new(),
-            last_track_key: String::new(),
-            was_playing: false,
-            last_enabled: false,
-            last_signature: String::new(),
-            sent_start_time: None,
-            position_token: None,
-            cover: None,
-            artist_photo: None,
-            cover_sent: false,
-            cover_song_key: String::new(),
-            cover_lookup_attempted: false,
-            cover_task: None,
-            listen: None,
-            db: database,
-            sources,
-            artwork: None,
-        };
-        (dir, state)
+        (dir, DiscordState::new(database, sources, None))
     }
 
     fn test_options(paused: bool) -> PresenceOptions {
@@ -2439,7 +2430,6 @@ mod tests {
 
         // Once the cover resolves, the startup paused card updates with the cover.
         discord.cover = Some("https://covers.example.org/time.jpg".into());
-        discord.cover_sent = false;
         project_at(
             &sink,
             &opts_on,
@@ -2463,6 +2453,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_second_lookup_keeps_the_cover_already_found() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let url = "https://covers.example.org/time.jpg";
+        for cover in [Some(url.to_string()), None] {
+            discord.take_found(Found::Cover {
+                cover,
+                artist_photo: None,
+            });
+            assert_eq!(discord.cover.as_deref(), Some(url));
+        }
+    }
+
+    #[tokio::test]
     async fn loop_and_gapless_position_updates_reset_discord_timestamps() {
         let (_dir, mut discord) = test_discord_state().await;
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -2472,7 +2475,6 @@ mod tests {
 
         let state1 = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(180_000));
         let mut last_state = Some((Box::new(state1.clone()), now));
-        discord.position_token = Some(1);
         project_at(
             &sink,
             &opts,
@@ -2497,10 +2499,8 @@ mod tests {
         // Normal progression within 3 seconds of the expected clock does not resend.
         assert!(apply_position_update(
             &mut last_state,
-            &mut discord,
-            1,
             51_000,
-            0,
+            50_000,
             true,
             now
         ));
@@ -2520,10 +2520,8 @@ mod tests {
         // Repeat-one loop back to 0:00 at t=1180 resets the Discord card's start timestamp.
         assert!(apply_position_update(
             &mut last_state,
-            &mut discord,
-            1,
             0,
-            0,
+            180_000,
             true,
             now
         ));
@@ -2548,10 +2546,32 @@ mod tests {
             }]
         );
 
-        // Gapless next song arrives with token=2 while carrying Track 1's stale 180s anchor:
+        // A correction near the end is still on that clock.
+        assert!(apply_position_update(
+            &mut last_state,
+            180_000,
+            360_000,
+            true,
+            now
+        ));
+        project_at(
+            &sink,
+            &opts,
+            None,
+            &last_state.as_ref().unwrap().0,
+            now,
+            1360,
+            &mut discord,
+            None,
+            &tx,
+        );
+        assert!(sink.take().is_empty());
+
+        // Gapless next song arrives with token=2 while carrying Track 1's last anchor:
         // stale anchor is ignored so Track 2 starts cleanly at 0:00.
-        let state2 =
+        let mut state2 =
             sample_player_state("t2", "Track 2", Phase::Playing, 2, 180_000, Some(200_000));
+        state2.position = last_state.as_ref().and_then(|(state, _)| state.position);
         last_state = Some((Box::new(state2), now));
         project_at(
             &sink,
@@ -2578,10 +2598,8 @@ mod tests {
         // and a seek to 60s updates the card immediately.
         assert!(apply_position_update(
             &mut last_state,
-            &mut discord,
-            2,
             0,
-            0,
+            360_500,
             true,
             now
         ));
@@ -2600,10 +2618,8 @@ mod tests {
 
         assert!(apply_position_update(
             &mut last_state,
-            &mut discord,
-            2,
             60_000,
-            0,
+            362_000,
             true,
             now
         ));
@@ -2630,7 +2646,6 @@ mod tests {
 
         // Radio / unknown duration does not resend on clock drift.
         let radio = sample_player_state("r1", "Radio", Phase::Playing, 3, 0, None);
-        discord.position_token = Some(3);
         project_at(
             &sink,
             &opts,
@@ -2655,6 +2670,296 @@ mod tests {
             &tx,
         );
         assert!(sink.take().is_empty());
+    }
+
+    /// What the card shows after `state` is projected at `now_secs`, when that sends anything.
+    fn sent_timestamps(
+        sink: &MockPresence,
+        discord: &mut DiscordState,
+        state: &PlayerState,
+        now_secs: i64,
+    ) -> Option<(i64, Option<i64>)> {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        project_at(
+            sink,
+            &test_options(true),
+            None,
+            state,
+            Instant::now(),
+            now_secs,
+            discord,
+            None,
+            &tx,
+        );
+        sink.take().into_iter().find_map(|event| match event {
+            RecordedPresence::Set { timestamps, .. } => timestamps,
+            RecordedPresence::Clear => None,
+        })
+    }
+
+    #[tokio::test]
+    async fn preloading_the_next_track_leaves_the_playing_ones_card_alone() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        assert_eq!(
+            sent_timestamps(&sink, &mut discord, &state, 1000),
+            Some((1000, Some(1600)))
+        );
+
+        // Ten seconds before the end the next track is loaded, then queued behind this one.
+        for intent in [
+            api::Intent::Loading {
+                token: 2,
+                from_token: Some(1),
+            },
+            api::Intent::Committed { token: 2 },
+        ] {
+            state.intent = intent;
+            let mut last_state = Some((Box::new(state.clone()), Instant::now()));
+            assert!(apply_position_update(
+                &mut last_state,
+                591_000,
+                591_000,
+                true,
+                Instant::now()
+            ));
+            state = *last_state.expect("a state").0;
+            assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1591), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_republished_state_keeps_the_card_where_its_older_anchor_puts_it() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        let first = sent_timestamps(&sink, &mut discord, &state, 1000);
+        assert_eq!(first, Some((1000, Some(1600))));
+        // A volume change nine seconds later republishes the same anchor.
+        state.volume = 0.3;
+        state.now_ms = 9_000;
+        assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1009), None);
+    }
+
+    #[tokio::test]
+    async fn a_stream_still_loading_is_not_shown_as_paused() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Idle, 1, 0, Some(600_000));
+        state.intent = api::Intent::Loading {
+            token: 1,
+            from_token: None,
+        };
+        for phase in [Phase::Idle, Phase::Paused] {
+            state.phase = phase;
+            assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1000), None);
+            assert!(!discord.last_enabled, "nothing was sent for it");
+        }
+
+        state.phase = Phase::Playing;
+        state.intent = api::Intent::Committed { token: 1 };
+        assert_eq!(
+            sent_timestamps(&sink, &mut discord, &state, 1002),
+            Some((1002, Some(1602)))
+        );
+    }
+
+    #[tokio::test]
+    async fn hiding_remote_playback_keeps_spotify_on_this_computer() {
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        for (device, shown) in [(None, true), (Some("Kitchen".to_string()), false)] {
+            let (_dir, mut discord) = test_discord_state().await;
+            state.external = Some(api::ExternalPlayback {
+                kind: "spotify".into(),
+                device,
+            });
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            project_at(
+                &sink,
+                &PresenceOptions {
+                    hide_remote: true,
+                    ..test_options(true)
+                },
+                None,
+                &state,
+                Instant::now(),
+                1000,
+                &mut discord,
+                None,
+                &tx,
+            );
+            assert_eq!(!sink.take().is_empty(), shown);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_album_artist_name_falls_back_to_the_tracks_artist() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = MockPresence::default();
+        let state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        let options = PresenceOptions {
+            name_template: config::DiscordNameTemplate::AlbumArtist,
+            ..test_options(true)
+        };
+        for (album_artist, name) in [(None, "Pink Floyd"), (Some("Various"), "Various")] {
+            let send = |discord: &mut DiscordState| {
+                let now = Instant::now();
+                project_at(&sink, &options, None, &state, now, 1000, discord, None, &tx)
+            };
+            send(&mut discord);
+            discord.album_artist = album_artist.map(String::from);
+            send(&mut discord);
+            let card = sink.card.lock().expect("lock");
+            assert!(card.contains(&format!("name: Some({name:?})")), "{card}");
+        }
+    }
+
+    #[tokio::test]
+    async fn hiding_song_details_keeps_the_song_off_the_whole_card() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        state.track.as_mut().expect("a track").uid = "ytmusic:dQw4w9WgXcQ".into();
+        let mut send = |discord: &mut DiscordState, phase, hide_details| {
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            state.phase = phase;
+            project_at(
+                &sink,
+                &PresenceOptions {
+                    hide_details,
+                    small_badge: config::DiscordSmallBadge::ArtistPhoto,
+                    name_template: config::DiscordNameTemplate::ArtistTitle,
+                    ..test_options(true)
+                },
+                Some(config::MusicService::YtMusic),
+                &state,
+                Instant::now(),
+                1000,
+                discord,
+                None,
+                &tx,
+            );
+            std::mem::take(&mut *sink.card.lock().expect("lock"))
+        };
+        // A new song drops what was looked up for the last one, so the lookups land after it.
+        send(&mut discord, Phase::Playing, true);
+        discord.cover = Some("https://covers.example.org/1.jpg".into());
+        discord.artist_photo = Some("https://photos.example.org/1.jpg".into());
+        discord.listen = Some((config::MusicService::YtMusic, vec!["9bZkp7q19f0".into()]));
+
+        for (phase, hidden) in [
+            (Phase::Paused, true),
+            (Phase::Playing, true),
+            (Phase::Paused, false),
+            (Phase::Playing, false),
+        ] {
+            let card = send(&mut discord, phase, hidden);
+            assert!(!card.is_empty(), "a card was sent");
+            for told in [
+                "Track 1",
+                "Pink Floyd",
+                "Dark Side",
+                "covers.example.org",
+                "photos.example.org",
+                "dQw4w9WgXcQ",
+                "9bZkp7q19f0",
+            ] {
+                assert_eq!(card.contains(told), !hidden, "{told}: {card}");
+            }
+            assert_eq!(discord.cover_lookup_attempted, !hidden);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_listen_link_follows_the_queue_while_a_song_plays() {
+        use crate::session::tests::{StubLibrary, wav_factory};
+
+        let sources = Arc::new(youtube("SAPISID=abc", false));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_factory(
+            Arc::new(StubLibrary),
+            player,
+            crate::PlaybackServices {
+                sources: sources.clone(),
+                ..Default::default()
+            },
+            Arc::new(|_| Some(wav_factory(6))),
+        );
+        let (_dir, mut discord) = test_discord_state().await;
+        let (_sources_tx, sources_rx) = watch::channel(sources);
+        discord.sources = sources_rx;
+        let (tx, mut found) = tokio::sync::mpsc::unbounded_channel();
+        // Its own cover only, so nothing is looked up online.
+        let options = PresenceOptions {
+            upload_cover: true,
+            own_cover_only: true,
+            ..test_options(true)
+        };
+        for (mode, added, linked) in [
+            (api::QueueMode::Replace, &["ytm-a", "ytm-b"][..], 2),
+            (api::QueueMode::Append, &["ytm-c"][..], 3),
+        ] {
+            session
+                .set_queue(api::SetQueueRequest {
+                    mode,
+                    context: api::QueueContext::Tracks {
+                        keys: added.iter().map(ToString::to_string).collect(),
+                    },
+                    start_index: None,
+                    shuffle: None,
+                })
+                .await
+                .expect("queue");
+            project_at(
+                &MockPresence::default(),
+                &options,
+                Some(config::MusicService::YtMusic),
+                &session.state(),
+                Instant::now(),
+                1000,
+                &mut discord,
+                Some(&session),
+                &tx,
+            );
+            let keys = loop {
+                if let (_, Found::Listen(listen)) = found.recv().await.expect("a lookup") {
+                    break listen.expect("a link").1;
+                }
+            };
+            assert_eq!(keys, ["ytm-a", "ytm-b", "ytm-c"][..linked]);
+        }
+    }
+
+    #[tokio::test]
+    async fn playback_speed_scales_the_cards_clock() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Playing, 1, 0, Some(600_000));
+        sent_timestamps(&sink, &mut discord, &state, 1000);
+
+        // Doubled at the very start, only the end moves.
+        state.speed = 2.0;
+        let doubled = sent_timestamps(&sink, &mut discord, &state, 1000);
+        assert_eq!(doubled, Some((1000, Some(1300))));
+
+        // A minute later two minutes were heard, which is where the card already is.
+        state.position = Some(api::PositionAnchor {
+            ms: 100_000,
+            at_ms: 50_000,
+            playing: true,
+        });
+        state.now_ms = 60_000;
+        assert!(interpolated_ms(&state, Instant::now()).abs_diff(120_000) < 500);
+        assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1060), None);
+
+        // An integration plays at its own speed.
+        state.external = Some(api::ExternalPlayback::default());
+        assert!(interpolated_ms(&state, Instant::now()).abs_diff(110_000) < 500);
     }
 
     #[tokio::test]

@@ -90,20 +90,20 @@ fn auto_hero_scales_up_on_large_stage_and_leaves_room_on_small_stage() {
     assert!(compact > px(200.));
 }
 
-#[test]
-fn a_side_by_side_slot_is_a_fixed_square() {
-    assert_eq!(slot_box(px(540.), false), SlotBox::Fixed(px(540.)));
-}
-
-#[test]
-fn a_stacked_slot_only_fills_what_is_left() {
-    assert_eq!(
-        slot_box(px(540.), true),
-        SlotBox::Fill {
-            width: px(540.),
-            max: px(540.)
+#[gpui_kit::test]
+fn the_cover_has_a_place_to_land_in_wide_and_tall_windows(cx: &mut gpui_kit::TestAppContext) {
+    crate::playhead_tests::boot(cx);
+    let (player, cx) = cx.add_window_view(NowPlaying::detached_sheet);
+    for window in [size(px(1400.), px(900.)), size(px(1000.), px(1600.))] {
+        cx.simulate_resize(window);
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.simulate_next_frame(cx));
         }
-    );
+        let hero = player.read_with(cx, |player, _| player.hero.expect("the slot was laid out"));
+        assert_eq!(hero.size.width, hero.size.height);
+        assert!(hero.size.width > px(300.), "{window:?} {hero:?}");
+    }
 }
 
 #[test]

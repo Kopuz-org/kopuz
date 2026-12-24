@@ -5,6 +5,8 @@ use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 use tracing::Instrument;
 
+use crate::source::SourceError;
+
 const MIN_PREBUFFER_BYTES: usize = 256 * 1024;
 
 const MIN_BUFFER_AHEAD: usize = 128 * 1024;
@@ -32,6 +34,7 @@ pub type CompleteSink = Box<dyn FnOnce(Captured) + Send>;
 /// - `buffer`: accumulated audio bytes
 /// - `done`: HTTP stream finished (success or error)
 /// - `error`: reason for failure, if any
+/// - `refused`: what the server said in place of the audio
 /// - `total_size`: Content-Length header value (may be unknown for radio/streams)
 /// - `response_ready`: response headers arrived, even when no Content-Length exists
 /// - `prebuffer_ready`: enough data buffered to start playback safely
@@ -39,6 +42,7 @@ struct SharedState {
     buffer: Vec<u8>,
     done: bool,
     error: Option<(ErrorKind, String)>,
+    refused: Option<SourceError>,
     total_size: Option<u64>,
     response_ready: bool,
     prebuffer_ready: bool,
@@ -173,6 +177,7 @@ impl StreamBuffer {
                 buffer: Vec::with_capacity(prebuffer_size * 4),
                 done: false,
                 error: None,
+                refused: None,
                 total_size: None,
                 response_ready: false,
                 prebuffer_ready: false,
@@ -188,6 +193,7 @@ impl StreamBuffer {
                 // instead of the stream; follow it to its first entry.
                 let mut url = url;
                 let mut hops = 0u8;
+                let mut refused = None;
                 let result = loop {
                     if hops > 3 {
                         break Err((ErrorKind::Other, "too many playlist redirects".to_string()));
@@ -204,7 +210,13 @@ impl StreamBuffer {
                                 .get("content-type")
                                 .and_then(|v| v.to_str().ok());
                             if !utils::playlist::is_playlist(content_type, response.url().path()) {
-                                break Ok(response);
+                                if is_radio || !is_document(content_type) {
+                                    break Ok(response);
+                                }
+                                let refusal = refusal(response).await;
+                                let message = refusal.to_string();
+                                refused = Some(refusal);
+                                break Err((ErrorKind::Other, message));
                             }
                             match response.text().await.ok().as_deref().and_then(|text| {
                                 utils::playlist::first_stream_url(text)
@@ -412,6 +424,7 @@ impl StreamBuffer {
                         let (lock, notify) = &*state_clone;
                         let mut state = lock.lock().await;
                         state.error = Some(e);
+                        state.refused = refused;
                         state.done = true;
                         state.prebuffer_ready = true;
                         notify.notify_waiters();
@@ -451,7 +464,7 @@ impl StreamBuffer {
         }
     }
 
-    /// Why the request got no response, once [`Self::wait_for_response_headers`] returned; a source that failed here has nothing to probe.
+    /// Why the request got no response, once [`Self::wait_for_response_headers`] returned; a source that failed here has nothing to probe. A server's refusal is the [`SourceError`] inside.
     pub fn response_error(&self) -> Option<IoError> {
         let (lock, _) = &*self.state;
         let state = lock.blocking_lock();
@@ -459,7 +472,10 @@ impl StreamBuffer {
             return None;
         }
         let (kind, message) = state.error.as_ref()?;
-        Some(IoError::new(*kind, message.clone()))
+        Some(match state.refused.clone() {
+            Some(refusal) => IoError::new(*kind, refusal),
+            None => IoError::new(*kind, message.clone()),
+        })
     }
 
     pub fn known_total_size(&self) -> Option<u64> {
@@ -500,6 +516,24 @@ fn status_kind(status: reqwest::StatusCode) -> ErrorKind {
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE => ErrorKind::NotFound,
         _ => ErrorKind::Other,
     }
+}
+
+/// Whether an answer of this type is a page or a message, never a track.
+fn is_document(content_type: Option<&str>) -> bool {
+    let kind = content_type.unwrap_or_default().split(';').next();
+    let kind = kind.unwrap_or_default().trim().to_ascii_lowercase();
+    matches!(
+        kind.as_str(),
+        "application/json" | "application/xml" | "text/xml" | "text/html"
+    )
+}
+
+/// What a server that answered with a document meant: Subsonic refuses a stream with HTTP 200 and its error in JSON.
+async fn refusal(response: reqwest::Response) -> SourceError {
+    let said = response.text().await.unwrap_or_default();
+    crate::subsonic::refusal(&said).unwrap_or_else(|| {
+        SourceError::Backend("the server answered with a page instead of audio".to_string())
+    })
 }
 
 impl Read for StreamBuffer {
@@ -587,6 +621,7 @@ mod tests {
                 buffer: Vec::new(),
                 done: false,
                 error: None,
+                refused: None,
                 total_size: None,
                 response_ready: false,
                 prebuffer_ready: false,

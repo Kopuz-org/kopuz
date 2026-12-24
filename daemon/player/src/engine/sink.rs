@@ -76,7 +76,8 @@ pub trait AudioSink: Send {
     fn route(&self) -> Option<crate::output::OutputRoute> {
         None
     }
-    /// Describe anew the device a stream the backend rerouted on its own now plays on.
+    /// Describe anew the device a stream the backend rerouted on its own now plays on,
+    /// or while closed the one the next `open` lands on.
     fn refresh_route(&mut self) {}
 }
 
@@ -312,6 +313,15 @@ impl CpalSink {
         self.caps = Some(caps.clone());
         Ok((caps, pick))
     }
+
+    /// Whether the next `open` would hold its device alone. One that had to
+    /// share keeps its stream until the hardware device is there again.
+    fn opens_exclusive(&self) -> bool {
+        self.exclusive()
+            && (self.config.is_none_or(|open| open.mode.is_exclusive())
+                || crate::output::pick_device(self.preferred.as_deref(), true)
+                    .is_some_and(|(_, pick)| pick == crate::output::Pick::Exclusive))
+    }
 }
 
 /// Whether the data callback can write this format from the engine's f32.
@@ -455,28 +465,31 @@ fn pick_preferred_format(
     exclusive: bool,
     source_bit_depth: Option<u32>,
 ) -> cpal::SampleFormat {
-    let has = |fmt: cpal::SampleFormat| {
-        caps.ranges
-            .iter()
-            .any(|range| range.channels() == channels && range.sample_format() == fmt)
-    };
-    for fmt in preferred_format_order(exclusive, source_bit_depth, caps.default.sample_format()) {
-        if has(fmt) {
-            return fmt;
-        }
+    let default = caps.default.sample_format();
+    preferred_format_order(exclusive, source_bit_depth, default)
+        .into_iter()
+        .find(|&format| {
+            caps.ranges
+                .iter()
+                .any(|range| range.channels() == channels && range.sample_format() == format)
+        })
+        .unwrap_or(default)
+}
+
+/// `sample` held within full scale, with NaN and infinity as silence.
+#[inline]
+fn full_scale(sample: f32) -> f64 {
+    if sample.is_finite() {
+        f64::from(sample.clamp(-1.0, 1.0))
+    } else {
+        0.0
     }
-    caps.default.sample_format()
 }
 
 /// Bit-exact symmetric `f32 -> i16` conversion matching Symphonia's `x as f32 / 32768.0`.
 #[inline]
 pub(crate) fn f32_to_i16_exact(sample: f32) -> i16 {
-    let s = if sample.is_finite() {
-        sample.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    (f64::from(s) * 32_768.0)
+    (full_scale(sample) * 32_768.0)
         .round()
         .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
 }
@@ -484,12 +497,7 @@ pub(crate) fn f32_to_i16_exact(sample: f32) -> i16 {
 /// Bit-exact symmetric `f32 -> i24` conversion matching Symphonia's `x as f32 / 8388608.0`.
 #[inline]
 pub(crate) fn f32_to_i24_exact(sample: f32) -> i32 {
-    let s = if sample.is_finite() {
-        sample.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    (f64::from(s) * 8_388_608.0)
+    (full_scale(sample) * 8_388_608.0)
         .round()
         .clamp(-8_388_608.0, 8_388_607.0) as i32
 }
@@ -497,12 +505,7 @@ pub(crate) fn f32_to_i24_exact(sample: f32) -> i32 {
 /// Bit-exact symmetric `f32 -> i32` conversion matching Symphonia's `x as f32 / 2147483648.0`.
 #[inline]
 pub(crate) fn f32_to_i32_exact(sample: f32) -> i32 {
-    let s = if sample.is_finite() {
-        sample.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    (f64::from(s) * 2_147_483_648.0)
+    (full_scale(sample) * 2_147_483_648.0)
         .round()
         .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
 }
@@ -555,12 +558,7 @@ fn write_converted(data: &mut cpal::Data, samples: &[f32]) {
         F::U24 => {
             if let Some(out) = data.as_slice_mut::<cpal::U24>() {
                 for (out, &sample) in out.iter_mut().zip(samples) {
-                    let s = if sample.is_finite() {
-                        sample.clamp(-1.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let v = ((f64::from(s) + 1.0) * 8_388_608.0)
+                    let v = ((full_scale(sample) + 1.0) * 8_388_608.0)
                         .round()
                         .clamp(0.0, 16_777_215.0) as i32;
                     *out = cpal::U24::new(v).unwrap_or(cpal::U24::EQUILIBRIUM);
@@ -597,11 +595,22 @@ impl AudioSink for CpalSink {
     }
 
     fn refresh_route(&mut self) {
-        // The preferred device is not consulted again: the live stream went where the default did.
-        if let Some((device, pick)) =
-            crate::output::rerouted(self.pick, || cpal::default_host().default_output_device())
+        if self.config.is_some() {
+            // The preferred device is not consulted again: the live stream went where the default did.
+            if let Some((device, pick)) =
+                crate::output::rerouted(self.pick, || cpal::default_host().default_output_device())
+            {
+                self.route = crate::output::OutputRoute::of(&device, pick);
+            }
+        } else if let Some((device, pick)) =
+            crate::output::pick_device(self.preferred.as_deref(), self.exclusive)
         {
             self.route = crate::output::OutputRoute::of(&device, pick);
+            self.pick = pick;
+            self.device = device;
+            self.caps = None;
+            self.follow_default
+                .store(pick.follows_default(), std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -639,39 +648,24 @@ impl AudioSink for CpalSink {
             }
         }
         let caps = self.caps()?;
-        let supported = choose_config(
-            &caps,
-            desired_sample_rate,
-            self.exclusive(),
-            self.source_bit_depth,
-        )?;
+        let exclusive = self.opens_exclusive();
+        let supported =
+            choose_config(&caps, desired_sample_rate, exclusive, self.source_bit_depth)?;
         let sample_format = supported.sample_format();
         let (stream_config, buffer_frames) =
             Self::preferred_stream_config(&supported, self.buffer_frames);
         let (bit_depth, format_label) = sample_format_meta(sample_format);
-        let mode = if self.exclusive() {
-            #[cfg(target_os = "windows")]
-            {
-                OutputMode::WasapiExclusive
-            }
-            #[cfg(target_os = "macos")]
-            {
-                OutputMode::CoreAudioHog
-            }
-            #[cfg(target_os = "android")]
-            {
-                // cpal::aaudio opens AAUDIO_SHARING_MODE_SHARED; never misreport shared as exclusive.
-                OutputMode::Shared
-            }
-            #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
-            {
-                OutputMode::AlsaHardware
-            }
-        } else {
+        let mode = if !exclusive {
             OutputMode::Shared
+        } else if cfg!(target_os = "windows") {
+            OutputMode::WasapiExclusive
+        } else if cfg!(target_os = "macos") {
+            OutputMode::CoreAudioHog
+        } else {
+            OutputMode::AlsaHardware
         };
         #[cfg(target_os = "windows")]
-        let sample_rate = if self.exclusive() {
+        let sample_rate = if exclusive {
             desired_sample_rate.unwrap_or(stream_config.sample_rate)
         } else {
             stream_config.sample_rate
@@ -696,19 +690,23 @@ impl AudioSink for CpalSink {
     ) -> Result<SinkConfig, String> {
         #[cfg(target_os = "windows")]
         {
-            if self.wasapi_exclusive.take().is_some() || self.exclusive() {
+            let exclusive = self.exclusive();
+            if self.wasapi_exclusive.take().is_some() || exclusive {
                 // Gone before the open below can fail, so a failure must not report it as live.
                 self.stream = None;
                 self.config = None;
                 self.running = false;
             }
-            if self.exclusive() {
+            if exclusive {
                 let (device, pick) = crate::output::pick_device(self.preferred.as_deref(), false)
                     .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
                 let endpoint = (!pick.follows_default())
                     .then(|| device.id().ok().map(|id| id.id().to_string()))
                     .flatten();
                 self.device = device;
+                self.caps = None;
+                self.follow_default
+                    .store(pick.follows_default(), std::sync::atomic::Ordering::Relaxed);
                 self.latency_micros
                     .store(0, std::sync::atomic::Ordering::Relaxed);
                 match super::wasapi_exclusive::WasapiExclusiveStream::open(
@@ -737,6 +735,9 @@ impl AudioSink for CpalSink {
             }
         }
 
+        // Kept here until the stream plays, so any failure below lets the device go again.
+        #[cfg(target_os = "macos")]
+        let mut hog = None;
         #[cfg(target_os = "macos")]
         {
             self.stream = None;
@@ -761,6 +762,7 @@ impl AudioSink for CpalSink {
                     desired_sample_rate,
                     make_cb,
                     self.on_event.clone(),
+                    self.latency_micros.clone(),
                 ) {
                     Ok((stream, config)) => {
                         self.macos_spatial = Some(stream);
@@ -786,9 +788,7 @@ impl AudioSink for CpalSink {
                     id.id(),
                     desired_sample_rate,
                 ) {
-                    Ok(hold) => {
-                        self.coreaudio_hog = Some(hold);
-                    }
+                    Ok(hold) => hog = Some(hold),
                     Err(error) => {
                         tracing::warn!(
                             %error,
@@ -799,61 +799,28 @@ impl AudioSink for CpalSink {
             }
         }
 
-        let (caps, pick) = match self.reacquire() {
-            Ok(v) => v,
-            Err(err) => {
-                #[cfg(target_os = "macos")]
-                {
-                    self.coreaudio_hog = None;
-                }
-                return Err(err);
-            }
+        let (caps, pick) = self.reacquire()?;
+        #[cfg(target_os = "macos")]
+        let hogged = hog.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let hogged = false;
+        let mode = if pick == crate::output::Pick::Exclusive {
+            OutputMode::AlsaHardware
+        } else if hogged {
+            OutputMode::CoreAudioHog
+        } else {
+            OutputMode::Shared
         };
-        let effective_exclusive = pick == crate::output::Pick::Exclusive || {
-            #[cfg(target_os = "macos")]
-            {
-                self.coreaudio_hog.is_some()
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                false
-            }
-        };
-        let supported = match choose_config(
+        let supported = choose_config(
             &caps,
             desired_sample_rate,
-            effective_exclusive,
+            mode.is_exclusive(),
             self.source_bit_depth,
-        ) {
-            Ok(v) => v,
-            Err(err) => {
-                #[cfg(target_os = "macos")]
-                {
-                    self.coreaudio_hog = None;
-                }
-                return Err(err);
-            }
-        };
+        )?;
         let sample_format = supported.sample_format();
         let (stream_config, buffer_frames) =
             Self::preferred_stream_config(&supported, self.buffer_frames);
         let (bit_depth, format_label) = sample_format_meta(sample_format);
-        let mode = if pick == crate::output::Pick::Exclusive {
-            OutputMode::AlsaHardware
-        } else {
-            #[cfg(target_os = "macos")]
-            {
-                if self.coreaudio_hog.is_some() {
-                    OutputMode::CoreAudioHog
-                } else {
-                    OutputMode::Shared
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                OutputMode::Shared
-            }
-        };
         let config = SinkConfig {
             channels: stream_config.channels as usize,
             sample_rate: stream_config.sample_rate,
@@ -919,25 +886,16 @@ impl AudioSink for CpalSink {
             },
             None,
         );
-        let stream = match stream {
-            Ok(s) => s,
-            Err(e) => {
-                #[cfg(target_os = "macos")]
-                {
-                    self.coreaudio_hog = None;
-                }
-                return Err(PlayerInitError::OutputStream(e).to_string());
-            }
-        };
-        if let Err(e) = stream.play() {
-            #[cfg(target_os = "macos")]
-            {
-                self.coreaudio_hog = None;
-            }
-            return Err(PlayerInitError::OutputStream(e).to_string());
-        }
+        let stream = stream.map_err(|e| PlayerInitError::OutputStream(e).to_string())?;
+        stream
+            .play()
+            .map_err(|e| PlayerInitError::OutputStream(e).to_string())?;
 
         self.stream = Some(stream);
+        #[cfg(target_os = "macos")]
+        {
+            self.coreaudio_hog = hog;
+        }
         self.running = true;
         self.config = Some(config);
         self.route = crate::output::OutputRoute::of(&self.device, pick);

@@ -1,18 +1,19 @@
 //! The knobs that belong to no single package: motion, accent and how big everything is drawn.
 
 use components::format::{t, t_with};
+use components::icons;
 use components::settings::{SettingRow, choice, nearest, section, select_width, toggle_row};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
     Styled, Subscription, Window, div,
 };
 use store::layout::{
-    Accent, Ambient, FrameCap, IconPack, Motion, PageWidth, PanelSlot, Section as Group,
-    TrafficLights, WindowBackdrop, WindowCorners,
+    Accent, Ambient, FrameCap, Motion, PageWidth, PanelSlot, Section as Group, TrafficLights,
+    WindowBackdrop, WindowCorners, draws_titlebar,
 };
 use store::{ConfigModel, LayoutModel};
 
@@ -79,7 +80,7 @@ impl General {
 }
 
 impl Render for General {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = store::layout(cx);
         let motion = layout.motion;
         let accent = layout.accent;
@@ -92,17 +93,15 @@ impl Render for General {
         let traffic_lights = layout.interface.traffic_lights;
         let frame_cap = layout.interface.frame_cap;
         let battery_saver = layout.interface.battery_saver;
-        let icon_pack = layout.interface.icon_pack;
         let compact_folding = layout.interface.compact_folding_headers;
-        let panel_slots = if layout.interface.panel_slots.is_empty() {
-            PanelSlot::default_order()
-        } else {
-            layout.interface.panel_slots.clone()
-        };
         let typed_family = layout.interface.font.is_some();
-        let (reduced, font_file) = {
+        let (reduced, font_file, titlebar_mode) = {
             let ui = &ConfigModel::global(cx).read(cx).config().ui;
-            (ui.reduce_animations, !ui.custom_font_path.is_empty())
+            (
+                ui.reduce_animations,
+                !ui.custom_font_path.is_empty(),
+                ui.titlebar_mode,
+            )
         };
         v_flex()
             .w_full()
@@ -251,13 +250,7 @@ impl Render for General {
                             .shown(cx),
                     )
                     .when(
-                        cfg!(any(target_os = "linux", target_os = "windows"))
-                            && config::TitlebarMode::Custom
-                                == store::ConfigModel::global(cx)
-                                    .read(cx)
-                                    .config()
-                                    .ui
-                                    .titlebar_mode,
+                        draws_titlebar(titlebar_mode, window.window_decorations()),
                         |section| {
                             section.children(
                                 SettingRow::new(t("interface_traffic_lights"))
@@ -266,9 +259,8 @@ impl Render for General {
                                         "interface-traffic-lights",
                                         &traffic_lights,
                                         vec![
-                                            (TrafficLights::Auto, t("traffic_lights_auto")),
+                                            (TrafficLights::Auto, t("automatic")),
                                             (TrafficLights::MacOs, t("traffic_lights_macos")),
-                                            (TrafficLights::Native, t("traffic_lights_native")),
                                         ],
                                         |value, cx| {
                                             LayoutModel::edit(cx, |layout| {
@@ -313,27 +305,6 @@ impl Render for General {
                         .shown(cx),
                     )
                     .children(
-                        SettingRow::new(t("interface_icon_pack"))
-                            .description(t("interface_icon_pack_description"))
-                            .control(choice(
-                                "interface-icon-pack",
-                                &icon_pack,
-                                vec![
-                                    (IconPack::Lucide, SharedString::from("Lucide")),
-                                    (IconPack::Minimal, t("icon_pack_minimal")),
-                                    (IconPack::Bold, t("icon_pack_bold")),
-                                    (IconPack::Classic, t("icon_pack_classic")),
-                                ],
-                                |value, cx| {
-                                    components::icons::set_pack(value);
-                                    LayoutModel::edit(cx, |layout| {
-                                        layout.interface.icon_pack = value
-                                    })
-                                },
-                            ))
-                            .shown(cx),
-                    )
-                    .children(
                         toggle_row(
                             "interface-compact-folding",
                             t("interface_compact_folding"),
@@ -353,7 +324,10 @@ impl Render for General {
                             section.children(
                                 SettingRow::new(t("customize_panels"))
                                     .description(t("customize_panels_description"))
-                                    .control(panel_slot_editor(&panel_slots, cx))
+                                    .control(panel_slot_editor(
+                                        &store::layout(cx).interface.panel_slots,
+                                        cx,
+                                    ))
                                     .shown(cx),
                             )
                         },
@@ -388,13 +362,34 @@ fn panel_slot_label(slot: PanelSlot) -> SharedString {
 }
 
 fn panel_slot_editor(slots: &[PanelSlot], cx: &App) -> impl IntoElement {
-    let len = slots.len();
     let border = components::style::white(components::style::BORDER, cx);
+    let step = |slot: PanelSlot, at: usize, delta: isize| {
+        let (glyph, name) = match delta {
+            -1 => (icons::CHEVRON_LEFT, "column_move_left"),
+            _ => (icons::CHEVRON_RIGHT, "column_move_right"),
+        };
+        let label = panel_slot_label(slot).to_string();
+        let to = at.checked_add_signed(delta).filter(|to| *to < slots.len());
+        Button::new(SharedString::from(format!("panel-slot-{slot:?}-{delta}")))
+            .ghost()
+            .xsmall()
+            .icon(icons::icon(glyph))
+            .accessibility_label(t_with(name, &[("column", label.into())]))
+            .disabled(to.is_none())
+            .on_click(move |_, _, cx| {
+                LayoutModel::edit(cx, |layout| {
+                    let slots = &mut layout.interface.panel_slots;
+                    if let Some(to) = to.filter(|to| at.max(*to) < slots.len()) {
+                        slots.swap(at, to);
+                    }
+                });
+            })
+    };
     h_flex()
         .flex_wrap()
         .items_center()
         .gap_1()
-        .children(slots.iter().enumerate().map(move |(idx, &slot)| {
+        .children(slots.iter().enumerate().map(|(at, &slot)| {
             h_flex()
                 .items_center()
                 .gap_1()
@@ -404,44 +399,8 @@ fn panel_slot_editor(slots: &[PanelSlot], cx: &App) -> impl IntoElement {
                 .border_1()
                 .border_color(border)
                 .child(div().text_xs().child(panel_slot_label(slot)))
-                .child(
-                    Button::new(("panel-slot-left", idx))
-                        .ghost()
-                        .xsmall()
-                        .label("‹")
-                        .on_click(move |_, _, cx| {
-                            if idx == 0 {
-                                return;
-                            }
-                            LayoutModel::edit(cx, |layout| {
-                                if layout.interface.panel_slots.is_empty() {
-                                    layout.interface.panel_slots = PanelSlot::default_order();
-                                }
-                                if idx < layout.interface.panel_slots.len() {
-                                    layout.interface.panel_slots.swap(idx - 1, idx);
-                                }
-                            });
-                        }),
-                )
-                .child(
-                    Button::new(("panel-slot-right", idx))
-                        .ghost()
-                        .xsmall()
-                        .label("›")
-                        .on_click(move |_, _, cx| {
-                            if idx + 1 >= len {
-                                return;
-                            }
-                            LayoutModel::edit(cx, |layout| {
-                                if layout.interface.panel_slots.is_empty() {
-                                    layout.interface.panel_slots = PanelSlot::default_order();
-                                }
-                                if idx + 1 < layout.interface.panel_slots.len() {
-                                    layout.interface.panel_slots.swap(idx, idx + 1);
-                                }
-                            });
-                        }),
-                )
+                .child(step(slot, at, -1))
+                .child(step(slot, at, 1))
         }))
         .child(
             Button::new("panel-slot-reset")

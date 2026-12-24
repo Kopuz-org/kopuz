@@ -77,7 +77,7 @@ pub struct Shelves {
     playing: bool,
     // The player's track, so a song started from anywhere else moves the overlay here too.
     current: Option<String>,
-    /// Where each section was drawn, so a phone builds only those near the screen.
+    /// Where each section was drawn, so only sections near the viewport are built.
     windowed: components::scroll::Windowed,
     _play: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -87,7 +87,8 @@ impl EventEmitter<MoreOf> for Shelves {}
 impl EventEmitter<ShowFilter> for Shelves {}
 
 impl Shelves {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// For the page that `scroll` moves.
+    pub fn new(scroll: ScrollHandle, cx: &mut Context<Self>) -> Self {
         let player = PlayerModel::global(cx);
         let marks = CatalogMarks::global(cx);
         Self {
@@ -100,7 +101,7 @@ impl Shelves {
             topping_up: None,
             playing: player.read(cx).is_playing(),
             current: player.read(cx).track().map(|track| track.key.clone()),
-            windowed: Default::default(),
+            windowed: components::scroll::Windowed::new(scroll),
             _play: None,
             _subscriptions: vec![
                 cx.observe(&player, |this, player, cx| {
@@ -131,6 +132,7 @@ impl Shelves {
         let mut lists = Vec::new();
         let artist = self.artist.as_deref();
         let marks = marks.read(cx);
+        let mut changed = false;
         for view in &mut self.views {
             let before = view.shelf.items.len();
             view.shelf.items.retain(|item| {
@@ -140,11 +142,15 @@ impl Shelves {
                     .as_deref()
                     .is_some_and(|token| marks.is_removed(token))
             });
-            if view.shelf.items.len() != before
-                && let Some(list) = view.list.clone()
-            {
-                lists.push((list, billed(&view.shelf, artist)));
+            if view.shelf.items.len() != before {
+                changed = true;
+                if let Some(list) = view.list.clone() {
+                    lists.push((list, billed(&view.shelf, artist)));
+                }
             }
+        }
+        if changed {
+            self.windowed.clear();
         }
         for (list, rows) in lists {
             list.update(cx, |list, cx| list.set_rows(rows, cx));
@@ -170,6 +176,7 @@ impl Shelves {
     pub fn set(&mut self, shelves: Vec<CatalogShelf>, cx: &mut Context<Self>) {
         self.views.retain(|view| view.row.is_some());
         self.topping_up = None;
+        self.windowed.clear();
         self.extend(shelves, cx);
     }
 
@@ -221,10 +228,12 @@ impl Shelves {
         };
         view.shelf.items.extend(items);
         view.shelf.continuation = continuation;
+        let key = view.key.clone();
         if let Some(list) = view.list.clone() {
             let rows = billed(&view.shelf, artist.as_deref());
             list.update(cx, |list, cx| list.set_rows(rows, cx));
         }
+        self.windowed.invalidate(&key);
         cx.notify();
     }
 
@@ -873,7 +882,6 @@ impl Shelves {
 
 impl Render for Shelves {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let touch = components::phone::is_touch(cx);
         let room =
             components::measure::width(("discover-shelves-width", cx.entity_id()), window, cx);
         let narrow = room.below_or(
@@ -887,13 +895,9 @@ impl Render for Shelves {
             if self.views[index].row.is_some() {
                 continue;
             }
-            sections.push(match touch {
-                true => {
-                    let key = self.views[index].key.clone();
-                    windowed.section(key, window, || self.section(index, narrow, cx))
-                }
-                false => self.section(index, narrow, cx),
-            });
+            let key = self.views[index].key.clone();
+            sections
+                .push(windowed.section(key, window, cx, |_, cx| self.section(index, narrow, cx)));
         }
         v_flex()
             .relative()

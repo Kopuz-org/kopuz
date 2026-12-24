@@ -9,5 +9,6 @@ pub(crate) fn layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .read(cx)
         .track()
         .and_then(|track| track.artwork.clone());
-    components::backdrop::layer(artwork.as_ref(), 0, window, cx)
+    let opacity = store::layout(cx).interface.window_backdrop.opacity();
+    components::backdrop::layer(artwork.as_ref(), 0, opacity, window, cx)
 }

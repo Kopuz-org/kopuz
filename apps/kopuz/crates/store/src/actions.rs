@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use api::ApiError;
-use api::{KopuzApi, NoticeLevel, QueueContext, QueueEdit, QueueMode, SetQueueRequest};
+use api::{
+    CatalogItemKind, KopuzApi, NoticeLevel, QueueContext, QueueEdit, QueueMode, SetQueueRequest,
+};
 use gpui_kit::App;
 use link::Link;
 
@@ -21,11 +23,22 @@ where
     T: Send + 'static,
     Fut: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
+    run_then(cx, f, |_| {});
+}
+
+/// [`run`], with `done` once the daemon has done it.
+pub fn run_then<T, Fut>(
+    cx: &mut App,
+    f: impl FnOnce(Arc<dyn KopuzApi>) -> Fut,
+    done: impl FnOnce(&mut App) + 'static,
+) where
+    T: Send + 'static,
+    Fut: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
     let call = Link::global(cx).call(f);
-    cx.spawn(async move |cx| {
-        if let Err(error) = call.await {
-            cx.update(|cx| Notices::failed(&error, cx));
-        }
+    cx.spawn(async move |cx| match call.await {
+        Ok(_) => cx.update(done),
+        Err(error) => cx.update(|cx| Notices::failed(&error, cx)),
     })
     .detach();
 }
@@ -104,15 +117,9 @@ pub fn play_in_library(key: String, fallback: Vec<String>, at: u32, cx: &mut App
     .detach();
 }
 
-/// Play a whole listing: from a random row while shuffle is on, from the top otherwise.
+/// Play a whole listing: the daemon starts from a random row while shuffle is on, from the top otherwise.
 pub fn play_all(keys: Vec<String>, cx: &mut App) {
-    let shuffled = PlayerModel::global(cx).read(cx).shuffle();
-    let start = if shuffled && !keys.is_empty() {
-        Some(pseudo_random(keys.len()))
-    } else {
-        None
-    };
-    play_tracks(keys, start, cx);
+    play_tracks(keys, None, cx);
 }
 
 pub fn append(keys: Vec<String>, cx: &mut App) {
@@ -295,6 +302,22 @@ pub fn share_album(browse_id: Option<String>, first_key: Option<String>, cx: &mu
     .detach();
 }
 
+/// Copy a link that finds this track or album on whatever source its reader uses.
+pub fn copy_kopuz_link(kind: CatalogItemKind, id: String, cx: &mut App) {
+    let call = Link::global(cx).call(move |api| async move { api.share_link(kind, id).await });
+    cx.spawn(async move |cx| {
+        let link = call.await;
+        cx.update(|cx| match link {
+            Ok(link) => {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
+                Notices::info(i18n::t("share_copied"), cx);
+            }
+            Err(error) => Notices::failed(&error, cx),
+        });
+    })
+    .detach();
+}
+
 /// Tell the source to stop suggesting this track, then move on from it whether or not it listened.
 pub fn dont_recommend(key: String, cx: &mut App) {
     let call = Link::global(cx).call(move |api| async move { api.dont_recommend(key).await });
@@ -307,20 +330,29 @@ pub fn dont_recommend(key: String, cx: &mut App) {
     .detach();
 }
 
-/// Drop a queued row, with six seconds to put it back.
+/// Take one row out of the queue, with an undo.
 pub fn queue_remove(index: u32, cx: &mut App) {
-    let removed = crate::QueueModel::global(cx).update(cx, |queue, cx| queue.remove(index, cx));
-    let Some(track) = removed else { return };
-    let key = track.key.clone();
-    Notices::undo(
-        i18n::t_with(
+    queue_remove_rows(&[index], cx);
+}
+
+/// Take rows out of the queue together, with one undo for them all; the playing one stays.
+pub fn queue_remove_rows(rows: &[u32], cx: &mut App) {
+    let removed = crate::QueueModel::global(cx).update(cx, |queue, cx| queue.remove_rows(rows, cx));
+    let Some(removal) = removed else { return };
+    let message = match removal.only() {
+        Some(track) => i18n::t_with(
             "removed_from_queue",
             &[("title", track.title.clone().into())],
         ),
+        None => i18n::t_with(
+            "removed_from_queue_many",
+            &[("count", removal.count().into())],
+        ),
+    };
+    Notices::undo(
+        message,
         move |cx| {
-            let key = key.clone();
-            crate::QueueModel::global(cx)
-                .update(cx, |queue, cx| queue.insert(index, vec![key], cx));
+            crate::QueueModel::global(cx).update(cx, |queue, cx| queue.restore(&removal, cx));
         },
         cx,
     );
@@ -363,11 +395,36 @@ pub fn set_star_rating(keys: Vec<String>, stars: u8, cx: &mut App) {
     }
 }
 
-/// A random index below `len`, from the hasher's per-process seed.
-fn pseudo_random(len: usize) -> u32 {
-    use std::hash::{BuildHasher, Hasher};
-    let value = std::collections::hash_map::RandomState::new()
-        .build_hasher()
-        .finish();
-    (value % len as u64) as u32
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    async fn a_refused_call_says_only_that(cx: &mut TestAppContext) {
+        // The link talks to its tokio runtime from another thread, which the test scheduler refuses by default.
+        cx.executor().allow_parking();
+        let done = Rc::new(Cell::new(false));
+        let before = cx.update(|cx| {
+            let nowhere = link::Address::Socket("/nonexistent/kopuz.sock".into());
+            link::init(nowhere, false, cx).expect("an unconnected link");
+            crate::init(cx);
+            let done = done.clone();
+            run_then(
+                cx,
+                |api| async move { api.remove_playlist_track("p".into(), 0).await },
+                move |_| done.set(true),
+            );
+            Notices::global(cx).read(cx).history().len()
+        });
+        cx.condition(&cx.read(Notices::global), |notices, _| {
+            notices.history().len() > before
+        })
+        .await;
+        assert!(!done.get());
+    }
 }

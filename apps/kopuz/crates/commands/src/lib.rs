@@ -12,7 +12,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Action, App, Context, SharedString, Window};
 use store::{Kind, Target};
 
-pub use bar::{play_all, set_offline, set_shuffle, shuffle_play};
+pub use bar::{play_all, set_offline, shuffle_play};
 pub use keys::{
     conflict, context_for, default_keystroke, keymap, keystroke_for, rebind, unbind, written,
 };
@@ -198,13 +198,8 @@ fn build_menu_with(
         previous = Some(command.section);
         menu = menu.item(item(command, &target, run.clone(), cx));
     }
-    // A plugin's own verbs come last, apart from kopuz's. A selection whose tracks are not
-    // fetched yet has no keys to hand over, so it offers none rather than an empty target.
-    let unfetched = matches!(
-        plugin_place(&target),
-        Some((_, api::ActionTarget::Tracks(ref keys))) if keys.is_empty()
-    );
-    if let Some((place, on)) = plugin_place(&target).filter(|_| !unfetched) {
+    // A plugin's own verbs come last, apart from kopuz's.
+    if let Some((place, on)) = plugin_place(&target) {
         let actions = store::plugin_actions::PluginActions::global(cx)
             .read(cx)
             .at(place, cx);
@@ -331,6 +326,15 @@ mod tests {
                 command.id
             );
         }
+    }
+
+    #[test]
+    fn several_queue_rows_are_acted_on_together_but_not_played_or_moved() {
+        let one = Target::QueueItems(vec![(4, "a".into())]);
+        assert_eq!(ops::queue_index(&one), Some(4));
+        let picked = Target::QueueItems(vec![(4, "a".into()), (7, "b".into())]);
+        assert_eq!(ops::track_keys(&picked), ["a", "b"]);
+        assert_eq!(ops::queue_index(&picked), None);
     }
 
     #[test]

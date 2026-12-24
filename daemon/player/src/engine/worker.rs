@@ -20,9 +20,10 @@ use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Tr
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
-use symphonia::core::units::{Time, TimeBase};
+use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use super::deck::{Deck, Side};
+use super::downmix::Downmix;
 use super::mix::{DeckMix, MixDrift, MixStart};
 use super::{ActorMsg, Failure, SourceFactory};
 use crate::replaygain;
@@ -181,6 +182,8 @@ struct Scratch {
     converted: Vec<f32>,
     resampled: Vec<f32>,
     resampler: Option<crate::resampler::SincResampler>,
+    /// Source seconds per decoded frame, for what the resampler holds back.
+    frame_seconds: f64,
 }
 
 impl Scratch {
@@ -305,6 +308,8 @@ struct OpenedPipeline {
 struct ProbeFailure {
     message: String,
     try_ffmpeg: bool,
+    /// What the source is, when it was read far enough to tell.
+    codec: Option<String>,
 }
 
 fn probe_and_open(
@@ -322,12 +327,14 @@ fn probe_and_open(
         .map_err(|e| ProbeFailure {
             try_ffmpeg: matches!(e, symphonia::core::errors::Error::Unsupported(_)),
             message: format!("symphonia probe error: {e}"),
+            codec: None,
         })?;
 
     let Some(track) = format.first_track(TrackType::Audio) else {
         return Err(ProbeFailure {
             message: "no supported audio tracks found".to_string(),
             try_ffmpeg: true,
+            codec: None,
         });
     };
     let track_id = track.id;
@@ -337,17 +344,22 @@ fn probe_and_open(
         return Err(ProbeFailure {
             message: "no audio codec parameters".to_string(),
             try_ffmpeg: true,
+            codec: None,
         });
     };
-    let source_sample_rate = audio_params.sample_rate;
-
     let (decoder, kind) =
         crate::decoder::audio_decoder(&audio_params, &AudioDecoderOptions::default()).map_err(
             |e| ProbeFailure {
                 try_ffmpeg: matches!(e, symphonia::core::errors::Error::Unsupported(_)),
                 message: format!("symphonia codec error: {e}"),
+                codec: Some(source_label(&audio_params)),
             },
         )?;
+    // An MP4 with HE-AAC declares the rate SBR doubles it to; symphonia plays the core at half of that.
+    let source_sample_rate = decoder
+        .codec_params()
+        .sample_rate
+        .or(audio_params.sample_rate);
 
     Ok(OpenedPipeline {
         format,
@@ -358,6 +370,15 @@ fn probe_and_open(
         decoder,
         kind,
     })
+}
+
+/// Bytes of the 32-bit WAV ffmpeg would write for `opened` at `rate`, when its container gives a length.
+fn converted_len(opened: &OpenedPipeline, rate: Option<u32>) -> Option<u64> {
+    let track = opened.format.first_track(TrackType::Audio)?;
+    let length = Timestamp::try_from(track.duration?.get()).ok()?;
+    let seconds = track.time_base?.calc_time(length)?.as_secs_f64();
+    let frame_len = opened.audio_params.channels.as_ref()?.count() * size_of::<f32>();
+    Some((seconds * f64::from(rate?)) as u64 * frame_len as u64)
 }
 
 fn run(
@@ -392,34 +413,51 @@ fn run(
     let mut source_bit_depth_override: Option<u32> = None;
     let mut primary_replay_gain = config::ReplayGainInfo::default();
 
+    // A discarded load drops the command sender; stop converting then.
+    let cancelled = || {
+        matches!(
+            cmd_rx.try_recv(),
+            Ok(WorkerCmd::Stop) | Err(TryRecvError::Disconnected)
+        )
+    };
+
     let opened = match probe_and_open(probe_source, &hint) {
         Ok(mut opened) => {
             primary_replay_gain = replaygain::from_format(opened.format.as_mut());
-            // Two formats Symphonia 0.6 probes cleanly but cannot decode accurately:
+            // Three formats Symphonia 0.6 probes cleanly but cannot decode accurately:
             // 1) 32-bit stereo FLAC with LeftSide/MidSide/RightSide decorrelation uses 33-bit
             //    side subframes that exceed Symphonia's `read_bits_leq32` bit reader.
             // 2) Backwards-compatible HE-AAC streams (base AAC-LC <= 24 kHz carrying implicit
             //    EXT_SBR_DATA in ID_FIL) where Symphonia discards the SBR high-frequency band.
-            let upgrade = if is_32bit_stereo_flac(&opened.audio_params) {
+            // 3) Surround Vorbis, whose channel couplings Symphonia undoes first to last instead
+            //    of last to first, so channels leak into each other or vanish.
+            // Symphonia plays the first as loud noise, so without ffmpeg it is refused.
+            let flac32 = is_32bit_stereo_flac(&opened.audio_params);
+            let upgrade = if flac32 {
                 Some((crate::ffmpeg::PcmCodec::S32Le, "FLAC", Some(32)))
-            } else if is_implicit_sbr_aac(&opened.audio_params) {
+            } else if is_implicit_sbr_aac(&opened.audio_params, opened.source_sample_rate) {
                 Some((crate::ffmpeg::PcmCodec::F32Le, "HE-AAC", None))
+            } else if is_surround_vorbis(&opened.audio_params) {
+                Some((crate::ffmpeg::PcmCodec::F32Le, "Vorbis", None))
             } else {
                 None
             };
             if let Some((pcm_codec, label, bits)) = upgrade
-                && crate::ffmpeg::is_available()
+                && (flac32 || crate::ffmpeg::is_available())
                 && let Some(reclaim_handle) = reclaim.as_ref()
             {
                 let original_rate = opened.source_sample_rate;
-                let cancelled = || {
-                    matches!(
-                        cmd_rx.try_recv(),
-                        Ok(WorkerCmd::Stop) | Err(TryRecvError::Disconnected)
-                    )
-                };
+                // SBR doubles the rate of the core.
+                let wav_rate =
+                    original_rate.map(|rate| if label == "HE-AAC" { rate * 2 } else { rate });
+                let expected_len = converted_len(&opened, wav_rate);
                 let converted = borrow_source(reclaim_handle, |source| {
-                    crate::ffmpeg::transcode_to_wav_with_codec(source, pcm_codec, &cancelled)
+                    crate::ffmpeg::transcode_to_wav_with_codec(
+                        source,
+                        pcm_codec,
+                        expected_len,
+                        &cancelled,
+                    )
                 });
                 match converted {
                     Ok((wav_source, wav_hint)) => match probe_and_open(wav_source, &wav_hint) {
@@ -442,6 +480,7 @@ fn run(
                             );
                             upgraded
                         }
+                        Err(wav_err) if flac32 => return fail(flac32_failure(&wav_err.message)),
                         Err(wav_err) => {
                             tracing::warn!(
                                 token,
@@ -455,6 +494,7 @@ fn run(
                         tracing::debug!(token, "ffmpeg decode upgrade cancelled");
                         return;
                     }
+                    Err(err) if flac32 => return fail(flac32_failure(&err)),
                     Err(err) => {
                         tracing::warn!(
                             token,
@@ -464,6 +504,8 @@ fn run(
                         opened
                     }
                 }
+            } else if flac32 {
+                return fail(flac32_failure(&"the stream cannot be read twice"));
             } else {
                 opened
             }
@@ -476,19 +518,14 @@ fn run(
             let Some(original_source) = reclaimed else {
                 return fail(Failure::from(primary_err.message));
             };
-            // A discarded load drops the command sender; stop converting then.
-            let cancelled = || {
-                matches!(
-                    cmd_rx.try_recv(),
-                    Ok(WorkerCmd::Stop) | Err(TryRecvError::Disconnected)
-                )
-            };
             match crate::ffmpeg::transcode_to_wav(original_source, &cancelled) {
                 Ok((wav_source, wav_hint)) => {
                     hint = wav_hint;
                     match probe_and_open(wav_source, &hint) {
                         Ok(opened) => {
                             tracing::info!(token, "decoded unsupported format via ffmpeg fallback");
+                            source_codec_override =
+                                Some(primary_err.codec.unwrap_or_else(|| "Audio".to_string()));
                             opened
                         }
                         Err(wav_err) => {
@@ -531,8 +568,11 @@ fn run(
         }
     };
 
-    let source_codec = source_codec_override.unwrap_or_else(|| codec_label(audio_params.codec));
-    let source_bit_depth = source_bit_depth_override.or(audio_params.bits_per_sample);
+    // The depth of ffmpeg's temporary WAV says nothing about the source.
+    let (source_codec, source_bit_depth) = match source_codec_override {
+        Some(codec) => (codec, source_bit_depth_override),
+        None => (codec_label(audio_params.codec), sample_depth(&audio_params)),
+    };
     let source_channels = audio_params.channels.as_ref().map(|c| c.count() as u32);
 
     let wav_rg = replaygain::from_format(format.as_mut());
@@ -636,6 +676,71 @@ fn run(
 
     let mut lead = Vec::new();
     let mut mixed = Vec::new();
+    macro_rules! write_samples {
+        ($samples:expr, $start:expr, $speed:expr) => {{
+            let samples: &mut [f32] = $samples;
+            let (packet_start, speed_permille): (f64, u32) = ($start, $speed);
+            if output_gain != 1.0 {
+                for sample in samples.iter_mut() {
+                    *sample *= output_gain;
+                }
+            }
+
+            let decoded_len = samples.len();
+            let samples = trim_lead(&mut output, samples);
+            let samples = trim_to_entry(&mut output, samples, packet_start, speed_permille);
+            let at = MixAt {
+                packet_start,
+                skipped: decoded_len - samples.len(),
+                speed_permille,
+            };
+            let (head, tail) = mix_packet(&mut output, samples, at, &mut lead, &mut mixed);
+
+            let change = write_all(
+                cmd_rx,
+                &mut output,
+                head,
+                format.as_mut(),
+                decoder.as_mut(),
+                track_id,
+            )
+            .or_else(|| {
+                write_all(
+                    cmd_rx,
+                    &mut output,
+                    tail,
+                    format.as_mut(),
+                    decoder.as_mut(),
+                    track_id,
+                )
+            });
+            match change {
+                None => {}
+                Some(FlowChange::Seeked) => {
+                    scratch.reset_resampler();
+                    continue;
+                }
+                Some(FlowChange::Reprobe(t)) => reprobe_or_fail!(t),
+                Some(FlowChange::Exit) => return,
+            }
+            publish_drift(&output, speed_permille);
+        }};
+    }
+    macro_rules! end_stream {
+        () => {{
+            if let Some(resampler) = scratch.resampler.as_mut() {
+                let speed_permille = speed.load(std::sync::atomic::Ordering::Relaxed);
+                let start = output.clock - resampler.pending_frames() * scratch.frame_seconds;
+                resampler.flush(&mut scratch.resampled);
+                write_samples!(&mut scratch.resampled, start, speed_permille);
+            }
+            send(WorkerMsg::Eof {
+                token,
+                epoch: output.epoch,
+            });
+            park_and_handle!()
+        }};
+    }
     loop {
         let change = drain_commands(
             cmd_rx,
@@ -656,21 +761,11 @@ fn run(
 
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
-            Ok(None) => {
-                send(WorkerMsg::Eof {
-                    token,
-                    epoch: output.epoch,
-                });
-                park_and_handle!()
-            }
+            Ok(None) => end_stream!(),
             Err(symphonia::core::errors::Error::IoError(ref e))
                 if e.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
-                send(WorkerMsg::Eof {
-                    token,
-                    epoch: output.epoch,
-                });
-                park_and_handle!()
+                end_stream!()
             }
             Err(symphonia::core::errors::Error::ResetRequired) => {
                 decoder.reset();
@@ -678,11 +773,7 @@ fn run(
             }
             Err(e) => {
                 tracing::warn!(error = %e, "format error — ending track");
-                send(WorkerMsg::Eof {
-                    token,
-                    epoch: output.epoch,
-                });
-                park_and_handle!()
+                end_stream!()
             }
         };
 
@@ -698,11 +789,7 @@ fn run(
             }
             Err(e) => {
                 tracing::error!(error = %e, "fatal decode error");
-                send(WorkerMsg::Eof {
-                    token,
-                    epoch: output.epoch,
-                });
-                park_and_handle!()
+                end_stream!()
             }
         };
 
@@ -711,57 +798,14 @@ fn run(
         output.clock =
             packet_start + decoded.frames() as f64 / f64::from(decoded.spec().rate().max(1));
 
-        let samples = audio_buf_to_f32_interleaved(
+        let (samples, held) = audio_buf_to_f32_interleaved(
             &decoded,
             output.channels,
             output.sample_rate,
             speed_permille,
             &mut scratch,
         );
-        if output_gain != 1.0 {
-            for sample in samples.iter_mut() {
-                *sample *= output_gain;
-            }
-        }
-
-        let decoded_len = samples.len();
-        let samples = trim_lead(&mut output, samples);
-        let samples = trim_to_entry(&mut output, samples, packet_start, speed_permille);
-        let at = MixAt {
-            packet_start,
-            skipped: decoded_len - samples.len(),
-            speed_permille,
-        };
-        let (head, tail) = mix_packet(&mut output, samples, at, &mut lead, &mut mixed);
-
-        let change = write_all(
-            cmd_rx,
-            &mut output,
-            head,
-            format.as_mut(),
-            decoder.as_mut(),
-            track_id,
-        )
-        .or_else(|| {
-            write_all(
-                cmd_rx,
-                &mut output,
-                tail,
-                format.as_mut(),
-                decoder.as_mut(),
-                track_id,
-            )
-        });
-        match change {
-            None => {}
-            Some(FlowChange::Seeked) => {
-                scratch.reset_resampler();
-                continue;
-            }
-            Some(FlowChange::Reprobe(t)) => reprobe_or_fail!(t),
-            Some(FlowChange::Exit) => return,
-        }
-        publish_drift(&output, speed_permille);
+        write_samples!(samples, packet_start - held, speed_permille);
 
         // The outgoing deck played its whole mix: the track ends here.
         if output.mix.as_ref().is_some_and(MixPhase::done) {
@@ -1169,6 +1213,9 @@ fn write_all(
     None
 }
 
+/// How far before a refused target a seek is tried once more.
+const SEEK_BACKOFF: Duration = Duration::from_millis(250);
+
 fn seek_reader(
     format: &mut dyn FormatReader,
     decoder: &mut dyn AudioDecoder,
@@ -1206,7 +1253,8 @@ fn seek_reader(
 /// again. symphonia's Matroska demuxer can't seek past EOF; re-probing the
 /// same bytes yields a reader positioned back inside the Segment. Reuses the
 /// buffered source (`StreamBuffer` keeps the downloaded bytes) — no re-download
-/// or re-resolve. Returns the fresh reader and its audio track id.
+/// or re-resolve. Returns the fresh reader and its audio track id. A `target`
+/// on the very end holds no packet to land on, so a little before it will do.
 fn reprobe_from_buffer(
     format: Box<dyn FormatReader>,
     hint: &Hint,
@@ -1229,10 +1277,12 @@ fn reprobe_from_buffer(
         .map(|t| t.id)
         .ok_or_else(|| "no audio track after re-probe".to_string())?;
 
-    match seek_reader(format.as_mut(), decoder, track_id, target) {
-        SeekOutcome::Done => Ok((format, track_id)),
-        SeekOutcome::NeedsReprobe(_) => Err("seek after re-probe failed".to_string()),
+    for target in [target, target.saturating_sub(SEEK_BACKOFF)] {
+        if let SeekOutcome::Done = seek_reader(format.as_mut(), decoder, track_id, target) {
+            return Ok((format, track_id));
+        }
     }
+    Err("seek after re-probe failed".to_string())
 }
 
 pub(crate) fn parse_opushead_channels(extra: &[u8]) -> Option<u8> {
@@ -1313,15 +1363,23 @@ pub(crate) fn is_he_aac_extra_data(extra: &[u8]) -> bool {
 
 /// 32-bit stereo FLAC frames with LeftSide/MidSide/RightSide channel coding use
 /// 33-bit side subframes that overflow Symphonia 0.6's 32-bit `read_bits_leq32`.
+/// Only two-channel streams can be side-coded.
 fn is_32bit_stereo_flac(params: &AudioCodecParameters) -> bool {
     params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_FLAC
         && params.bits_per_sample == Some(32)
-        && params.channels.as_ref().is_some_and(|c| c.count() >= 2)
+        && params.channels.as_ref().is_some_and(|c| c.count() == 2)
+}
+
+fn flac32_failure(reason: &dyn std::fmt::Display) -> Failure {
+    Failure::from(format!(
+        "32-bit stereo FLAC needs ffmpeg to decode: {reason}"
+    ))
 }
 
 /// Backwards-compatible HE-AAC streams signal AAC-LC at half rate (<= 24 kHz)
 /// and carry SBR extension payloads inside `ID_FIL` that Symphonia 0.6 ignores.
-fn is_implicit_sbr_aac(params: &AudioCodecParameters) -> bool {
+/// `decoded_rate` is the decoder's own: the container may already say the doubled one.
+fn is_implicit_sbr_aac(params: &AudioCodecParameters, decoded_rate: Option<u32>) -> bool {
     if params.codec != symphonia::core::codecs::audio::well_known::CODEC_ID_AAC {
         return false;
     }
@@ -1329,7 +1387,36 @@ fn is_implicit_sbr_aac(params: &AudioCodecParameters) -> bool {
         .extra_data
         .as_deref()
         .is_some_and(is_he_aac_extra_data)
-        || params.sample_rate.is_some_and(|rate| rate <= 24_000)
+        || decoded_rate.is_some_and(|rate| rate <= 24_000)
+}
+
+fn is_surround_vorbis(params: &AudioCodecParameters) -> bool {
+    params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_VORBIS
+        && params.channels.as_ref().is_some_and(|c| c.count() > 2)
+}
+
+/// The depth of the source's samples. An ALAC track in an MP4 gives it only in
+/// its magic cookie, and one in a CAF says 0.
+fn sample_depth(params: &AudioCodecParameters) -> Option<u32> {
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_ALAC;
+    let cookie = params
+        .extra_data
+        .as_deref()
+        .filter(|cookie| params.codec == CODEC_ID_ALAC && matches!(cookie.len(), 24 | 48));
+    params
+        .bits_per_sample
+        .filter(|&bits| bits > 0)
+        .or_else(|| cookie.map(|cookie| u32::from(cookie[5])))
+}
+
+/// The codec's name for a source ffmpeg decodes, which the WAV it writes no longer tells.
+fn source_label(params: &AudioCodecParameters) -> String {
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
+    let extra = params.extra_data.as_deref();
+    match params.codec == CODEC_ID_AAC && extra.is_some_and(is_he_aac_extra_data) {
+        true => "HE-AAC".to_string(),
+        false => codec_label(params.codec),
+    }
 }
 
 fn codec_label(codec: symphonia::core::codecs::audio::AudioCodecId) -> String {
@@ -1354,40 +1441,56 @@ fn codec_label(codec: symphonia::core::codecs::audio::AudioCodecId) -> String {
             | wk::CODEC_ID_PCM_S24BE
             | wk::CODEC_ID_PCM_S32LE
             | wk::CODEC_ID_PCM_S32BE
-            | wk::CODEC_ID_PCM_F32LE
-            | wk::CODEC_ID_PCM_F32BE
-            | wk::CODEC_ID_PCM_F64LE
-            | wk::CODEC_ID_PCM_F64BE
             | wk::CODEC_ID_PCM_U8
     ) {
         "PCM".to_string()
+    } else if matches!(
+        codec,
+        wk::CODEC_ID_PCM_F32LE
+            | wk::CODEC_ID_PCM_F32BE
+            | wk::CODEC_ID_PCM_F64LE
+            | wk::CODEC_ID_PCM_F64BE
+    ) {
+        "PCM float".to_string()
     } else {
         "Audio".to_string()
     }
 }
 
+/// The packet as output samples, and how far, in source seconds, they lag behind its start in the resampler.
 fn audio_buf_to_f32_interleaved<'a>(
     buf: &GenericAudioBufferRef,
     target_channels: usize,
     target_sample_rate: u32,
     speed_permille: u32,
     scratch: &'a mut Scratch,
-) -> &'a mut [f32] {
+) -> (&'a mut [f32], f64) {
     let source_sample_rate =
         ((u64::from(buf.spec().rate()) * u64::from(speed_permille)) / 1_000) as u32;
     let src_chans = buf.num_planes().max(1);
+    scratch.frame_seconds = 1.0 / f64::from(buf.spec().rate().max(1));
 
     scratch.interleaved.clear();
     buf.copy_to_vec_interleaved(&mut scratch.interleaved);
 
     let channels_converted = src_chans != target_channels;
     if channels_converted {
-        convert_channels(
-            &scratch.interleaved,
-            src_chans,
-            target_channels,
-            &mut scratch.converted,
-        );
+        let downmix = (target_channels <= 2)
+            .then(|| Downmix::new(buf.spec().channels()))
+            .flatten();
+        match downmix {
+            Some(downmix) => downmix.process(
+                &scratch.interleaved,
+                target_channels == 1,
+                &mut scratch.converted,
+            ),
+            None => convert_channels(
+                &scratch.interleaved,
+                src_chans,
+                target_channels,
+                &mut scratch.converted,
+            ),
+        }
     }
 
     if source_sample_rate != 0 && source_sample_rate != target_sample_rate {
@@ -1407,17 +1510,20 @@ fn audio_buf_to_f32_interleaved<'a>(
                 target_sample_rate,
             ));
         }
+        let mut held = 0.0;
         if let Some(resampler) = scratch.resampler.as_mut() {
+            held = resampler.pending_frames() * scratch.frame_seconds;
             resampler.process(src, &mut scratch.resampled);
         }
-        &mut scratch.resampled
+        (&mut scratch.resampled, held)
     } else {
         scratch.resampler = None;
-        if channels_converted {
+        let samples = if channels_converted {
             &mut scratch.converted
         } else {
             &mut scratch.interleaved
-        }
+        };
+        (samples, 0.0)
     }
 }
 
@@ -1577,11 +1683,95 @@ mod tests {
 
         let mut aac_24k = AudioCodecParameters::new();
         aac_24k.for_codec(CODEC_ID_AAC).with_sample_rate(24_000);
-        assert!(is_implicit_sbr_aac(&aac_24k));
+        assert!(is_implicit_sbr_aac(&aac_24k, Some(24_000)));
 
         let mut aac_48k = AudioCodecParameters::new();
         aac_48k.for_codec(CODEC_ID_AAC).with_sample_rate(48_000);
-        assert!(!is_implicit_sbr_aac(&aac_48k));
+        assert!(!is_implicit_sbr_aac(&aac_48k, Some(48_000)));
+        // The container says 48 kHz, the AAC-LC core inside runs at 24.
+        assert!(is_implicit_sbr_aac(&aac_48k, Some(24_000)));
+    }
+
+    #[test]
+    fn a_source_ffmpeg_decodes_keeps_its_codec_name() {
+        use super::source_label;
+        use symphonia::core::codecs::audio::AudioCodecParameters;
+        use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_ALAC};
+
+        let mut aac = AudioCodecParameters::new();
+        aac.for_codec(CODEC_ID_AAC);
+        assert_eq!(source_label(&aac), "AAC");
+        aac.with_extra_data(vec![0x2B, 0x10].into_boxed_slice());
+        assert_eq!(source_label(&aac), "HE-AAC");
+        let mut alac = AudioCodecParameters::new();
+        alac.for_codec(CODEC_ID_ALAC);
+        assert_eq!(source_label(&alac), "ALAC");
+    }
+
+    #[test]
+    fn alac_takes_its_depth_from_the_magic_cookie() {
+        use super::sample_depth;
+        use symphonia::core::codecs::audio::AudioCodecParameters;
+        use symphonia::core::codecs::audio::well_known::CODEC_ID_ALAC;
+
+        let mut cookie = vec![0; 24];
+        cookie[5] = 24;
+        let mut alac = AudioCodecParameters::new();
+        alac.for_codec(CODEC_ID_ALAC);
+        assert_eq!(sample_depth(&alac), None);
+        alac.with_extra_data(cookie.into_boxed_slice());
+        assert_eq!(sample_depth(&alac), Some(24));
+        alac.with_bits_per_sample(0);
+        assert_eq!(sample_depth(&alac), Some(24));
+        // Wrapped in its atoms, the cookie starts further in.
+        alac.with_extra_data(vec![1; 48 + 12].into_boxed_slice());
+        assert_eq!(sample_depth(&alac), None);
+    }
+
+    #[test]
+    fn a_float_wav_is_told_apart_from_an_integer_one() {
+        const FLOAT_GUID: [u8; 16] = [
+            3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71,
+        ];
+        let mut float = b"RIFF\x4C\0\0\0WAVEfmt \x28\0\0\0".to_vec();
+        for field in [0xFFFE_u16, 2] {
+            float.extend_from_slice(&field.to_le_bytes());
+        }
+        for field in [48_000_u32, 48_000 * 8] {
+            float.extend_from_slice(&field.to_le_bytes());
+        }
+        // Frame size, sample size, extension size, valid bits, then the channel mask.
+        for field in [8_u16, 32, 22, 32, 3, 0] {
+            float.extend_from_slice(&field.to_le_bytes());
+        }
+        float.extend_from_slice(&FLOAT_GUID);
+        float.extend_from_slice(b"data\x10\0\0\0");
+        float.extend_from_slice(&[0; 16]);
+
+        for (wav, label, depth) in [
+            (float, "PCM float", 32),
+            (super::super::tests::wav_bytes(100, 48_000, 2), "PCM", 16),
+        ] {
+            let (source, hint) = crate::decoder::from_stream(std::io::Cursor::new(wav));
+            let params = super::probe_and_open(source, &hint)
+                .expect("probe wav")
+                .audio_params;
+            assert_eq!(super::codec_label(params.codec), label);
+            assert_eq!(super::sample_depth(&params), Some(depth));
+        }
+    }
+
+    #[test]
+    fn a_conversion_is_sized_from_the_length_the_container_gives() {
+        let (source, hint) = crate::decoder::from_stream(std::io::Cursor::new(
+            super::super::tests::wav_bytes(44_100, 44_100, 2),
+        ));
+        let opened = super::probe_and_open(source, &hint).expect("probe wav");
+        assert_eq!(
+            super::converted_len(&opened, Some(88_200)),
+            Some(88_200 * 8)
+        );
+        assert_eq!(super::converted_len(&opened, None), None);
     }
 
     #[test]
@@ -1628,6 +1818,7 @@ mod tests {
         let (wav, hint) = crate::ffmpeg::transcode_to_wav_with_codec(
             &mut *source,
             crate::ffmpeg::PcmCodec::S32Le,
+            None,
             &|| false,
         )
         .expect("transcode 32-bit stereo flac to s32le wav");

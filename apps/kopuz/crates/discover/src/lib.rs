@@ -113,6 +113,9 @@ impl Discover {
                     Some(found) => (found.tracks.clone(), found.albums.clone()),
                     None => (Vec::new(), Vec::new()),
                 };
+                if tracks.is_empty() {
+                    this.reveal.unmark();
+                }
                 this.result_artists = results::artists_of(&tracks, &albums);
                 this.result_albums = albums;
                 this.tracks.update(cx, |list, cx| list.set_rows(tracks, cx));
@@ -308,9 +311,10 @@ impl Discover {
                 .when(stale, |body| {
                     body.child(div().absolute().inset_0().occlude())
                 })
-                .child(components::scroll::bar(
+                .child(components::track_list::page_bar(
                     "discover-results-scrollbar",
-                    &self.scroll,
+                    &self.reveal,
+                    cx,
                 ))
                 .into_any_element()
         };
@@ -349,5 +353,50 @@ impl Render for Discover {
             return self.results_view(window, cx);
         }
         self.landing.clone().into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn results_without_tracks_drop_the_mark_of_the_song_before(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let nowhere = link::Address::Socket("/nonexistent/kopuz.sock".into());
+            link::init(nowhere, false, cx).expect("a link that has not connected yet");
+            store::init(cx);
+            theme::apply_named("default", None, cx);
+            Chrome::global(cx).update(cx, |chrome, cx| chrome.set_search("song", cx));
+        });
+        let (page, cx) = cx.add_window_view(Discover::new);
+        cx.simulate_resize(gpui_kit::size(px(800.), px(200.)));
+        let mut show = |found: SearchResults| {
+            page.update(cx, |page, cx| {
+                page.results.update(cx, |held, cx| held.hold(found, cx));
+                page.tracks
+                    .update(cx, |list, cx| list.set_playing(Some("7".into()), cx));
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            page.read_with(cx, |page, _| {
+                assert!(page.scroll.max_offset().y > px(0.));
+                page.reveal.playing_at().is_some()
+            })
+        };
+        let tracks = (0..20).map(|row| api::TrackInfo {
+            key: row.to_string(),
+            ..Default::default()
+        });
+        assert!(show(SearchResults {
+            tracks: tracks.collect(),
+            ..Default::default()
+        }));
+        assert!(!show(SearchResults {
+            albums: vec![AlbumInfo::default()],
+            ..Default::default()
+        }));
     }
 }

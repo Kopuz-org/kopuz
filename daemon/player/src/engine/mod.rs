@@ -9,6 +9,7 @@
 mod actor;
 mod coreaudio_exclusive;
 mod deck;
+mod downmix;
 mod filter;
 mod macos_spatial;
 mod mix;
@@ -53,11 +54,25 @@ pub enum FailureKind {
     Unreachable,
     /// The media is not where its track says.
     NotFound,
+    /// The media's service no longer takes the sign-in.
+    SignedOut,
     /// The load carried an `IncomingMix` the outgoing session could not
     /// play; nothing started.
     MixMissed,
     Other,
 }
+
+/// What an I/O error wraps when a source could not be opened for want of a sign-in; no `ErrorKind` says so.
+#[derive(Debug)]
+pub struct SignedOut;
+
+impl std::fmt::Display for SignedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the source did not accept the sign-in")
+    }
+}
+
+impl std::error::Error for SignedOut {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
@@ -69,7 +84,9 @@ impl Failure {
     /// A source that could not be opened, kept apart by what the I/O error says about it.
     pub fn opening(error: &std::io::Error) -> Self {
         use std::io::ErrorKind;
+        let signed_out = error.get_ref().is_some_and(|inner| inner.is::<SignedOut>());
         let kind = match error.kind() {
+            _ if signed_out => FailureKind::SignedOut,
             ErrorKind::NotFound => FailureKind::NotFound,
             ErrorKind::ConnectionRefused
             | ErrorKind::ConnectionReset
@@ -204,6 +221,10 @@ pub enum Command {
     Resume,
     Stop {
         pause_device: bool,
+    },
+    /// Stops session `token` if it is still the live one; a pending load carries on.
+    StopSession {
+        token: u64,
     },
     SetVolume(f32),
     SetSpeed(f32),
@@ -375,6 +396,7 @@ pub struct SignalPath {
     pub output_device: String,
     pub output_mode: crate::output::OutputMode,
     pub output_sample_rate: u32,
+    pub output_channels: u32,
     pub output_bit_depth: Option<u32>,
     pub output_format: String,
     pub buffer_frames: u32,
@@ -384,7 +406,8 @@ pub struct SignalPath {
 impl SignalPath {
     /// True only when audio reaches hardware in exclusive mode at the track's
     /// exact native sample rate with no resampling, EQ, channel fold, speed
-    /// change, ReplayGain scaling, or software volume attenuation.
+    /// change, ReplayGain scaling, or software volume attenuation. The pipeline
+    /// is f32, which holds no more than 24 bits of an integer sample.
     pub fn compute_bit_perfect(&self) -> bool {
         self.output_mode.is_exclusive()
             && self.source_sample_rate > 0
@@ -395,7 +418,11 @@ impl SignalPath {
             && (self.speed - 1.0).abs() < 1e-4
             && (self.volume - 1.0).abs() < 1e-4
             && self.replay_gain_db.is_none_or(|db| db.abs() < 0.01)
-            && self.output_bit_depth.unwrap_or(32) >= self.source_bit_depth.unwrap_or(16)
+            // A lossy codec's samples were never the master's.
+            && matches!(self.source_codec.as_str(), "FLAC" | "ALAC" | "PCM")
+            && self
+                .source_bit_depth
+                .is_some_and(|bits| bits <= 24 && self.output_bit_depth.unwrap_or(32) >= bits)
     }
 }
 
@@ -550,6 +577,7 @@ mod signal_path_tests {
             output_device: "USB DAC".into(),
             output_mode: OutputMode::AlsaHardware,
             output_sample_rate: 96_000,
+            output_channels: 2,
             output_bit_depth: Some(24),
             output_format: "S24".into(),
             buffer_frames: 512,
@@ -566,7 +594,6 @@ mod signal_path_tests {
             OutputMode::WasapiExclusive,
             OutputMode::CoreAudioHog,
             OutputMode::AlsaHardware,
-            OutputMode::AndroidExclusive,
         ] {
             let mut p = pure.clone();
             p.output_mode = mode;
@@ -597,5 +624,20 @@ mod signal_path_tests {
         let mut truncated = pure.clone();
         truncated.output_bit_depth = Some(16);
         assert!(!truncated.compute_bit_perfect());
+
+        let mut too_deep = pure.clone();
+        too_deep.source_bit_depth = Some(32);
+        too_deep.output_bit_depth = Some(32);
+        assert!(!too_deep.compute_bit_perfect());
+
+        let mut unknown = pure.clone();
+        unknown.source_bit_depth = None;
+        assert!(!unknown.compute_bit_perfect());
+
+        for lossy in ["MP3", "AAC", "HE-AAC", "Opus", "Vorbis"] {
+            let mut path = pure.clone();
+            path.source_codec = lossy.into();
+            assert!(!path.compute_bit_perfect(), "{lossy}");
+        }
     }
 }

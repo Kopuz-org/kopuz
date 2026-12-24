@@ -84,8 +84,16 @@ pub fn prepare_thread() {
     server::ytmusic::ensure_v8_platform();
 }
 
+/// Both `ring` and `aws-lc-rs` are linked, so rustls cannot pick a provider and
+/// panics in any client that relies on the default, such as a WebSocket or tonic.
+pub(crate) fn choose_tls_provider() {
+    // An error means one was chosen already.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// Open the library, start the audio engine, and wire every service onto it.
 pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error>> {
+    choose_tls_provider();
     let using_default_database =
         args.db_path.is_none() && std::env::var_os("KOPUZ_DB_PATH").is_none();
     if using_default_database {
@@ -307,7 +315,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     sources.spawn_credential_upkeep();
     sources.watch_removable();
     sources.watch_active(session.sources_watch());
-    sources.watch_network();
+    sources.watch_playback();
     if args.offline {
         sources.set_offline(true);
     }

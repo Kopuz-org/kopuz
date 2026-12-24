@@ -53,13 +53,15 @@ pub use jobs::{
 };
 pub use library::{
     AlbumInfo, AlbumPage, AlbumQuery, ArtistCredit, ArtistDetail, ArtistInfo, ArtistInfoView,
-    ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, LetterOffset, ListeningStats,
-    LyricChunkView, LyricLineView, LyricsView, Page, Ranked, RankedTrack, SearchRequest,
-    SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart, TrackFilter,
-    TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
+    ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, FileList, FoundFiles, LetterOffset,
+    ListeningStats, LyricChunkView, LyricLineView, LyricsView, Page, Ranked, RankedTrack,
+    SearchRequest, SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart,
+    TrackFilter, TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
     total_duration_secs,
 };
-pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
+pub use mutations::{
+    ArtworkChange, ArtworkUpload, TrackMetadataPatch, TrackTags, parse_release_date,
+};
 pub use player::{
     BufferedRange, ExternalDevice, ExternalPlayback, FadingState, Intent, LoopMode, OutputDevice,
     OutputKind, OutputMode, OutputRoute, Phase, PlayerCommand, PlayerState, PositionAnchor,
@@ -246,6 +248,10 @@ pub trait LibraryApi: Send + Sync {
     /// not hold are skipped rather than erroring.
     async fn tracks_by_keys(&self, keys: Vec<String>) -> Result<Vec<TrackInfo>, ApiError>;
 
+    /// The tracks behind files on the daemon's machine, from the library or
+    /// read off the disk. Their keys can be queued; nothing is stored.
+    async fn find_files(&self, files: FileList) -> Result<FoundFiles, ApiError>;
+
     /// A window of the albums `query` selects; `total` counts the whole filtered set.
     async fn albums(&self, query: AlbumQuery, page: Page) -> Result<AlbumPage, ApiError>;
 
@@ -305,6 +311,10 @@ pub trait LibraryApi: Send + Sync {
 
     /// The same for an album, by the id it is browsed under.
     async fn album_web_url(&self, id: String) -> Result<Option<String>, ApiError>;
+
+    /// A `kopuz://` link naming a track by its key or an album by its id, for
+    /// [`PlayerApi::open_listen_link`] to find on whatever source the other side uses.
+    async fn share_link(&self, kind: CatalogItemKind, id: String) -> Result<String, ApiError>;
 
     /// The source's browse feed. `continuation` pages it; `None` starts over.
     async fn catalog(&self, continuation: Option<String>) -> Result<CatalogPage, ApiError>;
@@ -384,6 +394,10 @@ pub trait LibraryApi: Send + Sync {
     async fn save(&self, item_ref: String, saved: bool) -> Result<(), ApiError>;
 
     async fn remove_from_history(&self, token: String) -> Result<(), ApiError>;
+
+    /// The editable tags a library row does not carry, read from the file. As
+    /// with an edit, only files have them.
+    async fn track_tags(&self, key: String) -> Result<TrackTags, ApiError>;
 
     /// Rewrite one track's tags, and its embedded cover with them. Only
     /// files have tags to edit; a server track answers `unsupported`.

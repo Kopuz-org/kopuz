@@ -10,7 +10,7 @@ pub struct Args {
     pub offline: bool,
     /// A `kopuz://` link the OS opened this app with.
     pub link: Option<String>,
-    /// Local files the OS or command line asked to play.
+    /// Local files, folders and playlists the OS or command line asked to play.
     pub files: Vec<String>,
 }
 
@@ -40,7 +40,7 @@ impl Args {
                 }
             }
             if (literal || !arg.to_string_lossy().starts_with('-'))
-                && let Some(path) = existing_file_path(Path::new(&arg), cwd.as_deref())
+                && let Some(path) = existing_path(Path::new(&arg), cwd.as_deref())
             {
                 parsed.files.push(path);
                 continue;
@@ -77,13 +77,13 @@ pub fn file_url(path: &str) -> Option<String> {
 }
 
 /// Resolve `path` against `cwd` so the daemon does not depend on this process's working directory.
-fn existing_file_path(path: &Path, cwd: Option<&Path>) -> Option<String> {
+fn existing_path(path: &Path, cwd: Option<&Path>) -> Option<String> {
     let absolute: PathBuf = match (path.is_absolute(), cwd) {
         (true, _) => path.to_path_buf(),
         (false, Some(cwd)) => cwd.join(path),
         (false, None) => return None,
     };
-    if !absolute.is_file() {
+    if !absolute.exists() {
         return None;
     }
     let resolved = std::fs::canonicalize(&absolute).unwrap_or(absolute);
@@ -141,7 +141,12 @@ mod tests {
                 canonical_b.to_str().unwrap().to_string(),
             ]
         );
+        assert_eq!(
+            parse(&[dir.to_str().unwrap()]).files,
+            vec![std::fs::canonicalize(&dir).unwrap().to_str().unwrap()]
+        );
         let missing = dir.join("missing song.mp3");
+        assert!(parse(&[missing.to_str().unwrap()]).files.is_empty());
         let missing_uri = url::Url::from_file_path(&missing).unwrap().to_string();
         assert!(missing_uri.contains("%20"));
         assert_eq!(file_url_path(&missing_uri).as_deref(), missing.to_str());

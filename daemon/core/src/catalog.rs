@@ -25,7 +25,6 @@ use crate::session::SessionHandle;
 use crate::sources::source_error;
 
 mod artist_info;
-pub mod discovery;
 
 /// Roughly a few pages of browsing; the oldest tiles fall out.
 const MAX_REMEMBERED_TILES: usize = 4096;
@@ -553,6 +552,11 @@ impl CatalogService {
         self.library
             .register_transient(std::slice::from_ref(&track));
         Ok(Some(track))
+    }
+
+    /// Whether the active source's keys name the same songs on every install.
+    pub(crate) fn keys_are_universal(&self) -> bool {
+        self.source().is_ok_and(|source| source.listen_links())
     }
 
     fn browse_detail(

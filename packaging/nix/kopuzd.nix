@@ -4,6 +4,7 @@
   craneLib,
   gitRev ? null,
   callPackage,
+  installShellFiles,
   makeWrapper,
   pkg-config,
   cmake,
@@ -72,6 +73,7 @@ craneLib.buildPackage (
   }
   // {
     inherit cargoArtifacts;
+    nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ installShellFiles ];
 
     postInstall = ''
       install -Dm644 packaging/systemd/kopuzd.service $out/share/systemd/user/kopuzd.service
@@ -86,6 +88,11 @@ craneLib.buildPackage (
             libcdio-paranoia
           ]
         }
+
+      installShellCompletion --cmd kopuzctl \
+        --bash <($out/bin/kopuzctl completions bash) \
+        --fish <($out/bin/kopuzctl completions fish) \
+        --zsh <($out/bin/kopuzctl completions zsh)
     '';
 
     meta = {

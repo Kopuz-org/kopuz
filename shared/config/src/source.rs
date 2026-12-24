@@ -184,6 +184,11 @@ impl MusicService {
         Self::ALL.iter().copied().find(|service| service.id() == id)
     }
 
+    /// What a Discord card calls the source behind `service`; a folder library has none.
+    pub fn card_name(service: Option<Self>) -> &'static str {
+        service.map_or("Local", |service| service.display_name())
+    }
+
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::Jellyfin => "Jellyfin",
@@ -199,6 +204,23 @@ impl MusicService {
             Self::Smb => "SMB / NAS",
             Self::AudioCd => "Audio CD",
             Self::Plugin => "Plugin",
+        }
+    }
+
+    /// The web page of one of its songs, where anyone can open it.
+    pub fn song_url(&self, item_id: &str) -> Option<String> {
+        let id = item_id.trim();
+        if id.is_empty() || id.contains(|c: char| c.is_whitespace() || matches!(c, '/' | '\\')) {
+            return None;
+        }
+        match self {
+            Self::Spotify => Some(format!("https://open.spotify.com/track/{id}")),
+            Self::YtMusic => Some(format!("https://music.youtube.com/watch?v={id}")),
+            // Only a catalog song has a page; an uploaded library song's id reads `i.…`.
+            Self::AppleMusic if id.bytes().all(|b| b.is_ascii_digit()) => {
+                Some(format!("https://music.apple.com/song/{id}"))
+            }
+            _ => None,
         }
     }
 

@@ -1,132 +1,143 @@
 //! "Listen on Kopuz" links; Discord buttons take only https, so the website hands the fragment to `kopuz://j/`.
+//! `kopuz://s/` links name a track, album or artist instead of carrying ids, so they open on any source.
 
+use std::cmp::Reverse;
 use std::time::Duration;
 
 use api::{
-    ApiError, ApiEvent, Intent, Phase, PlayerCommand, PlayerState, QueueContext, QueueMode,
-    SetQueueRequest, SourceInfo,
+    ApiError, ApiEvent, CatalogDetailRequest, CatalogItemKind, Intent, Phase, PlayerCommand,
+    PlayerState, QueueContext, QueueMode, SetQueueRequest, SourceInfo,
 };
 use config::MusicService;
 use futures_util::StreamExt;
+use server::matching;
 use tokio::sync::broadcast;
 
 const SITE: &str = "https://kopuz.moe/j#";
 const SCHEME: &str = "kopuz://j/";
-const SHARE_SITE: &str = "https://kopuz.moe/s#";
 const SHARE_SCHEME: &str = "kopuz://s/";
 const VERSION: &str = "1";
+/// Discord refuses a button whose URL is longer.
+const MAX_URL: usize = 512;
+/// A link older than this would land somewhere arbitrary in the song, so it starts from the top.
+const STALE_SECS: u64 = 12 * 60 * 60;
 
-/// Kind of entity encoded in a universal cross-service share link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShareKind {
+enum ShareKind {
     Track,
     Album,
     Artist,
 }
 
 impl ShareKind {
-    fn tag(self) -> &'static str {
+    fn id(self) -> &'static str {
         match self {
-            Self::Track => "t",
-            Self::Album => "a",
-            Self::Artist => "r",
+            Self::Track => "track",
+            Self::Album => "album",
+            Self::Artist => "artist",
         }
     }
 
-    fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "t" | "track" => Some(Self::Track),
-            "a" | "album" => Some(Self::Album),
-            "r" | "artist" => Some(Self::Artist),
-            _ => None,
-        }
+    fn from_id(raw: &str) -> Option<Self> {
+        [Self::Track, Self::Album, Self::Artist]
+            .into_iter()
+            .find(|kind| kind.id() == raw)
     }
 }
 
-/// A provider-agnostic share link (`https://kopuz.moe/s#...` or `kopuz://s/...`)
-/// resolved onto whichever service the recipient uses via ISRC or metadata lookup.
+/// What a `kopuz://s/` link names; the listener's own source is searched for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UniversalShareLink {
-    pub kind: ShareKind,
-    pub isrc: Option<String>,
-    pub artist: String,
-    pub title: String,
+struct ShareLink {
+    kind: ShareKind,
+    artist: String,
+    /// Empty for an artist.
+    title: String,
 }
 
-fn pct_encode(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-fn pct_decode(raw: &str) -> Option<String> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
-            let val = u8::from_str_radix(hex, 16).ok()?;
-            out.push(val);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-impl UniversalShareLink {
-    pub fn url(&self) -> String {
-        let isrc = self.isrc.as_deref().unwrap_or("");
+impl ShareLink {
+    fn url(&self) -> String {
         format!(
-            "{SHARE_SITE}{VERSION}/{}/{}/{}/{}",
-            self.kind.tag(),
-            pct_encode(isrc),
-            pct_encode(&self.artist),
-            pct_encode(&self.title),
+            "{SHARE_SCHEME}{VERSION}/{}/{}/{}",
+            self.kind.id(),
+            urlencoding::encode(&self.artist),
+            urlencoding::encode(&self.title),
         )
     }
 
-    pub fn parse(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        let payload = trimmed
-            .strip_prefix(SHARE_SCHEME)
-            .or_else(|| trimmed.strip_prefix(SHARE_SITE))?;
-        let mut parts = payload.split('/');
+    fn parse(link: &str) -> Option<Self> {
+        let decode = |raw: &str| Some(urlencoding::decode(raw).ok()?.into_owned());
+        let mut parts = strip_link_prefix(link.trim(), SHARE_SCHEME)?.split('/');
         if parts.next()? != VERSION {
             return None;
         }
-        let kind = ShareKind::parse(parts.next()?)?;
-        let isrc_raw = pct_decode(parts.next()?)?;
-        let artist = pct_decode(parts.next()?)?;
-        let title = pct_decode(parts.next()?)?;
-        if parts.next().is_some() || (isrc_raw.is_empty() && title.is_empty() && artist.is_empty())
-        {
+        let kind = ShareKind::from_id(parts.next()?)?;
+        let artist = decode(parts.next()?)?;
+        let title = decode(parts.next().unwrap_or_default())?;
+        let name = match kind {
+            ShareKind::Artist => &artist,
+            ShareKind::Track | ShareKind::Album => &title,
+        };
+        if parts.next().is_some() || name.trim().is_empty() {
             return None;
         }
         Some(Self {
             kind,
-            isrc: (!isrc_raw.is_empty()).then_some(isrc_raw),
             artist,
             title,
         })
     }
 }
-/// Discord refuses a button whose URL is longer.
-const MAX_URL: usize = 512;
-/// A link older than this would land somewhere arbitrary in the song, so it starts from the top.
-const STALE_SECS: u64 = 12 * 60 * 60;
+
+/// `text` after `prefix` in any case: neither a scheme nor the word after it is case-sensitive.
+fn strip_link_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (head, rest) = text.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
+/// The link naming the track with this key, or the album with this id.
+pub(crate) async fn share(
+    kind: CatalogItemKind,
+    id: &str,
+    library: &crate::library::LibraryService,
+    catalog: &crate::catalog::CatalogService,
+) -> Result<String, ApiError> {
+    let (kind, artist, title) = match kind {
+        CatalogItemKind::Track => {
+            let track = match library.track_by_key(id).await {
+                Some(track) => track,
+                None => catalog
+                    .track(id)
+                    .await?
+                    .ok_or_else(|| ApiError::not_found("no track with that key"))?,
+            };
+            (ShareKind::Track, track.artist, track.title)
+        }
+        CatalogItemKind::Album => {
+            let (artist, title) = match library.album(id).await? {
+                Some(album) => (album.artist, album.title),
+                None => {
+                    let album = catalog.detail(CatalogDetailRequest::new(kind, id)).await?;
+                    (album.subtitle.unwrap_or_default(), album.title)
+                }
+            };
+            (ShareKind::Album, artist, title)
+        }
+        _ => {
+            return Err(ApiError::invalid_input(
+                "only a track or an album has a share link",
+            ));
+        }
+    };
+    if title.trim().is_empty() {
+        return Err(ApiError::invalid_input("it has no title to share it by"));
+    }
+    let link = ShareLink {
+        kind,
+        artist,
+        title,
+    };
+    Ok(link.url())
+}
 
 /// Where the sharer is in the first song.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,9 +217,8 @@ impl ListenLink {
     /// A link as the website hands it over, as the button carries it, or its bare payload.
     pub fn parse(link: &str) -> Option<Self> {
         let link = link.trim();
-        let payload = link
-            .strip_prefix(SCHEME)
-            .or_else(|| link.strip_prefix(SITE))
+        let payload = strip_link_prefix(link, SCHEME)
+            .or_else(|| strip_link_prefix(link, SITE))
             .unwrap_or(link)
             .trim_end_matches('/');
         let mut parts = payload.split('/');
@@ -249,8 +259,6 @@ impl Refusal {
 const RESOLVING: usize = 6;
 
 /// Switch to a source of the link's service, then play its songs from where the sharer is.
-/// Also accepts universal cross-service share links (`kopuz.moe/s#...` / `kopuz://s/...`) and
-/// resolves them onto whichever provider is currently active via ISRC or metadata search.
 pub(crate) async fn play(
     link: &str,
     sources: &crate::sources::SourceService,
@@ -258,8 +266,8 @@ pub(crate) async fn play(
     catalog: &crate::catalog::CatalogService,
     session: &crate::session::SessionHandle,
 ) -> Result<(), Refusal> {
-    if let Some(universal) = UniversalShareLink::parse(link) {
-        return play_universal(universal, library, session).await;
+    if let Some(shared) = ShareLink::parse(link) {
+        return play_shared(shared, library, session).await;
     }
     let link = ListenLink::parse(link).ok_or_else(|| {
         Refusal::new(
@@ -360,147 +368,110 @@ pub(crate) async fn play(
     Ok(())
 }
 
-/// Resolve a universal cross-service link onto the currently active provider via ISRC or metadata.
-async fn play_universal(
-    link: UniversalShareLink,
+/// Play what the active source has under the link's names.
+async fn play_shared(
+    link: ShareLink,
     library: &crate::library::LibraryService,
     session: &crate::session::SessionHandle,
 ) -> Result<(), Refusal> {
-    let mut queries = Vec::new();
-    if let Some(isrc) = link.isrc.as_deref().filter(|s| !s.is_empty()) {
-        queries.push((isrc.to_string(), true));
-    }
-    let meta_query = format!("{} {}", link.artist, link.title).trim().to_string();
-    if !meta_query.is_empty() {
-        queries.push((meta_query, false));
-    }
-    let want_title = link.title.trim().to_ascii_lowercase();
-    let want_artist = link.artist.trim().to_ascii_lowercase();
-    for (query, is_isrc) in queries {
-        let Ok(results) = library.search(&query).await else {
-            continue;
-        };
-        let context = match link.kind {
-            ShareKind::Track => results
-                .tracks
-                .iter()
-                .filter_map(|track| {
-                    let score = score_universal_match(
-                        &track.title,
-                        &track.artist,
-                        &want_title,
-                        &want_artist,
-                        is_isrc,
-                    );
-                    (score > 0).then_some((score, track.key.clone()))
-                })
-                .max_by_key(|(score, _)| *score)
-                .map(|(_, key)| QueueContext::Tracks { keys: vec![key] }),
-            ShareKind::Album => results
-                .albums
-                .iter()
-                .filter_map(|album| {
-                    let score = score_universal_match(
-                        &album.title,
-                        &album.artist,
-                        &want_title,
-                        &want_artist,
-                        is_isrc,
-                    );
-                    (score > 0).then_some((score, album.id.clone()))
-                })
-                .max_by_key(|(score, _)| *score)
-                .map(|(_, id)| QueueContext::Album { id })
-                .or_else(|| {
-                    results
-                        .tracks
-                        .iter()
-                        .find(|t| {
-                            !t.album_id.is_empty()
-                                && score_universal_match(
-                                    &t.album,
-                                    &t.artist,
-                                    &want_title,
-                                    &want_artist,
-                                    is_isrc,
-                                ) > 0
-                        })
-                        .map(|t| QueueContext::Album {
-                            id: t.album_id.clone(),
-                        })
-                }),
-            ShareKind::Artist => {
-                let target_name = if !want_artist.is_empty() {
-                    &want_artist
-                } else {
-                    &want_title
-                };
+    let mut failed = None;
+    for query in matching::queries(&link.artist, &link.title) {
+        let results = match library.search(&query).await {
+            Ok(results) => {
+                failed = None;
                 results
-                    .tracks
-                    .iter()
-                    .filter(|t| {
-                        !target_name.is_empty()
-                            && t.artist.to_ascii_lowercase().contains(target_name)
-                    })
-                    .find_map(|t| t.credits.iter().find_map(|c| c.key.clone()))
-                    .or_else(|| {
-                        results
-                            .albums
-                            .iter()
-                            .find(|a| {
-                                a.artist_key.is_some()
-                                    && !target_name.is_empty()
-                                    && a.artist.to_ascii_lowercase().contains(target_name)
-                            })
-                            .and_then(|a| a.artist_key.clone())
-                    })
-                    .map(|artist| QueueContext::Artist { artist })
+            }
+            Err(error) => {
+                failed = Some(error);
+                continue;
             }
         };
-        if let Some(context) = context {
-            session
+        for context in shared_contexts(&link, &results) {
+            let artist = matches!(context, QueueContext::Artist { .. });
+            let played = session
                 .set_queue(SetQueueRequest {
                     mode: QueueMode::Replace,
                     context,
-                    start_index: Some(0),
+                    // Only a track names the song to start on; a filter may drop a listing's first.
+                    start_index: (link.kind == ShareKind::Track).then_some(0),
                     shuffle: None,
                 })
-                .await
-                .map_err(|error| Refusal::new("listen_link_failed", error))?;
-            return Ok(());
+                .await;
+            match played {
+                Ok(_) => return Ok(()),
+                // A streaming source names artists the library does not file; their songs in the results still play.
+                Err(error) if artist && error.code == api::ErrorCode::NotFound => {}
+                Err(error) => return Err(Refusal::new("listen_link_failed", error)),
+            }
         }
     }
     Err(Refusal::new(
         "listen_link_failed",
-        ApiError::not_found("no matching item found on the active source"),
+        failed
+            .unwrap_or_else(|| ApiError::not_found("no matching item found on the active source")),
     ))
 }
 
-fn score_universal_match(
-    title: &str,
-    artist: &str,
-    want_title: &str,
-    want_artist: &str,
-    is_isrc: bool,
-) -> i32 {
-    let mut score = i32::from(is_isrc);
-    let title_lower = title.trim().to_ascii_lowercase();
-    let artist_lower = artist.trim().to_ascii_lowercase();
-    if !want_title.is_empty() {
-        if title_lower == want_title {
-            score += 4;
-        } else if title_lower.contains(want_title) || want_title.contains(&title_lower) {
-            score += 2;
+/// What in `results` is the item `link` names, in the order to try; empty when nothing is.
+fn shared_contexts(link: &ShareLink, results: &api::SearchResults) -> Vec<QueueContext> {
+    let rank = |title: &str, artist: &str| matching::rank(title, artist, &link.title, &link.artist);
+    match link.kind {
+        ShareKind::Track => results
+            .tracks
+            .iter()
+            .filter_map(|track| Some((rank(&track.title, &track.artist)?, &track.key)))
+            .min_by_key(|(rank, _)| Reverse(*rank))
+            .map(|(_, key)| QueueContext::Tracks {
+                keys: vec![key.clone()],
+            })
+            .into_iter()
+            .collect(),
+        ShareKind::Album => {
+            let albums = results
+                .albums
+                .iter()
+                .map(|album| (&album.title, &album.artist, &album.id));
+            let of_tracks = results
+                .tracks
+                .iter()
+                .filter(|track| !track.album_id.is_empty())
+                .map(|track| (&track.album, &track.artist, &track.album_id));
+            albums
+                .chain(of_tracks)
+                .filter_map(|(title, artist, id)| Some((rank(title, artist)?, id)))
+                .min_by_key(|(rank, _)| Reverse(*rank))
+                .map(|(_, id)| QueueContext::Album { id: id.clone() })
+                .into_iter()
+                .collect()
+        }
+        ShareKind::Artist => {
+            let name = &link.artist;
+            let artist = results
+                .tracks
+                .iter()
+                .flat_map(|track| &track.credits)
+                .filter(|credit| matching::same_artist(&credit.name, name))
+                .find_map(|credit| credit.key.clone())
+                .or_else(|| {
+                    results
+                        .albums
+                        .iter()
+                        .filter(|album| matching::same_artist(&album.artist, name))
+                        .find_map(|album| album.artist_key.clone())
+                })
+                .map(|artist| QueueContext::Artist { artist });
+            let keys: Vec<String> = results
+                .tracks
+                .iter()
+                .filter(|track| matching::credits_artist(&track.artist, name))
+                .map(|track| track.key.clone())
+                .collect();
+            artist
+                .into_iter()
+                .chain((!keys.is_empty()).then_some(QueueContext::Tracks { keys }))
+                .collect()
         }
     }
-    if !want_artist.is_empty() {
-        if artist_lower == want_artist {
-            score += 4;
-        } else if artist_lower.contains(want_artist) || want_artist.contains(&artist_lower) {
-            score += 2;
-        }
-    }
-    score
 }
 
 /// A stream still resolving drops a seek, so this waits for the song's first sound.
@@ -559,30 +530,106 @@ mod tests {
     use super::*;
 
     #[test]
-    fn universal_share_link_roundtrips_with_isrc_and_metadata() {
-        let link = UniversalShareLink {
-            kind: ShareKind::Track,
-            isrc: Some("USRC17607839".into()),
-            artist: "Miles Davis".into(),
-            title: "So What / Live".into(),
-        };
-        let url = link.url();
-        assert!(url.starts_with(SHARE_SITE));
-        assert_eq!(UniversalShareLink::parse(&url), Some(link.clone()));
-        let deep = url.replace(SHARE_SITE, SHARE_SCHEME);
-        assert_eq!(UniversalShareLink::parse(&deep), Some(link));
+    fn a_share_link_reads_back_what_it_names() {
+        for (kind, artist, title, url) in [
+            (
+                ShareKind::Track,
+                "Şebnem Ferah",
+                "So What / Live?",
+                "kopuz://s/1/track/%C5%9Eebnem%20Ferah/So%20What%20%2F%20Live%3F",
+            ),
+            (ShareKind::Album, "", "100%", "kopuz://s/1/album//100%25"),
+            (
+                ShareKind::Artist,
+                "AC/DC",
+                "",
+                "kopuz://s/1/artist/AC%2FDC/",
+            ),
+        ] {
+            let link = shared(kind, artist, title);
+            assert_eq!(link.url(), url);
+            assert_eq!(ShareLink::parse(url), Some(link));
+        }
+        let artist = Some(shared(ShareKind::Artist, "Ada", ""));
+        assert_eq!(ShareLink::parse("KOPUZ://S/1/artist/Ada"), artist);
+        for broken in [
+            "kopuz://s/1/track/Ada/",
+            "kopuz://s/1/artist//Ada",
+            "kopuz://s/1/track/Ada/Song/more",
+            "kopuz://s/2/track/Ada/Song",
+        ] {
+            assert_eq!(ShareLink::parse(broken), None, "{broken}");
+        }
+    }
 
-        // Artist links with empty title end in `/` and must still roundtrip.
-        let artist_link = UniversalShareLink {
-            kind: ShareKind::Artist,
-            isrc: None,
-            artist: "Miles Davis".into(),
-            title: String::new(),
+    fn track(key: &str, title: &str, artist: &str) -> api::TrackInfo {
+        api::TrackInfo {
+            key: key.into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: format!("{title} LP"),
+            album_id: format!("album-{key}"),
+            credits: vec![api::ArtistCredit {
+                name: artist.into(),
+                key: Some(format!("artist-{key}")),
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn shared(kind: ShareKind, artist: &str, title: &str) -> ShareLink {
+        ShareLink {
+            kind,
+            artist: artist.into(),
+            title: title.into(),
+        }
+    }
+
+    #[test]
+    fn a_share_link_plays_the_item_it_names_or_nothing() {
+        let results = api::SearchResults {
+            tracks: vec![
+                track("other", "Yeniden Doğup Gelsem", "Şebnem Ferah"),
+                track("remaster", "Sil Baştan (2015 Remaster)", "Şebnem Ferah"),
+                track("exact", "Sil Baştan", "Şebnem Ferah"),
+                track("later", "Sil Baştan", "Şebnem Ferah"),
+            ],
+            ..Default::default()
         };
+        let contexts =
+            |kind, artist, title| shared_contexts(&shared(kind, artist, title), &results);
+        let keys = |keys: &[&str]| QueueContext::Tracks {
+            keys: keys.iter().map(|key| key.to_string()).collect(),
+        };
+
         assert_eq!(
-            UniversalShareLink::parse(&artist_link.url()),
-            Some(artist_link)
+            contexts(ShareKind::Track, "Şebnem Ferah", "sil baştan"),
+            [keys(&["exact"])]
         );
+        assert_eq!(
+            contexts(ShareKind::Album, "Şebnem Ferah", "Sil Baştan LP"),
+            [QueueContext::Album {
+                id: "album-exact".into()
+            }]
+        );
+        assert_eq!(
+            contexts(ShareKind::Artist, "Şebnem Ferah", ""),
+            [
+                QueueContext::Artist {
+                    artist: "artist-other".into()
+                },
+                keys(&["other", "remaster", "exact", "later"])
+            ]
+        );
+        for (kind, artist, title) in [
+            (ShareKind::Track, "Şebnem Ferah", "Qxzzv Nonexistent"),
+            (ShareKind::Track, "Someone Else", "Sil Baştan"),
+            (ShareKind::Track, "", ""),
+            (ShareKind::Album, "Şebnem Ferah", "Zzqx No Such Album"),
+            (ShareKind::Artist, "Ferah", ""),
+        ] {
+            assert_eq!(contexts(kind, artist, title), [], "{artist} / {title}");
+        }
     }
 
     #[test]
@@ -606,6 +653,10 @@ mod tests {
         assert_eq!(ListenLink::parse(&url), Some(expected.clone()));
         assert_eq!(
             ListenLink::parse(&format!("kopuz://j/{payload}/")),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            ListenLink::parse(&format!("KOPUZ://J/{payload}")),
             Some(expected.clone())
         );
         assert_eq!(ListenLink::parse(payload), Some(expected));

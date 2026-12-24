@@ -3,20 +3,20 @@
 use std::rc::Rc;
 
 use api::ArtworkRef;
-use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, div,
 };
 use store::Target;
 
 use crate::cover::Cover;
+use crate::menus::{self, WithContextMenu as _};
 use crate::reorder::ReorderDropZones;
-use crate::{focus, icons, menus, motion, skin, style};
+use crate::{focus, icons, motion, skin, style};
 
 const WASH: u64 = 2;
 
@@ -129,7 +129,9 @@ impl NavListRow {
     /// Carry `payload` when the row is dragged, for drop strips to take.
     pub fn drag<D: Clone + Render + 'static>(mut self, payload: D) -> Self {
         self.wires.push(Box::new(move |row| {
-            row.on_drag(payload, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            row.on_drag(payload, |drag, grabbed, _, cx| {
+                crate::drag::carry(drag, grabbed, cx)
+            })
         }));
         self
     }
@@ -252,9 +254,6 @@ impl RenderOnce for NavListRow {
             })
             .children(self.zones);
 
-        match self.target {
-            Some(target) => body.context_menu(menus::builder(target)).into_any_element(),
-            None => body.into_any_element(),
-        }
+        body.with_context_menu(self.target.map(menus::menu_for))
     }
 }

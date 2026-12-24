@@ -188,7 +188,6 @@ impl RenderOnce for Link {
                 cx,
             )
         });
-        let prefetch_route = self.route.clone();
         let act = match (self.route, self.click) {
             (_, Some(click)) => Some(click),
             (Some(route), None) => Some(Rc::new(
@@ -200,26 +199,15 @@ impl RenderOnce for Link {
         };
         let before = self.before;
         let stop = self.stop;
-        let auto_tooltip = self.tooltip.or_else(|| self.label.clone());
-        let a11y_label = auto_tooltip.clone();
-        let track_hover = motion::track(pointer);
+        let name = self.label.clone().or_else(|| self.tooltip.clone());
         div()
             .id(self.id)
             .when(live, |link| link.role(gpui_kit::Role::Link))
-            .when_some(a11y_label, |link, label| link.aria_label(label))
+            .when_some(name, |link, name| link.aria_label(name))
             .refine_style(&self.style)
             .when_some(ink, |link, ink| link.text_color(ink))
             .when(lit && self.underline, |link| link.underline())
-            .on_hover(move |over, window, cx| {
-                track_hover(over, window, cx);
-                if let Some(route) = &prefetch_route {
-                    if *over {
-                        store::prefetch::on_hover(route, cx);
-                    } else {
-                        store::prefetch::disarm(route, cx);
-                    }
-                }
-            })
+            .on_hover(motion::track(pointer))
             .when_some(act, |link, act| {
                 link.cursor_pointer().on_click(move |event, window, cx| {
                     if stop {
@@ -231,7 +219,7 @@ impl RenderOnce for Link {
                     act(event, window, cx);
                 })
             })
-            .when_some(auto_tooltip, |link, tip| {
+            .when_some(self.tooltip, |link, tip| {
                 link.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .when_some(self.label, |link, label| link.truncate().child(label))

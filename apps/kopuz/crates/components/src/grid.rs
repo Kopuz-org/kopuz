@@ -5,10 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, RenderOnce, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, div, px,
     uniform_list,
@@ -67,6 +68,42 @@ pub enum GridMode {
 type Build<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>) -> AnyElement>;
 type Visit<V> = Rc<dyn Fn(&mut V, Range<usize>, &mut Window, &mut Context<V>)>;
 type Jump = Rc<dyn Fn(char, &mut Window, &mut App)>;
+
+/// How entries fall into bands when those from `at` on start a band of their own.
+#[derive(Clone, Copy)]
+struct Split {
+    columns: usize,
+    count: usize,
+    at: usize,
+    /// Whether the second part's title takes a band to itself.
+    titled: bool,
+}
+
+impl Split {
+    /// The band the second part starts at.
+    fn second(&self) -> usize {
+        self.at.div_ceil(self.columns) + usize::from(self.titled)
+    }
+
+    fn bands(&self) -> usize {
+        self.second() + (self.count - self.at).div_ceil(self.columns)
+    }
+
+    fn entries(&self, band: usize) -> Range<usize> {
+        let (first, end) = match band.checked_sub(self.second()) {
+            Some(past) => (self.at + past * self.columns, self.count),
+            None => (band * self.columns, self.at),
+        };
+        first.min(end)..(first + self.columns).min(end)
+    }
+
+    fn band_of(&self, index: usize) -> usize {
+        match index.checked_sub(self.at) {
+            Some(past) => self.second() + past / self.columns,
+            None => index / self.columns,
+        }
+    }
+}
 
 /// A page's virtualized grid: its scroller, and how many tiles its last layout fit across.
 pub struct TileGrid {
@@ -264,6 +301,7 @@ impl TileGrid {
             visit: None,
             rail: None,
             bottom: None,
+            section: None,
             keyboard: false,
         }
     }
@@ -279,6 +317,7 @@ pub struct Bands<'a, V> {
     visit: Option<Visit<V>>,
     rail: Option<AnyElement>,
     bottom: Option<Pixels>,
+    section: Option<(usize, SharedString)>,
     keyboard: bool,
 }
 
@@ -310,6 +349,12 @@ impl<V: 'static> Bands<'_, V> {
         self
     }
 
+    /// Start the entries from the given index on in a band of their own, under a title.
+    pub fn section(mut self, section: Option<(usize, SharedString)>) -> Self {
+        self.section = section.filter(|(at, _)| (1..self.count).contains(at));
+        self
+    }
+
     pub fn build(self, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
         let grid = self.grid;
         scroll::smooth_list(grid.id.clone(), &grid.scroll, window, cx);
@@ -322,6 +367,13 @@ impl<V: 'static> Bands<'_, V> {
         grid.columns.set(columns);
         let count = self.count;
         let gap = grid.spacing(cx);
+        let split = Split {
+            columns,
+            count,
+            at: self.section.as_ref().map_or(count, |(at, _)| *at),
+            titled: self.section.is_some() && !tiles,
+        };
+        let title = self.section.map(|(_, title)| title);
         let cell = self.cell;
         let visit = self.visit;
         let keyboard = self.keyboard;
@@ -335,16 +387,25 @@ impl<V: 'static> Bands<'_, V> {
         let walker = roving.clone();
         let list = uniform_list(
             grid.id.clone(),
-            count.div_ceil(columns),
+            split.bands(),
             cx.processor(move |this, range: Range<usize>, window, cx| {
-                let shown = (range.start * columns).min(count)..(range.end * columns).min(count);
                 if let Some(visit) = visit.as_ref() {
-                    visit(this, shown, window, cx);
+                    let first = split.entries(range.start).start;
+                    let end = match range.is_empty() {
+                        true => first,
+                        false => split.entries(range.end - 1).end,
+                    };
+                    visit(this, first..end, window, cx);
                 }
                 range
                     .map(|band| {
-                        let first = band * columns;
-                        let cells: Vec<AnyElement> = (first..(first + columns).min(count))
+                        // Every band is one height, so tiles have the title in the gap above theirs.
+                        let title = title
+                            .clone()
+                            .filter(|_| band + 1 == split.second())
+                            .map(|title| section_title(title, cx));
+                        let cells: Vec<AnyElement> = split
+                            .entries(band)
                             .map(|index| {
                                 let built = cell(this, index, window, cx);
                                 let ringed = keyboard
@@ -367,13 +428,20 @@ impl<V: 'static> Bands<'_, V> {
                             .collect();
                         match tiles {
                             true => h_flex()
+                                .relative()
                                 .w_full()
                                 .items_start()
                                 .gap(gap)
                                 .pb(gap)
                                 .children(cells)
+                                .children(title.map(|title| title.absolute().left_0().bottom_0()))
                                 .into_any_element(),
-                            false => v_flex().w_full().pb_1().children(cells).into_any_element(),
+                            false => v_flex()
+                                .w_full()
+                                .pb_1()
+                                .children(title.map(|title| title.pt_4()))
+                                .children(cells)
+                                .into_any_element(),
                         }
                     })
                     .collect()
@@ -403,7 +471,8 @@ impl<V: 'static> Bands<'_, V> {
                                 .map_or(Step::Ignored, |walker| walker.walk(event));
                             match step {
                                 Step::Moved(at) => {
-                                    scroll.scroll_to_item(at / columns, ScrollStrategy::Nearest);
+                                    scroll
+                                        .scroll_to_item(split.band_of(at), ScrollStrategy::Nearest);
                                     cx.notify();
                                     cx.stop_propagation();
                                 }
@@ -447,6 +516,15 @@ impl<V: 'static> Bands<'_, V> {
             None => list,
         }
     }
+}
+
+/// The quiet heading over a listing's second part.
+pub fn section_title(title: SharedString, cx: &App) -> Div {
+    div()
+        .text_sm()
+        .font_semibold()
+        .text_color(cx.theme().muted_foreground)
+        .child(title)
 }
 
 /// Which letter of a rail a sort key falls under; the daemon's own rule, so both rails agree.
@@ -552,7 +630,34 @@ impl RenderOnce for JumpRail {
 
 #[cfg(test)]
 mod tests {
-    use super::rail_letter;
+    use super::{Split, rail_letter};
+
+    #[test]
+    fn a_second_part_starts_a_band_of_its_own() {
+        let bands = |split: Split| -> Vec<_> {
+            for band in 0..split.bands() {
+                for entry in split.entries(band) {
+                    assert_eq!(split.band_of(entry), band, "entry {entry}");
+                }
+            }
+            (0..split.bands()).map(|band| split.entries(band)).collect()
+        };
+        let tiles = Split {
+            columns: 3,
+            count: 9,
+            at: 4,
+            titled: false,
+        };
+        assert_eq!(bands(tiles), vec![0..3, 3..4, 4..7, 7..9]);
+        assert_eq!(bands(Split { at: 9, ..tiles }), vec![0..3, 3..6, 6..9]);
+        let rows = Split {
+            columns: 1,
+            count: 3,
+            at: 2,
+            titled: true,
+        };
+        assert_eq!(bands(rows), vec![0..1, 1..2, 2..2, 2..3]);
+    }
 
     #[test]
     fn a_title_that_starts_with_anything_but_a_letter_gathers_under_the_hash() {

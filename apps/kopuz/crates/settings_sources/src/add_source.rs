@@ -9,7 +9,7 @@ use api::{
 };
 use components::format::{t, t_with, text};
 use components::{BrowserSessionList, Callout, CalloutTone, ErrorBanner, LabeledInput};
-use components::{FieldChanged, SchemaForm};
+use components::{FieldChanged, FieldTyped, SchemaForm};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -106,6 +106,14 @@ pub fn default_name(service: &ServiceInfo, values: &[FieldValue]) -> String {
     folder.unwrap_or_else(|| text(&service.name).to_string())
 }
 
+/// Why the source was not saved; a refused sign-in is mended in this form, not in Settings as elsewhere.
+fn refusal(error: &api::ApiError) -> SharedString {
+    match (error.code, error.reason) {
+        (api::ErrorCode::SourceAuthExpired, None) => t("add_source_sign_in_refused"),
+        _ => store::human(error),
+    }
+}
+
 /// The draft's answers with nothing secret, which is what a probe or a warning is about.
 fn shape(draft: &SourceDraft) -> SourceDraft {
     SourceDraft {
@@ -146,7 +154,7 @@ pub struct AddSource {
     // Bumped per check, so a slower answer never overwrites a newer one.
     generation: u64,
     probe_generation: u64,
-    _form_subscription: Option<Subscription>,
+    _form_subscriptions: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -194,7 +202,7 @@ impl AddSource {
             importing: None,
             generation: 0,
             probe_generation: 0,
-            _form_subscription: None,
+            _form_subscriptions: Vec::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -229,7 +237,7 @@ impl AddSource {
         self.importing = None;
         self.service = None;
         self.form = None;
-        self._form_subscription = None;
+        self._form_subscriptions.clear();
         self.ensure_service(window, cx);
         cx.notify();
     }
@@ -324,8 +332,13 @@ impl AddSource {
 
     pub fn select(&mut self, service: ServiceInfo, window: &mut Window, cx: &mut Context<Self>) {
         let form = cx.new(|cx| SchemaForm::new(service.fields.clone(), window, cx));
-        self._form_subscription =
-            Some(cx.subscribe(&form, |this, _, _: &FieldChanged, cx| this.answered(cx)));
+        self._form_subscriptions = vec![
+            cx.subscribe(&form, |this, _, _: &FieldChanged, cx| this.answered(cx)),
+            cx.subscribe(&form, |this, _, _: &FieldTyped, cx| {
+                this.error = None;
+                cx.notify();
+            }),
+        ];
         self.form = Some(form);
         self.service = Some(service);
         self.check = None;
@@ -798,7 +811,7 @@ impl AddSource {
                 }
                 Err(error) => {
                     this.update(cx, |this, cx| {
-                        this.error = Some(store::human(&error));
+                        this.error = Some(refusal(&error));
                         cx.notify();
                     })
                     .ok();

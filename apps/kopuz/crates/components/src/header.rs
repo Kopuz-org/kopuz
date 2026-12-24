@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::bidi::wrapped;
 use crate::cover::{Cover, EditableCover, Scrim};
 use crate::menus::{self, Menu, Picture, WithContextMenu as _};
 use crate::{icons, measure, phone, skin, style};
@@ -125,7 +126,7 @@ impl RenderOnce for PageHeader {
                         .line_height(phone::DISPLAY * 1.25)
                         .font_weight(FontWeight::BLACK),
                 })
-                .child(self.title)
+                .child(wrapped(self.title))
         });
         let eyebrow = pages
             .eyebrow
@@ -284,6 +285,8 @@ const TABLET_COVER: Pixels = px(224.);
 /// A tablet's detail title: the room beside the cover takes more than a phone's.
 const TABLET_TITLE: Pixels = px(36.);
 const TITLE_LEADING: f32 = 1.1;
+/// Room under a clamped title, as a share of its size: the clamp clips, and lines this tight leave the tails of g and y out.
+const TAIL_ROOM: f32 = 0.15;
 
 /// The block every detail page opens with: the cover, what it is, and what you can do to it.
 #[derive(IntoElement)]
@@ -520,8 +523,9 @@ impl DetailHeader {
                             .line_clamp(3)
                             .text_size(hero_title)
                             .line_height(relative(TITLE_LEADING))
+                            .pb(rems(hero_title.0 * TAIL_ROOM))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .child(wrapped(self.title)),
                     )
                     .children(facts)
                     .children(self.description.map(|text| description(text, cx)))
@@ -569,7 +573,7 @@ impl DetailHeader {
                             .text_size(phone::TITLE)
                             .line_height(phone::TITLE * 1.25)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .child(wrapped(self.title)),
                     )
                     .children(facts)
                     .children(self.description.map(|text| description(text, cx))),
@@ -614,8 +618,9 @@ impl DetailHeader {
                             .line_clamp(2)
                             .text_size(TABLET_TITLE)
                             .line_height(TABLET_TITLE * 1.15)
+                            .pb(TABLET_TITLE * TAIL_ROOM)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .child(wrapped(self.title)),
                     )
                     .children(facts)
                     .children(self.description.map(|text| description(text, cx)))
@@ -649,7 +654,7 @@ impl DetailHeader {
             .px_4()
             .py_2()
             .rounded(style::radius_xl())
-            .bg(cx.theme().background.opacity(0.88))
+            .bg(cx.theme().background)
             .border_1()
             .border_color(style::white(style::BORDER_SOFT, cx))
             .child(thumb)
@@ -718,7 +723,7 @@ impl DetailHeader {
                             .text_3xl()
                             .line_height(relative(TITLE_LEADING))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .child(wrapped(self.title)),
                     )
                     .children(facts)
                     .children(self.description.map(|text| description(text, cx))),
@@ -781,7 +786,7 @@ impl DetailHeader {
                                     .line_height(relative(TITLE_LEADING)),
                             })
                             .font_weight(FontWeight::BLACK)
-                            .child(self.title),
+                            .child(wrapped(self.title)),
                     )
                     .children(facts)
                     .children(self.description.map(|text| description(text, cx)))
@@ -806,7 +811,7 @@ fn description(text: SharedString, cx: &App) -> impl IntoElement {
         .text_sm()
         .line_clamp(3)
         .text_color(style::white(style::TEXT_SECONDARY, cx))
-        .child(SharedString::from(
+        .child(wrapped(
             text.split_whitespace().collect::<Vec<_>>().join(" "),
         ))
 }
@@ -839,7 +844,7 @@ fn tip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyVie
 
 impl RenderOnce for DetailHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if self.folded && store::layout(cx).interface.compact_folding_headers {
+        if self.folded {
             return self.compact_bar(cx);
         }
         let measured = measure::width("detail-header", window, cx);
@@ -922,6 +927,7 @@ impl DetailHeader {
             true => PORTRAIT_SMALL,
             false => PORTRAIT,
         };
+        let title = fit.title.0.min(3.);
         let band = match stacked {
             true => v_flex().items_start().gap_5().px_6().pt_10().pb_6(),
             false => h_flex().items_end().gap_8().px_10().pt_24().pb_10(),
@@ -951,10 +957,11 @@ impl DetailHeader {
                                     .id("detail-title")
                                     .tooltip(tip(self.title.clone()))
                                     .line_clamp(2)
-                                    .text_size(rems(fit.title.0.min(3.)))
+                                    .text_size(rems(title))
                                     .line_height(relative(TITLE_LEADING))
+                                    .pb(rems(title * TAIL_ROOM))
                                     .font_weight(FontWeight::BLACK)
-                                    .child(self.title),
+                                    .child(wrapped(self.title)),
                             )
                             .children(facts)
                             .when(!self.actions.is_empty(), |words| {
@@ -974,3 +981,35 @@ impl DetailHeader {
 }
 
 const PORTRAIT: Pixels = px(176.);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{Context, Render};
+
+    struct Bars;
+
+    impl Render for Bars {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let bar = |name: &'static str, title: String| {
+                div()
+                    .debug_selector(move || name.into())
+                    .child(DetailHeader::new(title).folded(true))
+            };
+            v_flex()
+                .w(px(300.))
+                .child(bar("short", "עולם".into()))
+                .child(bar("long", "עולם ".repeat(100)))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_folded_header_keeps_a_long_right_to_left_title_on_one_line(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        crate::a11y_tests::boot(cx);
+        let (_, cx) = cx.add_window_view(|_, _| Bars);
+        let mut height = |bar| cx.debug_bounds(bar).expect("the bar is drawn").size.height;
+        assert_eq!(height("long"), height("short"));
+    }
+}

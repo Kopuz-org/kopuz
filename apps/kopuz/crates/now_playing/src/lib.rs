@@ -8,6 +8,8 @@ mod mini;
 mod output;
 mod panel;
 mod phone;
+mod queue_drop;
+mod queue_selection;
 mod queue_view;
 mod quick;
 mod seek;
@@ -30,9 +32,10 @@ use store::{Chrome, ConfigModel, FavoritesModel, HubModel, PlayerModel, QueueMod
 
 pub use bar::{bar_height, utility_metrics};
 pub use lyrics_view::LyricsView;
-pub use queue_view::QueueView;
+pub use queue_drop::play_paths;
+pub use queue_view::{ClearQueueSelection, QueueView};
 pub use settings::register as register_settings;
-pub use stage::toggle_stage;
+pub use stage::{stage_is_open, toggle_stage};
 pub use window::{MiniWindow, close_mini, is_open as mini_is_open, open_mini, toggle_mini};
 
 use seek::{Layout, PlayheadClock, SeekRow};
@@ -151,8 +154,10 @@ pub struct NowPlaying {
     /// The plugin tab last picked, kept while another tab shows.
     plugin_tab: Option<Entity<components::plugin_ui::PluginTab>>,
     sheet_bar: Option<Entity<NowPlaying>>,
-    // Around the mini restore button, so keyboard focus shows it as hover does.
-    restore_focus: FocusHandle,
+    // Around the mini player's corner buttons, so keyboard focus shows them as hover does.
+    corner_focus: FocusHandle,
+    // Around the sheet's controls, which "Automatic" fades until hovered or focused.
+    controls_focus: FocusHandle,
     /// The bar's button for plugin controls; only the main bar has one.
     quick: Option<(Entity<quick::QuickControls>, Subscription)>,
     _devices_fetch: Option<Task<()>>,
@@ -321,7 +326,8 @@ impl NowPlaying {
             }),
             sheet_bar: (presentation == Presentation::Sheet)
                 .then(|| cx.new(|cx| Self::new(Presentation::SheetBar, window, cx))),
-            restore_focus: cx.focus_handle(),
+            corner_focus: cx.focus_handle(),
+            controls_focus: cx.focus_handle(),
             quick: (presentation == Presentation::Bar).then(|| {
                 let quick = cx.new(|cx| quick::QuickControls::new(window, cx));
                 let subscription = cx.observe(&quick, |_, _, cx| cx.notify());

@@ -3,19 +3,20 @@
 use std::rc::Rc;
 
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use crate::columns::{self, Layout, Shown, Spec};
 use crate::format::t;
 use crate::icons;
+use crate::menus::WithContextMenu as _;
 use crate::motion;
 use crate::phone;
 use crate::resizer::{Edge, EdgeResizer};
@@ -203,18 +204,16 @@ impl RenderOnce for TrackHeader {
         if menu.is_none() && reorder.is_none() {
             return header.into_any_element();
         }
-        header
-            .context_menu(move |popup, window, cx| {
-                let popup = match &menu {
-                    Some(menu) => menu(popup, window, cx),
-                    None => popup,
-                };
-                match &reorder {
-                    Some(on_move) => columns::move_menu_shown(&shown, on_move.clone(), popup),
-                    None => popup,
-                }
-            })
-            .into_any_element()
+        header.with_context_menu(Some(Rc::new(move |popup, window, cx| {
+            let popup = match &menu {
+                Some(menu) => menu(popup, window, cx),
+                None => popup,
+            };
+            match &reorder {
+                Some(on_move) => columns::move_menu_shown(&shown, on_move.clone(), popup),
+                None => popup,
+            }
+        })))
     }
 }
 
@@ -279,9 +278,9 @@ fn heading(
                 .on_click(move |_, window, cx| on_sort(spec.id, window, cx))
         })
         .when_some(reorder, |cell, on_move| {
-            cell.on_drag(ColumnDrag { id: spec.id, label }, |drag, _, _, cx| {
+            cell.on_drag(ColumnDrag { id: spec.id, label }, |drag, grabbed, _, cx| {
                 cx.stop_propagation();
-                cx.new(|_| drag.clone())
+                crate::drag::carry(drag, grabbed, cx)
             })
             .drag_over::<ColumnDrag>(|cell, _, _, cx| cell.bg(style::white(style::HOVER, cx)))
             .on_drop(move |dragged: &ColumnDrag, window, cx| {

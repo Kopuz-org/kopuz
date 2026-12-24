@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use crate::folders::pick_paths;
 use crate::format::t;
-use crate::settings::lock_note;
+use crate::settings::{self, lock_note};
 use crate::states::FieldProblem;
 use crate::{Axis, Step, focus, icons, motion, style};
 
@@ -554,7 +554,7 @@ impl RenderOnce for FieldFrame {
         let (over, pointer) = motion::hovered(motion::id("field-hover", &self.key), window, cx);
         let wash = motion::color(
             motion::id("field-wash", &self.key),
-            style::white(if over { style::RAISED } else { 0. }, cx),
+            settings::wash(&self.label, over, cx),
             window,
             cx,
         );

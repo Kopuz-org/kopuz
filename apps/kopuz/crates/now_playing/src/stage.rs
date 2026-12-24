@@ -1,3 +1,4 @@
+use components::focus;
 use gpui_kit::component::{ActiveTheme as _, Root};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
@@ -18,7 +19,7 @@ pub struct StageWindow {
 
 impl Render for StageWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        focus::watch(div())
             .id("stage-window")
             .size_full()
             .bg(cx.theme().background)
@@ -40,6 +41,11 @@ fn open_stage(cx: &App) -> Option<AnyWindowHandle> {
         .iter()
         .any(|open| open.window_id() == handle.window_id())
         .then_some(handle)
+}
+
+/// Whether the player covers another display.
+pub fn stage_is_open(cx: &App) -> bool {
+    open_stage(cx).is_some()
 }
 
 /// Take the player off the other display, if it is there.

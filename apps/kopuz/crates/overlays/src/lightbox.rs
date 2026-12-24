@@ -1,16 +1,23 @@
-//! Full-size cover art lightbox modal with Copy and Save actions.
+//! A cover at full size, with Copy and Save.
 
 use api::ArtworkRef;
 use components::dialogs::{DialogSize, FormDialog, FormFooter};
 use components::format::t;
-use components::{Cover, icons, style};
+use components::{icons, style};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled,
-    Window, div, px,
+    App, AppContext as _, Context, IntoElement, ObjectFit, ParentElement as _, Pixels, Render,
+    SharedString, Styled, StyledImage as _, Window, div, img, px,
 };
 use store::Pictured;
+
+/// What the dialog keeps clear beside itself, and around its contents.
+const MARGINS: Pixels = px(48.);
+const PADDING: Pixels = px(32.);
+/// Everything above and below the picture: the title, the caption, the buttons and the space between them.
+const CHROME: Pixels = px(200.);
 
 struct CoverLightbox {
     artwork: ArtworkRef,
@@ -20,14 +27,16 @@ struct CoverLightbox {
 impl Render for CoverLightbox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        // DialogSize::Wide is 512px wide with 32px horizontal padding (~480px inner),
-        // and reserve vertical budget for the caption and action buttons.
-        let side = (viewport.width.min(viewport.height) * 0.56).clamp(px(220.), px(460.));
+        let width = (DialogSize::Sheet.width().min(viewport.width - MARGINS) - PADDING).max(px(0.));
+        // The dialog starts a tenth of the way down the window.
+        let height = (viewport.height * 0.9 - CHROME).max(px(48.));
+        // The mini player's window is narrower than the buttons at their usual size.
+        let narrow = viewport.width < DialogSize::Form.width();
         let caption: SharedString = match &self.of {
             Pictured::Track { artist, title } | Pictured::Album { artist, title }
                 if !artist.is_empty() =>
             {
-                SharedString::from(format!("{artist} — {title}"))
+                SharedString::from(format!("{title} · {artist}"))
             }
             Pictured::Track { title, .. } | Pictured::Album { title, .. } => title.clone(),
             Pictured::Artist(name) | Pictured::Playlist(name) => name.clone(),
@@ -42,16 +51,11 @@ impl Render for CoverLightbox {
             .items_center()
             .gap_4()
             .child(
-                div()
-                    .rounded(style::radius_xl())
-                    .overflow_hidden()
-                    .shadow_lg()
-                    .child(
-                        Cover::new(Some(&self.artwork))
-                            .size(side)
-                            .rounded(radius)
-                            .hq(true),
-                    ),
+                img(store::artwork_source(&self.artwork, true))
+                    .w(width)
+                    .h(height.min(width))
+                    .rounded(radius)
+                    .object_fit(ObjectFit::Contain),
             )
             .child(
                 div()
@@ -69,6 +73,7 @@ impl Render for CoverLightbox {
                     .child(
                         Button::new("lightbox-copy")
                             .outline()
+                            .when(narrow, |button| button.small())
                             .icon(icons::icon(icons::COPY))
                             .label(t("copy_image"))
                             .on_click(move |_, _, cx| store::copy_picture(copy_target.clone(), cx)),
@@ -76,6 +81,7 @@ impl Render for CoverLightbox {
                     .child(
                         Button::new("lightbox-save")
                             .outline()
+                            .when(narrow, |button| button.small())
                             .icon(icons::icon(icons::DOWNLOAD))
                             .label(t("save_image"))
                             .on_click(move |_, _, cx| {
@@ -85,6 +91,7 @@ impl Render for CoverLightbox {
                     .child(
                         Button::new("lightbox-close")
                             .ghost()
+                            .when(narrow, |button| button.small())
                             .label(t("close"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
@@ -97,7 +104,7 @@ pub(crate) fn register(cx: &mut App) {
         |(artwork, of), window, cx| {
             let view = cx.new(|_| CoverLightbox { artwork, of });
             FormDialog::new(t("view_full_cover"))
-                .size(DialogSize::Wide)
+                .size(DialogSize::Sheet)
                 .closable(true)
                 .footer(FormFooter::None)
                 .open(view, window, cx);

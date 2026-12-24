@@ -575,7 +575,8 @@ impl SpotifySink {
                         position_ms,
                         playing: !paused,
                         completed: ended,
-                        device: self.with_state(|state| state.device.clone()),
+                        // The tab is this app's own player, not somewhere else.
+                        device: None,
                         cover_url: None,
                         route: None,
                     });

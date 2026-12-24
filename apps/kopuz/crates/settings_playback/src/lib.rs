@@ -5,14 +5,14 @@ mod logs;
 mod replay_gain;
 
 use api::schema::FieldSpec;
-use components::format::{t, t_with};
+use components::format::{self, t, t_with};
 use components::settings::{
     Choice, SettingRow, SliderRow, Toggle, on_slider_change, section, set_slider, slider_state,
     toggle_row,
 };
 use components::{
     Callout, CalloutTone, EmptyState, FieldChanged, Loading, Lockable as _, SchemaForm, icons,
-    phone, style,
+    phone, signal_path, style,
 };
 use config::{
     AUDIO_BUFFER_FRAMES_OPTIONS, ChannelMode, DEFAULT_LYRICS_PROVIDERS, DeviceChangeBehavior,
@@ -21,7 +21,6 @@ use config::{
     SystemEdit,
 };
 use equalizer::Equalizer;
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::slider::SliderState;
@@ -38,6 +37,8 @@ const CROSSFADE_MAX_SECONDS: f32 = 12.0;
 const VOLUME_STEP_MIN_PERCENT: f32 = 1.0;
 const VOLUME_STEP_MAX_PERCENT: f32 = 50.0;
 const LYRICS_OFFSET_STEP_MS: f32 = 50.0;
+
+type ScriptField = fn(&mut RomanizeScripts) -> &mut bool;
 
 pub struct PlaybackSettings {
     artwork: Entity<SchemaForm>,
@@ -341,92 +342,38 @@ impl PlaybackSettings {
                 .shown(cx),
             )
             .when(romanize, |section| {
-                let script_rows = [
-                    (
-                        "japanese",
-                        t("romanize_script_japanese"),
-                        scripts.japanese,
-                        (|mut s: RomanizeScripts, on| {
-                            s.japanese = on;
-                            s
-                        }) as fn(RomanizeScripts, bool) -> RomanizeScripts,
-                    ),
-                    (
-                        "chinese",
-                        t("romanize_script_chinese"),
-                        scripts.chinese,
-                        |mut s, on| {
-                            s.chinese = on;
-                            s
-                        },
-                    ),
-                    (
-                        "korean",
-                        t("romanize_script_korean"),
-                        scripts.korean,
-                        |mut s, on| {
-                            s.korean = on;
-                            s
-                        },
-                    ),
-                    (
-                        "cyrillic",
-                        t("romanize_script_cyrillic"),
-                        scripts.cyrillic,
-                        |mut s, on| {
-                            s.cyrillic = on;
-                            s
-                        },
-                    ),
-                    (
-                        "greek",
-                        t("romanize_script_greek"),
-                        scripts.greek,
-                        |mut s, on| {
-                            s.greek = on;
-                            s
-                        },
-                    ),
-                    (
-                        "arabic",
-                        t("romanize_script_arabic"),
-                        scripts.arabic,
-                        |mut s, on| {
-                            s.arabic = on;
-                            s
-                        },
-                    ),
-                    (
-                        "other",
-                        t("romanize_script_other"),
-                        scripts.other,
-                        |mut s, on| {
-                            s.other = on;
-                            s
-                        },
-                    ),
+                let script_rows: [(&str, SharedString, ScriptField); 7] = [
+                    ("japanese", t("romanize_script_japanese"), |s| {
+                        &mut s.japanese
+                    }),
+                    ("chinese", t("romanize_script_chinese"), |s| &mut s.chinese),
+                    ("korean", t("romanize_script_korean"), |s| &mut s.korean),
+                    ("cyrillic", t("romanize_script_cyrillic"), |s| {
+                        &mut s.cyrillic
+                    }),
+                    ("greek", t("romanize_script_greek"), |s| &mut s.greek),
+                    ("arabic", t("romanize_script_arabic"), |s| &mut s.arabic),
+                    ("other", t("romanize_script_other"), |s| &mut s.other),
                 ];
-                section.children(
-                    script_rows
-                        .into_iter()
-                        .filter_map(|(id, label, on, update)| {
-                            toggle_row(
-                                SharedString::from(format!("romanize-script-{id}")),
-                                label,
-                                on,
-                                move |next_on, cx| {
-                                    ConfigModel::edit(
-                                        cx,
-                                        SettingsEdit::Lyrics(LyricsEdit::RomanizeScripts(update(
-                                            scripts, next_on,
-                                        ))),
-                                    );
-                                },
-                            )
-                            .bind("romanize_scripts", cx)
-                            .shown(cx)
-                        }),
-                )
+                section.children(script_rows.into_iter().filter_map(|(id, label, script)| {
+                    let mut scripts = scripts;
+                    toggle_row(
+                        SharedString::from(format!("romanize-script-{id}")),
+                        label,
+                        *script(&mut scripts),
+                        move |on, cx| {
+                            let mut next = scripts;
+                            *script(&mut next) = on;
+                            ConfigModel::edit(
+                                cx,
+                                SettingsEdit::Lyrics(LyricsEdit::RomanizeScripts(next)),
+                            );
+                        },
+                    )
+                    .bind("romanize_scripts", cx)
+                    .group(t("romanize_lyrics"))
+                    .shown(cx)
+                }))
             })
             .children(
                 toggle_row(
@@ -712,9 +659,10 @@ impl PlaybackSettings {
                                 .enabled(spatialize_stereo)
                                 .disabled(spatialize_disabled)
                                 .on_change(|on, _, cx| {
-                                    ConfigModel::writer(|on| {
-                                        SettingsEdit::Playback(PlaybackEdit::SpatializeStereo(on))
-                                    })(*on, cx);
+                                    ConfigModel::edit(
+                                        cx,
+                                        SettingsEdit::Playback(PlaybackEdit::SpatializeStereo(*on)),
+                                    );
                                 }),
                         )
                         .shown(cx),
@@ -747,7 +695,7 @@ impl PlaybackSettings {
                                 "fixed_sample_rate",
                                 fixed_sample_rate,
                                 FIXED_SAMPLE_RATES.iter().copied(),
-                                format_khz,
+                                format::sample_rate,
                             )
                             .on_change(ConfigModel::writer(|rate| {
                                 SettingsEdit::Playback(PlaybackEdit::FixedSampleRate(rate))
@@ -764,7 +712,7 @@ impl PlaybackSettings {
                         Choice::listed(
                             "audio_buffer_frames",
                             audio_buffer_frames,
-                            AUDIO_BUFFER_FRAMES_OPTIONS.iter().copied(),
+                            buffer_frames_options(audio_buffer_frames),
                             format_buffer_frames,
                         )
                         .on_change(ConfigModel::writer(|frames| {
@@ -941,8 +889,7 @@ fn preview_due(cx: &mut App) -> bool {
 impl PlaybackSettings {
     /// Which rail entry is showing; `None` stacks every section.
     pub fn show(&mut self, section: Option<SharedString>, cx: &mut Context<Self>) {
-        let shows_player = section.as_deref().is_none_or(|shown| shown == "player");
-        if shows_player {
+        if section.as_deref().is_none_or(|shown| shown == "player") {
             // Devices come and go with cables, so the list is read again each time the panel opens.
             self.output_devices
                 .update(cx, |query, cx| query.refresh(cx));
@@ -959,11 +906,8 @@ impl PlaybackSettings {
 impl Render for PlaybackSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The settings page owns the scroll; this panel is content inside it.
-        v_flex()
+        components::settings::sections(cx)
             .id("playback-settings")
-            .w_full()
-            .gap_4()
-            .pb_4()
             .when(self.shows("offline"), |panel| panel.child(self.offline(cx)))
             .when(self.shows("metadata"), |panel| {
                 panel.child(self.metadata(cx))
@@ -1054,46 +998,28 @@ fn sample_rate_label(mode: SampleRateMode) -> SharedString {
     })
 }
 
-fn format_khz(rate: u32) -> SharedString {
-    if rate.is_multiple_of(1_000) {
-        SharedString::from(format!("{} kHz", rate / 1_000))
-    } else {
-        SharedString::from(format!("{:.1} kHz", f64::from(rate) / 1_000.0))
+/// The usual sizes, and the one in force when a settings file sets another.
+fn buffer_frames_options(current: u32) -> Vec<u32> {
+    let mut sizes = AUDIO_BUFFER_FRAMES_OPTIONS.to_vec();
+    if !sizes.contains(&current) {
+        sizes.push(current);
+        sizes.sort_unstable();
     }
+    sizes
 }
 
 fn format_buffer_frames(frames: u32) -> SharedString {
     if frames == 0 {
-        t("audio_buffer_auto")
+        t("automatic")
     } else {
-        SharedString::from(format!("{frames} frames"))
+        t_with("audio_buffer_frames_count", &[("count", frames.into())])
     }
 }
 
-fn output_mode_label(mode: api::OutputMode) -> SharedString {
-    t(match mode {
-        api::OutputMode::Shared => "output_mode_shared",
-        api::OutputMode::WasapiExclusive => "output_mode_wasapi_exclusive",
-        api::OutputMode::CoreAudioHog => "output_mode_coreaudio_hog",
-        api::OutputMode::AlsaHardware => "output_mode_alsa_hardware",
-        api::OutputMode::AndroidExclusive => "output_mode_android_exclusive",
-    })
-}
-
-fn is_lossless_codec(codec: &str) -> bool {
-    matches!(
-        codec.to_ascii_uppercase().as_str(),
-        "FLAC" | "ALAC" | "PCM" | "WAV" | "AIFF" | "DSD" | "WAVPACK" | "APE"
-    )
-}
-
-fn is_signal_lossless(path: &api::SignalPath) -> bool {
-    is_lossless_codec(&path.source_codec)
-        && path.resampled_to.is_none()
-        && !path.eq_active
-        && path.replay_gain_db.is_none()
-        && path.channel_mode == ChannelMode::Stereo
-        && (path.speed - 1.0).abs() < 1e-3
+/// The parts that are known, side by side.
+fn joined<const N: usize>(parts: [String; N]) -> String {
+    let known: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    known.join(" · ")
 }
 
 fn signal_path_card(path: &api::SignalPath, cx: &App) -> impl IntoElement {
@@ -1101,43 +1027,20 @@ fn signal_path_card(path: &api::SignalPath, cx: &App) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
     let border = cx.theme().border;
     let surface = cx.theme().muted;
-    let lossless = is_signal_lossless(path);
-    let badge_color = if path.bit_perfect {
-        cx.theme().success
-    } else if lossless {
-        cx.theme().primary
-    } else {
-        muted
-    };
-    let badge_label = if path.bit_perfect {
-        t("signal_path_bit_perfect")
-    } else if lossless {
-        t("signal_path_lossless")
-    } else {
-        t("signal_path_processed")
-    };
-
-    let source_bits = path
-        .source_bit_depth
-        .map(|bits| format!("{bits}-bit · "))
-        .unwrap_or_default();
-    let source_summary = format!(
-        "{} · {}{} · {} ch",
-        if path.source_codec.is_empty() {
-            "Audio"
-        } else {
-            &path.source_codec
-        },
-        source_bits,
-        format_khz(path.source_sample_rate),
-        path.source_channels.max(1)
-    );
+    let source_summary = joined([
+        path.source_codec.clone(),
+        path.source_bit_depth
+            .map(|bits| format!("{bits}-bit"))
+            .unwrap_or_default(),
+        format::sample_rate(path.source_sample_rate).to_string(),
+        format!("{} ch", path.source_channels.max(1)),
+    ]);
 
     let resampler_summary = match path.resampled_to {
         Some(target) => format!(
             "Kaiser Sinc ({} → {})",
-            format_khz(path.source_sample_rate),
-            format_khz(target)
+            format::sample_rate(path.source_sample_rate),
+            format::sample_rate(target)
         ),
         None => t("signal_path_bypassed").to_string(),
     };
@@ -1157,7 +1060,8 @@ fn signal_path_card(path: &api::SignalPath, cx: &App) -> impl IntoElement {
     }
     if (path.volume - 1.0).abs() >= 1e-3 {
         dsp_parts.push(format!(
-            "Volume {:.0}%",
+            "{} {:.0}%",
+            t("volume"),
             (path.volume * 100.0).clamp(0.0, 100.0)
         ));
     }
@@ -1167,21 +1071,16 @@ fn signal_path_card(path: &api::SignalPath, cx: &App) -> impl IntoElement {
         dsp_parts.join(" · ")
     };
 
-    let mut out_parts = Vec::new();
-    if !path.output_device.is_empty() {
-        out_parts.push(path.output_device.clone());
-    }
-    out_parts.push(output_mode_label(path.output_mode).to_string());
-    if !path.output_format.is_empty() {
-        out_parts.push(path.output_format.clone());
-    }
-    if path.output_sample_rate > 0 {
-        out_parts.push(format_khz(path.output_sample_rate).to_string());
-    }
-    if path.buffer_frames > 0 {
-        out_parts.push(format!("{} frames", path.buffer_frames));
-    }
-    let output_summary = out_parts.join(" · ");
+    let output_summary = joined([
+        path.output_device.clone(),
+        signal_path::output_mode_label(path.output_mode).to_string(),
+        path.output_format.clone(),
+        format::sample_rate(path.output_sample_rate).to_string(),
+        match path.buffer_frames {
+            0 => String::new(),
+            frames => format_buffer_frames(frames).to_string(),
+        },
+    ]);
 
     let stage = |label: SharedString, value: String| {
         h_flex()
@@ -1200,30 +1099,7 @@ fn signal_path_card(path: &api::SignalPath, cx: &App) -> impl IntoElement {
         .bg(surface.opacity(0.4))
         .border_1()
         .border_color(border)
-        .child(
-            h_flex()
-                .w_full()
-                .justify_between()
-                .items_center()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(fg)
-                        .child(t("signal_path")),
-                )
-                .child(
-                    div()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_md()
-                        .bg(badge_color.opacity(0.16))
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(badge_color)
-                        .child(badge_label),
-                ),
-        )
+        .child(signal_path::header(path, cx))
         .child(stage(t("signal_path_source"), source_summary))
         .child(stage(t("signal_path_resampler"), resampler_summary))
         .child(stage(t("signal_path_dsp"), dsp_summary))
@@ -1242,55 +1118,34 @@ fn lyrics_provider_label(id: &str) -> SharedString {
     }
 }
 
-fn lyrics_provider_rows(enabled: &[String], cx: &App) -> Vec<gpui_kit::AnyElement> {
-    use gpui_kit::IntoElement as _;
+fn lyrics_provider_rows(saved: &[String], cx: &App) -> Vec<gpui_kit::AnyElement> {
+    let mut enabled: Vec<&'static str> = Vec::new();
+    for entry in saved {
+        let known = DEFAULT_LYRICS_PROVIDERS
+            .into_iter()
+            .find(|id| id.eq_ignore_ascii_case(entry.trim()));
+        enabled.extend(known.filter(|id| !enabled.contains(id)));
+    }
+    let mut ordered = enabled.clone();
+    ordered.extend(
+        DEFAULT_LYRICS_PROVIDERS
+            .into_iter()
+            .filter(|id| !enabled.contains(id)),
+    );
 
     let locked = ConfigModel::global(cx)
         .read(cx)
-        .locked_names()
-        .iter()
-        .any(|key| key == "lyrics_providers");
-    let mut normalized_enabled: Vec<String> = Vec::new();
-    for entry in enabled {
-        let id = entry.trim().to_ascii_lowercase();
-        if DEFAULT_LYRICS_PROVIDERS.contains(&id.as_str()) && !normalized_enabled.contains(&id) {
-            normalized_enabled.push(id);
-        }
-    }
-    let mut ordered: Vec<&str> = normalized_enabled
-        .iter()
-        .filter_map(|id| {
-            DEFAULT_LYRICS_PROVIDERS
-                .iter()
-                .copied()
-                .find(|&known| known == id)
-        })
-        .collect();
-    for &known in &DEFAULT_LYRICS_PROVIDERS {
-        if !ordered.contains(&known) {
-            ordered.push(known);
-        }
-    }
-    let enabled = &normalized_enabled;
-
-    let mut rows: Vec<gpui_kit::AnyElement> = Vec::with_capacity(ordered.len() + 1);
-    if let Some(heading) = group(t("lyrics_providers_heading"), cx) {
-        rows.push(heading.into_any_element());
-    }
-
-    for id in ordered {
-        let is_on = enabled.iter().any(|entry| entry == id);
-        let at = enabled.iter().position(|entry| entry == id);
-        let can_up = !locked && is_on && at.is_some_and(|i| i > 0);
-        let can_down = !locked && is_on && at.is_some_and(|i| i + 1 < enabled.len());
-
-        let enabled_up = enabled.to_vec();
-        let enabled_down = enabled.to_vec();
-        let enabled_toggle = enabled.to_vec();
-        let id_str = id.to_string();
-
-        let step = |delta: isize, glyph: &'static str, allow: bool, list: Vec<String>| {
-            let id_move = id_str.clone();
+        .is_locked("lyrics_providers");
+    let heading = t("lyrics_providers_heading");
+    let mut rows = Vec::with_capacity(ordered.len() + 1);
+    rows.extend(group(heading.clone(), cx).map(IntoElement::into_any_element));
+    rows.extend(ordered.into_iter().filter_map(|id| {
+        let at = enabled.iter().position(|&held| held == id);
+        let step = |delta: isize, glyph: &'static str| {
+            let to = at
+                .and_then(|at| at.checked_add_signed(delta))
+                .filter(|&to| to < enabled.len());
+            let enabled = enabled.clone();
             phone::touch_height(
                 Button::new(SharedString::from(format!(
                     "lyrics-provider-move-{id}-{delta}"
@@ -1298,57 +1153,60 @@ fn lyrics_provider_rows(enabled: &[String], cx: &App) -> Vec<gpui_kit::AnyElemen
                 .small()
                 .custom(style::quiet_button(style::slate_400(cx), cx))
                 .icon(icons::icon(glyph))
-                .disabled(!allow)
+                .disabled(locked || to.is_none())
                 .on_click(move |_, _, cx| {
-                    let mut next = list.clone();
-                    if let Some(pos) = next.iter().position(|entry| entry == &id_move)
-                        && let Some(target) = pos.checked_add_signed(delta)
-                        && target < next.len()
-                    {
-                        next.swap(pos, target);
-                        ConfigModel::edit(
-                            cx,
-                            SettingsEdit::Lyrics(LyricsEdit::LyricsProviders(next)),
-                        );
+                    if let (Some(at), Some(to)) = (at, to) {
+                        let mut next = enabled.clone();
+                        next.swap(at, to);
+                        save_lyrics_providers(&next, cx);
                     }
                 }),
                 cx,
             )
         };
-
-        let id_toggle = id_str.clone();
-        let row = SettingRow::new(lyrics_provider_label(id))
+        let (up, down) = (step(-1, icons::CHEVRON_UP), step(1, icons::CHEVRON_DOWN));
+        let enabled = enabled.clone();
+        SettingRow::new(lyrics_provider_label(id))
             .bind("lyrics_providers", cx)
+            .group(heading.clone())
             .control(
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .child(step(-1, icons::CHEVRON_UP, can_up, enabled_up))
-                    .child(step(1, icons::CHEVRON_DOWN, can_down, enabled_down))
-                    .child(
-                        Toggle::new(SharedString::from(format!("lyrics-provider-on-{id}")))
-                            .enabled(is_on)
-                            .lock(locked)
-                            .on_change(move |on, _, cx| {
-                                let mut next = enabled_toggle.clone();
-                                if *on {
-                                    if !next.iter().any(|entry| entry == &id_toggle) {
-                                        next.push(id_toggle.clone());
-                                    }
-                                } else {
-                                    next.retain(|entry| entry != &id_toggle);
-                                }
-                                ConfigModel::edit(
-                                    cx,
-                                    SettingsEdit::Lyrics(LyricsEdit::LyricsProviders(next)),
-                                );
-                            }),
-                    ),
+                h_flex().gap_1().items_center().child(up).child(down).child(
+                    Toggle::new(SharedString::from(format!("lyrics-provider-on-{id}")))
+                        .enabled(at.is_some())
+                        .lock(locked)
+                        .on_change(move |on, _, cx| {
+                            let mut next = enabled.clone();
+                            // An arrow key can answer with what the switch already shows.
+                            match (*on, at) {
+                                (true, None) => next.push(id),
+                                (false, Some(at)) => drop(next.remove(at)),
+                                _ => return,
+                            }
+                            save_lyrics_providers(&next, cx);
+                        }),
+                ),
             )
-            .shown(cx);
-        if let Some(row) = row {
-            rows.push(row.into_any_element());
-        }
-    }
+            .shown(cx)
+            .map(IntoElement::into_any_element)
+    }));
     rows
+}
+
+fn save_lyrics_providers(ids: &[&str], cx: &mut App) {
+    let ids = ids.iter().map(|id| id.to_string()).collect();
+    ConfigModel::edit(cx, SettingsEdit::Lyrics(LyricsEdit::LyricsProviders(ids)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_buffer_size_from_the_settings_file_is_listed() {
+        assert_eq!(
+            buffer_frames_options(480),
+            [0, 128, 256, 480, 512, 1024, 2048, 4096]
+        );
+        assert_eq!(buffer_frames_options(512), AUDIO_BUFFER_FRAMES_OPTIONS);
+    }
 }

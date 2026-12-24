@@ -207,14 +207,15 @@ pub struct CatalogArtist {
 
 impl CatalogArtist {
     pub fn new(key: String, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let scroll = ScrollHandle::new();
         let mut page = Self {
-            shelves: cx.new(|cx| Shelves::new(cx).artist(key.clone())),
+            shelves: cx.new(|cx| Shelves::new(scroll.clone(), cx).artist(key.clone())),
             key,
             detail: None,
             loading: false,
             error: None,
             generation: 0,
-            scroll: ScrollHandle::new(),
+            scroll,
             banner_height: None,
             pinned: false,
             _load: None,

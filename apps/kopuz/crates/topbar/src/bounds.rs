@@ -24,7 +24,12 @@ pub fn saved_bounds(cx: &App) -> Option<WindowBounds> {
 
 /// Write down where the window is now; the layout file only catches up once resizing settles.
 pub fn remember(window: &Window, cx: &mut App) {
-    let (bounds, maximized) = match window.window_bounds() {
+    // Wayland counts an app-drawn frame's shadow in these bounds and adds it again around the size it opens at.
+    let placed = match cx.compositor_name() {
+        "Wayland" => window.inner_window_bounds(),
+        _ => window.window_bounds(),
+    };
+    let (bounds, maximized) = match placed {
         WindowBounds::Windowed(bounds) => (bounds, false),
         WindowBounds::Maximized(bounds) => (bounds, true),
         // A fullscreen window is not where it wants to open next time.

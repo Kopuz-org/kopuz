@@ -281,6 +281,7 @@ pub(crate) fn browser_command_with(bin: &BrowserBin, watch_bus: bool) -> Command
     } else {
         let mut c = Command::new(tokens[0]);
         c.args(&tokens[1..]);
+        crate::open_url::drop_audio_stream_vars(c.as_std_mut());
         c
     }
 }

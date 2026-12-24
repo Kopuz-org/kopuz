@@ -57,7 +57,6 @@ mod platform {
     pub(crate) struct CoreAudioExclusiveHold {
         device: AudioObjectID,
         previous_rate: Option<f64>,
-        hog_owned: bool,
     }
 
     impl CoreAudioExclusiveHold {
@@ -81,10 +80,9 @@ mod platform {
             let previous_rate: Option<f64> =
                 read_scalar(device, kAudioDevicePropertyNominalSampleRate);
 
-            let mut hold = Self {
+            let hold = Self {
                 device,
-                previous_rate,
-                hog_owned: true,
+                previous_rate: desired_rate.and(previous_rate),
             };
 
             if let Some(desired) = desired_rate {
@@ -104,8 +102,6 @@ mod platform {
                         wait_for_rate(device, target_rate);
                     }
                 }
-            } else {
-                hold.previous_rate = None;
             }
 
             Ok(hold)
@@ -114,13 +110,14 @@ mod platform {
 
     impl Drop for CoreAudioExclusiveHold {
         fn drop(&mut self) {
-            if let Some(prev) = self.previous_rate {
-                let _ = write_scalar(self.device, kAudioDevicePropertyNominalSampleRate, &prev);
+            // The switch is asynchronous, and a hold taken right after this one reads the rate as the device's own.
+            if let Some(prev) = self.previous_rate
+                && write_scalar(self.device, kAudioDevicePropertyNominalSampleRate, &prev).is_ok()
+            {
+                wait_for_rate(self.device, prev);
             }
-            if self.hog_owned {
-                let release: i32 = -1;
-                let _ = write_scalar(self.device, kAudioDevicePropertyHogMode, &release);
-            }
+            let release: i32 = -1;
+            let _ = write_scalar(self.device, kAudioDevicePropertyHogMode, &release);
         }
     }
 
@@ -234,7 +231,7 @@ mod platform {
                 0,
                 std::ptr::null(),
                 NonNull::from(&mut read_size),
-                NonNull::new(ranges.as_mut_ptr().cast()).expect("non-null vec"),
+                NonNull::from(ranges.as_mut_slice()).cast(),
             )
         };
         if status != 0 {

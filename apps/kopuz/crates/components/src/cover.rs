@@ -206,7 +206,7 @@ pub fn arrived(artwork: &ArtworkRef, hq: bool, window: &mut Window, cx: &App) ->
         store::Arrival::Since(at) => {
             let shown = motion::progress(at.elapsed(), duration);
             if shown < 1. {
-                window.request_animation_frame();
+                motion::next_frame(window, cx);
             }
             shown
         }
@@ -275,6 +275,10 @@ impl RenderOnce for Cover {
                         .opacity(shown)
                         .size(drawn)
                         .flex_shrink_0()
+                        // The fallback is laid out inside the picture, where the frame does not centre it.
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         // The frame's mask is a rect, so the picture rounds its own corners.
                         .rounded(zoomed_radius(radius, (drawn - self.size) / 2.))
                         .object_fit(ObjectFit::Cover)

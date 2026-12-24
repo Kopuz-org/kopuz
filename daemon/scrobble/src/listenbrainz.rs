@@ -18,8 +18,11 @@ fn client() -> Client {
 }
 
 /// The user the token belongs to, or `None` for a token ListenBrainz does not
-/// know.
+/// know. Its tokens are UUIDs, so anything else is not sent to it.
 pub async fn validate_token(token: &str) -> Result<Option<String>, reqwest::Error> {
+    if !token.split_whitespace().last().is_some_and(is_uuid) {
+        return Ok(None);
+    }
     let json: serde_json::Value = client()
         .get(VALIDATE)
         .header("Authorization", crate::musicbrainz::auth_header(token))
@@ -111,6 +114,12 @@ mod tests {
     use super::*;
 
     const TOKEN: &str = "8f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b";
+
+    #[tokio::test]
+    async fn a_token_of_another_shape_is_refused_unasked() {
+        assert_eq!(validate_token("wrongtoken").await.expect("unasked"), None);
+        assert_eq!(validate_token(" ").await.expect("unasked"), None);
+    }
 
     #[test]
     fn needs_a_session_cookie() {

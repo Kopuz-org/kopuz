@@ -1,12 +1,14 @@
-//! Kopuz's transitions in GPUI terms; `gpui_base::motion` does the work and honours reduce-motion for us.
+//! Kopuz's transitions in GPUI terms; every one asks [`next_frame`] for its frames, which holds the cap.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::animation::Lerp;
-use gpui_kit::base::motion::{Easing, Transition, transition};
+use gpui_kit::base::motion::Easing;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, ElementId, Hsla, IntoElement, Pixels, Rgba,
-    Styled, Window, pulsating_between,
+    Animation, AnyElement, App, ElementId, EntityId, Hsla, IntoElement, Pixels, RenderOnce, Rgba,
+    Styled, Window, WindowId, pulsating_between,
 };
 
 /// Tailwind's bare `transition-*`, which is what most Kopuz hovers carry.
@@ -25,11 +27,61 @@ pub fn frame_interval(window: &Window, cx: &App) -> Option<Duration> {
     iface.frame_cap.interval()
 }
 
-/// Whether continuous idle animations (animated wallpaper) should pause to save power.
-pub fn is_idle_throttled(window: &Window, cx: &App) -> bool {
-    let iface = &store::layout(cx).interface;
-    iface.battery_saver
-        && (!window.is_window_active() || !store::PlayerModel::global(cx).read(cx).is_playing())
+/// When a view's next capped frame is due, and whether one is already on its way.
+struct Pace {
+    due: Instant,
+    waiting: bool,
+}
+
+thread_local! {
+    static PACES: RefCell<HashMap<(WindowId, EntityId), Pace>> = RefCell::default();
+}
+
+/// The frame after the one due at `last`: on the beat, so a late frame does not push back every later one.
+fn next_due(last: Instant, now: Instant, interval: Duration) -> Instant {
+    let due = last + interval;
+    match due + interval < now {
+        true => now,
+        false => due,
+    }
+}
+
+/// Draw the current view again for its animation, as soon as the frame cap and the battery saver let it.
+pub fn next_frame(window: &Window, cx: &App) {
+    let Some(interval) = frame_interval(window, cx) else {
+        window.request_animation_frame();
+        return;
+    };
+    let view = window.current_view();
+    let key = (window.window_handle().window_id(), view);
+    let now = cx.background_executor().now();
+    let wait = PACES.with_borrow_mut(|paces| {
+        paces.retain(|_, pace| pace.waiting || pace.due + interval * 2 > now);
+        let pace = paces.entry(key).or_insert(Pace {
+            due: now,
+            waiting: false,
+        });
+        if pace.waiting {
+            return None;
+        }
+        pace.waiting = true;
+        pace.due = next_due(pace.due, now, interval);
+        Some(pace.due.saturating_duration_since(now))
+    });
+    let Some(wait) = wait else {
+        return;
+    };
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(wait).await;
+            PACES.with_borrow_mut(|paces| {
+                if let Some(pace) = paces.get_mut(&key) {
+                    pace.waiting = false;
+                }
+            });
+            let _ = cx.update(|_, cx| cx.notify(view));
+        })
+        .detach();
 }
 
 /// How long a tween may take once the motion preference has had its say; `None` means snap.
@@ -59,14 +111,93 @@ pub fn color_over(
     let Some(duration) = span(duration, cx) else {
         return target;
     };
-    let mixed = transition(
+    let mixed = tween(
         id.into(),
         Mixed(target.into()),
-        Transition::new(duration).easing(Easing::EaseInOut),
+        duration,
+        Easing::EaseInOut,
         window,
         cx,
     );
     mixed.0.into()
+}
+
+/// A value on its way to `target`, and where and when it set out.
+#[derive(Clone)]
+struct Tween<T> {
+    from: T,
+    target: T,
+    since: Instant,
+    duration: Duration,
+    /// The share of a full run left to cover, so turning back mid-way takes only as long as it took to get there.
+    share: f32,
+}
+
+/// `target` eased into from wherever the value stood when it changed; gpui-base's `transition`, but paced by [`next_frame`].
+fn tween<T: Lerp + PartialEq + 'static>(
+    id: ElementId,
+    target: T,
+    duration: Duration,
+    easing: Easing,
+    window: &mut Window,
+    cx: &mut App,
+) -> T {
+    let now = cx.background_executor().now();
+    let resting = |target: T| Tween {
+        from: target.clone(),
+        target,
+        since: now,
+        duration,
+        share: 1.,
+    };
+    let state = window.use_keyed_state(id, cx, |_, _| resting(target.clone()));
+    let held = state.read(cx).clone();
+    if cx.reduce_motion() || duration.is_zero() {
+        if held.from != target || held.target != target {
+            state.update(cx, |state, _| *state = resting(target.clone()));
+        }
+        return target;
+    }
+
+    let linear = match held.duration.is_zero() {
+        true => 1.,
+        false => (now.saturating_duration_since(held.since).as_secs_f32()
+            / held.duration.as_secs_f32())
+        .min(1.),
+    };
+    let eased = easing.sample(linear);
+    let value = held.from.lerp(&held.target, eased);
+    if held.target != target {
+        let share = match target == held.from {
+            true => (eased * held.share + (1. - held.share)).clamp(0., 1.),
+            false => 1.,
+        };
+        state.update(cx, |state, _| {
+            *state = Tween {
+                from: value.clone(),
+                target,
+                since: now,
+                duration: duration.mul_f32(share),
+                share,
+            }
+        });
+        next_frame(window, cx);
+    } else if linear < 1. && held.from != held.target {
+        next_frame(window, cx);
+    }
+    value
+}
+
+/// `target` at once, keeping the channel current for a later tween from it.
+pub fn snap(id: impl Into<ElementId>, target: Pixels, window: &mut Window, cx: &mut App) -> Pixels {
+    tween(
+        id.into(),
+        target,
+        Duration::ZERO,
+        Easing::Linear,
+        window,
+        cx,
+    )
 }
 
 /// A colour eased channel by channel in RGB; gpui's `Hsla` tween lerps hue, so red to orange sweeps the whole wheel.
@@ -121,13 +252,7 @@ pub fn length(
     let Some(duration) = span(duration, cx) else {
         return target;
     };
-    transition(
-        id.into(),
-        target,
-        Transition::new(duration).easing(Easing::EaseOut),
-        window,
-        cx,
-    )
+    tween(id.into(), target, duration, Easing::EaseOut, window, cx)
 }
 
 /// A bare number on its way to `target`, for an opacity or a progress fraction.
@@ -141,13 +266,7 @@ pub fn amount(
     let Some(duration) = span(duration, cx) else {
         return target;
     };
-    transition(
-        id.into(),
-        target,
-        Transition::new(duration).easing(Easing::EaseInOut),
-        window,
-        cx,
-    )
+    tween(id.into(), target, duration, Easing::EaseInOut, window, cx)
 }
 
 /// A cover's hovered size: `scale-105` over the frame it sits in, clipped by `overflow_hidden`.
@@ -218,6 +337,57 @@ pub fn scaled(duration: Duration, reduce: bool, scale: f32) -> Option<Duration> 
 /// One breath of a pulsing dot or badge.
 pub const PULSE: Duration = Duration::from_millis(1_100);
 
+/// An element an [`Animation`] plays on, frame by frame through [`next_frame`]; gpui's own wrapper knows no cap.
+#[derive(IntoElement)]
+pub struct Moving<E: IntoElement + 'static> {
+    id: ElementId,
+    element: E,
+    animation: Animation,
+    animator: Box<dyn Fn(E, f32) -> E>,
+}
+
+pub trait MotionExt: IntoElement + Sized + 'static {
+    /// gpui's `with_animation`, under the frame cap and the battery saver.
+    fn with_motion(
+        self,
+        id: impl Into<ElementId>,
+        animation: Animation,
+        animator: impl Fn(Self, f32) -> Self + 'static,
+    ) -> Moving<Self> {
+        Moving {
+            id: id.into(),
+            element: self,
+            animation,
+            animator: Box::new(animator),
+        }
+    }
+}
+
+impl<E: IntoElement + 'static> MotionExt for E {}
+
+impl<E: IntoElement + 'static> RenderOnce for Moving<E> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let once = self.animation.oneshot;
+        let delta = match cx.reduce_motion() || self.animation.duration.is_zero() {
+            true => f32::from(once),
+            false => {
+                let now = cx.background_executor().now();
+                let start = *window.use_keyed_state(self.id, cx, |_, _| now).read(cx);
+                let run = now.saturating_duration_since(start).as_secs_f32()
+                    / self.animation.duration.as_secs_f32();
+                if !once || run < 1. {
+                    next_frame(window, cx);
+                }
+                match once {
+                    true => run.min(1.),
+                    false => run % 1.,
+                }
+            }
+        };
+        (self.animator)(self.element, (self.animation.easing)(delta))
+    }
+}
+
 /// `element` breathing between 40% and full opacity, or resting at 70% when motion is off.
 pub fn pulse<E: IntoElement + Styled + 'static>(
     element: E,
@@ -226,7 +396,7 @@ pub fn pulse<E: IntoElement + Styled + 'static>(
 ) -> AnyElement {
     match live(PULSE, cx) {
         Some(period) => element
-            .with_animation(
+            .with_motion(
                 id,
                 Animation::new(period)
                     .repeat()
@@ -254,7 +424,6 @@ pub struct Fade {
     from: f32,
     since: Option<Instant>,
     duration: Duration,
-    next_frame_at: Option<Instant>,
 }
 
 impl Default for Fade {
@@ -270,7 +439,6 @@ impl Fade {
             from: 0.,
             since: None,
             duration: Duration::ZERO,
-            next_frame_at: None,
         }
     }
 
@@ -280,7 +448,6 @@ impl Fade {
             from: 1.,
             since: None,
             duration: Duration::ZERO,
-            next_frame_at: None,
         }
     }
 
@@ -345,25 +512,7 @@ impl Fade {
         let now = Instant::now();
         self.turn_at(shown, now, duration);
         if !self.settled_at(now) {
-            match frame_interval(window, cx) {
-                Some(interval) => {
-                    if self.next_frame_at.is_none_or(|at| now >= at) {
-                        self.next_frame_at = Some(now + interval);
-                        window
-                            .spawn(cx, async move |cx| {
-                                cx.background_executor().timer(interval).await;
-                                let _ = cx.update(|window, _| window.refresh());
-                            })
-                            .detach();
-                    }
-                }
-                None => {
-                    self.next_frame_at = None;
-                    window.request_animation_frame();
-                }
-            }
-        } else {
-            self.next_frame_at = None;
+            next_frame(window, cx);
         }
         self.value_at(now)
     }
@@ -442,7 +591,7 @@ pub fn track(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -468,7 +617,7 @@ mod tests {
         }
     }
 
-    fn boot(cx: &mut TestAppContext) {
+    pub(crate) fn boot(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -560,6 +709,72 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(close(shown.get().expect("probe rendered"), base));
+    }
+
+    /// Counts its own renders, and animates with `next_frame` for as long as it is shown.
+    struct Runner {
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl Render for Runner {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            crate::Spinner::new()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_looping_animation_draws_no_faster_than_the_cap(cx: &mut TestAppContext) {
+        boot(cx);
+        cx.update(|cx| {
+            store::LayoutModel::edit(cx, |layout| {
+                layout.interface.frame_cap = store::layout::FrameCap::Fps30
+            })
+        });
+        let renders = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| Runner {
+            renders: renders.clone(),
+        });
+        cx.run_until_parked();
+        // Nothing may wait on the display's own frames, which come at its full rate.
+        assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
+        renders.set(0);
+        for _ in 0..1000 {
+            cx.executor().advance_clock(MS(1));
+            cx.run_until_parked();
+        }
+        assert!((28..=31).contains(&renders.get()), "{}", renders.get());
+    }
+
+    #[gpui_kit::test]
+    fn the_battery_saver_slows_an_unfocused_window(cx: &mut TestAppContext) {
+        boot(cx);
+        cx.update(|cx| {
+            store::LayoutModel::edit(cx, |layout| layout.interface.battery_saver = true)
+        });
+        let renders = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| Runner {
+            renders: renders.clone(),
+        });
+        cx.deactivate_window();
+        cx.run_until_parked();
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        renders.set(0);
+        for _ in 0..100 {
+            cx.executor().advance_clock(MS(10));
+            cx.run_until_parked();
+        }
+        assert!((3..=5).contains(&renders.get()), "{}", renders.get());
+    }
+
+    #[test]
+    fn a_late_frame_keeps_the_beat() {
+        let start = Instant::now();
+        assert_eq!(next_due(start, start, MS(33)), start + MS(33));
+        assert_eq!(next_due(start, start + MS(40), MS(33)), start + MS(33));
+        // Far behind, it starts over rather than drawing the missed frames in a burst.
+        assert_eq!(next_due(start, start + MS(500), MS(33)), start + MS(500));
     }
 
     #[test]

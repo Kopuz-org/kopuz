@@ -59,6 +59,8 @@ pub struct DownloadsModel {
     queue: Vec<DownloadItem>,
     /// The job the rows belong to, so the next batch starts a fresh list.
     job: Option<String>,
+    /// How many of the batch the job has been through, which counts the ones too quick to get a row.
+    processed: usize,
     batch: Option<BatchFinished>,
     _fetch: Option<Task<()>>,
     _statuses: Option<Task<()>>,
@@ -86,20 +88,21 @@ impl DownloadsModel {
                 if event.kind() != JobKind::Download {
                     return;
                 }
-                let id = event.progress().id.clone();
+                let progress = event.progress();
                 // A new job is a new batch: the rows of the last one stop being the answer.
-                if this.job.as_ref() != Some(&id) {
-                    this.job = Some(id);
+                if this.job.as_ref() != Some(&progress.id) {
+                    this.job = Some(progress.id.clone());
                     this.queue.clear();
                     this.batch = None;
                 }
+                this.processed = progress.current.unwrap_or_default() as usize;
                 this.refresh_statuses(cx);
             }),
             cx.subscribe(&jobs, |this, _, event: &JobEvent, cx| {
                 if event.kind == JobKind::Download {
                     this.active.clear();
                     this.job = None;
-                    this.finish_batch(cx);
+                    this.end_batch(cx);
                     this.refetch(cx);
                 }
             }),
@@ -109,6 +112,7 @@ impl DownloadsModel {
             active: HashMap::new(),
             queue: Vec::new(),
             job: None,
+            processed: 0,
             batch: None,
             _fetch: None,
             _statuses: None,
@@ -210,9 +214,28 @@ impl DownloadsModel {
         }));
     }
 
-    /// The job stopped: whatever had not failed is done, and the count is worth saying once.
+    /// The job stopped: ask once more what failed, since the last item can fail with no event after it.
+    fn end_batch(&mut self, cx: &mut Context<Self>) {
+        let call = Link::global(cx).call(|api| async move { api.download_statuses().await });
+        self._statuses = Some(cx.spawn(async move |this, cx| {
+            let statuses = call.await;
+            this.update(cx, |this, cx| {
+                this._statuses = None;
+                if this.job.is_some() {
+                    return;
+                }
+                if let Ok(statuses) = statuses {
+                    this.sync_queue(&statuses, cx);
+                }
+                this.finish_batch(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// Whatever had not failed is done, and the count is worth saying once.
     fn finish_batch(&mut self, cx: &mut Context<Self>) {
-        if self.queue.is_empty() {
+        if self.processed == 0 {
             return;
         }
         for item in self.queue.iter_mut() {
@@ -220,15 +243,7 @@ impl DownloadsModel {
                 item.state = ItemState::Done;
             }
         }
-        let failed = self
-            .queue
-            .iter()
-            .filter(|item| item.state == ItemState::Failed)
-            .count();
-        let summary = BatchFinished {
-            downloaded: self.queue.len() - failed,
-            failed,
-        };
+        let summary = summed_up(self.processed, &self.queue);
         self.batch = Some(summary);
         crate::notify(cx);
         cx.emit(summary);
@@ -357,5 +372,38 @@ impl DownloadsModel {
             this.update(cx, |this, cx| this.refetch(cx)).ok();
         })
         .detach();
+    }
+}
+
+/// The outcome of a job that went through `processed` items, of which `rows` holds every failure.
+fn summed_up(processed: usize, rows: &[DownloadItem]) -> BatchFinished {
+    let failed = rows
+        .iter()
+        .filter(|item| item.state == ItemState::Failed)
+        .count();
+    BatchFinished {
+        downloaded: processed.saturating_sub(failed),
+        failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(key: &str, state: ItemState) -> DownloadItem {
+        DownloadItem {
+            key: key.into(),
+            title: SharedString::default(),
+            artist: SharedString::default(),
+            state,
+        }
+    }
+
+    #[test]
+    fn an_item_too_quick_to_get_a_row_still_counts() {
+        let rows = [row("b", ItemState::Done), row("c", ItemState::Failed)];
+        let summary = summed_up(3, &rows);
+        assert_eq!((summary.downloaded, summary.failed), (2, 1));
     }
 }

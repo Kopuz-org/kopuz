@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+const IMAGE_FORMATS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
 /// The file extension an image's own bytes say it has; JPEG when they say nothing known.
 pub fn detect_image_extension(data: &[u8]) -> &'static str {
     if data.len() >= 12 && &data[..8] == b"\x89PNG\r\n\x1a\n" {
@@ -16,6 +18,33 @@ pub fn detect_image_extension(data: &[u8]) -> &'static str {
     } else {
         "jpg"
     }
+}
+
+const TRACK_COVER: &str = "track-cover-";
+
+/// What the file name of a picture kept for one track starts with.
+pub fn track_cover_prefix(key: &str) -> String {
+    format!("{TRACK_COVER}{}-", crate::metadata::fnv(key.as_bytes()))
+}
+
+/// Whether a picture is kept for a track, even where an album shows it.
+pub fn is_track_cover(path: &Path) -> bool {
+    named_like(path, TRACK_COVER)
+}
+
+fn named_like(path: &Path, prefix: &str) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(prefix))
+}
+
+/// The picture kept for this track itself; any other cover it shows is its album's.
+pub fn own_cover(track: &crate::Track) -> Option<String> {
+    let prefix = track_cover_prefix(&track.id.key());
+    track.cover.clone().filter(|cover| {
+        let path = Path::new(cover);
+        named_like(path, &prefix) && path.exists()
+    })
 }
 
 fn remove_stale_cover_variants(album_id: &str, cache_dir: &Path, keep_path: &Path) {
@@ -56,7 +85,6 @@ pub fn folder_cover_name<'a>(names: impl IntoIterator<Item = &'a str>) -> Option
         "maxresdefault",
         "preview",
     ];
-    let extensions = ["jpg", "jpeg", "png", "webp"];
 
     let mut fallback_image = None;
     let mut has_multiple_fallbacks = false;
@@ -75,7 +103,7 @@ pub fn folder_cover_name<'a>(names: impl IntoIterator<Item = &'a str>) -> Option
             continue;
         };
 
-        if extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+        if IMAGE_FORMATS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
             if let Some(pos) = candidates.iter().position(|c| c.eq_ignore_ascii_case(stem)) {
                 if best.is_none_or(|(held, _)| pos < held) {
                     best = Some((pos, name));
@@ -109,33 +137,18 @@ fn is_safe_fallback_cover(stem: &str) -> bool {
     )
 }
 
-pub fn is_artist_image_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            matches!(
-                name.to_ascii_lowercase().as_str(),
-                "artist.jpg"
-                    | "artist.jpeg"
-                    | "artist.png"
-                    | "artist.webp"
-                    | "banner.jpg"
-                    | "banner.jpeg"
-                    | "banner.png"
-                    | "banner.webp"
-            )
-        })
+/// Where an image's format comes in order of preference, or `None` for any other file.
+pub(crate) fn image_format(path: &Path) -> Option<usize> {
+    let extension = path.extension()?;
+    IMAGE_FORMATS
+        .iter()
+        .position(|format| extension.eq_ignore_ascii_case(format))
 }
 
-pub fn is_artist_banner_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            matches!(
-                name.to_ascii_lowercase().as_str(),
-                "banner.jpg" | "banner.jpeg" | "banner.png" | "banner.webp"
-            )
-        })
+pub fn is_artist_image_file(path: &Path) -> bool {
+    path.file_stem()
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("artist"))
+        && image_format(path).is_some()
 }
 
 /// Parse `(disc, track)` from common audio filenames when tags omit track numbers:
@@ -211,6 +224,10 @@ pub fn filename_disc_and_track(path: &Path) -> (Option<u32>, Option<u32>) {
                 return (Some(first), Some(track));
             }
         }
+    }
+    // A digit after the delimiter makes it part of the title: `24-7 Love`, `3.5 Inches`, `9-5`.
+    if rest.starts_with(['-', '.']) && rest[1..].starts_with(|c: char| c.is_ascii_digit()) {
+        return (None, None);
     }
     // Require an explicit delimiter (`-`, `_`, `.`, `)`) or a zero-padded / space-then-dash
     // prefix (`01 Song`, `11 - Song`) so artist names like `50 Cent` or `21 Savage` aren't parsed as track numbers.
@@ -299,6 +316,72 @@ mod tests {
         assert_eq!(disc_of("[CD2]"), Some(2));
         assert_eq!(disc_of("Disco Inferno"), None);
         assert_eq!(disc_of("CD 2000"), None);
+    }
+
+    #[test]
+    fn filename_track_and_disc_fallback_and_year_guard() {
+        assert_eq!(
+            filename_track_number(Path::new("/m/11 - Title.flac")),
+            Some(11)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/01. Intro.mp3")),
+            Some(1)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/04_Interlude.wav")),
+            Some(4)
+        );
+        assert_eq!(
+            filename_disc_number(Path::new("/m/2-03 Song.flac")),
+            Some(2)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/2-03 Song.flac")),
+            Some(3)
+        );
+        assert_eq!(
+            filename_disc_number(Path::new("/m/CD1-05 Track.mp3")),
+            Some(1)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/CD1-05 Track.mp3")),
+            Some(5)
+        );
+        // 4-digit year must not be misread as a track number.
+        assert_eq!(
+            filename_track_number(Path::new("/m/1999 - Live.flac")),
+            None
+        );
+        assert_eq!(filename_track_number(Path::new("/m/NoNumber.flac")), None);
+        for title in [
+            "24-7 Love",
+            "3.5 Inches",
+            "9-5",
+            "1-800-273-8255",
+            "12-25-2024 Live",
+        ] {
+            let path = format!("/m/{title}.flac");
+            assert_eq!(filename_track_number(Path::new(&path)), None, "{title}");
+        }
+    }
+
+    #[test]
+    fn only_a_picture_named_artist_is_the_artists() {
+        let taken = |name: &str| is_artist_image_file(Path::new(name));
+        assert!(taken("/m/Ada/Artist.JPG") && taken("/m/Ada/artist.webp"));
+        assert!(!taken("/m/Ada/artist.txt") && !taken("/m/Ada/artist"));
+        assert!(!taken("/m/Ada/banner.jpg"), "too wide for a portrait");
+    }
+
+    #[test]
+    fn an_artist_folder_with_several_images_has_one_favorite() {
+        let mut images = ["artist.webp", "artist.png", "Artist.JPG", "artist.jpeg"];
+        images.sort_by_key(|name| image_format(Path::new(name)));
+        assert_eq!(
+            images,
+            ["Artist.JPG", "artist.jpeg", "artist.png", "artist.webp"]
+        );
     }
 
     #[test]

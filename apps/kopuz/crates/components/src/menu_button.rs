@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use crate::format::t;
 use crate::icon_button::{IconButton, IconTone};
-use crate::menus::Menu;
+use crate::menus::{self, Menu};
 use crate::{focus, icons, motion, style};
 
 const OPEN: u64 = 20;
@@ -103,7 +103,7 @@ impl RenderOnce for MenuButton {
         let label = self.label.unwrap_or_else(|| t("more_options"));
         let state = window.use_keyed_state(motion::channel(&id, OPEN), cx, |_, _| false);
         let open = *state.read(cx);
-        let menu = self.menu;
+        let menu = menus::undisturbed(self.menu);
         let on_open = move |shown: &bool, _: &mut Window, cx: &mut App| {
             let shown = *shown;
             state.update(cx, |open, cx| {

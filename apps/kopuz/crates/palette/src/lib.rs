@@ -22,14 +22,15 @@ use gpui_kit::component::input::{Escape, IndentInline, InputEvent, InputState, M
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle, Window, div,
-    px, uniform_list,
+    AnyElement, AppContext as _, Context, Decorations, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle,
+    Window, div, px, uniform_list,
 };
 use mode::{Mode, Part};
 use store::{
-    Chrome, LayoutModel, Navigator, PlayerModel, PlaylistsModel, Query, Route, SourcesModel, Target,
+    Chrome, ConfigModel, LayoutModel, Navigator, PlayerModel, PlaylistsModel, Query, Route,
+    SourcesModel, Target,
 };
 
 pub use prefs::register as register_settings;
@@ -201,6 +202,7 @@ pub struct Palette {
     /// The keyboard is scrolling, so a pointer resting over the list must not take the highlight.
     pointer_parked: bool,
     open: bool,
+    decorations: Decorations,
     // Its own fade, so it can fold away after the shell stops asking for it.
     fade: motion::Fade,
     scroll: UniformListScrollHandle,
@@ -261,6 +263,7 @@ impl Palette {
             moved: false,
             pointer_parked: false,
             open,
+            decorations: window.window_decorations(),
             fade: motion::Fade::hidden(),
             scroll: UniformListScrollHandle::new(),
             was_focused: None,
@@ -280,6 +283,7 @@ impl Palette {
         self.moved = false;
         self.debounce.cancel();
         self.was_focused = window.focused(cx);
+        self.decorations = window.window_decorations();
         self.load(cx);
         self.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
@@ -1075,10 +1079,17 @@ impl Palette {
         ranked(scored, MANY)
     }
 
-    fn setting_items(&self, _: &gpui_kit::App) -> Vec<Item> {
+    fn setting_items(&self, cx: &gpui_kit::App) -> Vec<Item> {
+        let settings = ConfigModel::global(cx).read(cx).config();
+        let capabilities = SourcesModel::global(cx).read(cx).capabilities();
+        let layout = store::layout(cx);
         let scored: Vec<(i32, Item)> = settings_index::ROWS
             .iter()
             .chain(settings_index::CATEGORIES)
+            .filter(|entry| {
+                let decorations = self.decorations;
+                settings_index::is_drawn(entry.key, settings, layout, &capabilities, decorations)
+            })
             .filter_map(|entry| {
                 let title = t(entry.key);
                 let score = fuzzy::score(&title, &self.query)?;

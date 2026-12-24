@@ -16,7 +16,9 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _,
     PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window,
 };
-use store::{DownloadsModel, JobsModel, PlaylistsModel, Route, SourcesModel, Target, actions};
+use store::{
+    DownloadsModel, FavoritesModel, JobsModel, PlaylistsModel, Route, SourcesModel, Target, actions,
+};
 
 use crate::{Library, Tile};
 
@@ -44,19 +46,19 @@ impl Library {
         }
     }
 
+    /// Whether the search and the favorites filter keep `playlist`, for its tile and the header's count alike.
+    pub(crate) fn shows_playlist(&self, playlist: &PlaylistInfo, cx: &App) -> bool {
+        let query = self.filters().search.trim().to_lowercase();
+        let favorites = FavoritesModel::global(cx).read(cx);
+        let mut keys = playlist.track_keys.iter();
+        playlist.name.to_lowercase().contains(&query)
+            && (!self.filters().favorites || keys.any(|key| favorites.is_favorite(key)))
+    }
+
     /// Folders first, then what sits outside them; a search reaches into the folders too.
     pub(crate) fn playlist_tiles(&self, cx: &Context<Self>) -> Vec<Tile> {
         let query = self.filters().search.trim().to_lowercase();
         let favorites_only = self.filters().favorites;
-        let favorites = store::FavoritesModel::global(cx).read(cx);
-        let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
-        let has_favorite = |playlist: &PlaylistInfo| {
-            !favorites_only
-                || playlist
-                    .track_keys
-                    .iter()
-                    .any(|key| favorites.is_favorite(key))
-        };
         let capabilities = SourcesModel::global(cx).read(cx).capabilities();
         let model = PlaylistsModel::global(cx).read(cx);
         let playlist = |playlist: &PlaylistInfo| {
@@ -76,7 +78,7 @@ impl Library {
             return model
                 .playlists()
                 .iter()
-                .filter(|held| matches(&held.name) && has_favorite(held))
+                .filter(|held| self.shows_playlist(held, cx))
                 .map(playlist)
                 .collect();
         }
@@ -88,12 +90,12 @@ impl Library {
         let folders = model
             .folders()
             .iter()
-            .filter(|folder| !favorites_only && matches(&folder.name))
+            .filter(|folder| !favorites_only && folder.name.to_lowercase().contains(&query))
             .map(|folder| folder_tile(folder, model.playlists()));
         let loose = model
             .playlists()
             .iter()
-            .filter(|held| matches(&held.name) && has_favorite(held))
+            .filter(|held| self.shows_playlist(held, cx))
             .filter(|held| !query.is_empty() || favorites_only || !filed.contains(held.id.as_str()))
             .map(playlist);
         folders.chain(loose).collect()
@@ -263,7 +265,7 @@ impl AddPlaylist {
         });
         // The dialog stays up until a folder is picked, so dismissing the picker leaves it as it was.
         cx.spawn_in(window, async move |_, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
+            let Some(paths) = store::picked(picked, cx).await else {
                 return;
             };
             cx.update(|window, cx| window.close_dialog(cx)).ok();

@@ -37,6 +37,10 @@ impl QueueMaterializer for StubLibrary {
             {
                 Err(ApiError::not_found("the stub holds no such container"))
             }
+            QueueContext::Playlist { id } if id == "ai-first" => Ok(vec![
+                track("/lib/hit [AI Cover]"),
+                track("/lib/seed-0.flac"),
+            ]),
             // Any other context resolves to two tracks named after its album, playlist or station.
             QueueContext::Album { id } | QueueContext::Playlist { id } => Ok(vec![
                 track(&format!("/lib/{id}-0")),
@@ -160,6 +164,7 @@ struct Pair {
     sources: Arc<daemon::SourceService>,
     database: db::Db,
     session: SessionHandle,
+    credentials: daemon::CredentialStore,
     _dir: tempfile::TempDir,
 }
 
@@ -236,8 +241,11 @@ async fn spawn_pair() -> Pair {
     let presence_pause = daemon::PresencePause::load(&database)
         .await
         .expect("presence pause");
-    let integrations =
-        daemon::IntegrationService::new(config_service.clone(), credentials, presence_pause);
+    let integrations = daemon::IntegrationService::new(
+        config_service.clone(),
+        credentials.clone(),
+        presence_pause,
+    );
     let downloader =
         daemon::UrlDownloadService::new(database.clone(), config_service.clone(), sources.clone());
     let prefs = daemon::PrefsService::new(database.clone(), session.clone());
@@ -287,6 +295,7 @@ async fn spawn_pair() -> Pair {
         sources,
         database,
         session,
+        credentials,
         _dir: dir,
     }
 }
@@ -668,6 +677,24 @@ async fn cli_playback_and_search_work_over_each_transport() {
             .expect("status after play next");
         assert_eq!(status["queue_length"], 2, "queued behind, not replacing");
         assert_eq!(status["phase"], "paused", "what plays now is left alone");
+        ctl::execute(
+            api,
+            ctl::Command::PlayNext {
+                keys: Vec::new(),
+                search: Some("seed-0".into()),
+            },
+            None,
+        )
+        .await
+        .expect("play the top match next");
+        let queue = api
+            .queue_window(Page {
+                offset: 1,
+                limit: 1,
+            })
+            .await
+            .expect("queue after the search");
+        assert_eq!(queue.items[0].track.key, "/lib/seed-0.flac");
         ctl::execute(api, ctl::Command::Stop, None)
             .await
             .expect("stop");
@@ -675,6 +702,291 @@ async fn cli_playback_and_search_work_over_each_transport() {
             .await
             .expect_err("reject overflowing milliseconds");
         assert_eq!(overflow.code, ErrorCode::InvalidInput);
+    }
+}
+
+#[tokio::test]
+async fn cli_playlists_work_over_each_transport() {
+    use ctl::PlaylistCommand;
+    let pair = spawn_pair().await;
+    let (seed, other) = ("/lib/seed-0.flac", "/lib/seed-1.flac");
+    for api in [&pair.local as &dyn KopuzApi, &pair.wire, &pair.tcp] {
+        let run = |command| ctl::execute(api, ctl::Command::Playlist { command }, None);
+        let created = run(PlaylistCommand::Create {
+            name: "Roadtrip".into(),
+            keys: vec![seed.into()],
+        })
+        .await
+        .expect("create");
+        let id = created["id"].as_str().unwrap().to_string();
+        let error = run(PlaylistCommand::Add {
+            id: id.clone(),
+            keys: vec![other.into(), "/nope.flac".into()],
+        })
+        .await
+        .expect_err("a key the library does not hold");
+        assert!(error.message.contains("/nope.flac"), "{}", error.message);
+        let added = run(PlaylistCommand::Add {
+            id: id.clone(),
+            keys: vec![seed.into(), other.into()],
+        })
+        .await
+        .expect("add");
+        assert_eq!(
+            added["added"], 1,
+            "the playlist already had the first track"
+        );
+        for command in [
+            PlaylistCommand::Create {
+                name: " ".into(),
+                keys: Vec::new(),
+            },
+            PlaylistCommand::Rename {
+                id: id.clone(),
+                name: String::new(),
+            },
+        ] {
+            let error = run(command).await.expect_err("a blank name");
+            assert_eq!(error.code, ErrorCode::InvalidInput);
+        }
+        let shown = run(PlaylistCommand::Show { id: id.clone() })
+            .await
+            .expect("show");
+        assert_eq!(shown.as_array().unwrap().len(), 2);
+        assert_eq!(shown[1]["key"], other);
+        run(PlaylistCommand::Play {
+            id: id.clone(),
+            next: false,
+            append: false,
+        })
+        .await
+        .expect("play");
+        let state = wait_state(api, "playing", |state| state.phase == Phase::Playing).await;
+        assert_eq!(state.queue.length, 2);
+        run(PlaylistCommand::Delete { id: id.clone() })
+            .await
+            .expect("delete");
+        for command in [
+            PlaylistCommand::Show { id: id.clone() },
+            PlaylistCommand::Delete { id: id.clone() },
+            PlaylistCommand::Play {
+                id,
+                next: false,
+                append: false,
+            },
+        ] {
+            let error = run(command).await.expect_err("the playlist is gone");
+            assert_eq!(error.code, ErrorCode::NotFound);
+        }
+    }
+}
+
+/// A Subsonic server that answers every call with an empty success, and passes on the request lines that add a song.
+async fn subsonic_adds() -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (adds, added) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut request = Vec::new();
+            let mut buffer = [0; 4096];
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                match socket.read(&mut buffer).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&buffer[..read]),
+                }
+            }
+            let request = String::from_utf8_lossy(&request);
+            let line = request.lines().next().unwrap_or_default();
+            if line.contains("songIdToAdd=") {
+                let _ = adds.send(line.to_string());
+            }
+            let body = r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#;
+            let _ = socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+        }
+    });
+    (address, added)
+}
+
+#[tokio::test]
+async fn cli_playlist_add_never_asks_a_server_for_a_track_twice() {
+    let pair = spawn_pair().await;
+    let (address, mut adds) = subsonic_adds().await;
+    let id = pair
+        .local
+        .upsert_source(api::SourceDraft {
+            name: "Navidrome".into(),
+            service: "subsonic".into(),
+            values: vec![api::FieldValue::new("url", &address)],
+            ..Default::default()
+        })
+        .await
+        .expect("add")
+        .id;
+    pair.database
+        .set_server_credentials(&id, Some("secret"), Some("ada"))
+        .await
+        .expect("sign in");
+    pair.local.switch_source(id.clone()).await.expect("switch");
+    let source = config::Source::Server(id);
+    pair.database
+        .set_playlist_tracks(&source, "mix", &[reader::PlaylistEntry::of("held")])
+        .await
+        .expect("seed playlist");
+    let add = |keys: &[&str]| {
+        let command = ctl::PlaylistCommand::Add {
+            id: "mix".into(),
+            keys: keys.iter().map(|key| key.to_string()).collect(),
+        };
+        ctl::execute(&pair.wire, ctl::Command::Playlist { command }, None)
+    };
+
+    assert_eq!(add(&["held"]).await.expect("add")["added"], 0);
+    assert!(adds.try_recv().is_err(), "nothing new to send");
+
+    assert_eq!(add(&["held", "new", "new"]).await.expect("add")["added"], 1);
+    let sent = adds.try_recv().expect("the new track is sent");
+    assert_eq!(sent.matches("songIdToAdd=").count(), 1, "{sent}");
+    assert!(sent.contains("songIdToAdd=new"), "{sent}");
+}
+
+#[tokio::test]
+async fn cli_playlist_play_starts_past_a_blocked_first_track() {
+    let pair = spawn_pair().await;
+    pair.database
+        .set_playlist_tracks(
+            &config::Source::default(),
+            "ai-first",
+            &[reader::PlaylistEntry::of("/lib/seed-0.flac")],
+        )
+        .await
+        .expect("seed playlist");
+    pair.local
+        .edit_config(vec![config::SettingsEdit::Playback(
+            config::PlaybackEdit::BlockAiMusic(true),
+        )])
+        .await
+        .expect("block AI music");
+    ctl::execute(
+        &pair.wire,
+        ctl::Command::Playlist {
+            command: ctl::PlaylistCommand::Play {
+                id: "ai-first".into(),
+                next: false,
+                append: false,
+            },
+        },
+        None,
+    )
+    .await
+    .expect("play");
+    let state = wait_state(&pair.wire, "a track", |state| state.track.is_some()).await;
+    assert_eq!(state.track.unwrap().key, "/lib/seed-0.flac");
+}
+
+#[tokio::test]
+async fn cli_modes_and_favorites_toggle_from_what_the_daemon_holds() {
+    let pair = spawn_pair().await;
+    for api in [&pair.local as &dyn KopuzApi, &pair.wire, &pair.tcp] {
+        let run = |command| ctl::execute(api, command, None);
+        for (mode, expected) in [
+            (Some(ctl::ToggleMode::Off), false),
+            (None, true),
+            (Some(ctl::ToggleMode::Toggle), false),
+        ] {
+            let reply = run(ctl::Command::Shuffle { mode }).await.expect("shuffle");
+            assert_eq!(reply["shuffle"], expected);
+            assert_eq!(api.player_state().await.unwrap().queue.shuffle, expected);
+        }
+        for (mode, expected, label) in [
+            (Some(ctl::RepeatMode::Off), LoopMode::None, "off"),
+            (None, LoopMode::Queue, "queue"),
+            (Some(ctl::RepeatMode::Track), LoopMode::Track, "track"),
+        ] {
+            let reply = run(ctl::Command::Repeat { mode }).await.expect("repeat");
+            assert_eq!(reply["repeat"], label);
+            assert_eq!(api.player_state().await.unwrap().queue.loop_mode, expected);
+        }
+        let key = "/lib/seed-0.flac".to_string();
+        for (unlike, toggle, expected) in [(false, false, true), (false, true, false)] {
+            let reply = run(ctl::Command::Like {
+                key: Some(key.clone()),
+                unlike,
+                toggle,
+            })
+            .await
+            .expect("like");
+            assert_eq!(reply["favorite"], expected);
+            assert_eq!(api.favorites().await.unwrap().refs.contains(&key), expected);
+        }
+        let error = run(ctl::Command::Lyrics {
+            key: None,
+            synced: false,
+        })
+        .await
+        .expect_err("nothing is playing");
+        assert_eq!(error.code, ErrorCode::NotFound);
+    }
+}
+
+/// A status bar that changes the volume the moment it has read the first snapshot.
+struct StatusBar<'a> {
+    api: &'a dyn KopuzApi,
+    volume: f32,
+    line: Vec<u8>,
+    lines: &'a std::sync::Mutex<Vec<String>>,
+}
+
+impl std::io::Write for StatusBar<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.line.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let line = String::from_utf8(std::mem::take(&mut self.line)).unwrap();
+        let first = {
+            let mut lines = self.lines.lock().unwrap();
+            lines.push(line);
+            lines.len() == 1
+        };
+        if first {
+            let change = self.api.player_command(PlayerCommand::SetVolume {
+                volume: self.volume,
+            });
+            tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(change))
+                .expect("volume");
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_watch_misses_nothing_after_its_first_snapshot_and_ends_with_its_reader() {
+    let pair = spawn_pair().await;
+    for (api, volume, percent) in [
+        (&pair.local as &dyn KopuzApi, 0.25, "25.0"),
+        (&pair.wire, 0.5, "50.0"),
+        (&pair.tcp, 0.75, "75.0"),
+    ] {
+        let lines = std::sync::Mutex::new(Vec::new());
+        let bar = StatusBar {
+            api,
+            volume,
+            line: Vec::new(),
+            lines: &lines,
+        };
+        let changed = || {
+            let field = format!("\"volume_percent\":{percent}");
+            let lines = lines.lock().unwrap();
+            lines.iter().any(|line| line.contains(&field))
+        };
+        let limit = Duration::from_secs(5);
+        tokio::time::timeout(limit, ctl::run_watch(api, false, limit, bar, changed))
+            .await
+            .expect("the change reached the reader")
+            .expect("watch");
+        assert!(lines.lock().unwrap()[0].contains("\"event\":\"player_state\""));
     }
 }
 
@@ -2061,13 +2373,16 @@ async fn shelves(api: &dyn KopuzApi) -> (Vec<String>, Vec<String>) {
     (artists, albums)
 }
 
-/// A tag edit files what a rescan of the file would, splits no names, and leaves no emptied album or artist behind.
-#[tokio::test]
-async fn a_tag_edit_files_what_a_rescan_would() {
-    let pair = spawn_pair().await;
+/// A library folder holding one untagged file, scanned: the file and its key.
+async fn one_scanned_file(pair: &Pair, name: &str) -> (std::path::PathBuf, String) {
+    one_scanned(pair, name, &wav_bytes(1)).await
+}
+
+async fn one_scanned(pair: &Pair, name: &str, bytes: &[u8]) -> (std::path::PathBuf, String) {
     let music = pair._dir.path().join("music");
-    std::fs::create_dir_all(&music).expect("music dir");
-    std::fs::write(music.join("one.wav"), wav_bytes(1)).expect("write wav");
+    let file = music.join(name);
+    std::fs::create_dir_all(file.parent().expect("a folder")).expect("music dir");
+    std::fs::write(&file, bytes).expect("write audio");
     pair.wire
         .set_source_settings(
             "local".into(),
@@ -2078,7 +2393,7 @@ async fn a_tag_edit_files_what_a_rescan_would() {
         )
         .await
         .expect("point the library at the temp dir");
-    run_scan(&pair).await;
+    run_scan(pair).await;
     let key = pair
         .wire
         .tracks(TrackFilter::default(), Page::default())
@@ -2086,9 +2401,192 @@ async fn a_tag_edit_files_what_a_rescan_would() {
         .expect("tracks")
         .items
         .into_iter()
-        .find(|track| track.title.contains("one"))
+        .find(|track| track.key.ends_with(name))
         .expect("the scanned file")
         .key;
+    (music.join(name), key)
+}
+
+/// A date only some formats can hold is refused before the file is touched, whichever way it is sent.
+#[tokio::test]
+async fn a_release_date_out_of_shape_never_reaches_the_file() {
+    let pair = spawn_pair().await;
+    let (file, key) = one_scanned_file(&pair, "one.wav").await;
+    let before = std::fs::read(&file).expect("read");
+    for date in ["17.05.2020", "05-2020", "2020-13", "soon"] {
+        let patch = api::TrackMetadataPatch {
+            key: key.clone(),
+            release_date: Some(date.into()),
+            ..Default::default()
+        };
+        let local = pair.local.update_track_metadata(patch.clone()).await;
+        let wire = pair.wire.update_track_metadata(patch).await;
+        for answer in [local, wire] {
+            assert_eq!(
+                answer.err().map(|error| error.code),
+                Some(ErrorCode::InvalidInput),
+                "{date}"
+            );
+        }
+    }
+    assert_eq!(std::fs::read(&file).expect("read"), before);
+}
+
+/// An MP4 file cannot hold the number, and writing it used to clear the one that was there.
+#[tokio::test]
+async fn a_number_an_mp4_cannot_hold_is_refused() {
+    let pair = spawn_pair().await;
+    let tone = include_bytes!("../../reader/src/testdata/tone.m4a");
+    let (file, key) = one_scanned(&pair, "one.m4a", tone).await;
+    let numbered = |number| api::TrackMetadataPatch {
+        key: key.clone(),
+        track_number: Some(number),
+        ..Default::default()
+    };
+    let edited = pair.wire.update_track_metadata(numbered(65_535)).await;
+    assert_eq!(edited.expect("the largest").track_number, Some(65_535));
+
+    let before = std::fs::read(&file).expect("read");
+    let refused = pair.wire.update_track_metadata(numbered(70_000)).await;
+    assert_eq!(
+        refused.err().map(|error| error.code),
+        Some(ErrorCode::InvalidInput)
+    );
+    assert_eq!(std::fs::read(&file).expect("read"), before);
+}
+
+/// A first title ends the guessing from the filename, so the number shown until then is written with it.
+#[tokio::test]
+async fn a_first_title_keeps_the_filename_number() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "03 Inches.wav").await;
+    let edited = pair
+        .wire
+        .update_track_metadata(api::TrackMetadataPatch {
+            key,
+            title: Some("Inches".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("name the track");
+    assert_eq!(edited.track_number, Some(3));
+}
+
+/// The tags a row does not carry read back over both transports, and a blank one is gone.
+#[tokio::test]
+async fn edited_tags_read_back_and_clear() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "one.wav").await;
+    let written = api::TrackTags {
+        album_artist: "Ada; Bob".into(),
+        track_total: Some(12),
+        disc_total: Some(2),
+        composer: "Bach".into(),
+        publisher: "Archiv".into(),
+        isrc: "USRC17607839".into(),
+        comment: "Remastered".into(),
+        release_date: "2020-05".into(),
+    };
+    let patch = api::TrackMetadataPatch {
+        key: key.clone(),
+        album_artist: Some(written.album_artist.clone()),
+        track_total: written.track_total,
+        disc_total: written.disc_total,
+        composer: Some(written.composer.clone()),
+        publisher: Some(written.publisher.clone()),
+        isrc: Some(written.isrc.clone()),
+        comment: Some(written.comment.clone()),
+        release_date: Some(written.release_date.clone()),
+        ..Default::default()
+    };
+    pair.wire.update_track_metadata(patch).await.expect("write");
+    assert_eq!(pair.wire.track_tags(key.clone()).await, Ok(written.clone()));
+    assert_eq!(
+        pair.local.track_tags(key.clone()).await,
+        Ok(written.clone())
+    );
+
+    let patch = api::TrackMetadataPatch {
+        key: key.clone(),
+        comment: Some(String::new()),
+        clear_disc_total: true,
+        ..Default::default()
+    };
+    pair.wire.update_track_metadata(patch).await.expect("clear");
+    let left = api::TrackTags {
+        comment: String::new(),
+        disc_total: None,
+        ..written
+    };
+    assert_eq!(pair.wire.track_tags(key).await, Ok(left));
+}
+
+/// A link made for a song or its album carries only names, and opening it finds and plays the same song.
+#[tokio::test]
+async fn a_share_link_opens_what_it_was_made_for() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "Long Player.wav").await;
+    let album = pair
+        .wire
+        .tracks_by_keys(vec![key.clone()])
+        .await
+        .expect("row")
+        .remove(0)
+        .album_id;
+    // The pair plays from a stub that names an album's songs after it.
+    let album_song = format!("/lib/{album}-0");
+    for (kind, id, plays) in [
+        (api::CatalogItemKind::Track, key.clone(), key),
+        (api::CatalogItemKind::Album, album, album_song),
+    ] {
+        let link = pair.wire.share_link(kind, id.clone()).await.expect("link");
+        assert_eq!(pair.local.share_link(kind, id).await, Ok(link.clone()));
+        assert!(link.starts_with("kopuz://s/1/"), "{link}");
+        pair.wire.open_listen_link(link).await.expect("open");
+        let queue = pair
+            .wire
+            .queue_window(Page::default())
+            .await
+            .expect("queue");
+        assert_eq!(queue.items[0].track.key, plays);
+    }
+    let refused = pair
+        .wire
+        .share_link(api::CatalogItemKind::Playlist, "p".into())
+        .await;
+    assert_eq!(
+        refused.err().map(|error| error.code),
+        Some(ErrorCode::InvalidInput)
+    );
+}
+
+/// Clearing a number read off the filename has to outlive the next scan.
+#[tokio::test]
+async fn a_cleared_filename_number_stays_cleared() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "03 Inches.wav").await;
+    let rows = pair.wire.tracks_by_keys(vec![key.clone()]).await;
+    assert_eq!(rows.expect("row")[0].track_number, Some(3));
+    let edited = pair
+        .wire
+        .update_track_metadata(api::TrackMetadataPatch {
+            key: key.clone(),
+            clear_track_number: true,
+            ..Default::default()
+        })
+        .await
+        .expect("clear the number");
+    assert_eq!(edited.track_number, None);
+    run_scan(&pair).await;
+    let rows = pair.wire.tracks_by_keys(vec![key]).await.expect("row");
+    assert_eq!(rows[0].track_number, None);
+}
+
+/// A tag edit files what a rescan of the file would, splits no names, and leaves no emptied album or artist behind.
+#[tokio::test]
+async fn a_tag_edit_files_what_a_rescan_would() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "one.wav").await;
 
     pair.wire
         .update_track_metadata(api::TrackMetadataPatch {
@@ -2112,6 +2610,243 @@ async fn a_tag_edit_files_what_a_rescan_would() {
         shelves(&pair.local).await,
         edited,
         "a rescan of the edited file files the same"
+    );
+}
+
+/// Two releases under one title and album artist, told apart by their folders, stay two when a track is edited.
+#[tokio::test]
+async fn a_comment_edit_leaves_the_track_on_its_album() {
+    let pair = spawn_pair().await;
+    let mut keys = Vec::new();
+    for name in ["first/one.wav", "second/one.wav"] {
+        let (_, key) = one_scanned_file(&pair, name).await;
+        let patch = api::TrackMetadataPatch {
+            key: key.clone(),
+            title: Some("One".into()),
+            album: Some("Hits".into()),
+            album_artist: Some("Ada".into()),
+            track_number: Some(1),
+            ..Default::default()
+        };
+        pair.wire.update_track_metadata(patch).await.expect("tag");
+        keys.push(key);
+    }
+    let albums = || async {
+        let rows = pair.wire.tracks_by_keys(keys.clone()).await.expect("rows");
+        let ids: Vec<String> = rows.into_iter().map(|row| row.album_id).collect();
+        (ids, shelves(&pair.local).await.1)
+    };
+    let edited = albums().await;
+    assert_eq!(edited.1, ["Hits", "Hits"], "the clash is found by the edit");
+    run_scan(&pair).await;
+    assert_eq!(albums().await, edited, "and a scan agrees");
+
+    let patch = api::TrackMetadataPatch {
+        key: keys[0].clone(),
+        comment: Some("Remastered".into()),
+        ..Default::default()
+    };
+    pair.wire.update_track_metadata(patch).await.expect("note");
+    assert_eq!(albums().await, edited);
+}
+
+/// The albums `keys` are filed on, as (id, title, artist).
+async fn filed(pair: &Pair, keys: &[String]) -> Vec<(String, String, String)> {
+    let rows = pair.wire.tracks_by_keys(keys.to_vec()).await.expect("rows");
+    let page = pair
+        .wire
+        .albums(api::AlbumQuery::default(), Page::default())
+        .await
+        .expect("albums");
+    rows.into_iter()
+        .map(|row| {
+            let mut albums = page.albums.iter();
+            let album = albums.find(|album| album.id == row.album_id).expect("row");
+            (row.album_id, album.title.clone(), album.artist.clone())
+        })
+        .collect()
+}
+
+/// The library remembers only the album a folder's files share, and an edit has to go by what each file says.
+#[tokio::test]
+async fn an_album_artist_changed_track_by_track_moves_the_album() {
+    let pair = spawn_pair().await;
+    let mut keys = Vec::new();
+    for number in 1..=4 {
+        let (_, key) = one_scanned_file(&pair, &format!("mix/{number}.wav")).await;
+        let patch = api::TrackMetadataPatch {
+            key: key.clone(),
+            title: Some(format!("Song {number}")),
+            artist: Some("Cid".into()),
+            album: Some("Mix".into()),
+            track_number: Some(number),
+            ..Default::default()
+        };
+        pair.wire.update_track_metadata(patch).await.expect("tag");
+        keys.push(key);
+    }
+    let various = reader::VARIOUS_ARTISTS;
+    let steps = [
+        // Files with no album artist follow the one that has it, typing mistake and all.
+        (0, "Anna", "Anna"),
+        (0, "Ana", "Ana"),
+        (0, "", "Cid"),
+        (0, "Ana", "Ana"),
+        (1, "Ana", "Ana"),
+        (2, "Ana", "Ana"),
+        (3, "Ana", "Ana"),
+        (0, "Bob", "Ana"),
+        (1, "Bob", various),
+        (2, "Bob", "Bob"),
+        (3, "Bob", "Bob"),
+    ];
+    for (track, typed, credit) in steps {
+        let patch = api::TrackMetadataPatch {
+            key: keys[track].clone(),
+            album_artist: Some(typed.into()),
+            ..Default::default()
+        };
+        pair.wire.update_track_metadata(patch).await.expect("edit");
+        let albums = filed(&pair, &keys).await;
+        assert!(albums.iter().all(|album| *album == albums[0]), "{albums:?}");
+        assert_eq!(albums[0].2, credit, "track {track} by {typed:?}");
+        assert_eq!(shelves(&pair.local).await.1, ["Mix"]);
+    }
+    let edited = (filed(&pair, &keys).await, shelves(&pair.local).await);
+    run_scan(&pair).await;
+    assert_eq!(
+        (filed(&pair, &keys).await, shelves(&pair.local).await),
+        edited,
+        "a rescan files the same"
+    );
+}
+
+/// An album credited to several artists takes the name of the one left when the others move away.
+#[tokio::test]
+async fn the_album_a_track_leaves_is_credited_anew() {
+    let pair = spawn_pair().await;
+    let mut keys = Vec::new();
+    for artist in ["Ana", "Bo"] {
+        let (_, key) = one_scanned_file(&pair, &format!("mix/{artist}.wav")).await;
+        let patch = api::TrackMetadataPatch {
+            key: key.clone(),
+            artist: Some(artist.into()),
+            album: Some("Mix".into()),
+            ..Default::default()
+        };
+        pair.wire.update_track_metadata(patch).await.expect("tag");
+        keys.push(key);
+    }
+    assert_eq!(filed(&pair, &keys).await[0].2, reader::VARIOUS_ARTISTS);
+    let patch = api::TrackMetadataPatch {
+        key: keys[1].clone(),
+        album: Some("Solo".into()),
+        ..Default::default()
+    };
+    pair.wire.update_track_metadata(patch).await.expect("move");
+    let edited = filed(&pair, &keys).await;
+    assert_eq!((&*edited[0].2, &*edited[1].2), ("Ana", "Bo"));
+    run_scan(&pair).await;
+    assert_eq!(filed(&pair, &keys).await, edited);
+}
+
+/// A `size` pixel square PNG.
+fn png(size: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(size, size)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .expect("encode");
+    bytes.into_inner()
+}
+
+/// The picture a track shows follows its file through an edit and a scan, and its neighbours keep theirs.
+#[tokio::test]
+async fn an_edited_cover_is_the_one_shown() {
+    let pair = spawn_pair().await;
+    let mut keys = Vec::new();
+    for name in ["album/one.wav", "album/two.wav"] {
+        let (_, key) = one_scanned_file(&pair, name).await;
+        keys.push(key);
+    }
+    let shown = |key: &str| {
+        let key = key.to_string();
+        async {
+            let rows = pair.wire.tracks_by_keys(vec![key]).await.expect("row");
+            let artwork = rows[0].artwork.clone()?;
+            Some(
+                pair.wire
+                    .artwork(api::ArtworkRequest {
+                        target: artwork.target,
+                        hq: true,
+                    })
+                    .await
+                    .expect("bytes")
+                    .bytes,
+            )
+        }
+    };
+    let edit = |key: &str, cover| {
+        let patch = api::TrackMetadataPatch {
+            key: key.to_string(),
+            cover,
+            ..Default::default()
+        };
+        async { pair.wire.update_track_metadata(patch).await.expect("edit") }
+    };
+    let (first, second, third) = (png(8), png(9), png(10));
+
+    edit(&keys[0], api::ArtworkChange::Set(first.clone())).await;
+    assert_eq!(shown(&keys[0]).await.as_ref(), Some(&first));
+    assert_eq!(
+        shown(&keys[1]).await.as_ref(),
+        Some(&first),
+        "the album's cover is its first file's"
+    );
+    let before = edit(&keys[1], api::ArtworkChange::Set(second.clone())).await;
+    let after = edit(&keys[1], api::ArtworkChange::Set(third.clone())).await;
+    assert_ne!(before.artwork, after.artwork, "a new version to fetch");
+    run_scan(&pair).await;
+    assert_eq!(shown(&keys[0]).await.as_ref(), Some(&first));
+    assert_eq!(shown(&keys[1]).await.as_ref(), Some(&third));
+
+    let album = pair.wire.tracks_by_keys(keys.clone()).await.expect("rows")[0]
+        .album_id
+        .clone();
+    let upload = api::ArtworkUpload {
+        target: api::ArtworkTarget::Album(album.clone()),
+        content_type: "image/png".into(),
+        bytes: png(11),
+    };
+    pair.wire.upload_artwork(upload).await.expect("album cover");
+    assert_eq!(
+        shown(&keys[0]).await.as_ref(),
+        Some(&first),
+        "a cover chosen for the album leaves the track's own on disk"
+    );
+    let target = api::ArtworkTarget::Album(album);
+    pair.wire.remove_artwork(target).await.expect("no cover");
+    edit(&keys[0], api::ArtworkChange::Set(first.clone())).await;
+
+    edit(&keys[1], api::ArtworkChange::Remove).await;
+    assert_eq!(shown(&keys[1]).await.as_ref(), Some(&first));
+    edit(&keys[0], api::ArtworkChange::Remove).await;
+    run_scan(&pair).await;
+    assert_eq!(shown(&keys[0]).await, None);
+    assert_eq!(shown(&keys[1]).await, None);
+
+    edit(&keys[0], api::ArtworkChange::Set(first.clone())).await;
+    let patch = api::TrackMetadataPatch {
+        key: keys[0].clone(),
+        album: Some("Elsewhere".into()),
+        ..Default::default()
+    };
+    pair.wire.update_track_metadata(patch).await.expect("move");
+    edit(&keys[0], api::ArtworkChange::Set(second.clone())).await;
+    assert_eq!(shown(&keys[0]).await.as_ref(), Some(&second));
+    assert_eq!(
+        shown(&keys[1]).await.as_ref(),
+        Some(&first),
+        "the album it left still has its cover"
     );
 }
 
@@ -2185,7 +2920,9 @@ async fn the_tcp_transport_serves_a_client_without_a_token() {
     let pair = spawn_pair().await;
 
     let over_socket = pair.wire.player_state().await.expect("socket");
-    let over_tcp = pair.tcp.player_state().await.expect("tcp without a token");
+    let mut over_tcp = pair.tcp.player_state().await.expect("tcp without a token");
+    // Each snapshot carries the clock of its own read.
+    over_tcp.now_ms = over_socket.now_ms;
     assert_eq!(over_socket, over_tcp);
 }
 
@@ -2813,6 +3550,53 @@ async fn an_m3u_import_over_the_wire_keeps_the_songs_the_library_has() {
             "/lib/seed-0.flac".to_string()
         ]
     );
+}
+
+#[tokio::test]
+async fn an_m3u_is_found_over_the_wire_without_making_a_playlist() {
+    let pair = spawn_pair().await;
+    let before = pair.local.playlists().await.expect("catalog");
+    let found = pair
+        .wire
+        .find_files(api::FileList::Playlist {
+            m3u: "#EXTM3U\nseed-1.flac\n/old/gone.flac\n/old/music/seed-0.flac\n".into(),
+            base_dir: Some("/lib".into()),
+        })
+        .await
+        .expect("find over the wire");
+    let keys: Vec<&str> = found
+        .tracks
+        .iter()
+        .map(|track| track.key.as_str())
+        .collect();
+    assert_eq!(keys, ["/lib/seed-1.flac", "/lib/seed-0.flac"]);
+    assert_eq!(found.missing, ["/old/gone.flac"]);
+    assert_eq!(pair.local.playlists().await.expect("catalog"), before);
+}
+
+#[tokio::test]
+async fn paths_are_found_in_order_and_the_ones_that_are_not_are_named() {
+    let pair = spawn_pair().await;
+    let found = pair
+        .wire
+        .find_files(api::FileList::Paths(vec![
+            "/lib/seed-1.flac".into(),
+            "/nowhere/gone.mp3".into(),
+            "/lib/seed-0.flac".into(),
+            "/lib/seed-1.flac".into(),
+        ]))
+        .await
+        .expect("find over the wire");
+    let keys: Vec<&str> = found
+        .tracks
+        .iter()
+        .map(|track| track.key.as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        ["/lib/seed-1.flac", "/lib/seed-0.flac", "/lib/seed-1.flac"]
+    );
+    assert_eq!(found.missing, ["/nowhere/gone.mp3"]);
 }
 
 #[tokio::test]
@@ -4152,19 +4936,44 @@ async fn integrations_agree_across_transports_and_carry_no_secret() {
         listenbrainz.fields
     );
 
-    let updated = pair
+    let refused = pair
         .wire
         .set_integration_settings(
             "listenbrainz".to_string(),
             vec![api::FieldValue::new("token", "a-key-nobody-should-see")],
         )
         .await
-        .expect("set settings");
-    let rendered = format!("{updated:?}");
+        .expect_err("no such token");
+    assert_eq!(refused.reason, Some(api::ErrorReason::CredentialRejected));
+    let rendered = format!("{refused:?}");
     assert!(
         !rendered.contains("a-key-nobody-should-see"),
         "no response may carry the secret: {rendered}"
     );
+
+    pair.credentials
+        .update(|held| held.musicbrainz_token = "a-key-nobody-should-see".into())
+        .await
+        .expect("store a token");
+    for api in [&pair.local as &dyn KopuzApi, &pair.wire] {
+        let integrations = api.integrations().await.expect("integrations");
+        let listenbrainz = integrations
+            .iter()
+            .find(|integration| integration.id == "listenbrainz")
+            .expect("ListenBrainz is offered");
+        assert!(listenbrainz.configured);
+        assert!(
+            listenbrainz
+                .fields
+                .iter()
+                .all(|field| field.value.is_none())
+        );
+        let rendered = format!("{integrations:?}");
+        assert!(
+            !rendered.contains("a-key-nobody-should-see"),
+            "nor may the list of integrations: {rendered}"
+        );
+    }
     let settings = format!("{:?}", pair.wire.config().await.expect("wire view"));
     assert!(
         !settings.contains("a-key-nobody-should-see"),

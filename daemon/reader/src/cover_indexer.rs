@@ -1,8 +1,8 @@
-use crate::metadata::extract_embedded_cover;
+use crate::metadata::{extract_embedded_cover, read_tagged};
 use crate::models::Library;
 use crate::utils::{find_folder_cover, save_cover};
+use lofty::config::ParseOptions;
 use lofty::file::TaggedFileExt;
-use lofty::probe::Probe;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -108,8 +108,13 @@ pub async fn index_local_covers(
     report
 }
 
-fn resolve_local_cover(track_path: &Path, album_id: &str, cover_cache: &Path) -> Option<PathBuf> {
-    if let Ok(tagged) = Probe::open(track_path).and_then(Probe::read) {
+/// An album's cover read from one of its tracks: the picture in the file, else one beside it.
+pub fn resolve_local_cover(
+    track_path: &Path,
+    album_id: &str,
+    cover_cache: &Path,
+) -> Option<PathBuf> {
+    if let Ok(tagged) = read_tagged(track_path, ParseOptions::new()) {
         let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
         if let Some(picture) = extract_embedded_cover(&tagged, tag) {
             let extension = picture.mime_type().and_then(|mime_type| mime_type.ext());

@@ -159,6 +159,12 @@ fn device_display_name(device: &OnlineDevice) -> String {
     }
 }
 
+/// The track's cover, when anyone may fetch it; a server's own covers carry its credentials in their URL.
+fn public_cover(server: Option<&config::MusicServer>, track: &Track) -> Option<String> {
+    let cover = server::cover::track(server, track, 512)?;
+    discord_presence::cover_art::is_public_image(cover.as_ref()).then(|| cover.as_ref().to_string())
+}
+
 async fn snapshot_from_player_state(
     state: &PlayerState,
     sources: &server::sources::Sources,
@@ -200,9 +206,7 @@ async fn snapshot_from_player_state(
                 plays: t.plays.clone(),
                 counterpart: None,
             });
-            let cover_url = server::cover::track(sources.server.as_ref(), &synth, 512)
-                .map(|cover| cover.as_ref().to_string())
-                .filter(|url| url.starts_with("http://") || url.starts_with("https://"));
+            let cover_url = public_cover(sources.server.as_ref(), &synth);
             Some(HubTrackSummary {
                 key: t.key.clone(),
                 service,
@@ -2105,7 +2109,7 @@ mod tests {
                 service: MusicService::YtMusic,
                 item_id: "vid-123".into(),
             },
-            cover: Some("https://example.com/thumb.jpg".into()),
+            cover: Some("https://i.ytimg.com/vi/vid-123/hqdefault.jpg".into()),
             album_id: String::new(),
             title: "Hacking to the Gate".into(),
             artist: "Kanako Ito".into(),
@@ -2207,7 +2211,7 @@ mod tests {
             snapshot_from_player_state(&session.state(), &session.sources(), &library, 0).await;
         assert_eq!(
             snap.track.as_ref().and_then(|t| t.cover_url.as_deref()),
-            Some("https://example.com/thumb.jpg")
+            Some("https://i.ytimg.com/vi/vid-123/hqdefault.jpg")
         );
 
         sink.select_device(Some("hub:device-idle".into()))
@@ -2240,6 +2244,33 @@ mod tests {
         assert!(saw_load, "expected LoadTrack handoff to idle peer");
 
         sink.select_device(None).await.expect("deselect");
+    }
+
+    #[test]
+    fn a_cover_signed_with_the_servers_credentials_is_not_shared() {
+        for (service, cover) in [
+            (MusicService::Subsonic, "subsonic:song-1"),
+            (MusicService::Jellyfin, "jellyfin:song-1:tag"),
+            (MusicService::Plex, "plex:/library/metadata/1/thumb/2"),
+        ] {
+            let server = config::MusicServer {
+                url: "https://music.example.com".into(),
+                service,
+                access_token: Some("SECRET".into()),
+                user_id: Some("alice".into()),
+                ..Default::default()
+            };
+            let track = Track {
+                id: TrackId::Server {
+                    service,
+                    item_id: "song-1".into(),
+                },
+                cover: Some(cover.into()),
+                ..crate::session::tests::test_track(&"song-1".to_string())
+            };
+            assert!(server::cover::track(Some(&server), &track, 512).is_some());
+            assert_eq!(public_cover(Some(&server), &track), None, "{service:?}");
+        }
     }
 
     #[test]

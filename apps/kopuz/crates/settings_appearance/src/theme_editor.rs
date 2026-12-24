@@ -274,7 +274,7 @@ impl ThemeEditor {
             prompt: None,
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
+            let Some(paths) = store::picked(picked, cx).await else {
                 return;
             };
             let Some(path) = paths.into_iter().next() else {
@@ -454,7 +454,7 @@ impl ThemeEditor {
         );
         let chosen = cx.prompt_for_new_path(&home, Some(&file));
         cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(path))) = chosen.await else {
+            let Some(path) = store::picked(chosen, cx).await else {
                 return;
             };
             let written = std::fs::write(&path, text);
@@ -474,7 +474,7 @@ impl ThemeEditor {
             prompt: None,
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
+            let Some(paths) = store::picked(picked, cx).await else {
                 return;
             };
             let Some(path) = paths.into_iter().next() else {

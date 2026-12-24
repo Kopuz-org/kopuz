@@ -87,7 +87,7 @@ impl LoginForm {
             server_id: String::new(),
             service: SharedString::default(),
             username: cx.new(|cx| InputState::new(window, cx)),
-            password: cx.new(|cx| InputState::new(window, cx)),
+            password: cx.new(|cx| InputState::new(window, cx).masked(true)),
             username_problem: None,
             password_problem: None,
             error: None,

@@ -13,6 +13,7 @@ mod debounce;
 pub mod deep_link;
 mod downloads;
 mod favorites;
+mod file_dialog;
 mod for_you;
 mod freeze;
 mod hub;
@@ -30,7 +31,6 @@ mod playing;
 mod playlist_io;
 mod playlists;
 pub mod plugin_actions;
-pub mod prefetch;
 mod query;
 mod queue;
 mod settings_filter;
@@ -50,7 +50,7 @@ pub use artwork::{
     prefetch_artwork,
 };
 pub use artwork_edit::{content_type_for, pick_and_upload, pick_image, remove_artwork};
-pub use backdrop::{blurred_backdrop, is_gif_source, resolve_backdrop};
+pub use backdrop::{blurred_backdrop, is_gif_source, resolve_backdrop, stop_gif_backdrop};
 pub use catalog_cache::{Cached, CatalogCache, Ticket};
 pub use catalog_marks::CatalogMarks;
 pub use chrome::{
@@ -60,6 +60,7 @@ pub use config::{ConfigModel, lock_cause};
 pub use debounce::Debounce;
 pub use downloads::{BatchFinished, DownloadItem, DownloadsModel, ItemState, Offline};
 pub use favorites::FavoritesModel;
+pub use file_dialog::picked;
 pub use for_you::{ForYouModel, ForYouState};
 pub use freeze::Freeze;
 pub use hub::HubModel;
@@ -84,7 +85,7 @@ pub use playlist_io::{
 };
 pub use playlists::PlaylistsModel;
 pub use query::{FirstRead, Query};
-pub use queue::{QueueModel, QueueSummary};
+pub use queue::{QueueModel, QueuePlace, QueueSummary, Removal};
 pub use settings_filter::SettingsFilter;
 pub use settings_section::{SettingsSection, ask_settings_section};
 pub use setup::{Decision, SetupModel};
@@ -107,6 +108,12 @@ pub(crate) fn notify<T: 'static>(cx: &mut gpui_kit::Context<T>) {
 /// How the app is meant to look, for a view that only reads it.
 pub fn layout(cx: &App) -> &Layout {
     LayoutModel::global(cx).read(cx).get()
+}
+
+/// Whether the battery saver pauses idle animation now.
+pub fn is_idle_throttled(window: &gpui_kit::Window, cx: &App) -> bool {
+    layout(cx).interface.battery_saver
+        && (!window.is_window_active() || !PlayerModel::global(cx).read(cx).is_playing())
 }
 
 /// Every row of a listing, the way the Dioxus frontend asks for "all".

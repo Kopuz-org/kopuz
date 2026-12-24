@@ -105,6 +105,15 @@ impl PcmCodec {
             Self::S32Le => "pcm_s32le",
         }
     }
+
+    /// Cap on the decoded WAV, so a small compressed file cannot exhaust temp storage.
+    const fn max_wav_bytes(self) -> u64 {
+        match self {
+            Self::F32Le => 1024 * 1024 * 1024,
+            // A 32-bit FLAC plays no other way, so it gets all a RIFF header can count.
+            Self::S32Le => u32::MAX as u64,
+        }
+    }
 }
 
 fn resolve_ffmpeg() -> Option<PathBuf> {
@@ -219,9 +228,6 @@ fn drain_stderr(mut stderr: impl Read) -> Vec<u8> {
     kept
 }
 
-/// Cap decoded 32-bit float PCM WAV output so a small compressed file cannot exhaust temp storage.
-const MAX_WAV_BYTES: u64 = 1024 * 1024 * 1024;
-
 /// Transcode a seekable media source to a temporary 32-bit float PCM WAV file.
 ///
 /// The input is spooled to a private temp file rather than piped, because some
@@ -232,14 +238,25 @@ pub(crate) fn transcode_to_wav(
     mut source: Box<dyn MediaSource>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Box<dyn MediaSource>, Hint), FallbackError> {
-    transcode_to_wav_with_codec(&mut *source, PcmCodec::F32Le, cancelled)
+    transcode_to_wav_with_codec(&mut *source, PcmCodec::F32Le, None, cancelled)
 }
 
+/// `expected_len` is the size the WAV should come to, so one over the cap is refused before converting it.
 pub(crate) fn transcode_to_wav_with_codec(
     source: &mut dyn MediaSource,
     pcm_codec: PcmCodec,
+    expected_len: Option<u64>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Box<dyn MediaSource>, Hint), FallbackError> {
+    let max_wav_bytes = pcm_codec.max_wav_bytes();
+    let over_cap = || {
+        FallbackError::Failed(format!(
+            "decoded wav exceeds the {max_wav_bytes}-byte ffmpeg fallback limit"
+        ))
+    };
+    if expected_len.is_some_and(|len| len > max_wav_bytes) {
+        return Err(over_cap());
+    }
     if !source.is_seekable() {
         return Err(FallbackError::Failed(
             "source is not seekable for ffmpeg fallback".to_string(),
@@ -321,13 +338,11 @@ pub(crate) fn transcode_to_wav_with_codec(
                 MAX_TRANSCODE_TIME.as_secs()
             )));
         }
-        if std::fs::metadata(&guard.0).is_ok_and(|meta| meta.len() > MAX_WAV_BYTES) {
+        if std::fs::metadata(&guard.0).is_ok_and(|meta| meta.len() > max_wav_bytes) {
             let _ = child.kill();
             let _ = child.wait();
             join_stderr(stderr);
-            return Err(FallbackError::Failed(format!(
-                "decoded wav exceeded the {MAX_WAV_BYTES}-byte ffmpeg fallback limit"
-            )));
+            return Err(over_cap());
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -341,10 +356,8 @@ pub(crate) fn transcode_to_wav_with_codec(
         }
     };
     let stderr = join_stderr(stderr);
-    if std::fs::metadata(&guard.0).is_ok_and(|meta| meta.len() > MAX_WAV_BYTES) {
-        return Err(FallbackError::Failed(format!(
-            "decoded wav exceeded the {MAX_WAV_BYTES}-byte ffmpeg fallback limit"
-        )));
+    if std::fs::metadata(&guard.0).is_ok_and(|meta| meta.len() > max_wav_bytes) {
+        return Err(over_cap());
     }
     drop(input);
 
@@ -460,6 +473,22 @@ mod tests {
             .err()
             .expect("cancelled conversion should fail");
         assert!(matches!(err, FallbackError::Cancelled));
+    }
+
+    #[test]
+    fn a_wav_expected_over_the_cap_is_refused_before_reading_the_source() {
+        let mut source = io::Cursor::new(vec![0u8; 16]);
+        source.set_position(8);
+        let err = transcode_to_wav_with_codec(
+            &mut source,
+            PcmCodec::F32Le,
+            Some(PcmCodec::F32Le.max_wav_bytes() + 1),
+            &|| false,
+        )
+        .err()
+        .expect("too long");
+        assert!(matches!(err, FallbackError::Failed(_)));
+        assert_eq!(source.position(), 8);
     }
 
     #[test]

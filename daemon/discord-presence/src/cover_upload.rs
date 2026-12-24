@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -16,22 +16,23 @@ use crate::cover_art::USER_AGENT;
 /// Discord draws the large image at 300 px or less.
 const MAX_EDGE: u32 = 512;
 const LITTERBOX: &str = "https://litterbox.catbox.moe/resources/internals/api.php";
-const POMF_LAIN_LA: &str = "https://pomf.lain.la/upload.php";
 const TMPFILES: &str = "https://tmpfiles.org/api/v1/upload";
+/// Discord refuses the whole card over a longer image link.
+const MAX_LINK_CHARS: usize = 300;
 const UPLOAD_META_KIND: &str = "discord_uploaded_cover";
 /// tmpfiles.org keeps uploads for an hour and Litterbox for a day, so reuse
 /// stays safely shorter than the shortest-lived built-in host.
 const REUSE_FOR_SECS: u64 = 45 * 60;
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(10);
 /// A host that failed is tried last for this long.
 const FAILED_HOST_COOLDOWN: Duration = Duration::from_secs(15 * 60);
 
-static FAILED_HOSTS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+static FAILED_HOSTS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UploadHost<'a> {
     Custom(&'a str),
     Litterbox,
-    PomfLainLa,
     TmpFiles,
 }
 
@@ -40,7 +41,6 @@ impl UploadHost<'_> {
         match self {
             Self::Custom(url) => url,
             Self::Litterbox => "litterbox",
-            Self::PomfLainLa => "pomf.lain.la",
             Self::TmpFiles => "tmpfiles.org",
         }
     }
@@ -104,17 +104,10 @@ pub fn validate_custom_servers(raw: &str) -> Result<(), String> {
 }
 
 /// The cover's public URL, uploaded now or reused from a recent upload; `None`
-/// when the file carries no picture or no host took it.
-pub async fn uploaded_cover_url(path: &Path) -> Option<String> {
-    uploaded_cover_url_with_server(path, None).await
-}
-
-/// Like [`uploaded_cover_url`], trying any comma- or whitespace-separated
-/// `custom_servers` in order before the built-in temporary hosts.
-pub async fn uploaded_cover_url_with_server(
-    path: &Path,
-    custom_servers: Option<&str>,
-) -> Option<String> {
+/// when the file carries no picture or no host took it. Any comma- or
+/// whitespace-separated `custom_servers` are tried in order before the built-in
+/// temporary hosts.
+pub async fn uploaded_cover_url(path: &Path, custom_servers: Option<&str>) -> Option<String> {
     let custom = clean_servers(custom_servers);
     let base_key = cache_key(path)?;
     let key = if custom.is_empty() {
@@ -137,13 +130,7 @@ pub async fn uploaded_cover_url_with_server(
 /// The public URL of a cover whose bytes the caller already fetched (from a
 /// media server, say), uploaded now or reused from a recent upload. `cover_key`
 /// names the picture stably -- never a signed URL, whose salt changes per call.
-pub async fn uploaded_cover_url_for_bytes(cover_key: &str, bytes: Vec<u8>) -> Option<String> {
-    uploaded_cover_url_for_bytes_with_server(cover_key, bytes, None).await
-}
-
-/// Like [`uploaded_cover_url_for_bytes`], trying any comma- or
-/// whitespace-separated `custom_servers` in order before the built-in hosts.
-pub async fn uploaded_cover_url_for_bytes_with_server(
+pub async fn uploaded_cover_url_for_bytes(
     cover_key: &str,
     bytes: Vec<u8>,
     custom_servers: Option<&str>,
@@ -237,14 +224,8 @@ fn content_file_name(bytes: &[u8]) -> String {
     format!("art-{hash:016x}.jpg")
 }
 
-fn failed_hosts_map() -> &'static Mutex<HashMap<String, Instant>> {
-    FAILED_HOSTS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 fn record_host_result(host_id: &str, ok: bool) {
-    let mut guard = failed_hosts_map()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner());
+    let mut guard = FAILED_HOSTS.lock().unwrap_or_else(|err| err.into_inner());
     let now = Instant::now();
     guard.retain(|_, failed_at| now.saturating_duration_since(*failed_at) < FAILED_HOST_COOLDOWN);
     if ok {
@@ -254,30 +235,19 @@ fn record_host_result(host_id: &str, ok: bool) {
     }
 }
 
+/// `hosts` in their own order, with those that failed lately last.
 fn order_hosts<'a>(
     hosts: &[UploadHost<'a>],
     failed: &HashMap<String, Instant>,
     now: Instant,
 ) -> Vec<UploadHost<'a>> {
-    let mut custom_healthy = Vec::new();
-    let mut custom_cooling = Vec::new();
-    let mut builtin_healthy = Vec::new();
-    let mut builtin_cooling = Vec::new();
-    for &host in hosts {
-        let on_cooldown = failed
+    let mut ordered = hosts.to_vec();
+    ordered.sort_by_key(|host| {
+        failed
             .get(host.id())
-            .is_some_and(|at| now.saturating_duration_since(*at) < FAILED_HOST_COOLDOWN);
-        match (matches!(host, UploadHost::Custom(_)), on_cooldown) {
-            (true, false) => custom_healthy.push(host),
-            (true, true) => custom_cooling.push(host),
-            (false, false) => builtin_healthy.push(host),
-            (false, true) => builtin_cooling.push(host),
-        }
-    }
-    custom_healthy.extend(custom_cooling);
-    custom_healthy.extend(builtin_healthy);
-    custom_healthy.extend(builtin_cooling);
-    custom_healthy
+            .is_some_and(|at| now.saturating_duration_since(*at) < FAILED_HOST_COOLDOWN)
+    });
+    ordered
 }
 
 async fn upload(jpeg: Vec<u8>, custom_servers: &[&str]) -> Option<String> {
@@ -298,16 +268,10 @@ async fn upload(jpeg: Vec<u8>, custom_servers: &[&str]) -> Option<String> {
         .copied()
         .map(UploadHost::Custom)
         .collect();
-    hosts.extend([
-        UploadHost::Litterbox,
-        UploadHost::PomfLainLa,
-        UploadHost::TmpFiles,
-    ]);
+    hosts.extend([UploadHost::Litterbox, UploadHost::TmpFiles]);
 
     let ordered = {
-        let guard = failed_hosts_map()
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let guard = FAILED_HOSTS.lock().unwrap_or_else(|err| err.into_inner());
         order_hosts(&hosts, &guard, Instant::now())
     };
 
@@ -316,7 +280,6 @@ async fn upload(jpeg: Vec<u8>, custom_servers: &[&str]) -> Option<String> {
         let result = match host {
             UploadHost::Custom(endpoint) => custom_upload(&custom_client, endpoint, &jpeg).await,
             UploadHost::Litterbox => litterbox(&client, &jpeg).await,
-            UploadHost::PomfLainLa => pomf_lain_la(&client, &jpeg).await,
             UploadHost::TmpFiles => tmpfiles(&client, &jpeg).await,
         };
         match result {
@@ -389,28 +352,17 @@ async fn verify_image_url(client: &reqwest::Client, url: &str) -> Result<(), Str
     if !is_safe_public_http_url(url) {
         return Err("uploaded link is not a public http(s) URL".into());
     }
-    let verify_client = utils::http::guarded_builder(Some(std::sync::Arc::new(PublicOnly)))
-        .user_agent(USER_AGENT)
-        .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 3 {
-                return attempt.error("too many redirects");
-            }
-            if !is_safe_public_http_url(attempt.url().as_str()) {
-                return attempt.error("redirect to non-public host refused");
-            }
-            attempt.follow()
-        }))
-        .build()
-        .unwrap_or_else(|_| client.clone());
-    let head = verify_client
+    let head = client
         .head(url)
+        .timeout(VERIFY_TIMEOUT)
         .send()
         .await
         .map_err(|error| error.without_url().to_string())?;
-    let resp = if matches!(head.status().as_u16(), 405 | 501) {
-        verify_client
+    // Some hosts refuse HEAD, with whatever status, yet serve the picture.
+    let resp = if !head.status().is_success() {
+        client
             .get(url)
+            .timeout(VERIFY_TIMEOUT)
             .header(reqwest::header::RANGE, "bytes=0-0")
             .send()
             .await
@@ -435,34 +387,18 @@ async fn verify_image_url(client: &reqwest::Client, url: &str) -> Result<(), Str
 }
 
 fn extract_uploaded_url(answer: &str) -> Result<String, String> {
-    if let Ok(url) = public_url(answer) {
-        return Ok(tmpfiles_direct_url(&url));
-    }
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(answer) {
-        if let Some(url) = json.get("url").and_then(|v| v.as_str()) {
-            return public_url(url.trim()).map(|u| tmpfiles_direct_url(&u));
-        }
-        if let Some(url) = json
-            .get("data")
-            .and_then(|data| data.get("url").or_else(|| data.get("link")))
-            .and_then(|v| v.as_str())
-        {
-            return public_url(&tmpfiles_direct_url(url.trim()));
-        }
-        if let Some(url) = json
-            .get("files")
-            .and_then(|v| v.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|entry| entry.get("url"))
-            .and_then(|v| v.as_str())
-        {
-            return public_url(url.trim()).map(|u| tmpfiles_direct_url(&u));
-        }
-    }
-    Err(format!(
-        "not an image URL: {}",
-        answer.chars().take(80).collect::<String>()
-    ))
+    let json = serde_json::from_str::<serde_json::Value>(answer).ok();
+    let named = json.as_ref().and_then(|json| {
+        ["/url", "/data/url", "/data/link", "/files/0/url"]
+            .iter()
+            .find_map(|at| json.pointer(at)?.as_str())
+    });
+    let url = tmpfiles_direct_url(named.unwrap_or(answer).trim());
+    // A site behind a TLS proxy may still name its links http://, so the https:// one is tried.
+    public_url(&match url.strip_prefix("http://") {
+        Some(rest) => format!("https://{rest}"),
+        None => url,
+    })
 }
 
 /// tmpfiles.org returns a landing page URL (`https://tmpfiles.org/<id>/<name>`);
@@ -504,38 +440,6 @@ async fn litterbox(client: &reqwest::Client, jpeg: &[u8]) -> Result<String, Stri
 }
 
 #[derive(Deserialize)]
-struct PomfResponse {
-    #[serde(default)]
-    files: Vec<PomfFile>,
-}
-
-#[derive(Deserialize)]
-struct PomfFile {
-    url: String,
-}
-
-async fn pomf_lain_la(client: &reqwest::Client, jpeg: &[u8]) -> Result<String, String> {
-    let form = reqwest::multipart::Form::new().part("files[]", cover_part(jpeg)?);
-    let response: PomfResponse = client
-        .post(POMF_LAIN_LA)
-        .multipart(form)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| error.without_url().to_string())?
-        .json()
-        .await
-        .map_err(|error| error.to_string())?;
-    let url = response
-        .files
-        .into_iter()
-        .next()
-        .map(|file| file.url)
-        .ok_or("pomf.lain.la answered with no file")?;
-    public_url(url.trim())
-}
-
-#[derive(Deserialize)]
 struct TmpFilesResponse {
     data: Option<TmpFilesData>,
 }
@@ -566,7 +470,10 @@ async fn tmpfiles(client: &reqwest::Client, jpeg: &[u8]) -> Result<String, Strin
 
 /// A host that fails can answer 200 with an error message as the body.
 fn public_url(answer: &str) -> Result<String, String> {
-    if answer.starts_with("https://") && !answer.contains(char::is_whitespace) {
+    if answer.starts_with("https://")
+        && !answer.contains(char::is_whitespace)
+        && answer.chars().count() <= MAX_LINK_CHARS
+    {
         Ok(answer.to_string())
     } else {
         Err(format!(
@@ -608,14 +515,20 @@ mod tests {
         assert!(public_url("https://litter.catbox.moe/abc.jpg").is_ok());
         assert!(public_url("Error: file too big").is_err());
         assert!(public_url("http://plain.example/a.jpg").is_err());
+        let of_length = |chars: usize| format!("{:a<chars$}", "https://covers.example.org/");
+        assert!(public_url(&of_length(MAX_LINK_CHARS)).is_ok());
+        assert!(public_url(&of_length(MAX_LINK_CHARS + 1)).is_err());
+        for scheme in ["http", "https"] {
+            let answer = format!(r#"{{"url":"{scheme}://covers.example.org/1.jpg"}}"#);
+            assert_eq!(
+                extract_uploaded_url(&answer).as_deref(),
+                Ok("https://covers.example.org/1.jpg")
+            );
+        }
         assert_eq!(
-            extract_uploaded_url(r#"{"url":"https://covers.example.org/1.jpg"}"#).as_deref(),
-            Ok("https://covers.example.org/1.jpg")
-        );
-        assert_eq!(
-            extract_uploaded_url(r#"{"files":[{"url":"https://pomf.lain.la/f/abc.jpg"}]}"#)
+            extract_uploaded_url(r#"{"files":[{"url":"https://covers.example.org/f/abc.jpg"}]}"#)
                 .as_deref(),
-            Ok("https://pomf.lain.la/f/abc.jpg")
+            Ok("https://covers.example.org/f/abc.jpg")
         );
         assert_eq!(
             extract_uploaded_url(
@@ -645,8 +558,8 @@ mod tests {
             "https://tmpfiles.org/dl/99/art-1.jpg"
         );
         assert_eq!(
-            tmpfiles_direct_url("https://pomf.lain.la/f/art-1.jpg"),
-            "https://pomf.lain.la/f/art-1.jpg"
+            tmpfiles_direct_url("https://covers.example.org/f/art-1.jpg"),
+            "https://covers.example.org/f/art-1.jpg"
         );
     }
 
@@ -656,7 +569,6 @@ mod tests {
         let hosts = [
             UploadHost::Custom("https://custom.example/upload"),
             UploadHost::Litterbox,
-            UploadHost::PomfLainLa,
             UploadHost::TmpFiles,
         ];
         let mut failed = HashMap::new();
@@ -665,8 +577,16 @@ mod tests {
             order_hosts(&hosts, &failed, now),
             vec![
                 UploadHost::Custom("https://custom.example/upload"),
-                UploadHost::PomfLainLa,
                 UploadHost::TmpFiles,
+                UploadHost::Litterbox,
+            ]
+        );
+        failed.insert("https://custom.example/upload".to_string(), now);
+        assert_eq!(
+            order_hosts(&hosts, &failed, now),
+            vec![
+                UploadHost::TmpFiles,
+                UploadHost::Custom("https://custom.example/upload"),
                 UploadHost::Litterbox,
             ]
         );

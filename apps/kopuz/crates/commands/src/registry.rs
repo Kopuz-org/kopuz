@@ -1,6 +1,6 @@
 //! The list. Order here is the order a menu draws and the order the palette falls back to.
 
-use api::{PlaylistCapability, Rating};
+use api::{CatalogItemKind, PlaylistCapability, Rating};
 use components::format::{t, t_with};
 use components::icons;
 use gpui_kit::App;
@@ -11,14 +11,14 @@ use crate::catalog;
 use crate::ops;
 use crate::{Binding, Command, Group, Section};
 
-const TRACKS: &[Kind] = &[Kind::Tracks, Kind::QueueItem];
+const TRACKS: &[Kind] = &[Kind::Tracks, Kind::QueueItems];
 const ONLY_TRACKS: &[Kind] = &[Kind::Tracks];
 const ALBUM: &[Kind] = &[Kind::Album];
 const ARTIST: &[Kind] = &[Kind::Artist];
 const PLAYLIST: &[Kind] = &[Kind::Playlist];
 const FOLDER: &[Kind] = &[Kind::Folder];
 const PINNABLE: &[Kind] = &[Kind::Album, Kind::Artist, Kind::Playlist, Kind::Folder];
-const QUEUE_ITEM: &[Kind] = &[Kind::QueueItem];
+const QUEUE_ITEM: &[Kind] = &[Kind::QueueItems];
 const NOTHING: &[Kind] = &[Kind::None];
 const CATALOG: &[Kind] = &[Kind::Catalog, Kind::Tracks];
 const CATALOG_PAGE: &[Kind] = &[Kind::Catalog];
@@ -38,7 +38,7 @@ fn pinned(target: &Target, cx: &App) -> bool {
 }
 
 fn has_tracks(target: &Target, _: &App) -> bool {
-    !ops::track_keys(target).is_empty()
+    matches!(target, Target::Unread(_)) || !ops::track_keys(target).is_empty()
 }
 
 fn one_track(target: &Target, _: &App) -> bool {
@@ -382,6 +382,24 @@ static COMMANDS: &[Command] = &[
         action: None,
     },
     Command {
+        id: "track.copy_kopuz_link",
+        labels: &["copy_kopuz_link"],
+        label: |_, _| t("copy_kopuz_link"),
+        icon: Some(icons::LINK),
+        group: Group::Navigate,
+        section: Section::Go,
+        keys: NO_KEYS,
+        danger: false,
+        applies: TRACKS,
+        available: one_track,
+        run: |target, _, cx| {
+            if let Some(key) = ops::first_key(&target) {
+                actions::copy_kopuz_link(CatalogItemKind::Track, key, cx);
+            }
+        },
+        action: None,
+    },
+    Command {
         id: "track.view_metadata",
         labels: &["view_metadata"],
         label: |_, _| t("view_metadata"),
@@ -706,6 +724,24 @@ static COMMANDS: &[Command] = &[
         action: None,
     },
     Command {
+        id: "album.copy_kopuz_link",
+        labels: &["copy_kopuz_link"],
+        label: |_, _| t("copy_kopuz_link"),
+        icon: Some(icons::LINK),
+        group: Group::Navigate,
+        section: Section::Go,
+        keys: NO_KEYS,
+        danger: false,
+        applies: ALBUM,
+        available: yes,
+        run: |target, _, cx| {
+            if let Some(id) = ops::album_id(&target) {
+                actions::copy_kopuz_link(CatalogItemKind::Album, id, cx);
+            }
+        },
+        action: None,
+    },
+    Command {
         id: "album.delete",
         labels: &["delete_album", "remove_from_cache"],
         label: |_, cx| match ops::caps(cx).delete_from_disk {
@@ -970,7 +1006,7 @@ static COMMANDS: &[Command] = &[
         keys: NO_KEYS,
         danger: false,
         applies: QUEUE_ITEM,
-        available: yes,
+        available: |target, _| ops::queue_index(target).is_some(),
         run: |target, _, cx| ops::queue_jump(&target, cx),
         action: None,
     },

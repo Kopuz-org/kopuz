@@ -3,12 +3,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use api::{ArtworkRef, ArtworkTarget};
+use api::ArtworkRef;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Global, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, Window, px,
+    AnyElement, App, Bounds, ClickEvent, Context, Global, InputEvent as _, IntoElement,
+    MouseMoveEvent, ParentElement as _, Pixels, SharedString, Styled as _, Window, point, px,
 };
 use store::{Pictured, Target};
 
@@ -46,7 +46,10 @@ pub fn build(
         .try_global::<Menus>()
         .and_then(|menus| menus.build.clone());
     match builder {
-        Some(builder) => builder(target, menu, window, cx),
+        // The mini player's window is shorter than a track's menu.
+        Some(builder) => builder(target, menu, window, cx)
+            .scrollable(true)
+            .max_h(window.viewport_size().height - WINDOW_EDGE * 2.),
         None => {
             tracing::warn!("no menu builder is registered");
             menu
@@ -72,13 +75,31 @@ pub fn menu_for(target: Target) -> Menu {
 /// Right-click opens `menu`, when there is one.
 pub trait WithContextMenu: ContextMenuExt + IntoElement + Sized + 'static {
     fn with_context_menu(self, menu: Option<Menu>) -> AnyElement {
-        match menu {
+        match menu.map(undisturbed) {
             Some(menu) => self
                 .context_menu(move |popup, window, cx| menu(popup, window, cx))
                 .into_any_element(),
             None => self.into_any_element(),
         }
     }
+}
+
+/// `menu`, dropping the tooltip about to show over it: GPUI only lets go of one still waiting when the pointer leaves.
+pub(crate) fn undisturbed(menu: Menu) -> Menu {
+    Rc::new(move |popup, window, cx| {
+        window.defer(cx, |window, cx| {
+            if window.last_input_was_keyboard() {
+                return;
+            }
+            let left = MouseMoveEvent {
+                position: point(px(-1.), px(-1.)),
+                pressed_button: None,
+                modifiers: window.modifiers(),
+            };
+            window.dispatch_event(left.to_platform_input(), cx);
+        });
+        menu(popup, window, cx)
+    })
 }
 
 impl<T: ContextMenuExt + IntoElement + Sized + 'static> WithContextMenu for T {}
@@ -118,7 +139,6 @@ impl Spot {
 pub struct Picture {
     spot: Spot,
     artwork: ArtworkRef,
-    target: ArtworkTarget,
     of: Pictured,
 }
 
@@ -128,7 +148,6 @@ impl Picture {
         artwork.map(|artwork| Self {
             spot: Spot::default(),
             artwork: artwork.clone(),
-            target: artwork.target.clone(),
             of,
         })
     }
@@ -154,14 +173,22 @@ pub fn pictured(menu: Option<Menu>, picture: Option<Picture>) -> Option<Menu> {
     }))
 }
 
+/// `menu`, giving way to `inner` when the right-click landed on `spot`: of two nested context menus both would open.
+pub fn yielding(menu: Option<Menu>, spot: Spot, inner: Option<Menu>) -> Option<Menu> {
+    let Some(inner) = inner else {
+        return menu;
+    };
+    let menu = menu?;
+    Some(Rc::new(move |popup, window, cx| match spot.under(window) {
+        true => inner(popup, window, cx),
+        false => menu(popup, window, cx),
+    }))
+}
+
 fn picture_items(popup: PopupMenu, picture: &Picture, cx: &App) -> PopupMenu {
-    let (artwork, copy, save, of, view_of) = (
-        picture.artwork.clone(),
-        picture.target.clone(),
-        picture.target.clone(),
-        picture.of.clone(),
-        picture.of.clone(),
-    );
+    let (artwork, of) = (picture.artwork.clone(), picture.of.clone());
+    let (copy, save) = (artwork.target.clone(), artwork.target.clone());
+    let view_of = of.clone();
     popup
         .separator()
         .item(
@@ -182,6 +209,9 @@ fn picture_items(popup: PopupMenu, picture: &Picture, cx: &App) -> PopupMenu {
                 .build(cx),
         )
 }
+
+/// The room a menu leaves between itself and the window's top and bottom.
+const WINDOW_EDGE: Pixels = px(12.);
 
 /// How wide a touch screen's menus open, so a finger-sized entry is not a sliver.
 pub const TOUCH_MENU_WIDTH: Pixels = px(240.);
@@ -271,7 +301,11 @@ impl MenuItem {
         } = self;
         let entry = entry(label, icon.map(crate::icons::icon), danger, cx);
         match pick {
-            Some(pick) => entry.on_click(move |event, window, cx| pick(event, window, cx)),
+            // The menu hands focus back only after this returns, and a dialog gives it back to whoever holds it when it opens.
+            Some(pick) => entry.on_click(move |event, window, cx| {
+                let (pick, event) = (pick.clone(), event.clone());
+                window.defer(cx, move |window, cx| pick(&event, window, cx));
+            }),
             None => entry,
         }
     }
@@ -282,4 +316,52 @@ pub fn lazy_builder(
     target: impl Fn() -> Target + 'static,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |menu, window, cx| build(target(), menu, window, cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::component::tooltip::Tooltip;
+    use gpui_kit::{
+        InteractiveElement as _, Modifiers, MouseButton, Render, StatefulInteractiveElement as _,
+        TestAppContext, div,
+    };
+
+    use super::*;
+
+    struct Fixture(Rc<Cell<usize>>);
+
+    impl Render for Fixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let shown = self.0.clone();
+            div()
+                .id("cover")
+                .size(px(200.))
+                .tooltip(move |window, cx| {
+                    shown.set(shown.get() + 1);
+                    Tooltip::new("Change photo").build(window, cx)
+                })
+                .with_context_menu(Some(Rc::new(|popup, _, _| popup.label("Play"))))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_menu_opened_before_the_tooltip_keeps_it_away(cx: &mut TestAppContext) {
+        crate::a11y_tests::boot(cx);
+        let shown = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| Fixture(shown.clone()));
+        let at = point(px(50.), px(50.));
+        for (menu, tooltips) in [(false, 1), (true, 1)] {
+            cx.simulate_mouse_move(point(px(500.), px(500.)), None, Modifiers::none());
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            if menu {
+                cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+                cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+            }
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            assert_eq!(shown.get(), tooltips, "menu: {menu}");
+        }
+    }
 }

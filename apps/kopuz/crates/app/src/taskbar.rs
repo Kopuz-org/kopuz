@@ -1,5 +1,4 @@
-//! Windows taskbar thumbnail toolbar (Previous / Play-Pause / Next) and taskbar playback
-//! progress fill, ported cleanly from the WinUI 3 frontend into GPUI.
+//! Windows taskbar: Previous, Play/Pause and Next buttons, and playback progress.
 
 use gpui_kit::{App, Window};
 
@@ -69,13 +68,14 @@ fn rasterize_glyph(shape: GlyphShape) -> Vec<u32> {
 #[cfg(target_os = "windows")]
 mod platform {
     use super::{GlyphShape, rasterize_glyph};
+    use components::format::t;
     use futures::StreamExt as _;
     use futures::channel::mpsc;
     use gpui_kit::{App, Global, Subscription, Task, Window};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::ffi::c_void;
     use std::sync::{Mutex, OnceLock};
-    use store::{PlayerModel, Playhead};
+    use store::{ConfigModel, PlayerModel, Playhead};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject,
@@ -210,6 +210,7 @@ mod platform {
         added: bool,
         playing: bool,
         enabled: bool,
+        language: String,
         previous_icon: HICON,
         play_icon: HICON,
         pause_icon: HICON,
@@ -228,6 +229,7 @@ mod platform {
                 added: false,
                 playing: false,
                 enabled: false,
+                language: String::new(),
                 previous_icon: make_icon(GlyphShape::Previous),
                 play_icon: make_icon(GlyphShape::Play),
                 pause_icon: make_icon(GlyphShape::Pause),
@@ -241,7 +243,12 @@ mod platform {
 
         fn buttons(&self) -> [THUMBBUTTON; 3] {
             [
-                make_button(BTN_PREVIOUS, self.previous_icon, "Previous", self.enabled),
+                make_button(
+                    BTN_PREVIOUS,
+                    self.previous_icon,
+                    &t("previous_track"),
+                    self.enabled,
+                ),
                 make_button(
                     BTN_TOGGLE,
                     if self.playing {
@@ -249,10 +256,10 @@ mod platform {
                     } else {
                         self.play_icon
                     },
-                    if self.playing { "Pause" } else { "Play" },
+                    &t(if self.playing { "pause" } else { "play" }),
                     self.enabled,
                 ),
-                make_button(BTN_NEXT, self.next_icon, "Next", self.enabled),
+                make_button(BTN_NEXT, self.next_icon, &t("next_track"), self.enabled),
             ]
         }
 
@@ -273,12 +280,17 @@ mod platform {
             }
         }
 
-        fn update_buttons(&mut self, playing: bool, enabled: bool) {
-            if self.playing == playing && self.enabled == enabled && self.added {
+        fn update_buttons(&mut self, playing: bool, enabled: bool, language: String) {
+            if self.playing == playing
+                && self.enabled == enabled
+                && self.language == language
+                && self.added
+            {
                 return;
             }
             self.playing = playing;
             self.enabled = enabled;
+            self.language = language;
             if !self.added {
                 self.create();
                 return;
@@ -349,11 +361,28 @@ mod platform {
 
         let mut bar = Taskbar::new(hwnd);
         let player = PlayerModel::global(cx);
+        let config = ConfigModel::global(cx);
         let playhead = Playhead::global(cx);
         bar._subscriptions
             .push(cx.observe(&player, |_, cx| sync_state(cx)));
         bar._subscriptions
+            .push(cx.observe(&config, |_, cx| sync_state(cx)));
+        bar._subscriptions
             .push(cx.observe(&playhead, |_, cx| sync_progress(cx)));
+
+        let window_id = window.window_handle().window_id();
+        // Held by the bar, so a window that replaced this one keeps its own when this one closes.
+        bar._subscriptions
+            .push(cx.on_window_closed(move |cx, closed_id| {
+                if closed_id == window_id {
+                    cx.remove_global::<Taskbar>();
+                    if let Some(lock) = SUBCLASS_STATE.get()
+                        && let Ok(mut guard) = lock.lock()
+                    {
+                        *guard = None;
+                    }
+                }
+            }));
 
         let click_task = cx.spawn(async move |cx| {
             while let Some(click) = click_rx.next().await {
@@ -389,27 +418,21 @@ mod platform {
         cx.set_global(bar);
         sync_state(cx);
         sync_progress(cx);
-
-        let window_id = window.window_handle().window_id();
-        cx.on_window_closed(move |cx, closed_id| {
-            if closed_id == window_id && cx.has_global::<Taskbar>() {
-                cx.remove_global::<Taskbar>();
-                if let Some(lock) = SUBCLASS_STATE.get()
-                    && let Ok(mut guard) = lock.lock()
-                {
-                    *guard = None;
-                }
-            }
-        })
-        .detach();
     }
 
     fn sync_state(cx: &mut App) {
         let player = PlayerModel::global(cx).read(cx);
         let playing = player.is_playing();
         let enabled = player.track().is_some();
+        let language = ConfigModel::global(cx)
+            .read(cx)
+            .config()
+            .ui
+            .language
+            .clone();
         if cx.has_global::<Taskbar>() {
-            cx.global_mut::<Taskbar>().update_buttons(playing, enabled);
+            cx.global_mut::<Taskbar>()
+                .update_buttons(playing, enabled, language);
         }
     }
 
@@ -431,7 +454,7 @@ mod platform {
     pub(super) fn attach(_window: &Window, _cx: &mut App) {}
 }
 
-/// Attach the Windows taskbar thumbnail toolbar & progress bar to the main window.
+/// Give the main window its taskbar buttons and progress; a no-op off Windows.
 pub fn attach(window: &Window, cx: &mut App) {
     platform::attach(window, cx);
 }

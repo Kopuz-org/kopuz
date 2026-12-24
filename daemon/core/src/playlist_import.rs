@@ -61,7 +61,7 @@ async fn spotify(link: &str) -> Result<SongList, ApiError> {
         .await
         .map_err(|error| ApiError::new(ErrorCode::SourceUnreachable, error.to_string()))?;
     embed_songs(&page)
-        .ok_or_else(|| ApiError::not_found("Spotify did not show this playlist; is it public?"))
+        .ok_or_else(|| ApiError::invalid_input("Spotify did not show this playlist; is it public?"))
 }
 
 fn embed_songs(page: &str) -> Option<SongList> {

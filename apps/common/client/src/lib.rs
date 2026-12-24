@@ -19,6 +19,7 @@
 
 pub mod launch;
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use api::{
@@ -55,15 +56,27 @@ fn wire_error(status: tonic::Status) -> ApiError {
 }
 
 #[cfg(unix)]
-async fn connect(path: PathBuf) -> std::io::Result<tokio::net::UnixStream> {
+async fn connect(path: &Path) -> std::io::Result<tokio::net::UnixStream> {
     tokio::net::UnixStream::connect(path).await
 }
 
 #[cfg(windows)]
-async fn connect(
-    path: PathBuf,
-) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
-    proto::pipe::connect(&path).await
+async fn connect(path: &Path) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    proto::pipe::connect(path).await
+}
+
+async fn tcp(address: &str) -> std::io::Result<tokio::net::TcpStream> {
+    let stream = tokio::net::TcpStream::connect(address).await?;
+    stream.set_nodelay(true)?;
+    Ok(stream)
+}
+
+/// The bare error, such as a missing file, does not say what was dialled.
+fn not_running(address: impl Display, error: &std::io::Error) -> std::io::Error {
+    std::io::Error::new(
+        error.kind(),
+        format!("no Kopuz daemon answers at {address} ({error}); start Kopuz or run kopuzd"),
+    )
 }
 
 impl GrpcApi {
@@ -86,7 +99,14 @@ impl GrpcApi {
         let address = address.into();
         let channel = Endpoint::from_shared(format!("http://{address}"))
             .map_err(|error| ApiError::invalid_input(format!("{address}: {error}")))?
-            .connect_lazy();
+            .connect_with_connector_lazy(service_fn(|uri: Uri| async move {
+                let host = uri.host().unwrap_or_default();
+                let address = format!("{host}:{}", uri.port_u16().unwrap_or(80));
+                let stream = tcp(&address)
+                    .await
+                    .map_err(|error| not_running(&address, &error))?;
+                Ok::<_, std::io::Error>(TokioIo::new(stream))
+            }));
         Ok(Self {
             address: Address::Tcp(address),
             client: KopuzClient::new(channel),
@@ -103,7 +123,12 @@ impl GrpcApi {
         let channel = Endpoint::from_static("http://kopuz.invalid").connect_with_connector_lazy(
             service_fn(move |_: Uri| {
                 let dial = dial.clone();
-                async move { connect(dial).await.map(TokioIo::new) }
+                async move {
+                    let stream = connect(&dial)
+                        .await
+                        .map_err(|error| not_running(dial.display(), &error))?;
+                    Ok::<_, std::io::Error>(TokioIo::new(stream))
+                }
             }),
         );
         Ok(Self {
@@ -353,6 +378,30 @@ impl api::LibraryApi for GrpcApi {
             .collect())
     }
 
+    async fn find_files(&self, files: api::FileList) -> Result<api::FoundFiles, ApiError> {
+        use proto::find_files_request::Files;
+        let files = match files {
+            api::FileList::Paths(paths) => Files::Paths(proto::FilePaths { paths }),
+            api::FileList::Playlist { m3u, base_dir } => {
+                Files::Playlist(proto::PlaylistFile { m3u, base_dir })
+            }
+        };
+        let found = self
+            .client()
+            .find_files(Request::new(proto::FindFilesRequest { files: Some(files) }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(api::FoundFiles {
+            tracks: found
+                .tracks
+                .iter()
+                .map(convert::track_info_from_proto)
+                .collect(),
+            missing: found.missing,
+        })
+    }
+
     async fn albums(&self, query: api::AlbumQuery, page: Page) -> Result<api::AlbumPage, ApiError> {
         let albums = self
             .client()
@@ -582,6 +631,19 @@ impl api::LibraryApi for GrpcApi {
         Ok(url.url)
     }
 
+    async fn share_link(&self, kind: api::CatalogItemKind, id: String) -> Result<String, ApiError> {
+        let link = self
+            .client()
+            .get_share_link(Request::new(proto::ShareLinkRequest {
+                kind: convert::catalog_item_kind_to_proto(kind) as i32,
+                id,
+            }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(link.url)
+    }
+
     async fn catalog(&self, continuation: Option<String>) -> Result<api::CatalogPage, ApiError> {
         let page = self
             .client()
@@ -689,6 +751,15 @@ impl api::LibraryApi for GrpcApi {
             .map_err(wire_error)?
             .into_inner();
         Ok(info.stations)
+    }
+
+    async fn track_tags(&self, key: String) -> Result<api::TrackTags, ApiError> {
+        let tags = self
+            .client()
+            .get_track_tags(Request::new(proto::TrackRef { key }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::track_tags_from_proto(tags.into_inner()))
     }
 
     async fn update_track_metadata(

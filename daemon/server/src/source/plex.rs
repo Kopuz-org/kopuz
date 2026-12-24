@@ -75,11 +75,11 @@ impl MediaSource for PlexSource {
     }
 
     async fn fetch_library(&self) -> Result<LibrarySnapshot, SourceError> {
-        let tracks = self.client.all_tracks().await?;
+        let library = self.client.library().await?;
         Ok(LibrarySnapshot {
-            albums: Vec::new(),
-            tracks,
-            artists: Vec::new(),
+            albums: library.albums,
+            tracks: library.tracks,
+            artists: library.artists,
             track_stats: Vec::new(),
             play_history: Vec::new(),
         })
@@ -89,12 +89,11 @@ impl MediaSource for PlexSource {
         &self,
         query: &str,
     ) -> Result<(Vec<reader::Track>, Vec<reader::Album>), SourceError> {
-        let tracks = self.client.search_tracks(query).await?;
-        Ok((tracks, Vec::new()))
+        self.client.search(query).await
     }
 
     async fn fetch_favorites(&self) -> Result<Vec<String>, SourceError> {
-        // Keep local favorites intact until Plex server-side rating sync is enabled.
+        // Favorites stay in Kopuz, so a sync must not clear them.
         self.db
             .favorites(self.source.as_str())
             .await
@@ -112,7 +111,7 @@ impl MediaSource for PlexSource {
     ) -> Result<StreamInfo, SourceError> {
         Ok(StreamInfo {
             guard: None,
-            url: self.client.stream_url(item_id),
+            url: self.client.track_stream_url(item_id).await?,
             format: None,
             user_agent: None,
             duration_secs: None,

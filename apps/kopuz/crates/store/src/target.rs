@@ -111,6 +111,8 @@ pub enum Target {
         /// Set when the tracks came from a list row, which is what enables the list-scoped verbs.
         row: Option<RowScope>,
     },
+    /// Picked tracks whose keys are read only once a verb is chosen, under the selection's label.
+    Unread(SharedString),
     Album {
         id: SharedString,
         title: SharedString,
@@ -125,8 +127,8 @@ pub enum Target {
         id: SharedString,
         name: SharedString,
     },
-    /// A row of the queue, by position, since a queue may hold one track twice.
-    QueueItem { index: u32, key: SharedString },
+    /// Rows of the queue, each by position beside its key, since a queue may hold one track twice.
+    QueueItems(Vec<(u32, SharedString)>),
     Source {
         id: SharedString,
         name: SharedString,
@@ -144,7 +146,7 @@ pub enum Kind {
     Artist,
     Playlist,
     Folder,
-    QueueItem,
+    QueueItems,
     Source,
     Catalog,
 }
@@ -225,12 +227,12 @@ impl Target {
     pub fn kind(&self) -> Kind {
         match self {
             Target::None => Kind::None,
-            Target::Tracks { .. } => Kind::Tracks,
+            Target::Tracks { .. } | Target::Unread(_) => Kind::Tracks,
             Target::Album { .. } => Kind::Album,
             Target::Artist { .. } => Kind::Artist,
             Target::Playlist { .. } => Kind::Playlist,
             Target::Folder { .. } => Kind::Folder,
-            Target::QueueItem { .. } => Kind::QueueItem,
+            Target::QueueItems(_) => Kind::QueueItems,
             Target::Source { .. } => Kind::Source,
             Target::Catalog(_) => Kind::Catalog,
         }
@@ -245,6 +247,7 @@ impl Target {
         match self {
             Target::None => 0,
             Target::Tracks { keys, .. } => keys.len(),
+            Target::QueueItems(rows) => rows.len(),
             _ => 1,
         }
     }
@@ -261,12 +264,14 @@ impl Target {
     pub fn label(&self) -> SharedString {
         match self {
             Target::None => SharedString::default(),
-            Target::Tracks { label, .. } => label.clone(),
+            Target::Tracks { label, .. } | Target::Unread(label) => label.clone(),
             Target::Album { title, .. } => title.clone(),
             Target::Artist { name, .. } => name.clone(),
             Target::Playlist { name, .. } => name.clone(),
             Target::Folder { name, .. } => name.clone(),
-            Target::QueueItem { key, .. } => key.clone(),
+            Target::QueueItems(rows) => {
+                rows.first().map(|(_, key)| key.clone()).unwrap_or_default()
+            }
             Target::Source { name, .. } => name.clone(),
             Target::Catalog(entry) => entry.title.clone(),
         }

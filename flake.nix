@@ -71,11 +71,17 @@
       checks = forAllSystems (
         system:
         let
-          packages = removeAttrs self.packages.${system} [ "default" ];
+          pkgs = pkgsForEach system;
+          checks =
+            removeAttrs self.packages.${system} [ "default" ]
+            // import ./packaging/nix/module-checks.nix {
+              inherit self pkgs;
+              inherit (nixpkgs) lib;
+            };
         in
-        packages
+        checks
         // {
-          default = (pkgsForEach system).linkFarmFromDrvs "kopuz-checks" (builtins.attrValues packages);
+          default = pkgs.linkFarmFromDrvs "kopuz-checks" (builtins.attrValues checks);
         }
       );
 
@@ -88,7 +94,7 @@
           nixpkgs.lib.optionalAttrs (packages ? kopuzd) {
             inherit (packages) kopuzd;
           }
-          // nixpkgs.lib.optionalAttrs (prev.stdenv.hostPlatform.isLinux && (packages ? kopuz)) {
+          // nixpkgs.lib.optionalAttrs (packages ? kopuz) {
             inherit (packages) kopuz;
           };
         default = self.overlays.kopuz;

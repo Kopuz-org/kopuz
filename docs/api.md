@@ -178,6 +178,7 @@ Library:
 | `GetTracks` | `TracksRequest {filter, page}` | `{total, offset, items: [TrackInfo]}` |
 | `GetFolderTracks` | `{prefix, page}` | same shape |
 | `GetTracksByKeys` | `{keys}` | rows in the order asked for |
+| `FindFiles` | `{paths}` or `{playlist: {m3u, base_dir?}}` | `{tracks, missing}`: rows for files in or out of the library, to queue by key |
 | `GetAlbums` / `GetAlbum` / `GetAlbumTracks` | | album rows and their tracks |
 | `GetRecentlyAddedAlbums` | `Page` | newest first, by each album's newest track |
 | `GetArtists` / `GetArtistTracks` / `GetArtistSampleTracks` | | artist rows and their tracks |
@@ -186,6 +187,7 @@ Library:
 | `GetRecentTracks` | `Page` | most recently played first |
 | `Search` | `{query}` | tracks and albums; a remote source answers over the network |
 | `GetTrackWebUrl` / `GetAlbumWebUrl` | `{key}` / `{id}` | the source's public page, absent when it has none |
+| `GetShareLink` | `{kind, id}` | a `kopuz://s/` link naming a track or album, for `OpenListenLink` on another install |
 | `GetStats` | | `{listen_counts: {uid: count}}` |
 | `GetLyrics` | `{key}` | `{plain?, synced: [lines with word timing]}` |
 | `GetFavorites` / `SetFavorite` | | `{refs, generation}`; a rejected remote push reverts and emits a `notice` |
@@ -207,7 +209,7 @@ Playlists: `GetPlaylists`, `CreatePlaylist`, `RenamePlaylist`,
 `ReorderPlaylist`, `RefreshPlaylist`, and the folder equivalents.
 
 Changing the library: `UpdateTrackMetadata` (tags and the embedded cover in
-one call), `DeleteTracks {keys, from_disk}`, `DeleteAlbum`, `UploadArtwork`,
+one call), `GetTrackTags {key}` (what it can change that a row does not carry), `DeleteTracks {keys, from_disk}`, `DeleteAlbum`, `UploadArtwork`,
 `RemoveArtwork`. A from-disk delete is refused for anything outside the
 configured library roots.
 

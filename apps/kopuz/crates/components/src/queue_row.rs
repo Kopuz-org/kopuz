@@ -7,20 +7,18 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Render, RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, linear_color_stop, linear_gradient, px,
+    App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, RenderOnce,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    linear_color_stop, linear_gradient, px,
 };
 use store::{Pictured, Target};
 
+use crate::cards::spoken_name;
+use crate::drag::carry;
 use crate::format::t;
 use crate::menus::{Picture, WithContextMenu as _};
 use crate::reorder::ReorderDropZones;
 use crate::{focus, icons, lead, menus, motion, phone, style, track_row};
-
-const WASH: u64 = 1;
-const TITLE: u64 = 2;
-const LEAD: u64 = 3;
 
 const LEAD_WIDTH: Pixels = px(16.);
 const REORDER_GLYPH: Pixels = px(14.);
@@ -34,12 +32,12 @@ type Wire = Box<dyn FnOnce(Stateful<Div>) -> Stateful<Div>>;
 #[derive(IntoElement)]
 pub struct QueueRow {
     index: usize,
-    uid: SharedString,
     title: SharedString,
     artist: SharedString,
     artwork: Option<ArtworkRef>,
     covers: bool,
     active: bool,
+    selected: bool,
     played: bool,
     last: bool,
     set_size: Option<usize>,
@@ -54,21 +52,20 @@ pub struct QueueRow {
 }
 
 impl QueueRow {
-    /// The row at play-order `index`, whose track has the unique `uid` that keys its colours.
+    /// The row at play-order `index`, which keys its colours: one track can be queued twice.
     pub fn new(
         index: usize,
-        uid: impl Into<SharedString>,
         title: impl Into<SharedString>,
         artist: impl Into<SharedString>,
     ) -> Self {
         Self {
             index,
-            uid: uid.into(),
             title: title.into(),
             artist: artist.into(),
             artwork: None,
             covers: false,
             active: false,
+            selected: false,
             played: false,
             last: false,
             set_size: None,
@@ -99,6 +96,12 @@ impl QueueRow {
     /// The track playing now.
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// Picked, to be moved or removed with the others picked.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
         self
     }
 
@@ -148,9 +151,9 @@ impl QueueRow {
     /// Carry `payload` when the row is dragged, for the drop strips of another row to take.
     pub fn drag<D: Clone + Render + 'static>(mut self, payload: D) -> Self {
         self.drag = Some(Box::new(move |row| {
-            row.on_drag(payload, |drag, _, _, cx| {
+            row.on_drag(payload, |drag, grabbed, _, cx| {
                 cx.stop_propagation();
-                cx.new(|_| drag.clone())
+                carry(drag, grabbed, cx)
             })
         }));
         self
@@ -160,15 +163,34 @@ impl QueueRow {
         self.zones = Some(zones);
         self
     }
+
+    /// The bare row, named and placed in its queue for assistive technology.
+    pub(crate) fn spoken(&self) -> Stateful<Div> {
+        div()
+            .id(("queue-row", self.index))
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(spoken_name(&self.title, &self.artist))
+            .aria_selected(self.selected)
+            .when(self.active, |row| row.aria_description(t("now_playing")))
+            .aria_position_in_set(self.index + 1)
+            .when_some(self.set_size, |row, size| row.aria_size_of_set(size))
+    }
 }
 
-fn reorder_button(id: (&'static str, usize), glyph: &'static str, cx: &App) -> Button {
+fn reorder_button(
+    id: (&'static str, usize),
+    glyph: &'static str,
+    name: SharedString,
+    cx: &App,
+) -> Button {
     Button::new(id)
         .custom(style::quiet_button(style::slate_500(cx), cx))
         .with_size(REORDER_GLYPH * (4. / 3.))
         .size(style::chrome().tool_button)
         .tab_stop(false)
         .icon(icons::icon(glyph))
+        .tooltip(name.clone())
+        .accessibility_label(name)
 }
 
 fn stopped(
@@ -206,25 +228,30 @@ impl RenderOnce for QueueRow {
         } else {
             style::white(style::TEXT_SECONDARY, cx)
         };
-        let wash = motion::color(motion::channel(&self.uid, WASH), wash_target, window, cx);
-        let lit = motion::color(motion::channel(&self.uid, TITLE), lit_target, window, cx);
-        let lead = motion::color(motion::channel(&self.uid, LEAD), lead_target, window, cx);
+        let wash = motion::color(
+            motion::row_id("queue-row-wash", index),
+            wash_target,
+            window,
+            cx,
+        );
+        let lit = motion::color(
+            motion::row_id("queue-row-title", index),
+            lit_target,
+            window,
+            cx,
+        );
+        let lead = motion::color(
+            motion::row_id("queue-row-lead", index),
+            lead_target,
+            window,
+            cx,
+        );
+        let row = self.spoken();
         let jump = self.jump;
         let cursor = self.cursor;
         let compact = phone::is_compact(cx);
 
-        let a11y_label = if self.artist.is_empty() {
-            self.title.clone()
-        } else {
-            SharedString::from(format!("{} — {}", self.title, self.artist))
-        };
-        let row = div()
-            .id(("queue-row", index))
-            .role(gpui_kit::Role::ListItem)
-            .aria_label(a11y_label)
-            .aria_selected(active)
-            .aria_position_in_set(index)
-            .when_some(self.set_size, |row, size| row.aria_size_of_set(size))
+        let row = row
             .group(ROW_GROUP)
             .relative()
             .h(style::media_row())
@@ -311,6 +338,7 @@ impl RenderOnce for QueueRow {
                         .size(phone::TOUCH_TARGET)
                         .flex_shrink_0()
                         .icon(icons::icon(icons::CLOSE))
+                        .accessibility_label(t("remove"))
                         .on_click(stopped(self.remove.clone())),
                 )
             })
@@ -341,21 +369,33 @@ impl RenderOnce for QueueRow {
                                 .rounded_r(style::radius_lg())
                                 .bg(surface.opacity(0.92))
                                 .child(
-                                    reorder_button(("queue-up", index), icons::CHEVRON_UP, cx)
-                                        .tooltip(t("move_up"))
-                                        .disabled(index == 0)
-                                        .on_click(stopped(self.up)),
+                                    reorder_button(
+                                        ("queue-up", index),
+                                        icons::CHEVRON_UP,
+                                        t("move_up"),
+                                        cx,
+                                    )
+                                    .disabled(index == 0)
+                                    .on_click(stopped(self.up)),
                                 )
                                 .child(
-                                    reorder_button(("queue-down", index), icons::CHEVRON_DOWN, cx)
-                                        .tooltip(t("move_down"))
-                                        .disabled(self.last)
-                                        .on_click(stopped(self.down)),
+                                    reorder_button(
+                                        ("queue-down", index),
+                                        icons::CHEVRON_DOWN,
+                                        t("move_down"),
+                                        cx,
+                                    )
+                                    .disabled(self.last)
+                                    .on_click(stopped(self.down)),
                                 )
                                 .child(
-                                    reorder_button(("queue-remove", index), icons::CLOSE, cx)
-                                        .tooltip(t("remove"))
-                                        .on_click(stopped(self.remove)),
+                                    reorder_button(
+                                        ("queue-remove", index),
+                                        icons::CLOSE,
+                                        t("remove"),
+                                        cx,
+                                    )
+                                    .on_click(stopped(self.remove)),
                                 ),
                         ),
                 )

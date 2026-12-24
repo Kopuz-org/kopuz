@@ -37,6 +37,8 @@ pub struct LyricsRequest {
     /// track path starts with `applemusic:`, the lyrics chain fetches TTML
     /// directly from the amp-api instead of using the paxsenix proxy.
     pub apple_music_auth: Option<AppleMusicLyricsAuth>,
+    /// When the `.lrc` beside the track was written, so an added or edited one is read again.
+    pub(super) sidecar_written: Option<u128>,
 }
 
 impl LyricsRequest {
@@ -59,6 +61,7 @@ impl LyricsRequest {
             providers: config::default_lyrics_providers(),
             refresh: false,
             apple_music_auth: None,
+            sidecar_written: None,
         }
     }
 
@@ -101,15 +104,15 @@ impl LyricsRequest {
         self
     }
 
+    /// Look for an `.lrc` beside a local track, which the cache key then goes by.
+    pub fn find_sidecar(mut self) -> Self {
+        if !super::is_remote_track(&self.track_path) {
+            self.sidecar_written = super::local::sidecar_written(&self.track_path);
+        }
+        self
+    }
+
     pub fn cache_key(&self) -> String {
-        super::lyrics_cache_key(
-            &self.artist,
-            &self.title,
-            &self.album,
-            self.duration,
-            &self.track_path,
-            self.prefer_word_sync,
-            &self.providers,
-        )
+        super::lyrics_cache_key(self)
     }
 }

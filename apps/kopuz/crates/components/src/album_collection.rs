@@ -28,6 +28,7 @@ pub struct AlbumCollection {
     playing: Option<SharedString>,
     on_play: Option<Play>,
     dated: bool,
+    guests: Option<(usize, SharedString)>,
 }
 
 impl AlbumCollection {
@@ -37,6 +38,7 @@ impl AlbumCollection {
             playing: None,
             on_play: None,
             dated: false,
+            guests: None,
         }
     }
 
@@ -55,6 +57,11 @@ impl AlbumCollection {
         self.dated = dated;
     }
 
+    /// Where other artists' albums start in the listing, and the title they go under.
+    pub fn set_guests(&mut self, guests: Option<(usize, SharedString)>) {
+        self.guests = guests;
+    }
+
     /// The albums as the page's own scroller; `albums` is shared so a band never clones the listing.
     pub fn bands<V: 'static>(
         &self,
@@ -67,6 +74,8 @@ impl AlbumCollection {
         let tile = self.grid.tile_width(TILE, cx);
         let slots = self.grid.slots();
         let live = store::PlayerModel::global(cx).read(cx).is_playing();
+        let own = self.guests.as_ref().map_or(albums.len(), |(at, _)| *at);
+        let alone = own == albums.len();
         let (playing, on_play, dated) = (self.playing.clone(), self.on_play.clone(), self.dated);
         self.grid
             .bands(
@@ -92,8 +101,13 @@ impl AlbumCollection {
                     match mode {
                         GridMode::Tiles => {
                             let base = match dated {
-                                true => album_tile_dated(album),
-                                false => album_tile(album),
+                                // Bands take the first one's height, so among guests no tile goes without a subtitle.
+                                true if index < own && (alone || album.year > 0) => {
+                                    album_tile_dated(album)
+                                }
+                                true if album.year > 0 => album_tile(album)
+                                    .subtitle(format!("{} · {}", album.artist, album.year)),
+                                _ => album_tile(album),
                             };
                             let base = match compact {
                                 true => base.size(tile),
@@ -120,6 +134,7 @@ impl AlbumCollection {
                     }
                 },
             )
+            .section(self.guests.clone())
             .keyboard(true)
             .build(window, cx)
     }

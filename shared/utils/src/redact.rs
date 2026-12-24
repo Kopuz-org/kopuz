@@ -1,5 +1,7 @@
 //! Keeping credentials out of what a URL says when it is logged or shown.
 
+use crate::logs::is_sensitive_query_key;
+
 /// `url` with any userinfo and sensitive query credentials replaced by a placeholder.
 /// A stream URL can carry a password or token there, so the raw string must never reach
 /// a log line, an error message, or the UI.
@@ -30,31 +32,14 @@ pub fn redact_url(url: &str) -> String {
         Some(f) => (&rest[..f], &rest[f..]),
         None => (rest, ""),
     };
-    let mut changed = false;
     let redacted_query: Vec<String> = query
         .split('&')
-        .map(|pair| {
-            let Some((k, _)) = pair.split_once('=') else {
-                return pair.to_string();
-            };
-            let sensitive = k.eq_ignore_ascii_case("x-plex-token")
-                || k.eq_ignore_ascii_case("api_key")
-                || k.eq_ignore_ascii_case("token")
-                || k.eq_ignore_ascii_case("access_token")
-                || k == "p";
-            if sensitive {
-                changed = true;
-                format!("{k}=***")
-            } else {
-                pair.to_string()
-            }
+        .map(|pair| match pair.split_once('=') {
+            Some((key, _)) if is_sensitive_query_key(key) => format!("{key}=***"),
+            _ => pair.to_string(),
         })
         .collect();
-    if changed {
-        format!("{before_q}{}{frag}", redacted_query.join("&"))
-    } else {
-        base
-    }
+    format!("{before_q}{}{frag}", redacted_query.join("&"))
 }
 
 #[cfg(test)]
@@ -78,6 +63,26 @@ mod tests {
             "https://cloud.example.com/a.mp3?x=1"
         );
         assert_eq!(redact_url("not a url"), "not a url");
+    }
+
+    #[test]
+    fn masks_credentials_in_the_query_and_keeps_the_rest() {
+        for (url, redacted) in [
+            (
+                "http://nas:32400/library/parts/7/1/a.flac?X-Plex-Token=SECRET&x=1#f",
+                "http://nas:32400/library/parts/7/1/a.flac?X-Plex-Token=***&x=1#f",
+            ),
+            (
+                "https://me:pw@jelly.example/Audio/1/stream?static=true&api_key=SECRET",
+                "https://***@jelly.example/Audio/1/stream?static=true&api_key=***",
+            ),
+            (
+                "https://nas/rest/stream.view?u=me&t=abc&s=salt&id=1",
+                "https://nas/rest/stream.view?u=***&t=***&s=***&id=1",
+            ),
+        ] {
+            assert_eq!(redact_url(url), redacted);
+        }
     }
 
     #[test]

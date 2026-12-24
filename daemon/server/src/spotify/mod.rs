@@ -17,7 +17,6 @@
 
 pub mod api;
 pub mod auth;
-pub mod dealer;
 pub mod host;
 mod install;
 pub mod soloist;

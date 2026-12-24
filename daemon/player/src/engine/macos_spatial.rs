@@ -20,31 +20,6 @@ pub(crate) fn should_use_spatial_engine(
     spatialize_stereo && !exclusive && preferred_device.is_none()
 }
 
-/// Deinterleave `frames` of interleaved `f32` audio into separate planar channel
-/// buffers. Any excess frames beyond the interleaved input are zero-filled.
-#[cfg(test)]
-pub(crate) fn deinterleave_into_planes(interleaved: &[f32], planes: &mut [&mut [f32]]) {
-    let channels = planes.len();
-    if channels == 0 {
-        return;
-    }
-    let frames = planes.iter().map(|p| p.len()).min().unwrap_or(0);
-    let available = interleaved.len() / channels;
-    let copy_frames = frames.min(available);
-
-    for frame in 0..copy_frames {
-        let base = frame * channels;
-        for (ch, plane) in planes.iter_mut().enumerate() {
-            plane[frame] = interleaved[base + ch];
-        }
-    }
-    for plane in planes.iter_mut() {
-        for sample in &mut plane[copy_frames..] {
-            *sample = 0.0;
-        }
-    }
-}
-
 #[cfg(target_os = "macos")]
 mod platform {
     use std::ptr::NonNull;
@@ -140,6 +115,7 @@ mod platform {
             desired_sample_rate: Option<u32>,
             make_cb: DataCallbackFactory,
             on_event: Arc<dyn Fn(SinkEvent) + Send + Sync + 'static>,
+            latency_micros: Arc<AtomicU64>,
         ) -> Result<(Self, SinkConfig), String> {
             unsafe {
                 let engine = AVAudioEngine::init(AVAudioEngine::alloc());
@@ -276,6 +252,10 @@ mod platform {
                 engine
                     .startAndReturnError()
                     .map_err(|err| format!("AVAudioEngine start failed: {err:?}"))?;
+                latency_micros.store(
+                    (output_node.presentationLatency() * 1_000_000.0) as u64,
+                    Ordering::Relaxed,
+                );
                 watch.playing.store(true, Ordering::Release);
                 spawn_stall_watchdog(Arc::clone(&watch), on_event)?;
 
@@ -340,16 +320,5 @@ mod tests {
             false,
             Some("coreaudio:dac")
         ));
-    }
-
-    #[test]
-    fn deinterleaves_stereo_frames_accurately() {
-        let interleaved = [0.1, -0.1, 0.25, -0.25, 0.5, -0.5];
-        let mut left = [9.0; 4];
-        let mut right = [9.0; 4];
-        let mut planes: [&mut [f32]; 2] = [&mut left, &mut right];
-        deinterleave_into_planes(&interleaved, &mut planes);
-        assert_eq!(left, [0.1, 0.25, 0.5, 0.0]);
-        assert_eq!(right, [-0.1, -0.25, -0.5, 0.0]);
     }
 }

@@ -117,6 +117,9 @@ pub(crate) enum RtCmd {
     DropAll,
     SetEqualizer(crate::eq::PreparedEq),
     SetChannelMode(ChannelMode),
+    /// Take the volume at once: it moved while nothing was heard, so playback
+    /// must not start by gliding there.
+    SettleVolume,
 }
 
 pub(crate) enum Retired {
@@ -157,6 +160,7 @@ pub(crate) struct RtState {
     eq: Equalizer,
     channel_mode: ChannelMode,
     volume: Arc<AtomicU32>,
+    volume_gain: GainRamp,
     duck_gain: GainRamp,
     paused: Arc<AtomicBool>,
     scratch_active: Vec<f32>,
@@ -197,6 +201,7 @@ impl RtState {
             promoted: None,
             eq,
             channel_mode,
+            volume_gain: GainRamp::new(f32::from_bits(volume.load(Ordering::Relaxed))),
             volume,
             duck_gain: GainRamp::new(1.0),
             paused,
@@ -265,11 +270,8 @@ impl RtState {
                 ramp_frames,
             );
             let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
-            if (volume - 1.0).abs() > f32::EPSILON {
-                for sample in data[..read].iter_mut() {
-                    *sample *= volume;
-                }
-            }
+            self.volume_gain
+                .apply(&mut data[..read], volume, channels, ramp_frames);
         }
         data[read..].fill(0.0);
     }
@@ -365,6 +367,10 @@ impl RtState {
                 }
                 RtCmd::SetEqualizer(prepared) => self.eq.apply_prepared(prepared),
                 RtCmd::SetChannelMode(mode) => self.channel_mode = mode,
+                RtCmd::SettleVolume => {
+                    self.volume_gain =
+                        GainRamp::new(f32::from_bits(self.volume.load(Ordering::Relaxed)));
+                }
             }
         }
     }
@@ -1057,6 +1063,50 @@ mod tests {
         let mut settled = [1.0_f32; 4];
         ramp.apply(&mut settled, 0.5, 2, 4.0);
         assert_eq!(settled, [0.5; 4]);
+    }
+
+    #[test]
+    fn a_volume_change_glides_and_a_settled_unity_is_bit_exact() {
+        let (tx, _retired, mut state) = unity_state();
+        tx.send(RtCmd::Swap {
+            session: filled(0.3, 64),
+            fade: None,
+        })
+        .unwrap();
+        let mut samples = [0.0; 8];
+        state.process(&mut samples);
+        assert_eq!(samples, [0.3; 8]);
+
+        for volume in [0.5_f32, 1.0] {
+            let from = samples[7];
+            state.volume.store(volume.to_bits(), Ordering::Relaxed);
+            state.process(&mut samples);
+            let steps = std::iter::once(from).chain(samples.iter().step_by(2).copied());
+            let steps: Vec<f32> = steps.collect();
+            let longest = steps
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0, f32::max);
+            assert!(longest < 0.04, "to {volume}: {steps:?}");
+            assert_eq!(samples[7], 0.3 * volume);
+        }
+        state.process(&mut samples);
+        assert_eq!(samples, [0.3; 8]);
+    }
+
+    #[test]
+    fn a_volume_set_while_nothing_plays_is_there_from_the_first_sample() {
+        let (tx, _retired, mut state) = unity_state();
+        state.volume.store(0.5_f32.to_bits(), Ordering::Relaxed);
+        tx.send(RtCmd::SettleVolume).unwrap();
+        tx.send(RtCmd::Swap {
+            session: filled(0.3, 8),
+            fade: None,
+        })
+        .unwrap();
+        let mut samples = [0.0; 8];
+        state.process(&mut samples);
+        assert_eq!(samples, [0.15; 8]);
     }
 
     #[test]

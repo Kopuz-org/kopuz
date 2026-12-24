@@ -101,20 +101,22 @@ in
       ) cfg.dropins
     );
 
-    systemd.user.services.kopuzd = lib.mkIf (cfg.enableService && pkgs.stdenv.hostPlatform.isLinux && cfg.daemonPackage != null) {
-      Unit = {
-        Description = "Kopuz music daemon";
-        After = [ "graphical-session.target" ];
-      };
-      Service = {
-        Type = "simple";
-        ExecStart = "${lib.getExe' cfg.daemonPackage "kopuzd"}";
-        Restart = "on-failure";
-        RestartSec = 5;
-      };
-      Install = {
-        WantedBy = [ "default.target" ];
-      };
-    };
+    systemd.user.services.kopuzd =
+      lib.mkIf (cfg.enableService && pkgs.stdenv.hostPlatform.isLinux && cfg.daemonPackage != null)
+        {
+          Unit = {
+            Description = "Kopuz music daemon";
+            After = [ "graphical-session.target" ];
+          };
+          Service = {
+            Type = "simple";
+            ExecStart = lib.getExe' cfg.daemonPackage "kopuzd";
+            Restart = "on-failure";
+            RestartSec = 5;
+          };
+          Install = {
+            WantedBy = [ "default.target" ];
+          };
+        };
   };
 }

@@ -405,6 +405,30 @@ impl Kopuz for KopuzGrpc {
         }))
     }
 
+    async fn find_files(
+        &self,
+        request: Request<proto::FindFilesRequest>,
+    ) -> Result<Response<proto::FoundFiles>, Status> {
+        use proto::find_files_request::Files;
+        let files = match request.into_inner().files {
+            Some(Files::Paths(list)) => api::FileList::Paths(list.paths),
+            Some(Files::Playlist(file)) => api::FileList::Playlist {
+                m3u: file.m3u,
+                base_dir: file.base_dir,
+            },
+            None => return Err(failed(ApiError::invalid_input("no files were named"))),
+        };
+        let found = self.0.api.find_files(files).await.map_err(failed)?;
+        Ok(Response::new(proto::FoundFiles {
+            tracks: found
+                .tracks
+                .iter()
+                .map(convert::track_info_to_proto)
+                .collect(),
+            missing: found.missing,
+        }))
+    }
+
     async fn get_albums(
         &self,
         request: Request<proto::AlbumsRequest>,
@@ -664,6 +688,23 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::WebUrl { url }))
     }
 
+    async fn get_share_link(
+        &self,
+        request: Request<proto::ShareLinkRequest>,
+    ) -> Result<Response<proto::ShareLink>, Status> {
+        let request = request.into_inner();
+        let url = self
+            .0
+            .api
+            .share_link(
+                convert::catalog_item_kind_from_proto(request.kind),
+                request.id,
+            )
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::ShareLink { url }))
+    }
+
     async fn get_catalog(
         &self,
         request: Request<proto::CatalogRequest>,
@@ -780,6 +821,19 @@ impl Kopuz for KopuzGrpc {
             .await
             .map_err(failed)?;
         Ok(Response::new(proto::RadioRegistryInfo { stations }))
+    }
+
+    async fn get_track_tags(
+        &self,
+        request: Request<proto::TrackRef>,
+    ) -> Result<Response<proto::TrackTags>, Status> {
+        let tags = self
+            .0
+            .api
+            .track_tags(request.into_inner().key)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::track_tags_to_proto(tags)))
     }
 
     async fn update_track_metadata(
@@ -1774,19 +1828,6 @@ impl Kopuz for KopuzGrpc {
             )));
         }
         let equalizer = convert::equalizer_from_proto(Some(request.get_ref()));
-        if !equalizer.preamp_db.is_finite()
-            || !equalizer.bass_db.is_finite()
-            || !equalizer.treble_db.is_finite()
-            || equalizer.bands.iter().any(|b| !b.is_finite())
-            || equalizer
-                .parametric_bands
-                .iter()
-                .any(|b| !b.frequency.is_finite() || !b.gain_db.is_finite() || !b.q.is_finite())
-        {
-            return Err(Status::invalid_argument(
-                "equalizer settings contain non-finite values",
-            ));
-        }
         self.0
             .api
             .preview_equalizer(equalizer)

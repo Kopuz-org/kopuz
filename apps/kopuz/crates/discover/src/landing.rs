@@ -78,6 +78,7 @@ impl Landing {
                 }
             }),
         ];
+        let scroll = ScrollHandle::new();
         let mut landing = Self {
             pages: Vec::new(),
             rows: Fetch::Loading,
@@ -87,10 +88,10 @@ impl Landing {
             pages_out: 0,
             started: false,
             reveals: HashMap::new(),
-            shelves: cx.new(Shelves::new),
+            shelves: cx.new(|cx| Shelves::new(scroll.clone(), cx)),
             never_played: ScrollHandle::new(),
             forgotten: ScrollHandle::new(),
-            scroll: ScrollHandle::new(),
+            scroll,
             caps: None,
             albums: None,
             genres: Vec::new(),

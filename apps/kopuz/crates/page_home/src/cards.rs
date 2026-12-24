@@ -97,6 +97,7 @@ pub(crate) fn card(tile: &Tile, now: &Now, size: Pixels, slot: Slot) -> AnyEleme
 pub(crate) fn row(tile: &Tile, now: &Now, cx: &App) -> AnyElement {
     let current = now.is(&tile.play);
     let mut row = TileRow::new(tile.key.clone(), tile.title.clone())
+        .carded()
         .subtitle(tile.subtitle.clone())
         .artwork(tile.artwork.as_ref())
         .placeholder(tile.placeholder)
@@ -130,11 +131,9 @@ fn start(play: &Play, current: bool, cx: &mut App) {
         return;
     }
     match play {
-        Play::Album(id) => {
-            actions::play_context(QueueContext::Album { id: id.clone() }, Some(0), cx)
-        }
+        Play::Album(id) => actions::play_context(QueueContext::Album { id: id.clone() }, None, cx),
         Play::Playlist(id) => {
-            actions::play_context(QueueContext::Playlist { id: id.clone() }, Some(0), cx)
+            actions::play_context(QueueContext::Playlist { id: id.clone() }, None, cx)
         }
         Play::Track(key) => actions::play_tracks(vec![key.clone()], Some(0), cx),
         Play::Radio(key) => actions::start_track_radio(key.clone(), cx),

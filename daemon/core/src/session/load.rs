@@ -89,6 +89,7 @@ impl Session {
                     && crate::network::needs_internet(&self.sources)));
 
         let mut use_icy = false;
+        let mut station_cover = None;
         let remote_ref = if factory_override.is_some() || offline_path.is_some() {
             None
         } else if is_radio {
@@ -97,21 +98,17 @@ impl Session {
                 .station(&item_id)
                 .filter(|_| crate::radio::plays_under(&item_id, &self.sources.active));
             use_icy = station.is_some_and(|station| !station.has_live_metadata());
-            let cover = station
-                .and_then(|station| match &station.metadata {
-                    Some(radio::manifest::MetadataSourceDef::Static(static_meta)) => {
-                        static_meta.resolve(&stream_id).2.map(str::to_string)
-                    }
-                    _ => None,
-                })
-                .unwrap_or_default();
+            station_cover = station.and_then(|station| match &station.metadata {
+                Some(radio::manifest::MetadataSourceDef::Static(static_meta)) => {
+                    static_meta.resolve(&stream_id).2.map(str::to_string)
+                }
+                _ => None,
+            });
             station
                 .and_then(|station| station.streams.iter().find(|stream| stream.id == stream_id))
-                .map(|stream| (stream.url.clone(), cover))
+                .map(|stream| stream.url.clone())
         } else if is_server && self.sources.server.is_some() && self.active_source.is_some() {
-            let cover =
-                now_playing_artwork(self.sources.server.as_ref(), &track).unwrap_or_default();
-            Some((ResolvedStreamRef::pending_marker(&item_id), cover))
+            Some(ResolvedStreamRef::pending_marker(&item_id))
         } else {
             None
         };
@@ -248,19 +245,11 @@ impl Session {
             });
         }
 
-        let cover_url = if offline_path.is_some() {
-            now_playing_artwork(self.sources.server.as_ref(), &track).unwrap_or_default()
-        } else {
-            remote_ref
-                .as_ref()
-                .map(|(_, cover)| cover.clone())
-                .unwrap_or_default()
+        let cover = match station_cover {
+            Some(cover) => reader::CoverRef::parse(&cover),
+            None => reader::CoverRef::for_track(&track),
         };
-        let artwork = if is_server || is_radio {
-            Some(cover_url).filter(|cover| !cover.is_empty())
-        } else {
-            track.cover.clone()
-        };
+        let cover = NowPlayingCover::locate(self.sources.server.as_ref(), cover);
 
         if !deferred {
             if is_server || is_radio {
@@ -290,7 +279,7 @@ impl Session {
             capture,
             active_source: self.active_source.clone(),
             stream_quality: self.settings.playback.stream_quality,
-            artwork,
+            cover,
             transition,
             start_at: entry.or(restore_seek.filter(|position| !position.is_zero())),
             clear_pending_resume,
@@ -322,14 +311,13 @@ impl Session {
         if self.intent.token() != prepared.token {
             return;
         }
-        if let Some(artwork) = self
+        let cover = self
             .model
             .track_at(prepared.idx)
             .filter(|track| track.id == prepared.track.id)
-            .and_then(|track| now_playing_artwork(self.sources.server.as_ref(), track))
-        {
-            prepared.artwork = Some(artwork);
-        }
+            .and_then(|track| NowPlayingCover::of_track(self.sources.server.as_ref(), track))
+            .or_else(|| prepared.cover.take());
+        let artwork = self.now_playing_artwork(prepared.token, cover);
         self.load_task = None;
         self.stamp_probed_stream_info(
             prepared.token,
@@ -338,27 +326,6 @@ impl Session {
             prepared.bitrate,
         );
 
-        // macOS Now Playing needs a file path (`NSImage initWithContentsOfFile`
-        // cannot load a URL), so a remote cover is fetched to a temp file in
-        // the background and re-pushed; the other platforms take URLs as-is.
-        #[cfg(target_os = "macos")]
-        let artwork_fetch = prepared
-            .artwork
-            .as_deref()
-            .filter(|artwork| artwork.starts_with("http://") || artwork.starts_with("https://"))
-            .map(|url| {
-                (
-                    url.to_string(),
-                    temp_cover_key(&prepared.track, url),
-                    NowPlayingMeta {
-                        title: prepared.track.title.clone(),
-                        artist: prepared.track.artist.clone(),
-                        album: prepared.track.album.clone(),
-                        duration: Duration::from_secs(prepared.track.duration),
-                        artwork: None,
-                    },
-                )
-            });
         let (reply_tx, reply_rx) = oneshot::channel();
         let service_replay_gain = prepared.track.replay_gain;
         // The plan places the incoming track itself, dead air included.
@@ -375,7 +342,7 @@ impl Session {
                 artist: prepared.track.artist,
                 album: prepared.track.album,
                 duration: Duration::from_secs(prepared.track.duration),
-                artwork: prepared.artwork,
+                artwork,
             },
             transition: prepared.transition,
             leading_silence,
@@ -386,25 +353,6 @@ impl Session {
             reply: Some(reply_tx),
         });
         let token = prepared.token;
-        #[cfg(target_os = "macos")]
-        if let Some((url, key, mut meta)) = artwork_fetch {
-            let artwork_tx = self.cmd_tx.clone();
-            let reach = self
-                .sources
-                .server
-                .as_ref()
-                .and_then(server::plugins::Reach::of_installed);
-            tokio::spawn(async move {
-                let Some(path) = fetch_cover_to_temp(&url, &key, reach.as_ref()).await else {
-                    return;
-                };
-                meta.artwork = Some(path);
-                let _ = artwork_tx.send(SessionCmd::ArtworkFetched {
-                    token,
-                    meta: Box::new(meta),
-                });
-            });
-        }
         let tx = self.cmd_tx.clone();
         let task = tokio::spawn(async move {
             let result = reply_rx.await.ok();
@@ -435,6 +383,14 @@ impl Session {
                 });
                 if finished.clear_pending_resume {
                     self.pending_resume = None;
+                }
+                // Published with the commit, or the new track would show as paused until the engine's event.
+                let started = self.phase != ApiPhase::Playing
+                    && self.player.is_playing(finished.token)
+                    && !outcome.gapless
+                    && !outcome.crossfaded;
+                if started {
+                    self.phase = ApiPhase::Playing;
                 }
                 // A queued gapless track is not heard yet; it scrobbles from the switch.
                 if !outcome.gapless {
@@ -480,7 +436,7 @@ impl Session {
                 }
                 if self.pending_transition.is_none()
                     && self.phase != ApiPhase::Idle
-                    && self.position_token != Some(finished.token)
+                    && (started || self.position_token != Some(finished.token))
                 {
                     self.publish_position_anchor(
                         state_tx,
@@ -589,10 +545,11 @@ impl Session {
             }
         }
         if loaded_changed && self.external.is_none() {
-            let artwork = self
+            let cover = self
                 .model
                 .track_at(loaded_position)
-                .and_then(|track| now_playing_artwork(self.sources.server.as_ref(), track));
+                .and_then(|track| NowPlayingCover::of_track(self.sources.server.as_ref(), track));
+            let artwork = self.now_playing_artwork(self.intent.token(), cover);
             if self.player.set_artwork(self.intent.token(), artwork)
                 && self.pending_transition.is_none()
             {
@@ -603,76 +560,129 @@ impl Session {
             self.publish(state_tx, true);
         }
     }
-}
 
-pub(super) fn now_playing_artwork(
-    server: Option<&config::MusicServer>,
-    track: &Track,
-) -> Option<String> {
-    match server::cover::locate(server, reader::CoverRef::for_track(track), 800)? {
-        server::cover::Located::File(path) => Some(path.to_string_lossy().into_owned()),
-        server::cover::Located::Url(url) => Some(url),
+    /// What the media controls show for `cover` now; one still to be fetched follows as [`SessionCmd::ArtworkFetched`].
+    pub(super) fn now_playing_artwork(
+        &self,
+        token: u64,
+        cover: Option<NowPlayingCover>,
+    ) -> Option<String> {
+        let cover = cover?;
+        let file = cover.file();
+        if file.is_none() {
+            let tx = self.cmd_tx.clone();
+            let reach = self
+                .sources
+                .server
+                .as_ref()
+                .and_then(server::plugins::Reach::of_installed);
+            tokio::spawn(async move {
+                if let Some(path) = cover.fetch(reach.as_ref()).await {
+                    let _ = tx.send(SessionCmd::ArtworkFetched { token, path });
+                }
+            });
+        }
+        file
+    }
+
+    pub(super) fn show_fetched_artwork(&mut self, token: u64, path: String) {
+        let incoming = self
+            .pending_transition
+            .as_ref()
+            .is_some_and(|pending| pending.to_token == token);
+        if self.player.set_artwork(token, Some(path)) && !incoming {
+            self.player.commit_now_playing(token);
+        }
     }
 }
 
-/// What a temp cover file is named by: a Subsonic cover's id, whose URL is signed afresh on every play, else its URL.
-#[cfg(target_os = "macos")]
-pub(super) fn temp_cover_key(track: &Track, url: &str) -> String {
-    match reader::CoverRef::for_track(track) {
-        reader::CoverRef::SubsonicItem { item_id } => format!("subsonic|{item_id}"),
-        reader::CoverRef::PlexThumb { path } => format!("plex|{path}"),
-        _ => url.to_string(),
-    }
+/// A fetched cover is fetched again after this, since one named by its item id never changes its name.
+const NOW_PLAYING_COVER_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// A cover for the OS media controls, always handed over as a file: they show it to every
+/// program in the session, and the URL of a remote cover can carry the server's credentials.
+pub(super) struct NowPlayingCover {
+    path: PathBuf,
+    /// Where a remote cover is fetched from.
+    url: Option<String>,
 }
 
-/// The temp file for the cover named by `key`: a hash of it, so any key makes a file name.
-fn temp_cover_path(key: &str) -> PathBuf {
-    use sha2::{Digest as _, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(key.as_bytes());
-    let digest = hasher.finalize();
-    let mut name = String::from("kopuz_cover_");
-    for byte in &digest[..12] {
-        use std::fmt::Write as _;
-        let _ = write!(name, "{byte:02x}");
+impl NowPlayingCover {
+    pub(super) fn of_track(server: Option<&config::MusicServer>, track: &Track) -> Option<Self> {
+        Self::locate(server, reader::CoverRef::for_track(track))
     }
-    name.push_str(".jpg");
-    std::env::temp_dir().join(name)
-}
 
-/// Download a cover to a temp file named by a hash of `key`, so repeated plays
-/// of the same album reuse the file instead of growing the temp dir. MPRIS
-/// `mpris:artUrl` wants a file too, not just macOS Now Playing.
-pub(super) async fn fetch_cover_to_temp(
-    url: &str,
-    key: &str,
-    reach: Option<&server::plugins::Reach>,
-) -> Option<String> {
-    let path = temp_cover_path(key);
-
-    // A file written before downloads were checked may hold an error answer; it is fetched again.
-    let reusable = tokio::fs::read(&path)
-        .await
-        .is_ok_and(|bytes| image::guess_format(&bytes).is_ok());
-    if reusable {
-        return Some(path.to_string_lossy().to_string());
+    fn locate(server: Option<&config::MusicServer>, cover: reader::CoverRef) -> Option<Self> {
+        match server::cover::locate(server, cover.clone(), 800)? {
+            server::cover::Located::File(path) => Some(Self { path, url: None }),
+            server::cover::Located::Url(url) => Some(Self::remote(server, &cover, url)),
+        }
     }
-    let fetch = async {
-        let response = crate::artwork::get(&utils::http::client(), url, reach)
+
+    pub(super) fn remote(
+        server: Option<&config::MusicServer>,
+        cover: &reader::CoverRef,
+        url: String,
+    ) -> Self {
+        // The user's cache rather than /tmp, which a sandbox does not share with the desktop.
+        let dir = config::flavor::project_dirs()
+            .map(|dirs| dirs.cache_dir().join("now_playing"))
+            .unwrap_or_else(|| std::env::temp_dir().join("kopuz-now-playing"));
+        let name = crate::artwork::remote_cache_name(server, cover, &url);
+        Self {
+            path: dir.join(format!("{name}.jpg")),
+            url: Some(url),
+        }
+    }
+
+    /// The file, unless its cover is still to be fetched.
+    pub(super) fn file(&self) -> Option<String> {
+        let fetched = || {
+            let written = std::fs::metadata(&self.path).ok()?.modified().ok()?;
+            Some(written.elapsed().unwrap_or_default() < NOW_PLAYING_COVER_TTL)
+        };
+        (self.url.is_none() || fetched() == Some(true))
+            .then(|| self.path.to_string_lossy().into_owned())
+    }
+
+    #[cfg(test)]
+    pub(super) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub(super) async fn fetch(&self, reach: Option<&server::plugins::Reach>) -> Option<String> {
+        if let (None, Some(url)) = (self.file(), &self.url)
+            && self.download(url, reach).await.is_none()
+            && !self.path.is_file()
+        {
+            return None;
+        }
+        Some(self.path.to_string_lossy().into_owned())
+    }
+
+    async fn download(&self, url: &str, reach: Option<&server::plugins::Reach>) -> Option<()> {
+        let fetch = async {
+            let response = crate::artwork::get(&utils::http::client(), url, reach)
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?;
+            let bytes = response.bytes().await.ok()?;
+
+            // A Subsonic error answer arrives as 200; written here it would be reused as the cover.
+            image::guess_format(&bytes).is_ok().then_some(bytes)
+        };
+        let bytes = tokio::time::timeout(Duration::from_secs(30), fetch)
             .await
-            .ok()?
-            .error_for_status()
-            .ok()?;
-        let bytes = response.bytes().await.ok()?;
-
-        // A Subsonic error answer arrives as 200; written here it would be reused as the cover.
-        image::guess_format(&bytes).is_ok().then_some(bytes)
-    };
-    let bytes = tokio::time::timeout(Duration::from_secs(30), fetch)
-        .await
-        .ok()??;
-    tokio::fs::write(&path, &bytes).await.ok()?;
-    Some(path.to_string_lossy().to_string())
+            .ok()??;
+        tokio::fs::create_dir_all(self.path.parent()?).await.ok()?;
+        // Renamed into place, so nothing is ever shown half a cover.
+        let part = self
+            .path
+            .with_extension(format!("{}.part", uuid::Uuid::new_v4()));
+        tokio::fs::write(&part, &bytes).await.ok()?;
+        tokio::fs::rename(&part, &self.path).await.ok()
+    }
 }
 
 pub(super) enum ClassifiedSource {
@@ -699,12 +709,12 @@ pub(super) struct ClassifiedLoad {
     factory_override: Option<SourceFactory>,
     offline_path: Option<PathBuf>,
     local_path: Option<PathBuf>,
-    remote_ref: Option<(String, String)>,
+    remote_ref: Option<String>,
     /// Keeps the stream's whole file in the offline cache once it has arrived.
     capture: Option<server::stream::stream_buffer::CompleteSink>,
     active_source: Option<server::source::ActiveSource>,
     stream_quality: config::StreamQuality,
-    artwork: Option<String>,
+    cover: Option<NowPlayingCover>,
     transition: Transition,
     start_at: Option<Duration>,
     clear_pending_resume: bool,
@@ -724,7 +734,7 @@ impl ClassifiedLoad {
                 item_id: self.item_id.clone(),
             }
         } else {
-            let (stream_ref, _) = self.remote_ref.take().ok_or_else(|| LoadFailure {
+            let stream_ref = self.remote_ref.take().ok_or_else(|| LoadFailure {
                 token: self.token,
                 code: api::ErrorCode::Internal,
                 message: "classified load has no source".to_string(),
@@ -922,7 +932,7 @@ impl ClassifiedLoad {
             idx: self.idx,
             track: self.track,
             factory,
-            artwork: self.artwork,
+            cover: self.cover,
             transition: self.transition,
             start_at: self.start_at,
             clear_pending_resume: self.clear_pending_resume,
@@ -937,7 +947,7 @@ pub(super) struct PreparedLoad {
     idx: usize,
     track: Track,
     factory: SourceFactory,
-    artwork: Option<String>,
+    cover: Option<NowPlayingCover>,
     transition: Transition,
     start_at: Option<Duration>,
     clear_pending_resume: bool,
@@ -961,22 +971,12 @@ impl LoadFailure {
     }
 }
 
-/// A source's failure inside a stream factory, as the I/O error the engine tells an unreachable host by.
-fn source_io_error(error: server::source::SourceError) -> std::io::Error {
-    use server::source::{Refusal, SourceError};
-    match error {
-        SourceError::Connectivity | SourceError::Refused(Refusal::Network, _) => {
-            std::io::Error::new(std::io::ErrorKind::NotConnected, error.to_string())
-        }
-        other => std::io::Error::other(other.to_string()),
-    }
-}
-
 /// The error code a failure from the engine is shown under.
 pub(super) fn engine_failure_code(kind: player::engine::FailureKind) -> api::ErrorCode {
     match kind {
         player::engine::FailureKind::Unreachable => api::ErrorCode::SourceUnreachable,
         player::engine::FailureKind::NotFound => api::ErrorCode::NotFound,
+        player::engine::FailureKind::SignedOut => api::ErrorCode::SourceAuthExpired,
         player::engine::FailureKind::MixMissed | player::engine::FailureKind::Other => {
             api::ErrorCode::Internal
         }
@@ -991,7 +991,7 @@ pub(super) struct LoadFinished {
 
 #[cfg(test)]
 mod tests {
-    use super::{fetch_cover_to_temp, temp_cover_path};
+    use super::NowPlayingCover;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// Answers every request with 200 and `body`, as Subsonic does for a bad cover id.
@@ -1014,23 +1014,32 @@ mod tests {
         format!("http://{address}/cover")
     }
 
-    #[tokio::test]
-    async fn an_error_answer_is_no_cover_file() {
-        let url = serve(r#"{"subsonic-response":{"status":"failed"}}"#).await;
-        let key = format!("error-answer-{url}");
-
-        assert_eq!(fetch_cover_to_temp(&url, &key, None).await, None);
+    fn cover_at(dir: &std::path::Path, url: String) -> NowPlayingCover {
+        NowPlayingCover {
+            path: dir.join("covers").join("cover.jpg"),
+            url: Some(url),
+        }
     }
 
     #[tokio::test]
-    async fn an_error_answer_written_before_the_check_is_not_reused() {
+    async fn an_error_answer_is_no_cover_file() {
+        let dir = tempfile::tempdir().unwrap();
         let url = serve(r#"{"subsonic-response":{"status":"failed"}}"#).await;
-        let key = format!("stale-error-{url}");
-        let path = temp_cover_path(&key);
-        std::fs::write(&path, br#"{"subsonic-response":{"status":"failed"}}"#).unwrap();
+        let cover = cover_at(dir.path(), url);
 
-        let fetched = fetch_cover_to_temp(&url, &key, None).await;
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(fetched, None);
+        assert_eq!(cover.fetch(None).await, None);
+        assert_eq!(cover.file(), None);
+    }
+
+    #[tokio::test]
+    async fn a_remote_cover_is_only_ever_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let cover = cover_at(dir.path(), serve("GIF89a").await);
+
+        assert_eq!(cover.file(), None, "nothing to show before it is fetched");
+        let fetched = cover.fetch(None).await;
+        assert_eq!(fetched.as_deref(), cover.path.to_str());
+        assert_eq!(cover.file(), fetched);
+        assert_eq!(std::fs::read(&cover.path).unwrap(), b"GIF89a");
     }
 }

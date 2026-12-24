@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     App, DummyKeyboardMapper, Global, KeyBinding, KeyBindingContextPredicate, NoAction, actions,
 };
@@ -60,7 +61,10 @@ fn fire(id: &'static str, cx: &mut App) {
     // A window already being updated refuses a second update, which is why no binding ever fired.
     cx.defer(move |cx| {
         if let Err(error) = window.update(cx, |_, window, cx| {
-            command.perform(Target::None, window, cx)
+            // The keys belong to the app behind the dialog, which still holds the Shell context.
+            if !window.has_active_dialog(cx) {
+                command.perform(Target::None, window, cx);
+            }
         }) {
             tracing::warn!(%error, id, "a binding could not reach the window");
         }
@@ -274,7 +278,61 @@ pub fn written(keystroke: &gpui_kit::Keystroke) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::component::Root;
+    use gpui_kit::{
+        AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement,
+        ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
+    };
+
     use super::*;
+
+    struct Host(FocusHandle);
+
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .key_context("Shell")
+                .track_focus(&self.0)
+                .children(Root::render_dialog_layer(window, cx))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_dialog_keeps_the_shortcuts_from_the_player(cx: &mut TestAppContext) {
+        // The link talks to its tokio runtime from another thread, which the test scheduler refuses by default.
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            i18n::init("en");
+            let nowhere = link::Address::Socket("/nonexistent/kopuz.sock".into());
+            link::init(nowhere, false, cx).expect("an unconnected link");
+            store::init(cx);
+            register_handlers(cx);
+            keymap(cx);
+        });
+        let window = cx.add_window(|window, cx| {
+            let host = cx.new(|cx| Host(cx.focus_handle()));
+            host.read(cx).0.clone().focus(window, cx);
+            Root::new(host, window, cx)
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let muted = |cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes("m");
+            cx.update(|_, cx| store::PlayerModel::global(cx).read(cx).is_muted())
+        };
+        assert!(muted(&mut cx));
+
+        cx.update(|window, cx| window.open_dialog(cx, |dialog, _, _| dialog));
+        cx.run_until_parked();
+        assert!(muted(&mut cx), "still muted under the dialog");
+
+        cx.update(|window, cx| window.close_dialog(cx));
+        cx.run_until_parked();
+        assert!(!muted(&mut cx));
+    }
 
     #[test]
     fn the_shell_overlaps_every_context_and_siblings_do_not() {

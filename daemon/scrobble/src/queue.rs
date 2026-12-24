@@ -1,11 +1,12 @@
 //! Offline scrobble queue (issue #335).
 //!
-//! A scrobble that fails with a transient error (no response or a 5xx) is
-//! persisted here and resubmitted later with its original listen timestamp.
+//! Every scrobble is persisted here before it is sent, and one that fails with a
+//! transient error (no response or a 5xx) stays, to be resubmitted later with its
+//! original listen timestamp.
 //! Both protocols support backdated submissions: Libre.fm
 //! `track.scrobble` takes a `timestamp`, ListenBrainz takes `listened_at`.
-//! Permanent failures (4xx, e.g. bad credentials) are never queued, retrying
-//! them can't succeed.
+//! Permanent failures (other 4xx) are dropped, retrying them can't succeed; ones
+//! ListenBrainz refused for the token stay for the next token.
 //!
 //! Persistence lives in `kopuz-db` (the `scrobble_queue` table); this module
 //! is the retry orchestration on top of it. One listen owed to several services
@@ -40,9 +41,9 @@ pub struct Credentials {
     pub listenbrainz_token: Option<String>,
 }
 
-/// Enqueue a failed scrobble for the given service. A repeat of the same listen
+/// Enqueue a scrobble for the given service. A repeat of the same listen
 /// on the same service folds into the existing row (see `scrobble_queue_push`),
-/// so one track failing on two services is two rows, one per service.
+/// so one track owed to two services is two rows, one per service.
 pub async fn enqueue(
     db: &Db,
     service: ScrobbleService,
@@ -65,37 +66,40 @@ pub async fn enqueue(
     if let Err(e) = db.scrobble_queue_push(&row).await {
         tracing::warn!(error = %e, "failed to persist scrobble queue");
     } else {
-        tracing::info!(
+        tracing::debug!(
             service = service.label(),
-            "queued offline scrobble: {} - {}",
+            "queued scrobble: {} - {}",
             artist,
             title
         );
     }
 }
 
-/// Resubmit queued scrobbles. Per service, the first transient failure skips
+/// Submit queued scrobbles, the newest first, so an old one its service keeps
+/// failing on holds up no later listen. Per service, the first transient failure skips
 /// that service for the rest of this run (still unreachable); a permanent
 /// failure drops the row. Each delivered row is removed immediately, so an
 /// interrupted drain re-sends at most the one in-flight item instead of
 /// replaying everything already delivered — and `enqueue()` calls that arrive
-/// mid-drain simply insert new rows the current pass won't touch.
-pub async fn drain(db: &Db, creds: &Credentials) {
+/// mid-drain simply insert new rows the current pass won't touch. Answers
+/// whether ListenBrainz refused the token.
+pub async fn drain(db: &Db, creds: &Credentials) -> bool {
     let rows = match db.scrobble_queue_all().await {
         Ok(rows) => rows,
         Err(e) => {
             tracing::warn!(error = %e, "failed to load scrobble queue");
-            return;
+            return false;
         }
     };
     if rows.is_empty() {
-        return;
+        return false;
     }
-    tracing::info!("draining scrobble queue ({} items)", rows.len());
+    tracing::debug!("draining scrobble queue ({} items)", rows.len());
 
     let mut give_up: Vec<ScrobbleService> = Vec::new();
+    let mut token_refused = false;
 
-    for row in &rows {
+    for row in rows.iter().rev() {
         let service = row.service;
         if give_up.contains(&service) {
             continue;
@@ -105,13 +109,19 @@ pub async fn drain(db: &Db, creds: &Credentials) {
             Outcome::Sent => {
                 tracing::info!(
                     service = service.label(),
-                    "resubmitted queued scrobble: {} - {}",
+                    "scrobbled: {} - {}",
                     row.artist,
                     row.title
                 );
                 true
             }
             Outcome::NoCredentials | Outcome::Transient => {
+                give_up.push(service);
+                false
+            }
+            Outcome::TokenRefused => {
+                tracing::warn!("ListenBrainz refused the token; its listens wait for a new one");
+                token_refused = true;
                 give_up.push(service);
                 false
             }
@@ -135,21 +145,15 @@ pub async fn drain(db: &Db, creds: &Credentials) {
             tracing::warn!(error = %e, "failed to checkpoint scrobble queue");
         }
     }
+    token_refused
 }
 
 enum Outcome {
     Sent,
     Transient,
-    Permanent(String),
+    Permanent(reqwest::Error),
+    TokenRefused,
     NoCredentials,
-}
-
-fn parsed_listen_info(
-    item: &QueuedScrobbleRow,
-) -> Option<serde_json::Map<String, serde_json::Value>> {
-    item.listen_info
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok())
 }
 
 async fn submit_one(
@@ -158,25 +162,16 @@ async fn submit_one(
     creds: &Credentials,
 ) -> Outcome {
     let album = item.album.as_deref();
-    match service {
+    let result = match service {
         ScrobbleService::LibreFm => {
             let Some(session) = &creds.librefm_session_key else {
                 return Outcome::NoCredentials;
             };
             let scrobble =
                 librefm::make_scrobble_at(&item.artist, &item.title, album, item.listened_at);
-            match librefm::submit_scrobble(
-                librefm::API_KEY,
-                librefm::API_SECRET,
-                session,
-                &scrobble,
-            )
-            .await
-            {
-                Ok(_) => Outcome::Sent,
-                Err(e) if is_transient(&e) => Outcome::Transient,
-                Err(e) => Outcome::Permanent(e.to_string()),
-            }
+            librefm::submit_scrobble(librefm::API_KEY, librefm::API_SECRET, session, &scrobble)
+                .await
+                .map(|_| ())
         }
         ScrobbleService::ListenBrainz => {
             let Some(token) = &creds.listenbrainz_token else {
@@ -187,18 +182,31 @@ async fn submit_one(
             } else {
                 format!("Token {token}")
             };
-            let parsed = parsed_listen_info(item);
+            let parsed: Option<serde_json::Map<String, serde_json::Value>> = item
+                .listen_info
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok());
             let info: Option<HashMap<&str, serde_json::Value>> = parsed
                 .as_ref()
                 .map(|m| m.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
             let listen =
                 musicbrainz::make_listen(&item.artist, &item.title, album, info, item.listened_at);
-            match musicbrainz::submit_listens(&auth, vec![listen], "import").await {
-                Ok(()) => Outcome::Sent,
-                Err(e) if is_transient(&e) => Outcome::Transient,
-                Err(e) => Outcome::Permanent(e.to_string()),
-            }
+            musicbrainz::submit_listens(&auth, vec![listen], "single")
+                .await
+                .map(|_| ())
         }
+    };
+
+    match result {
+        Ok(()) => Outcome::Sent,
+        Err(e) if is_transient(&e) => Outcome::Transient,
+        Err(e)
+            if service == ScrobbleService::ListenBrainz
+                && e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) =>
+        {
+            Outcome::TokenRefused
+        }
+        Err(e) => Outcome::Permanent(e),
     }
 }
 

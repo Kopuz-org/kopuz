@@ -763,6 +763,24 @@ impl api::LibraryApi for LocalApi {
         self.library()?.tracks_by_keys(&keys).await
     }
 
+    async fn find_files(&self, files: api::FileList) -> Result<api::FoundFiles, ApiError> {
+        let (names, keys) = match files {
+            api::FileList::Paths(paths) => (paths.clone(), paths.into_iter().map(Some).collect()),
+            api::FileList::Playlist { m3u, base_dir } => {
+                self.playlists()?.locate(&m3u, base_dir).await?
+            }
+        };
+        let found = self.library()?.find_files(&keys).await?;
+        let (mut tracks, mut missing) = (Vec::new(), Vec::new());
+        for (name, track) in names.into_iter().zip(found) {
+            match track {
+                Some(track) => tracks.push(track),
+                None => missing.push(name),
+            }
+        }
+        Ok(api::FoundFiles { tracks, missing })
+    }
+
     async fn albums(&self, query: api::AlbumQuery, page: Page) -> Result<api::AlbumPage, ApiError> {
         self.acted();
         self.library()?.albums(query, page).await
@@ -856,6 +874,10 @@ impl api::LibraryApi for LocalApi {
 
     async fn validate_radio_registry(&self, url: String) -> Result<u32, ApiError> {
         self.radio()?.validate_registry(&url).await
+    }
+
+    async fn track_tags(&self, key: String) -> Result<api::TrackTags, ApiError> {
+        self.mutations()?.track_tags(&key).await
     }
 
     async fn update_track_metadata(
@@ -952,6 +974,10 @@ impl api::LibraryApi for LocalApi {
 
     async fn album_web_url(&self, id: String) -> Result<Option<String>, ApiError> {
         self.library()?.album_web_url(&id).await
+    }
+
+    async fn share_link(&self, kind: api::CatalogItemKind, id: String) -> Result<String, ApiError> {
+        crate::listen_link::share(kind, &id, self.library()?, self.catalog()?).await
     }
 
     async fn refresh_artist_artwork(

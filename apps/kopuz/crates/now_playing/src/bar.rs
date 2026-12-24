@@ -195,11 +195,22 @@ impl NowPlaying {
         }
 
         let skin = style::chrome();
-        let player_prefs = store::layout(cx).player.clone();
+        let prefs = &store::layout(cx).player;
+        let transparent = prefs.transparent_bar;
         let island = self.presentation == crate::Presentation::Bar
-            && player_prefs.bar_style == store::layout::PlayerBarStyle::FloatingIsland;
+            && prefs.bar_style == store::layout::PlayerBarStyle::FloatingIsland;
         let floating = skin.pane_radius > px(0.) || island;
-        let transparent_bar = player_prefs.transparent_bar;
+        let tint = match (island, floating) {
+            (true, _) => style::black(if transparent { 0.32 } else { scrim }, cx),
+            (false, true) => style::white(if transparent { 0.03 } else { FLOATING_TINT }, cx),
+            (false, false) => style::black(if transparent { 0.22 } else { scrim }, cx),
+        };
+        let at_top = ConfigModel::global(cx)
+            .read(cx)
+            .config()
+            .ui
+            .player_bar_position
+            == config::PlayerBarPosition::Top;
         let room = components::measure::width(("player-bar", cx.entity_id()), window, cx);
         let pad = match floating {
             true => skin.pane_gap * 3. + if island { px(32.) } else { px(0.) },
@@ -233,36 +244,24 @@ impl NowPlaying {
             .h(height)
             .flex_shrink_0()
             .relative()
+            .bg(tint)
             .when(island, |bar| {
                 bar.mx_4()
-                    .mb_3()
+                    .map(|bar| match at_top {
+                        true => bar.mt_3(),
+                        false => bar.mb_3(),
+                    })
                     .w_auto()
                     .rounded(style::radius_xl())
                     .border_1()
                     .border_color(style::white(style::BORDER, cx))
                     .shadow_lg()
-                    .bg(if transparent_bar {
-                        style::black(0.32, cx)
-                    } else {
-                        style::black(scrim, cx)
-                    })
             })
             // A skin with rounded panes floats the bar as one more card: Material's surface container.
-            .when(floating && !island, |bar| {
-                bar.rounded(skin.pane_radius).bg(if transparent_bar {
-                    style::white(0.03, cx)
-                } else {
-                    style::white(FLOATING_TINT, cx)
-                })
-            })
+            .when(floating && !island, |bar| bar.rounded(skin.pane_radius))
             .when(!floating, |bar| {
                 bar.border_t_1()
                     .border_color(style::white(style::BORDER_SOFT, cx))
-                    .bg(if transparent_bar {
-                        style::black(0.22, cx)
-                    } else {
-                        style::black(scrim, cx)
-                    })
             })
             .child(room.probe());
         let frame = match plan.rows {
@@ -496,7 +495,7 @@ impl NowPlaying {
 }
 
 impl NowPlaying {
-    /// One menu holding the panels the bar's width dropped, then Don't recommend, share, the mini player and the track's menu.
+    /// One menu holding the panels the bar's width dropped, then Don't recommend, the mini player and the track's menu.
     fn overflow(
         &self,
         plan: Plan,
@@ -564,12 +563,6 @@ impl NowPlaying {
                                 .build(cx),
                         );
                     }
-                    let key = key.clone();
-                    popup = popup.item(
-                        menu_item(t("share"), Some(icons::SHARE))
-                            .on_click(move |_, _, cx| actions::share_track(key.clone(), cx))
-                            .build(cx),
-                    );
                     if cfg!(not(target_os = "android")) {
                         popup = popup.item(
                             menu_item(t("mini_player"), Some(icons::COLLAPSE))

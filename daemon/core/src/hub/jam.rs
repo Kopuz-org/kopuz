@@ -10,6 +10,7 @@
 //! - Applies soft pitch-preserving speed nudges (`0.97` / `1.03`) for small
 //!   drift (`120 ms` to `2000 ms`) and hard seeks above `2000 ms`.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -27,6 +28,7 @@ use hub_proto::v1::{
     JoinRoomRequest, LeaveRoomRequest, jam_client_frame, jam_server_frame,
 };
 use reader::Track;
+use server::matching;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
@@ -43,6 +45,8 @@ const NUDGE_FASTER: f32 = 1.03;
 const NUDGE_SLOWER: f32 = 0.97;
 const MAX_CLOCK_SAMPLES: usize = 5;
 const MAX_SEED_TRACKS: usize = 50;
+/// Masters of one recording differ by seconds; a longer gap is another version, which could not play in step.
+const SAME_RECORDING_MS: u64 = 30_000;
 
 fn unix_now_ms() -> i64 {
     SystemTime::now()
@@ -172,15 +176,9 @@ async fn track_to_hub(track: &Track) -> JamTrack {
     if let Some(service) = track.id.service() {
         source_hints.insert(service.id().to_string(), track.id.key().into_owned());
     }
-    let isrc = if let Some(path) = track.id.local_path().map(std::path::Path::to_path_buf) {
-        tokio::task::spawn_blocking(move || reader::metadata::read_isrc(&path))
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let isrc = crate::scrobbler::resolve_track_isrc(track)
+        .await
+        .unwrap_or_default();
     JamTrack {
         entry_id: String::new(),
         title: track.title.clone(),
@@ -271,7 +269,8 @@ struct JamRuntime {
     clock_offset_ms: i64,
     last_applied_rev: u64,
     loaded_entry_id: Option<String>,
-    held_entry_id: Option<String>,
+    /// The current entry does not play here, so playback stays paused until one does.
+    held: bool,
     current_speed: f32,
 }
 
@@ -428,7 +427,7 @@ impl HubJamService {
             state.clock_offset_ms = 0;
             state.last_applied_rev = 0;
             state.loaded_entry_id = None;
-            state.held_entry_id = None;
+            state.held = false;
             let was_nudged = (state.current_speed - 1.0).abs() > 0.001;
             state.current_speed = 1.0;
             (
@@ -550,7 +549,7 @@ impl HubJamService {
             state.clock_offset_ms = 0;
             state.last_applied_rev = 0;
             state.loaded_entry_id = None;
-            state.held_entry_id = None;
+            state.held = false;
             (state.stream_task.take(), state.drift_task.take())
         });
         if let Some(task) = prev_stream {
@@ -756,41 +755,22 @@ impl HubJamService {
         };
 
         let target_ms = target_position_ms(playback, unix_now_ms(), clock_offset);
-        if needs_load {
-            match self.resolve_jam_track(track).await {
-                Some(key) => {
-                    if self
-                        .session
-                        .set_queue(SetQueueRequest {
-                            mode: QueueMode::Replace,
-                            context: QueueContext::Tracks { keys: vec![key] },
-                            start_index: Some(0),
-                            shuffle: None,
-                        })
-                        .await
-                        .is_ok()
-                    {
-                        self.with_state(|state| {
-                            state.loaded_entry_id = Some(track.entry_id.clone());
-                            state.held_entry_id = None;
-                            state.last_error = None;
-                        });
-                    }
-                }
-                None => {
-                    let msg = format!(
-                        "Could not match \"{} - {}\" on your active music source",
-                        track.artist, track.title
-                    );
-                    self.with_state(|state| {
-                        state.loaded_entry_id = None;
-                        state.held_entry_id = Some(track.entry_id.clone());
-                        state.last_error = Some(msg);
-                    });
-                    self.session.invalidate(Table::Hub);
-                    return;
-                }
-            }
+        if needs_load && let Err(reason) = self.load_jam_track(track).await {
+            tracing::info!(
+                title = %track.title,
+                artist = %track.artist,
+                isrc = %track.isrc,
+                %reason,
+                "jam: holding playback until the next track that plays here"
+            );
+            let _ = self.session.player_command(PlayerCommand::Pause).await;
+            self.with_state(|state| {
+                state.loaded_entry_id = None;
+                state.held = true;
+                state.last_error = Some(reason);
+            });
+            self.session.invalidate(Table::Hub);
+            return;
         }
 
         if playback.playing {
@@ -816,6 +796,31 @@ impl HubJamService {
         }
     }
 
+    /// Replaces the queue with `track`, or says why it does not play here.
+    async fn load_jam_track(&self, track: &JamTrackInfo) -> Result<(), String> {
+        let key = self.resolve_jam_track(track).await.ok_or_else(|| {
+            format!(
+                "Could not match \"{} - {}\" on your active music source",
+                track.artist, track.title
+            )
+        })?;
+        self.session
+            .set_queue(SetQueueRequest {
+                mode: QueueMode::Replace,
+                context: QueueContext::Tracks { keys: vec![key] },
+                start_index: Some(0),
+                shuffle: None,
+            })
+            .await
+            .map_err(|error| error.message)?;
+        self.with_state(|state| {
+            state.loaded_entry_id = Some(track.entry_id.clone());
+            state.held = false;
+            state.last_error = None;
+        });
+        Ok(())
+    }
+
     async fn resolve_jam_track(&self, track: &JamTrackInfo) -> Option<String> {
         let active_service = self
             .session
@@ -829,38 +834,25 @@ impl HubJamService {
                 .iter()
                 .find(|(service, _)| service == active)
             && let Ok(Some(found)) = self.catalog.track(hint_key).await
+            // Another server of the same service can file a different song under the key.
+            && (self.catalog.keys_are_universal()
+                || matching::rank(&found.title, &found.artist, &track.title, &track.artist)
+                    .is_some())
         {
             return Some(found.id.key().into_owned());
         }
 
-        // Cross-service ISRC match first so different providers map to the exact master recording.
-        if !track.isrc.trim().is_empty() {
-            let isrc_query = track.isrc.trim().to_string();
-            if let Ok(results) = self.library.search(&isrc_query).await
+        let isrc = Some(track.isrc.trim().to_string()).filter(|isrc| !isrc.is_empty());
+        for query in isrc
+            .into_iter()
+            .chain(matching::queries(&track.artist, &track.title))
+        {
+            if let Ok(results) = self.library.search(&query).await
                 && let Some(best) = pick_best_track(&results.tracks, track)
             {
                 return Some(best);
             }
         }
-
-        let query = format!("{} {}", track.artist, track.title)
-            .trim()
-            .to_string();
-        if query.is_empty() {
-            return None;
-        }
-        if let Ok(results) = self.library.search(&query).await
-            && let Some(best) = pick_best_track(&results.tracks, track)
-        {
-            return Some(best);
-        }
-        tracing::info!(
-            title = %track.title,
-            artist = %track.artist,
-            isrc = %track.isrc,
-            "jam: track unavailable on active provider; holding playback until next matchable track"
-        );
-        let _ = self.session.player_command(PlayerCommand::Pause).await;
         None
     }
 
@@ -873,7 +865,7 @@ impl HubJamService {
                     room.playback.clone(),
                     state.clock_offset_ms,
                     state.current_speed,
-                    state.held_entry_id.is_some(),
+                    state.held,
                 ))
             });
             let Some((playback, clock_offset, current_speed, held)) = snapshot else {
@@ -952,34 +944,20 @@ fn pick_best_track(candidates: &[api::TrackInfo], target: &JamTrackInfo) -> Opti
     {
         return Some(exact.key.clone());
     }
-    let want_title = target.title.trim().to_ascii_lowercase();
-    let want_artist = target.artist.trim().to_ascii_lowercase();
     candidates
         .iter()
         .filter_map(|track| {
-            let mut score = 0i32;
-            let title = track.title.trim().to_ascii_lowercase();
-            let artist = track.artist.trim().to_ascii_lowercase();
-            if !want_title.is_empty() && title == want_title {
-                score += 4;
-            } else if !want_title.is_empty() && title.contains(&want_title) {
-                score += 2;
-            }
-            if !want_artist.is_empty() && artist == want_artist {
-                score += 4;
-            } else if !want_artist.is_empty() && artist.contains(&want_artist) {
-                score += 2;
-            }
-            if target.duration_ms > 0
-                && let Some(dur) = track.duration_ms
-                && dur.abs_diff(target.duration_ms) <= 5_000
-            {
-                score += 2;
-            }
-            (score >= 2).then_some((score, track.key.clone()))
+            let rank = matching::rank(&track.title, &track.artist, &target.title, &target.artist)?;
+            let off_by = match track.duration_ms {
+                Some(duration) if target.duration_ms > 0 => duration.abs_diff(target.duration_ms),
+                _ => 0,
+            };
+            let same_album = track.album.eq_ignore_ascii_case(target.album.trim());
+            (off_by <= SAME_RECORDING_MS)
+                .then_some(((Reverse(rank), !same_album, off_by), &track.key))
         })
-        .max_by_key(|(score, _)| *score)
-        .map(|(_, key)| key)
+        .min_by_key(|(order, _)| *order)
+        .map(|(_, key)| key.clone())
 }
 
 #[cfg(test)]
@@ -1040,6 +1018,61 @@ mod tests {
             drift_correction_action(9_000, 5_000),
             DriftAction::HardSeek(5_000)
         );
+    }
+
+    #[test]
+    fn a_jam_track_matches_the_song_or_holds() {
+        let wanted = JamTrackInfo {
+            title: "Long Player Two".into(),
+            artist: "Aurora Fixture".into(),
+            album: "Marathon".into(),
+            duration_ms: 200_000,
+            isrc: "USRC17607839".into(),
+            ..Default::default()
+        };
+        let row = |key: &str, title: &str, artist: &str, album: &str, duration_ms| api::TrackInfo {
+            key: key.into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            duration_ms: Some(duration_ms),
+            ..Default::default()
+        };
+        let strangers = [
+            row("lights", "Wizards In Winter", "christmas53142", "", 200_000),
+            row(
+                "sibling",
+                "Long Player One",
+                "Aurora Fixture",
+                "Marathon",
+                200_000,
+            ),
+            row(
+                "extended",
+                "Long Player Two",
+                "Aurora Fixture",
+                "Marathon",
+                400_000,
+            ),
+        ];
+        assert_eq!(pick_best_track(&strangers, &wanted), None);
+
+        let mut rows = strangers.to_vec();
+        rows.push(row(
+            "best-of",
+            "Long Player Two",
+            "Aurora Fixture",
+            "Best Of",
+            200_000,
+        ));
+        rows.push(row(
+            "same",
+            "Long Player Two",
+            "Aurora Fixture",
+            "Marathon",
+            201_000,
+        ));
+        assert_eq!(pick_best_track(&rows, &wanted), Some("same".into()));
     }
 
     #[derive(Default)]
@@ -1176,6 +1209,63 @@ mod tests {
         }
     }
 
+    /// A Jam service signed in to the hub at `url`, over the library in `database`.
+    async fn jam_service(
+        dir: &std::path::Path,
+        database: &db::Db,
+        url: String,
+        configure: impl FnOnce(&mut config::Settings),
+    ) -> (Arc<HubJamService>, Arc<crate::ConfigService>, SessionHandle) {
+        let creds = crate::credentials::CredentialStore::load(database)
+            .await
+            .expect("creds");
+        creds
+            .update(|c| {
+                c.hub.access_token = "test-token".into();
+                c.hub.access_expires_at_unix = utils::unix_now() + 3600;
+                c.hub.user_id = "user-42".into();
+                c.hub.device_id = "device-local".into();
+                c.hub.device_public_key = "cHVibGlj".into();
+                c.hub.device_secret_key = "c2VjcmV0".into();
+                c.hub.url = url.clone();
+            })
+            .await
+            .expect("save creds");
+
+        let mut settings = config::Settings::default();
+        settings.hub.hub_url = url;
+        configure(&mut settings);
+        let config_service = Arc::new(crate::ConfigService::new(
+            database.clone(),
+            dir.join("settings.toml"),
+            settings.clone(),
+        ));
+        let library = Arc::new(crate::LibraryService::new(
+            database.clone(),
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_factory(
+            library.clone(),
+            player,
+            crate::PlaybackServices {
+                settings,
+                ..Default::default()
+            },
+            Arc::new(|_| Some(crate::session::tests::wav_factory(60))),
+        );
+        let catalog =
+            crate::CatalogService::new(database.clone(), session.clone(), library.clone());
+        config_service.attach_session(session.clone());
+        let hub = HubService::new(config_service.clone(), creds, session.clone());
+        let jam = HubJamService::new(hub, session.clone(), library, catalog);
+        (jam, config_service, session)
+    }
+
     #[tokio::test]
     async fn creates_room_syncs_clock_and_sends_jam_commands() {
         let server = MockJamServer::default();
@@ -1193,51 +1283,7 @@ mod tests {
         let url = format!("http://{addr}");
         let dir = tempfile::tempdir().expect("tempdir");
         let database = db::init(&dir.path().join("jam.db")).await.expect("db");
-        let creds = crate::credentials::CredentialStore::load(&database)
-            .await
-            .expect("creds");
-        creds
-            .update(|c| {
-                c.hub.access_token = "test-token".into();
-                c.hub.access_expires_at_unix = utils::unix_now() + 3600;
-                c.hub.user_id = "user-42".into();
-                c.hub.device_id = "device-local".into();
-                c.hub.device_public_key = "cHVibGlj".into();
-                c.hub.device_secret_key = "c2VjcmV0".into();
-                c.hub.url = url.clone();
-            })
-            .await
-            .expect("save creds");
-
-        let mut settings = config::Settings::default();
-        settings.hub.hub_url = url.clone();
-        let config_service = Arc::new(crate::ConfigService::new(
-            database.clone(),
-            dir.path().join("settings.toml"),
-            settings.clone(),
-        ));
-        let library = Arc::new(crate::LibraryService::new(
-            database.clone(),
-            config::Source::default(),
-            Arc::new(radio::registry::StationRegistry::default()),
-            dir.path().join("covers"),
-        ));
-        let player =
-            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
-                .expect("headless player");
-        let session = SessionHandle::spawn_with_player(
-            library.clone(),
-            player,
-            crate::PlaybackServices {
-                settings,
-                ..Default::default()
-            },
-        );
-        let catalog =
-            crate::CatalogService::new(database.clone(), session.clone(), library.clone());
-        config_service.attach_session(session.clone());
-        let hub = HubService::new(config_service.clone(), creds, session.clone());
-        let jam = HubJamService::new(hub, session, library, catalog);
+        let (jam, config_service, _) = jam_service(dir.path(), &database, url, |_| {}).await;
 
         let room = jam
             .create("Test Jam".into(), JamControlPolicy::Everyone, false)
@@ -1313,5 +1359,73 @@ mod tests {
                 .code,
             ErrorCode::Unsupported
         );
+    }
+
+    #[tokio::test]
+    async fn a_jam_track_that_does_not_play_here_pauses_and_says_why() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("jam.db")).await.expect("db");
+        let file = |name: &str, title: &str| Track {
+            title: title.into(),
+            artist: "Synth".into(),
+            ..crate::session::tests::test_track(&name.to_string())
+        };
+        database
+            .upsert_tracks(
+                &config::Source::default(),
+                &[file("a.flac", "Earlier"), file("b.flac", "Neon Rain [AI]")],
+            )
+            .await
+            .expect("tracks");
+        let (jam, _config, session) = jam_service(
+            dir.path(),
+            &database,
+            "http://127.0.0.1:1".into(),
+            |settings| {
+                settings.playback.block_ai_music = true;
+            },
+        )
+        .await;
+        session
+            .set_queue(SetQueueRequest {
+                mode: QueueMode::Replace,
+                context: QueueContext::Tracks {
+                    keys: vec!["a.flac".into()],
+                },
+                start_index: Some(0),
+                shuffle: None,
+            })
+            .await
+            .expect("earlier song");
+        crate::session::tests::wait_committed(&crate::LocalApi::new(session.clone())).await;
+
+        for (rev, title, reason) in [
+            (1, "No Such Song", "Could not match"),
+            (2, "Neon Rain [AI]", "AI-generated"),
+        ] {
+            session
+                .player_command(PlayerCommand::Play)
+                .await
+                .expect("play");
+            jam.apply_jam_playback(&JamPlaybackInfo {
+                rev,
+                playing: true,
+                anchor_server_ms: unix_now_ms(),
+                anchor_position_ms: 30_000,
+                queue: vec![JamTrackInfo {
+                    entry_id: title.into(),
+                    title: title.into(),
+                    artist: "Synth".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .await;
+            let error = jam.status().last_error.expect("a reason");
+            assert!(error.contains(reason), "{error}");
+            let state = session.state();
+            assert_eq!(state.phase, Phase::Paused, "{title}");
+            assert!(state.position.is_none_or(|position| position.ms < 30_000));
+        }
     }
 }

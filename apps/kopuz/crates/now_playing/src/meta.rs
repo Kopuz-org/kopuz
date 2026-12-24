@@ -2,8 +2,8 @@
 
 use components::format::t;
 use components::{
-    Cover, MetaLayout, NowPlayingMeta, Picture, TrackMarks, WithContextMenu as _, icons, menus,
-    style,
+    Cover, MetaLayout, NowPlayingMeta, Picture, Spot, TrackMarks, WithContextMenu as _, icons,
+    menus, style,
 };
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::tooltip::Tooltip;
@@ -156,19 +156,21 @@ impl NowPlaying {
         let origin = playing_from(cx);
         let swap = self.swap_frame(track.as_ref(), window, cx);
         let cover = self.cover_slot(cover_size(scale, cx), track.as_ref(), &swap, cx);
+        let artist = Spot::default();
         let meta = |id: &'static str, track: &api::TrackInfo| {
             NowPlayingMeta::new(id, track)
                 .layout(MetaLayout::Bar)
                 .scale(scale)
                 .origin(origin.clone())
         };
+        let current = |track| meta("bar", track).artist_spot(artist.clone());
         let title = match (track.as_ref(), swap.leaving.as_ref()) {
             (Some(track), Some(old)) if swap.title < 1. => Some(
-                crossfade(meta("bar-leaving", old), meta("bar", track), swap.title)
+                crossfade(meta("bar-leaving", old), current(track), swap.title)
                     .min_w_0()
                     .into_any_element(),
             ),
-            (Some(track), _) => Some(meta("bar", track).into_any_element()),
+            (Some(track), _) => Some(current(track).into_any_element()),
             (None, _) => None,
         };
         let marks = self.bar_marks(cx);
@@ -196,7 +198,9 @@ impl NowPlaying {
             .children(quality)
             .child(marks);
 
-        block.with_context_menu(menus::pictured(target.map(menus::menu_for), picture))
+        let menu = menus::pictured(target.map(menus::menu_for), picture);
+        let artist_menu = track.as_ref().and_then(components::artist_menu);
+        block.with_context_menu(menus::yielding(menu, artist, artist_menu))
     }
 
     /// The bar's heart at the bar's scale and as the preferences keep it; the rest lives in its overflow.
@@ -228,11 +232,15 @@ impl NowPlaying {
         let scale = self.scale(cx);
         let swap = self.swap_frame(track.as_ref(), window, cx);
         let cover = self.cover_slot(INLINE_COVER * scale, track.as_ref(), &swap, cx);
+        let artist = Spot::default();
         let title = track.as_ref().map(|track| {
             NowPlayingMeta::new("bar", track)
                 .layout(MetaLayout::Inline)
                 .scale(scale)
+                .artist_spot(artist.clone())
         });
+        let menu = menus::pictured(target.map(menus::menu_for), picture);
+        let artist_menu = track.as_ref().and_then(components::artist_menu);
         h_flex()
             .id("track-meta")
             .flex_1()
@@ -249,7 +257,7 @@ impl NowPlaying {
                     .children(title)
                     .children(self.seek.clone().filter(|_| seek)),
             )
-            .with_context_menu(menus::pictured(target.map(menus::menu_for), picture))
+            .with_context_menu(menus::yielding(menu, artist, artist_menu))
     }
 
     /// The marks the preferences and the source allow, acting on `track`; the caller sets their size.

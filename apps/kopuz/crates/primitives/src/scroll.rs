@@ -7,9 +7,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::base::motion::{Transition, transition};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, IntoElement as _, ParentElement as _, Pixels, ScrollDelta,
+    AnyElement, App, Bounds, Context, Element, ElementId, EntityId, FocusHandle, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, ScrollDelta,
     ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, UniformListScrollHandle, Window,
     div, point, px,
 };
@@ -36,7 +37,7 @@ pub fn saw_wheel(event: &ScrollWheelEvent) {
 
 fn follow(id: ElementId, target: Pixels, window: &mut Window, cx: &mut App) -> Pixels {
     match PRECISE.get() {
-        true => transition(id, target, Transition::new(Duration::ZERO), window, cx),
+        true => motion::snap(id, target, window, cx),
         false => motion::length(id, target, GLIDE, window, cx),
     }
 }
@@ -136,7 +137,7 @@ pub fn smooth(id: impl Into<ElementId>, handle: &ScrollHandle, window: &mut Wind
     target = target.clamp(-limit, px(0.));
 
     let drawn = if snap {
-        let _ = transition(id, target, Transition::new(Duration::ZERO), window, cx);
+        let _ = motion::snap(id, target, window, cx);
         on_pixel(target, window.scale_factor(), limit)
     } else {
         on_pixel(follow(id, target, window, cx), window.scale_factor(), limit)
@@ -172,7 +173,8 @@ pub fn smooth_x(
 
     let drawn = on_pixel(follow(id, target, window, cx), window.scale_factor(), limit);
     handle.set_offset(point(drawn, offset.y));
-    record(state, target, drawn, WHEEL_SEQ.get(), cx);
+    let wheel_seq = state.1.wheel_seq;
+    record(state, target, drawn, wheel_seq, cx);
 }
 
 /// A row a list wants its page scroller to show. The page's glide lives in the page's own element
@@ -181,6 +183,9 @@ pub fn smooth_x(
 pub struct Reveal {
     handle: ScrollHandle,
     asked: Rc<Cell<Option<(Pixels, Pixels)>>>,
+    covered: Rc<Cell<Pixels>>,
+    /// The row now playing, as `ask` takes one, and the list it is in.
+    playing: Rc<Cell<Option<(EntityId, Pixels, Pixels)>>>,
 }
 
 impl Reveal {
@@ -188,7 +193,18 @@ impl Reveal {
         Self {
             handle,
             asked: Rc::default(),
+            covered: Rc::default(),
+            playing: Rc::default(),
         }
+    }
+
+    pub fn handle(&self) -> &ScrollHandle {
+        &self.handle
+    }
+
+    /// How much of the page's top a bar drawn over it hides; no row is brought into view under it.
+    pub fn cover(&self, height: Pixels) {
+        self.covered.set(height);
     }
 
     /// The page's offset now, which a list records beside where it painted its rows.
@@ -199,6 +215,43 @@ impl Reveal {
     /// Show a row `height` tall whose window top, with the page at offset zero, is `rest`.
     pub fn ask(&self, rest: Pixels, height: Pixels) {
         self.asked.set(Some((rest, height)));
+    }
+
+    /// Where `list` has the row now playing, or that it has none; the page marks it on its scrollbar.
+    pub fn mark(&self, list: EntityId, row: Option<(Pixels, Pixels)>, window: &Window) {
+        let held = self.playing.get();
+        let next = match row {
+            Some((rest, height)) => Some((list, rest, height)),
+            None => held.filter(|(by, _, _)| *by != list),
+        };
+        if next != held {
+            self.playing.set(next);
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    }
+
+    /// Forget the row now playing, for a page that replaces its lists.
+    pub fn unmark(&self) {
+        self.playing.set(None);
+    }
+
+    /// How far down the whole page the playing row's middle is, from 0 to 1, when the page scrolls at all.
+    pub fn playing_at(&self) -> Option<f32> {
+        let (_, rest, height) = self.playing.get()?;
+        let (viewport, room) = (self.handle.bounds(), self.handle.max_offset().y);
+        (room > px(0.))
+            .then(|| (rest + height / 2. - viewport.top()) / (viewport.size.height + room))
+    }
+
+    /// Scroll the playing row to the middle of the page.
+    pub fn show_playing(&self) {
+        let Some((_, rest, height)) = self.playing.get() else {
+            return;
+        };
+        let (offset, viewport) = (self.handle.offset(), self.handle.bounds());
+        let y = viewport.center().y - (rest + height / 2.);
+        let y = y.clamp(-self.handle.max_offset().y, px(0.));
+        self.handle.set_offset(point(offset.x, y));
     }
 }
 
@@ -214,7 +267,8 @@ pub fn smooth_revealing(
     if let Some((rest, height)) = reveal.asked.take() {
         let viewport = handle.bounds();
         // Room for the row's focus outline, which a flush edge would clip.
-        let view = (viewport.top() + px(4.), viewport.bottom() - px(4.));
+        let top = viewport.top() + reveal.covered.get();
+        let view = (top + px(4.), viewport.bottom() - px(4.));
         let offset = handle.offset();
         let (target, drawn) = match motion::span(GLIDE, cx) {
             Some(_) => match held(&id, "glide", window, cx).1 {
@@ -290,7 +344,10 @@ fn held(
     window: &mut Window,
     cx: &mut App,
 ) -> (gpui_kit::Entity<Glide>, Glide) {
-    let key = ElementId::Name(format!("{id:?}-{axis}").into());
+    let key = ElementId::NamedChild(
+        std::sync::Arc::new(id.clone()),
+        SharedString::new_static(axis),
+    );
     let state = window.use_keyed_state(key, cx, |_, _| Glide::default());
     let held = *state.read(cx);
     (state, held)
@@ -331,36 +388,190 @@ pub fn smooth_list(
 /// next frames, little enough that a frame lays out about the screen it shows.
 const REACH: f32 = 0.25;
 
-/// A long page's sections, each built only near the viewport: one farther than [`REACH`] away
-/// stands in as an empty box of the size it last had, so a scroll lays out what can be seen
-/// rather than everything the page has loaded.
-#[derive(Clone, Default)]
-pub struct Windowed(Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>);
+#[derive(Clone, Copy)]
+struct Measured {
+    bounds: Bounds<Pixels>,
+    // Width when last built, so a container resize re-measures wrapped heights.
+    built_width: Pixels,
+}
+
+fn is_offscreen(entry: Measured, viewport_height: Pixels) -> bool {
+    let same_width = (entry.bounds.size.width - entry.built_width).abs() < px(1.);
+    same_width
+        && (entry.bounds.bottom() < -viewport_height * REACH
+            || entry.bounds.top() > viewport_height * (1. + REACH))
+}
+
+/// The shortest scroll that shows `section` in `view`, or fills the view with it when it is the taller.
+fn into_view(section: Bounds<Pixels>, view: Bounds<Pixels>) -> Pixels {
+    let above = view.top() - section.top();
+    let below = section.bottom() - view.bottom();
+    match (above > px(0.), below > px(0.)) {
+        (true, false) => above.min(-below),
+        (false, true) => -below.min(-above),
+        _ => px(0.),
+    }
+}
+
+/// A built section that can say whether focus is inside it; `track_focus` would also take its clicks.
+struct FocusScope {
+    focus: FocusHandle,
+    child: AnyElement,
+}
+
+impl IntoElement for FocusScope {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for FocusScope {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.set_focus_handle(&self.focus, cx);
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+/// A long page's sections: one farther than [`REACH`] off screen, and neither holding focus nor next to it, is an empty box of the size it last had.
+#[derive(Clone)]
+pub struct Windowed {
+    page: ScrollHandle,
+    sections: Rc<RefCell<HashMap<SharedString, (FocusHandle, Measured)>>>,
+    /// The section focus went into last, which is brought into view once rather than held there.
+    entered: Rc<RefCell<Option<SharedString>>>,
+}
 
 impl Windowed {
+    /// For sections that `page` scrolls.
+    pub fn new(page: ScrollHandle) -> Self {
+        Self {
+            page,
+            sections: Rc::default(),
+            entered: Rc::default(),
+        }
+    }
+
+    /// Drop cached heights when section contents or layout rules change.
+    pub fn clear(&self) {
+        self.sections.borrow_mut().clear();
+    }
+
+    /// Drop one section's cached height when its contents change.
+    pub fn invalidate(&self, key: &str) {
+        self.sections.borrow_mut().remove(key);
+    }
+
+    /// Whether focus is in the section right above or below `section`.
+    fn beside_focus(&self, section: Bounds<Pixels>, window: &Window, cx: &App) -> bool {
+        let sections = self.sections.borrow();
+        let mut held = sections.values();
+        let Some((_, held)) = held.find(|(focus, _)| focus.contains_focused(window, cx)) else {
+            return false;
+        };
+        let (upper, lower) = match section.top() < held.bounds.top() {
+            true => (section, held.bounds),
+            false => (held.bounds, section),
+        };
+        !sections
+            .values()
+            .any(|(_, at)| at.bounds.top() > upper.top() && at.bounds.top() < lower.top())
+    }
+
     /// `build`'s section under `key`, or its stand-in while it is out of reach.
-    pub fn section(
+    pub fn section<T: 'static>(
         &self,
         key: impl Into<SharedString>,
-        window: &Window,
-        build: impl FnOnce() -> AnyElement,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        build: impl FnOnce(&mut Window, &mut Context<T>) -> AnyElement,
     ) -> AnyElement {
         let key = key.into();
         let height = window.viewport_size().height;
-        let last = self.0.borrow().get(&key).copied();
-        let section = match last {
-            Some(bounds)
-                if bounds.bottom() < -height * REACH || bounds.top() > height * (1. + REACH) =>
-            {
-                div().w_full().flex_shrink_0().h(bounds.size.height)
-            }
-            _ => div().w_full().flex_shrink_0().child(build()),
+        let (focus, measured) = match self.sections.borrow().get(&key).cloned() {
+            Some((focus, measured)) => (focus, Some(measured)),
+            None => (cx.focus_handle(), None),
         };
-        let drawn = self.0.clone();
-        section
-            .on_prepaint(move |bounds, _, _| {
-                drawn.borrow_mut().insert(key, bounds);
+        let focused = focus.contains_focused(window, cx);
+        let entered = focused && self.entered.replace(Some(key.clone())).as_ref() != Some(&key);
+        // Focus alone does not scroll, so a section Tab enters is brought into view.
+        let revealed = (entered && window.last_input_was_keyboard()).then(|| self.page.clone());
+        // A section's focus handles live in its element state, which goes when it is not built.
+        // Tab walks only what is built, so the sections beside the focused one are its next stops.
+        let placeholder = measured.filter(|entry| {
+            is_offscreen(*entry, height) && !focused && !self.beside_focus(entry.bounds, window, cx)
+        });
+        let content = placeholder.is_none().then(|| FocusScope {
+            focus: focus.clone(),
+            child: build(window, cx),
+        });
+        let drawn = self.sections.clone();
+        div()
+            .w_full()
+            .flex_shrink_0()
+            // First, because after in-flow content the probe would be placed below it.
+            .on_prepaint(move |bounds, window, _| {
+                let built_width = placeholder.map_or(bounds.size.width, |entry| entry.built_width);
+                let entry = Measured {
+                    bounds,
+                    built_width,
+                };
+                // A jump can land on a stand-in, and nothing else may ask for another frame.
+                if placeholder.is_some() && !is_offscreen(entry, height) {
+                    window.request_animation_frame();
+                }
+                if let Some(page) = revealed {
+                    let offset = page.offset();
+                    page.set_offset(point(offset.x, offset.y + into_view(bounds, page.bounds())));
+                    window.request_animation_frame();
+                }
+                drawn.borrow_mut().insert(key, (focus, entry));
             })
+            .when_some(placeholder, |section, entry| {
+                section.h(entry.bounds.size.height)
+            })
+            .children(content)
             .into_any_element()
     }
 }
@@ -368,6 +579,7 @@ impl Windowed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::AppContext as _;
 
     #[test]
     fn a_reveal_mid_glide_aims_the_glide_instead_of_adding_to_it() {
@@ -417,5 +629,191 @@ mod tests {
     fn a_row_never_settles_past_its_own_ends() {
         assert_eq!(settle(px(0.), px(200.), px(1000.)), px(0.));
         assert_eq!(settle(px(-1000.), px(200.), px(1000.)), px(-1000.));
+    }
+
+    #[test]
+    fn offscreen_section_rebuilds_when_container_width_changes() {
+        let offscreen = Measured {
+            bounds: Bounds::new(point(px(0.), px(1500.)), gpui_kit::size(px(800.), px(300.))),
+            built_width: px(800.),
+        };
+        assert!(is_offscreen(offscreen, px(900.)));
+
+        let resized = Measured {
+            bounds: Bounds::new(point(px(0.), px(1500.)), gpui_kit::size(px(600.), px(300.))),
+            built_width: px(800.),
+        };
+        assert!(!is_offscreen(resized, px(900.)));
+
+        let near_edge = Measured {
+            bounds: Bounds::new(point(px(0.), px(1000.)), gpui_kit::size(px(800.), px(300.))),
+            built_width: px(800.),
+        };
+        assert!(!is_offscreen(near_edge, px(900.)));
+    }
+
+    /// Sections of the given heights in screens, each a tab stop.
+    struct Page {
+        windowed: Windowed,
+        scroll: ScrollHandle,
+        stops: Vec<FocusHandle>,
+        screens: Vec<f32>,
+        built: Vec<usize>,
+    }
+
+    impl gpui_kit::Render for Page {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+            let screen = window.viewport_size().height;
+            self.built.clear();
+            let windowed = self.windowed.clone();
+            let mut sections = Vec::new();
+            for (index, screens) in self.screens.clone().into_iter().enumerate() {
+                let key = format!("section-{index}");
+                sections.push(windowed.section(key, window, cx, |_, _| {
+                    self.built.push(index);
+                    div()
+                        .h(screen * screens)
+                        .track_focus(&self.stops[index])
+                        .into_any_element()
+                }));
+            }
+            div()
+                .id("page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .flex()
+                .flex_col()
+                .children(sections)
+        }
+    }
+
+    impl Page {
+        fn new(screens: &[f32], cx: &mut App) -> Self {
+            let scroll = ScrollHandle::new();
+            Self {
+                windowed: Windowed::new(scroll.clone()),
+                scroll,
+                stops: screens
+                    .iter()
+                    .map(|_| crate::focus::stop_handle(cx))
+                    .collect(),
+                screens: screens.to_vec(),
+                built: Vec::new(),
+            }
+        }
+    }
+
+    fn page(screens: &[f32], cx: &mut gpui_kit::TestAppContext) -> gpui_kit::WindowHandle<Page> {
+        cx.add_window(|_, cx| Page::new(screens, cx))
+    }
+
+    /// Draws the next frame with the page scrolled `screens` down: what it built, and the frames it then asked for.
+    fn frame(
+        page: gpui_kit::WindowHandle<Page>,
+        screens: f32,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Vec<usize>, usize) {
+        cx.update_window(page.into(), |root, window, cx| {
+            let view = root.downcast::<Page>().expect("the page is the root");
+            let offset = -window.viewport_size().height * screens;
+            view.read(cx).scroll.set_offset(point(px(0.), offset));
+            window.draw(cx).clear(cx);
+            (view.read(cx).built.clone(), window.simulate_next_frame(cx))
+        })
+        .expect("the window is open")
+    }
+
+    #[gpui_kit::test]
+    fn a_tall_section_on_screen_is_built_every_frame(cx: &mut gpui_kit::TestAppContext) {
+        let page = page(&[0.5, 0.25, 1.5, 0.5, 0.5], cx);
+        frame(page, 0., cx);
+        for _ in 0..4 {
+            assert_eq!(frame(page, 0., cx), (vec![0, 1, 2], 0));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_jump_onto_stand_ins_asks_for_the_frame_that_builds_them(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let page = page(&[1.; 10], cx);
+        frame(page, 0., cx);
+        assert_eq!(frame(page, 0., cx), (vec![0, 1], 0));
+        let (_, asked) = frame(page, 6., cx);
+        assert!(asked > 0);
+        assert_eq!(frame(page, 6., cx), (vec![5, 6, 7], 0));
+        assert_eq!(frame(page, 6., cx), (vec![5, 6, 7], 0));
+    }
+
+    #[gpui_kit::test]
+    fn a_section_holding_focus_stays_built_off_screen(cx: &mut gpui_kit::TestAppContext) {
+        let page = page(&[1.; 10], cx);
+        frame(page, 0., cx);
+        cx.update_window(page.into(), |root, window, cx| {
+            let view = root.downcast::<Page>().expect("the page is the root");
+            view.read(cx).stops[0].clone().focus(window, cx);
+        })
+        .expect("the window is open");
+        frame(page, 0., cx);
+        frame(page, 6., cx);
+        assert_eq!(frame(page, 6., cx), (vec![0, 1, 5, 6, 7], 0));
+        cx.update_window(page.into(), |_, window, cx| window.blur(cx))
+            .expect("the window is open");
+        frame(page, 6., cx);
+        assert_eq!(frame(page, 6., cx), (vec![5, 6, 7], 0));
+    }
+
+    /// Presses `key`, then checks that `section` holds focus and is in view.
+    fn press(
+        key: &str,
+        section: usize,
+        page: &gpui_kit::Entity<Page>,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        cx.simulate_keystrokes(key);
+        for _ in 0..3 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        cx.update(|window, cx| {
+            let page = page.read(cx);
+            assert!(page.stops[section].is_focused(window), "{key} {section}");
+            let sections = page.windowed.sections.borrow();
+            let bounds = sections[&*format!("section-{section}")].1.bounds;
+            assert_eq!(into_view(bounds, page.scroll.bounds()), px(0.), "{section}");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn tab_walks_every_section_and_brings_each_into_view(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let screens = [0.75, 0.75, 3., 0.75, 0.75, 3., 3., 0.75];
+        let page = cx.update(|cx| cx.new(|cx| Page::new(&screens, cx)));
+        let view = page.clone();
+        let root = cx.add_window(|window, cx| gpui_kit::component::Root::new(view, window, cx));
+        let mut cx = gpui_kit::VisualTestContext::from_window(root.into(), cx);
+        cx.simulate_click(point(px(10.), px(10.)), Default::default());
+        for section in 1..8 {
+            press("tab", section, &page, &mut cx);
+        }
+        for section in (0..7).rev() {
+            press("shift-tab", section, &page, &mut cx);
+        }
+    }
+
+    #[test]
+    fn a_section_is_scrolled_no_further_than_it_takes() {
+        let across = |top: f32, height: f32| {
+            Bounds::new(point(px(0.), px(top)), gpui_kit::size(px(10.), px(height)))
+        };
+        let view = across(100., 400.);
+        assert_eq!(into_view(across(150., 200.), view), px(0.));
+        assert_eq!(into_view(across(40., 200.), view), px(60.));
+        assert_eq!(into_view(across(450., 200.), view), px(-150.));
+        // Taller than the view: only as far as fills it, and not at all once it does.
+        assert_eq!(into_view(across(450., 900.), view), px(-350.));
+        assert_eq!(into_view(across(50., 900.), view), px(0.));
     }
 }

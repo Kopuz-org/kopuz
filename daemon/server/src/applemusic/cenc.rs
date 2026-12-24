@@ -509,37 +509,6 @@ pub fn relabel(buf: &mut [u8], positions: &[usize], kind: &[u8; 4]) {
     }
 }
 
-/// Lazily decrypt a bounded batch/window of samples (`range`) in place so startup
-/// and track skips do not burn CPU decrypting the entire file up front.
-/// `decrypted` tracks per-sample completion so retrying after a partial error never
-/// double-XORs an already-decrypted sample.
-pub fn decrypt_samples_batch(
-    buf: &mut [u8],
-    samples: &[EncryptedSample],
-    decrypted: &mut [bool],
-    range: std::ops::Range<usize>,
-    cdm: &Cdm,
-    key_id: &[u8],
-) -> Result<usize, String> {
-    let start = range.start.min(samples.len());
-    let end = range.end.min(samples.len());
-    if start >= end {
-        return Ok(0);
-    }
-    let mut count = 0usize;
-    for (idx, sample) in samples.iter().enumerate().take(end).skip(start) {
-        if decrypted.get(idx).copied().unwrap_or(false) {
-            continue;
-        }
-        decrypt_sample(buf, sample, cdm, key_id)?;
-        if let Some(slot) = decrypted.get_mut(idx) {
-            *slot = true;
-        }
-        count += 1;
-    }
-    Ok(count)
-}
-
 /// Decrypt one sample in place. `buf` is the whole file; `sample.start` indexes
 /// into it directly.
 pub fn decrypt_sample(

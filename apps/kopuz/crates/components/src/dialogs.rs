@@ -13,6 +13,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+use crate::bidi::wrapped;
 use crate::format::{t, t_with};
 
 /// Ask for a rename through whichever feature registered the prompt.
@@ -122,6 +123,8 @@ pub enum ConfirmKind {
     Clear,
     /// Put settings back to their defaults; the description should say which.
     Reset,
+    /// Join a Jam a link named; nothing is lost by it.
+    Join,
 }
 
 impl ConfirmKind {
@@ -131,6 +134,14 @@ impl ConfirmKind {
             ConfirmKind::Delete => t("delete"),
             ConfirmKind::Clear => t("clear"),
             ConfirmKind::Reset => t("reset_home"),
+            ConfirmKind::Join => t("hub_jam_join"),
+        }
+    }
+
+    fn ok_variant(self) -> ButtonVariant {
+        match self {
+            ConfirmKind::Join => ButtonVariant::Primary,
+            _ => ButtonVariant::Danger,
         }
     }
 }
@@ -165,12 +176,12 @@ pub fn confirm(
         let go = go.clone();
         alert
             .title(title.clone())
-            .description(description.clone())
+            .description(wrapped(description.clone()))
             .button_props(
                 DialogButtonProps::default()
                     .show_cancel(true)
                     .ok_text(kind.ok_text())
-                    .ok_variant(ButtonVariant::Danger)
+                    .ok_variant(kind.ok_variant())
                     .cancel_text(t("cancel")),
             )
             .on_ok(move |_, window, cx| {
@@ -202,7 +213,7 @@ fn confirm_on_phone(
             .overlay_closable(false)
             .margin_top(theme::mobile::safe_insets(cx).top + px(16.))
             .w(DialogSize::Form.width().min(room))
-            .child(DialogDescription::new().child(description.clone()))
+            .child(DialogDescription::new().child(wrapped(description.clone())))
             .footer(
                 DialogFooter::new()
                     .gap_2()
@@ -212,7 +223,7 @@ fn confirm_on_phone(
                     )))
                     .child(crate::phone::touch_height(
                         Button::new("confirm")
-                            .with_variant(ButtonVariant::Danger)
+                            .with_variant(kind.ok_variant())
                             .label(kind.ok_text())
                             .on_click(move |_, window, cx| {
                                 go(window, cx);

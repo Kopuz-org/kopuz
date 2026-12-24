@@ -91,6 +91,6 @@ pub const SHORTCUTS: Opener<()> = Opener::new("shortcuts");
 pub const ADD_SOURCE_OFFER: Opener<crate::deep_link::SourceOffer> = Opener::new("add-source-offer");
 /// The "fetch this URL" box.
 pub const URL_DOWNLOAD: Opener<()> = Opener::new("url-download");
-/// Full-size cover art lightbox over a blurred backdrop.
+/// The cover at full size, with Copy and Save.
 pub const COVER_LIGHTBOX: Opener<(api::ArtworkRef, crate::Pictured)> =
     Opener::new("cover-lightbox");

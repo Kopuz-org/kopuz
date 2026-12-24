@@ -70,6 +70,9 @@ in
 
     systemd.user.services.kopuzd = lib.mkIf (cfg.enableService && cfg.daemonPackage != null) {
       description = "Kopuz music daemon";
+      # NixOS would pin PATH to coreutils, and browser sign-in looks browsers up there.
+      enableDefaultPath = false;
+      unitConfig.ConditionUser = "!@system";
       after = [
         "graphical-session.target"
         "sound.target"
@@ -79,7 +82,7 @@ in
       wantedBy = [ "default.target" ];
       serviceConfig = {
         Type = "simple";
-        ExecStart = "${lib.getExe' cfg.daemonPackage "kopuzd"}";
+        ExecStart = lib.getExe' cfg.daemonPackage "kopuzd";
         Restart = "on-failure";
         RestartSec = 5;
       };

@@ -1,8 +1,7 @@
-//! Stay Awake / sleep inhibitor: keeps the computer awake while playing (and the display
-//! awake during focused fullscreen playback) when `system.stay_awake` is enabled.
+//! Stay Awake: keeps the computer awake while playing, and the display during focused fullscreen.
 
 use gpui_kit::{App, Global};
-use store::{ConfigModel, PlayerModel};
+use store::{Chrome, ConfigModel, PlayerModel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Mode {
@@ -31,7 +30,7 @@ pub fn init(cx: &mut App) {
     cx.observe(&config, |_, cx| sync(cx)).detach();
     cx.observe(&player, |_, cx| sync(cx)).detach();
     cx.on_window_closed(|cx, _| {
-        if crate::main_window(cx).is_none() && cx.has_global::<Inhibitor>() {
+        if crate::main_window(cx).is_none() {
             cx.global_mut::<Inhibitor>().fullscreen_active = false;
         }
         sync(cx);
@@ -56,30 +55,27 @@ fn desired_mode(stay_awake: bool, playing: bool, fullscreen: bool) -> Mode {
     }
 }
 
+/// Follow what the setting, the player and a player on another display ask for.
 pub(crate) fn sync(cx: &mut App) {
     let stay_awake = ConfigModel::global(cx).read(cx).config().system.stay_awake;
     let playing = PlayerModel::global(cx).read(cx).is_playing();
-    let fullscreen = cx
-        .try_global::<Inhibitor>()
-        .is_some_and(|inhibitor| inhibitor.fullscreen_active);
+    let fullscreen = cx.global::<Inhibitor>().fullscreen_active || now_playing::stage_is_open(cx);
     apply(desired_mode(stay_awake, playing, fullscreen), cx);
 }
 
-/// Sync directly from a window callback without re-entering `WindowHandle::update`.
+/// Follow the main window: focused, and fullscreen itself or showing the fullscreen player.
 pub(crate) fn sync_window(window: &gpui_kit::Window, cx: &mut App) {
-    let stay_awake = ConfigModel::global(cx).read(cx).config().system.stay_awake;
-    let playing = PlayerModel::global(cx).read(cx).is_playing();
-    let fullscreen = window.is_window_active() && window.is_fullscreen();
-    if cx.has_global::<Inhibitor>() {
-        cx.global_mut::<Inhibitor>().fullscreen_active = fullscreen;
-    }
-    apply(desired_mode(stay_awake, playing, fullscreen), cx);
-}
-
-fn apply(next: Mode, cx: &mut App) {
+    // The window opens before `init` runs.
     if !cx.has_global::<Inhibitor>() {
         return;
     }
+    let fullscreen = window.is_window_active()
+        && (window.is_fullscreen() || Chrome::global(cx).read(cx).is_sheet_open());
+    cx.global_mut::<Inhibitor>().fullscreen_active = fullscreen;
+    sync(cx);
+}
+
+fn apply(next: Mode, cx: &mut App) {
     let inhibitor = cx.global_mut::<Inhibitor>();
     if inhibitor.mode == next {
         return;
@@ -134,91 +130,108 @@ mod platform {
         Portal(zbus::zvariant::OwnedObjectPath),
         Gnome(u32),
         ScreenSaver(u32),
+        Logind(zbus::zvariant::OwnedFd),
     }
 
     fn worker(rx: mpsc::Receiver<Mode>) {
         let mut conn: Option<zbus::blocking::Connection> = None;
-        let mut hold: Option<Hold> = None;
+        let mut holds: Vec<Hold> = Vec::new();
         while let Ok(mut desired) = rx.recv() {
             while let Ok(newer) = rx.try_recv() {
                 desired = newer;
             }
-            if let (Some(c), Some(prev)) = (&conn, hold.take()) {
-                release(c, prev);
+            if let Some(c) = &conn {
+                holds.drain(..).for_each(|hold| release(c, hold));
             }
             if desired == Mode::Off {
                 continue;
             }
             if conn.is_none() {
-                conn = crate::portal::session().ok();
+                conn = crate::portal::session()
+                    .inspect_err(
+                        |error| tracing::warn!(%error, "could not keep the computer awake"),
+                    )
+                    .ok();
             }
             if let Some(c) = &conn {
-                hold = acquire(c, desired);
+                holds = acquire(c, desired);
             }
         }
-        if let (Some(c), Some(prev)) = (&conn, hold.take()) {
-            release(c, prev);
+        if let Some(c) = &conn {
+            holds.into_iter().for_each(|hold| release(c, hold));
         }
     }
 
-    fn acquire(conn: &zbus::blocking::Connection, mode: Mode) -> Option<Hold> {
+    fn acquire(conn: &zbus::blocking::Connection, mode: Mode) -> Vec<Hold> {
         let app = config::flavor::Flavor::current().display_name();
-        let reason = "Playing audio";
-
-        // 1. xdg-desktop-portal Inhibit (flags: 4 = suspend, 8 = idle/display).
-        let portal_flags: u32 = match mode {
-            Mode::System => 4,
-            Mode::Display => 4 | 8,
-            Mode::Off => return None,
-        };
+        let reason = i18n::t("stay_awake");
+        let display = mode == Mode::Display;
+        // The portal and GNOME share these: 4 stops suspend, 8 stops the display going idle.
+        let flags: u32 = if display { 4 | 8 } else { 4 };
         let mut options: HashMap<&'static str, zbus::zvariant::Value<'static>> = HashMap::new();
-        options.insert("reason", zbus::zvariant::Value::from(reason));
+        options.insert("reason", zbus::zvariant::Value::from(reason.clone()));
         // Only a refusal moves on to the next service: a portal that never reports still holds.
         if let Ok((handle, outcome)) = crate::portal::request(
             conn,
             "org.freedesktop.portal.Inhibit",
             "Inhibit",
             options,
-            |options| ("", portal_flags, options),
+            |options| ("", flags, options),
             PORTAL_PATIENCE,
         ) && outcome.is_none_or(|(code, _)| code == 0)
         {
-            return Some(Hold::Portal(handle));
+            return vec![Hold::Portal(handle)];
         }
-
-        // 2. GNOME / Cinnamon / MATE SessionManager fallback.
-        let gnome_flags: u32 = match mode {
-            Mode::System => 4,
-            Mode::Display => 4 | 8,
-            Mode::Off => return None,
-        };
         if let Ok(reply) = conn.call_method(
             Some("org.gnome.SessionManager"),
             "/org/gnome/SessionManager",
             Some("org.gnome.SessionManager"),
             "Inhibit",
-            &(app, 0u32, reason, gnome_flags),
+            &(app, 0u32, &reason, flags),
         ) && let Ok(cookie) = reply.body().deserialize::<u32>()
         {
-            return Some(Hold::Gnome(cookie));
+            return vec![Hold::Gnome(cookie)];
         }
 
-        // 3. FreeDesktop ScreenSaver fallback.
-        if let Ok(reply) = conn.call_method(
-            Some("org.freedesktop.ScreenSaver"),
-            "/ScreenSaver",
-            Some("org.freedesktop.ScreenSaver"),
-            "Inhibit",
-            &(app, reason),
-        ) && let Ok(cookie) = reply.body().deserialize::<u32>()
-        {
-            return Some(Hold::ScreenSaver(cookie));
+        let mut holds = Vec::new();
+        match logind(app, &reason, if display { "sleep:idle" } else { "sleep" }) {
+            Ok(lock) => holds.push(Hold::Logind(lock)),
+            Err(error) => tracing::warn!(%error, "nothing here can keep the computer awake"),
         }
-        None
+        // Outside GNOME and KDE the display is blanked by an idle daemon, which listens here.
+        if display
+            && let Ok(reply) = conn.call_method(
+                Some("org.freedesktop.ScreenSaver"),
+                "/ScreenSaver",
+                Some("org.freedesktop.ScreenSaver"),
+                "Inhibit",
+                &(app, &reason),
+            )
+            && let Ok(cookie) = reply.body().deserialize::<u32>()
+        {
+            holds.push(Hold::ScreenSaver(cookie));
+        }
+        holds
+    }
+
+    fn logind(app: &str, reason: &str, what: &str) -> zbus::Result<zbus::zvariant::OwnedFd> {
+        zbus::blocking::connection::Builder::system()?
+            .method_timeout(crate::portal::CALL_TIMEOUT)
+            .build()?
+            .call_method(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1",
+                Some("org.freedesktop.login1.Manager"),
+                "Inhibit",
+                &(what, app, reason, "block"),
+            )?
+            .body()
+            .deserialize()
     }
 
     fn release(conn: &zbus::blocking::Connection, hold: Hold) {
         match hold {
+            Hold::Logind(lock) => drop(lock),
             Hold::Portal(path) => {
                 let _ = conn.call_method(
                     Some("org.freedesktop.portal.Desktop"),

@@ -12,7 +12,7 @@ use components::{
 use config::{SortCriterion, SortDirection};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _,
@@ -150,18 +150,11 @@ impl Library {
                 t_with("artist_count", &[("count", count.into())])
             }
             Facet::Playlists => {
-                let query = self.filters().search.trim().to_lowercase();
-                let fav_only = self.filters().favorites;
-                let favorites = store::FavoritesModel::global(cx).read(cx);
                 let playlists = store::PlaylistsModel::global(cx)
                     .read(cx)
                     .playlists()
                     .iter()
-                    .filter(|playlist| {
-                        (query.is_empty() || playlist.name.to_lowercase().contains(&query))
-                            && (!fav_only
-                                || playlist.track_keys.iter().any(|k| favorites.is_favorite(k)))
-                    })
+                    .filter(|playlist| self.shows_playlist(playlist, cx))
                     .count();
                 t_with("playlist_folder_count", &[("count", playlists.into())])
             }
@@ -393,6 +386,7 @@ impl Library {
         h_flex()
             .gap_2()
             .items_center()
+            .children(self.shuffle_control(cx))
             .child(sort)
             .child(self.view_menu(cx))
             .into_any_element()
@@ -590,6 +584,7 @@ impl Library {
                 row.child(self.phone_view_control(cx))
                     .child(self.phone_tile_control(cx))
                     .child(self.grid_sort_control(cx))
+                    .children(self.shuffle_control(cx))
             })
             .child(div().flex_1())
             .children(more)
@@ -812,7 +807,7 @@ impl Library {
         // The listing holds one criterion; the shared control edits a stack, so it is a stack of one.
         let criteria: Vec<SortCriterion<&'static str>> = fields
             .iter()
-            .find(|(id, _)| *id == held.field)
+            .find(|(id, _)| *id == held.field && self.shuffle.is_none())
             .map(|(id, _)| {
                 let direction = match held.descending {
                     true => SortDirection::Desc,
@@ -835,11 +830,33 @@ impl Library {
                     descending: first.direction == SortDirection::Desc,
                 };
                 page.update(cx, |this, cx| {
-                    this.write_facet(cx, move |facet| facet.sort = next)
+                    this.write_facet(cx, move |facet| {
+                        facet.sort = next;
+                        facet.shuffle = None;
+                    })
                 })
                 .ok();
             })
             .into_any_element()
+    }
+
+    /// Random order for albums and artists; pressed again, another one. Picking a sort ends it.
+    fn shuffle_control(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.can_shuffle() {
+            return None;
+        }
+        let lit = self.shuffle.is_some();
+        let label = match lit {
+            true => t("reshuffle"),
+            false => t("random_order"),
+        };
+        let ink = cx.theme().primary;
+        Some(
+            self.quiet("library-shuffle", icons::SHUFFLE, label, cx)
+                .when(lit, |button| button.custom(style::raised_button(ink, cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.reshuffle(cx)))
+                .into_any_element(),
+        )
     }
 
     /// The pill over the listing while anything is picked. It never says nothing is.
@@ -885,9 +902,9 @@ impl Library {
         let picked = self.selection.picked().len();
         if !self.selection.is_everything() && picked > 1 {
             let label = t_with("library_selected", &[("count", picked.into())]);
-            return Target::tracks(Vec::new(), label);
+            return Target::Unread(label);
         }
-        Target::tracks(Vec::new(), t("library_whole_selection"))
+        Target::Unread(t("library_whole_selection"))
     }
 
     /// The target for what was actually clicked, when the keys are already in hand.

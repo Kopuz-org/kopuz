@@ -10,15 +10,18 @@ use discord_rich_presence::{
     activity::{self, Assets, Button, Timestamps},
 };
 #[cfg(not(target_os = "android"))]
+use std::borrow::Cow;
+#[cfg(not(target_os = "android"))]
 use std::sync::{Mutex, MutexGuard};
 #[cfg(not(target_os = "android"))]
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[cfg(not(target_os = "android"))]
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(10);
 
+/// The IPC opcode Discord answers with a pong.
 #[cfg(not(target_os = "android"))]
-const LISTEN_LABEL: &str = "Listen on Kopuz";
+const PING: u8 = 3;
 
 /// All fields of a Discord Listening activity update.
 #[derive(Debug, Clone, Default)]
@@ -26,6 +29,8 @@ pub struct ActivityUpdate<'a> {
     pub details: &'a str,
     pub state: &'a str,
     pub name: Option<&'a str>,
+    /// The member list shows `name` instead of `state`, the artist.
+    pub name_in_status: bool,
     pub timestamps: Option<(i64, Option<i64>)>,
     pub large_image: Option<&'a str>,
     pub large_text: Option<&'a str>,
@@ -41,6 +46,7 @@ struct StoredActivity {
     details: String,
     state: String,
     name: Option<String>,
+    name_in_status: bool,
     timestamps: Option<(i64, Option<i64>)>,
     large_image: Option<String>,
     large_text: Option<String>,
@@ -49,48 +55,33 @@ struct StoredActivity {
     buttons: Vec<(String, String)>,
 }
 
-#[cfg(not(target_os = "android"))]
-fn clamp_asset_text(text: &str) -> Option<&str> {
-    let char_count = text.chars().count();
-    if char_count < 2 {
-        return None;
-    }
-    if char_count > 128 {
-        let end = text
-            .char_indices()
-            .nth(128)
-            .map_or(text.len(), |(idx, _)| idx);
-        Some(&text[..end])
-    } else {
-        Some(text)
-    }
-}
+/// The most characters Discord takes in one line of a card; it takes no fewer than two.
+pub const MAX_TEXT_CHARS: usize = 128;
 
+/// `text` within Discord's limits, a one-character title or name in quotes, or `None` when blank.
 #[cfg(not(target_os = "android"))]
-fn clamp_rpc_text<'a>(text: &'a str, fallback: &'a str) -> &'a str {
-    let trimmed = text.trim();
-    let count = trimmed.chars().count();
-    if count < 2 {
-        return fallback;
-    }
-    if count > 128 {
-        let end = trimmed
-            .char_indices()
-            .nth(128)
-            .map_or(trimmed.len(), |(idx, _)| idx);
-        &trimmed[..end]
-    } else {
-        trimmed
+fn fit(text: &str) -> Option<Cow<'_, str>> {
+    let text = text.trim();
+    match text.chars().count() {
+        0 => None,
+        1 => Some(Cow::Owned(format!("“{text}”"))),
+        _ => {
+            let end = text
+                .char_indices()
+                .nth(MAX_TEXT_CHARS)
+                .map_or(text.len(), |(idx, _)| idx);
+            Some(Cow::Borrowed(&text[..end]))
+        }
     }
 }
 
 #[cfg(not(target_os = "android"))]
 impl StoredActivity {
     fn as_activity(&self) -> activity::Activity<'_> {
-        let details = clamp_rpc_text(&self.details, "Listening to music");
-        let state = clamp_rpc_text(&self.state, "Kopuz");
-        let name = self.name.as_deref().and_then(clamp_asset_text);
-        let display_type = if name.is_some() {
+        let details = fit(&self.details).unwrap_or("Listening to music".into());
+        let state = fit(&self.state).unwrap_or("Kopuz".into());
+        let name = self.name.as_deref().and_then(fit);
+        let display_type = if self.name_in_status && name.is_some() {
             activity::StatusDisplayType::Name
         } else {
             activity::StatusDisplayType::State
@@ -128,13 +119,13 @@ impl StoredActivity {
             if let Some(ref image) = self.large_image {
                 assets = assets.large_image(image);
             }
-            if let Some(text) = self.large_text.as_deref().and_then(clamp_asset_text) {
+            if let Some(text) = self.large_text.as_deref().and_then(fit) {
                 assets = assets.large_text(text);
             }
             if let Some(ref image) = self.small_image {
                 assets = assets.small_image(image);
             }
-            if let Some(text) = self.small_text.as_deref().and_then(clamp_asset_text) {
+            if let Some(text) = self.small_text.as_deref().and_then(fit) {
                 assets = assets.small_text(text);
             }
             act = act.assets(assets);
@@ -253,7 +244,15 @@ impl Presence {
 
     pub fn tick(&self) {
         let mut inner = self.lock();
-        if inner.client.is_some() || inner.last_activity.is_none() {
+        // A Discord that quit is only noticed by writing to it.
+        if let Some(client) = inner.client.as_mut() {
+            match client.send(serde_json::json!({}), PING) {
+                Ok(()) => return,
+                Err(error) => tracing::debug!("Discord IPC connection lost: {error}"),
+            }
+            inner.client = None;
+        }
+        if inner.last_activity.is_none() {
             return;
         }
         if let Some(at) = inner.next_retry
@@ -287,6 +286,7 @@ impl Presence {
             details: update.details.to_owned(),
             state: update.state.to_owned(),
             name: update.name.map(str::to_owned),
+            name_in_status: update.name_in_status,
             timestamps: update.timestamps,
             large_image: update.large_image.map(str::to_owned),
             large_text: update.large_text.map(str::to_owned),
@@ -298,74 +298,6 @@ impl Presence {
                 .take(2)
                 .map(|(label, url)| (label.to_owned(), url.to_owned()))
                 .collect(),
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_now_playing(
-        &self,
-        title: &str,
-        artist: &str,
-        album: &str,
-        elapsed_secs: u64,
-        duration_secs: u64,
-        cover_url: Option<&str>,
-        listen_url: Option<&str>,
-        source: Option<&str>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
-
-        let start_time = now - elapsed_secs as i64;
-        let end_time = start_time + duration_secs as i64;
-
-        let timestamps = if duration_secs == u64::MAX {
-            (start_time, None)
-        } else {
-            (start_time, Some(end_time))
-        };
-
-        let name = source.map(|s| format!("Kopuz - on {s}"));
-        let buttons = listen_url
-            .map(|url| vec![(LISTEN_LABEL, url)])
-            .unwrap_or_default();
-        self.set_activity(ActivityUpdate {
-            details: title,
-            state: artist,
-            name: name.as_deref(),
-            timestamps: Some(timestamps),
-            large_image: cover_url,
-            large_text: cover_url.map(|_| album),
-            small_image: None,
-            small_text: None,
-            buttons,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_paused(
-        &self,
-        title: &str,
-        artist: &str,
-        album: &str,
-        cover_url: Option<&str>,
-        listen_url: Option<&str>,
-        source: Option<&str>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let state = format!("{artist} • Paused");
-        let name = source.map(|s| format!("Kopuz - on {s}"));
-        let buttons = listen_url
-            .map(|url| vec![(LISTEN_LABEL, url)])
-            .unwrap_or_default();
-        self.set_activity(ActivityUpdate {
-            details: title,
-            state: &state,
-            name: name.as_deref(),
-            timestamps: None,
-            large_image: cover_url,
-            large_text: cover_url.map(|_| album),
-            small_image: None,
-            small_text: None,
-            buttons,
         })
     }
 
@@ -412,36 +344,23 @@ impl Presence {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_now_playing(
-        &self,
-        _title: &str,
-        _artist: &str,
-        _album: &str,
-        _elapsed_secs: u64,
-        _duration_secs: u64,
-        _cover_url: Option<&str>,
-        _listen_url: Option<&str>,
-        _source: Option<&str>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_paused(
-        &self,
-        _title: &str,
-        _artist: &str,
-        _album: &str,
-        _cover_url: Option<&str>,
-        _listen_url: Option<&str>,
-        _source: Option<&str>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        Ok(())
-    }
-
     pub fn clear_activity(&self) -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn a_one_character_title_is_kept_and_a_long_one_is_cut() {
+        assert_eq!(fit(" V ").as_deref(), Some("“V”"));
+        assert_eq!(fit("糸").as_deref(), Some("“糸”"));
+        assert_eq!(fit("OK").as_deref(), Some("OK"));
+        assert_eq!(fit("  "), None);
+        let long = "é".repeat(MAX_TEXT_CHARS + 1);
+        assert_eq!(fit(&long).as_deref(), Some(&*"é".repeat(MAX_TEXT_CHARS)));
     }
 }
 
@@ -494,7 +413,10 @@ mod reconnect_tests {
         assert!(presence.lock().client.is_none());
         assert!(
             presence
-                .set_now_playing("First Song", "Artist", "Album", 30, 180, None, None, None)
+                .set_activity(ActivityUpdate {
+                    details: "First Song",
+                    ..Default::default()
+                })
                 .is_err()
         );
         assert!(presence.lock().last_activity.is_some());
@@ -512,24 +434,27 @@ mod reconnect_tests {
         server.join().expect("server thread");
         assert!(presence.lock().client.is_some());
 
-        let server = serve_one(listener, tx);
+        let server = serve_one(listener.try_clone().expect("clone listener"), tx.clone());
         presence
-            .set_now_playing(
-                "Second Song",
-                "Artist",
-                "Album",
-                0,
-                200,
-                None,
-                Some("https://kopuz.moe/j#1/ytmusic/p0/abc"),
-                None,
-            )
+            .set_activity(ActivityUpdate {
+                details: "Second Song",
+                buttons: vec![("Listen on Kopuz", "https://kopuz.moe/j#1/ytmusic/p0/abc")],
+                ..Default::default()
+            })
             .expect("update resent over new connection");
         let payload = rx
             .recv_timeout(Duration::from_secs(5))
             .expect("activity resent after reconnect");
         assert!(payload.contains("Second Song"));
         assert!(payload.contains("Listen on Kopuz"));
+        server.join().expect("server thread");
+
+        let server = serve_one(listener, tx);
+        presence.tick();
+        let payload = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("activity restored once Discord is back");
+        assert!(payload.contains("Second Song"));
         server.join().expect("server thread");
 
         let _ = std::fs::remove_dir_all(&dir);

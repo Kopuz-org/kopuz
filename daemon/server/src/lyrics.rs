@@ -3,6 +3,7 @@
 
 use percent_encoding::NON_ALPHANUMERIC;
 use serde::Deserialize;
+use std::cmp::Reverse;
 use std::collections::{HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ mod lrc;
 mod request;
 pub mod romanize;
 mod server;
+mod title;
 
 pub use cache::prime;
 use cache::{LyricsInflightGuard, lyrics_cache, remember_lyrics, try_begin_lyrics_fetch};
@@ -23,6 +25,9 @@ pub use request::{AppleMusicLyricsAuth, LyricsRequest, LyricsServerAuth};
 use server::{fetch_jellyfin_lyrics, fetch_subsonic_lyrics};
 pub use utils::lyrics::{LyricChunk, LyricLine, Lyrics};
 
+// NetEase gives a bare client an empty result, so it and Genius are asked as a browser.
+const BROWSER_USER_AGENT: &str =
+    "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 const LRCLIB_TIMEOUT: Duration = Duration::from_secs(5);
 const SERVER_LYRICS_TIMEOUT: Duration = Duration::from_secs(5);
 const LYRICS_INFLIGHT_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -50,11 +55,22 @@ impl ProviderReach {
 /// A finished lookup.
 pub struct LyricsFetch {
     pub lyrics: Option<Lyrics>,
-    /// Whether an absence is the answer. False when a provider could not be
-    /// reached, and then the caller must not store the miss: a track silenced
-    /// by one dropped request would stay silent for as long as the entry
-    /// lives, long after the network came back.
+    /// Whether the answer is worth storing. False for a miss or untimed words when a
+    /// provider could not be reached: stored, one dropped request would keep the track
+    /// silent or unsynced long after the network came back.
     pub conclusive: bool,
+}
+
+impl LyricsFetch {
+    fn new(lyrics: Option<Lyrics>, reach: &ProviderReach) -> Self {
+        let synced = lyrics
+            .as_ref()
+            .is_some_and(|lyrics| lyrics_quality(lyrics) > 0);
+        Self {
+            conclusive: synced || reach.every_provider_answered(),
+            lyrics,
+        }
+    }
 }
 
 macro_rules! lyrics_debug {
@@ -195,28 +211,24 @@ fn is_lrc_tag(inner: &str, square: bool) -> bool {
     time || metadata
 }
 
-/// Fetch lyrics from local files, source APIs and external providers, preferring
-/// word timing over line timing and plain text. Source-specific lyrics precede
-/// the concurrent Apple Music, NetEase and LRCLIB fallbacks.
+/// Fetch lyrics from local files, the track's own source and the external providers in
+/// `request.providers`, which are asked at once. Their order decides among synced answers,
+/// unless `prefer_word_sync` puts word timing first.
 #[tracing::instrument(name = "lyrics.fetch", skip_all, fields(artist = %request.artist, title = %request.title))]
 pub async fn fetch_lyrics_for_request(request: &LyricsRequest) -> LyricsFetch {
     let reach = ProviderReach::default();
-    let lyrics = fetch_lyrics_with_progress(request, true, &reach, |_| {}).await;
-    LyricsFetch {
-        conclusive: lyrics.is_some() || reach.every_provider_answered(),
-        lyrics,
-    }
+    let lyrics = fetch_lyrics(request, &reach).await;
+    LyricsFetch::new(lyrics, &reach)
 }
 
-async fn fetch_lyrics_with_progress<F>(
-    request: &LyricsRequest,
-    allow_lrclib: bool,
-    reach: &ProviderReach,
-    mut on_progress: F,
-) -> Option<Lyrics>
-where
-    F: FnMut(Lyrics),
-{
+/// The answer another run remembered, not called conclusive here: that run settled whether to store it.
+fn recall(cache_key: &str, reach: &ProviderReach) -> Option<Option<Lyrics>> {
+    let remembered = lyrics_cache().lock().ok()?.get_cloned(cache_key)?;
+    reach.unreachable();
+    Some(remembered)
+}
+
+async fn fetch_lyrics(request: &LyricsRequest, reach: &ProviderReach) -> Option<Lyrics> {
     let cache_key = request.cache_key();
     let artist = request.artist.as_str();
     let title = request.title.as_str();
@@ -244,10 +256,7 @@ where
         request.prefer_local
     );
     if !request.refresh
-        && let Some(cached) = lyrics_cache()
-            .lock()
-            .ok()
-            .and_then(|mut cache| cache.get_cloned(&cache_key))
+        && let Some(cached) = recall(&cache_key, reach)
     {
         tracing::info!(
             target: "kopuz::lyrics",
@@ -277,11 +286,7 @@ where
         let wait_start = Instant::now();
         while wait_start.elapsed() < LYRICS_INFLIGHT_WAIT_TIMEOUT {
             tokio::time::sleep(LYRICS_INFLIGHT_POLL_INTERVAL).await;
-            if let Some(cached) = lyrics_cache()
-                .lock()
-                .ok()
-                .and_then(|mut cache| cache.get_cloned(&cache_key))
-            {
+            if let Some(cached) = recall(&cache_key, reach) {
                 lyrics_debug!(
                     "inflight resolved from cache key_hash={} elapsed_ms={} kind={}",
                     cache_key_hash,
@@ -302,11 +307,7 @@ where
                 key: cache_key.clone(),
             })
         } else {
-            if let Some(cached) = lyrics_cache()
-                .lock()
-                .ok()
-                .and_then(|mut cache| cache.get_cloned(&cache_key))
-            {
+            if let Some(cached) = recall(&cache_key, reach) {
                 lyrics_debug!(
                     "inflight final cache hit key_hash={} kind={}",
                     cache_key_hash,
@@ -516,114 +517,59 @@ where
     // Query enabled external providers concurrently, returning early once the
     // highest possible tier is won by a provider whose higher-priority
     // predecessors have all completed (avoiding stalling on slow tail providers).
-    let mut enabled_providers: Vec<String> = request
-        .providers
-        .iter()
-        .map(|id| id.trim().to_ascii_lowercase())
-        .filter(|id| {
-            config::DEFAULT_LYRICS_PROVIDERS.contains(&id.as_str())
-                && (allow_lrclib || id != "lrclib")
-        })
-        .collect();
-    let mut seen = HashSet::new();
-    enabled_providers.retain(|id| seen.insert(id.clone()));
-
-    let mut set: tokio::task::JoinSet<(usize, &'static str, Option<Lyrics>)> =
-        tokio::task::JoinSet::new();
-    for (rank, provider) in enabled_providers.iter().enumerate() {
+    let providers = known_providers(&request.providers);
+    let mut set = tokio::task::JoinSet::new();
+    for (rank, &provider) in providers.iter().enumerate() {
         let artist = artist.to_string();
         let title = title.to_string();
         let album = album.to_string();
         let track_path = track_path.to_string();
         let reach = reach.clone();
-        match provider.as_str() {
-            "paxsenix" => {
-                set.spawn(async move {
-                    let res =
-                        fetch_from_paxsenix_apple_music(&artist, &title, duration, &reach).await;
-                    (rank, "paxsenix", res)
-                });
-            }
-            "unison" => {
-                set.spawn(async move {
-                    let res =
-                        fetch_from_unison(&artist, &title, &album, duration, &track_path, &reach)
-                            .await;
-                    (rank, "unison", res)
-                });
-            }
-            "netease" => {
-                set.spawn(async move {
-                    let res = fetch_from_netease(&artist, &title, duration, &reach).await;
-                    (rank, "netease", res)
-                });
-            }
-            "kugou" => {
-                set.spawn(async move {
-                    let res = fetch_from_kugou(&artist, &title, duration, &reach).await;
-                    (rank, "kugou", res)
-                });
-            }
-            "lrclib" if allow_lrclib => {
-                set.spawn(async move {
-                    let res = fetch_from_lrclib(&artist, &title, &album, duration, &reach).await;
-                    (rank, "lrclib", res)
-                });
-            }
-            "genius" => {
-                set.spawn(async move {
-                    let res = fetch_from_genius(&artist, &title, &reach).await;
-                    (rank, "genius", res)
-                });
-            }
-            _ => {}
-        }
+        set.spawn(async move {
+            let lyrics = match provider {
+                "paxsenix" => {
+                    fetch_from_paxsenix_apple_music(&artist, &title, duration, &reach).await
+                }
+                "unison" => {
+                    fetch_from_unison(&artist, &title, &album, duration, &track_path, &reach).await
+                }
+                "netease" => fetch_from_netease(&artist, &title, duration, &reach).await,
+                "kugou" => fetch_from_kugou(&artist, &title, duration, &reach).await,
+                "lrclib" => fetch_from_lrclib(&artist, &title, &album, duration, &reach).await,
+                "genius" => fetch_from_genius(&artist, &title, &reach).await,
+                _ => None,
+            };
+            (rank, lyrics)
+        });
     }
 
-    let max_tier: u8 = if request.prefer_word_sync { 2 } else { 1 };
-    let mut done = vec![false; enabled_providers.len()];
-    let mut results: Vec<(&'static str, Option<Lyrics>)> = Vec::new();
-    let mut best_max_tier_rank: Option<usize> = None;
+    let prefer_word_sync = request.prefer_word_sync;
+    let max_tier = if prefer_word_sync { 2 } else { 1 };
+    let mut done = vec![false; providers.len()];
+    let mut results: Vec<(usize, Lyrics)> = Vec::new();
 
     while let Some(joined) = set.join_next().await {
-        let Ok((rank, name, res)) = joined else {
+        let Ok((rank, lyrics)) = joined else {
             continue;
         };
-        if rank < done.len() {
-            done[rank] = true;
-        }
-        if let Some(ref lyrics) = res {
-            let tier = lyrics_quality(lyrics);
-            let effective_tier = if request.prefer_word_sync {
-                tier
-            } else {
-                tier.min(1)
-            };
-            if effective_tier >= max_tier {
-                best_max_tier_rank = Some(best_max_tier_rank.map_or(rank, |cur| cur.min(rank)));
-            }
-        }
-        results.push((name, res));
+        done[rank] = true;
+        results.extend(lyrics.map(|lyrics| (rank, lyrics)));
 
-        if let Some(winner_rank) = best_max_tier_rank
-            && done[..winner_rank].iter().all(|&finished| finished)
-        {
+        if results.iter().any(|(rank, lyrics)| {
+            lyrics_tier(lyrics, prefer_word_sync) == max_tier
+                && done[..*rank].iter().all(|&finished| finished)
+        }) {
             set.abort_all();
             break;
         }
     }
 
-    if let Some(best_remote) =
-        select_best_provider_lyrics(&enabled_providers, results, request.prefer_word_sync)
-    {
-        let should_replace = fallback
+    if let Some(best) = select_best_provider_lyrics(results, prefer_word_sync)
+        && fallback
             .as_ref()
-            .map(|current| lyrics_quality(&best_remote) > lyrics_quality(current))
-            .unwrap_or(true);
-        if should_replace {
-            fallback = Some(best_remote.clone());
-            on_progress(best_remote);
-        }
+            .is_none_or(|current| lyrics_quality(&best) > lyrics_quality(current))
+    {
+        fallback = Some(best);
     }
 
     let fetched = fallback;
@@ -678,40 +624,27 @@ fn is_remote_track(track_path: &str) -> bool {
     crate::playback_ref::PlaybackItemRef::parse(track_path).is_server()
 }
 
-/// Select the best remote lyrics according to provider priority and quality.
-/// When `prefer_word_sync` is on, word-synced (2) > line-synced (1) > plain (0)
-/// breaks ties by provider priority; otherwise synced (>=1) beats plain (0) and
-/// the configured provider order decides within each tier.
-fn select_best_provider_lyrics<'a>(
-    priority: &[String],
-    results: impl IntoIterator<Item = (&'a str, Option<Lyrics>)>,
+/// The best of the lyrics found, each beside its provider's place in the user's order,
+/// which settles a tie between two of the same tier.
+fn select_best_provider_lyrics(
+    results: Vec<(usize, Lyrics)>,
     prefer_word_sync: bool,
 ) -> Option<Lyrics> {
-    let mut best: Option<(u8, usize, Lyrics)> = None;
-    for (id, lyrics) in results {
-        let Some(lyrics) = lyrics else {
-            continue;
-        };
-        let Some(rank) = priority.iter().position(|entry| entry == id) else {
-            continue;
-        };
-        let quality = lyrics_quality(&lyrics);
-        let tier = if prefer_word_sync {
-            quality
-        } else {
-            u8::from(quality > 0)
-        };
-        let better = match &best {
-            None => true,
-            Some((best_tier, best_rank, _)) => {
-                tier > *best_tier || (tier == *best_tier && rank < *best_rank)
-            }
-        };
-        if better {
-            best = Some((tier, rank, lyrics));
-        }
+    results
+        .into_iter()
+        .max_by_key(|(rank, lyrics)| (lyrics_tier(lyrics, prefer_word_sync), Reverse(*rank)))
+        .map(|(_, lyrics)| lyrics)
+}
+
+/// What ranks above the providers' order: synced over plain, and word timing over line timing
+/// only when `prefer_word_sync` asks for it.
+fn lyrics_tier(lyrics: &Lyrics, prefer_word_sync: bool) -> u8 {
+    let quality = lyrics_quality(lyrics);
+    if prefer_word_sync {
+        quality
+    } else {
+        quality.min(1)
     }
-    best.map(|(_, _, lyrics)| lyrics)
 }
 
 fn lyrics_quality(lyrics: &Lyrics) -> u8 {
@@ -784,51 +717,59 @@ fn lyrics_terminal_debug_enabled() -> bool {
     std::env::var_os("KOPUZ_LYRICS_DEBUG").is_some()
 }
 
-/// Bumped whenever the chain gains a provider, so a miss remembered before
-/// that provider could answer is not served in place of asking it.
-const PROVIDER_REVISION: u32 = 4;
+/// Bumped whenever the chain gains a provider or reads one better, so what was
+/// remembered before that is not served in place of asking again.
+const PROVIDER_REVISION: u32 = 6;
 
-fn lyrics_cache_key(
-    artist: &str,
-    title: &str,
-    album: &str,
-    duration: u64,
-    track_path: &str,
-    prefer_word_sync: bool,
-    providers: &[String],
-) -> String {
-    let mut normalized_providers: Vec<String> = Vec::new();
-    for provider in providers {
-        let id = provider.trim().to_ascii_lowercase();
-        if !id.is_empty() && !normalized_providers.contains(&id) {
-            normalized_providers.push(id);
-        }
+/// The providers `ids` names, in its order and each once.
+fn known_providers(ids: &[String]) -> Vec<&'static str> {
+    let mut known = Vec::new();
+    for id in ids {
+        let id = id.trim();
+        let provider = config::DEFAULT_LYRICS_PROVIDERS
+            .into_iter()
+            .find(|provider| provider.eq_ignore_ascii_case(id));
+        known.extend(provider.filter(|provider| !known.contains(provider)));
     }
-    let custom_providers = if normalized_providers
-        .iter()
-        .map(String::as_str)
-        .eq(config::DEFAULT_LYRICS_PROVIDERS)
-    {
+    known
+}
+
+fn lyrics_cache_key(request: &LyricsRequest) -> String {
+    let providers = known_providers(&request.providers);
+    let custom_providers = if providers == config::DEFAULT_LYRICS_PROVIDERS {
         String::new()
     } else {
-        format!("prov:{}|", normalized_providers.join(","))
+        format!("prov:{}|", providers.join(","))
     };
     // Its own key, so turning it on asks again for every track rather than reading old answers.
-    let provider_policy = format!(
-        "{}{}p{PROVIDER_REVISION}",
-        custom_providers,
-        if prefer_word_sync { "ws:on|" } else { "" }
-    );
-    if !track_path.trim().is_empty() {
-        return format!("{}|{}", track_path.trim(), provider_policy);
+    let word_sync = if request.prefer_word_sync {
+        "ws:on|"
+    } else {
+        ""
+    };
+    let track_path = request.track_path.trim();
+    // A streamed track is looked up online either way.
+    let local_only = if request.prefer_local && !is_remote_track(track_path) {
+        "local|"
+    } else {
+        ""
+    };
+    let sidecar = request
+        .sidecar_written
+        .map(|written| format!("lrc:{written}|"))
+        .unwrap_or_default();
+    let provider_policy =
+        format!("{custom_providers}{word_sync}{local_only}{sidecar}p{PROVIDER_REVISION}");
+    if !track_path.is_empty() {
+        return format!("{track_path}|{provider_policy}");
     }
 
     format!(
         "{}|{}|{}|{}|{}",
-        artist.trim().to_lowercase(),
-        title.trim().to_lowercase(),
-        album.trim().to_lowercase(),
-        duration,
+        request.artist.trim().to_lowercase(),
+        request.title.trim().to_lowercase(),
+        request.album.trim().to_lowercase(),
+        request.duration,
         provider_policy
     )
 }
@@ -838,6 +779,31 @@ fn extract_server_id(path: &str, prefix: &str) -> Option<String> {
         .and_then(|rest| rest.split(':').next())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
+}
+
+/// Send `request`, noting in `reach` when `provider` could not be asked.
+async fn send(
+    request: reqwest::RequestBuilder,
+    provider: &str,
+    reach: &ProviderReach,
+) -> Option<reqwest::Response> {
+    match request.send().await {
+        Ok(response) => Some(response),
+        Err(error) => {
+            tracing::warn!(
+                target: "kopuz::lyrics",
+                "{provider} request failed={}",
+                error.without_url()
+            );
+            reach.unreachable();
+            None
+        }
+    }
+}
+
+/// The highest scored item. A tie goes to the earlier one, as a search lists its best guess first.
+fn best_scored<S: PartialOrd, T>(scored: impl Iterator<Item = (S, T)>) -> Option<(S, T)> {
+    scored.reduce(|best, next| if next.0 > best.0 { next } else { best })
 }
 
 fn lyrics_match_score(candidate: &str, query: &str) -> f64 {
@@ -852,6 +818,19 @@ fn lyrics_match_score(candidate: &str, query: &str) -> f64 {
         .filter(|token| query_tokens.contains(*token))
         .count();
     (2 * shared) as f64 * 100.0 / (candidate_tokens.len() + query_tokens.len()) as f64
+}
+
+/// How much of the shorter text's words the other one holds, from 0 to 1.
+fn word_overlap(a: &str, b: &str) -> f64 {
+    let (a, b) = (
+        normalized_lyric_match_tokens(a),
+        normalized_lyric_match_tokens(b),
+    );
+    let shorter = a.len().min(b.len());
+    if shorter == 0 {
+        return 0.0;
+    }
+    a.intersection(&b).count() as f64 / shorter as f64
 }
 
 fn normalized_lyric_match_tokens(value: &str) -> HashSet<String> {
@@ -987,6 +966,36 @@ mod tests {
         reach.unreachable();
 
         assert!(!reach.every_provider_answered());
+    }
+
+    #[test]
+    fn plain_words_are_not_final_while_a_provider_is_unreachable() {
+        let plain = || Some(Lyrics::Plain("words".into()));
+        let reach = ProviderReach::default();
+        assert!(LyricsFetch::new(plain(), &reach).conclusive);
+
+        reach.unreachable();
+        assert!(!LyricsFetch::new(plain(), &reach).conclusive);
+        let synced = from_lrc("[00:01.00]words");
+        assert!(LyricsFetch::new(synced, &reach).conclusive);
+    }
+
+    #[test]
+    fn preferring_local_lyrics_keeps_its_own_answers_for_files_only() {
+        let key = |path: &str, local: bool| {
+            LyricsRequest::new("", "", "", 0, path)
+                .prefer_local(local)
+                .cache_key()
+        };
+        assert_ne!(key("/music/a.flac", true), key("/music/a.flac", false));
+        assert_eq!(key("subsonic:a", true), key("subsonic:a", false));
+    }
+
+    #[tokio::test]
+    async fn remembered_plain_words_are_not_called_final() {
+        let request = LyricsRequest::new("", "", "", 0, "ytmusic:remembered-plain-words");
+        prime(&request.cache_key(), Some(Lyrics::Plain("words".into())));
+        assert!(!fetch_lyrics_for_request(&request).await.conclusive);
     }
 
     #[test]
@@ -1297,30 +1306,14 @@ mod tests {
             opposite_turn: false,
         }]);
         let plain = Lyrics::Plain("plain".into());
-        let order = vec!["lrclib".into(), "unison".into(), "genius".into()];
 
-        // Without prefer_word_sync, higher-priority synced (lrclib) beats lower-priority word-synced (unison).
-        let picked = select_best_provider_lyrics(
-            &order,
-            [
-                ("lrclib", Some(line.clone())),
-                ("unison", Some(word.clone())),
-                ("genius", Some(plain.clone())),
-            ],
-            false,
-        );
-        assert_eq!(picked, Some(line.clone()));
+        // Without prefer_word_sync, the first provider with synced lyrics wins.
+        let results = vec![(2, word.clone()), (1, line.clone()), (0, plain)];
+        let picked = select_best_provider_lyrics(results.clone(), false);
+        assert_eq!(picked, Some(line));
 
-        // With prefer_word_sync, word-synced (unison) beats line-synced (lrclib).
-        let picked_ws = select_best_provider_lyrics(
-            &order,
-            [
-                ("lrclib", Some(line)),
-                ("unison", Some(word.clone())),
-                ("genius", Some(plain)),
-            ],
-            true,
-        );
+        // With it, word-synced lyrics beat line-synced ones from an earlier provider.
+        let picked_ws = select_best_provider_lyrics(results, true);
         assert_eq!(picked_ws, Some(word));
     }
 }

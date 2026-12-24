@@ -30,8 +30,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, ParentElement as _, Render,
-    ScrollStrategy, SharedString, Styled as _, Subscription, Task, UniformListScrollHandle, Window,
-    actions, div, px,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    UniformListScrollHandle, Window, actions, div, px,
 };
 use gpui_kit::{Rems, rems};
 use store::layout::{Column, Density, TileSize, ViewMode};
@@ -223,6 +223,8 @@ pub struct Library {
     encoded: String,
     columns: Vec<Column>,
     sort: Sort,
+    /// Set while a grid is in random order; see [`store::layout::Facet::shuffle`].
+    shuffle: Option<u32>,
     group_by: Option<String>,
     mode: ViewMode,
     density: Density,
@@ -437,8 +439,13 @@ impl Library {
                 this.rebuild(cx);
             }),
             cx.observe(&store::FavoritesModel::global(cx), |this, _, cx| {
-                if this.filters().facet == Facet::Playlists && this.filters().favorites {
-                    this.rebuild(cx);
+                if !this.filters().favorites {
+                    return;
+                }
+                match this.filters().facet {
+                    Facet::Playlists => this.rebuild(cx),
+                    Facet::Albums => this.fetch_albums(store::all(), true, cx),
+                    _ => {}
                 }
             }),
             cx.observe(&downloads, |this, _, cx| this.on_downloads(cx)),
@@ -463,6 +470,7 @@ impl Library {
             encoded: opening,
             columns: Vec::new(),
             sort: Sort::default(),
+            shuffle: None,
             group_by: None,
             mode: ViewMode::Grid,
             density: Density::default(),
@@ -508,6 +516,10 @@ impl Library {
             resolving: false,
             _subscriptions: subscriptions,
         };
+        // Only a view the route names: the default facet must not replace a stored one still loading.
+        if !standalone && navigator.read(cx).current().library_view().is_some() {
+            page.remember_view(cx);
+        }
         page.read_layout(cx);
         page.rekey_offline(cx);
         page.refetch(cx);
@@ -541,6 +553,7 @@ impl Library {
         let held = facet_layout(store::layout(cx), self.layout_name());
         self.columns = columns::resolve(&held.columns);
         self.sort = Sort::from_layout(&held.sort);
+        self.shuffle = held.shuffle.filter(|_| self.can_shuffle());
         self.group_by = held.group_by.clone();
         self.mode = held.mode;
         self.density = held.density;
@@ -550,12 +563,17 @@ impl Library {
     /// A layout edit is a re-read; only a change of order or grouping costs a daemon call.
     fn adopt_layout(&mut self, cx: &mut Context<Self>) {
         let before = (self.sort.clone(), self.group_by.clone());
+        let shuffle = self.shuffle;
         let held = (self.columns.clone(), self.mode, self.density, self.tile);
         self.read_layout(cx);
         let after = (self.sort.clone(), self.group_by.clone());
-        if before != after {
+        // A random order is made here, over the whole listing; leaving it goes back to a page at a time.
+        if before != after || shuffle.is_some() != self.shuffle.is_some() {
             self.refetch(cx);
             return;
+        }
+        if shuffle != self.shuffle {
+            self.rebuild(cx);
         }
         if held != (self.columns.clone(), self.mode, self.density, self.tile) {
             self.request_meta(cx);
@@ -583,6 +601,7 @@ impl Library {
         }
         let typed = filters.search.clone();
         self.filters = filters;
+        self.remember_view(cx);
         self.selection.clear();
         self.search
             .update(cx, |state, cx| state.set_value(typed, window, cx));
@@ -601,15 +620,18 @@ impl Library {
             return;
         }
         self.encoded = encoded.clone();
-        LayoutModel::edit(cx, {
-            let encoded = encoded.clone();
-            move |layout| layout.library_view = Some(encoded)
-        });
+        self.remember_view(cx);
         let route = Route::LibraryView(SharedString::from(encoded));
         Navigator::global(cx).update(cx, |navigator, cx| match push {
             true => navigator.go(route, cx),
             false => navigator.replace(route, cx),
         });
+    }
+
+    /// Keep the view on screen as the one the library opens on.
+    fn remember_view(&self, cx: &mut App) {
+        let encoded = self.filters.encode();
+        LayoutModel::edit(cx, move |layout| layout.library_view = Some(encoded));
     }
 
     /// Change the filter set: a chip or a facet is a place to come back to, a keystroke is not.
@@ -680,8 +702,21 @@ impl Library {
             // A playlist catalog is bounded by what a person made and arrives in one read anyway.
             Facet::Playlists => true,
             // The daemon narrows it; a narrowed set is small enough to hold whole and keep the rail.
-            _ => self.filters.is_narrowed(),
+            _ => self.filters.is_narrowed() || self.shuffle.is_some(),
         }
+    }
+
+    /// Whether this facet can be put in random order.
+    pub(crate) fn can_shuffle(&self) -> bool {
+        matches!(self.filters.facet, Facet::Albums | Facet::Artists)
+    }
+
+    /// Put the grid in a new random order, which holds until this is pressed again or a sort is picked.
+    pub(crate) fn reshuffle(&mut self, cx: &mut Context<Self>) {
+        use std::hash::BuildHasher as _;
+        let seed = std::hash::RandomState::new().hash_one(self.shuffle) as u32;
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.write_facet(cx, move |facet| facet.shuffle = Some(seed));
     }
 
     /// Point every read this facet needs at the filter set that is showing.
@@ -840,9 +875,16 @@ impl Library {
     fn fetch_albums(&mut self, page: Page, paging: bool, cx: &mut Context<Self>) {
         let query = self.filters.album_query(&self.sort);
         let narrowed = self.filters.is_narrowed();
+        let liked: Option<Vec<String>> = self.filters.favorites.then(|| {
+            let favorites = store::FavoritesModel::global(cx).read(cx);
+            favorites.keys().cloned().collect()
+        });
         let fetch = move |api: Arc<dyn KopuzApi>| {
-            let query = query.clone();
+            let (mut query, liked) = (query.clone(), liked.clone());
             async move {
+                if let Some(keys) = liked {
+                    query.ids = Some(albums_of(&api.tracks_by_keys(keys).await?));
+                }
                 Ok(CatalogWindow {
                     offset: page.offset as usize,
                     page: api.albums(query, page).await?,
@@ -1229,6 +1271,7 @@ impl Library {
         };
         self.selection.set_cursor(Some(next));
         self.jump_to(next);
+        components::focus::moved_by_key(cx);
         cx.notify();
     }
 
@@ -1286,6 +1329,16 @@ impl Library {
     }
 }
 
+/// Every album one of `tracks` is on, once.
+fn albums_of(tracks: &[TrackInfo]) -> Vec<String> {
+    let ids: std::collections::BTreeSet<&String> = tracks
+        .iter()
+        .map(|track| &track.album_id)
+        .filter(|id| !id.is_empty())
+        .collect();
+    ids.into_iter().cloned().collect()
+}
+
 fn window_item<T>(items: &[T], offset: usize, index: usize) -> Option<&T> {
     index.checked_sub(offset).and_then(|slot| items.get(slot))
 }
@@ -1309,13 +1362,7 @@ impl Render for Library {
         let clearance = style::to_px(components::selection::clearance(PILL_LIFT), window);
         let compact = components::phone::is_compact(cx);
         components::focus::space_plays(
-            components::page()
-                .when(compact, |page| {
-                    page.px(components::phone::PAGE_PAD)
-                        .pt(components::phone::PAGE_PAD)
-                })
-                .relative()
-                .track_focus(&self.focus),
+            v_flex().size_full().relative().track_focus(&self.focus),
             &self.focus,
         )
         .key_context("Library")
@@ -1346,19 +1393,28 @@ impl Render for Library {
                 this.type_ahead(event, window, cx)
             }),
         )
-        .child(chrome)
         .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .relative()
-                // A held value that answers the previous filters is dimmed, never blanked.
-                .when(dimmed, |body| body.opacity(0.55))
-                .when(picking, |body| body.pb(clearance))
-                .child(body)
-                .when(dimmed, |body| {
-                    body.child(div().absolute().inset_0().occlude())
-                }),
+            components::page()
+                .id("library-column")
+                .when(compact, |page| {
+                    page.px(components::phone::PAGE_PAD)
+                        .pt(components::phone::PAGE_PAD)
+                })
+                .overflow_y_scroll()
+                .child(chrome)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(components::LEAST_LISTING)
+                        .relative()
+                        // A held value that answers the previous filters is dimmed, never blanked.
+                        .when(dimmed, |body| body.opacity(0.55))
+                        .when(picking, |body| body.pb(clearance))
+                        .child(body)
+                        .when(dimmed, |body| {
+                            body.child(div().absolute().inset_0().occlude())
+                        }),
+                ),
         )
         .children(bar)
     }
@@ -1612,6 +1668,32 @@ mod layout_tests {
             }
         });
         assert_eq!(facet_layout(&layout, "tracks").sort.field, "title");
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn a_library_first_opened_on_a_named_view_comes_back_to_it(cx: &mut gpui_kit::TestAppContext) {
+        // The link talks to its tokio runtime from another thread, which the test scheduler refuses by default.
+        cx.executor().allow_parking();
+        let albums = Route::LibraryView("f=albums".into());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let nowhere = link::Address::Socket("/nonexistent/kopuz.sock".into());
+            link::init(nowhere, false, cx).expect("an unconnected link");
+            store::init(cx);
+            theme::apply_named("default", None, cx);
+            Navigator::navigate(albums.clone(), cx);
+        });
+        let (_page, cx) = cx.add_window_view(Library::new);
+        cx.update(|_, cx| {
+            Navigator::navigate(Route::Home, cx);
+            Navigator::navigate(Route::Library, cx);
+            assert_eq!(*Navigator::global(cx).read(cx).current(), albums);
+        });
     }
 }
 

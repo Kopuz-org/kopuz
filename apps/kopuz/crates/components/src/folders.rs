@@ -47,7 +47,7 @@ pub fn pick_paths(
         prompt: None,
     });
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(paths))) = paths.await else {
+        let Some(paths) = store::picked(paths, cx).await else {
             return;
         };
         let picked: Vec<String> = paths

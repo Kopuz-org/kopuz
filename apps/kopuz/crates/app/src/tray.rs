@@ -32,7 +32,6 @@ enum Click {
 /// Everything the menu and tooltip show, built on the app's thread so the tray's own never touches i18n or models.
 #[derive(Clone, Debug, PartialEq)]
 struct Menu {
-    /// "Title — Artist" while something is loaded.
     track: Option<String>,
     play_pause: String,
     next: String,
@@ -50,10 +49,7 @@ impl Menu {
     fn current(cx: &App) -> Self {
         let lyric = current_lyric(cx);
         let player = PlayerModel::global(cx).read(cx);
-        let track = player.track().map(|track| match track.artist.is_empty() {
-            true => track.title.clone(),
-            false => format!("{} — {}", track.title, track.artist),
-        });
+        let track = track_label(player);
         let app = config::flavor::Flavor::current().display_name().to_string();
         Self {
             tooltip: match (&lyric, &track) {
@@ -71,12 +67,7 @@ impl Menu {
             previous: t("previous_track").to_string(),
             shuffle_label: t("shuffle").to_string(),
             shuffle: player.shuffle(),
-            repeat: t(match player.loop_mode() {
-                LoopMode::None => "repeat_off",
-                LoopMode::Queue => "repeat_queue",
-                LoopMode::Track => "repeat_track",
-            })
-            .to_string(),
+            repeat: t(repeat_key(player.loop_mode())).to_string(),
             show_hide: t("tray_show_hide").to_string(),
             quit: t("tray_quit").to_string(),
         }
@@ -84,6 +75,22 @@ impl Menu {
 
     fn has_track(&self) -> bool {
         self.track.is_some()
+    }
+}
+
+/// "Title — Artist" while something is loaded.
+pub(crate) fn track_label(player: &PlayerModel) -> Option<String> {
+    player.track().map(|track| match track.artist.is_empty() {
+        true => track.title.clone(),
+        false => format!("{} — {}", track.title, track.artist),
+    })
+}
+
+pub(crate) fn repeat_key(mode: LoopMode) -> &'static str {
+    match mode {
+        LoopMode::None => "repeat_off",
+        LoopMode::Queue => "repeat_queue",
+        LoopMode::Track => "repeat_track",
     }
 }
 
@@ -559,7 +566,10 @@ mod platform {
                 pixmap: pixmap(),
             };
             // A Flatpak may not own the well-known name the spec asks for.
-            match item.disable_dbus_name(sandboxed()).spawn() {
+            match item
+                .disable_dbus_name(crate::portal::is_sandboxed())
+                .spawn()
+            {
                 Ok(handle) => Some(Self(handle)),
                 Err(error) => {
                     tracing::warn!(
@@ -574,10 +584,6 @@ mod platform {
         pub(super) fn show(&mut self, menu: Menu) {
             self.0.update(|item| item.menu = menu);
         }
-    }
-
-    fn sandboxed() -> bool {
-        std::path::Path::new("/.flatpak-info").exists()
     }
 
     /// SNI wants ARGB32 in network byte order.

@@ -159,6 +159,7 @@ tar = { version = "0.4", default-features = false }
 pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
 any_ascii = "0.3"
 unicode-script = "0.5"
+unicode-normalization = "0.1"
 
 # Workspace components
 i18n = { package = "kopuz-i18n", version = "1.3.0", path = "./apps/common/i18n" }

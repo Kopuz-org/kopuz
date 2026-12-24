@@ -4,11 +4,13 @@
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
-use super::{Lyrics, ProviderReach, lyrics_match_score};
+use super::title::{match_titles, search_title};
+use super::{
+    BROWSER_USER_AGENT, Lyrics, ProviderReach, best_scored, lyrics_match_score, send, word_overlap,
+};
 
 const SEARCH_URL: &str = "https://genius.com/api/search/multi";
 const GENIUS_TIMEOUT: Duration = Duration::from_secs(6);
-const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
 #[derive(Debug, Deserialize)]
 struct GeniusSearchResponse {
@@ -49,50 +51,30 @@ pub(super) async fn fetch_from_genius(
     title: &str,
     reach: &ProviderReach,
 ) -> Option<Lyrics> {
-    let query = format!("{title} {artist}");
-    let query = query.trim();
-    if query.is_empty() {
+    // Genius gives no duration, so without both names nothing tells one song from another.
+    if title.trim().is_empty() || artist.trim().is_empty() {
         return None;
     }
+    let query = format!("{} {}", search_title(title), artist.trim());
     let started = Instant::now();
     let client = utils::http::client();
-    let search_resp = client
+    let request = client
         .get(SEARCH_URL)
-        .query(&[("per_page", "5"), ("q", query)])
-        .header("User-Agent", USER_AGENT)
-        .timeout(GENIUS_TIMEOUT)
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::warn!(
-                target: "kopuz::lyrics",
-                "genius search failed={}",
-                error.without_url()
-            );
-            reach.unreachable();
-        })
-        .ok()?;
+        .query(&[("per_page", "5"), ("q", query.as_str())])
+        .header("User-Agent", BROWSER_USER_AGENT)
+        .timeout(GENIUS_TIMEOUT);
+    let search_resp = send(request, "genius search", reach).await?;
     if !search_resp.status().is_success() {
         return None;
     }
     let search: GeniusSearchResponse = search_resp.json().await.ok()?;
 
-    let url = best_song_url(&search, query)?;
-    let page_resp = client
+    let url = best_song_url(&search, artist, title)?;
+    let request = client
         .get(&url)
-        .header("User-Agent", USER_AGENT)
-        .timeout(GENIUS_TIMEOUT)
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::warn!(
-                target: "kopuz::lyrics",
-                "genius page failed={}",
-                error.without_url()
-            );
-            reach.unreachable();
-        })
-        .ok()?;
+        .header("User-Agent", BROWSER_USER_AGENT)
+        .timeout(GENIUS_TIMEOUT);
+    let page_resp = send(request, "genius page", reach).await?;
     if !page_resp.status().is_success() {
         return None;
     }
@@ -107,28 +89,34 @@ pub(super) async fn fetch_from_genius(
     Some(Lyrics::Plain(plain))
 }
 
-fn best_song_url(search: &GeniusSearchResponse, query: &str) -> Option<String> {
+/// The page of the song `title` names, when `artist` is among the ones it is by.
+fn best_song_url(search: &GeniusSearchResponse, artist: &str, title: &str) -> Option<String> {
+    let artist = main_artists(artist);
     let sections = &search.response.as_ref()?.sections;
-    sections
+    let scored = sections
         .iter()
         .filter(|section| section.kind == "song" || section.kind == "top_hit")
         .flat_map(|section| section.hits.iter())
         .filter_map(|hit| hit.result.as_ref())
-        .filter(|song| {
-            song.url.starts_with("https://genius.com/")
-                && (song.url.ends_with("-lyrics") || !song.artist_names.trim().is_empty())
-        })
+        .filter(|song| song.url.starts_with("https://genius.com/"))
         .filter_map(|song| {
-            let candidate = format!("{} {}", song.title, song.artist_names);
-            let score = lyrics_match_score(&candidate, query);
-            (score >= 60.0).then_some((score, song.url.clone()))
-        })
-        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|(_, url)| url)
+            let title_match = match_titles(&song.title, title)?;
+            let by = main_artists(&song.artist_names);
+            (word_overlap(&by, &artist) > 0.5).then(|| {
+                let rank = (title_match, lyrics_match_score(&by, &artist));
+                (rank, song.url.clone())
+            })
+        });
+    best_scored(scored).map(|(_, url)| url)
+}
+
+/// The artists without their guests, in ASCII so `周杰伦` is also found as `周杰倫 (Jay Chou)`.
+fn main_artists(names: &str) -> String {
+    any_ascii::any_ascii(&search_title(names))
 }
 
 /// Extract plain lyrics from Genius HTML `data-lyrics-container="true"` div blocks.
-pub(super) fn extract_lyrics_from_html(html: &str) -> Option<String> {
+fn extract_lyrics_from_html(html: &str) -> Option<String> {
     const MARKER: &str = "data-lyrics-container=\"true\"";
     let mut blocks = Vec::new();
     let mut rest = html;
@@ -139,34 +127,9 @@ pub(super) fn extract_lyrics_from_html(html: &str) -> Option<String> {
             break;
         };
         let content_start = &after_marker[open_end + 1..];
-        let mut depth: usize = 1;
-        let mut idx = 0;
-        let bytes = content_start.as_bytes();
-        let mut block_end = content_start.len();
+        let block_end = div_end(content_start);
 
-        while idx < bytes.len() {
-            if bytes[idx] == b'<' {
-                let tail = &content_start[idx..];
-                if tail.starts_with("<div")
-                    && tail
-                        .as_bytes()
-                        .get(4)
-                        .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
-                {
-                    depth += 1;
-                } else if tail.starts_with("</div>") {
-                    depth -= 1;
-                    if depth == 0 {
-                        block_end = idx;
-                        break;
-                    }
-                }
-            }
-            idx += 1;
-        }
-
-        let fragment = &content_start[..block_end];
-        let text = strip_html_fragment(fragment);
+        let text = strip_html_fragment(&without_excluded(&content_start[..block_end]));
         if !text.is_empty() {
             blocks.push(text);
         }
@@ -175,6 +138,48 @@ pub(super) fn extract_lyrics_from_html(html: &str) -> Option<String> {
 
     let joined = blocks.join("\n").trim().to_string();
     (!joined.is_empty()).then_some(joined)
+}
+
+/// Where the div that `content` starts inside of is closed, or its length when it never is.
+fn div_end(content: &str) -> usize {
+    let mut depth: usize = 1;
+    for (idx, _) in content.match_indices('<') {
+        let tail = &content[idx..];
+        if tail.starts_with("<div")
+            && tail
+                .as_bytes()
+                .get(4)
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+        {
+            depth += 1;
+        } else if tail.starts_with("</div>") {
+            depth -= 1;
+            if depth == 0 {
+                return idx;
+            }
+        }
+    }
+    content.len()
+}
+
+/// The fragment without the divs Genius marks as not part of the words, like the page header.
+fn without_excluded(fragment: &str) -> String {
+    const EXCLUDED: &str = "data-exclude-from-selection=\"true\"";
+    let mut out = String::with_capacity(fragment.len());
+    let mut rest = fragment;
+    while let Some(at) = rest.find(EXCLUDED) {
+        let after = &rest[at + EXCLUDED.len()..];
+        let (Some(open), Some(tag_end)) = (rest[..at].rfind("<div"), after.find('>')) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        let content = &after[tag_end + 1..];
+        rest = content[div_end(content)..]
+            .strip_prefix("</div>")
+            .unwrap_or_default();
+    }
+    out.push_str(rest);
+    out
 }
 
 fn strip_html_fragment(fragment: &str) -> String {
@@ -321,6 +326,111 @@ mod tests {
         assert_eq!(
             extracted,
             "[Verse 1]\nHello & welcome\nIt's a \"test\"\n[Chorus]\nSing 'loud'"
+        );
+    }
+
+    #[test]
+    fn the_page_header_is_not_part_of_the_words() {
+        let html = r#"
+          <div data-lyrics-container="true" class="a"><div data-exclude-from-selection="true" class="h"><div>271 Contributors</div><div><h2>Song Lyrics</h2><p>"Song" is about&nbsp;tests… <span>Read More</span></p></div></div>[Intro]<br/>First <i>line</i></div>
+          <div data-lyrics-container="true"><div data-exclude-from-selection="true"><div>An advert</div></div></div>
+          <div data-lyrics-container="true">[Outro]<br/>Last line<div class="x" data-exclude-from-selection="true">Embed</div></div>
+        "#;
+        assert_eq!(
+            extract_lyrics_from_html(html).as_deref(),
+            Some("[Intro]\nFirst line\n[Outro]\nLast line")
+        );
+        let unclosed =
+            r#"<div data-lyrics-container="true">Sung<div data-exclude-from-selection="true">Tail"#;
+        assert_eq!(extract_lyrics_from_html(unclosed).as_deref(), Some("Sung"));
+    }
+
+    /// The path of the page taken for a track, out of hits given as title, artists and path.
+    fn picked(hits: &[(&str, &str, &str)], artist: &str, title: &str) -> Option<String> {
+        let hits: Vec<_> = hits
+            .iter()
+            .map(|(title, artists, path)| {
+                serde_json::json!({"result": {
+                    "title": title,
+                    "artist_names": artists,
+                    "url": format!("https://genius.com/{path}"),
+                }})
+            })
+            .collect();
+        let search = serde_json::json!({
+            "response": {"sections": [{"type": "song", "hits": hits}]}
+        });
+        let search = serde_json::from_value(search).expect("a search response");
+        best_song_url(&search, artist, title)
+            .map(|url| url.trim_start_matches("https://genius.com/").to_string())
+    }
+
+    #[test]
+    fn another_song_by_the_artist_is_not_taken() {
+        let hits = [
+            ("Midnight Rain", "Taylor Swift", "midnight-rain"),
+            ("Rain Song", "Taylor Swift", "rain-song"),
+        ];
+        assert_eq!(picked(&hits, "Taylor Swift", "Rain"), None);
+        assert_eq!(
+            picked(&hits, "Taylor Swift", "Midnight Rain").as_deref(),
+            Some("midnight-rain")
+        );
+    }
+
+    #[test]
+    fn the_same_title_by_another_artist_is_not_taken() {
+        let hits = [
+            ("Hello", "Lionel Richie", "richie"),
+            ("Hello", "The Someones", "someones"),
+            ("Hello", "Other (Ft. Adele)", "guest"),
+        ];
+        assert_eq!(picked(&hits, "Adele", "Hello"), None);
+        assert_eq!(picked(&hits, "The Beatles", "Hello"), None);
+    }
+
+    #[test]
+    fn an_ordinary_variant_of_the_song_is_taken() {
+        let hits = [
+            ("Rain (Remix)", "Queen", "remix"),
+            ("Rain (2011 Remaster)", "Queen", "first"),
+            ("Rain", "Queen", "second"),
+        ];
+        for title in ["Rain", "RAIN!", "Rain - Remastered 2011", "Rain - Live"] {
+            assert_eq!(picked(&hits, "Queen", title).as_deref(), Some("first"));
+        }
+        let hits = [("Rain", "Shakira (Ft. Wyclef Jean)", "rain")];
+        for artist in [
+            "Shakira",
+            "Shakira feat. Wyclef Jean",
+            "Shakira, Wyclef Jean",
+        ] {
+            assert_eq!(
+                picked(&hits, artist, "Rain (feat. Wyclef Jean)").as_deref(),
+                Some("rain")
+            );
+        }
+    }
+
+    #[test]
+    fn a_non_latin_song_is_found_under_its_translated_heading() {
+        let hits = [
+            ("晴天", "Someone (Ft. 周杰倫 (Jay Chou))", "cover"),
+            ("晴天 (Sunny Day)", "周杰倫 (Jay Chou)", "sunny-day"),
+            ("晴天 (Qing Tian)", "周杰倫 (Jay Chou)", "qing-tian"),
+            (
+                "周杰倫 (Jay Chou) - 晴天 (Sunny Day) (English Translation)",
+                "Genius English Translations",
+                "translation",
+            ),
+        ];
+        for artist in ["周杰倫", "周杰伦", "Jay Chou"] {
+            assert_eq!(picked(&hits, artist, "晴天").as_deref(), Some("sunny-day"));
+        }
+        let hits = [("夜に駆ける (Yoru Ni Kakeru)", "YOASOBI", "yoru")];
+        assert_eq!(
+            picked(&hits, "YOASOBI", "夜に駆ける").as_deref(),
+            Some("yoru")
         );
     }
 }
