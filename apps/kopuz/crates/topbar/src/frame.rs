@@ -48,9 +48,13 @@ pub fn client_decorated(mode: TitlebarMode) -> bool {
     cfg!(target_os = "linux") && mode != TitlebarMode::System
 }
 
-/// Whether the app draws a titlebar strip with its own window buttons.
-pub fn draws_titlebar(mode: TitlebarMode) -> bool {
-    cfg!(any(target_os = "linux", target_os = "windows")) && mode == TitlebarMode::Custom
+/// Whether the app draws a titlebar strip with its own window buttons: asked to, or asked for a system one the compositor will not draw (GNOME on Wayland).
+fn draws_titlebar(mode: TitlebarMode, decorations: Decorations) -> bool {
+    match mode {
+        TitlebarMode::Custom => cfg!(any(target_os = "linux", target_os = "windows")),
+        TitlebarMode::System => cfg!(target_os = "linux") && client_side(decorations),
+        TitlebarMode::Off => false,
+    }
 }
 
 /// The decorations Linux should give the window for `mode`.
@@ -119,7 +123,7 @@ fn double_click(window: &Window) {
 
 /// The app-drawn titlebar: a drag strip with the app's name over it and the window buttons at the end (or macOS-style traffic lights on the leading edge when configured).
 pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
-    if !draws_titlebar(mode(cx)) {
+    if !draws_titlebar(mode(cx), window.window_decorations()) {
         return None;
     }
     let use_traffic_lights =
@@ -324,15 +328,19 @@ mod tests {
     fn system_decorations_leave_the_frame_to_the_platform() {
         assert!(!transparent_titlebar(TitlebarMode::System));
         assert!(!client_decorated(TitlebarMode::System));
-        assert!(!draws_titlebar(TitlebarMode::System));
+        assert!(!draws_titlebar(TitlebarMode::System, Decorations::Server));
         assert_eq!(decorations(TitlebarMode::System), WindowDecorations::Server);
+    }
+
+    fn client() -> Decorations {
+        Decorations::Client {
+            tiling: Default::default(),
+        }
     }
 
     #[test]
     fn a_client_side_fallback_keeps_drag_and_resize() {
-        let client = Decorations::Client {
-            tiling: Default::default(),
-        };
+        let client = client();
         assert!(app_drags(TitlebarMode::System, client));
         assert!(client_side(client));
         assert!(!app_drags(TitlebarMode::System, Decorations::Server));
@@ -341,12 +349,23 @@ mod tests {
     }
 
     #[test]
-    fn only_custom_draws_a_strip() {
-        assert!(!draws_titlebar(TitlebarMode::Off));
+    fn the_strip_follows_the_mode_whoever_decorates() {
+        for decorations in [Decorations::Server, client()] {
+            assert!(!draws_titlebar(TitlebarMode::Off, decorations));
+            assert_eq!(
+                draws_titlebar(TitlebarMode::Custom, decorations),
+                cfg!(any(target_os = "linux", target_os = "windows"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_system_titlebar_nobody_draws_is_drawn_here() {
         assert_eq!(
-            draws_titlebar(TitlebarMode::Custom),
-            cfg!(any(target_os = "linux", target_os = "windows"))
+            draws_titlebar(TitlebarMode::System, client()),
+            cfg!(target_os = "linux")
         );
+        assert!(!draws_titlebar(TitlebarMode::System, Decorations::Server));
     }
 
     #[cfg(target_os = "macos")]
