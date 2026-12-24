@@ -202,6 +202,16 @@ impl MediaSource for SmbSource {
         Ok(super::Opened::Native(Box::new(stream)))
     }
 
+    /// A share has no stream URL to download, so a transition plugin that
+    /// reads audio gets the file this way.
+    async fn download_track(
+        &self,
+        item_id: &str,
+        _: Option<crate::stream::stream_buffer::BufferProgressCallback>,
+    ) -> Result<Vec<u8>, SourceError> {
+        self.connect().await?.open(item_id).await?.read_all().await
+    }
+
     async fn fetch_missing_covers(
         &self,
         albums: &[reader::Album],
