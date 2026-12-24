@@ -72,6 +72,7 @@ in
       description = "Kopuz music daemon";
       # NixOS would pin PATH to coreutils, and browser sign-in looks browsers up there.
       enableDefaultPath = false;
+      unitConfig.ConditionUser = "!@system";
       after = [
         "graphical-session.target"
         "sound.target"
