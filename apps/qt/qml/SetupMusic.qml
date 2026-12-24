@@ -147,7 +147,7 @@ QtObject {
         : running.reduce((sum,row) => sum + Math.min(1, (row.current || 0) / row.total), 0) / running.length
     readonly property string summary: outcome
         ? Api.t("onboarding_ready_summary", {tracks:outcome.tracks, albums:outcome.albums})
-        : Api.t(added ? "first_run_sync_hint" : "onboarding_ready_no_source")
+        : added ? Api.t("first_run_sync_hint") : Api.t("onboarding_ready_no_source", { page: Api.t("sources") })
     property Timer refreshSoon: Timer {
         interval: 800
         onTriggered: if (music.filling && !music.polling) music.inspect(false)

@@ -69,9 +69,11 @@ SettingsPane {
             })
         })), accountSwitch, 0, accountSwitch.height + 4)
     }
+    readonly property string removal: Api.t("mac_its_library_goes_with_it_music")
+        + (source?.capabilities?.downloads ? " " + Api.t("source_downloads_deleted") : "")
     function remove() {
         const id = source.id
-        Nav.prompt({ title: Api.t("qt_remove", { name: source.name }), text: Api.t("mac_its_library_goes_with_it_music"),
+        Nav.prompt({ title: Api.t("qt_remove", { name: source.name }), text: removal,
             icon: "delete", destructive: true, confirm: Api.t("remove"),
             done: () => Api.call("DeleteSource", { id }, () => {
                 Store.loadSources()
@@ -333,7 +335,7 @@ SettingsPane {
         SettingRow {
             visible: !!pane.source && !pane.source.permanent
             title: Api.t("mac_remove_the_selected_source")
-            subtitle: Api.t("mac_its_library_goes_with_it_music")
+            subtitle: pane.removal
             TextButton {
                 kind: "outlined"
                 icon: "delete"

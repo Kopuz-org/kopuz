@@ -62,8 +62,9 @@ struct SourcesSettings: View {
                             titleVisibility: .visible, presenting: removal) { source in
             Button(fluent("remove"), role: .destructive) { remove(source) }
             Button(fluent("cancel"), role: .cancel) {}
-        } message: { _ in
-            Text(fluent("mac_its_library_goes_with_it_music"))
+        } message: { source in
+            Text(fluent("mac_its_library_goes_with_it_music")
+                 + (source.capabilities.downloads ? " " + fluent("source_downloads_deleted") : ""))
         }
         .sheet(item: $login) { SourceSignIn(source: $0) }
         .sheet(isPresented: $adding) {
