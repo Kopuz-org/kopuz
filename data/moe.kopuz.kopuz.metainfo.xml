@@ -48,6 +48,11 @@
   </screenshots>
 
   <releases>
+    <release version="1.4.0" date="2026-12-24">
+      <description>
+        <p>Kopuz 1.4 brings a native Windows app built on WinUI 3, for x64 and ARM64. Apple Music gets early support on Android, songs played from a shelf carry on through it where a source has no radio, and Spotify keeps playing through current versions of Soloist. Older plugins load again, and signing in on Windows no longer asks you to close Chrome for nothing. On Christmas Eve and Christmas Day it snows for a moment when the app starts.</p>
+      </description>
+    </release>
     <release version="1.3.0" date="2026-12-19">
       <description>
         <p>Kopuz 1.3 replaces the Android app with a native one built on Material 3 Expressive, and YouTube Music now plays on Android without Premium. Spotify can play directly through Soloist instead of a browser tab, the player bar shows where audio is going, and the Flexoki themes join the theme picker. YouTube Music likes no longer fail when the session goes stale, playlists refresh every time they open, and listening hours no longer grow from remote play sync.</p>
