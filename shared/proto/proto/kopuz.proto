@@ -2776,6 +2776,7 @@ message EqProfile {
   string name = 1;
   float preamp_db = 2;
   repeated ParametricBand bands = 3;
+  optional bool auto_preamp = 4;
 }
 
 message EqualizerSettings {

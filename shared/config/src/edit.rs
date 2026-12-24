@@ -631,6 +631,7 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
             name: "Headphones".into(),
             preamp_db: -3.0,
             bands: vec![crate::ParametricBand::default()],
+            auto_preamp: false,
         }],
         active_profile: Some("Headphones".into()),
         device_profiles: HashMap::from([("alsa:hw:CARD=0,DEV=0".into(), "Headphones".into())]),

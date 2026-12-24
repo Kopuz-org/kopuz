@@ -10,8 +10,7 @@ use components::format::{t, t_with};
 use components::settings::{Choice, READOUT, SliderRow, Toggle, set_slider, slider_state};
 use components::{Lockable as _, icons, motion, style, thin_slider};
 use config::apo::{
-    active_biquads, export_equalizer_apo, frequency_response_db, parse_equalizer_apo,
-    peak_boost_db_with_centers,
+    curve_peak_db, export_equalizer_apo, frequency_response_db, parse_equalizer_apo,
 };
 use config::{
     EQ_DEVICE_FALLBACK_KEY, EQ_GRAPHIC_FREQUENCIES, EQ_GRAPHIC_Q, EQ_MAX_PARAMETRIC_BANDS,
@@ -276,21 +275,18 @@ impl Equalizer {
                     this.update(cx, |this, cx| {
                         let mut next = current(cx);
                         next.enabled = true;
-                        next.parametric_mode = true;
-                        next.preamp_db = profile.preamp_db;
-                        next.parametric_bands = profile.bands.clone();
                         // The file is the whole curve; an export carries these shelves as filters.
                         next.bass_db = 0.0;
                         next.treble_db = 0.0;
-                        next.active_profile = Some(name.clone());
-                        upsert_profile(
-                            &mut next.profiles,
-                            EqProfile {
-                                name: name.clone(),
-                                preamp_db: profile.preamp_db,
-                                bands: profile.bands,
-                            },
-                        );
+                        let imported = EqProfile {
+                            name: name.clone(),
+                            preamp_db: profile.preamp_db,
+                            bands: profile.bands,
+                            // The file's preamp is the headroom; more of it plays the curve too quietly.
+                            auto_preamp: profile.preamp_db == 0.0,
+                        };
+                        next.apply_profile(&imported);
+                        upsert_profile(&mut next.profiles, imported);
                         this.commit(next, cx);
                         let notice = match profile.skipped {
                             0 => t_with("eq_apo_imported", &[("name", name.into())]),
@@ -800,18 +796,7 @@ fn response_graph(settings: &EqualizerSettings, cx: &App) -> impl IntoElement {
         .unwrap_or(48_000);
     let freqs = response_frequencies();
     let curve = frequency_response_db(settings, sample_rate, &freqs);
-    let stages = active_biquads(settings, sample_rate);
-    let centers: Vec<f32> = if settings.parametric_mode {
-        settings
-            .parametric_bands
-            .iter()
-            .filter(|b| b.enabled)
-            .map(|b| b.frequency)
-            .collect()
-    } else {
-        EQ_GRAPHIC_FREQUENCIES.to_vec()
-    };
-    let peak = peak_boost_db_with_centers(&stages, sample_rate, &centers);
+    let peak = curve_peak_db(settings, sample_rate);
     let effective_peak = if settings.auto_preamp {
         settings.preamp_db
     } else {
@@ -1254,9 +1239,7 @@ fn profiles_and_device_rules(
                                     && let Some(profile) =
                                         next.profiles.iter().find(|p| p.name == name).cloned()
                                 {
-                                    next.parametric_mode = true;
-                                    next.preamp_db = profile.preamp_db;
-                                    next.parametric_bands = profile.bands;
+                                    next.apply_profile(&profile);
                                 }
                                 this.commit(next, cx);
                             })
@@ -1291,6 +1274,7 @@ fn profiles_and_device_rules(
                                             name: name.clone(),
                                             preamp_db: next.preamp_db,
                                             bands,
+                                            auto_preamp: next.auto_preamp,
                                         },
                                     );
                                     next.active_profile = Some(name);
@@ -1523,10 +1507,7 @@ fn current(cx: &App) -> EqualizerSettings {
 
 fn apply_profile_by_name(settings: &mut EqualizerSettings, name: &str) {
     if let Some(profile) = settings.profiles.iter().find(|p| p.name == name).cloned() {
-        settings.parametric_mode = true;
-        settings.preamp_db = profile.preamp_db;
-        settings.parametric_bands = profile.bands;
-        settings.active_profile = Some(profile.name);
+        settings.apply_profile(&profile);
     }
 }
 

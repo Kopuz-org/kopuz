@@ -540,6 +540,10 @@ pub struct EqProfile {
     #[serde(default)]
     #[garde(dive, length(max = 20))]
     pub bands: Vec<ParametricBand>,
+    /// Off for an imported file, whose preamp already is the headroom its curve needs.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub auto_preamp: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, garde::Validate)]
@@ -626,11 +630,17 @@ impl EqualizerSettings {
             return self.clone();
         };
         let mut resolved = self.clone();
-        resolved.parametric_mode = true;
-        resolved.preamp_db = profile.preamp_db;
-        resolved.parametric_bands = profile.bands.clone();
-        resolved.active_profile = Some(profile.name.clone());
+        resolved.apply_profile(profile);
         resolved
+    }
+
+    /// Play `profile`'s curve; the tone shelves and limiter stay as they are.
+    pub fn apply_profile(&mut self, profile: &EqProfile) {
+        self.parametric_mode = true;
+        self.preamp_db = profile.preamp_db;
+        self.auto_preamp = profile.auto_preamp;
+        self.parametric_bands = profile.bands.clone();
+        self.active_profile = Some(profile.name.clone());
     }
 }
 

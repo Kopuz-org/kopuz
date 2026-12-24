@@ -284,6 +284,29 @@ pub fn peak_boost_db_with_centers(
     peak_db as f32
 }
 
+/// The gain `auto_preamp` takes off `settings` to keep its peaks from clipping, 0 when it is off.
+pub fn auto_headroom_db(settings: &EqualizerSettings, sample_rate: u32) -> f32 {
+    match settings.auto_preamp {
+        true => curve_peak_db(settings, sample_rate),
+        false => 0.0,
+    }
+}
+
+/// Peak positive boost of the whole curve, preamp aside.
+pub fn curve_peak_db(settings: &EqualizerSettings, sample_rate: u32) -> f32 {
+    let centers: Vec<f32> = match settings.parametric_mode {
+        true => settings
+            .parametric_bands
+            .iter()
+            .filter(|band| band.enabled)
+            .map(|band| band.frequency)
+            .collect(),
+        false => EQ_GRAPHIC_FREQUENCIES.to_vec(),
+    };
+    let stages = active_biquads(settings, sample_rate);
+    peak_boost_db_with_centers(&stages, sample_rate, &centers)
+}
+
 /// Exact combined frequency response (in dB) for each frequency in `frequencies`,
 /// excluding manual preamp so the graph displays the filter curve itself.
 pub fn frequency_response_db(
@@ -486,11 +509,16 @@ fn strip_prefix_ci<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
+/// Rate the headroom of an exported file is computed at; a file has none of its own.
+const EXPORT_RATE: u32 = 48_000;
+
 /// Export an [`EqualizerSettings`] curve as a standard Equalizer APO `.txt` file.
+/// The preamp includes the automatic headroom, which the file cannot ask for.
 pub fn export_equalizer_apo(settings: &EqualizerSettings) -> String {
     let mut out = String::new();
+    let preamp_db = settings.preamp_db - auto_headroom_db(settings, EXPORT_RATE);
     out.push_str("# Exported by Kopuz\n");
-    out.push_str(&format!("Preamp: {:.2} dB\n", settings.preamp_db));
+    out.push_str(&format!("Preamp: {preamp_db:.2} dB\n"));
 
     let mut bands: Vec<ParametricBand> = Vec::new();
     if settings.bass_db.abs() >= 0.01 {
@@ -675,6 +703,7 @@ Filter 6: ON NO Fc 60 Hz Q 10.0
         let settings = EqualizerSettings {
             enabled: true,
             parametric_mode: true,
+            auto_preamp: false,
             preamp_db: -3.5,
             parametric_bands: vec![
                 ParametricBand {
@@ -701,6 +730,21 @@ Filter 6: ON NO Fc 60 Hz Q 10.0
         assert_eq!(parsed.bands[0].kind, EqFilterKind::Peak);
         assert!((parsed.bands[0].gain_db - 4.5).abs() < 0.01);
         assert_eq!(parsed.bands[1].kind, EqFilterKind::LowPass);
+    }
+
+    #[test]
+    fn an_exported_file_carries_the_automatic_headroom() {
+        let settings = EqualizerSettings {
+            enabled: true,
+            bass_db: 6.0,
+            ..Default::default()
+        };
+        let exported = parse(&export_equalizer_apo(&settings));
+        assert!(
+            (exported.preamp_db + 6.0).abs() < 0.1,
+            "{}",
+            exported.preamp_db
+        );
     }
 
     #[test]

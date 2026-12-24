@@ -2,7 +2,7 @@
 //! parametric with 8 filter shapes, Bass/Treble shelves, auto-preamp, and a
 //! transparent soft-knee output limiter).
 
-use config::apo::{BiquadCoeffs, active_biquads, peak_boost_db_with_centers};
+use config::apo::{BiquadCoeffs, active_biquads, auto_headroom_db};
 use config::{EQ_MAX_PARAMETRIC_BANDS, EqualizerSettings};
 
 /// Soft-knee limiter threshold (-0.5 dBFS). Signals below this pass untouched.
@@ -28,21 +28,7 @@ impl PreparedEq {
     pub fn from_settings(settings: &EqualizerSettings, sample_rate: u32) -> Self {
         let rate = sample_rate.max(1);
         let coeffs = active_biquads(settings, rate);
-        let centers: Vec<f32> = if settings.parametric_mode {
-            settings
-                .parametric_bands
-                .iter()
-                .filter(|b| b.enabled)
-                .map(|b| b.frequency)
-                .collect()
-        } else {
-            config::EQ_GRAPHIC_FREQUENCIES.to_vec()
-        };
-        let headroom = if settings.auto_preamp {
-            f64::from(peak_boost_db_with_centers(&coeffs, rate, &centers))
-        } else {
-            0.0
-        };
+        let headroom = f64::from(auto_headroom_db(settings, rate));
         let preamp = if settings.preamp_db.is_finite() {
             f64::from(settings.preamp_db.clamp(-24.0, 24.0))
         } else {

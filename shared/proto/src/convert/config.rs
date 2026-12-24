@@ -337,6 +337,7 @@ pub fn eq_profile_to_proto(value: &config::EqProfile) -> EqProfile {
         name: value.name.clone(),
         preamp_db: value.preamp_db,
         bands: value.bands.iter().map(parametric_band_to_proto).collect(),
+        auto_preamp: Some(value.auto_preamp),
     }
 }
 
@@ -345,6 +346,7 @@ pub fn eq_profile_from_proto(value: &EqProfile) -> config::EqProfile {
         name: value.name.clone(),
         preamp_db: value.preamp_db,
         bands: value.bands.iter().map(parametric_band_from_proto).collect(),
+        auto_preamp: value.auto_preamp.unwrap_or(true),
     }
 }
 
