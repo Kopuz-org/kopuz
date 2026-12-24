@@ -27,7 +27,8 @@ Item {
 
     readonly property string effectiveMode: compact && mode === "radial" ? "mirror" : mode
     readonly property int bandCount: Spectrum.bandCount
-    readonly property real strength: intensity * (compact ? 0.42 : 0.72)
+    property bool behindText: false
+    readonly property real strength: compact ? 0.16 + 0.26 * intensity : intensity * (behindText ? 0.4 : 0.72)
 
     function bandValue(idx) {
         const list = Spectrum.bands

@@ -132,6 +132,7 @@ Rectangle {
         active: player.showVisualizer && !player.radialVisualizer && player.visible
         sourceComponent: Visualizer {
             anchors.fill: parent
+            behindText: true
             live: player.visible && player.progress > 0
         }
     }
