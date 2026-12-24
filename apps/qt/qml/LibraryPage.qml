@@ -513,6 +513,7 @@ Item {
                 height: GridView.view.cellHeight
                 AlbumTile {
                     modelData: parent.modelData
+                    listed: true
                     position: parent.index
                     selection: albumGrid.selection
                     playing: Store.playingAlbum(modelData.id)
@@ -554,6 +555,7 @@ Item {
                 height: GridView.view.cellHeight
                 Tile {
                     id: artistTile
+                    listed: true
                     position: parent.index
                     selection: artistGrid.selection
                     playing: Store.playingArtist(modelData.key)

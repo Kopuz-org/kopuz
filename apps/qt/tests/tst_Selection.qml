@@ -30,6 +30,7 @@ TestCase {
             TrackColumn { id: list; primaryList: true }
         }
     }
+    Component { id: rowTable; TrackTable {} }
     function test_long_list() {
         const view = createTemporaryObject(page, test)
         const list = view.list
@@ -46,6 +47,27 @@ TestCase {
         view.contentY = 0
         verify(!!list.children[0].trackRow)
         compare(list.currentRow().track.key, "k999")
+    }
+
+    // Rows are rounded to whole pixels, and disc headings sit between them.
+    function test_long_list_stays_filled_data() {
+        return [{ tag: "compact", discs: false }, { tag: "box set", discs: true }]
+    }
+    function test_long_list_stays_filled(data) {
+        const view = createTemporaryObject(page, test)
+        const list = view.list
+        const table = createTemporaryObject(rowTable, test, { rowHeight: data.discs ? 56 : 43.2 })
+        list.table = table
+        list.groupDiscs = data.discs
+        list.tracks = Array.from({ length: 1500 }, (_, at) => ({ key: "k" + at, title: "Song " + at, discNumber: 1 + Math.floor(at / 10) }))
+        waitForRendering(view)
+        for (const part of [0.5, 0.75, 1]) {
+            view.contentY = (view.contentHeight - view.height) * part
+            wait(0)
+            const blank = list.children.filter(child => child.loaded === false
+                && child.mapToItem(view, 0, 0).y + child.height > 0 && child.mapToItem(view, 0, 0).y < view.height)
+            compare(blank.length, 0)
+        }
     }
 
     function test_ranges() {
@@ -176,7 +198,7 @@ TestCase {
             compare(removed, [1, 3])
             compare(list.selection.count, 0)
             list.selection.all()
-            Nav.rowMenu(list.children[1])
+            Nav.rowMenu(list.children[1].trackRow)
             compare(menus.signalArguments[1][0][0].label, "a +4")
         } finally {
             test.width = original

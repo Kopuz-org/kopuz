@@ -15,7 +15,7 @@ Item {
     property int position: -1
     property bool playing: false
     property bool tintTitle: false
-    readonly property bool listed: !!ListView.view || !!GridView.view
+    property bool listed: !!ListView.view || !!GridView.view
     readonly property bool focusedCard: activeFocus || rowArea.activeFocus
         || (!!ListView.view && ListView.view.activeFocus && ListView.isCurrentItem)
         || (!!GridView.view && GridView.view.activeFocus && GridView.isCurrentItem)

@@ -50,6 +50,7 @@ PagedGrid {
             id: tile
             anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width - Theme.spacing.large
+            listed: true
             position: cell.index
             selection: grid.selection
             asRow: grid.asRow

@@ -24,14 +24,21 @@ Flickable {
 
     readonly property Item focusItem: Window.activeFocusItem
     onFocusItemChanged: if (Desktop.keyboardNavigation && focusItem) Qt.callLater(showFocus)
+    // Focus coming back to the same control, as when a popup closes, must not move the page.
+    property Item revealed: null
     function showFocus() {
         if (!visible || !focusItem || focusItem instanceof Flickable)
             return
         let view = focusItem.parent
         while (view && !(view instanceof Flickable && view.contentHeight > view.height))
             view = view.parent
-        if (view !== page)
+        if (view !== page || focusItem === revealed)
             return
+        revealed = focusItem
+        if (focusItem instanceof TrackColumn) {
+            focusItem.move(focusItem.current)
+            return
+        }
         const margin = Theme.spacing.large
         const top = focusItem.mapToItem(page, 0, 0).y - margin
         const under = top + focusItem.height + 2 * margin - (height - controls)

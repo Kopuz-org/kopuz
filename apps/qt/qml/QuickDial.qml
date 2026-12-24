@@ -16,13 +16,15 @@ Item {
     function focusTile(at) {
         if (at < 0 || at >= items.length)
             return false
-        cursor = at
         shelf.showPage(Math.floor(at / perPage))
         shelf.viewport.forceLayout()
         shelf.viewport.itemAtIndex(Math.floor(at / perPage))?.focusTile(at % perPage)
+        // Qt keeps the Tab stop of a tile that still has the focus.
+        cursor = at
         return true
     }
     readonly property int currentPage: Math.min(pageCount - 1, shelf.currentPage)
+    onCurrentPageChanged: if (!shelf.viewport.activeFocus && Math.floor(cursor / perPage) !== currentPage) cursor = currentPage * perPage
 
     Layout.fillWidth: true
     implicitHeight: dialLayout.implicitHeight

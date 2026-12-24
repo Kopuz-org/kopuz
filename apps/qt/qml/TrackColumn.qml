@@ -42,7 +42,8 @@ ColumnLayout {
         current = Math.min(current, Math.max(0, tracks.length - 1))
     }
 
-    readonly property real rowHeight: table ? table.rowHeight : Math.max(Theme.trackHeight, Theme.font.normal * 2.5 + 10)
+    // Whole pixels, as the layout rounds each row, or the difference adds up over a long list.
+    readonly property real rowHeight: Math.ceil(table ? table.rowHeight : Math.max(Theme.trackHeight, Theme.font.normal * 2.5 + 10))
     readonly property Flickable view: {
         let item = parent
         while (item && !(item instanceof Flickable))
@@ -59,9 +60,10 @@ ColumnLayout {
         return Math.floor(mapFromItem(view, 0, 0).y / stride)
     }
     readonly property int reach: view ? Math.ceil(view.height / stride) + 2 : 0
+    // Disc headings push the rows below them out of step, so such an album builds every row.
     function shows(index) {
         const at = Math.floor(index * rowHeight / stride)
-        return !view || at >= band - 2 && at <= band + reach
+        return !view || multiDisc || at >= band - 2 && at <= band + reach
     }
     function currentRow() {
         const entry = rows.itemAt(current)
