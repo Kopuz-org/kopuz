@@ -210,6 +210,18 @@ pub fn group_classical_works(items: Vec<ClassicalMovement>) -> Vec<ClassicalWork
     groups
 }
 
+/// When `raw` was, as seconds and their fraction, which servers write in any precision and time zone.
+fn instant(raw: &str) -> Option<(i64, &str)> {
+    let seconds = crate::source::parse_iso8601_unix(raw)?;
+    let fraction = raw.split_once('.').map_or("", |(_, rest)| {
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        rest[..end].trim_end_matches('0')
+    });
+    Some((seconds, fraction))
+}
+
 /// Sort playlist rows by their server-side creation/join timestamp (newest first when `descending`).
 /// Entries missing a timestamp are always placed last.
 pub fn sort_playlists_by_join_date<T>(
@@ -218,11 +230,11 @@ pub fn sort_playlists_by_join_date<T>(
     descending: bool,
 ) {
     items.sort_by(|a, b| {
-        let ta = created_at(a).map(str::trim).filter(|s| !s.is_empty());
-        let tb = created_at(b).map(str::trim).filter(|s| !s.is_empty());
+        let ta = created_at(a).and_then(instant);
+        let tb = created_at(b).and_then(instant);
         match (ta, tb) {
             (Some(a), Some(b)) => {
-                let ord = a.cmp(b);
+                let ord = a.cmp(&b);
                 if descending { ord.reverse() } else { ord }
             }
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -275,6 +287,28 @@ mod tests {
         assert_eq!(nsp["limit"], 50);
         assert_eq!(nsp["all"][0]["contains"]["genre"], "Jazz");
         assert_eq!(nsp["all"][1]["any"][1]["is"]["recordlabel"], "Blue Note");
+    }
+
+    #[test]
+    fn playlists_sort_by_the_moment_not_the_text() {
+        let mut dates = [
+            None,
+            Some("2024-01-01T10:00:00.5Z"),
+            Some("2024-01-01T12:30:00+03:00"),
+            Some("2024-01-01T10:00:00.25Z"),
+            Some("2024-01-01T10:00:00Z"),
+        ];
+        sort_playlists_by_join_date(&mut dates, |date| *date, false);
+        assert_eq!(
+            dates,
+            [
+                Some("2024-01-01T12:30:00+03:00"),
+                Some("2024-01-01T10:00:00Z"),
+                Some("2024-01-01T10:00:00.25Z"),
+                Some("2024-01-01T10:00:00.5Z"),
+                None,
+            ]
+        );
     }
 
     #[test]
