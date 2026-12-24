@@ -98,6 +98,7 @@ struct TrackRow: View {
 
     @Environment(\.themeColors) private var colors
     private var current: Bool { inPlayingList && daemon.track?.key == track.key }
+    private var favorite: Bool { daemon.isFavorite(track.key) }
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
     /// The number column and the cover share one width so both kinds of list line up.
     private static let leadingWidth: CGFloat = 36
@@ -123,9 +124,13 @@ struct TrackRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // The button only under the pointer, as with the menu: a plain heart is all the other
+            // rows need, and a button with its tooltip in each stalls the scroll.
             Group {
-                if hovering || daemon.isFavorite(track.key) {
-                    FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                if hovering {
+                    FavoriteButton(key: track.key, favorite: favorite)
+                } else if favorite {
+                    Image(systemName: "heart.fill").foregroundStyle(colors["highlight"] ?? .pink)
                 }
             }
             .frame(minWidth: 22, minHeight: 22)
@@ -151,6 +156,7 @@ struct TrackRow: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .help("More")
+                    .accessibilityLabel("More")
                 }
             }
             .frame(width: 22, height: 22)
@@ -182,7 +188,11 @@ struct TrackRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityAction { play() }
         .accessibilityAction(named: "Play", play)
+        .accessibilityAction(named: favorite ? "Remove from Favorites" : "Add to Favorites") {
+            daemon.setFavorite(track.key, !favorite)
+        }
     }
 
     private var playingNow: Bool { current && daemon.playing }
@@ -250,9 +260,12 @@ struct FavoriteButton: View {
     let favorite: Bool
     var size: CGFloat = 22
     var circle = false
+    /// Off in a table, where every row holds one and a tooltip in each stalls the scroll.
+    var tooltip = true
 
     var body: some View {
-        Button {
+        let label: LocalizedStringKey = favorite ? "Remove from Favorites" : "Add to Favorites"
+        let button = Button {
             daemon.setFavorite(key, !favorite)
         } label: {
             Image(systemName: favorite ? "heart.fill" : "heart")
@@ -262,8 +275,9 @@ struct FavoriteButton: View {
                 .modifier(FavoriteButtonBacking(circle: circle))
         }
         .buttonStyle(.plain)
-        .help(favorite ? "Remove from Favorites" : "Add to Favorites")
+        .accessibilityLabel(label)
         .disabled(key.isEmpty)
+        if tooltip { button.help(label) } else { button }
     }
 }
 
@@ -300,7 +314,9 @@ struct Tile: View {
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
 
     var body: some View {
-        Group {
+        // One view, not a group: a lazy grid opens each tile it passes to count what is in it
+        // unless the tile's root is known to be a single view.
+        ZStack {
             if let open {
                 Button(action: open) { card }
                     .buttonStyle(TilePressStyle())
@@ -313,7 +329,7 @@ struct Tile: View {
         .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
         .onDisappear { hovering = false }
         .modifier(TileMenu(menu: menu, artwork: artwork, name: title))
-        .help(title)
+        .hoverHelp(title, hovering)
     }
 
     @Environment(\.themeColors) private var colors
@@ -376,6 +392,7 @@ struct Tile: View {
                             .menuIndicator(.hidden)
                             .fixedSize()
                             .help("More")
+                            .accessibilityLabel("More")
                             .padding(8)
                     }
                 }
@@ -457,7 +474,7 @@ struct RowCard: View {
         .modifier(TileMenu(menu: menu))
         .modifier(SongDrag(key: drag))
         .accessibilityAction(named: "Play") { Playback.shared.press(target, start: play) }
-        .help(title)
+        .hoverHelp(title, hovering)
     }
 }
 
@@ -574,13 +591,9 @@ private struct TileMenu: ViewModifier {
     var name = ""
 
     func body(content: Content) -> some View {
-        if menu != nil || artwork != nil {
-            content.contextMenu {
-                if let menu { menu }
-                if let artwork { PictureItems(ref: artwork, name: name) }
-            }
-        } else {
-            content
+        content.contextMenu {
+            if let menu { menu }
+            if let artwork { PictureItems(ref: artwork, name: name) }
         }
     }
 }
@@ -625,15 +638,21 @@ struct Shelf<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var position = ScrollPosition(edge: .leading)
     @State private var metrics = Metrics()
+    @State private var offset = Offset()
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
+    /// The offset itself, not observed: the shelf only redraws when an arrow turns on or off.
+    @MainActor private final class Offset { var x: CGFloat = 0 }
+
     private struct Metrics: Equatable {
-        var offset: CGFloat = 0
         var visible: CGFloat = 0
         var content: CGFloat = 0
         var leading: CGFloat = 0
         var trailing: CGFloat = 0
+        var back = false
+        var forward = false
+        var maxOffset: CGFloat { max(0, content + leading + trailing - visible) }
     }
 
     private static var margin: CGFloat { 28 }
@@ -655,29 +674,35 @@ struct Shelf<Content: View>: View {
             .scrollPosition($position)
             .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
             .onScrollGeometryChange(for: Metrics.self) { geometry in
-                Metrics(
-                    offset: geometry.contentOffset.x + geometry.contentInsets.leading,
+                var metrics = Metrics(
                     visible: geometry.containerSize.width,
                     content: geometry.contentSize.width,
                     leading: geometry.contentInsets.leading,
                     trailing: geometry.contentInsets.trailing
                 )
+                let x = geometry.contentOffset.x + geometry.contentInsets.leading
+                metrics.back = x > 1
+                metrics.forward = x < metrics.maxOffset - 1
+                return metrics
             } action: { _, new in
                 metrics = new
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.x + geometry.contentInsets.leading
+            } action: { _, x in
+                offset.x = x
             }
             .shelfOverflow()
         }
     }
 
     /// Offsets count from the resting position, so 0 is the first tile at the page margin.
-    private var maxOffset: CGFloat { max(0, metrics.content + metrics.leading + metrics.trailing - metrics.visible) }
-    private var canPageBack: Bool { metrics.offset > 1 }
-    private var canPageForward: Bool { metrics.offset < maxOffset - 1 }
+    private var maxOffset: CGFloat { metrics.maxOffset }
 
     private var pager: some View {
         HStack(spacing: 2) {
-            pageButton("chevron.backward", label: "Previous Page", enabled: canPageBack) { page(by: -1) }
-            pageButton("chevron.forward", label: "Next Page", enabled: canPageForward) { page(by: 1) }
+            pageButton("chevron.backward", label: "Previous Page", enabled: metrics.back) { page(by: -1) }
+            pageButton("chevron.forward", label: "Next Page", enabled: metrics.forward) { page(by: 1) }
         }
     }
 
@@ -700,7 +725,7 @@ struct Shelf<Content: View>: View {
 
     private func page(by direction: CGFloat) {
         let step = max(120, metrics.visible - metrics.leading - metrics.trailing)
-        let target = min(maxOffset, max(0, metrics.offset + direction * step))
+        let target = min(maxOffset, max(0, offset.x + direction * step))
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
             position.scrollTo(x: target - metrics.leading)
         }
@@ -1056,6 +1081,7 @@ struct Loadable<Value, Content: View>: View {
     var isEmpty: (Value) -> Bool = { _ in false }
     var empty: (title: LocalizedStringKey, symbol: String) = ("Nothing Here", "music.note")
     var emptyDescription: LocalizedStringKey?
+    var retry: (() -> Void)?
     @ViewBuilder var content: (Value) -> Content
 
     var body: some View {
@@ -1075,6 +1101,8 @@ struct Loadable<Value, Content: View>: View {
                 Label("Couldn't Load", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(error)
+            } actions: {
+                if let retry { Button("Try Again", action: retry) }
             }
             .modifier(FillsVisibleArea())
         } else {
@@ -1214,6 +1242,14 @@ enum ShelfSwipes {
               let document = scroll.documentView else { return false }
         let visible = scroll.contentView.bounds.size
         return document.frame.width > visible.width && document.frame.height <= visible.height + 1
+    }
+}
+
+extension View {
+    /// A tooltip that exists only under the pointer. `help` backs its view with an AppKit one of
+    /// its own, and one per row or tile is most of what a list costs to scroll.
+    func hoverHelp(_ text: String, _ hovering: Bool) -> some View {
+        background { if hovering { Color.clear.help(text) } }
     }
 }
 

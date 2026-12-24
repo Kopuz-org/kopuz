@@ -158,14 +158,6 @@ final class ArtworkStore {
     }
 }
 
-/// Whether any cover below has its image on screen.
-struct ArtworkDrawn: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
-    }
-}
-
 /// A cover, or a placeholder with `symbol` while it loads or when there is none.
 struct Artwork: View {
     /// What a load depends on; hashing the ref directly is far cheaper than describing it.
@@ -186,6 +178,7 @@ struct Artwork: View {
     @State private var image: NSImage?
     @State private var shown: Kopuz_V1_ArtworkRef?
     @State private var pixels: CGFloat = 0
+    @State private var held = Held()
 
     var body: some View {
         GeometryReader { proxy in
@@ -204,7 +197,7 @@ struct Artwork: View {
                         .transition(.scale(scale: 1))
                 }
                 if let drawn {
-                    Image(nsImage: drawn)
+                    Image(nsImage: held.keep(drawn))
                         .resizable()
                         .interpolation(.medium)
                         .scaledToFill()
@@ -212,39 +205,44 @@ struct Artwork: View {
                         .transition(.opacity)
                 }
             }
-            .onChange(of: proxy.size, initial: true) { _, size in
-                let needed = max(size.width, size.height) * scale
-                if let ref, ArtworkStore.shared.cached(for: ref, hq: hq, pixels: needed, scale: scale) != nil {
-                    return
-                }
-                if needed > pixels { pixels = needed }
+            // Keyed on the measured size itself: writing the size to state first would run the
+            // body and start the load twice for every tile a scroll brings in.
+            .task(id: Load(ref: ref, bucket: Int((targetPixels / 32).rounded(.up)), scale: scale)) {
+                await load(targetPixels)
             }
         }
         .clipped()
-        .task(id: Load(ref: ref, bucket: Int(pixels / 32), scale: scale)) {
-            guard let ref else {
-                if image != nil || shown != nil {
-                    image = nil
-                    shown = nil
-                }
-                return
+    }
+
+    private func load(_ target: CGFloat) async {
+        guard let ref else {
+            if image != nil || shown != nil {
+                image = nil
+                shown = nil
             }
-            guard pixels > 0 else { return }
-            if ArtworkStore.shared.cached(for: ref, hq: hq, pixels: pixels, scale: scale) != nil {
-                return
-            }
-            let wasDrawn = shown == ref && image != nil
-            let loaded = await ArtworkStore.shared.image(for: ref, hq: hq, pixels: pixels, scale: scale, api: daemon.api)
-            guard !Task.isCancelled else { return }
-            if loaded != nil || shown != ref {
-                // Only a cover that arrives over the placeholder fades in; a cached or resized
-                // one swaps without a flash.
-                let fade = !wasDrawn && loaded != nil && !reduceMotion
-                withAnimation(fade ? .easeOut(duration: 0.22) : nil) {
-                    image = loaded
-                    shown = ref
-                }
-            }
+            return
+        }
+        guard target > 0, ArtworkStore.shared.cached(for: ref, hq: hq, pixels: target, scale: scale) == nil else { return }
+        let wasDrawn = shown == ref && image != nil
+        let loaded = await ArtworkStore.shared.image(for: ref, hq: hq, pixels: target, scale: scale, api: daemon.api)
+        guard !Task.isCancelled, loaded != nil || shown != ref else { return }
+        // Only a cover that arrives over the placeholder fades in; a cached or resized one swaps
+        // without a flash, and one landing mid-scroll without keeping the page animating.
+        let fade = !wasDrawn && loaded != nil && !reduceMotion && !ScrollActivity.active
+        withAnimation(fade ? .easeOut(duration: 0.22) : nil) {
+            image = loaded
+            shown = ref
+            pixels = target
+        }
+    }
+
+    /// Keeps a cover drawn straight from the cache alive while it is on screen, so the cache
+    /// dropping it does not blank the view. Not observed: holding it must not redraw anything.
+    private final class Held {
+        private var image: NSImage?
+        func keep(_ image: NSImage) -> NSImage {
+            self.image = image
+            return image
         }
     }
 
