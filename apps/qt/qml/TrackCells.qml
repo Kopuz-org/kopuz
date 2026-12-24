@@ -6,9 +6,8 @@ Row {
     required property var row
     required property TrackTable table
     readonly property var track: row.track
-    readonly property bool hovered: row.hovered || hover.hovered
+    readonly property bool hovered: row.hovered
     spacing: table.gap
-    HoverHandler { id: hover }
 
     Item {
         width: cells.table.lead
@@ -107,8 +106,12 @@ Row {
                     color: cell.title ? (cells.row.current && !Theme.material ? Theme.primaryText : cells.row.ink) : cells.row.detail
                     StateLayer {
                         id: linkArea
-                        disabled: !cell.link
+                        disabled: !cell.link || cells.row.picking
                         role: Accessible.Link
+                        onPressed: mouse => {
+                            if (mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+                                mouse.accepted = false
+                        }
                         label: parent.text
                         onActivated: cell.field === "album" ? Nav.openAlbum(cells.track.albumId, cells.track.album) : Nav.openArtistOf(cells.track)
                     }

@@ -8,7 +8,9 @@ Item {
     property bool first: position === 0
     property bool last: ListView.view ? position === ListView.view.count - 1 : false
     property TrackTable table: null
-    readonly property bool hovered: area.containsMouse || keyed || activeFocus
+    // A handler above the row's mouse area would swallow its exit and leave the row lit.
+    HoverHandler { id: pointer }
+    readonly property bool hovered: pointer.hovered || keyed || activeFocus
     readonly property bool showPlay: hovered || (simple.item?.playHovered ?? false)
     property bool numbered: false
     property bool showsAlbum: true
