@@ -2,6 +2,8 @@
 //! synced/plain lyrics streams, remote/TV timeline playback control, and
 //! Plex Smart Playlist rule builder & CRUD).
 
+use std::time::Duration;
+
 use config::MusicService;
 use reader::{ArtistCredit, Track, TrackId};
 use serde::{Deserialize, Serialize};
@@ -68,6 +70,15 @@ impl PlexSmartPlaylist {
     }
 }
 
+/// A client that gives up on a server which accepts but never answers.
+fn http_client() -> reqwest::Client {
+    utils::http::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .build()
+        .unwrap_or_else(|_| utils::http::client())
+}
+
 pub struct PlexClient {
     http: reqwest::Client,
     base_url: String,
@@ -77,7 +88,7 @@ pub struct PlexClient {
 impl PlexClient {
     pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
         Self {
-            http: utils::http::client(),
+            http: http_client(),
             base_url: base_url.into().trim_end_matches('/').to_string(),
             token: token.into().trim().to_string(),
         }
@@ -97,9 +108,7 @@ impl PlexClient {
         if !resp.status().is_success() {
             return Err(SourceError::from_status(resp.status(), path));
         }
-        resp.json()
-            .await
-            .map_err(|e| SourceError::Backend(e.to_string()))
+        resp.json().await.map_err(SourceError::from_request)
     }
 
     /// Check the token and return the server's `machineIdentifier`. The root, not `/identity`, which answers without a token.
@@ -389,7 +398,7 @@ pub mod signin {
         timeout: Duration,
         open: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<String, String> {
-        let http = utils::http::client();
+        let http = super::http_client();
         let client_id = uuid::Uuid::new_v4().to_string();
         let resp = http
             .post(PINS_URL)
