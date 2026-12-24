@@ -408,7 +408,8 @@ async fn verify_image_url(client: &reqwest::Client, url: &str) -> Result<(), Str
         .send()
         .await
         .map_err(|error| error.without_url().to_string())?;
-    let resp = if matches!(head.status().as_u16(), 405 | 501) {
+    // Some hosts refuse HEAD, with whatever status, yet serve the picture.
+    let resp = if !head.status().is_success() {
         verify_client
             .get(url)
             .header(reqwest::header::RANGE, "bytes=0-0")
@@ -435,19 +436,27 @@ async fn verify_image_url(client: &reqwest::Client, url: &str) -> Result<(), Str
 }
 
 fn extract_uploaded_url(answer: &str) -> Result<String, String> {
-    if let Ok(url) = public_url(answer) {
-        return Ok(tmpfiles_direct_url(&url));
+    // A site behind a TLS proxy may still name its links http://, so the https:// one is tried.
+    let link = |raw: &str| {
+        let url = tmpfiles_direct_url(raw.trim());
+        public_url(&match url.strip_prefix("http://") {
+            Some(rest) => format!("https://{rest}"),
+            None => url,
+        })
+    };
+    if let Ok(url) = link(answer) {
+        return Ok(url);
     }
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(answer) {
         if let Some(url) = json.get("url").and_then(|v| v.as_str()) {
-            return public_url(url.trim()).map(|u| tmpfiles_direct_url(&u));
+            return link(url);
         }
         if let Some(url) = json
             .get("data")
             .and_then(|data| data.get("url").or_else(|| data.get("link")))
             .and_then(|v| v.as_str())
         {
-            return public_url(&tmpfiles_direct_url(url.trim()));
+            return link(url);
         }
         if let Some(url) = json
             .get("files")
@@ -456,7 +465,7 @@ fn extract_uploaded_url(answer: &str) -> Result<String, String> {
             .and_then(|entry| entry.get("url"))
             .and_then(|v| v.as_str())
         {
-            return public_url(url.trim()).map(|u| tmpfiles_direct_url(&u));
+            return link(url);
         }
     }
     Err(format!(
@@ -608,10 +617,13 @@ mod tests {
         assert!(public_url("https://litter.catbox.moe/abc.jpg").is_ok());
         assert!(public_url("Error: file too big").is_err());
         assert!(public_url("http://plain.example/a.jpg").is_err());
-        assert_eq!(
-            extract_uploaded_url(r#"{"url":"https://covers.example.org/1.jpg"}"#).as_deref(),
-            Ok("https://covers.example.org/1.jpg")
-        );
+        for scheme in ["http", "https"] {
+            let answer = format!(r#"{{"url":"{scheme}://covers.example.org/1.jpg"}}"#);
+            assert_eq!(
+                extract_uploaded_url(&answer).as_deref(),
+                Ok("https://covers.example.org/1.jpg")
+            );
+        }
         assert_eq!(
             extract_uploaded_url(r#"{"files":[{"url":"https://pomf.lain.la/f/abc.jpg"}]}"#)
                 .as_deref(),
