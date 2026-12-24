@@ -25,6 +25,8 @@ use crate::systemint;
 
 const TICK: Duration = Duration::from_millis(100);
 const SEEK_END_GUARD: Duration = Duration::from_millis(2000);
+/// The longest a finished track waits for the device to play its buffer out.
+const DRAIN_LATENCY_CAP: Duration = Duration::from_secs(1);
 
 /// Whether a seek stays `SEEK_END_GUARD` clear of the track's end.
 #[derive(Clone, Copy)]
@@ -199,6 +201,8 @@ struct Session {
     source_channels: Option<u32>,
     eof: bool,
     ended: bool,
+    /// When the callback had taken the last sample, which the device plays a latency later.
+    drained_at: Option<Instant>,
     /// Ring generation, bumped on every seek. The worker echoes it on `Eof`
     /// so an `Eof` in flight across a seek is ignored (it targets the ring the
     /// seek already replaced) instead of ending the freshly-seeked session.
@@ -1105,6 +1109,7 @@ impl Actor {
             source_channels,
             eof: false,
             ended: false,
+            drained_at: None,
             ring_epoch: 0,
             mix_start: None,
             cancelled_plan: None,
@@ -1439,6 +1444,7 @@ impl Actor {
         current.eof = false;
         // Seeking an ended session revives its parked worker.
         current.ended = false;
+        current.drained_at = None;
 
         let rt_session = ring.rt_session;
         self.send_rt(RtCmd::Swap {
@@ -1468,7 +1474,8 @@ impl Actor {
             self.retire_session(current);
         }
         self.stop_fading();
-        if self.paused.load(Ordering::Relaxed) {
+        // A paused stream keeps what the device buffered and would open the next track with it.
+        if self.paused.load(Ordering::Relaxed) || (pause_device && self.target.is_none()) {
             self.close_output();
         } else {
             self.send_rt(RtCmd::DropAll);
@@ -1735,7 +1742,8 @@ impl Actor {
     }
 
     /// Drain-complete: the worker hit EOF and the audio callback has played
-    /// everything it wrote. Exactly-once by the `ended` latch.
+    /// everything it wrote, and the device its buffer after that: whatever the
+    /// end leads to may pause or reopen it. Exactly-once by the `ended` latch.
     fn latch_drain_complete(&mut self) {
         // While an outgoing track still has audio to fade out, the switch has
         // not happened: B ending now would cut A off. It ends once the switch
@@ -1744,13 +1752,19 @@ impl Actor {
         if self.queued.is_some() || fading_audible {
             return;
         }
+        let paused = self.paused.load(Ordering::Relaxed);
+        let latency =
+            Duration::from_micros(self.sink.output_latency_micros().load(Ordering::Relaxed));
         let ended_token = match &mut self.current {
-            Some(current)
-                if current.eof
-                    && !current.ended
-                    && current.played.load(Ordering::Relaxed)
-                        >= current.written.load(Ordering::Relaxed) =>
-            {
+            Some(current) if !current.ended && drained(current) => {
+                if paused {
+                    current.drained_at = None;
+                    return;
+                }
+                let drained_at = *current.drained_at.get_or_insert_with(Instant::now);
+                if drained_at.elapsed() < latency.min(DRAIN_LATENCY_CAP) {
+                    return;
+                }
                 current.ended = true;
                 Some(current.token)
             }

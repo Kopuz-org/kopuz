@@ -26,6 +26,7 @@ struct FakeShared {
     /// The device the last open() landed on, as the real sink reports it.
     opened_on: Option<String>,
     exclusive: bool,
+    latency: Arc<AtomicU64>,
 }
 
 impl Default for FakeShared {
@@ -44,6 +45,7 @@ impl Default for FakeShared {
             device: None,
             opened_on: None,
             exclusive: false,
+            latency: Arc::default(),
         }
     }
 }
@@ -126,6 +128,10 @@ impl AudioSink for FakeSink {
 
     fn config(&self) -> Option<SinkConfig> {
         self.0.0.lock().unwrap().opened
+    }
+
+    fn output_latency_micros(&self) -> Arc<AtomicU64> {
+        self.0.0.lock().unwrap().latency.clone()
     }
 
     fn play(&mut self) -> Result<(), String> {
@@ -1922,16 +1928,51 @@ fn live_worker_failure_retires_the_session_and_reports() {
 }
 
 #[test]
-fn full_stop_pauses_the_device() {
+fn a_full_stop_discards_buffered_device_audio() {
     let (sink, engine) = spawn_engine();
     let (factory, duration) = wav_factory(5.0);
     load(&engine, 1, factory, duration);
     wait_until("phase Playing", || engine.status().phase == Phase::Playing);
 
+    let opens = sink.open_calls();
     engine.send(Command::Stop { pause_device: true });
-    wait_until("phase Idle", || engine.status().phase == Phase::Idle);
-    assert!(!sink.is_playing(), "full stop pauses the device");
+    wait_until("device silent", || !sink.is_playing());
 
+    let (factory, duration) = wav_factory(5.0);
+    load(&engine, 2, factory, duration);
+    assert!(
+        sink.open_calls() > opens,
+        "a paused device would play its old buffer first"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn a_track_ends_once_the_device_has_played_its_buffer() {
+    let (sink, engine) = spawn_engine();
+    let latency = Duration::from_millis(400);
+    sink.0
+        .lock()
+        .unwrap()
+        .latency
+        .store(latency.as_micros() as u64, Ordering::Relaxed);
+    let (factory, duration) = wav_factory(0.25);
+    load(&engine, 1, factory, duration);
+    wait_until("the callback took it all", || {
+        sink.pull(4096);
+        engine.status().position() >= duration
+    });
+
+    let taken = Instant::now();
+    wait_until("phase Ended", || {
+        sink.pull(4096);
+        engine.status().phase == Phase::Ended
+    });
+    assert!(
+        taken.elapsed() + Duration::from_millis(50) >= latency,
+        "{:?}",
+        taken.elapsed()
+    );
     engine.shutdown();
 }
 
