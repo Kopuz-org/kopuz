@@ -22,6 +22,7 @@ const WIDTH: Pixels = px(380.);
 const HEIGHT: Pixels = px(148.);
 const EXPANDED_HEIGHT: Pixels = px(380.);
 const DRAG_STRIP: Pixels = px(10.);
+const REACHABLE: Size<Pixels> = size(px(120.), px(40.));
 const MOVE_SETTLES: Duration = Duration::from_millis(300);
 // How far the overlay sits from the corner it is anchored to.
 #[cfg(target_os = "linux")]
@@ -173,6 +174,12 @@ fn overlay() -> WindowKind {
     }
 }
 
+/// Whether enough of the window is on the display to see it and drag it back.
+fn reachable(window: &Bounds<Pixels>, display: &Bounds<Pixels>) -> bool {
+    let shown = window.intersect(display).size;
+    shown.width >= REACHABLE.width && shown.height >= REACHABLE.height
+}
+
 fn open_window(kind: WindowKind, frameless: bool, cx: &mut App) -> Option<AnyWindowHandle> {
     let saved = store::layout(cx).window;
     let mini_size = dimensions();
@@ -186,7 +193,7 @@ fn open_window(kind: WindowKind, frameless: bool, cx: &mut App) -> Option<AnyWin
                 size: mini_size,
             };
             let displays = cx.displays();
-            displays.is_empty() || displays.iter().any(|d| d.bounds().intersects(&candidate))
+            displays.is_empty() || displays.iter().any(|d| reachable(&candidate, &d.bounds()))
         });
     let bounds = match saved_origin {
         Some(origin) => Bounds {
@@ -298,5 +305,24 @@ pub fn toggle_mini(cx: &mut App) {
         close_mini(cx);
     } else {
         open_mini(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_place_counts_only_when_enough_of_the_window_shows() {
+        let display = Bounds::new(point(px(0.), px(0.)), size(px(1600.), px(1000.)));
+        let at = |x: f32, y: f32| {
+            let window = Bounds::new(point(px(x), px(y)), dimensions());
+            reachable(&window, &display)
+        };
+        assert!(at(700., 320.));
+        assert!(at(1480., 960.));
+        assert!(!at(1590., 990.));
+        assert!(!at(-300., 100.));
+        assert!(!at(5000., 5000.));
     }
 }
