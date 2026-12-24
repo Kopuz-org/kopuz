@@ -121,7 +121,7 @@ fn update_entry(path: &std::path::Path, marker: &str, body: Option<&str>) -> any
 }
 
 /// Nix starts `.kopuz-wrapped` through a `kopuz` script, both under a store path the next upgrade leaves behind.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn login_path(
     mut exe: std::path::PathBuf,
     search: Option<&std::ffi::OsStr>,
