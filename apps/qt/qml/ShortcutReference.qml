@@ -12,7 +12,23 @@ Dialog {
             title, commands: Commands.list.filter(command => Commands.groupIndex(command) === index && command.keys.length)
         })).filter(group => group.commands.length)
 
+    onOpened: grid.forceActiveFocus()
+
     GridLayout {
+        id: grid
+        Keys.onShortcutOverride: event => event.accepted = distance(event.key) !== 0
+        Keys.onPressed: event => {
+            const by = distance(event.key)
+            if (!by) return
+            sheet.viewport.wheel.move(by, true)
+            event.accepted = true
+        }
+        function distance(key) {
+            const view = sheet.viewport
+            return { [Qt.Key_Up]: -view.wheel.step, [Qt.Key_Down]: view.wheel.step,
+                [Qt.Key_PageUp]: -view.height, [Qt.Key_PageDown]: view.height,
+                [Qt.Key_Home]: -view.contentHeight, [Qt.Key_End]: view.contentHeight }[key] || 0
+        }
         Layout.fillWidth: true
         columns: sheet.width >= 700 ? 2 : 1
         uniformCellWidths: true

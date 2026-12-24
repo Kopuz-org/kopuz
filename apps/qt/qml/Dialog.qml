@@ -8,6 +8,7 @@ Popup {
     property string icon
     default property alias content: body.data
     property alias actions: buttons.data
+    readonly property alias viewport: scroller
 
     function reveal(item) {
         const y = item.mapToItem(scroller.contentItem, 0, 0).y
