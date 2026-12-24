@@ -193,8 +193,7 @@ fn service_metadata(track: &Track) -> Option<ServiceMetadata> {
     let clean_id = item_id.trim();
     match service {
         config::MusicService::Spotify => {
-            let url = (!clean_id.is_empty())
-                .then(|| format!("https://open.spotify.com/track/{clean_id}"));
+            let url = service.song_url(clean_id);
             Some(ServiceMetadata {
                 domain: Some("spotify.com"),
                 name: "Spotify",
@@ -206,16 +205,14 @@ fn service_metadata(track: &Track) -> Option<ServiceMetadata> {
         config::MusicService::YtMusic => Some(ServiceMetadata {
             domain: Some("music.youtube.com"),
             name: "YouTube Music",
-            origin_url: (!clean_id.is_empty())
-                .then(|| format!("https://music.youtube.com/watch?v={clean_id}")),
+            origin_url: service.song_url(clean_id),
             spotify_id: None,
             youtube_id: (!clean_id.is_empty()).then(|| clean_id.to_string()),
         }),
         config::MusicService::AppleMusic => Some(ServiceMetadata {
             domain: Some("music.apple.com"),
             name: "Apple Music",
-            origin_url: (!clean_id.is_empty())
-                .then(|| format!("https://music.apple.com/song/{clean_id}")),
+            origin_url: service.song_url(clean_id),
             spotify_id: None,
             youtube_id: None,
         }),

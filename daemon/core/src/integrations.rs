@@ -910,29 +910,8 @@ fn provider_link(
     if !prefix.eq_ignore_ascii_case(service.id()) {
         return None;
     }
-    let item_id = item_id.trim();
-    if item_id.is_empty()
-        || item_id
-            .chars()
-            .any(|c| c.is_whitespace() || c == '/' || c == '\\')
-    {
-        return None;
-    }
-    match service {
-        config::MusicService::Spotify => Some((
-            "Open on Spotify".to_string(),
-            format!("https://open.spotify.com/track/{item_id}"),
-        )),
-        config::MusicService::YtMusic => Some((
-            "Open on YouTube Music".to_string(),
-            format!("https://music.youtube.com/watch?v={item_id}"),
-        )),
-        config::MusicService::AppleMusic => Some((
-            "Open on Apple Music".to_string(),
-            format!("https://music.apple.com/song/{item_id}"),
-        )),
-        _ => None,
-    }
+    let url = service.song_url(item_id)?;
+    Some((format!("Open on {}", service.display_name()), url))
 }
 
 fn small_badge_asset(
@@ -2310,6 +2289,12 @@ mod tests {
                 "https://music.youtube.com/watch?v=dQw4w9WgXcQ".into()
             ))
         );
+        let apple = Some(config::MusicService::AppleMusic);
+        assert_eq!(
+            provider_link("applemusic:1440833098", apple).map(|(_, url)| url),
+            Some("https://music.apple.com/song/1440833098".into())
+        );
+        assert_eq!(provider_link("applemusic:i.ZOMr5KaurEbG7lz", apple), None);
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
