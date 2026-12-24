@@ -15,18 +15,18 @@ Item {
     readonly property var songFilter: Object.assign({}, filters.trackFilter, songSort.local ? {} : songSort)
     readonly property bool whole: !!filters.filters.folder || table.whole
     readonly property bool queued: {
-        if (whole) {
-            const keys = Store.queueContext.tracks?.keys
-            return !!keys && !!view?.rows && keys.length === view.rows.length && keys.every((key, index) => key === view.rows[index].key)
-        }
+        // The daemon names no context for a plain list of songs. jumpOr checks the song itself.
+        if (whole)
+            return !Object.keys(Store.queueContext).length && !!view?.rows && Store.queueLength === view.rows.length
         const current = Store.queueContext.filter
         if (!current)
             return false
         const normalized = value => {
             const out = {}
             for (const key of Object.keys(value).sort()) {
-                if (value[key] && value[key] !== "TRACK_SORT_UNSPECIFIED")
-                    out[key] = value[key]
+                const item = Array.isArray(value[key]) ? value[key].map(normalized) : value[key]
+                if (item && item !== "TRACK_SORT_UNSPECIFIED" && item.length !== 0)
+                    out[key] = item
             }
             return out
         }
@@ -469,7 +469,7 @@ Item {
                 required property int index
                 width: ListView.view.width - 2 * Theme.spacing.large
                 table: page.layoutTable
-                markCurrent: page.queued
+                markCurrent: page.whole || page.queued
                 track: modelData
                 position: index
                 selection: trackList.selection
