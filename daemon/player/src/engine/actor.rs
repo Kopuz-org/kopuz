@@ -24,6 +24,10 @@ use crate::player::PlayerInitError;
 use crate::systemint;
 
 const TICK: Duration = Duration::from_millis(100);
+/// How long the device plays silence before it stops. A stopped device keeps
+/// what it had buffered and plays that first when it starts again, at the
+/// volume of back then.
+const PAUSE_DRAIN: Duration = Duration::from_millis(200);
 const SEEK_END_GUARD: Duration = Duration::from_millis(2000);
 
 /// Whether a seek stays `SEEK_END_GUARD` clear of the track's end.
@@ -335,6 +339,8 @@ struct Actor {
     /// the rebuild on the next tick past it instead of dropping the signal.
     /// Carries the strongest `device_lost` seen while deferred.
     pending_device_rebuild: Option<bool>,
+    /// When the device stops, once only silence is left in its buffer.
+    device_pause_due: Option<Instant>,
     /// Generation of the most recently started crossfade; a `FadeComplete`
     /// carrying an older one raced the start of this fade and is ignored
     /// (the ring epoch's analogue for fades).
@@ -382,6 +388,7 @@ impl Actor {
             last_output_rebuild: None,
             rt_rings_outstanding: 0,
             pending_device_rebuild: None,
+            device_pause_due: None,
             fade_generation: 0,
             shutting_down: false,
         }
@@ -403,7 +410,10 @@ impl Actor {
                     Err(_) => break,
                 }
             } else {
-                match self.rx.recv_timeout(TICK) {
+                let wait = self.device_pause_due.map_or(TICK, |due| {
+                    TICK.min(due.saturating_duration_since(Instant::now()))
+                });
+                match self.rx.recv_timeout(wait) {
                     Ok(msg) => self.handle(msg),
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -425,6 +435,23 @@ impl Actor {
             && self.graveyard.is_empty()
             && self.rt_rings_outstanding == 0
             && self.pending_device_rebuild.is_none()
+            && self.device_pause_due.is_none()
+    }
+
+    /// Stop the device after `PAUSE_DRAIN`. The callback is already silent, so
+    /// this is not heard. Another output pauses at once: it buffers on its own.
+    fn pause_device(&mut self) {
+        if self.target.is_some() {
+            self.sink.pause();
+        } else {
+            self.device_pause_due
+                .get_or_insert_with(|| Instant::now() + PAUSE_DRAIN);
+        }
+    }
+
+    fn play_device(&mut self) -> Result<(), String> {
+        self.device_pause_due = None;
+        self.sink.play()
     }
 
     fn handle(&mut self, msg: ActorMsg) {
@@ -486,13 +513,13 @@ impl Actor {
             Command::CancelPlan { token } => self.cancel_plan(token),
             Command::Pause => {
                 self.paused.store(true, Ordering::Relaxed);
-                self.sink.pause();
+                self.pause_device();
                 self.publish();
             }
             Command::Resume => {
                 self.hold_pending = false;
                 self.paused.store(false, Ordering::Relaxed);
-                if let Err(e) = self.sink.play() {
+                if let Err(e) = self.play_device() {
                     tracing::warn!(error = %e, "failed to resume output stream");
                 }
                 self.publish();
@@ -1032,13 +1059,13 @@ impl Actor {
             self.current = Some(session);
             self.last_token = token;
             if honor_pause {
-                self.sink.pause();
+                self.pause_device();
             } else if std::mem::take(&mut self.hold_pending) {
                 self.paused.store(true, Ordering::Relaxed);
-                self.sink.pause();
+                self.pause_device();
             } else if !crossfaded {
                 self.paused.store(false, Ordering::Relaxed);
-                if let Err(e) = self.sink.play() {
+                if let Err(e) = self.play_device() {
                     tracing::warn!(error = %e, "failed to start output stream");
                 }
             }
@@ -1363,7 +1390,7 @@ impl Actor {
         // false) never reaches here and stays paused.
         if revive_from_ended {
             self.paused.store(false, Ordering::Relaxed);
-            if let Err(e) = self.sink.play() {
+            if let Err(e) = self.play_device() {
                 tracing::warn!(error = %e, "failed to resume output stream on seek revive");
             }
         }
@@ -1382,7 +1409,7 @@ impl Actor {
         } else {
             self.send_rt(RtCmd::DropAll);
             if pause_device {
-                self.sink.pause();
+                self.pause_device();
             }
         }
         self.paused.store(false, Ordering::Relaxed);
@@ -1525,7 +1552,7 @@ impl Actor {
                     self.paused.store(true, Ordering::Relaxed);
                 }
                 if self.paused.load(Ordering::Relaxed) {
-                    self.sink.pause();
+                    self.pause_device();
                 }
             }
             Err(e) => {
@@ -1556,6 +1583,13 @@ impl Actor {
     }
 
     fn tick(&mut self) {
+        if self
+            .device_pause_due
+            .take_if(|due| *due <= Instant::now())
+            .is_some()
+        {
+            self.sink.pause();
+        }
         // Each step publishes if (and only if) it changed observable state, so
         // a steady Playing tick allocates nothing: position reads live off the
         // shared atomic in the last-published status.
@@ -1939,6 +1973,7 @@ impl Actor {
             Box::new(move |data: &mut [f32]| state.process(data))
         });
 
+        self.device_pause_due = None;
         let config = self.sink.open(desired_sample_rate, make_cb)?;
         self.rt_tx = Some(rt_tx);
         self.retire_rx = Some(retire_rx);
@@ -1949,6 +1984,7 @@ impl Actor {
     }
 
     fn close_output(&mut self) {
+        self.device_pause_due = None;
         self.sink.close();
         self.rt_tx = None;
         self.retire_rx = None;

@@ -1030,6 +1030,46 @@ fn replacing_a_paused_track_discards_buffered_device_audio() {
 }
 
 #[test]
+fn pause_fills_the_device_with_silence_before_stopping_it() {
+    for stop in [false, true] {
+        let (sink, engine) = spawn_engine();
+        let (factory, duration) = wav_factory(5.0);
+        load(&engine, 1, factory, duration);
+        wait_until("audible", || sink.pull(512).iter().any(|s| *s != 0.0));
+
+        let phase = if stop {
+            engine.send(Command::Stop { pause_device: true });
+            Phase::Idle
+        } else {
+            engine.send(Command::Pause);
+            Phase::Paused
+        };
+        wait_until("stopped", || engine.status().phase == phase);
+        assert!(sink.is_playing(), "the device still takes the silence");
+        assert!(sink.pull(4096).iter().all(|s| *s == 0.0));
+        wait_until("device stopped", || !sink.is_playing());
+        engine.shutdown();
+    }
+}
+
+#[test]
+fn resuming_right_after_a_pause_keeps_the_device_running() {
+    let (sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(5.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let pauses_before = sink.pause_calls();
+
+    engine.send(Command::Pause);
+    engine.send(Command::Resume);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(sink.pause_calls(), pauses_before);
+    assert_eq!(engine.status().phase, Phase::Playing);
+
+    engine.shutdown();
+}
+
+#[test]
 fn pause_freezes_drain_and_blocks_ended() {
     let (sink, engine) = spawn_engine();
     let (factory, duration) = wav_factory(0.25);
@@ -1038,7 +1078,7 @@ fn pause_freezes_drain_and_blocks_ended() {
 
     engine.send(Command::Pause);
     wait_until("phase Paused", || engine.status().phase == Phase::Paused);
-    assert!(sink.pause_calls() >= 1, "device must be paused");
+    wait_until("device paused", || sink.pause_calls() >= 1);
 
     let position = engine.status().position();
     for _ in 0..10 {
@@ -1589,7 +1629,7 @@ fn crossfade_while_paused_falls_back_and_stays_paused() {
     );
     assert!(!outcome.crossfaded, "paused crossfade must fall back");
     assert_eq!(engine.status().phase, Phase::Paused, "pause is honored");
-    assert!(!sink.is_playing(), "device stays paused");
+    wait_until("device stays paused", || !sink.is_playing());
     for _ in 0..5 {
         assert!(sink.pull(4096).iter().all(|s| *s == 0.0));
     }
@@ -1900,7 +1940,7 @@ fn full_stop_pauses_the_device() {
 
     engine.send(Command::Stop { pause_device: true });
     wait_until("phase Idle", || engine.status().phase == Phase::Idle);
-    assert!(!sink.is_playing(), "full stop pauses the device");
+    wait_until("full stop pauses the device", || !sink.is_playing());
 
     engine.shutdown();
 }
@@ -2086,7 +2126,7 @@ fn device_change_pause_behavior_holds_after_migration() {
     wait_until("held paused on the new device", || {
         engine.status().phase == Phase::Paused
     });
-    assert!(!sink.is_playing(), "device stays paused");
+    wait_until("device stays paused", || !sink.is_playing());
     assert!(
         engine.status().position() >= position_before.saturating_sub(Duration::from_millis(500)),
         "position preserved while paused"

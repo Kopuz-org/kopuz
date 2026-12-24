@@ -1164,7 +1164,14 @@ async fn end_of_queue_pauses_the_live_engine_session() {
     })
     .await;
     assert_eq!(state.queue.index, Some(0));
-    assert!(harness.sink.pause_calls() > pauses_before);
+    // The device stops once silence has filled its buffer.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while harness.sink.pause_calls() <= pauses_before {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("sink paused");
 }
 
 /// Play far enough into the first track that the crossfade into the second is
