@@ -456,10 +456,7 @@ impl Integrations {
             .find(|field| field.key == "paused")
             .and_then(|field| field.value.as_deref())
             .is_some_and(|value| value == "true");
-        let can_clear = configured
-            && id != "discord"
-            && !id.starts_with(PLUGIN_PREFIX)
-            && integration.connect != ConnectKind::BrowserProfile;
+        let can_clear = configured && id != "discord" && !id.starts_with(PLUGIN_PREFIX);
         let clear_none = {
             let id = id.clone();
             let query = self.query.clone();
@@ -484,7 +481,7 @@ impl Integrations {
                     .cloned(),
             )
             .when(
-                can_clear && integration.connect == ConnectKind::None,
+                can_clear && integration.connect != ConnectKind::WebSignIn,
                 |row| {
                     row.child(
                         h_flex().child(components::phone::touch_height(
