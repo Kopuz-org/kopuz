@@ -43,11 +43,8 @@ pub(super) async fn fetch_from_kugou(
     duration_secs: u64,
     reach: &ProviderReach,
 ) -> Option<Lyrics> {
-    let query = format!("{title} {artist}");
-    let query = query.trim();
-    if query.is_empty() {
-        return None;
-    }
+    let query = search_keyword(artist, title)?;
+    let query = query.as_str();
     let started = Instant::now();
     let duration_ms = duration_secs.saturating_mul(1000);
     let duration_str = duration_ms.to_string();
@@ -116,6 +113,15 @@ pub(super) async fn fetch_from_kugou(
     decode_kugou_lrc(&download.content)
 }
 
+/// Kugou names a song `Artist - Title`, and finds next to nothing asked in any other order.
+fn search_keyword(artist: &str, title: &str) -> Option<String> {
+    match (artist.trim(), title.trim()) {
+        (_, "") => None,
+        ("", title) => Some(title.to_string()),
+        (artist, title) => Some(format!("{artist} - {title}")),
+    }
+}
+
 fn best_candidate<'a>(
     candidates: &'a [KugouCandidate],
     query: &str,
@@ -135,6 +141,10 @@ fn best_candidate<'a>(
             let score = lyrics_match_score(&text, query);
             (score >= 55.0).then_some((score, candidate))
         })
+        // A tie goes to the earlier candidate: Kugou lists its best guess first.
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(_, candidate)| candidate)
 }
@@ -163,6 +173,31 @@ mod tests {
             decode_kugou_lrc(&encoded),
             Some(Lyrics::Synced(lines)) if lines.len() == 2
         ));
+    }
+
+    #[test]
+    fn the_keyword_puts_the_artist_first() {
+        let keyword = |artist, title| search_keyword(artist, title);
+        assert_eq!(
+            keyword("Adele ", " Hello").as_deref(),
+            Some("Adele - Hello")
+        );
+        assert_eq!(keyword("", "Hello").as_deref(), Some("Hello"));
+        assert_eq!(keyword("Adele", " "), None);
+    }
+
+    #[test]
+    fn a_tie_goes_to_the_candidate_listed_first() {
+        let candidate = |id: &str, duration| KugouCandidate {
+            id: id.into(),
+            accesskey: "abc".into(),
+            song: "晴天".into(),
+            singer: "周杰伦".into(),
+            duration,
+        };
+        let candidates = [candidate("best", 269_000), candidate("other", 265_000)];
+        let picked = best_candidate(&candidates, "周杰伦 - 晴天", 270_000).expect("a candidate");
+        assert_eq!(picked.id, "best");
     }
 
     #[test]
