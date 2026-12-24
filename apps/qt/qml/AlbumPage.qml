@@ -27,7 +27,34 @@ ScrollPage {
     property bool redirect: false
     onRedirectChanged: follow()
     onVisibleChanged: follow()
+    // A local album's id comes from its tags, so a rename moves its songs to another id.
+    property var moved: null
+    onMovedChanged: follow()
+    function relocate(key) {
+        const mine = serial
+        Api.call("GetTracksByKeys", { keys: [key] }, reply => {
+            if (!page || mine !== page.serial)
+                return
+            const track = reply.items?.[0]
+            if (track?.albumId && track.albumId !== page.albumId)
+                page.moved = track
+            else
+                page.missing = true
+        }, () => {
+            if (page && mine === page.serial)
+                page.missing = true
+        })
+    }
     function follow() {
+        if (moved && visible) {
+            const { albumId: id, album: name, artist } = moved
+            moved = null
+            if (Store.isPinned("album", albumId))
+                Store.setPins(Store.pins.map(pin => pin.kind === "album" && pin.id === albumId
+                    ? { kind: "album", id, title: name, subtitle: artist } : pin))
+            Nav.replace("AlbumPage", { albumId: id, title: name })
+            return
+        }
         if (!redirect || !visible) return
         redirect = false
         Nav.replace("CatalogPage", { kind: "CATALOG_ITEM_ALBUM", itemId: albumId, title })
@@ -50,12 +77,15 @@ ScrollPage {
                 const rows = [].concat(...editions).filter(Boolean)
                 if (ids.length > 1)
                     rows.sort((a, b) => (a.discNumber || 1) - (b.discNumber || 1) || (a.trackNumber || 0) - (b.trackNumber || 0))
+                const before = page.allTracks[0]
                 page.allTracks = rows
                 page.loaded = true
                 if (rows.length)
                     return
                 if (error)
                     page.failure = error
+                else if (!page.album && before)
+                    page.relocate(before.key)
                 else if (!page.album && page.albumId && !Store.offlineReads && Store.capabilities.discover)
                     page.redirect = true
                 else
