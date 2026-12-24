@@ -1,5 +1,6 @@
 use super::models::{Album, CoverChange, Library, Track, TrackEdits, TrackId};
-use lofty::config::ParseOptions;
+use lofty::config::{ParseOptions, ParsingMode};
+use lofty::error::ErrorKind;
 use lofty::file::TaggedFileExt;
 use lofty::picture::{Picture, PictureType};
 use lofty::prelude::*;
@@ -227,9 +228,21 @@ pub fn extract_embedded_cover<'a>(
         })
 }
 
+/// A file's tags. An ID3 date that will not parse fails the whole read, so such a file is read again without it.
+pub(crate) fn read_tagged(
+    track_path: &Path,
+    mut options: ParseOptions,
+) -> lofty::error::Result<TaggedFile> {
+    let read = |options| Probe::open(track_path)?.options(options).read();
+    read(options).or_else(|error| match error.kind() {
+        ErrorKind::BadTimestamp(_) => read(options.parsing_mode(ParsingMode::Relaxed)),
+        _ => Err(error),
+    })
+}
+
 /// The picture a local file carries for its cover, read straight from its tags.
 pub fn embedded_cover_bytes(track_path: &Path) -> Option<Vec<u8>> {
-    let tagged = Probe::open(track_path).ok()?.read().ok()?;
+    let tagged = read_tagged(track_path, ParseOptions::new()).ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     extract_embedded_cover(&tagged, tag).map(|picture| picture.data().to_vec())
 }
@@ -339,7 +352,7 @@ pub fn read_isrc(track_path: &Path) -> Option<String> {
     let options = ParseOptions::new()
         .read_cover_art(false)
         .read_properties(false);
-    let tagged_file = Probe::open(track_path).ok()?.options(options).read().ok()?;
+    let tagged_file = read_tagged(track_path, options).ok()?;
     let tag = tagged_file
         .primary_tag()
         .or_else(|| tagged_file.first_tag())?;
@@ -351,7 +364,7 @@ pub fn read_isrc(track_path: &Path) -> Option<String> {
 
 pub fn read_metadata(track_path: &Path) -> Option<ScannedTrack> {
     let options = ParseOptions::new().read_cover_art(false);
-    let tagged_file = match Probe::open(track_path).ok()?.options(options).read() {
+    let tagged_file = match read_tagged(track_path, options) {
         Ok(tagged_file) => tagged_file,
         Err(_) if is_matroska_audio(track_path) => {
             let file = std::fs::File::open(track_path).ok()?;
@@ -429,10 +442,7 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         None
     };
 
-    let mut tagged = Probe::open(track_path)
-        .map_err(|e| e.to_string())?
-        .read()
-        .map_err(|e| e.to_string())?;
+    let mut tagged = read_tagged(track_path, ParseOptions::new()).map_err(|e| e.to_string())?;
 
     if tagged.primary_tag().is_none() {
         let tag_type = tagged.primary_tag_type();
@@ -1023,6 +1033,35 @@ mod tests {
             assert_eq!(std::fs::read(&path).expect("read"), silent_wav(), "{date}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_with_a_broken_date_is_read_and_an_edit_repairs_it() {
+        let dir = std::env::temp_dir().join(format!("kopuz-broken-date-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("song.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+        let mut tag = Tag::new(lofty::tag::TagType::Id3v2);
+        tag.set_title("Song".into());
+        tag.insert_text(ItemKey::RecordingDate, "17.05.2020".into());
+        tag.save_to_path(&path, lofty::config::WriteOptions::default())
+            .expect("tag");
+        let plain_read = || Probe::open(&path).expect("open").read();
+        assert!(plain_read().is_err(), "the date breaks an ordinary read");
+
+        assert_eq!(read_metadata(&path).expect("readable").track.title, "Song");
+        let edits = TrackEdits {
+            title: "Song".into(),
+            release_date: Some("2020-05-17".into()),
+            ..Default::default()
+        };
+        write_tags(&path, &edits).expect("repair");
+        let repaired = plain_read().expect("read").primary_tag().cloned();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            release_date(repaired.as_ref()).as_deref(),
+            Some("2020-05-17")
+        );
     }
 
     #[test]
