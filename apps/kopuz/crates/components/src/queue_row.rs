@@ -178,13 +178,20 @@ impl QueueRow {
     }
 }
 
-fn reorder_button(id: (&'static str, usize), glyph: &'static str, cx: &App) -> Button {
+fn reorder_button(
+    id: (&'static str, usize),
+    glyph: &'static str,
+    name: SharedString,
+    cx: &App,
+) -> Button {
     Button::new(id)
         .custom(style::quiet_button(style::slate_500(cx), cx))
         .with_size(REORDER_GLYPH * (4. / 3.))
         .size(style::chrome().tool_button)
         .tab_stop(false)
         .icon(icons::icon(glyph))
+        .tooltip(name.clone())
+        .accessibility_label(name)
 }
 
 fn stopped(
@@ -317,6 +324,7 @@ impl RenderOnce for QueueRow {
                         .size(phone::TOUCH_TARGET)
                         .flex_shrink_0()
                         .icon(icons::icon(icons::CLOSE))
+                        .accessibility_label(t("remove"))
                         .on_click(stopped(self.remove.clone())),
                 )
             })
@@ -347,21 +355,33 @@ impl RenderOnce for QueueRow {
                                 .rounded_r(style::radius_lg())
                                 .bg(surface.opacity(0.92))
                                 .child(
-                                    reorder_button(("queue-up", index), icons::CHEVRON_UP, cx)
-                                        .tooltip(t("move_up"))
-                                        .disabled(index == 0)
-                                        .on_click(stopped(self.up)),
+                                    reorder_button(
+                                        ("queue-up", index),
+                                        icons::CHEVRON_UP,
+                                        t("move_up"),
+                                        cx,
+                                    )
+                                    .disabled(index == 0)
+                                    .on_click(stopped(self.up)),
                                 )
                                 .child(
-                                    reorder_button(("queue-down", index), icons::CHEVRON_DOWN, cx)
-                                        .tooltip(t("move_down"))
-                                        .disabled(self.last)
-                                        .on_click(stopped(self.down)),
+                                    reorder_button(
+                                        ("queue-down", index),
+                                        icons::CHEVRON_DOWN,
+                                        t("move_down"),
+                                        cx,
+                                    )
+                                    .disabled(self.last)
+                                    .on_click(stopped(self.down)),
                                 )
                                 .child(
-                                    reorder_button(("queue-remove", index), icons::CLOSE, cx)
-                                        .tooltip(t("remove"))
-                                        .on_click(stopped(self.remove)),
+                                    reorder_button(
+                                        ("queue-remove", index),
+                                        icons::CLOSE,
+                                        t("remove"),
+                                        cx,
+                                    )
+                                    .on_click(stopped(self.remove)),
                                 ),
                         ),
                 )
