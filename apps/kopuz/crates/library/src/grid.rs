@@ -248,7 +248,7 @@ impl Library {
                 };
                 card.play(state, move |_, _, cx| match current {
                     true => PlayerModel::global(cx).update(cx, |player, cx| player.toggle(cx)),
-                    false => actions::play_context(context.clone(), Some(0), cx),
+                    false => actions::play_context(context.clone(), None, cx),
                 })
             }
             None => card,

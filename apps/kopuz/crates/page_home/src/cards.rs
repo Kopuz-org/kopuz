@@ -130,11 +130,9 @@ fn start(play: &Play, current: bool, cx: &mut App) {
         return;
     }
     match play {
-        Play::Album(id) => {
-            actions::play_context(QueueContext::Album { id: id.clone() }, Some(0), cx)
-        }
+        Play::Album(id) => actions::play_context(QueueContext::Album { id: id.clone() }, None, cx),
         Play::Playlist(id) => {
-            actions::play_context(QueueContext::Playlist { id: id.clone() }, Some(0), cx)
+            actions::play_context(QueueContext::Playlist { id: id.clone() }, None, cx)
         }
         Play::Track(key) => actions::play_tracks(vec![key.clone()], Some(0), cx),
         Play::Radio(key) => actions::start_track_radio(key.clone(), cx),

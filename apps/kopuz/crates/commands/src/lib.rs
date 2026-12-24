@@ -12,7 +12,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Action, App, Context, SharedString, Window};
 use store::{Kind, Target};
 
-pub use bar::{play_all, set_offline, set_shuffle, shuffle_play};
+pub use bar::{play_all, set_offline, shuffle_play};
 pub use keys::{
     conflict, context_for, default_keystroke, keymap, keystroke_for, rebind, unbind, written,
 };

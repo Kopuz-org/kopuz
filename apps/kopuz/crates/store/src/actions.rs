@@ -104,15 +104,9 @@ pub fn play_in_library(key: String, fallback: Vec<String>, at: u32, cx: &mut App
     .detach();
 }
 
-/// Play a whole listing: from a random row while shuffle is on, from the top otherwise.
+/// Play a whole listing: the daemon starts from a random row while shuffle is on, from the top otherwise.
 pub fn play_all(keys: Vec<String>, cx: &mut App) {
-    let shuffled = PlayerModel::global(cx).read(cx).shuffle();
-    let start = if shuffled && !keys.is_empty() {
-        Some(pseudo_random(keys.len()))
-    } else {
-        None
-    };
-    play_tracks(keys, start, cx);
+    play_tracks(keys, None, cx);
 }
 
 pub fn append(keys: Vec<String>, cx: &mut App) {
@@ -370,13 +364,4 @@ pub fn set_star_rating(keys: Vec<String>, stars: u8, cx: &mut App) {
             api.set_star_rating(key, stars).await
         });
     }
-}
-
-/// A random index below `len`, from the hasher's per-process seed.
-fn pseudo_random(len: usize) -> u32 {
-    use std::hash::{BuildHasher, Hasher};
-    let value = std::collections::hash_map::RandomState::new()
-        .build_hasher()
-        .finish();
-    (value % len as u64) as u32
 }
