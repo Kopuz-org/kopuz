@@ -196,7 +196,7 @@ Rectangle {
                     active: player.radialVisualizer && player.visible
                     sourceComponent: Visualizer {
                         anchors.fill: parent
-                        innerRadius: art.width * 0.54
+                        coverSize: art.width * art.scale
                         live: player.visible && player.progress > 0
                     }
                 }
@@ -205,7 +205,7 @@ Rectangle {
                     objectName: "sheetCover"
                     visible: Store.trackVersion !== "TRACK_VERSION_VIDEO"
                     anchors.centerIn: parent
-                    width: Math.min(room.width, room.height, player.artLimit) * (player.radialVisualizer ? 0.72 : 1)
+                    width: Math.min(room.width, room.height, player.artLimit) * (player.radialVisualizer ? 0.62 : 1)
                     height: width
                     scale: Store.playing ? 1 : 0.94
                     Behavior on scale { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.OutCubic } }

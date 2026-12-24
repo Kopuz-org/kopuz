@@ -7,7 +7,8 @@ Item {
     property real intensity: Math.max(0.2, Math.min(1.0, UiPrefs.values.visualizerIntensity / 100))
     property color accent: Theme.primary
     property color secondary: Theme.tertiary
-    property real innerRadius: 0
+    // The side of the square cover the rays surround.
+    property real coverSize: 0
     property bool compact: false
     property bool live: true
 
@@ -111,9 +112,8 @@ Item {
         sourceComponent: Item {
             id: radialRoot
             readonly property int rays: 48
-            readonly property real baseRadius: viz.innerRadius > 0
-                ? viz.innerRadius : Math.min(width, height) * 0.28
-            readonly property real maxReach: Math.max(16, Math.min(width, height) * 0.48 - baseRadius)
+            readonly property real baseRadius: viz.coverSize > 0 ? viz.coverSize / 2 : Math.min(width, height) * 0.28
+            readonly property real outerRadius: Math.min(width, height) / 2
             readonly property real rayWidth: Math.max(2.5, Math.min(6, (2 * Math.PI * baseRadius) / (rays * 2.1)))
             readonly property real cx: width / 2
             readonly property real cy: height / 2
@@ -129,13 +129,17 @@ Item {
                     }
                     readonly property int srcBand: Math.round(halfFrac * (viz.bandCount - 1))
                     readonly property real value: viz.bandValue(srcBand)
-                    readonly property real rayLen: Math.max(4, value * radialRoot.maxReach * (0.4 + 0.6 * viz.intensity))
+                    // Half a step keeps the mirrored halves level.
+                    readonly property real angle: (index + 0.5) / radialRoot.rays * 2 * Math.PI
+                    readonly property real start: viz.coverSize > 0
+                        ? radialRoot.baseRadius / Math.max(Math.abs(Math.sin(angle)), Math.abs(Math.cos(angle))) + 6 : radialRoot.baseRadius
+                    readonly property real rayLen: Math.max(4, value * Math.max(10, radialRoot.outerRadius - start) * (0.4 + 0.6 * viz.intensity))
                     x: radialRoot.cx
                     y: radialRoot.cy
-                    rotation: (index / radialRoot.rays) * 360
+                    rotation: angle * 180 / Math.PI
                     Rectangle {
                         x: -radialRoot.rayWidth / 2
-                        y: -(radialRoot.baseRadius + parent.rayLen)
+                        y: -(parent.start + parent.rayLen)
                         width: radialRoot.rayWidth
                         height: parent.rayLen
                         radius: radialRoot.rayWidth / 2
