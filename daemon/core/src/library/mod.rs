@@ -7,8 +7,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use api::{ApiError, JobKind, JobRef, Page, QueueContext, Table, TrackFilter, TrackPage};
 use reader::Track;
@@ -39,35 +39,44 @@ pub struct LibraryService {
     plugins: OnceLock<std::sync::Weak<crate::plugin_integrations::PluginIntegrations>>,
     /// Held across a rating's source and store writes; see `rate_track`.
     rating: tokio::sync::Mutex<()>,
-    /// The last album listed whole, so its page, its queue and a reload share one lookup.
-    listed_album: tokio::sync::Mutex<Option<ListedAlbum>>,
+    /// The last album asked for whole, so its page and its queue share one answer and agree on the order.
+    listed_album: std::sync::Mutex<Option<ListedAlbum>>,
 }
 
 struct ListedAlbum {
     source: config::Source,
     id: String,
     tracks: Vec<Track>,
+    /// Set when the source did not answer and `tracks` is empty for it.
+    retry_at: Option<Instant>,
 }
 
 /// How long an album waits for its source before it settles for the saved songs.
 const ALBUM_LISTING_TIMEOUT: Duration = Duration::from_secs(8);
+const ALBUM_LISTING_RETRY: Duration = Duration::from_secs(60);
 
 /// The source's listing with the library's own rows in place, and any the listing lacks at the end.
-fn whole_album(listed: Vec<Track>, mut held: Vec<Track>) -> Vec<Track> {
+fn whole_album(listed: Vec<Track>, held: Vec<Track>) -> Vec<Track> {
+    let (mut same, mut other): (Vec<Track>, Vec<Track>) = held
+        .into_iter()
+        .partition(|row| listed.iter().any(|track| track.id == row.id));
     let mut tracks: Vec<Track> = listed
         .into_iter()
         .map(|track| {
-            let same = held.iter().position(|row| row.id == track.id).or_else(|| {
-                held.iter()
-                    .position(|row| row.title.eq_ignore_ascii_case(&track.title))
-            });
-            match same {
-                Some(index) => held.remove(index),
+            if let Some(index) = same.iter().position(|row| row.id == track.id) {
+                return same.remove(index);
+            }
+            // The same song saved from another pressing has an id of its own.
+            match other
+                .iter()
+                .position(|row| row.title.eq_ignore_ascii_case(&track.title))
+            {
+                Some(index) => other.remove(index),
                 None => track,
             }
         })
         .collect();
-    tracks.append(&mut held);
+    tracks.append(&mut other);
     tracks
 }
 
@@ -265,7 +274,7 @@ impl LibraryService {
             photo_sweeps: std::sync::Mutex::default(),
             plugins: OnceLock::new(),
             rating: tokio::sync::Mutex::default(),
-            listed_album: tokio::sync::Mutex::default(),
+            listed_album: std::sync::Mutex::default(),
         }
     }
 
@@ -333,32 +342,47 @@ impl LibraryService {
         let Ok(catalog) = self.catalog_service() else {
             return Ok(held);
         };
-        let mut last = self.listed_album.lock().await;
-        if let Some(album) = last
+        let known = self
+            .listed_album
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .filter(|album| album.source == source && album.id == id)
-        {
-            return Ok(whole_album(album.tracks.clone(), held));
+            .filter(|album| album.retry_at.is_none_or(|at| Instant::now() < at))
+            .map(|album| album.tracks.clone());
+        if let Some(listed) = known {
+            return Ok(whole_album(listed, held));
         }
-        let listed = match tokio::time::timeout(ALBUM_LISTING_TIMEOUT, catalog.album_tracks(id))
-            .await
-        {
-            Ok(Ok(tracks)) => tracks,
+        let answer = tokio::time::timeout(ALBUM_LISTING_TIMEOUT, catalog.album_tracks(id)).await;
+        // The session is being renewed, so the next ask may well be answered.
+        if matches!(&answer, Ok(Err(error)) if error.code == api::ErrorCode::SourceAuthExpired) {
+            return Ok(held);
+        }
+        let listed = match answer {
+            Ok(Ok(tracks)) => Some(tracks),
             Ok(Err(error)) => {
                 tracing::debug!(%error, "the source did not list the album; only its saved songs are");
-                return Ok(held);
+                None
             }
             Err(_) => {
                 tracing::debug!("listing the album timed out; only its saved songs are");
-                return Ok(held);
+                None
             }
         };
-        *last = Some(ListedAlbum {
+        let retry_at = listed
+            .is_none()
+            .then(|| Instant::now() + ALBUM_LISTING_RETRY);
+        let tracks = listed.unwrap_or_default();
+        *self
+            .listed_album
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(ListedAlbum {
             source,
             id: id.to_string(),
-            tracks: listed.clone(),
+            tracks: tracks.clone(),
+            retry_at,
         });
-        Ok(whole_album(listed, held))
+        Ok(whole_album(tracks, held))
     }
 
     /// The library's own rows for `keys`, in their order, each once, leaving out any it does
@@ -1726,6 +1750,20 @@ mod tests {
         };
         let tracks = whole_album(vec![remote("a1"), remote("a2")], vec![saved, remote("a3")]);
         assert_eq!(titles(&tracks), ["REMOTE a1", "remote a2", "remote a3"]);
+    }
+
+    #[test]
+    fn a_saved_song_never_stands_in_for_another_of_the_same_title() {
+        let interlude = |id: &str| Track {
+            title: "Interlude".into(),
+            ..remote(id)
+        };
+        let tracks = whole_album(
+            vec![interlude("x1"), interlude("x2")],
+            vec![interlude("x2")],
+        );
+        let keys: Vec<_> = tracks.iter().map(|track| track.id.key()).collect();
+        assert_eq!(keys, ["x1", "x2"]);
     }
 
     #[tokio::test]
