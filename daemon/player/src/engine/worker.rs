@@ -181,6 +181,8 @@ struct Scratch {
     converted: Vec<f32>,
     resampled: Vec<f32>,
     resampler: Option<crate::resampler::SincResampler>,
+    /// Source seconds per decoded frame, for what the resampler holds back.
+    frame_seconds: f64,
 }
 
 impl Scratch {
@@ -642,6 +644,71 @@ fn run(
 
     let mut lead = Vec::new();
     let mut mixed = Vec::new();
+    macro_rules! write_samples {
+        ($samples:expr, $start:expr, $speed:expr) => {{
+            let samples: &mut [f32] = $samples;
+            let (packet_start, speed_permille): (f64, u32) = ($start, $speed);
+            if output_gain != 1.0 {
+                for sample in samples.iter_mut() {
+                    *sample *= output_gain;
+                }
+            }
+
+            let decoded_len = samples.len();
+            let samples = trim_lead(&mut output, samples);
+            let samples = trim_to_entry(&mut output, samples, packet_start, speed_permille);
+            let at = MixAt {
+                packet_start,
+                skipped: decoded_len - samples.len(),
+                speed_permille,
+            };
+            let (head, tail) = mix_packet(&mut output, samples, at, &mut lead, &mut mixed);
+
+            let change = write_all(
+                cmd_rx,
+                &mut output,
+                head,
+                format.as_mut(),
+                decoder.as_mut(),
+                track_id,
+            )
+            .or_else(|| {
+                write_all(
+                    cmd_rx,
+                    &mut output,
+                    tail,
+                    format.as_mut(),
+                    decoder.as_mut(),
+                    track_id,
+                )
+            });
+            match change {
+                None => {}
+                Some(FlowChange::Seeked) => {
+                    scratch.reset_resampler();
+                    continue;
+                }
+                Some(FlowChange::Reprobe(t)) => reprobe_or_fail!(t),
+                Some(FlowChange::Exit) => return,
+            }
+            publish_drift(&output, speed_permille);
+        }};
+    }
+    macro_rules! end_stream {
+        () => {{
+            if let Some(resampler) = scratch.resampler.as_mut() {
+                let speed_permille = speed.load(std::sync::atomic::Ordering::Relaxed);
+                let start = output.clock - resampler.pending_frames() * scratch.frame_seconds;
+                resampler.flush(&mut scratch.resampled);
+                write_samples!(&mut scratch.resampled, start, speed_permille);
+            }
+            send(WorkerMsg::Eof {
+                token,
+                epoch: output.epoch,
+            });
+            park_and_handle!()
+        }};
+    }
     loop {
         let change = drain_commands(
             cmd_rx,
@@ -662,21 +729,11 @@ fn run(
 
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
-            Ok(None) => {
-                send(WorkerMsg::Eof {
-                    token,
-                    epoch: output.epoch,
-                });
-                park_and_handle!()
-            }
+            Ok(None) => end_stream!(),
             Err(symphonia::core::errors::Error::IoError(ref e))
                 if e.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
-                send(WorkerMsg::Eof {
-                    token,
-                    epoch: output.epoch,
-                });
-                park_and_handle!()
+                end_stream!()
             }
             Err(symphonia::core::errors::Error::ResetRequired) => {
                 decoder.reset();
@@ -684,11 +741,7 @@ fn run(
             }
             Err(e) => {
                 tracing::warn!(error = %e, "format error — ending track");
-                send(WorkerMsg::Eof {
-                    token,
-                    epoch: output.epoch,
-                });
-                park_and_handle!()
+                end_stream!()
             }
         };
 
@@ -704,11 +757,7 @@ fn run(
             }
             Err(e) => {
                 tracing::error!(error = %e, "fatal decode error");
-                send(WorkerMsg::Eof {
-                    token,
-                    epoch: output.epoch,
-                });
-                park_and_handle!()
+                end_stream!()
             }
         };
 
@@ -717,57 +766,14 @@ fn run(
         output.clock =
             packet_start + decoded.frames() as f64 / f64::from(decoded.spec().rate().max(1));
 
-        let samples = audio_buf_to_f32_interleaved(
+        let (samples, held) = audio_buf_to_f32_interleaved(
             &decoded,
             output.channels,
             output.sample_rate,
             speed_permille,
             &mut scratch,
         );
-        if output_gain != 1.0 {
-            for sample in samples.iter_mut() {
-                *sample *= output_gain;
-            }
-        }
-
-        let decoded_len = samples.len();
-        let samples = trim_lead(&mut output, samples);
-        let samples = trim_to_entry(&mut output, samples, packet_start, speed_permille);
-        let at = MixAt {
-            packet_start,
-            skipped: decoded_len - samples.len(),
-            speed_permille,
-        };
-        let (head, tail) = mix_packet(&mut output, samples, at, &mut lead, &mut mixed);
-
-        let change = write_all(
-            cmd_rx,
-            &mut output,
-            head,
-            format.as_mut(),
-            decoder.as_mut(),
-            track_id,
-        )
-        .or_else(|| {
-            write_all(
-                cmd_rx,
-                &mut output,
-                tail,
-                format.as_mut(),
-                decoder.as_mut(),
-                track_id,
-            )
-        });
-        match change {
-            None => {}
-            Some(FlowChange::Seeked) => {
-                scratch.reset_resampler();
-                continue;
-            }
-            Some(FlowChange::Reprobe(t)) => reprobe_or_fail!(t),
-            Some(FlowChange::Exit) => return,
-        }
-        publish_drift(&output, speed_permille);
+        write_samples!(samples, packet_start - held, speed_permille);
 
         // The outgoing deck played its whole mix: the track ends here.
         if output.mix.as_ref().is_some_and(MixPhase::done) {
@@ -1379,16 +1385,18 @@ fn codec_label(codec: symphonia::core::codecs::audio::AudioCodecId) -> String {
     }
 }
 
+/// The packet as output samples, and how far, in source seconds, they lag behind its start in the resampler.
 fn audio_buf_to_f32_interleaved<'a>(
     buf: &GenericAudioBufferRef,
     target_channels: usize,
     target_sample_rate: u32,
     speed_permille: u32,
     scratch: &'a mut Scratch,
-) -> &'a mut [f32] {
+) -> (&'a mut [f32], f64) {
     let source_sample_rate =
         ((u64::from(buf.spec().rate()) * u64::from(speed_permille)) / 1_000) as u32;
     let src_chans = buf.num_planes().max(1);
+    scratch.frame_seconds = 1.0 / f64::from(buf.spec().rate().max(1));
 
     scratch.interleaved.clear();
     buf.copy_to_vec_interleaved(&mut scratch.interleaved);
@@ -1420,17 +1428,20 @@ fn audio_buf_to_f32_interleaved<'a>(
                 target_sample_rate,
             ));
         }
+        let mut held = 0.0;
         if let Some(resampler) = scratch.resampler.as_mut() {
+            held = resampler.pending_frames() * scratch.frame_seconds;
             resampler.process(src, &mut scratch.resampled);
         }
-        &mut scratch.resampled
+        (&mut scratch.resampled, held)
     } else {
         scratch.resampler = None;
-        if channels_converted {
+        let samples = if channels_converted {
             &mut scratch.converted
         } else {
             &mut scratch.interleaved
-        }
+        };
+        (samples, 0.0)
     }
 }
 
