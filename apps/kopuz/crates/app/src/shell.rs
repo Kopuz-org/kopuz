@@ -155,7 +155,6 @@ struct SwipeNavigator {
     accum_y: f32,
     triggered: bool,
     last_event: Option<std::time::Instant>,
-    cooldown_until: Option<std::time::Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,13 +167,19 @@ impl SwipeNavigator {
     const THRESHOLD: f32 = 64.0;
     const HORIZONTAL_RATIO: f32 = 1.6;
     const IDLE_RESET: std::time::Duration = std::time::Duration::from_millis(250);
-    const MOMENTUM_COOLDOWN: std::time::Duration = std::time::Duration::from_millis(300);
 
     fn feed(&mut self, event: &gpui_kit::ScrollWheelEvent) -> Option<SwipeNav> {
+        self.feed_at(event, std::time::Instant::now())
+    }
+
+    fn feed_at(
+        &mut self,
+        event: &gpui_kit::ScrollWheelEvent,
+        now: std::time::Instant,
+    ) -> Option<SwipeNav> {
         let gpui_kit::ScrollDelta::Pixels(delta) = event.delta else {
             return None;
         };
-        let now = std::time::Instant::now();
         let dx = f32::from(delta.x);
         let dy = f32::from(delta.y);
         match event.touch_phase {
@@ -182,14 +187,10 @@ impl SwipeNavigator {
                 self.accum_x = 0.0;
                 self.accum_y = 0.0;
                 self.triggered = false;
-                self.cooldown_until = None;
                 self.last_event = Some(now);
                 None
             }
             gpui_kit::TouchPhase::Moved => {
-                if self.cooldown_until.is_some_and(|until| now < until) {
-                    return None;
-                }
                 if self
                     .last_event
                     .is_some_and(|prev| now.saturating_duration_since(prev) > Self::IDLE_RESET)
@@ -208,7 +209,6 @@ impl SwipeNavigator {
                     && self.accum_x.abs() > self.accum_y.abs() * Self::HORIZONTAL_RATIO
                 {
                     self.triggered = true;
-                    self.cooldown_until = Some(now + Self::MOMENTUM_COOLDOWN);
                     return Some(if self.accum_x > 0.0 {
                         SwipeNav::Back
                     } else {
@@ -220,11 +220,9 @@ impl SwipeNavigator {
             gpui_kit::TouchPhase::Ended | gpui_kit::TouchPhase::Cancelled => {
                 self.accum_x = 0.0;
                 self.accum_y = 0.0;
-                if self.triggered {
-                    self.cooldown_until = Some(now + Self::MOMENTUM_COOLDOWN);
-                }
-                self.triggered = false;
-                self.last_event = None;
+                // Momentum still arrives as `Moved`; only a pause or a new touch starts another swipe.
+                self.triggered = true;
+                self.last_event = Some(now);
                 None
             }
         }
@@ -1577,6 +1575,41 @@ mod tests {
             swipe.feed(&make(gpui_kit::TouchPhase::Moved, -80., 5.)),
             Some(SwipeNav::Forward)
         );
+    }
+
+    #[test]
+    fn a_long_swipe_or_its_momentum_navigates_once() {
+        use gpui_kit::TouchPhase::{Ended, Moved, Started};
+        let fired = |events: Vec<(u64, gpui_kit::TouchPhase, f32)>| {
+            let mut swipe = SwipeNavigator::default();
+            let start = std::time::Instant::now();
+            events
+                .into_iter()
+                .filter(|&(at, phase, dx)| {
+                    let event = gpui_kit::ScrollWheelEvent {
+                        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(dx), px(0.))),
+                        touch_phase: phase,
+                        ..Default::default()
+                    };
+                    let now = start + std::time::Duration::from_millis(at);
+                    swipe.feed_at(&event, now).is_some()
+                })
+                .count()
+        };
+        // Wayland reports a touchpad as `Moved` alone.
+        let long: Vec<_> = (0..112).map(|step| (step * 8, Moved, 8.)).collect();
+        assert_eq!(fired(long.clone()), 1);
+        // A second swipe after a pause is its own gesture.
+        let again = long.iter().map(|&(at, phase, dx)| (at + 1_200, phase, dx));
+        assert_eq!(fired(long.iter().copied().chain(again).collect()), 2);
+        // macOS follows the lifted fingers with momentum, `Moved` as well.
+        let mut flick = vec![(0, Started, 0.)];
+        flick.extend((1..15).map(|step| (step * 8, Moved, 30.)));
+        flick.push((121, Ended, 0.));
+        flick.extend(
+            (0..160).map(|step| (125 + step * 8, Moved, 30. * 0.975_f32.powi(step as i32))),
+        );
+        assert_eq!(fired(flick), 1);
     }
 
     #[test]
