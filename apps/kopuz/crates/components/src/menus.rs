@@ -283,7 +283,11 @@ impl MenuItem {
         } = self;
         let entry = entry(label, icon.map(crate::icons::icon), danger, cx);
         match pick {
-            Some(pick) => entry.on_click(move |event, window, cx| pick(event, window, cx)),
+            // The menu hands focus back only after this returns, and a dialog gives it back to whoever holds it when it opens.
+            Some(pick) => entry.on_click(move |event, window, cx| {
+                let (pick, event) = (pick.clone(), event.clone());
+                window.defer(cx, move |window, cx| pick(&event, window, cx));
+            }),
             None => entry,
         }
     }
