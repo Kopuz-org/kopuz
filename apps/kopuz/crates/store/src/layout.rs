@@ -1285,6 +1285,7 @@ pub struct LayoutModel {
     _load: Option<Task<()>>,
     _save: Option<Task<()>>,
     _subscription: Subscription,
+    _quit: Subscription,
 }
 
 impl LayoutModel {
@@ -1301,6 +1302,8 @@ impl LayoutModel {
             ApiEvent::Resync => this.reload(cx),
             _ => {}
         });
+        // An edit still inside the save delay would otherwise die with the process.
+        let quit = cx.on_app_quit(|this, cx| this.flush(cx));
         let layout = Layout::default();
         let (ready, waiter) = oneshot::channel();
         Self {
@@ -1316,6 +1319,7 @@ impl LayoutModel {
             _load: None,
             _save: None,
             _subscription: subscription,
+            _quit: quit,
         }
     }
 
@@ -1457,6 +1461,22 @@ impl LayoutModel {
             });
         }
         entries
+    }
+
+    /// Send what the save delay is still holding back.
+    fn flush(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let entries = self.unsent();
+        if entries.is_empty() {
+            return Task::ready(());
+        }
+        let call = Link::global(cx).call(move |api| async move {
+            api.set_frontend_prefs(FRONTEND.to_string(), entries).await
+        });
+        cx.background_executor().spawn(async move {
+            if let Err(error) = call.await {
+                tracing::warn!(%error, "could not store the layout while quitting");
+            }
+        })
     }
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {

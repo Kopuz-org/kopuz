@@ -1,5 +1,7 @@
 //! The mini player's own window: a layer-shell overlay where the compositor offers one, else a small window.
 
+use std::time::Duration;
+
 use components::style;
 use gpui_kit::component::{ActiveTheme as _, Root};
 #[cfg(target_os = "linux")]
@@ -7,8 +9,9 @@ use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOpti
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Global,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Render, Size, Styled, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowDecorations, WindowKind, WindowOptions, div, point, px, size,
+    Point, Render, Size, Styled, Subscription, TitlebarOptions, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowDecorations, WindowKind, WindowOptions, div, point, px,
+    size,
 };
 use store::Chrome;
 
@@ -19,6 +22,7 @@ const WIDTH: Pixels = px(380.);
 const HEIGHT: Pixels = px(148.);
 const EXPANDED_HEIGHT: Pixels = px(380.);
 const DRAG_STRIP: Pixels = px(10.);
+const MOVE_SETTLES: Duration = Duration::from_millis(300);
 // How far the overlay sits from the corner it is anchored to.
 #[cfg(target_os = "linux")]
 const MARGIN: Pixels = px(24.);
@@ -39,6 +43,8 @@ pub struct MiniWindow {
     player: Entity<NowPlaying>,
     frameless: bool,
     focus: FocusHandle,
+    moved: store::Debounce,
+    _bounds: Subscription,
 }
 
 impl MiniWindow {
@@ -49,6 +55,13 @@ impl MiniWindow {
             player: cx.new(|cx| NowPlaying::mini(window, cx)),
             frameless,
             focus,
+            moved: store::Debounce::default(),
+            // Quitting from the tray closes no window, so where it sits is noted as it moves.
+            _bounds: cx.observe_window_bounds(window, |this, window, cx| {
+                let origin = window.bounds().origin;
+                this.moved
+                    .run(MOVE_SETTLES, cx, move |_, cx| remember_place(origin, cx));
+            }),
         }
     }
 }
@@ -83,6 +96,13 @@ impl Render for MiniWindow {
             .children(Root::render_dialog_layer(window, cx))
             .children(Root::render_notification_layer(window, cx))
     }
+}
+
+fn remember_place(origin: Point<Pixels>, cx: &mut App) {
+    store::LayoutModel::edit(cx, move |layout| {
+        layout.window.mini_x = Some(f32::from(origin.x));
+        layout.window.mini_y = Some(f32::from(origin.y));
+    });
 }
 
 fn drag_strip() -> impl IntoElement {
@@ -177,11 +197,7 @@ fn open_window(kind: WindowKind, frameless: bool, cx: &mut App) -> Option<AnyWin
     };
     cx.open_window(options(kind, bounds, frameless), |window, cx| {
         window.on_window_should_close(cx, |window, cx| {
-            let pos = window.bounds().origin;
-            store::LayoutModel::edit(cx, move |layout| {
-                layout.window.mini_x = Some(f32::from(pos.x));
-                layout.window.mini_y = Some(f32::from(pos.y));
-            });
+            remember_place(window.bounds().origin, cx);
             cx.defer(restore_main);
             true
         });
@@ -239,11 +255,7 @@ pub fn close_mini(cx: &mut App) {
         // The restore button runs inside the mini window's own update, where GPUI cannot reach that window.
         cx.defer(move |cx| {
             if let Err(error) = handle.update(cx, |_, window, cx| {
-                let pos = window.bounds().origin;
-                store::LayoutModel::edit(cx, move |layout| {
-                    layout.window.mini_x = Some(f32::from(pos.x));
-                    layout.window.mini_y = Some(f32::from(pos.y));
-                });
+                remember_place(window.bounds().origin, cx);
                 window.remove_window();
             }) {
                 tracing::warn!(%error, "could not close the mini player window");
