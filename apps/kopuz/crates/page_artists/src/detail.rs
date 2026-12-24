@@ -9,6 +9,7 @@ use api::{
 };
 use components::album_collection::available_fields;
 use components::format::{t, t_with, total_duration};
+use components::grid::section_title;
 use components::track_list::beside;
 use components::track_sort::{Column, next_sort, sort_tracks};
 use components::{
@@ -16,7 +17,6 @@ use components::{
     Picture, TrackActions, TrackHeader, TrackList, TrackListEvent, TrackListOptions, icons, menus,
 };
 use config::{AlbumSortField, AlbumViewMode, SortCriterion, SortDirection};
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::component::{h_flex, v_flex};
@@ -63,6 +63,8 @@ pub struct ArtistDetail {
     asked: Vec<SortCriterion<AlbumSortField>>,
     albums: Rc<[AlbumInfo]>,
     appears_on: Rc<[AlbumInfo]>,
+    /// `albums`, then what the artist appears on: the one listing the albums view scrolls.
+    listing: Rc<[AlbumInfo]>,
     appears_on_ids: Vec<String>,
     _appears_on: Option<Task<()>>,
     album_fields: Vec<AlbumSortField>,
@@ -188,6 +190,7 @@ impl ArtistDetail {
             asked,
             albums: Rc::from([]),
             appears_on: Rc::from([]),
+            listing: Rc::from([]),
             appears_on_ids: Vec::new(),
             _appears_on: None,
             album_fields: Vec::new(),
@@ -264,8 +267,17 @@ impl ArtistDetail {
             .unwrap_or_default();
         self.album_fields = available_fields(&albums, false);
         self.albums = albums.into();
+        self.relist();
         self.sync_appears_on(cx);
         cx.notify();
+    }
+
+    fn relist(&mut self) {
+        let guests = self.appears_on.iter().filter(|guest| {
+            // The guest albums were asked for before the artist's own were known.
+            !self.albums.iter().any(|album| album.id == guest.id)
+        });
+        self.listing = self.albums.iter().chain(guests).cloned().collect();
     }
 
     /// Albums where this artist appears on at least one track (features, compilations)
@@ -290,6 +302,7 @@ impl ArtistDetail {
         if wanted.is_empty() {
             self.appears_on = Rc::from([]);
             self._appears_on = None;
+            self.relist();
             return;
         }
         let call = store::Link::global(cx).call(move |api| async move {
@@ -309,6 +322,7 @@ impl ArtistDetail {
                 this.update(cx, |this, cx| {
                     this.appears_on = found.into();
                     this._appears_on = None;
+                    this.relist();
                     cx.notify();
                 })
                 .ok();
@@ -760,64 +774,12 @@ impl ArtistDetail {
             .map(|track| SharedString::from(track.album_id.clone()));
         self.collection.set_playing(playing);
         let settled = self.billed.read(cx).is_settled();
-        let empty = self.albums.is_empty() && self.appears_on.is_empty();
+        let empty = self.listing.is_empty();
         let failure = self.billed.read(cx).error().map(store::human);
 
-        let muted = cx.theme().muted_foreground;
-        let appears_section = (!self.appears_on.is_empty()).then(|| {
-            let albums = self.appears_on.clone();
-            v_flex()
-                .w_full()
-                .gap_3()
-                .pt_4()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(muted)
-                        .child(t("appears_on")),
-                )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .flex_wrap()
-                        .gap_3()
-                        .children(albums.iter().map(|album| {
-                            let id = album.id.clone();
-                            let title = SharedString::from(album.title.clone());
-                            let artist = SharedString::from(album.artist.clone());
-                            let year = (album.year > 0).then(|| album.year.to_string());
-                            let sub = match year {
-                                Some(year) => SharedString::from(format!("{artist} · {year}")),
-                                None => artist,
-                            };
-                            v_flex()
-                                .id(SharedString::from(format!("appears-on-{id}")))
-                                .w(px(148.))
-                                .gap_1p5()
-                                .cursor_pointer()
-                                .on_click(move |_, _, cx| {
-                                    store::Navigator::global(cx).update(cx, |nav, cx| {
-                                        nav.go(store::Route::Album(id.clone().into()), cx);
-                                    });
-                                })
-                                .child(
-                                    components::Cover::new(album.artwork.as_ref())
-                                        .size(px(148.))
-                                        .rounded(components::style::cover_radius()),
-                                )
-                                .child(div().w_full().truncate().text_sm().child(title))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(sub),
-                                )
-                        })),
-                )
-        });
+        let own = self.albums.len();
+        self.collection
+            .set_guests((self.listing.len() > own).then(|| (own, t("appears_on"))));
 
         let body = if let Some(reason) = failure.filter(|_| empty) {
             EmptyState::failed(
@@ -840,26 +802,21 @@ impl ArtistDetail {
             v_flex()
                 .flex_1()
                 .min_h_0()
-                .when(!self.albums.is_empty(), |col| {
-                    col.child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .child(self.collection.bands::<Self>(
-                                self.albums.clone(),
-                                mode,
-                                window,
-                                cx,
-                            )),
-                    )
+                .gap_3()
+                .when(own == 0, |col| {
+                    col.child(section_title(t("appears_on"), cx))
                 })
-                .children(appears_section.map(|sec| {
+                .child(
                     div()
-                        .id("artist-appears-on-scroll")
-                        .max_h(px(280.))
-                        .overflow_y_scroll()
-                        .child(sec)
-                }))
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.collection.bands::<Self>(
+                            self.listing.clone(),
+                            mode,
+                            window,
+                            cx,
+                        )),
+                )
                 .into_any_element()
         };
 
