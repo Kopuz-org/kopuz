@@ -10,6 +10,7 @@
 //! - Applies soft pitch-preserving speed nudges (`0.97` / `1.03`) for small
 //!   drift (`120 ms` to `2000 ms`) and hard seeks above `2000 ms`.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -27,6 +28,7 @@ use hub_proto::v1::{
     JoinRoomRequest, LeaveRoomRequest, jam_client_frame, jam_server_frame,
 };
 use reader::Track;
+use server::matching;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
@@ -43,6 +45,8 @@ const NUDGE_FASTER: f32 = 1.03;
 const NUDGE_SLOWER: f32 = 0.97;
 const MAX_CLOCK_SAMPLES: usize = 5;
 const MAX_SEED_TRACKS: usize = 50;
+/// Masters of one recording differ by seconds; a longer gap is another version, which could not play in step.
+const SAME_RECORDING_MS: u64 = 30_000;
 
 fn unix_now_ms() -> i64 {
     SystemTime::now()
@@ -829,30 +833,24 @@ impl HubJamService {
                 .iter()
                 .find(|(service, _)| service == active)
             && let Ok(Some(found)) = self.catalog.track(hint_key).await
+            // Another server of the same service can file a different song under the key.
+            && (self.catalog.keys_are_universal()
+                || matching::rank(&found.title, &found.artist, &track.title, &track.artist)
+                    .is_some())
         {
             return Some(found.id.key().into_owned());
         }
 
-        // Cross-service ISRC match first so different providers map to the exact master recording.
-        if !track.isrc.trim().is_empty() {
-            let isrc_query = track.isrc.trim().to_string();
-            if let Ok(results) = self.library.search(&isrc_query).await
+        let isrc = Some(track.isrc.trim().to_string()).filter(|isrc| !isrc.is_empty());
+        for query in isrc
+            .into_iter()
+            .chain(matching::queries(&track.artist, &track.title))
+        {
+            if let Ok(results) = self.library.search(&query).await
                 && let Some(best) = pick_best_track(&results.tracks, track)
             {
                 return Some(best);
             }
-        }
-
-        let query = format!("{} {}", track.artist, track.title)
-            .trim()
-            .to_string();
-        if query.is_empty() {
-            return None;
-        }
-        if let Ok(results) = self.library.search(&query).await
-            && let Some(best) = pick_best_track(&results.tracks, track)
-        {
-            return Some(best);
         }
         tracing::info!(
             title = %track.title,
@@ -952,34 +950,20 @@ fn pick_best_track(candidates: &[api::TrackInfo], target: &JamTrackInfo) -> Opti
     {
         return Some(exact.key.clone());
     }
-    let want_title = target.title.trim().to_ascii_lowercase();
-    let want_artist = target.artist.trim().to_ascii_lowercase();
     candidates
         .iter()
         .filter_map(|track| {
-            let mut score = 0i32;
-            let title = track.title.trim().to_ascii_lowercase();
-            let artist = track.artist.trim().to_ascii_lowercase();
-            if !want_title.is_empty() && title == want_title {
-                score += 4;
-            } else if !want_title.is_empty() && title.contains(&want_title) {
-                score += 2;
-            }
-            if !want_artist.is_empty() && artist == want_artist {
-                score += 4;
-            } else if !want_artist.is_empty() && artist.contains(&want_artist) {
-                score += 2;
-            }
-            if target.duration_ms > 0
-                && let Some(dur) = track.duration_ms
-                && dur.abs_diff(target.duration_ms) <= 5_000
-            {
-                score += 2;
-            }
-            (score >= 2).then_some((score, track.key.clone()))
+            let rank = matching::rank(&track.title, &track.artist, &target.title, &target.artist)?;
+            let off_by = match track.duration_ms {
+                Some(duration) if target.duration_ms > 0 => duration.abs_diff(target.duration_ms),
+                _ => 0,
+            };
+            let same_album = track.album.eq_ignore_ascii_case(target.album.trim());
+            (off_by <= SAME_RECORDING_MS)
+                .then_some(((Reverse(rank), !same_album, off_by), &track.key))
         })
-        .max_by_key(|(score, _)| *score)
-        .map(|(_, key)| key)
+        .min_by_key(|(order, _)| *order)
+        .map(|(_, key)| key.clone())
 }
 
 #[cfg(test)]
@@ -1040,6 +1024,61 @@ mod tests {
             drift_correction_action(9_000, 5_000),
             DriftAction::HardSeek(5_000)
         );
+    }
+
+    #[test]
+    fn a_jam_track_matches_the_song_or_holds() {
+        let wanted = JamTrackInfo {
+            title: "Long Player Two".into(),
+            artist: "Aurora Fixture".into(),
+            album: "Marathon".into(),
+            duration_ms: 200_000,
+            isrc: "USRC17607839".into(),
+            ..Default::default()
+        };
+        let row = |key: &str, title: &str, artist: &str, album: &str, duration_ms| api::TrackInfo {
+            key: key.into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            duration_ms: Some(duration_ms),
+            ..Default::default()
+        };
+        let strangers = [
+            row("lights", "Wizards In Winter", "christmas53142", "", 200_000),
+            row(
+                "sibling",
+                "Long Player One",
+                "Aurora Fixture",
+                "Marathon",
+                200_000,
+            ),
+            row(
+                "extended",
+                "Long Player Two",
+                "Aurora Fixture",
+                "Marathon",
+                400_000,
+            ),
+        ];
+        assert_eq!(pick_best_track(&strangers, &wanted), None);
+
+        let mut rows = strangers.to_vec();
+        rows.push(row(
+            "best-of",
+            "Long Player Two",
+            "Aurora Fixture",
+            "Best Of",
+            200_000,
+        ));
+        rows.push(row(
+            "same",
+            "Long Player Two",
+            "Aurora Fixture",
+            "Marathon",
+            201_000,
+        ));
+        assert_eq!(pick_best_track(&rows, &wanted), Some("same".into()));
     }
 
     #[derive(Default)]
