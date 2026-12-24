@@ -9,7 +9,7 @@ QtObject {
     property bool busy: false
     signal editRequested(string themeId)
 
-    function edit(edits, done) {
+    function edit(edits, done, fail) {
         if (busy || locked) return
         busy = true
         Api.call("EditConfig", { edits }, report => {
@@ -17,7 +17,9 @@ QtObject {
             if (report.view) Store.configView = report.view
             const failure = (report.outcomes || []).find(result => result.applied === undefined)
             if (failure) {
-                Store.raise(failure.invalid?.reason || Api.t("error_setting_locked"), "NOTICE_LEVEL_ERROR")
+                const reason = failure.invalid?.reason || Api.t("error_setting_locked")
+                Store.raise(reason, "NOTICE_LEVEL_ERROR")
+                if (fail) fail(reason)
                 return
             }
             if (edits.some(item => !!item.theme)) UiPrefs.set("themeSource", "palette")
@@ -25,11 +27,12 @@ QtObject {
         }, error => {
             busy = false
             Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+            if (fail) fail(error.message)
         })
     }
 
-    function save(id, name, vars, done) {
-        edit([{customThemes:{put:{name:id, theme:{name,vars}}}}, {theme:id}], done)
+    function save(id, name, vars, done, fail) {
+        edit([{customThemes:{put:{name:id, theme:{name,vars}}}}, {theme:id}], done, fail)
     }
     function apply(id) { edit([{theme:id}]) }
     function remove(id, done) {

@@ -123,6 +123,8 @@ TestCase {
         Daemon.themeFile = '{"name":"oops","vars":{"bg":"#fff"}}'
         draft.importFrom("saved")
         compare(Store.notice,"theme_import_failed")
+        verify(draft.failed)
+        compare(draft.status,"theme_import_failed")
         compare(draft.name,"Blue/White")
         draft.duplicate()
         compare(draft.name,"theme_copy_of")

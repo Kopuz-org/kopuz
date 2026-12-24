@@ -15,6 +15,15 @@ QtObject {
     property bool preview: false
     property bool missingName: false
     property int revision: 0
+    // Toasts open behind the editor, so it repeats its own.
+    property string status: ""
+    property bool failed: false
+    function report(text, error = false) {
+        status = text
+        failed = error
+        Store.raise(text, error ? "NOTICE_LEVEL_ERROR" : "NOTICE_LEVEL_INFO")
+    }
+    onRevisionChanged: status = ""
     property var cover: null
     property bool opened: false
     readonly property var artwork: opened ? Store.track?.artwork : null
@@ -98,7 +107,11 @@ QtObject {
             draft.selected = id
             draft.baselineName = title
             draft.baseline = values
-            Store.raise(Api.t("setting_saved"))
+            draft.report(Api.t("setting_saved"))
+        }, reason => {
+            if (!draft) return
+            draft.status = reason
+            draft.failed = true
         })
     }
     function remove() {
@@ -112,7 +125,7 @@ QtObject {
 
     function generate(value, fromArtwork) {
         const result = value && Daemon.themePalette(value,dark,fromArtwork)
-        if (!result) { Store.raise(Api.t("theme_image_failed"),"NOTICE_LEVEL_ERROR"); return }
+        if (!result) { report(Api.t("theme_image_failed"), true); return }
         const original = seed
         colors(JSON.parse(result))
         if (!fromArtwork) seed = original
@@ -127,8 +140,7 @@ QtObject {
 
     function exportTo(path) {
         const error = Daemon.writeText(path,JSON.stringify({name:name.trim(),vars},null,2))
-        if (error) Store.raise(error,"NOTICE_LEVEL_ERROR")
-        else Store.raise(Api.t("theme_exported"))
+        report(error || Api.t("theme_exported"), !!error)
     }
     function importFrom(path) {
         try {
@@ -137,7 +149,7 @@ QtObject {
                 typeof item.vars?.[key] === "string" && !!hex(item.vars[key]))) throw new Error(Api.t("color_invalid"))
             discardThen(() => draft.startNew(item.name,item.vars))
         } catch (error) {
-            Store.raise(Api.t("theme_import_failed",{error:error.message}),"NOTICE_LEVEL_ERROR")
+            report(Api.t("theme_import_failed",{error:error.message}), true)
         }
     }
 }

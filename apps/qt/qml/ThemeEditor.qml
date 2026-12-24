@@ -37,10 +37,10 @@ Dialog {
         Api.call("SubmitCommunityTheme",{name:draft.name.trim(),author:author.text.trim(),
             description:about.text.trim(),vars:draft.vars}, () => {
                 publishing = false
-                Store.raise(Api.t("theme_share_published"))
+                draft.report(Api.t("theme_share_published"))
             }, error => {
                 publishing = false
-                Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+                draft.report(error.message, true)
             })
     }
     ThemeDraft { id: draft; opened: editor.opened }
@@ -285,6 +285,18 @@ Dialog {
         }
     }
     actions: [
+        AppText {
+            objectName: "themeStatus"
+            visible: draft.status.length > 0
+            height: Math.max(implicitHeight, Theme.toolbarButton)
+            width: Math.min(implicitWidth, editor.availableWidth)
+            verticalAlignment: Text.AlignVCenter
+            text: draft.status
+            color: draft.failed ? Theme.error : Theme.m3onSurfaceVariant
+            wrapMode: Text.Wrap
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+        },
         TextButton { kind: "text"; text: Api.t("close"); disabled: ThemeLibrary.busy; onClicked: editor.leave() },
         TextButton { kind: "tonal"; text: Api.t("theme_reset"); visible: draft.dirty; onClicked: draft.reset() },
         TextButton {
