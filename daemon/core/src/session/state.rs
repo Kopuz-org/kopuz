@@ -122,8 +122,31 @@ impl Session {
         self.sources.active_service() != Some(config::MusicService::AudioCd)
             && self.settings.playback.crossfade_seconds > 0
             && !self.joins_album(next)
+            && !(self.holds_hardware() && self.needs_own_stream(next))
             && self.phase == ApiPhase::Playing
             && self.player.can_resume()
+    }
+
+    /// The output plays through a device held alone now, not merely as the setting asks.
+    fn holds_hardware(&self) -> bool {
+        self.player
+            .signal_path()
+            .is_some_and(|path| path.output_mode.is_exclusive())
+    }
+
+    /// Whether `next` would lose its native rate or low bits on the current track's stream.
+    fn needs_own_stream(&self, next: Option<&reader::Track>) -> bool {
+        let (Some(current), Some(next)) = (self.model.current_track(), next) else {
+            return false;
+        };
+        // When matching per-track native sample rates, let the DAC reopen at
+        // the incoming track's rate instead of resampling it onto the outgoing rate.
+        let other_rate = current.khz > 0 && next.khz > 0 && current.khz != next.khz;
+        // An exclusive stream opened for 16-bit samples would cut a deeper track's low bits.
+        let deeper = self.settings.playback.exclusive_output
+            && current.bit_depth > 0
+            && next.bit_depth > current.bit_depth;
+        other_rate || deeper
     }
 
     /// A smart crossfade fades in music, not the dead air a track may open with.
@@ -137,28 +160,10 @@ impl Session {
     }
 
     pub(super) fn should_play_gapless(&self, next: Option<&reader::Track>) -> bool {
-        if self.settings.playback.exclusive_output
-            || self.settings.playback.sample_rate_mode == config::SampleRateMode::Source
-        {
-            // When matching per-track native sample rates, let the DAC reopen at
-            // the incoming track's rate instead of resampling it onto the outgoing rate.
-            if let (Some(current), Some(next)) = (self.model.current_track(), next)
-                && current.khz > 0
-                && next.khz > 0
-                && current.khz != next.khz
-            {
-                return false;
-            }
-            // An exclusive stream opened for 16-bit samples would cut a deeper track's low bits.
-            if self.settings.playback.exclusive_output
-                && let (Some(current), Some(next)) = (self.model.current_track(), next)
-                && current.bit_depth > 0
-                && next.bit_depth > current.bit_depth
-            {
-                return false;
-            }
-        }
-        (self.settings.playback.crossfade_seconds == 0 || self.joins_album(next))
+        let native = self.settings.playback.exclusive_output
+            || self.settings.playback.sample_rate_mode == config::SampleRateMode::Source;
+        !(native && self.needs_own_stream(next))
+            && (self.settings.playback.crossfade_seconds == 0 || self.joins_album(next))
             && self.phase == ApiPhase::Playing
             && self.player.can_resume()
     }

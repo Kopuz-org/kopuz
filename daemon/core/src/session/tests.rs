@@ -24,6 +24,7 @@ struct FakeSinkState {
     config: Option<SinkConfig>,
     playing: bool,
     pause_calls: usize,
+    mode: player::OutputMode,
 }
 
 #[derive(Clone, Default)]
@@ -50,10 +51,12 @@ struct FakeSink(FakeSinkHandle);
 
 impl AudioSink for FakeSink {
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
-        Ok(SinkConfig::basic(
+        let mut config = SinkConfig::basic(
             TEST_CONFIG.channels,
             desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
-        ))
+        );
+        config.mode = self.0.0.lock().expect("sink lock").mode;
+        Ok(config)
     }
 
     fn open(
@@ -61,12 +64,13 @@ impl AudioSink for FakeSink {
         _desired_sample_rate: Option<u32>,
         make_callback: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
-        let callback = make_callback(TEST_CONFIG);
         let mut state = self.0.0.lock().expect("sink lock");
-        state.callback = Some(callback);
-        state.config = Some(TEST_CONFIG);
+        let mut config = TEST_CONFIG;
+        config.mode = state.mode;
+        state.callback = Some(make_callback(config));
+        state.config = Some(config);
         state.playing = true;
-        Ok(TEST_CONFIG)
+        Ok(config)
     }
 
     fn config(&self) -> Option<SinkConfig> {
@@ -179,7 +183,7 @@ fn test_track(key: &String) -> Track {
         artist: String::new(),
         album: String::new(),
         duration,
-        khz: 44,
+        khz: if key.contains("hires") { 96 } else { 44 },
         bitrate: 320,
         bit_depth: 0,
         bpm: None,
@@ -1215,6 +1219,33 @@ async fn queue_titles(api: &LocalApi) -> Vec<String> {
         .into_iter()
         .map(|item| item.track.title)
         .collect()
+}
+
+/// A fade keeps the live stream, which would hold the next track at this one's rate.
+#[tokio::test]
+async fn an_exclusive_output_fades_only_between_equal_rates() {
+    for (next, mode, fades) in [
+        ("hires-1", player::OutputMode::AlsaHardware, false),
+        ("track-1", player::OutputMode::AlsaHardware, true),
+        ("hires-1", player::OutputMode::Shared, true),
+    ] {
+        let harness = harness(|config| config.playback.crossfade_seconds = 1);
+        harness.sink.0.lock().expect("sink lock").mode = mode;
+        harness
+            .api
+            .set_queue(replace(&["track-0", next]))
+            .await
+            .expect("set queue");
+        let faded = std::cell::Cell::new(false);
+        drive_until(&harness, "the next track", |state| {
+            faded.set(faded.get() || state.fading.is_some());
+            state.queue.index == Some(1)
+                && state.fading.is_none()
+                && matches!(state.intent, Intent::Committed { .. })
+        })
+        .await;
+        assert_eq!(faded.get(), fades, "{next} on {mode:?}");
+    }
 }
 
 #[tokio::test]
