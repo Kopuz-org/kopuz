@@ -91,7 +91,7 @@ Item {
             Nav.shortcutQuery = entry.shortcutQuery
             Nav.shortcutEditorRequested()
         } else if (entry.target)
-            pages.itemAt(categories.indexOf(entry.section)).item.reveal(entry.target)
+            pages.itemAt(categories.findIndex(item => item.id === entry.section.id)).item.reveal(entry.target)
     }
 
     EmptyState {
