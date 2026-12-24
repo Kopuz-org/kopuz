@@ -616,6 +616,7 @@ message SignalPath {
   string output_device = 11;
   OutputMode output_mode = 12;
   uint32 output_sample_rate = 13;
+  uint32 output_channels = 18;
   optional uint32 output_bit_depth = 14;
   string output_format = 15;
   uint32 buffer_frames = 16;

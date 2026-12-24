@@ -162,10 +162,31 @@ pub struct SignalPath {
     pub output_device: String,
     pub output_mode: OutputMode,
     pub output_sample_rate: u32,
+    pub output_channels: u32,
     pub output_bit_depth: Option<u32>,
     pub output_format: String,
     pub buffer_frames: u32,
     pub bit_perfect: bool,
+}
+
+impl SignalPath {
+    /// Whether a lossless source reaches the output whole: no channel or low
+    /// bit of it dropped, and nothing reshaping it on the way but the volume.
+    pub fn is_lossless(&self) -> bool {
+        let codec = self.source_codec.to_ascii_uppercase();
+        let lossless_codec = matches!(
+            codec.as_str(),
+            "FLAC" | "ALAC" | "PCM" | "WAV" | "AIFF" | "DSD" | "WAVPACK" | "APE"
+        );
+        lossless_codec
+            && self.source_channels <= self.output_channels
+            && self.source_bit_depth.unwrap_or(16) <= self.output_bit_depth.unwrap_or(32)
+            && self.resampled_to.is_none()
+            && !self.eq_active
+            && self.replay_gain_db.is_none()
+            && self.channel_mode == config::ChannelMode::Stereo
+            && (self.speed - 1.0).abs() < 1e-3
+    }
 }
 
 /// The device the daemon's own player sends audio to now.
@@ -277,4 +298,38 @@ pub struct VideoChunk {
     /// The whole stream's length, when the source says.
     pub total: Option<u64>,
     pub bytes: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SignalPath;
+
+    #[test]
+    fn a_path_that_drops_channels_or_bits_is_not_lossless() {
+        let whole = SignalPath {
+            source_codec: "FLAC".into(),
+            source_bit_depth: Some(24),
+            source_channels: 2,
+            output_channels: 2,
+            output_bit_depth: Some(32),
+            speed: 1.0,
+            ..Default::default()
+        };
+        assert!(whole.is_lossless());
+        let surround = SignalPath {
+            source_channels: 6,
+            ..whole.clone()
+        };
+        assert!(!surround.is_lossless());
+        let shallow = SignalPath {
+            output_bit_depth: Some(16),
+            ..whole.clone()
+        };
+        assert!(!shallow.is_lossless());
+        let lossy = SignalPath {
+            source_codec: "HE-AAC".into(),
+            ..whole
+        };
+        assert!(!lossy.is_lossless());
+    }
 }

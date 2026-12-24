@@ -1964,6 +1964,7 @@ impl Actor {
                         .unwrap_or_default(),
                     output_mode: config.map(|c| c.mode).unwrap_or_default(),
                     output_sample_rate: sample_rate,
+                    output_channels: channels,
                     output_bit_depth: config.and_then(|c| c.bit_depth),
                     output_format: config
                         .map(|c| c.sample_format.to_string())

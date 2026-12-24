@@ -159,6 +159,7 @@ pub(crate) fn signal_path(path: player::SignalPath) -> api::SignalPath {
         output_device: path.output_device,
         output_mode: output_mode(path.output_mode),
         output_sample_rate: path.output_sample_rate,
+        output_channels: path.output_channels,
         output_bit_depth: path.output_bit_depth,
         output_format: path.output_format,
         buffer_frames: path.buffer_frames,

@@ -89,6 +89,7 @@ pub(super) fn sample_state() -> api::PlayerState {
             output_device: "USB DAC".into(),
             output_mode: api::OutputMode::AlsaHardware,
             output_sample_rate: 96_000,
+            output_channels: 2,
             output_bit_depth: Some(24),
             output_format: "S24".into(),
             buffer_frames: 512,

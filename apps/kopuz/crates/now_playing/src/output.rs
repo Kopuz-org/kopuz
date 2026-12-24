@@ -202,24 +202,12 @@ fn leaves_by_name(changed: bool, elsewhere: bool) -> bool {
     elsewhere && !changed
 }
 
-fn is_lossless_codec(codec: &str) -> bool {
-    matches!(
-        codec.to_ascii_uppercase().as_str(),
-        "FLAC" | "ALAC" | "PCM" | "WAV" | "AIFF" | "DSD" | "WAVPACK" | "APE"
-    )
-}
-
 fn signal_path_badge(path: &SignalPath, cx: &App) -> impl IntoElement {
     let fg = cx.theme().foreground;
     let muted = cx.theme().muted_foreground;
     let border = cx.theme().border;
     let surface = cx.theme().muted;
-    let lossless = is_lossless_codec(&path.source_codec)
-        && path.resampled_to.is_none()
-        && !path.eq_active
-        && path.replay_gain_db.is_none()
-        && path.channel_mode == config::ChannelMode::Stereo
-        && (path.speed - 1.0).abs() < 1e-3;
+    let lossless = path.is_lossless();
     let badge_color = if path.bit_perfect {
         cx.theme().success
     } else if lossless {
