@@ -148,8 +148,8 @@ Popup {
     function rank(items) {
         if (!needle)
             return items
-        return items.map(item => Object.assign({}, item, { rank: score(item.label, needle) }))
-            .filter(item => item.rank !== null).sort((a, b) => b.rank - a.rank || a.label.length - b.label.length)
+        return items.map((item, at) => Object.assign({}, item, { rank: score(item.label, needle), at }))
+            .filter(item => item.rank !== null).sort((a, b) => b.rank - a.rank || a.label.length - b.label.length || a.at - b.at)
     }
 
     function playHit(tracks, index, kind) {
@@ -199,8 +199,10 @@ Popup {
             return out
         }
         const all = !mode
+        // Qt's sort is not stable, so ties fall back to the declared order.
         const commands = Commands.list.filter(command => command.palette !== false && Commands.applies(command))
-            .sort((a, b) => Commands.groupIndex(a) - Commands.groupIndex(b))
+            .map((command, at) => ({ command, at, group: Commands.groupIndex(command) }))
+            .sort((a, b) => a.group - b.group || a.at - b.at).map(item => item.command)
             .map(command => ({ label: command.dynamicLabel ? command.dynamicLabel() : command.label, detail: command.group, icon: command.icon,
                 hint: command.keys.length ? Commands.keyLabel(command.keys[0]) : "", run: command.run, key: "c:" + command.id }))
         for (const source of Commands.switchable)
@@ -398,6 +400,7 @@ Popup {
                 UiPrefs.set("recentActions", [key].concat(older).slice(0, UiPrefs.values.recents))
             }
         }
+        Nav.menuPoint = field.mapToItem(null, Api.rtl ? field.width : 0, field.height)
         close()
         Qt.callLater(row.run)
     }
@@ -535,8 +538,11 @@ Popup {
             AppText {
                 anchors.left: parent.left
                 anchors.leftMargin: 18
+                anchors.right: parent.right
+                anchors.rightMargin: row.busy ? 48 : 18
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 4
+                elide: Text.ElideRight
                 text: row.head
                 color: Theme.primaryText
                 font.pixelSize: Theme.font.small
