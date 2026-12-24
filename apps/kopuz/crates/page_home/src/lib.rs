@@ -547,7 +547,7 @@ impl Render for Home {
                     };
                     Some(match editing {
                         true => build(window, cx),
-                        false => windowed.section(shelf.name, window, |window| build(window, cx)),
+                        false => windowed.section(shelf.name, window, cx, build),
                     })
                 }
             };

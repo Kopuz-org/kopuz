@@ -10,7 +10,8 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, IntoElement as _, ParentElement as _, Pixels, ScrollDelta,
+    AnyElement, App, Bounds, Context, Element, ElementId, FocusHandle, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, ScrollDelta,
     ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, UniformListScrollHandle, Window,
     div, point, px,
 };
@@ -350,11 +351,72 @@ fn is_offscreen(entry: Measured, viewport_height: Pixels) -> bool {
             || entry.bounds.top() > viewport_height * (1. + REACH))
 }
 
-/// A long page's sections, each built only near the viewport: one farther than [`REACH`] away
-/// stands in as an empty box of the size it last had, so a scroll lays out what can be seen
-/// rather than everything the page has loaded.
+/// A built section that can say whether focus is inside it; `track_focus` would also take its clicks.
+struct FocusScope {
+    focus: FocusHandle,
+    child: AnyElement,
+}
+
+impl IntoElement for FocusScope {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for FocusScope {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.set_focus_handle(&self.focus, cx);
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+/// A long page's sections, each built only near the viewport or while it holds focus: any other
+/// farther than [`REACH`] away stands in as an empty box of the size it last had, so a scroll lays
+/// out what can be seen rather than everything the page has loaded.
 #[derive(Clone, Default)]
-pub struct Windowed(Rc<RefCell<HashMap<SharedString, Measured>>>);
+pub struct Windowed(Rc<RefCell<HashMap<SharedString, (FocusHandle, Measured)>>>);
 
 impl Windowed {
     /// Drop cached heights when section contents or layout rules change.
@@ -368,21 +430,26 @@ impl Windowed {
     }
 
     /// `build`'s section under `key`, or its stand-in while it is out of reach.
-    pub fn section(
+    pub fn section<T: 'static>(
         &self,
         key: impl Into<SharedString>,
         window: &mut Window,
-        build: impl FnOnce(&mut Window) -> AnyElement,
+        cx: &mut Context<T>,
+        build: impl FnOnce(&mut Window, &mut Context<T>) -> AnyElement,
     ) -> AnyElement {
         let key = key.into();
         let height = window.viewport_size().height;
-        let placeholder = self
-            .0
-            .borrow()
-            .get(&key)
-            .copied()
-            .filter(|entry| is_offscreen(*entry, height));
-        let content = placeholder.is_none().then(|| build(window));
+        let (focus, measured) = match self.0.borrow().get(&key).cloned() {
+            Some((focus, measured)) => (focus, Some(measured)),
+            None => (cx.focus_handle(), None),
+        };
+        // A section's focus handles live in its element state, which goes when it is not built.
+        let placeholder = measured
+            .filter(|entry| is_offscreen(*entry, height) && !focus.contains_focused(window, cx));
+        let content = placeholder.is_none().then(|| FocusScope {
+            focus: focus.clone(),
+            child: build(window, cx),
+        });
         let drawn = self.0.clone();
         div()
             .w_full()
@@ -398,7 +465,7 @@ impl Windowed {
                 if placeholder.is_some() && !is_offscreen(entry, height) {
                     window.request_animation_frame();
                 }
-                drawn.borrow_mut().insert(key, entry);
+                drawn.borrow_mut().insert(key, (focus, entry));
             })
             .when_some(placeholder, |section, entry| {
                 section.h(entry.bounds.size.height)
@@ -484,20 +551,17 @@ mod tests {
         assert!(!is_offscreen(near_edge, px(900.)));
     }
 
-    /// Sections of the given heights in screens.
+    /// Sections of the given heights in screens, the first of them holding `focus`.
     struct Page {
         windowed: Windowed,
         scroll: ScrollHandle,
+        focus: FocusHandle,
         screens: Vec<f32>,
         built: Vec<usize>,
     }
 
     impl gpui_kit::Render for Page {
-        fn render(
-            &mut self,
-            window: &mut Window,
-            _: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
             let screen = window.viewport_size().height;
             self.built.clear();
@@ -505,9 +569,12 @@ mod tests {
             let mut sections = Vec::new();
             for (index, screens) in self.screens.clone().into_iter().enumerate() {
                 let key = format!("section-{index}");
-                sections.push(windowed.section(key, window, |_| {
+                sections.push(windowed.section(key, window, cx, |_, _| {
                     self.built.push(index);
-                    div().h(screen * screens).into_any_element()
+                    div()
+                        .h(screen * screens)
+                        .when(index == 0, |section| section.track_focus(&self.focus))
+                        .into_any_element()
                 }));
             }
             div()
@@ -523,9 +590,10 @@ mod tests {
 
     fn page(screens: &[f32], cx: &mut gpui_kit::TestAppContext) -> gpui_kit::WindowHandle<Page> {
         let screens = screens.to_vec();
-        cx.add_window(|_, _| Page {
+        cx.add_window(|_, cx| Page {
             windowed: Windowed::default(),
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
             screens,
             built: Vec::new(),
         })
@@ -566,6 +634,24 @@ mod tests {
         let (_, asked) = frame(page, 6., cx);
         assert!(asked > 0);
         assert_eq!(frame(page, 6., cx), (vec![5, 6, 7], 0));
+        assert_eq!(frame(page, 6., cx), (vec![5, 6, 7], 0));
+    }
+
+    #[gpui_kit::test]
+    fn a_section_holding_focus_stays_built_off_screen(cx: &mut gpui_kit::TestAppContext) {
+        let page = page(&[1.; 10], cx);
+        frame(page, 0., cx);
+        cx.update_window(page.into(), |root, window, cx| {
+            let view = root.downcast::<Page>().expect("the page is the root");
+            view.read(cx).focus.clone().focus(window, cx);
+        })
+        .expect("the window is open");
+        frame(page, 0., cx);
+        frame(page, 6., cx);
+        assert_eq!(frame(page, 6., cx), (vec![0, 5, 6, 7], 0));
+        cx.update_window(page.into(), |_, window, cx| window.blur(cx))
+            .expect("the window is open");
+        frame(page, 6., cx);
         assert_eq!(frame(page, 6., cx), (vec![5, 6, 7], 0));
     }
 }

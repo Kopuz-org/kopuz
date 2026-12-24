@@ -895,7 +895,8 @@ impl Render for Shelves {
                 continue;
             }
             let key = self.views[index].key.clone();
-            sections.push(windowed.section(key, window, |_| self.section(index, narrow, cx)));
+            sections
+                .push(windowed.section(key, window, cx, |_, cx| self.section(index, narrow, cx)));
         }
         v_flex()
             .relative()
