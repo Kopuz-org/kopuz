@@ -14,6 +14,8 @@ ColumnLayout {
     Accessible.name: [title, detail].filter(Boolean).join(". ")
     spacing: Theme.spacing.smaller
     width: Math.max(0, Math.min(420, parent ? parent.width - 48 : 420))
+    Layout.fillWidth: false
+    Layout.preferredWidth: Math.max(0, Math.min(420, parent ? parent.width - 48 : 420))
 
     Rectangle {
         Layout.alignment: Qt.AlignHCenter

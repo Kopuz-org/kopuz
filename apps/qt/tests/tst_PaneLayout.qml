@@ -52,6 +52,18 @@ TestCase {
         tryVerify(() => !queue.visible && page.visible && page.width >= Theme.minimumPageWidth)
     }
 
+    function test_sideSwap() {
+        const view = createTemporaryObject(shell, test)
+        const queue = findChild(view.contentItem, "dockSurface.queue")
+        UiPrefs.set("queueSide", "left")
+        Nav.pane = "queue"
+        tryVerify(() => queue.visible && queue.width >= 280)
+        Nav.nowPlaying = true
+        wait(50)
+        Nav.nowPlaying = false
+        tryCompare(Nav, "floatingInset", 0)
+    }
+
     function test_supportingPane_data() {
         return [{ tag: "kopuz" }, { tag: "material" }]
     }

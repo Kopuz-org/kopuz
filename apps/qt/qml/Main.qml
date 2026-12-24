@@ -1268,12 +1268,11 @@ ApplicationWindow {
         parent: scene
         scale: window.uiScale
         transformOrigin: Nav.nowPlaying ? Item.Top : Item.Bottom
-        anchors.top: Nav.nowPlaying ? parent.top : undefined
-        anchors.topMargin: Theme.spacing.larger
+        // Swapping top and bottom anchors sets both for a moment, which stretches the column for good.
+        y: Nav.nowPlaying ? Theme.spacing.larger
             + (window.topPlayer && Store.config.fullscreenUsePlayerBar ? full.anchors.topMargin
                 : window.trafficLights > 0 ? window.titlebarHeight : 0)
-        anchors.bottom: Nav.nowPlaying ? undefined : parent.bottom
-        anchors.bottomMargin: window.bottomInset + Theme.spacing.larger + window.floatingInset * window.uiScale
+            : parent.height - height - window.bottomInset - Theme.spacing.larger - window.floatingInset * window.uiScale
         anchors.horizontalCenter: parent.horizontalCenter
         z: 20
     }

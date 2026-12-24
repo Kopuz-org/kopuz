@@ -30,8 +30,8 @@ PaneSlot {
         visible: side.standalone ? side.open : side.visible
         z: side.standalone ? 5 : 0
         width: side.paneWidth
-        anchors.left: side.onLeft ? parent.left : undefined
-        anchors.right: side.onLeft ? undefined : parent.right
+        // Swapping left and right anchors sets both for a moment, which overwrites the width for good.
+        x: side.onLeft ? 0 : parent.width - width
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         objectName: "dockSurface." + side.kind
@@ -77,8 +77,7 @@ PaneSlot {
         id: drag
         enabled: !UiPrefs.locked(side.preference)
         objectName: "resize." + side.kind
-        anchors.left: side.onLeft ? undefined : parent.left
-        anchors.right: side.onLeft ? parent.right : undefined
+        x: side.onLeft ? parent.width - width : 0
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: side.gutter
