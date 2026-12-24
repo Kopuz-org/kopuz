@@ -351,9 +351,9 @@ impl PlexClient {
             artist: artist.clone(),
             album,
             duration,
-            khz: 44_100,
+            khz: 0,
             bitrate,
-            bit_depth: 16,
+            bit_depth: 0,
             bpm: None,
             track_number: item.get("index").and_then(Value::as_u64).map(|n| n as u32),
             disc_number: item
