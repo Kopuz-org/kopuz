@@ -372,14 +372,9 @@ fn run(
     };
     let seekable = source.is_seekable();
 
-    let mut read_failure = Arc::default();
-    let (probe_source, reclaim) = if seekable {
-        let (wrapped, handle) = ReclaimableSource::new(source);
-        read_failure = Arc::clone(&wrapped.read_failure);
-        (Box::new(wrapped) as Box<dyn MediaSource>, Some(handle))
-    } else {
-        (source, None)
-    };
+    let (wrapped, handle) = ReclaimableSource::new(source);
+    let read_failure = Arc::clone(&wrapped.read_failure);
+    let reclaim = seekable.then_some(handle);
 
     let undecodable = |message: String| Failure {
         kind: read_failure
@@ -389,7 +384,7 @@ fn run(
             .unwrap_or(FailureKind::Undecodable),
         message,
     };
-    let opened = match probe_and_open(probe_source, &hint) {
+    let opened = match probe_and_open(Box::new(wrapped), &hint) {
         Ok(opened) => opened,
         Err(primary_err) => {
             if !primary_err.try_ffmpeg {

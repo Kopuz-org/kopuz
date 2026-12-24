@@ -1651,10 +1651,13 @@ fn a_source_is_undecodable_by_its_bytes_and_not_by_a_read_that_failed() {
         ))
     });
     let dropped: SourceFactory = Box::new(|| Ok(crate::decoder::from_stream(Dropped)));
+    let live: SourceFactory =
+        Box::new(|| Ok(crate::decoder::from_stream_with_hint(Dropped, "mp3")));
     for (factory, expected) in [
         (garbage, super::FailureKind::Undecodable),
         (empty, super::FailureKind::Undecodable),
         (dropped, super::FailureKind::Unreachable),
+        (live, super::FailureKind::Unreachable),
     ] {
         let result = try_load_with(
             &engine,
