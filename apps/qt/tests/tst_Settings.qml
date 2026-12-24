@@ -14,6 +14,29 @@ TestCase {
     Component { id: choice; SettingChoice { width: 720; setting: "test"; options: [{value:1,label:"First"}] } }
     Component { id: slider; SettingSlider { width: 720; value: 0.1; from:0; to:0.5; step:0.01; setting:"volumeScrollStep"; onCommitted: next => Store.queueSetting(setting, next) } }
     SignalSpy { id: prompt; target: Nav; signalName: "promptRequested" }
+    Component { id: integration; IntegrationCard { width: 600 } }
+    function test_integration_switch() {
+        const field = (key, tag, value) => ({ key, value, kind: { tag }, label: { value: key } })
+        const card = createTemporaryObject(integration, test, { integration: { id: "x",
+            fields: [field("on", "FIELD_KIND_TAG_TOGGLE", "false"), field("host", "FIELD_KIND_TAG_TEXT", "a")] } })
+        const calls = () => Api.waiting.filter(call => call.name === "SetIntegrationSettings")
+        Api.waiting = []
+        card.commit("on", "true")
+        compare(calls().length, 1)
+        compare(calls()[0].request.values, [{ key: "on", value: "true" }])
+        card.stage("host", "b")
+        calls()[0].done({ fields: [field("on", "FIELD_KIND_TAG_TOGGLE", "true"), field("host", "FIELD_KIND_TAG_TEXT", "a")] })
+        compare(card.answers.on, "true")
+        compare(card.answers.host, "b")
+        verify(card.dirty)
+        card.commit("on", "false")
+        compare(calls().length, 1)
+        card.answers = card.saved
+        card.commit("on", "false")
+        calls()[1].fail({ message: "Refused" })
+        compare(card.answers.on, "true")
+        compare(Store.notice, "Refused")
+    }
     function init() {
         UiPrefs.load([])
         Store.configView = {config:{reduceAnimations:true, language:"auto", syncIntervalMinutes:90}}

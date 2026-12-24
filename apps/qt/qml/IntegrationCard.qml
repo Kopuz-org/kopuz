@@ -16,9 +16,41 @@ SettingsCard {
     readonly property bool dirty: !Api.sameAnswers(answers, saved)
     signal changed
 
+    property string shownId: integration.id || ""
     onIntegrationChanged: {
-        saved = Api.formAnswers(integration.fields)
-        answers = saved
+        const same = shownId === integration.id
+        shownId = integration.id || ""
+        adopt(integration.fields, same)
+    }
+    // Keeps what is typed but not saved yet.
+    function adopt(fields, keep) {
+        const next = Api.formAnswers(fields)
+        const drafts = {}
+        if (keep) for (const key in answers)
+            if (answers[key] !== saved[key]) drafts[key] = answers[key]
+        saved = next
+        answers = Object.assign({}, next, drafts)
+    }
+
+    property int edits: 0
+    function commit(key, value) {
+        const wasDirty = dirty
+        stage(key, value)
+        const field = integration.fields.find(item => item.key === key)
+        // A switch may need the fields still being filled in, so it waits for their Save.
+        if (wasDirty || !["FIELD_KIND_TAG_TOGGLE", "FIELD_KIND_TAG_CHOICE", "FIELD_KIND_TAG_RADIO"].includes(field?.kind?.tag)
+                || field.kind.custom)
+            return
+        const mine = ++edits
+        Api.call("SetIntegrationSettings", { id: integration.id, values: [{ key, value }] }, reply => {
+            if (!card || mine !== card.edits) return
+            card.stage(key, card.saved[key])
+            card.adopt(reply.fields || card.integration.fields, true)
+            card.changed()
+        }, error => {
+            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+            if (card && mine === card.edits) card.stage(key, card.saved[key])
+        })
     }
 
     function run(name, request) {
@@ -111,7 +143,7 @@ SettingsCard {
             savedSecret: !!card.integration.configured || field.placeholder?.value === "secret_saved"
             value: card.answers[modelData] || ""
             onDrafted: value => card.stage(modelData, value)
-            onChanged: value => card.stage(modelData, value)
+            onChanged: value => card.commit(modelData, value)
         }
     }
 
