@@ -23,8 +23,21 @@ Item {
         observe(visible)
         if (visible) Qt.callLater(follow)
     }
-    Component.onCompleted: observe(visible)
+    Component.onCompleted: {
+        sync()
+        observe(visible)
+    }
     Component.onDestruction: observe(false)
+    // A new model sends the list back to the top, and the next click to another song.
+    onEntriesChanged: sync()
+    function sync() {
+        const y = list.contentY - list.originY
+        const at = Math.max(0, list.currentIndex)
+        list.model = entries
+        list.forceLayout()
+        list.currentIndex = Math.min(at, list.count - 1)
+        list.contentY = list.originY + Math.max(0, Math.min(y, list.contentHeight + list.bottomMargin - list.height))
+    }
     onCurrentChanged: Qt.callLater(follow)
     onSectionsChanged: Qt.callLater(follow)
     onTotalChanged: Qt.callLater(follow)
@@ -93,7 +106,8 @@ Item {
             edits.push({ label: Api.t("move_up"), icon: "arrow_up", action: () => queuePane.move(at, at - 1) })
         if (at + 1 < total)
             edits.push({ label: Api.t("move_down"), icon: "arrow_down", action: () => queuePane.move(at, at + 1) })
-        edits.push({ label: Api.t("remove_from_queue"), icon: "remove", action: () => QueueState.remove(at) })
+        if (at !== current)
+            edits.push({ label: Api.t("remove_from_queue"), icon: "remove", action: () => QueueState.remove(at) })
         return entries.concat([{ divider: true }], edits)
     }
 
@@ -170,7 +184,6 @@ Item {
             objectName: "queueList"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            model: queuePane.entries
             clip: true
             spacing: Theme.unit / 2
             bottomMargin: contentHeight > height ? Theme.spacing.large : 0

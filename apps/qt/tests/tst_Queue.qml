@@ -126,10 +126,27 @@ TestCase {
         keyClick(Qt.Key_Return)
         compare(last().request.jump.index, 2)
         last().done({})
+        const before = Api.waiting.length
         keyClick(Qt.Key_Backspace)
-        compare(last().request.remove.index, 2)
+        compare(Api.waiting.length, before)
+        keyClick(Qt.Key_Up)
+        keyClick(Qt.Key_Backspace)
+        compare(last().request.remove.index, 1)
         last().done({})
         compare(pane.total, 2)
+    }
+    function test_keeps_place() {
+        const pane = createTemporaryObject(queue, test)
+        answer(Array.from({ length: 80 }, (_, at) => ({ key: "k" + at, title: "Song " + at, durationMs: 1000 })))
+        waitForRendering(pane)
+        const list = findChild(pane, "queueList")
+        pane.following = false
+        list.currentIndex = 30
+        list.contentY = 1500
+        QueueState.remove(31)
+        compare(list.contentY, 1500)
+        compare(list.currentIndex, 30)
+        compare(pane.total, 79)
     }
     function test_reorder() {
         const pane = filled()

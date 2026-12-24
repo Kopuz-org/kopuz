@@ -115,6 +115,7 @@ Item {
                         size: Theme.spacing.extraLarge + Theme.spacing.smaller
                         focusable: false
                         disabled: row.position + modelData.step < 0 || row.position + modelData.step >= row.pane.total
+                            || (!modelData.step && row.current)
                         onClicked: modelData.step ? row.pane.move(row.position, row.position + modelData.step) : QueueState.remove(row.position)
                     }
                 }

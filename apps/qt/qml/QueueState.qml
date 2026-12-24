@@ -128,14 +128,13 @@ QtObject {
         edit({ move: { from, to } })
     }
     function remove(index) {
-        if (!tracks[index])
+        // The daemon never removes the playing song.
+        if (!tracks[index] || index === current)
             return
         const next = tracks.slice()
         const removed = next.splice(index, 1)[0]
         if (index < current)
             --current
-        else if (current === next.length)
-            current = -1
         tracks = next
         edit({ remove: { index } }, () => Store.raiseUndo(Api.t("removed_from_queue", { title: removed.title }),
             () => queue.insert(index, [removed])))
