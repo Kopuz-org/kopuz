@@ -138,6 +138,25 @@ TestCase {
         compare(box.query, "Band")
         verify(box.visible)
     }
+    function test_selection_data() { return test_modes_data() }
+    function test_selection(data) {
+        Theme.forced = data.tag
+        const box = createTemporaryObject(palette, test)
+        box.show(">")
+        tryCompare(box, "opened", true)
+        const list = box.contentItem.children.find(item => item instanceof ListView)
+        tryVerify(() => list.itemAtIndex(2)?.item)
+        mouseMove(test, 2, 2)
+        box.current = 0
+        const shown = () => [1, 2].filter(at => list.itemAtIndex(at).item.selected)
+        compare(shown(), [1])
+        const second = list.itemAtIndex(2)
+        mouseMove(second, 100, 20)
+        mouseMove(second, 104, 22)
+        compare(box.current, 1)
+        compare(shown(), [2])
+        box.close()
+    }
     function test_response_order() {
         const box = createTemporaryObject(palette, test)
         box.show("old")

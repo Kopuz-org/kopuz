@@ -491,9 +491,11 @@ Popup {
 
             delegate: Loader {
                 required property var modelData
+                required property int index
                 width: ListView.view.width
                 sourceComponent: modelData.head ? headRow : itemRow
                 property var row: modelData
+                property int rowIndex: index
             }
         }
 
@@ -550,7 +552,7 @@ Popup {
             implicitHeight: 46
             enabled: !row.inert
             opacity: enabled ? 1 : 0.45
-            readonly property bool selected: box.picks[box.current] === row
+            readonly property bool selected: box.rows.indexOf(box.picks[box.current]) === rowIndex
             Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: 8
@@ -573,7 +575,8 @@ Popup {
                     }
                     onPositionChanged: {
                         box.heldKey = row.key
-                        box.current = box.picks.indexOf(row)
+                        // The view hands out a copy of the row, which indexOf never finds.
+                        box.current = box.picks.indexOf(box.rows[rowIndex])
                     }
                 }
             }
