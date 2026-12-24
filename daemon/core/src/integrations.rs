@@ -1098,6 +1098,8 @@ fn project_at(
         discord.artist_photo.as_deref(),
         options.hide_details,
     );
+    // The default name says nothing of the song, so the artist stays in the member list.
+    let name_in_status = options.name_template != config::DiscordNameTemplate::Kopuz;
     let details = if options.hide_details {
         "Listening to music".to_string()
     } else {
@@ -1275,6 +1277,7 @@ fn project_at(
                     details: &details,
                     state: &base_state,
                     name: activity_name.as_deref(),
+                    name_in_status,
                     timestamps: Some((start_time, end_time)),
                     large_image,
                     large_text,
@@ -1307,6 +1310,7 @@ fn project_at(
                 details: &details,
                 state: &paused_state,
                 name: activity_name.as_deref(),
+                name_in_status,
                 timestamps: None,
                 large_image,
                 large_text,

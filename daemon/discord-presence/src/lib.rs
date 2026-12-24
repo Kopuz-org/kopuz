@@ -28,6 +28,8 @@ pub struct ActivityUpdate<'a> {
     pub details: &'a str,
     pub state: &'a str,
     pub name: Option<&'a str>,
+    /// The member list shows `name` instead of `state`, the artist.
+    pub name_in_status: bool,
     pub timestamps: Option<(i64, Option<i64>)>,
     pub large_image: Option<&'a str>,
     pub large_text: Option<&'a str>,
@@ -43,6 +45,7 @@ struct StoredActivity {
     details: String,
     state: String,
     name: Option<String>,
+    name_in_status: bool,
     timestamps: Option<(i64, Option<i64>)>,
     large_image: Option<String>,
     large_text: Option<String>,
@@ -77,7 +80,7 @@ impl StoredActivity {
         let details = fit(&self.details).unwrap_or("Listening to music".into());
         let state = fit(&self.state).unwrap_or("Kopuz".into());
         let name = self.name.as_deref().and_then(fit);
-        let display_type = if name.is_some() {
+        let display_type = if self.name_in_status && name.is_some() {
             activity::StatusDisplayType::Name
         } else {
             activity::StatusDisplayType::State
@@ -274,6 +277,7 @@ impl Presence {
             details: update.details.to_owned(),
             state: update.state.to_owned(),
             name: update.name.map(str::to_owned),
+            name_in_status: update.name_in_status,
             timestamps: update.timestamps,
             large_image: update.large_image.map(str::to_owned),
             large_text: update.large_text.map(str::to_owned),
@@ -319,6 +323,7 @@ impl Presence {
             details: title,
             state: artist,
             name: name.as_deref(),
+            name_in_status: false,
             timestamps: Some(timestamps),
             large_image: cover_url,
             large_text: cover_url.map(|_| album),
@@ -347,6 +352,7 @@ impl Presence {
             details: title,
             state: &state,
             name: name.as_deref(),
+            name_in_status: false,
             timestamps: None,
             large_image: cover_url,
             large_text: cover_url.map(|_| album),
