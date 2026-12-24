@@ -497,11 +497,8 @@ async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBu
                 if tokio::fs::metadata(&path)
                     .await
                     .is_ok_and(|meta| meta.is_file())
-                    && let Ok(canon_root) = tokio::fs::canonicalize(root).await
-                    && let Ok(canon_path) = tokio::fs::canonicalize(&path).await
-                    && canon_path.starts_with(&canon_root)
                 {
-                    artist_image_dirs.push((dir.clone(), canon_path));
+                    artist_image_dirs.push((dir.clone(), path));
                 }
             } else if is_audio_file(&path) {
                 audio_files.push(path);
@@ -541,6 +538,27 @@ mod tests {
         assert_eq!(audio, vec![album.join("song.flac")]);
         assert_eq!(images.len(), 1);
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_artist_folder_linked_from_outside_brings_its_image() {
+        let base = std::env::temp_dir().join(format!("kopuz-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, elsewhere) = (base.join("Music"), base.join("Elsewhere"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("song.flac"), b"").unwrap();
+        std::fs::write(elsewhere.join("artist.jpg"), b"").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("Artist")).unwrap();
+
+        let (audio, images) = collect_audio_files(&root).await;
+        let _ = std::fs::remove_dir_all(&base);
+
+        let folder = root.join("Artist");
+        assert_eq!(audio, vec![folder.join("song.flac")]);
+        assert_eq!(images, vec![(folder.clone(), folder.join("artist.jpg"))]);
+    }
+
     use crate::models::{Album, Track, TrackId};
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::tag::Accessor;
