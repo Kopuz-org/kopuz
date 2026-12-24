@@ -369,12 +369,30 @@ impl Scrobbler {
         accumulate_playtime(|| session.heard(), threshold, token).await
     }
 
+    /// The accounts a play of `track` goes to as things stand, or `None` while its source is skipped.
+    fn accounts_for(
+        &self,
+        session: &SessionHandle,
+        track: &Track,
+        sources: &server::sources::Sources,
+    ) -> Option<Credentials> {
+        let skipped = is_provider_skipped(
+            &session
+                .settings_watch()
+                .borrow()
+                .integrations
+                .scrobble_skip_providers,
+            track,
+            sources,
+        );
+        (!skipped).then(|| self.credentials.snapshot())
+    }
+
     /// Called by the session on every committed track.
     pub fn track_committed(self: &Arc<Self>, track: Track, token: u64) {
         let Some(session) = self.session().cloned() else {
             return;
         };
-        let credentials = self.credentials.snapshot();
         let uid = track.id.uid();
         let item_ref = PlaybackItemRef::from_id(&track.id);
         if item_ref.is_radio() || track.duration == u64::MAX {
@@ -382,14 +400,12 @@ impl Scrobbler {
         }
         let sources = session.sources();
         let settings = session.settings_watch().borrow().integrations.clone();
-        let skip_external =
-            is_provider_skipped(&settings.scrobble_skip_providers, &track, &sources);
         let is_server = item_ref.is_server();
         let item_id = is_server.then(|| item_ref.primary_id().unwrap_or_default().to_string());
         let source = is_server.then(|| server::source::active(self.db.clone(), &sources));
 
-        if !skip_external && !session.offline().offline_mode() {
-            self.spawn_playing_now_heartbeat(&session, &track, token, &credentials);
+        if !session.offline().offline_mode() {
+            self.spawn_playing_now_heartbeat(&session, &track, token, &sources);
         }
 
         let scrobbler = self.clone();
@@ -400,16 +416,7 @@ impl Scrobbler {
         tokio::spawn(tracing::Instrument::instrument(
             async move {
                 scrobbler
-                    .submit_flow(
-                        session,
-                        track,
-                        token,
-                        item_id,
-                        skip_external,
-                        settings,
-                        credentials,
-                        source,
-                    )
+                    .submit_flow(session, track, token, item_id, settings, sources, source)
                     .await;
             },
             span,
@@ -423,9 +430,8 @@ impl Scrobbler {
         track: Track,
         token: u64,
         item_id: Option<String>,
-        skip_external: bool,
         integrations_cfg: config::Integrations,
-        credentials: Credentials,
+        sources: Arc<server::sources::Sources>,
         source: Option<Box<dyn server::source::MediaSource>>,
     ) {
         let duration_secs = track.duration;
@@ -446,31 +452,27 @@ impl Scrobbler {
         // A play in offline mode is still queued below: its submissions fail as transient.
         let offline = session.offline().offline_mode();
 
-        if !offline
-            && let (Some(source), Some(id)) = (&source, item_id.as_deref())
-            && let Err(error) = source.scrobble_now_playing(id).await
-        {
-            tracing::warn!(%error, "now-playing scrobble failed");
-        }
-
-        let Credentials {
-            musicbrainz_token: token_mb,
-            librefm_session_key,
-            ..
-        } = credentials;
-        let isrc = if skip_external {
-            None
-        } else {
-            resolve_track_isrc(&track).await
+        // Beside the waits below, since a slow server must not hold up their count.
+        let announce = async {
+            if !offline
+                && let (Some(source), Some(id)) = (&source, item_id.as_deref())
+                && let Err(error) = source.scrobble_now_playing(id).await
+            {
+                tracing::warn!(%error, "now-playing scrobble failed");
+            }
         };
-        let has_librefm = !skip_external && !librefm_session_key.is_empty();
-        let has_listenbrainz = !skip_external && !token_mb.trim().is_empty();
+
+        let accounts = self
+            .accounts_for(&session, &track, &sources)
+            .unwrap_or_default();
+        let has_librefm = !accounts.librefm_session_key.is_empty();
+        let has_listenbrainz = !accounts.musicbrainz_token.trim().is_empty();
 
         if has_librefm && !offline {
             let artist = track.artist.clone();
             let title = track.title.clone();
             let album = track.album.clone();
-            let key = librefm_session_key.clone();
+            let key = accounts.librefm_session_key.clone();
             tokio::spawn(async move {
                 let playing_now =
                     scrobble::librefm::make_playing_now(&artist, &title, Some(&album));
@@ -516,7 +518,19 @@ impl Scrobbler {
                 );
                 return;
             }
+            // An account removed, or a source skipped, since the track started gets nothing.
+            let Some(Credentials {
+                musicbrainz_token: token_mb,
+                librefm_session_key,
+                ..
+            }) = self.accounts_for(&session, &track, &sources)
+            else {
+                return;
+            };
+            let has_librefm = !librefm_session_key.is_empty();
+            let has_listenbrainz = !token_mb.trim().is_empty();
 
+            let isrc = resolve_track_isrc(&track).await;
             let info = listen_additional_info(&track, isrc.as_deref());
             let queued_info: serde_json::Map<String, serde_json::Value> = info
                 .iter()
@@ -629,25 +643,35 @@ impl Scrobbler {
                 self.drain_queue().await;
             }
         };
-        tokio::join!(native, external);
+        tokio::join!(announce, native, external);
     }
 
     fn spawn_playing_now_heartbeat(
-        &self,
+        self: &Arc<Self>,
         session: &SessionHandle,
         track: &Track,
         token: u64,
-        credentials: &Credentials,
+        sources: &Arc<server::sources::Sources>,
     ) {
         if track.duration < 30 || track.duration == u64::MAX {
             return;
         }
-        let mb_token = credentials.musicbrainz_token.clone();
-        if mb_token.trim().is_empty() {
+        let (scrobbler, session, track, sources) = (
+            self.clone(),
+            session.clone(),
+            track.clone(),
+            sources.clone(),
+        );
+        // Asked before every beat, since the account can go while the track plays.
+        let account = move |session: &SessionHandle, track: &Track| {
+            scrobbler
+                .accounts_for(session, track, &sources)
+                .map(|accounts| accounts.musicbrainz_token)
+                .filter(|token| !token.trim().is_empty())
+        };
+        if account(&session, &track).is_none() {
             return;
         }
-        let session = session.clone();
-        let track = track.clone();
         let span = tracing::info_span!("scrobble.playing_now", track = track.id.uid().as_str());
         tokio::spawn(tracing::Instrument::instrument(
             async move {
@@ -658,6 +682,9 @@ impl Scrobbler {
                     if !Self::token_live(&session, token) {
                         return;
                     }
+                    let Some(mb_token) = account(&session, &track) else {
+                        return;
+                    };
                     if Self::playing(&session) {
                         idle_secs = 0;
                         let now_info = listen_additional_info(&track, isrc.as_deref());
