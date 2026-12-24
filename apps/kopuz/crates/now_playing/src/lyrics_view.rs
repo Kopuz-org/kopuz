@@ -9,16 +9,17 @@ use std::time::{Duration, Instant};
 use api::{LyricLineView, LyricsView as LyricsSource, Table};
 use components::format::t;
 use components::lyric_line::{BLURRED_INK, sung_ink};
+use components::motion::MotionExt as _;
 use components::{EmptyState, LyricLine, icons, motion, style};
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::scroll::ScrollbarHandle;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, App, AppContext as _, Bounds, Context, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle,
-    SharedString, Size, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
-    ease_out_quint, point, px, relative, rems,
+    Animation, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Size,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, ease_out_quint,
+    point, px, relative, rems,
 };
 use store::{ConfigModel, Invalidation, PlayerModel, Playhead, TablesChanged};
 
@@ -918,14 +919,14 @@ impl Render for LineClock {
             };
             row = row.interlude(progress);
             if PlayerModel::global(cx).read(cx).is_playing() {
-                window.request_animation_frame();
+                motion::next_frame(window, cx);
             }
         } else {
             let fills = line_syllables(&line.chunks, time);
             row = row.karaoke(fills);
             // A frame request re-renders only this line, and only while a syllable is filling.
             if line.chunks.len() > 1 && PlayerModel::global(cx).read(cx).is_playing() {
-                window.request_animation_frame();
+                motion::next_frame(window, cx);
             }
         }
         row
@@ -1173,7 +1174,7 @@ impl Render for LyricsView {
 
         // The glide is the only thing here that moves between lines; a fill redraws its own line.
         if settling {
-            window.request_animation_frame();
+            motion::next_frame(window, cx);
         }
 
         let is_not_found =
@@ -1193,7 +1194,7 @@ impl Render for LyricsView {
                     .flex()
                     .flex_col()
                     .child(body)
-                    .with_animation(
+                    .with_motion(
                         ("lyrics-upgrade", self.upgrade_gen as usize),
                         Animation::new(duration).with_easing(ease_out_quint()),
                         |el, delta| el.opacity(0.35 + 0.65 * delta),

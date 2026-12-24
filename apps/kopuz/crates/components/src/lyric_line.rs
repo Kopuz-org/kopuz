@@ -7,11 +7,12 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, App, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, ease_out_quint, px, relative, rems,
+    Animation, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ease_out_quint, px, relative, rems,
 };
 
+use crate::motion::MotionExt as _;
 use crate::{KaraokeText, Syllable, motion};
 
 // A background line is quieter than a main one even once it is lit.
@@ -358,7 +359,7 @@ impl RenderOnce for LyricLine {
         };
         match motion::span(LIGHT_UP, cx).filter(|_| lit) {
             Some(duration) => row
-                .with_animation(
+                .with_motion(
                     ("lyric-lit", self.index),
                     Animation::new(duration).with_easing(ease_out_quint()),
                     |row, delta| row.opacity(LIGHT_FROM + (1. - LIGHT_FROM) * delta),

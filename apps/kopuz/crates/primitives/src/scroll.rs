@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Element, ElementId, FocusHandle, GlobalElementId,
@@ -38,7 +37,7 @@ pub fn saw_wheel(event: &ScrollWheelEvent) {
 
 fn follow(id: ElementId, target: Pixels, window: &mut Window, cx: &mut App) -> Pixels {
     match PRECISE.get() {
-        true => transition(id, target, Transition::new(Duration::ZERO), window, cx),
+        true => motion::snap(id, target, window, cx),
         false => motion::length(id, target, GLIDE, window, cx),
     }
 }
@@ -138,7 +137,7 @@ pub fn smooth(id: impl Into<ElementId>, handle: &ScrollHandle, window: &mut Wind
     target = target.clamp(-limit, px(0.));
 
     let drawn = if snap {
-        let _ = transition(id, target, Transition::new(Duration::ZERO), window, cx);
+        let _ = motion::snap(id, target, window, cx);
         on_pixel(target, window.scale_factor(), limit)
     } else {
         on_pixel(follow(id, target, window, cx), window.scale_factor(), limit)

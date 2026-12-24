@@ -6,9 +6,9 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _,
-    Window, div, px, relative, rems,
+    Animation, AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, div, px, relative,
+    rems,
 };
 use store::{Route, Target};
 
@@ -17,6 +17,7 @@ use crate::icon_button::{IconButton, IconTone};
 use crate::link::{Link, Tone};
 use crate::menu_button::{MenuButton, MenuVariant};
 use crate::menus::{Menu, Spot, WithContextMenu as _};
+use crate::motion::MotionExt as _;
 use crate::{icons, menus, motion, skin, style};
 
 const ROOM: u64 = 1;
@@ -91,7 +92,7 @@ impl RenderOnce for MarqueeText {
         let overflow = (natural - *room.read(cx)).max(px(0.));
         let long = overflow > px(0.);
         let (over, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
-        let running = long && over;
+        let running = long && over && !motion::is_idle_throttled(window, cx);
         let shown = text.clone();
         let walk = SharedString::from(format!("{id}-marquee"));
 
@@ -127,7 +128,7 @@ impl RenderOnce for MarqueeText {
                                         .flex_shrink_0()
                                         .whitespace_nowrap()
                                         .child(shown)
-                                        .with_animation(
+                                        .with_motion(
                                             walk,
                                             Animation::new(MARQUEE_PERIOD).repeat(),
                                             move |label, progress| {

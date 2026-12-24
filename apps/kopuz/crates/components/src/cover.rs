@@ -206,7 +206,7 @@ pub fn arrived(artwork: &ArtworkRef, hq: bool, window: &mut Window, cx: &App) ->
         store::Arrival::Since(at) => {
             let shown = motion::progress(at.elapsed(), duration);
             if shown < 1. {
-                window.request_animation_frame();
+                motion::next_frame(window, cx);
             }
             shown
         }
