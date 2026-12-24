@@ -482,7 +482,8 @@ impl Sources {
                                     &[("name", name.to_string().into())],
                                 );
                                 if downloads {
-                                    body = format!("{body} {}", t("source_downloads_deleted"));
+                                    body =
+                                        format!("{body} {}", t("source_downloads_deleted")).into();
                                 }
                                 components::dialogs::confirm(
                                     components::dialogs::ConfirmKind::Delete,

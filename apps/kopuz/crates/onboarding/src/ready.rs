@@ -22,7 +22,7 @@ impl FirstRun {
             (None, true) => Some(t("first_run_sync_hint")),
             (None, false) => Some(t_with(
                 "onboarding_ready_no_source",
-                &[("page", t("settings_library").into())],
+                &[("page", t("settings_library").to_string().into())],
             )),
         };
         let failed = self.outcome.is_some_and(|outcome| !outcome.ok);
