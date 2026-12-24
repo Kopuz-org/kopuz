@@ -10,6 +10,8 @@ use discord_rich_presence::{
     activity::{self, Assets, Button, Timestamps},
 };
 #[cfg(not(target_os = "android"))]
+use std::borrow::Cow;
+#[cfg(not(target_os = "android"))]
 use std::sync::{Mutex, MutexGuard};
 #[cfg(not(target_os = "android"))]
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -49,47 +51,32 @@ struct StoredActivity {
     buttons: Vec<(String, String)>,
 }
 
-#[cfg(not(target_os = "android"))]
-fn clamp_asset_text(text: &str) -> Option<&str> {
-    let char_count = text.chars().count();
-    if char_count < 2 {
-        return None;
-    }
-    if char_count > 128 {
-        let end = text
-            .char_indices()
-            .nth(128)
-            .map_or(text.len(), |(idx, _)| idx);
-        Some(&text[..end])
-    } else {
-        Some(text)
-    }
-}
+/// The most characters Discord takes in one line of a card; it takes no fewer than two.
+pub const MAX_TEXT_CHARS: usize = 128;
 
+/// `text` within Discord's limits, a one-character title or name in quotes, or `None` when blank.
 #[cfg(not(target_os = "android"))]
-fn clamp_rpc_text<'a>(text: &'a str, fallback: &'a str) -> &'a str {
-    let trimmed = text.trim();
-    let count = trimmed.chars().count();
-    if count < 2 {
-        return fallback;
-    }
-    if count > 128 {
-        let end = trimmed
-            .char_indices()
-            .nth(128)
-            .map_or(trimmed.len(), |(idx, _)| idx);
-        &trimmed[..end]
-    } else {
-        trimmed
+fn fit(text: &str) -> Option<Cow<'_, str>> {
+    let text = text.trim();
+    match text.chars().count() {
+        0 => None,
+        1 => Some(Cow::Owned(format!("“{text}”"))),
+        _ => {
+            let end = text
+                .char_indices()
+                .nth(MAX_TEXT_CHARS)
+                .map_or(text.len(), |(idx, _)| idx);
+            Some(Cow::Borrowed(&text[..end]))
+        }
     }
 }
 
 #[cfg(not(target_os = "android"))]
 impl StoredActivity {
     fn as_activity(&self) -> activity::Activity<'_> {
-        let details = clamp_rpc_text(&self.details, "Listening to music");
-        let state = clamp_rpc_text(&self.state, "Kopuz");
-        let name = self.name.as_deref().and_then(clamp_asset_text);
+        let details = fit(&self.details).unwrap_or("Listening to music".into());
+        let state = fit(&self.state).unwrap_or("Kopuz".into());
+        let name = self.name.as_deref().and_then(fit);
         let display_type = if name.is_some() {
             activity::StatusDisplayType::Name
         } else {
@@ -128,13 +115,13 @@ impl StoredActivity {
             if let Some(ref image) = self.large_image {
                 assets = assets.large_image(image);
             }
-            if let Some(text) = self.large_text.as_deref().and_then(clamp_asset_text) {
+            if let Some(text) = self.large_text.as_deref().and_then(fit) {
                 assets = assets.large_text(text);
             }
             if let Some(ref image) = self.small_image {
                 assets = assets.small_image(image);
             }
-            if let Some(text) = self.small_text.as_deref().and_then(clamp_asset_text) {
+            if let Some(text) = self.small_text.as_deref().and_then(fit) {
                 assets = assets.small_text(text);
             }
             act = act.assets(assets);
@@ -442,6 +429,21 @@ impl Presence {
 
     pub fn clear_activity(&self) -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn a_one_character_title_is_kept_and_a_long_one_is_cut() {
+        assert_eq!(fit(" V ").as_deref(), Some("“V”"));
+        assert_eq!(fit("糸").as_deref(), Some("“糸”"));
+        assert_eq!(fit("OK").as_deref(), Some("OK"));
+        assert_eq!(fit("  "), None);
+        let long = "é".repeat(MAX_TEXT_CHARS + 1);
+        assert_eq!(fit(&long).as_deref(), Some(&*"é".repeat(MAX_TEXT_CHARS)));
     }
 }
 

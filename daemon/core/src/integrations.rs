@@ -952,6 +952,18 @@ fn small_badge_asset(
     }
 }
 
+/// The artist line of a paused card, cut so that Discord's limit never takes the word "Paused".
+fn paused_line(artist: &str) -> String {
+    const SUFFIX: &str = " • Paused";
+    let artist = match artist.trim() {
+        "" => "Kopuz",
+        artist => artist,
+    };
+    let room = discord_presence::MAX_TEXT_CHARS - SUFFIX.chars().count();
+    let kept: String = artist.chars().take(room).collect();
+    format!("{}{SUFFIX}", kept.trim_end())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn project(
     presence: &impl PresenceSink,
@@ -1286,7 +1298,7 @@ fn project_at(
             discord.last_track_key = track_key.to_string();
             discord.last_signature = signature;
             discord.sent_times = None;
-            let paused_state = format!("{base_state} • Paused");
+            let paused_state = paused_line(&base_state);
             let buttons: Vec<(&str, &str)> = owned_buttons
                 .iter()
                 .map(|(l, u)| (l.as_str(), u.as_str()))
@@ -2313,6 +2325,15 @@ mod tests {
             Some("https://music.apple.com/song/1440833098".into())
         );
         assert_eq!(provider_link("applemusic:i.ZOMr5KaurEbG7lz", apple), None);
+    }
+
+    #[test]
+    fn a_paused_card_always_says_so() {
+        assert_eq!(paused_line("Mira Vale"), "Mira Vale • Paused");
+        assert_eq!(paused_line("  "), "Kopuz • Paused");
+        let long = paused_line(&"A".repeat(140));
+        assert!(long.ends_with("A • Paused"));
+        assert_eq!(long.chars().count(), discord_presence::MAX_TEXT_CHARS);
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
