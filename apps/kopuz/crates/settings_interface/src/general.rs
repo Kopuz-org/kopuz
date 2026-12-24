@@ -82,6 +82,7 @@ impl Render for General {
         let scale = layout.interface.scale;
         let page_width = layout.interface.page_width;
         let similar_artists = layout.interface.similar_artists;
+        let snow = layout.interface.snow;
         let typed_family = layout.interface.font.is_some();
         let (reduced, font_file) = {
             let ui = &ConfigModel::global(cx).read(cx).config().ui;
@@ -108,6 +109,13 @@ impl Render for General {
                                 |value, cx| LayoutModel::edit(cx, |layout| layout.motion = value),
                             ))
                             .shown(cx),
+                    )
+                    .children(
+                        toggle_row("interface-snow", t("interface_snow"), snow, |on, cx| {
+                            LayoutModel::edit(cx, |layout| layout.interface.snow = on)
+                        })
+                        .description(t("interface_snow_description"))
+                        .shown(cx),
                     )
                     .children(
                         SettingRow::new(t("interface_accent"))

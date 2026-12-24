@@ -167,6 +167,7 @@ pub struct Shell {
     // Up until the daemon first answers and setup's state is read; never again after.
     loader: Option<Entity<status::Loader>>,
     debug_overlay: Entity<debug_overlay::DebugOverlay>,
+    snowfall: Option<Entity<crate::snow::Snowfall>>,
     // The theme these were applied for, so config edits reapply only on a change.
     applied_theme: AppliedTheme,
     // The titlebar the window was opened with; macOS and Windows can only change it by reopening.
@@ -379,6 +380,7 @@ impl Shell {
             // The window often opens after both answers are in, when no observer would fire again.
             loader: (!booted).then(|| cx.new(|cx| status::Loader::new(started, cx))),
             debug_overlay: cx.new(|cx| debug_overlay::DebugOverlay::new(window, cx)),
+            snowfall: None,
             applied_theme,
             frame_mode,
             shown_artwork: None,
@@ -413,6 +415,17 @@ impl Shell {
             self.phone_bar = shown;
             place_toasts(cx);
             cx.notify();
+        }
+    }
+
+    /// Put up the launch's snow when it is due, and take it down once the last flake has landed.
+    fn follow_snow(&mut self, cx: &mut Context<Self>) {
+        match &self.snowfall {
+            Some(snowfall) if snowfall.read(cx).is_over() => self.snowfall = None,
+            None if crate::snow::due(cx) => {
+                self.snowfall = Some(cx.new(|cx| crate::snow::Snowfall::new(cx)));
+            }
+            _ => {}
         }
     }
 
@@ -775,6 +788,7 @@ impl Render for Shell {
             return framed(first_run, true, window, cx);
         }
         self.maybe_prompt_log_consent(window, cx);
+        self.follow_snow(cx);
         // The guide's focused button leaves with it, and with nothing focused no shortcut fires.
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
@@ -1057,6 +1071,7 @@ impl Render for Shell {
             .when(quick_search_shown && !compact, |shell| {
                 shell.child(self.quick_search.clone())
             })
+            .children(self.snowfall.clone())
             .children(self.dialog_scrim(window, cx))
             .children(Root::render_dialog_layer(window, cx))
             .children(Root::render_sheet_layer(window, cx))
