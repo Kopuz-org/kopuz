@@ -1215,6 +1215,11 @@ fn project_at(
         }
     }
 
+    // A song still loading is neither playing nor paused, whatever came before it; the card waits.
+    if enabled && !playing && matches!(state.intent, api::Intent::Loading { .. }) {
+        return;
+    }
+
     if playing {
         if enabled {
             let song_changed = title != discord.last_title || track_key != discord.last_track_key;
@@ -2768,6 +2773,29 @@ mod tests {
         state.volume = 0.3;
         state.now_ms = 9_000;
         assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1009), None);
+    }
+
+    #[tokio::test]
+    async fn a_stream_still_loading_is_not_shown_as_paused() {
+        let (_dir, mut discord) = test_discord_state().await;
+        let sink = MockPresence::default();
+        let mut state = sample_player_state("t1", "Track 1", Phase::Idle, 1, 0, Some(600_000));
+        state.intent = api::Intent::Loading {
+            token: 1,
+            from_token: None,
+        };
+        for phase in [Phase::Idle, Phase::Paused] {
+            state.phase = phase;
+            assert_eq!(sent_timestamps(&sink, &mut discord, &state, 1000), None);
+            assert!(!discord.last_enabled, "nothing was sent for it");
+        }
+
+        state.phase = Phase::Playing;
+        state.intent = api::Intent::Committed { token: 1 };
+        assert_eq!(
+            sent_timestamps(&sink, &mut discord, &state, 1002),
+            Some((1002, Some(1602)))
+        );
     }
 
     #[tokio::test]
