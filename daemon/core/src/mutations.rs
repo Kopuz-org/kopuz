@@ -107,6 +107,26 @@ impl MutationService {
         Ok(path.to_path_buf())
     }
 
+    /// The tags an edit can change that the library keeps no copy of, read from the file.
+    pub async fn track_tags(&self, key: &str) -> Result<api::TrackTags, ApiError> {
+        let track = self.track(key).await?;
+        let path = Self::editable_path(&self.config(), &self.active(), &track)?;
+        let tags = tokio::task::spawn_blocking(move || reader::read_tags(&path))
+            .await
+            .map_err(|error| ApiError::internal(format!("tag reader task failed: {error}")))?
+            .map_err(ApiError::internal)?;
+        Ok(api::TrackTags {
+            album_artist: tags.album_artist,
+            track_total: tags.track_total,
+            disc_total: tags.disc_total,
+            composer: tags.composer,
+            publisher: tags.publisher,
+            isrc: tags.isrc,
+            comment: tags.comment,
+            release_date: tags.release_date,
+        })
+    }
+
     pub async fn update_track_metadata(
         &self,
         patch: TrackMetadataPatch,

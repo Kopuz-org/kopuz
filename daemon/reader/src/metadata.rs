@@ -4,7 +4,7 @@ use lofty::error::ErrorKind;
 use lofty::file::TaggedFileExt;
 use lofty::picture::{Picture, PictureType};
 use lofty::prelude::*;
-use lofty::tag::{ItemKey, ItemValue, TagItem};
+use lofty::tag::{ItemKey, ItemValue, TagItem, TagType};
 use lofty::{file::TaggedFile, probe::Probe, properties::FileProperties, tag::Tag};
 use std::path::Path;
 use symphonia::core::formats::FormatOptions;
@@ -449,6 +449,68 @@ fn set_user_comment(tag: &mut Tag, comment: &str) {
     }
 }
 
+/// The tags the library keeps no copy of, as an editor shows them; several values are joined by `; `.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackTags {
+    pub album_artist: String,
+    pub track_total: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub composer: String,
+    pub publisher: String,
+    pub isrc: String,
+    pub comment: String,
+    pub release_date: String,
+}
+
+pub fn read_tags(track_path: &Path) -> Result<TrackTags, String> {
+    let options = ParseOptions::new()
+        .read_cover_art(false)
+        .read_properties(false);
+    let tagged = read_tagged(track_path, options).map_err(|e| e.to_string())?;
+    let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
+        return Ok(TrackTags::default());
+    };
+    let text = |key| {
+        let values: Vec<&str> = tag
+            .get_strings(key)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .collect();
+        values.join("; ")
+    };
+    let album_artists = text(ItemKey::AlbumArtists);
+    // The original release date is a tag of its own, which an edit leaves alone.
+    let dates = [ItemKey::RecordingDate, ItemKey::ReleaseDate, ItemKey::Year].map(text);
+    let release_date = dates
+        .iter()
+        .find_map(|date| normalize_iso_date(date))
+        .or_else(|| dates.iter().find(|date| !date.is_empty()).cloned());
+    Ok(TrackTags {
+        album_artist: match album_artists.is_empty() {
+            true => text(ItemKey::AlbumArtist),
+            false => album_artists,
+        },
+        track_total: tag.track_total().filter(|total| *total > 0),
+        disc_total: tag.disk_total().filter(|total| *total > 0),
+        composer: text(ItemKey::Composer),
+        publisher: text(publisher_key(tag)),
+        isrc: text(ItemKey::Isrc),
+        comment: user_comment(tag)
+            .and_then(|item| item.value().text())
+            .unwrap_or_default()
+            .to_string(),
+        release_date: release_date.unwrap_or_default(),
+    })
+}
+
+/// MP4 files name the publisher in their label field.
+fn publisher_key(tag: &Tag) -> ItemKey {
+    match tag.tag_type() {
+        TagType::Mp4Ilst => ItemKey::Label,
+        _ => ItemKey::Publisher,
+    }
+}
+
 /// Write `edits` back into the audio file's primary tag, as [`TrackEdits`]
 /// reads them. A file without one gets the format's default type, holding what
 /// its other tag did. This rewrites the file in place — there's no undo.
@@ -574,12 +636,7 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         }
     };
     write_opt_text(tag, ItemKey::Composer, &edits.composer);
-    let publisher_key = if tag.tag_type() == lofty::tag::TagType::Mp4Ilst {
-        ItemKey::Label
-    } else {
-        ItemKey::Publisher
-    };
-    write_opt_text(tag, publisher_key, &edits.publisher);
+    write_opt_text(tag, publisher_key(tag), &edits.publisher);
     write_opt_text(tag, ItemKey::Isrc, &edits.isrc);
     if let Some(comment) = &edits.comment {
         set_user_comment(tag, comment.trim());
@@ -1394,6 +1451,31 @@ mod tests {
         assert_eq!(tag.comment().as_deref(), Some("Remastered"));
         assert_eq!(release_date(Some(tag)).as_deref(), Some("2024-05-19"));
         assert_eq!(read_isrc(&path).as_deref(), Some("USRC17607839"));
+
+        let written = TrackTags {
+            album_artist: "Solo; Guest".into(),
+            track_total: Some(12),
+            disc_total: Some(2),
+            composer: "Bach".into(),
+            publisher: "Archiv".into(),
+            isrc: "USRC17607839".into(),
+            comment: "Remastered".into(),
+            release_date: "2024-05-19".into(),
+        };
+        assert_eq!(read_tags(&path), Ok(written));
+        let cleared = TrackEdits {
+            album_artist: Some(String::new()),
+            clear_track_total: true,
+            clear_disc_total: true,
+            composer: Some(String::new()),
+            publisher: Some(String::new()),
+            isrc: Some(String::new()),
+            comment: Some(String::new()),
+            release_date: Some(String::new()),
+            ..no_edits()
+        };
+        write_tags(&path, &cleared).expect("clear");
+        assert_eq!(read_tags(&path), Ok(TrackTags::default()));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

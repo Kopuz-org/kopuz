@@ -493,6 +493,32 @@ pub fn track_patch_from_proto(value: &TrackMetadataPatch) -> api::TrackMetadataP
     }
 }
 
+pub fn track_tags_to_proto(value: api::TrackTags) -> TrackTags {
+    TrackTags {
+        album_artist: value.album_artist,
+        track_total: value.track_total,
+        disc_total: value.disc_total,
+        composer: value.composer,
+        publisher: value.publisher,
+        isrc: value.isrc,
+        comment: value.comment,
+        release_date: value.release_date,
+    }
+}
+
+pub fn track_tags_from_proto(value: TrackTags) -> api::TrackTags {
+    api::TrackTags {
+        album_artist: value.album_artist,
+        track_total: value.track_total,
+        disc_total: value.disc_total,
+        composer: value.composer,
+        publisher: value.publisher,
+        isrc: value.isrc,
+        comment: value.comment,
+        release_date: value.release_date,
+    }
+}
+
 pub fn artwork_upload_to_proto(value: &api::ArtworkUpload) -> ArtworkUpload {
     ArtworkUpload {
         target: Some(artwork_target_to_proto(&value.target)),

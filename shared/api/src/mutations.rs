@@ -44,6 +44,21 @@ pub struct TrackMetadataPatch {
     pub keep_dates: bool,
 }
 
+/// What the fields of a [`TrackMetadataPatch`] that [`crate::TrackInfo`] does
+/// not carry hold in the file now; blank or `None` for a tag it lacks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackTags {
+    pub album_artist: String,
+    pub track_total: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub composer: String,
+    pub publisher: String,
+    pub isrc: String,
+    pub comment: String,
+    /// As written in the file when it is not a date [`parse_release_date`] takes.
+    pub release_date: String,
+}
+
 /// A typed release date as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, or `None` for
 /// anything else: an ID3 date in another shape makes the file unreadable.
 pub fn parse_release_date(raw: &str) -> Option<String> {

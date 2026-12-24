@@ -806,6 +806,19 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::RadioRegistryInfo { stations }))
     }
 
+    async fn get_track_tags(
+        &self,
+        request: Request<proto::TrackRef>,
+    ) -> Result<Response<proto::TrackTags>, Status> {
+        let tags = self
+            .0
+            .api
+            .track_tags(request.into_inner().key)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::track_tags_to_proto(tags)))
+    }
+
     async fn update_track_metadata(
         &self,
         request: Request<proto::TrackMetadataPatch>,

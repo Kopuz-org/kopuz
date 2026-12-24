@@ -59,7 +59,9 @@ pub use library::{
     TrackFilter, TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
     total_duration_secs,
 };
-pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch, parse_release_date};
+pub use mutations::{
+    ArtworkChange, ArtworkUpload, TrackMetadataPatch, TrackTags, parse_release_date,
+};
 pub use player::{
     BufferedRange, ExternalDevice, ExternalPlayback, FadingState, Intent, LoopMode, OutputDevice,
     OutputKind, OutputMode, OutputRoute, Phase, PlayerCommand, PlayerState, PositionAnchor,
@@ -388,6 +390,10 @@ pub trait LibraryApi: Send + Sync {
     async fn save(&self, item_ref: String, saved: bool) -> Result<(), ApiError>;
 
     async fn remove_from_history(&self, token: String) -> Result<(), ApiError>;
+
+    /// The editable tags a library row does not carry, read from the file. As
+    /// with an edit, only files have them.
+    async fn track_tags(&self, key: String) -> Result<TrackTags, ApiError>;
 
     /// Rewrite one track's tags, and its embedded cover with them. Only
     /// files have tags to edit; a server track answers `unsupported`.

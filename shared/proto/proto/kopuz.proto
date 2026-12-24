@@ -111,6 +111,7 @@ service Kopuz {
   rpc Follow(FollowRequest) returns (Unit);
   rpc Save(SaveRequest) returns (Unit);
   rpc RemoveFromHistory(RemoveFromHistoryRequest) returns (Unit);
+  rpc GetTrackTags(TrackRef) returns (TrackTags);
   rpc UpdateTrackMetadata(TrackMetadataPatch) returns (TrackInfo);
   rpc DeleteTracks(DeleteTracksRequest) returns (Unit);
   rpc DeleteAlbum(DeleteAlbumRequest) returns (Unit);
@@ -1622,6 +1623,18 @@ message TrackMetadataPatch {
   // YYYY, YYYY-MM or YYYY-MM-DD; anything else is refused.
   optional string release_date = 19;
   bool keep_dates = 20;
+}
+
+// The tags a TrackMetadataPatch can change that TrackInfo does not carry.
+message TrackTags {
+  string album_artist = 1;
+  optional uint32 track_total = 2;
+  optional uint32 disc_total = 3;
+  string composer = 4;
+  string publisher = 5;
+  string isrc = 6;
+  string comment = 7;
+  string release_date = 8;
 }
 
 message DeleteTracksRequest {

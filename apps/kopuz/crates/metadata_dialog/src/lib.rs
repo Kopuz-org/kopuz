@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use api::{ArtworkChange, StatsView, TrackInfo, TrackMetadataPatch};
+use api::{ApiError, ArtworkChange, StatsView, TrackInfo, TrackMetadataPatch, TrackTags};
 use components::dialogs::{DialogSize, FormDialog, FormFooter};
 use components::format::{duration, t, t_with};
 use components::settings::Toggle;
@@ -138,6 +138,9 @@ struct MetadataDialog {
     reveal_exists: bool,
     track: Option<TrackInfo>,
     stats: Option<StatsView>,
+    /// What the file holds beyond the row, and why it could not be read.
+    tags: TrackTags,
+    tags_error: Option<SharedString>,
     loaded: Fields,
     read_error: Option<SharedString>,
     editing: bool,
@@ -165,19 +168,23 @@ struct MetadataDialog {
 }
 
 impl MetadataDialog {
-    fn fetch(key: String, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+    fn fetch(key: String, editable: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         let call = Link::global(cx).call(move |api| async move {
-            let rows = api.tracks_by_keys(vec![key]).await?;
+            let rows = api.tracks_by_keys(vec![key.clone()]).await?;
             let stats = api.stats().await.ok();
-            Ok((rows, stats))
+            let tags = match editable {
+                true => api.track_tags(key).await,
+                false => Ok(TrackTags::default()),
+            };
+            Ok((rows, stats, tags))
         });
         cx.spawn_in(window, async move |this, cx| {
             let found = call.await;
             this.update_in(cx, |this, window, cx| match found {
-                Ok((rows, stats)) => {
+                Ok((rows, stats, tags)) => {
                     this.stats = stats;
                     match rows.into_iter().next() {
-                        Some(track) => this.adopt(track, window, cx),
+                        Some(track) => this.adopt(track, tags, window, cx),
                         None => {
                             this.read_error = Some(t("error_code_not_found"));
                             cx.notify();
@@ -194,7 +201,7 @@ impl MetadataDialog {
     }
 
     fn new(key: String, editable: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let fetch = Self::fetch(key.clone(), window, cx);
+        let fetch = Self::fetch(key.clone(), editable, window, cx);
         let track_number = cx.new(|cx| InputState::new(window, cx));
         let track_total = cx.new(|cx| InputState::new(window, cx));
         let disc_number = cx.new(|cx| InputState::new(window, cx));
@@ -218,6 +225,8 @@ impl MetadataDialog {
             reveal_exists,
             track: None,
             stats: None,
+            tags: TrackTags::default(),
+            tags_error: None,
             loaded: Fields::default(),
             read_error: None,
             editing: false,
@@ -244,8 +253,16 @@ impl MetadataDialog {
         }
     }
 
-    /// Take a row as the truth, refilling the editor with it.
-    fn adopt(&mut self, track: TrackInfo, window: &mut Window, cx: &mut Context<Self>) {
+    /// Take a row and its file's tags as the truth, refilling the editor with them.
+    fn adopt(
+        &mut self,
+        track: TrackInfo,
+        tags: Result<TrackTags, ApiError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tags_error = tags.as_ref().err().map(store::human);
+        self.tags = tags.unwrap_or_default();
         let artist = match track.credits.is_empty() {
             true => track.artist.clone(),
             false => track
@@ -260,16 +277,17 @@ impl MetadataDialog {
             title: track.title.clone(),
             artist,
             album: track.album.clone(),
-            album_artist: String::new(),
+            album_artist: self.tags.album_artist.clone(),
             track_number: number(track.track_number),
-            track_total: String::new(),
+            track_total: number(self.tags.track_total),
             disc_number: number(track.disc_number),
-            disc_total: String::new(),
-            release_date: String::new(),
-            composer: String::new(),
-            publisher: String::new(),
-            isrc: String::new(),
-            comment: String::new(),
+            disc_total: number(self.tags.disc_total),
+            release_date: self.tags.release_date.clone(),
+            composer: self.tags.composer.clone(),
+            publisher: self.tags.publisher.clone(),
+            isrc: self.tags.isrc.clone(),
+            // The one-line box would drop the breaks and run the words together.
+            comment: self.tags.comment.lines().collect::<Vec<_>>().join(" "),
         };
         let fields = [
             (&self.title, self.loaded.title.clone()),
@@ -289,6 +307,8 @@ impl MetadataDialog {
         for (input, value) in fields {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
         }
+        // What a one-line box dropped from a value must not count as an edit.
+        self.loaded = self.typed(cx);
         self.track = Some(track);
         self.cover = CoverEdit::Keep;
         cx.notify();
@@ -348,7 +368,7 @@ impl MetadataDialog {
         self.editing = false;
         self.failure = None;
         if let Some(track) = self.track.clone() {
-            self.adopt(track, window, cx);
+            self.adopt(track, Ok(self.tags.clone()), window, cx);
         }
         cx.notify();
     }
@@ -418,8 +438,11 @@ impl MetadataDialog {
             };
             let patch = TrackMetadataPatch { cover, ..patch };
             let Ok(call) = this.update(cx, |_, cx| {
-                Link::global(cx)
-                    .call(move |api| async move { api.update_track_metadata(patch).await })
+                Link::global(cx).call(move |api| async move {
+                    let key = patch.key.clone();
+                    let track = api.update_track_metadata(patch).await?;
+                    Ok((track, api.track_tags(key).await))
+                })
             }) else {
                 return;
             };
@@ -427,9 +450,9 @@ impl MetadataDialog {
             this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match updated {
-                    Ok(track) => {
+                    Ok((track, tags)) => {
                         this.editing = false;
-                        this.adopt(track, window, cx);
+                        this.adopt(track, tags, window, cx);
                     }
                     // Closing the editor here threw away every edit the daemon had just refused.
                     Err(error) => this.failed(&error, cx),
@@ -559,8 +582,14 @@ impl MetadataDialog {
             .row(t("title"), self.value(&self.title, cx))
             .row(t("artist"), self.value(&self.artist, cx))
             .row(t("album"), self.value(&self.album, cx))
+            .row(t("album_artist"), self.value(&self.album_artist, cx))
             .row(t("track_number"), self.value(&self.track_number, cx))
-            .row(t("disc_number"), self.value(&self.disc_number, cx));
+            .row(t("disc_number"), self.value(&self.disc_number, cx))
+            .row(t("release_date"), self.value(&self.release_date, cx))
+            .row(t("composer"), self.value(&self.composer, cx))
+            .row(t("publisher"), self.value(&self.publisher, cx))
+            .row(t("isrc"), self.value(&self.isrc, cx))
+            .row(t("comment"), self.value(&self.comment, cx));
         if let Some(secs) = track.duration_secs().filter(|secs| *secs > 0) {
             facts = facts.row(t("duration"), duration(secs * 1000).to_string());
         }
@@ -749,7 +778,8 @@ impl Render for MetadataDialog {
                     t("metadata_read_failed"),
                     cx.listener(|this, _, window, cx| {
                         this.read_error = None;
-                        this._fetch = Some(Self::fetch(this.key.clone(), window, cx));
+                        let (key, editable) = (this.key.clone(), this.editable);
+                        this._fetch = Some(Self::fetch(key, editable, window, cx));
                         cx.notify();
                     }),
                 )
@@ -835,6 +865,9 @@ impl Render for MetadataDialog {
                                 .outline()
                                 .icon(icons::icon(icons::EDIT))
                                 .label(t("edit"))
+                                // Blank boxes over tags that could not be read would pass for missing ones.
+                                .disabled(self.tags_error.is_some())
+                                .when_some(self.tags_error.clone(), |edit, why| edit.tooltip(why))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.editing = true;
                                     this.title.update(cx, |state, cx| state.focus(window, cx));

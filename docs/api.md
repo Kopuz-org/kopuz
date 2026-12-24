@@ -208,7 +208,7 @@ Playlists: `GetPlaylists`, `CreatePlaylist`, `RenamePlaylist`,
 `ReorderPlaylist`, `RefreshPlaylist`, and the folder equivalents.
 
 Changing the library: `UpdateTrackMetadata` (tags and the embedded cover in
-one call), `DeleteTracks {keys, from_disk}`, `DeleteAlbum`, `UploadArtwork`,
+one call), `GetTrackTags {key}` (what it can change that a row does not carry), `DeleteTracks {keys, from_disk}`, `DeleteAlbum`, `UploadArtwork`,
 `RemoveArtwork`. A from-disk delete is refused for anything outside the
 configured library roots.
 

@@ -2132,6 +2132,55 @@ async fn a_first_title_keeps_the_filename_number() {
     assert_eq!(edited.track_number, Some(3));
 }
 
+/// The tags a row does not carry read back over both transports, and a blank one is gone.
+#[tokio::test]
+async fn edited_tags_read_back_and_clear() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "one.wav").await;
+    let written = api::TrackTags {
+        album_artist: "Ada; Bob".into(),
+        track_total: Some(12),
+        disc_total: Some(2),
+        composer: "Bach".into(),
+        publisher: "Archiv".into(),
+        isrc: "USRC17607839".into(),
+        comment: "Remastered".into(),
+        release_date: "2020-05".into(),
+    };
+    let patch = api::TrackMetadataPatch {
+        key: key.clone(),
+        album_artist: Some(written.album_artist.clone()),
+        track_total: written.track_total,
+        disc_total: written.disc_total,
+        composer: Some(written.composer.clone()),
+        publisher: Some(written.publisher.clone()),
+        isrc: Some(written.isrc.clone()),
+        comment: Some(written.comment.clone()),
+        release_date: Some(written.release_date.clone()),
+        ..Default::default()
+    };
+    pair.wire.update_track_metadata(patch).await.expect("write");
+    assert_eq!(pair.wire.track_tags(key.clone()).await, Ok(written.clone()));
+    assert_eq!(
+        pair.local.track_tags(key.clone()).await,
+        Ok(written.clone())
+    );
+
+    let patch = api::TrackMetadataPatch {
+        key: key.clone(),
+        comment: Some(String::new()),
+        clear_disc_total: true,
+        ..Default::default()
+    };
+    pair.wire.update_track_metadata(patch).await.expect("clear");
+    let left = api::TrackTags {
+        comment: String::new(),
+        disc_total: None,
+        ..written
+    };
+    assert_eq!(pair.wire.track_tags(key).await, Ok(left));
+}
+
 /// Clearing a number read off the filename has to outlive the next scan.
 #[tokio::test]
 async fn a_cleared_filename_number_stays_cleared() {

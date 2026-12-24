@@ -876,6 +876,10 @@ impl api::LibraryApi for LocalApi {
         self.radio()?.validate_registry(&url).await
     }
 
+    async fn track_tags(&self, key: String) -> Result<api::TrackTags, ApiError> {
+        self.mutations()?.track_tags(&key).await
+    }
+
     async fn update_track_metadata(
         &self,
         patch: api::TrackMetadataPatch,
