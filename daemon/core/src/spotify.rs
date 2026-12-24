@@ -759,45 +759,16 @@ impl SpotifySink {
 
     /// Swap the stored token for a fresh one; the credential never leaves the daemon, so only it can make this write.
     async fn refresh(&self) -> Result<(), ApiError> {
-        let (packed, client_id) = {
-            let sources = self.session.sources();
-            let server = sources
-                .server
-                .as_ref()
-                .filter(|server| server.service == config::MusicService::Spotify)
-                .ok_or_else(|| {
-                    ApiError::new(
-                        api::ErrorCode::SourceAuthExpired,
-                        "Spotify is not the active source",
-                    )
-                })?;
-            (
-                server.access_token.clone().ok_or_else(|| {
-                    ApiError::new(
-                        api::ErrorCode::SourceAuthExpired,
-                        "Spotify is not signed in",
-                    )
-                })?,
-                server.url.clone(),
+        let sources = self.session.sources();
+        let id = sources.active.server_id().ok_or_else(|| {
+            ApiError::new(
+                api::ErrorCode::SourceAuthExpired,
+                "Spotify is not the active source",
             )
-        };
-        let refreshed = server::spotify::auth::refresh_packed(&packed, client_id.clone())
-            .await
-            .map_err(ApiError::internal)?;
-        let saved = self
-            .sources
-            .mutate(move |sources| {
-                if let Some(server) = sources.server.as_mut()
-                    && server.service == config::MusicService::Spotify
-                    && server.url == client_id
-                {
-                    server.access_token = Some(refreshed);
-                }
-            })
-            .await?;
-
+        })?;
+        self.sources.renew_spotify(id).await?;
         if let Some(host) = self.with_state(|state| state.host.clone())
-            && let Some(access) = access_of(&saved)
+            && let Some(access) = access_of(&*self.sources.snapshot().await)
         {
             host.set_token(access).await;
         }

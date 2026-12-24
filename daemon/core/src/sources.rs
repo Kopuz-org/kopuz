@@ -58,6 +58,8 @@ pub struct SourceService {
     /// Held by every write of a source's credentials, so a refresh that read
     /// them before a sign-out or sign-in cannot write them back after it.
     credentials: tokio::sync::Mutex<()>,
+    /// Spotify replaces a refresh token as it is used, so a second refresh waits for the first one's.
+    spotify_refresh: tokio::sync::Mutex<()>,
     downloads: OnceLock<Arc<crate::DownloadsService>>,
 }
 
@@ -87,6 +89,9 @@ pub(crate) trait Upstream: Send + Sync {
     /// the profile it signed in with.
     async fn recover_ytmusic(&self, server: &config::MusicServer, id: &str) -> Option<String>;
 
+    /// The stored Spotify tokens after one refresh.
+    async fn refresh_spotify(&self, packed: &str, client_id: &str) -> Result<String, String>;
+
     /// Ask the connectivity check addresses whether the internet is there.
     async fn internet(&self, urls: &[String]) -> Verdict;
 }
@@ -97,6 +102,10 @@ struct Network;
 impl Upstream for Network {
     async fn validate(&self, source: &dyn MediaSource) -> AuthOutcome {
         source.validate().await
+    }
+
+    async fn refresh_spotify(&self, packed: &str, client_id: &str) -> Result<String, String> {
+        server::spotify::auth::refresh_packed(packed, client_id.to_string()).await
     }
 
     async fn internet(&self, urls: &[String]) -> Verdict {
@@ -446,6 +455,7 @@ impl SourceService {
             removable: tokio::sync::Mutex::new(HashMap::new()),
             soloist_keys: tokio::sync::Mutex::new(()),
             credentials: tokio::sync::Mutex::new(()),
+            spotify_refresh: tokio::sync::Mutex::new(()),
             downloads: OnceLock::new(),
         })
     }
@@ -2330,6 +2340,15 @@ impl SourceService {
 
     async fn recover_session(&self, id: &str) -> bool {
         let server = match self.db.load_server(id).await {
+            Ok(Some(server)) if server.service == config::MusicService::Spotify => {
+                return match self.renew_spotify(id).await {
+                    Ok(()) => true,
+                    Err(error) => {
+                        tracing::warn!(%error, source = %id, "the Spotify session expired and could not be renewed");
+                        false
+                    }
+                };
+            }
             Ok(Some(server))
                 if server.service == config::MusicService::YtMusic
                     && server.access_token.is_some() =>
@@ -2442,11 +2461,11 @@ impl SourceService {
                 }
                 since_client_version = (since_client_version + 1) % 12;
                 service.rotate_ytmusic().await;
-                since_spotify += 1;
-                if since_spotify >= 6 {
-                    since_spotify = 0;
+                // A token lasts an hour, so the one stored before a longer break is dead already.
+                if since_spotify == 0 {
                     service.refresh_spotify().await;
                 }
+                since_spotify = (since_spotify + 1) % 6;
             }
         });
     }
@@ -2478,30 +2497,39 @@ impl SourceService {
 
     async fn refresh_spotify(&self) {
         let sources = self.snapshot().await;
-        let Some(server) = sources
-            .server
-            .as_ref()
+        let signed_in = sources.server.as_ref().is_some_and(|server| {
+            server.service == config::MusicService::Spotify && server.access_token.is_some()
+        });
+        let Some(id) = sources.active.server_id().filter(|_| signed_in) else {
+            return;
+        };
+        if let Err(error) = self.renew_spotify(id).await {
+            tracing::warn!(%error, "renewing the Spotify session failed");
+        }
+    }
+
+    /// Swap the stored Spotify tokens for fresh ones.
+    pub(crate) async fn renew_spotify(&self, id: &str) -> Result<(), ApiError> {
+        let _turn = self.spotify_refresh.lock().await;
+        let not_signed_in =
+            || ApiError::new(ErrorCode::SourceAuthExpired, "Spotify is not signed in");
+        let server = self
+            .db
+            .load_server(id)
+            .await
+            .map_err(db_error)?
             .filter(|server| server.service == config::MusicService::Spotify)
-        else {
-            return;
-        };
-        let (Some(packed), Some(id)) = (
-            server.access_token.clone(),
-            sources.active.server_id().map(str::to_string),
-        ) else {
-            return;
-        };
-        match server::spotify::auth::refresh_packed(&packed, server.url.clone()).await {
-            Ok(refreshed) if refreshed != packed => {
-                if let Err(error) = self
-                    .refresh_credentials(&id, &packed, refreshed, None)
-                    .await
-                {
-                    tracing::warn!(%error, "storing the refreshed Spotify token failed");
-                }
-            }
-            Ok(_) => {}
-            Err(error) => tracing::debug!(%error, "Spotify token refresh failed"),
+            .ok_or_else(not_signed_in)?;
+        let packed = server.access_token.ok_or_else(not_signed_in)?;
+        let fresh = self
+            .upstream
+            .refresh_spotify(&packed, &server.url)
+            .await
+            .map_err(ApiError::internal)?;
+        match self.refresh_credentials(id, &packed, fresh, None).await {
+            // Someone signed in meanwhile, which is as good.
+            Err(error) if error.code != ErrorCode::Conflict => Err(error),
+            _ => Ok(()),
         }
     }
 }
@@ -2526,6 +2554,8 @@ fn replays_on(served: &Sources, now: &Sources) -> bool {
             server::ytmusic::same_account(&ytmusic_account(before), token)
         }
         (config::MusicService::YtMusic, None) => false,
+        // The tokens say nothing of whose they are; a sign-in stores that beside them.
+        (config::MusicService::Spotify, Some(_)) => before.user_id == after.user_id,
         _ => before.access_token == after.access_token,
     }
 }
@@ -2735,6 +2765,14 @@ mod tests {
             self.recovered.clone()
         }
 
+        async fn refresh_spotify(&self, packed: &str, _: &str) -> Result<String, String> {
+            self.recoveries.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(packed, "stale\nrefresh");
+            self.recovered
+                .clone()
+                .ok_or_else(|| "invalid_grant".to_string())
+        }
+
         async fn internet(&self, _: &[String]) -> Verdict {
             self.internet_asks.fetch_add(1, Ordering::SeqCst);
             let mut script = self.internet.lock().expect("script");
@@ -2804,9 +2842,16 @@ mod tests {
     }
 
     async fn signed_in_with(upstream: Arc<FakeUpstream>, settings: config::Settings) -> Fixture {
+        seeded_with(upstream, settings, youtube_music(false)).await
+    }
+
+    async fn seeded_with(
+        upstream: Arc<FakeUpstream>,
+        settings: config::Settings,
+        mut seeded: Sources,
+    ) -> Fixture {
         let dir = tempfile::tempdir().expect("tempdir");
         let db = db::init(&dir.path().join("sources.db")).await.expect("db");
-        let mut seeded = youtube_music(false);
         if let Some(server) = seeded.server.as_ref() {
             seeded
                 .servers
@@ -3035,6 +3080,25 @@ mod tests {
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         assert_eq!(upstream.recoveries(), 1);
         assert_eq!(fixture.token().await.as_deref(), Some(RENEWED));
+    }
+
+    /// The token stored before a long break is dead by the time the app opens again.
+    #[tokio::test]
+    async fn an_expired_spotify_token_is_renewed_and_the_request_runs_once_more() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some("fresh\nnext")));
+        let mut seeded = youtube_music(false);
+        let server = seeded.server.as_mut().expect("server");
+        server.service = config::MusicService::Spotify;
+        server.access_token = Some("stale\nrefresh".into());
+        let fixture = seeded_with(upstream.clone(), config::Settings::default(), seeded).await;
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let answer = request(&fixture, &attempts).await.expect("retried");
+
+        assert_eq!(answer.as_deref(), Some("fresh\nnext"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(upstream.recoveries(), 1);
+        assert_eq!(fixture.token().await.as_deref(), Some("fresh\nnext"));
     }
 
     #[tokio::test]
