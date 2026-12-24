@@ -1942,14 +1942,20 @@ fn live_worker_failure_retires_the_session_and_reports() {
         },
     ));
 
-    wait_until("session retired to Idle", || {
-        engine.status().phase == Phase::Idle
-    });
-    drain_events(&mut events, &mut seen);
-    assert!(
+    wait_until("the Error event", || {
+        drain_events(&mut events, &mut seen);
         seen.iter()
-            .any(|e| matches!(e, Event::Error { token: 1, .. })),
-        "a live-session failure must surface an Error event: {seen:?}"
+            .any(|e| matches!(e, Event::Error { token: 1, .. }))
+    });
+    assert_eq!(engine.status().phase, Phase::Idle);
+    let idle = Event::PhaseChanged {
+        token: 1,
+        phase: Phase::Idle,
+    };
+    let error_at = seen.iter().position(|e| matches!(e, Event::Error { .. }));
+    assert!(
+        seen.iter().position(|e| *e == idle) < error_at && seen.contains(&idle),
+        "the session drops the token on the error, so Idle must come first: {seen:?}"
     );
 
     engine.shutdown();

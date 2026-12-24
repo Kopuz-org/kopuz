@@ -821,11 +821,12 @@ impl Actor {
                     // left the session in a silent Playing forever — retire it
                     // and report, so the controller can react.
                     self.retire_session(current);
+                    // Idle goes out first, while the session still intends this token.
+                    self.publish();
                     self.emit(Event::Error {
                         token,
                         message: error,
                     });
-                    self.publish();
                 } else if let Some(fading) = self.fading.take_if(|f| f.token == token) {
                     // The outgoing side of a crossfade failing just ends its
                     // fade-out early; the incoming session is unaffected.
