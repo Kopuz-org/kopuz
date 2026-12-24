@@ -3,9 +3,20 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 configuration="${1:-release}"
+flavor="${KOPUZ_FLAVOR:-stable}"
+if [[ "$flavor" == "nightly" ]]; then
+  product="Kopuz Nightly"
+  bundle_id="moe.kopuz.swiftui.nightly"
+  daemon_name="kopuzd-nightly"
+else
+  flavor="stable"
+  product="Kopuz"
+  bundle_id="moe.kopuz.swiftui"
+  daemon_name="kopuzd"
+fi
 swift build --build-system native --scratch-path .build-native -c "$configuration"
 
-app="build/Kopuz.app"
+app="build/${product}.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp ".build-native/$configuration/Kopuz" "$app/Contents/MacOS/Kopuz"
@@ -21,14 +32,17 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Kopuz.icns"
-# The stable release DMG carries a different frontend.
-touch "$app/Contents/Resources/disable-self-update"
+# Marks this bundle as the SwiftUI frontend so kopuzd selects the SwiftUI DMG when self-updating.
+touch "$app/Contents/Resources/swiftui-frontend"
+if [[ "${KOPUZ_DISABLE_SELF_UPDATE:-0}" == "1" ]]; then
+  touch "$app/Contents/Resources/disable-self-update"
+fi
 cp -R ../common/i18n/locales "$app/Contents/Resources/locales"
 if [[ -n "${KOPUZD:-}" ]]; then
-  cp "$KOPUZD" "$app/Contents/MacOS/kopuzd"
+  cp "$KOPUZD" "$app/Contents/MacOS/$daemon_name"
 fi
 
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -36,12 +50,12 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key>
   <string>Kopuz</string>
   <key>CFBundleIdentifier</key>
-  <string>moe.kopuz.swiftui</string>
+  <string>${bundle_id}</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>moe.kopuz.swiftui</string>
+      <string>${bundle_id}</string>
       <key>CFBundleURLSchemes</key>
       <array><string>kopuz</string></array>
     </dict>
@@ -49,15 +63,17 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIconFile</key>
   <string>Kopuz.icns</string>
   <key>CFBundleName</key>
-  <string>Kopuz</string>
+  <string>${product}</string>
   <key>CFBundleDisplayName</key>
-  <string>Kopuz</string>
+  <string>${product}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
   <string>0.0.0</string>
   <key>CFBundleVersion</key>
   <string>0</string>
+  <key>KopuzFlavor</key>
+  <string>${flavor}</string>
   <key>LSMinimumSystemVersion</key>
   <string>15.0</string>
   <key>LSApplicationCategoryType</key>
@@ -70,7 +86,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-version="$(awk -F '"' '/^\[workspace.package\]/{in_package=1;next} in_package && /^version = / {print $2; exit}' ../../Cargo.toml)"
+version="${KOPUZ_VERSION:-$(awk -F '"' '/^\[workspace.package\]/{in_package=1;next} in_package && /^version = / {print $2; exit}' ../../Cargo.toml)}"
 if [[ -n "$version" ]]; then
   plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
@@ -101,7 +117,7 @@ if [[ -d "$frameworks" ]]; then
 fi
 
 if [[ -n "${KOPUZD:-}" ]]; then
-  helper="$(../../scripts/macos-daemon-helper.sh "$app" kopuzd)"
+  helper="$(../../scripts/macos-daemon-helper.sh "$app" "$daemon_name")"
   "${sign[@]}" "$helper" >/dev/null
 fi
 "${sign[@]}" "$app" >/dev/null

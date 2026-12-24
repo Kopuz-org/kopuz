@@ -141,6 +141,24 @@ import SwiftUI
     }
 }
 
+@Test func nightlyBundleUsesNightlyDaemonAndSocket() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let macOS = root.appendingPathComponent("MacOS")
+    let sibling = macOS.appendingPathComponent("kopuzd-nightly")
+    let helper = root.appendingPathComponent("Helpers/Kopuz Nightly.app/Contents/MacOS/kopuzd-nightly")
+    #expect(Daemon.bundledDaemon(in: macOS, nightly: true) == nil)
+    for file in [sibling, helper] {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        #expect(Daemon.bundledDaemon(in: macOS, nightly: true) == file)
+    }
+    #expect(Daemon.socketPath(nightly: false, environment: [:]).hasSuffix("/kopuz/kopuzd.sock"))
+    #expect(Daemon.socketPath(nightly: true, environment: [:]).hasSuffix("/kopuz-nightly/kopuzd.sock"))
+    #expect(Daemon.socketPath(nightly: true, environment: ["KOPUZ_RUNTIME_DIR": "/tmp/run"]) == "/tmp/run/kopuzd-nightly.sock")
+}
+
 @Test @MainActor func songAndVideoVersionsAndReadLimits() {
     var track = Track()
     #expect(track.cut == nil)

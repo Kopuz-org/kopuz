@@ -100,17 +100,28 @@ final class Daemon {
         return duration > 0 ? min(seconds, duration) : seconds
     }
 
+    /// Whether this bundle is the Nightly flavour, matching `config::flavor::Flavor::Nightly`.
+    nonisolated static var isNightly: Bool {
+        (Bundle.main.object(forInfoDictionaryKey: "KopuzFlavor") as? String) == "nightly"
+            || Bundle.main.bundleIdentifier?.hasSuffix(".nightly") == true
+    }
+
     /// The socket kopuzd serves on, as `proto::default_socket_path` names it on macOS.
     nonisolated static var socketPath: String {
-        let environment = ProcessInfo.processInfo.environment
+        socketPath(nightly: isNightly, environment: ProcessInfo.processInfo.environment)
+    }
+
+    nonisolated static func socketPath(nightly: Bool, environment: [String: String]) -> String {
         if let socket = environment["KOPUZ_SOCKET"], !socket.isEmpty {
             return socket
         }
         if let runtime = environment["KOPUZ_RUNTIME_DIR"], !runtime.isEmpty {
-            return URL(fileURLWithPath: runtime).appendingPathComponent(Contract.socketName).path
+            let name = nightly ? "kopuzd-nightly.sock" : Contract.socketName
+            return URL(fileURLWithPath: runtime).appendingPathComponent(name).path
         }
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return caches.appendingPathComponent("kopuz").appendingPathComponent(Contract.socketName).path
+        let folder = nightly ? "kopuz-nightly" : "kopuz"
+        return caches.appendingPathComponent(folder).appendingPathComponent(Contract.socketName).path
     }
 
     /// Keep one connection for all windows for the lifetime of the app.
@@ -405,10 +416,12 @@ final class Daemon {
         folders = answer.folders
     }
 
-    nonisolated static func bundledDaemon(in directory: URL) -> URL? {
+    nonisolated static func bundledDaemon(in directory: URL, nightly: Bool = Daemon.isNightly) -> URL? {
+        let daemon = nightly ? "kopuzd-nightly" : "kopuzd"
+        let helperApp = nightly ? "Kopuz Nightly.app" : "Kopuz.app"
         let helper = directory.deletingLastPathComponent()
-            .appendingPathComponent("Helpers/Kopuz.app/Contents/MacOS/kopuzd")
-        return [helper, directory.appendingPathComponent("kopuzd")].first {
+            .appendingPathComponent("Helpers/\(helperApp)/Contents/MacOS/\(daemon)")
+        return [helper, directory.appendingPathComponent(daemon)].first {
             FileManager.default.isExecutableFile(atPath: $0.path)
         }
     }
@@ -435,16 +448,19 @@ final class Daemon {
 
     private nonisolated static func startDaemon(socket: String) throws -> Process {
         let process = Process()
+        let nightly = isNightly
         let local = Bundle.main.executableURL?.deletingLastPathComponent()
-        let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "moe.kopuz.kopuz")?
+        let installedID = nightly ? "moe.kopuz.kopuz.nightly" : "moe.kopuz.kopuz"
+        let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: installedID)?
             .appendingPathComponent("Contents/MacOS")
         if let program = ProcessInfo.processInfo.environment["KOPUZD"], !program.isEmpty {
             process.executableURL = URL(fileURLWithPath: program)
-        } else if let program = local.flatMap(bundledDaemon) ?? installed.flatMap(bundledDaemon) {
+        } else if let program = local.flatMap({ bundledDaemon(in: $0, nightly: nightly) })
+            ?? installed.flatMap({ bundledDaemon(in: $0, nightly: nightly) }) {
             process.executableURL = program
         } else {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["kopuzd"]
+            process.arguments = [nightly ? "kopuzd-nightly" : "kopuzd"]
         }
         process.arguments = (process.arguments ?? []) + ["--socket", socket, "--exit-with-app"]
         process.standardInput = nil

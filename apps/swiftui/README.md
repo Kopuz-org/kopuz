@@ -16,7 +16,8 @@ Rust target for bundled plugins with `rustup target add wasm32-wasip2`.
 
 From the repository root, run `just swiftui test` to test against a release daemon and
 `just swiftui build` to produce `apps/swiftui/build/Kopuz.app` with that daemon inside.
-The SwiftUI workflow builds and tests this preview separately from stable releases and nightlies.
+Release and nightly tags also build and publish `Kopuz-SwiftUI` / `Kopuz-Nightly-SwiftUI`
+macOS disk images alongside the GPUI app.
 
 For a frontend-only build or a specific daemon, run these commands inside `apps/swiftui`.
 
@@ -38,8 +39,10 @@ flags, for example `env -i HOME=$HOME PATH=/usr/bin:/bin:/opt/homebrew/bin ./bun
 
 The default signature is ad hoc. For a Developer ID build set `KOPUZ_SIGN_IDENTITY` to a
 Developer ID Application identity. Set `KOPUZ_NOTARY_PROFILE` as well to submit the signed app
-using a configured notarytool keychain profile and staple the ticket. In-place installation of
-stable updates is disabled in preview bundles because the stable disk image contains GPUI.
+using a configured notarytool keychain profile and staple the ticket. Set `KOPUZ_FLAVOR=nightly`
+to build `Kopuz Nightly.app` against the nightly socket and daemon helper. Bundles carry a
+`swiftui-frontend` marker so the daemon's self-updater selects the matching SwiftUI disk image
+rather than GPUI.
 
 ## Tests
 
