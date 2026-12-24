@@ -23,6 +23,8 @@ use store::{ConfigModel, LayoutModel, PlaylistsModel, QueueModel, SourcesModel, 
 
 use crate::queue_selection::{Selection, Uids, follow};
 
+gpui_kit::actions!(kopuz, [ClearQueueSelection]);
+
 // Above this point in a row a drop lands before it, below it after.
 const DROP_SPLIT: Pixels = px(23.);
 const TOOL_GLYPH: Pixels = px(13.);
@@ -493,11 +495,6 @@ impl QueueView {
             }
             return;
         }
-        if keystroke.key == "escape" && !self.selection.is_empty() {
-            self.selection.clear();
-            cx.notify();
-            return;
-        }
         if matches!(keystroke.key.as_str(), "delete" | "backspace") {
             if !self.selection.is_empty() {
                 let rows = self.selection.rows();
@@ -622,7 +619,7 @@ impl QueueView {
             .w_full()
             .rounded(style::thumb_radius())
             .when(is_selected, |el| el.bg(cx.theme().primary.opacity(0.18)))
-            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 let mods = event.modifiers;
                 let toggles = mods.control || mods.platform;
                 if !mods.shift && !toggles {
@@ -635,6 +632,11 @@ impl QueueView {
                             true => this.selection.extend(index, toggles),
                             false => this.selection.toggle(index),
                         }
+                        if let Some(slot) = this.slot_of(index) {
+                            this.roving.set_cursor(slot);
+                        }
+                        // Delete and Escape act on the picks, so the list has to hold the keyboard.
+                        this.roving.focus_handle().clone().focus(window, cx);
                         cx.notify();
                     })
                     .ok();
@@ -779,6 +781,14 @@ impl Render for QueueView {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .on_action(cx.listener(|this, _: &ClearQueueSelection, _, cx| {
+                        if this.selection.is_empty() {
+                            cx.propagate();
+                            return;
+                        }
+                        this.selection.clear();
+                        cx.notify();
+                    }))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         this.key(event, window, cx)
                     }))

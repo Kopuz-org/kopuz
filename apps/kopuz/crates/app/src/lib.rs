@@ -80,6 +80,11 @@ fn keymap(cx: &mut App) {
             components::track_list::ClearSelection,
             Some("TrackList"),
         ),
+        KeyBinding::new(
+            "escape",
+            now_playing::ClearQueueSelection,
+            Some("QueueList"),
+        ),
     ]);
 }
 
