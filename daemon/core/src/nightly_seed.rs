@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 
 use config::flavor::Flavor;
 
-const DATABASE: &str = "kopuz.db";
+const DATABASE: &str = if cfg!(debug_assertions) {
+    "kopuz-debug.db"
+} else {
+    "kopuz.db"
+};
 
 /// Seed Kopuz Nightly from the stable app once; anything that goes wrong leaves it to start empty.
 pub async fn seed_from_stable() {
@@ -87,7 +91,21 @@ fn skipped(name: &str) -> bool {
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut visited = std::collections::HashSet::new();
+    copy_tree_inner(from, to, &mut visited)
+}
+
+fn copy_tree_inner(
+    from: &Path,
+    to: &Path,
+    visited: &mut std::collections::HashSet<PathBuf>,
+) -> std::io::Result<()> {
     if !from.is_dir() {
+        return Ok(());
+    }
+    if let Ok(canon) = std::fs::canonicalize(from)
+        && !visited.insert(canon)
+    {
         return Ok(());
     }
     std::fs::create_dir_all(to)?;
@@ -97,12 +115,18 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         if skipped(&name.to_string_lossy()) {
             continue;
         }
+        let source = entry.path();
         let target = to.join(&name);
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            copy_tree(&entry.path(), &target)?;
-        } else if kind.is_file() {
-            std::fs::copy(entry.path(), &target)?;
+        // Follow symlinks so Nix/hjem store links (`settings.toml`, `settings.d/*`) are copied.
+        let meta = match std::fs::metadata(&source) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if meta.is_dir() {
+            copy_tree_inner(&source, &target, visited)?;
+        } else if meta.is_file() {
+            std::fs::copy(&source, &target)?;
         }
     }
     Ok(())
@@ -159,5 +183,36 @@ mod tests {
         let (a, b, c) = (Path::new("/c"), Path::new("/d"), Path::new("/n"));
         let pairs = distinct_pairs(&[(a, c), (b, c), (b, c)]);
         assert_eq!(pairs.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_dereferenced_and_loops_are_guarded() {
+        use std::os::unix::fs::symlink;
+
+        let store = tempfile::tempdir().unwrap();
+        let store_settings = store.path().join("settings.toml");
+        std::fs::write(&store_settings, "theme = \"nord\"\n").unwrap();
+
+        let from = tempfile::tempdir().unwrap();
+        let to = tempfile::tempdir().unwrap();
+        symlink(&store_settings, from.path().join("settings.toml")).unwrap();
+        // Self-referential directory symlink must not recurse forever.
+        symlink(from.path(), from.path().join("loop")).unwrap();
+        // Broken symlink should be skipped cleanly.
+        symlink(
+            store.path().join("missing.toml"),
+            from.path().join("broken.toml"),
+        )
+        .unwrap();
+
+        let target = to.path().join("nightly");
+        copy_tree(from.path(), &target).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(target.join("settings.toml")).unwrap(),
+            "theme = \"nord\"\n"
+        );
+        assert!(!target.join("broken.toml").exists());
     }
 }

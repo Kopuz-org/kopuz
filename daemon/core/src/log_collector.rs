@@ -69,29 +69,48 @@ struct CollectorMemory {
 }
 
 impl CollectorMemory {
-    fn ensure_loaded(&mut self, dir: &Path) {
+    async fn ensure_loaded(&mut self, dir: &Path) {
         if self.loaded_dir.as_deref() == Some(dir) {
             return;
         }
-        let state = load_state(dir);
+        let dir_owned = dir.to_path_buf();
+        let state = tokio::task::spawn_blocking(move || load_state(&dir_owned))
+            .await
+            .unwrap_or_default();
         self.uploaded_crashes = state.uploaded_crashes.into_iter().collect();
         self.loaded_dir = Some(dir.to_path_buf());
         self.state_dirty = false;
     }
 
-    fn persist_state(&mut self, dir: &Path) {
-        // Keep completion records for every crash file still on disk so retained files never re-upload.
-        self.uploaded_crashes.retain(|name| dir.join(name).exists());
-        let mut names: Vec<String> = self.uploaded_crashes.iter().cloned().collect();
-        names.sort();
-        let state = CollectorState {
-            uploaded_crashes: names,
-        };
-        if let Err(error) = save_state(dir, &state) {
-            self.state_dirty = true;
-            tracing::warn!(%error, "could not persist uploaded crash state");
-        } else {
-            self.state_dirty = false;
+    async fn persist_state(&mut self, dir: &Path) {
+        let dir_owned = dir.to_path_buf();
+        let candidates: Vec<String> = self.uploaded_crashes.iter().cloned().collect();
+        let outcome = tokio::task::spawn_blocking(move || {
+            // Keep completion records for every crash file still on disk so retained files never re-upload.
+            let mut names: Vec<String> = candidates
+                .into_iter()
+                .filter(|name| dir_owned.join(name).exists())
+                .collect();
+            names.sort();
+            let state = CollectorState {
+                uploaded_crashes: names.clone(),
+            };
+            save_state(&dir_owned, &state).map(|()| names)
+        })
+        .await;
+        match outcome {
+            Ok(Ok(names)) => {
+                self.uploaded_crashes = names.into_iter().collect();
+                self.state_dirty = false;
+            }
+            Ok(Err(error)) => {
+                self.state_dirty = true;
+                tracing::warn!(%error, "could not persist uploaded crash state");
+            }
+            Err(error) => {
+                self.state_dirty = true;
+                tracing::warn!(%error, "persisting uploaded crash state failed");
+            }
         }
     }
 }
@@ -317,8 +336,10 @@ fn load_state(dir: &Path) -> CollectorState {
 
 fn save_state(dir: &Path, state: &CollectorState) -> std::io::Result<()> {
     let path = dir.join(STATE_FILE);
+    let tmp = dir.join(format!("{STATE_FILE}.tmp"));
     let text = serde_json::to_string(state).map_err(std::io::Error::other)?;
-    std::fs::write(path, text)
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)
 }
 
 fn hash_str(s: &str) -> [u8; 32] {
@@ -545,17 +566,21 @@ async fn collect_and_send(
         return Ok(false);
     }
 
-    memory.ensure_loaded(dir);
+    memory.ensure_loaded(dir).await;
     if memory.state_dirty {
-        memory.persist_state(dir);
+        memory.persist_state(dir).await;
     }
 
-    let Some((mut batch, mut next_hashes)) = build_batch(
-        dir,
-        session_id,
-        &memory.last_hashes,
-        &memory.uploaded_crashes,
-    ) else {
+    let dir_owned = dir.to_path_buf();
+    let session_owned = session_id.to_string();
+    let last_hashes = memory.last_hashes.clone();
+    let uploaded_crashes = memory.uploaded_crashes.clone();
+    let Some((mut batch, mut next_hashes)) = tokio::task::spawn_blocking(move || {
+        build_batch(&dir_owned, &session_owned, &last_hashes, &uploaded_crashes)
+    })
+    .await
+    .map_err(|e| format!("build batch: {e}"))?
+    else {
         return Ok(false);
     };
 
@@ -612,7 +637,7 @@ async fn collect_and_send(
         for crash in &batch.crashes {
             memory.uploaded_crashes.insert(crash.name.clone());
         }
-        memory.persist_state(dir);
+        memory.persist_state(dir).await;
     }
 
     Ok(true)
@@ -755,17 +780,17 @@ mod tests {
         assert!(!batch.crashes.is_empty());
     }
 
-    #[test]
-    fn retained_crash_records_are_not_evicted_while_files_remain_on_disk() {
+    #[tokio::test]
+    async fn retained_crash_records_are_not_evicted_while_files_remain_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let mut memory = CollectorMemory::default();
-        memory.ensure_loaded(dir.path());
+        memory.ensure_loaded(dir.path()).await;
         for i in 0..70 {
             let name = format!("crash-2026-12-22_00-00-{i:02}.txt");
             std::fs::write(dir.path().join(&name), "panic\n").unwrap();
             memory.uploaded_crashes.insert(name);
         }
-        memory.persist_state(dir.path());
+        memory.persist_state(dir.path()).await;
         let reloaded = load_state(dir.path());
         assert_eq!(reloaded.uploaded_crashes.len(), 70);
     }
