@@ -1,15 +1,16 @@
-//! Jellyfin session reporting, Discord presence, and source-backed playback records.
-//! Reporters follow session events and run timers only while active.
+//! Jellyfin session reporting, YouTube watch-history reporting, Discord
+//! presence, and source-backed playback records. Reporters follow session
+//! events and run timers only while active.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use api::{
     ApiError, ApiEvent, ConnectKind, ErrorReason, FieldKind, FieldSpec, FieldValue, Icon,
-    IntegrationInfo, Phase, PlayerState, Text, value_of,
+    IntegrationInfo, Intent, Phase, PlayerState, Text, value_of,
 };
 use reader::Track;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::credentials::{CredentialStore, Credentials};
 use crate::session::{PlaybackRecorder, SessionHandle};
@@ -19,6 +20,7 @@ const JELLYFIN_REPORT_SECS: u64 = 5;
 const JELLYFIN_KEEPALIVE_TICKS: u32 = 6;
 const DISCORD_TICK_SECS: u64 = 30;
 const YOUTUBE_REPORT_SECS: u64 = 1;
+const DISCORD_SEEK_THRESHOLD_MS: u64 = 2_000;
 
 /// Durable recents + listen counts over the source a track played from,
 /// matching the pump: recents record under the DB key, listen counts under the uid.
@@ -50,22 +52,36 @@ impl PlaybackRecorder for SourceRecorder {
 }
 
 fn interpolated_ms(state: &PlayerState, received: Instant) -> u64 {
+    interpolated_ms_for(state, received.elapsed())
+}
+
+fn interpolated_ms_for(state: &PlayerState, elapsed: Duration) -> u64 {
     let Some(anchor) = state.position else {
         return 0;
     };
-    if !anchor.playing {
-        return anchor.ms;
+    let raw = if anchor.playing {
+        anchor.ms.saturating_add(elapsed.as_millis() as u64)
+    } else {
+        anchor.ms
+    };
+    match state.track.as_ref().and_then(|track| track.duration_ms) {
+        Some(duration_ms) if duration_ms > 0 && duration_ms != u64::MAX => raw.min(duration_ms),
+        _ => raw,
     }
-    anchor.ms + received.elapsed().as_millis() as u64
+}
+
+fn ms_to_ticks(ms: u64) -> u64 {
+    ms.saturating_mul(10_000)
 }
 
 async fn next_state(
     events: &mut broadcast::Receiver<ApiEvent>,
+    session: &SessionHandle,
 ) -> Option<Option<Box<PlayerState>>> {
     match events.recv().await {
         Ok(ApiEvent::PlayerState(state)) => Some(Some(state)),
         Ok(_) => Some(None),
-        Err(broadcast::error::RecvError::Lagged(_)) => Some(None),
+        Err(broadcast::error::RecvError::Lagged(_)) => Some(Some(Box::new(session.state()))),
         Err(broadcast::error::RecvError::Closed) => None,
     }
 }
@@ -82,6 +98,17 @@ fn jellyfin_client(sources: &server::sources::Sources) -> Option<server::jellyfi
         &sources.device_id,
         server.user_id.as_deref(),
     ))
+}
+
+fn jellyfin_is_configured(
+    sources: &server::sources::Sources,
+    offline: &crate::offline::OfflineIndex,
+) -> bool {
+    sources
+        .server
+        .as_ref()
+        .is_some_and(|server| server.service == config::MusicService::Jellyfin)
+        && !(offline.offline_mode() && crate::network::needs_internet(sources))
 }
 
 async fn jellyfin_playback_report(
@@ -126,7 +153,7 @@ async fn jellyfin_playback_report(
     };
     server::jellyfin::PlaybackStateReport {
         item_id,
-        position_ticks: position_ms.saturating_mul(10_000),
+        position_ticks: ms_to_ticks(position_ms),
         is_paused,
         volume_level: Some((state.volume.clamp(0.0, 1.0) * 100.0).round() as u32),
         is_muted: Some(state.muted),
@@ -136,134 +163,357 @@ async fn jellyfin_playback_report(
     }
 }
 
-/// Jellyfin session reporting: keepalive while a Jellyfin track is loaded,
-/// start/stop on track change, progress every 5 s and on play/pause flips.
-/// Builds the Jellyfin client from `sources` on demand so switching to
-/// Jellyfin after startup reports playback (and queue state for remote
-/// controls) without restarting the daemon, and stays quiet while playback is
-/// delegated to another remote device.
+#[derive(Debug, PartialEq, Eq)]
+enum JellyfinAction {
+    Stop {
+        item_id: String,
+        position_ticks: u64,
+    },
+    Start {
+        item_id: String,
+        position_ms: u64,
+        is_paused: bool,
+    },
+    Progress {
+        item_id: String,
+        position_ms: u64,
+        is_paused: bool,
+    },
+    Ping,
+}
+
+/// Pure state machine for Jellyfin playback reporting: orders Stop before Start
+/// on track transitions and stops periodic progress/ping ticks while paused.
+struct JellyfinTracker {
+    active_item: Option<String>,
+    last_state: Option<(Box<PlayerState>, Instant)>,
+    was_playing: bool,
+    ticks_until_keepalive: u32,
+}
+
+impl JellyfinTracker {
+    fn new() -> Self {
+        Self {
+            active_item: None,
+            last_state: None,
+            was_playing: false,
+            ticks_until_keepalive: 0,
+        }
+    }
+
+    fn is_playing(&self) -> bool {
+        self.active_item.is_some() && self.was_playing
+    }
+
+    fn on_state(
+        &mut self,
+        state: Box<PlayerState>,
+        received: Instant,
+        jellyfin_configured: bool,
+        has_client: bool,
+    ) -> Vec<JellyfinAction> {
+        let mut actions = Vec::new();
+        let current_id = (jellyfin_configured && state.external.is_none())
+            .then(|| {
+                state
+                    .track
+                    .as_ref()
+                    .and_then(|track| track.uid.strip_prefix("jellyfin:"))
+                    .map(str::to_string)
+            })
+            .flatten();
+        let playing = state.phase == Phase::Playing;
+        let position_ms = interpolated_ms(&state, received);
+
+        if current_id.as_deref() != self.active_item.as_deref() {
+            if let Some(old_id) = self.active_item.take() {
+                let stopped_ms = self
+                    .last_state
+                    .as_ref()
+                    .map(|(prev, prev_at)| interpolated_ms(prev, *prev_at))
+                    .unwrap_or_default();
+                actions.push(JellyfinAction::Stop {
+                    item_id: old_id,
+                    position_ticks: ms_to_ticks(stopped_ms),
+                });
+            }
+            if let Some(new_id) = current_id
+                && has_client
+            {
+                actions.push(JellyfinAction::Start {
+                    item_id: new_id.clone(),
+                    position_ms,
+                    is_paused: !playing,
+                });
+                self.active_item = Some(new_id);
+            }
+            self.ticks_until_keepalive = 0;
+        } else if playing != self.was_playing
+            && let Some(id) = self.active_item.clone()
+        {
+            actions.push(JellyfinAction::Progress {
+                item_id: id,
+                position_ms,
+                is_paused: !playing,
+            });
+        }
+
+        self.was_playing = playing;
+        self.last_state = Some((state, received));
+        actions
+    }
+
+    fn on_tick(&mut self, jellyfin_configured: bool, now: Instant) -> Vec<JellyfinAction> {
+        if !jellyfin_configured || !self.was_playing {
+            return Vec::new();
+        }
+        let Some(id) = self.active_item.clone() else {
+            return Vec::new();
+        };
+        let position_ms = self
+            .last_state
+            .as_ref()
+            .map(|(state, received)| {
+                let elapsed = now.saturating_duration_since(*received);
+                interpolated_ms_for(state, elapsed)
+            })
+            .unwrap_or(0);
+        let mut actions = vec![JellyfinAction::Progress {
+            item_id: id,
+            position_ms,
+            is_paused: false,
+        }];
+        if self.ticks_until_keepalive == 0 {
+            self.ticks_until_keepalive = JELLYFIN_KEEPALIVE_TICKS;
+            actions.push(JellyfinAction::Ping);
+        }
+        self.ticks_until_keepalive = self.ticks_until_keepalive.saturating_sub(1);
+        actions
+    }
+}
+
+enum JellyfinOp {
+    Stop {
+        client: Arc<server::jellyfin::JellyfinClient>,
+        item_id: String,
+        position_ticks: u64,
+    },
+    Start {
+        client: Arc<server::jellyfin::JellyfinClient>,
+        payload: server::jellyfin::PlaybackStateReport,
+    },
+    Progress {
+        client: Arc<server::jellyfin::JellyfinClient>,
+        payload: server::jellyfin::PlaybackStateReport,
+    },
+    Ping {
+        client: Arc<server::jellyfin::JellyfinClient>,
+    },
+}
+
+async fn run_jellyfin_ops(mut rx: mpsc::UnboundedReceiver<JellyfinOp>) {
+    while let Some(op) = rx.recv().await {
+        match op {
+            JellyfinOp::Stop {
+                client,
+                item_id,
+                position_ticks,
+            } => {
+                let _ = client
+                    .report_playback_stopped(&item_id, position_ticks)
+                    .await;
+            }
+            JellyfinOp::Start { client, payload } => {
+                let _ = client.report_playback_start_full(&payload).await;
+            }
+            JellyfinOp::Progress { client, payload } => {
+                let _ = client.report_playback_progress_full(&payload).await;
+            }
+            JellyfinOp::Ping { client } => {
+                let _ = client.ping().await;
+            }
+        }
+    }
+}
+
+/// Jellyfin session reporting: keepalive while a Jellyfin track is playing,
+/// ordered stop-before-start on track change, progress every 5 s while playing
+/// and immediately on play/pause flips. Builds the Jellyfin client from
+/// `sources` on demand so switching to Jellyfin after startup reports playback
+/// (and queue state for remote controls) without restarting the daemon, and
+/// stays quiet while playback is delegated to another remote device.
 pub fn spawn_jellyfin_reporter(
     session: &SessionHandle,
     _db: db::Db,
-    sources: watch::Receiver<Arc<server::sources::Sources>>,
+    mut sources: watch::Receiver<Arc<server::sources::Sources>>,
 ) -> tokio::task::JoinHandle<()> {
     let mut events = session.subscribe();
     let session = session.clone();
     let offline = session.offline().clone();
     tokio::spawn(async move {
-        let mut last: Option<(String, Arc<server::jellyfin::JellyfinClient>)> = None;
-        let mut last_state: Option<(Box<PlayerState>, Instant)> = None;
-        let mut was_playing = false;
-        let mut ticks_until_keepalive = 0u32;
+        let (ops_tx, ops_rx) = mpsc::unbounded_channel();
+        tokio::spawn(run_jellyfin_ops(ops_rx));
+
+        let mut tracker = JellyfinTracker::new();
+        let mut active_client: Option<Arc<server::jellyfin::JellyfinClient>> = None;
         let mut report = tokio::time::interval(Duration::from_secs(JELLYFIN_REPORT_SECS));
         report.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut sources_open = true;
 
         loop {
-            let jellyfin_configured = {
-                let sources = sources.borrow();
-                sources
-                    .server
-                    .as_ref()
-                    .is_some_and(|server| server.service == config::MusicService::Jellyfin)
-                    && !(offline.offline_mode() && crate::network::needs_internet(&sources))
-            };
+            let jellyfin_configured = jellyfin_is_configured(&sources.borrow(), &offline);
 
             tokio::select! {
-                state = next_state(&mut events) => {
+                state = next_state(&mut events, &session) => {
                     let Some(state) = state else { break };
                     let Some(state) = state else { continue };
                     let received = Instant::now();
-                    let current_id = (jellyfin_configured && state.external.is_none())
-                        .then(|| {
-                            state
-                                .track
-                                .as_ref()
-                                .and_then(|track| track.uid.strip_prefix("jellyfin:"))
-                                .map(str::to_string)
-                        })
+                    let was_playing = tracker.is_playing();
+                    let next_client = jellyfin_configured
+                        .then(|| jellyfin_client(&sources.borrow()).map(Arc::new))
                         .flatten();
-                    let playing = state.phase == Phase::Playing;
-                    let position_ms = interpolated_ms(&state, received);
-
-                    if current_id.as_deref() != last.as_ref().map(|(id, _)| id.as_str()) {
-                        if let Some((old, old_client)) = last.take() {
-                            let ticks = last_state
-                                .as_ref()
-                                .map(|(state, received)| interpolated_ms(state, *received))
-                                .unwrap_or_default()
-                                * 10_000;
-                            tokio::spawn(async move {
-                                let _ = old_client.report_playback_stopped(&old, ticks).await;
-                            });
-                        }
-                        if let Some(new) = current_id {
-                            let client = jellyfin_client(&sources.borrow()).map(Arc::new);
-                            if let Some(client) = client {
-                                let start_client = client.clone();
-                                let payload = jellyfin_playback_report(
-                                    &session,
-                                    &state,
-                                    new.clone(),
-                                    position_ms,
-                                    !playing,
-                                )
-                                .await;
-                                tokio::spawn(async move {
-                                    let _ = start_client.report_playback_start_full(&payload).await;
-                                });
-                                last = Some((new, client));
-                            }
-                        }
-                        ticks_until_keepalive = 0;
-                    } else if playing != was_playing
-                        && let Some((id, client)) = last.as_ref()
-                    {
-                        let client = client.clone();
-                        let payload = jellyfin_playback_report(
-                            &session,
-                            &state,
-                            id.clone(),
-                            position_ms,
-                            !playing,
-                        )
-                        .await;
-                        tokio::spawn(async move {
-                            let _ = client.report_playback_progress_full(&payload).await;
-                        });
-                    }
-                    was_playing = playing;
-                    last_state = Some((state, received));
-                }
-                _ = report.tick(), if jellyfin_configured && last.is_some() => {
-                    let Some((id, client)) = last.clone() else { continue };
-                    let (state_snap, position_ms) = match last_state.as_ref() {
-                        Some((state, received)) => (state.as_ref().clone(), interpolated_ms(state, *received)),
-                        None => (session.state(), 0),
-                    };
-                    let paused = !was_playing;
-                    let progress_client = client.clone();
-                    let payload = jellyfin_playback_report(
+                    let state_snap = state.as_ref().clone();
+                    let actions = tracker.on_state(
+                        state,
+                        received,
+                        jellyfin_configured,
+                        next_client.is_some(),
+                    );
+                    dispatch_jellyfin_actions(
                         &session,
+                        &ops_tx,
+                        &mut active_client,
+                        next_client,
                         &state_snap,
-                        id,
-                        position_ms,
-                        paused,
+                        actions,
                     )
                     .await;
-                    tokio::spawn(async move {
-                        let _ = progress_client.report_playback_progress_full(&payload).await;
-                    });
-                    if ticks_until_keepalive == 0 {
-                        ticks_until_keepalive = JELLYFIN_KEEPALIVE_TICKS;
-                        tokio::spawn(async move {
-                            let _ = client.ping().await;
-                        });
+                    if !was_playing && tracker.is_playing() {
+                        report.reset();
                     }
-                    ticks_until_keepalive -= 1;
+                }
+                changed = sources.changed(), if sources_open => {
+                    if changed.is_err() {
+                        sources_open = false;
+                        continue;
+                    }
+                    let jellyfin_configured = jellyfin_is_configured(&sources.borrow(), &offline);
+                    let received = Instant::now();
+                    let state = Box::new(session.state());
+                    let state_snap = state.as_ref().clone();
+                    let was_playing = tracker.is_playing();
+                    let next_client = jellyfin_configured
+                        .then(|| jellyfin_client(&sources.borrow()).map(Arc::new))
+                        .flatten();
+                    let actions = tracker.on_state(
+                        state,
+                        received,
+                        jellyfin_configured,
+                        next_client.is_some(),
+                    );
+                    dispatch_jellyfin_actions(
+                        &session,
+                        &ops_tx,
+                        &mut active_client,
+                        next_client,
+                        &state_snap,
+                        actions,
+                    )
+                    .await;
+                    if !was_playing && tracker.is_playing() {
+                        report.reset();
+                    }
+                }
+                _ = report.tick(), if jellyfin_configured && tracker.is_playing() => {
+                    let now = Instant::now();
+                    let state_snap = tracker
+                        .last_state
+                        .as_ref()
+                        .map(|(state, _)| state.as_ref().clone())
+                        .unwrap_or_else(|| session.state());
+                    let actions = tracker.on_tick(jellyfin_configured, now);
+                    dispatch_jellyfin_actions(
+                        &session,
+                        &ops_tx,
+                        &mut active_client,
+                        None,
+                        &state_snap,
+                        actions,
+                    )
+                    .await;
                 }
             }
         }
     })
+}
+
+async fn dispatch_jellyfin_actions(
+    session: &SessionHandle,
+    ops_tx: &mpsc::UnboundedSender<JellyfinOp>,
+    active_client: &mut Option<Arc<server::jellyfin::JellyfinClient>>,
+    next_client: Option<Arc<server::jellyfin::JellyfinClient>>,
+    state_snap: &PlayerState,
+    actions: Vec<JellyfinAction>,
+) {
+    for action in actions {
+        match action {
+            JellyfinAction::Stop {
+                item_id,
+                position_ticks,
+            } => {
+                if let Some(client) = active_client.take() {
+                    let _ = ops_tx.send(JellyfinOp::Stop {
+                        client,
+                        item_id,
+                        position_ticks,
+                    });
+                }
+            }
+            JellyfinAction::Start {
+                item_id,
+                position_ms,
+                is_paused,
+            } => {
+                if let Some(client) = next_client.clone() {
+                    let payload = jellyfin_playback_report(
+                        session,
+                        state_snap,
+                        item_id,
+                        position_ms,
+                        is_paused,
+                    )
+                    .await;
+                    let _ = ops_tx.send(JellyfinOp::Start {
+                        client: client.clone(),
+                        payload,
+                    });
+                    *active_client = Some(client);
+                }
+            }
+            JellyfinAction::Progress {
+                item_id,
+                position_ms,
+                is_paused,
+            } => {
+                if let Some(client) = active_client.clone() {
+                    let payload = jellyfin_playback_report(
+                        session,
+                        state_snap,
+                        item_id,
+                        position_ms,
+                        is_paused,
+                    )
+                    .await;
+                    let _ = ops_tx.send(JellyfinOp::Progress { client, payload });
+                }
+            }
+            JellyfinAction::Ping => {
+                if let Some(client) = active_client.clone() {
+                    let _ = ops_tx.send(JellyfinOp::Ping { client });
+                }
+            }
+        }
+    }
 }
 
 fn youtube_signed_in(sources: &server::sources::Sources) -> bool {
@@ -278,15 +528,32 @@ fn youtube_signed_in(sources: &server::sources::Sources) -> bool {
         })
 }
 
+/// The active YouTube video id if watch-history reporting should stay live for
+/// this state. Keeps the session alive across mid-track buffering/loading
+/// (`Phase::Idle` while `Intent::Loading`), stopping only on true stop/end,
+/// track change, sign-out, or paused watch history.
+fn youtube_live_id(state: &PlayerState, signed_in: bool, history_paused: bool) -> Option<String> {
+    let phase_live = matches!(state.phase, Phase::Playing | Phase::Paused)
+        || (state.phase == Phase::Idle && matches!(state.intent, Intent::Loading { .. }));
+    (signed_in && !history_paused && phase_live)
+        .then(|| {
+            state
+                .track
+                .as_ref()
+                .and_then(|track| track.uid.strip_prefix("ytmusic:"))
+                .map(str::to_string)
+        })
+        .flatten()
+}
+
 /// Reports plays to YouTube History while a signed-in YouTube Music source is
-/// active and `pause_watch_history` is off. The source is built from the saved
-/// sources at the start of each play, so a sign-out or pausing the history stops
-/// reporting at the next state change.
+/// active and `pause_watch_history` is off. Watches both `settings` and
+/// `sources` so pausing watch history or signing out takes effect immediately.
 pub fn spawn_youtube_reporter(
     session: &SessionHandle,
     db: db::Db,
-    sources: watch::Receiver<Arc<server::sources::Sources>>,
-    settings: watch::Receiver<config::Settings>,
+    mut sources: watch::Receiver<Arc<server::sources::Sources>>,
+    mut settings: watch::Receiver<config::Settings>,
 ) -> tokio::task::JoinHandle<()> {
     let mut events = session.subscribe();
     let session = session.clone();
@@ -295,11 +562,15 @@ pub fn spawn_youtube_reporter(
         let mut last_state: Option<(Box<PlayerState>, Instant)> = None;
         let mut report = tokio::time::interval(Duration::from_secs(YOUTUBE_REPORT_SECS));
         report.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut settings_open = true;
+        let mut sources_open = true;
 
         loop {
             let playing = last_state
                 .as_ref()
                 .is_some_and(|(state, _)| state.phase == Phase::Playing);
+            let history_paused_now =
+                settings.borrow().playback.pause_watch_history || session.offline().offline_mode();
 
             tokio::select! {
                 event = events.recv() => {
@@ -314,17 +585,7 @@ pub fn spawn_youtube_reporter(
                     let signed_in = youtube_signed_in(&sources.borrow());
                     let history_paused = settings.borrow().playback.pause_watch_history
                         || session.offline().offline_mode();
-                    let live_id = (signed_in
-                        && !history_paused
-                        && matches!(state.phase, Phase::Playing | Phase::Paused))
-                    .then(|| {
-                        state
-                            .track
-                            .as_ref()
-                            .and_then(|track| track.uid.strip_prefix("ytmusic:"))
-                            .map(str::to_string)
-                    })
-                    .flatten();
+                    let live_id = youtube_live_id(&state, signed_in, history_paused);
 
                     if let Some((id, source)) =
                         current.take_if(|(id, _)| live_id.as_deref() != Some(id.as_str()))
@@ -335,7 +596,9 @@ pub fn spawn_youtube_reporter(
                                 .as_ref()
                                 .map(|(state, received)| interpolated_ms(state, *received))
                                 .unwrap_or_default();
-                            let _ = source.report_playback_stopped(&id, ended_ms * 10_000).await;
+                            let _ = source
+                                .report_playback_stopped(&id, ms_to_ticks(ended_ms))
+                                .await;
                         }
                     }
                     if current.is_none()
@@ -351,19 +614,65 @@ pub fn spawn_youtube_reporter(
                         let position_ms = interpolated_ms(&state, received);
                         let paused = state.phase != Phase::Playing;
                         let _ = source
-                            .report_playback_progress(id, position_ms * 10_000, paused)
+                            .report_playback_progress(id, ms_to_ticks(position_ms), paused)
                             .await;
                     }
                     last_state = Some((state, received));
                 }
-                _ = report.tick(), if playing && current.is_some() => {
+                changed = settings.changed(), if settings_open => {
+                    if changed.is_err() {
+                        settings_open = false;
+                        continue;
+                    }
+                    let history_paused = settings.borrow().playback.pause_watch_history
+                        || session.offline().offline_mode();
+                    if history_paused {
+                        // Drop active watch without flushing history while paused.
+                        current = None;
+                    } else if current.is_none()
+                        && let Some((state, received)) = &last_state
+                        && state.phase == Phase::Playing
+                    {
+                        let signed_in = youtube_signed_in(&sources.borrow());
+                        if let Some(id) = youtube_live_id(state, signed_in, false) {
+                            let source: server::source::ActiveSource =
+                                Arc::from(server::source::active(db.clone(), &sources.borrow()));
+                            let _ = source.report_playback_start(&id).await;
+                            let position_ms = interpolated_ms(state, *received);
+                            let _ = source
+                                .report_playback_progress(&id, ms_to_ticks(position_ms), false)
+                                .await;
+                            current = Some((id, source));
+                        }
+                    }
+                }
+                changed = sources.changed(), if sources_open => {
+                    if changed.is_err() {
+                        sources_open = false;
+                        continue;
+                    }
+                    let signed_in = youtube_signed_in(&sources.borrow());
+                    if !signed_in
+                        && let Some((id, source)) = current.take()
+                        && !history_paused_now
+                    {
+                        let ended_ms = last_state
+                            .as_ref()
+                            .map(|(state, received)| interpolated_ms(state, *received))
+                            .unwrap_or_default();
+                        let _ = source
+                            .report_playback_stopped(&id, ms_to_ticks(ended_ms))
+                            .await;
+                    }
+                }
+                _ = report.tick(), if playing && current.is_some() && !history_paused_now => {
                     let (Some((id, source)), Some((state, received))) = (&current, &last_state)
                     else {
                         continue;
                     };
                     let position_ms = interpolated_ms(state, *received);
                     let _ = source
-                        .report_playback_progress(id, position_ms * 10_000, false)
+                        .report_playback_progress(id, ms_to_ticks(position_ms), false)
                         .await;
                 }
             }
@@ -371,10 +680,87 @@ pub fn spawn_youtube_reporter(
     })
 }
 
+/// Sink abstraction over `discord_presence::Presence` so the projection state
+/// machine can be unit-tested without touching Discord IPC sockets.
+trait PresenceSink {
+    #[allow(clippy::too_many_arguments)]
+    fn set_now_playing(
+        &self,
+        title: &str,
+        artist: &str,
+        album: &str,
+        elapsed_secs: u64,
+        duration_secs: u64,
+        cover_url: Option<&str>,
+        listen_url: Option<&str>,
+        source: Option<&str>,
+    );
+
+    fn set_paused(
+        &self,
+        title: &str,
+        artist: &str,
+        album: &str,
+        cover_url: Option<&str>,
+        listen_url: Option<&str>,
+        source: Option<&str>,
+    );
+
+    fn clear_activity(&self);
+}
+
+impl PresenceSink for discord_presence::Presence {
+    fn set_now_playing(
+        &self,
+        title: &str,
+        artist: &str,
+        album: &str,
+        elapsed_secs: u64,
+        duration_secs: u64,
+        cover_url: Option<&str>,
+        listen_url: Option<&str>,
+        source: Option<&str>,
+    ) {
+        let _ = discord_presence::Presence::set_now_playing(
+            self,
+            title,
+            artist,
+            album,
+            elapsed_secs,
+            duration_secs,
+            cover_url,
+            listen_url,
+            source,
+        );
+    }
+
+    fn set_paused(
+        &self,
+        title: &str,
+        artist: &str,
+        album: &str,
+        cover_url: Option<&str>,
+        listen_url: Option<&str>,
+        source: Option<&str>,
+    ) {
+        let _ = discord_presence::Presence::set_paused(
+            self, title, artist, album, cover_url, listen_url, source,
+        );
+    }
+
+    fn clear_activity(&self) {
+        let _ = discord_presence::Presence::clear_activity(self);
+    }
+}
+
 struct DiscordState {
-    last_title: String,
-    was_playing: bool,
+    last_song_key: String,
+    last_phase: Phase,
     last_enabled: bool,
+    last_paused_enabled: bool,
+    last_upload_cover: bool,
+    activity_shown: bool,
+    last_sent_pos: Option<(u64, Instant)>,
     last_source: Option<String>,
     cover: Option<String>,
     cover_sent: bool,
@@ -404,16 +790,13 @@ impl DiscordState {
             task.abort();
         }
     }
-
-    fn wants_listen(&self, options: PresenceOptions) -> bool {
-        options.listen_button && self.listen.is_some()
-    }
 }
 
-/// A Subsonic track's own `getCoverArt` image, fetched with the server's
-/// credentials and put on a public host, since Discord cannot reach a private
-/// server and must not see a signed URL.
-async fn uploaded_server_cover(
+/// Upload a cover Discord cannot reach directly: local folder art / Nextcloud
+/// cached covers (`CoverRef::Local`), or private media server covers
+/// (`CoverRef::SubsonicItem`, `CoverRef::JellyfinItem`) fetched with the
+/// server's credentials.
+async fn uploaded_track_cover(
     artwork: &crate::ArtworkService,
     sources: &server::sources::Sources,
     track: &reader::Track,
@@ -421,6 +804,9 @@ async fn uploaded_server_cover(
     let cover = reader::CoverRef::for_track(track);
     if !needs_server_fetch(&cover) {
         return None;
+    }
+    if let reader::CoverRef::Local(path) = &cover {
+        return discord_presence::cover_upload::uploaded_cover_url_from_image_file(path).await;
     }
     let server = sources.server.as_ref();
     let cover_key = format!(
@@ -439,11 +825,17 @@ async fn uploaded_server_cover(
     }
 }
 
-/// Only a Subsonic cover needs fetching with the server's credentials; a public
-/// URL (Spotify, SoundCloud...) is left to the MusicBrainz/iTunes path. The ref
-/// carries ids, never a signed URL, so it is safe to use as a cache key.
+/// Covers that Discord cannot reach directly and must be uploaded when
+/// `upload_cover` is enabled: local image files (folder art & Nextcloud cache)
+/// and private media server items (Subsonic & Jellyfin). Public URLs are left
+/// to the direct/MusicBrainz/iTunes path.
 fn needs_server_fetch(cover: &reader::CoverRef) -> bool {
-    matches!(cover, reader::CoverRef::SubsonicItem { .. })
+    matches!(
+        cover,
+        reader::CoverRef::SubsonicItem { .. }
+            | reader::CoverRef::JellyfinItem { .. }
+            | reader::CoverRef::Local(_)
+    )
 }
 
 /// The song `key` and what plays after it, when the active source's keys mean the same song on another install.
@@ -484,7 +876,7 @@ pub fn spawn_discord_presence(
     session: &SessionHandle,
     db: db::Db,
     mut config: watch::Receiver<config::Settings>,
-    sources: watch::Receiver<Arc<server::sources::Sources>>,
+    mut sources: watch::Receiver<Arc<server::sources::Sources>>,
     mut paused: watch::Receiver<bool>,
     artwork: Arc<crate::ArtworkService>,
 ) -> tokio::task::JoinHandle<()> {
@@ -492,17 +884,19 @@ pub fn spawn_discord_presence(
     let session = session.clone();
     tokio::spawn(async move {
         let mut presence = None;
-        if !hold_connection(
-            &mut presence,
-            PresenceOptions::of(&config.borrow(), &paused).enabled,
-        ) {
+        let initial_options = PresenceOptions::of(&config.borrow(), &paused);
+        if !hold_connection(&mut presence, initial_options.enabled) {
             return;
         }
         let (cover_tx, mut cover_rx) = tokio::sync::mpsc::unbounded_channel::<(String, Found)>();
         let mut discord = DiscordState {
-            last_title: String::new(),
-            was_playing: false,
+            last_song_key: String::new(),
+            last_phase: Phase::Idle,
             last_enabled: false,
+            last_paused_enabled: initial_options.paused,
+            last_upload_cover: initial_options.upload_cover,
+            activity_shown: false,
+            last_sent_pos: None,
             last_source: None,
             cover: None,
             cover_sent: false,
@@ -520,10 +914,11 @@ pub fn spawn_discord_presence(
         keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut pause_open = true;
         let mut config_open = true;
+        let mut sources_open = true;
 
         loop {
             tokio::select! {
-                state = next_state(&mut events) => {
+                state = next_state(&mut events, &session) => {
                     let Some(state) = state else { break };
                     let Some(state) = state else { continue };
                     let received = Instant::now();
@@ -574,11 +969,6 @@ pub fn spawn_discord_presence(
                         continue;
                     }
                     let options = PresenceOptions::of(&config.borrow(), &paused);
-                    if options.enabled == presence.is_some()
-                        && discord.wants_listen(options) == discord.listen_shown
-                    {
-                        continue;
-                    }
                     let kept = match &last_state {
                         Some((state, received)) => {
                             let service = sources.borrow().active_service();
@@ -588,6 +978,19 @@ pub fn spawn_discord_presence(
                     };
                     if !kept {
                         break;
+                    }
+                }
+                changed = sources.changed(), if sources_open => {
+                    if changed.is_err() {
+                        sources_open = false;
+                        continue;
+                    }
+                    if let Some((state, received)) = &last_state {
+                        let service = sources.borrow().active_service();
+                        let options = PresenceOptions::of(&config.borrow(), &paused);
+                        if !present(&mut presence, options, service, state, *received, &mut discord, &session, &cover_tx) {
+                            break;
+                        }
                     }
                 }
                 _ = keepalive.tick(), if discord.last_enabled => {
@@ -646,13 +1049,25 @@ fn present(
     }
     match slot.as_deref() {
         Some(presence) => project(
-            presence, options, service, state, received, discord, session, cover_tx,
+            presence,
+            options,
+            service,
+            state,
+            received,
+            discord,
+            Some(session),
+            cover_tx,
         ),
         None => {
             discord.cancel_cover_lookup();
             discord.cover_lookup_attempted = false;
-            discord.was_playing = state.phase == Phase::Playing;
+            discord.last_phase = state.phase;
             discord.last_enabled = false;
+            discord.last_paused_enabled = options.paused;
+            discord.last_upload_cover = options.upload_cover;
+            discord.activity_shown = false;
+            discord.last_sent_pos = None;
+            discord.listen_shown = false;
         }
     }
     hold_connection(slot, options.enabled)
@@ -686,14 +1101,15 @@ impl PresenceOptions {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn project(
-    presence: &discord_presence::Presence,
+    presence: &dyn PresenceSink,
     options: PresenceOptions,
     service: Option<config::MusicService>,
     state: &PlayerState,
     received: Instant,
     discord: &mut DiscordState,
-    session: &SessionHandle,
+    session: Option<&SessionHandle>,
     cover_tx: &tokio::sync::mpsc::UnboundedSender<(String, Found)>,
 ) {
     let enabled = options.enabled;
@@ -704,7 +1120,6 @@ fn project(
             .to_string()
     });
     let source_changed = discord.last_source != source_name;
-    let playing = state.phase == Phase::Playing;
     let track = state.track.as_ref();
     let title = track.map(|t| t.title.clone()).unwrap_or_default();
     let artist = track.map(|t| t.artist.clone()).unwrap_or_default();
@@ -714,6 +1129,7 @@ fn project(
     let source_key = discord.sources.borrow().active.as_str().to_string();
     let track_key = track.map_or("", |t| t.key.as_str());
     let song_key = format!("{source_key}|{track_key}|{title}|{artist}|{album}");
+
     if song_key != discord.cover_song_key {
         discord.cancel_cover_lookup();
         discord.cover_song_key = song_key.clone();
@@ -722,19 +1138,67 @@ fn project(
         discord.cover_sent = false;
         discord.listen = None;
     }
-    if !enabled {
+
+    // Enabling cover upload live while no cover was found retries the lookup.
+    if options.upload_cover && !discord.last_upload_cover && discord.cover.is_none() {
         discord.cancel_cover_lookup();
         discord.cover_lookup_attempted = false;
     }
+
+    if !enabled {
+        discord.cancel_cover_lookup();
+        discord.cover_lookup_attempted = false;
+        if discord.activity_shown || discord.last_enabled {
+            presence.clear_activity();
+        }
+        discord.activity_shown = false;
+        discord.last_sent_pos = None;
+        discord.listen_shown = false;
+        discord.last_phase = state.phase;
+        discord.last_enabled = false;
+        discord.last_paused_enabled = paused_enabled;
+        discord.last_upload_cover = options.upload_cover;
+        return;
+    }
+
+    // Transient mid-track buffering/loading while a track is already shown:
+    // keep the current card steady instead of flashing "Paused" or clearing.
+    let is_buffering = state.phase == Phase::Idle
+        && matches!(state.intent, Intent::Loading { .. })
+        && track.is_some();
+    if is_buffering && discord.activity_shown {
+        discord.last_enabled = true;
+        discord.last_paused_enabled = paused_enabled;
+        discord.last_upload_cover = options.upload_cover;
+        return;
+    }
+
+    // Stopped / Ended / Idle with no live playback or empty title: clear activity.
+    if track.is_none() || title.is_empty() || matches!(state.phase, Phase::Idle | Phase::Ended) {
+        if discord.activity_shown {
+            presence.clear_activity();
+        }
+        discord.activity_shown = false;
+        discord.last_sent_pos = None;
+        discord.listen_shown = false;
+        discord.last_phase = state.phase;
+        discord.last_enabled = true;
+        discord.last_paused_enabled = paused_enabled;
+        discord.last_upload_cover = options.upload_cover;
+        return;
+    }
+
+    let playing = state.phase == Phase::Playing;
     let duration_secs = track
         .and_then(|t| t.duration_ms)
         .map(|ms| ms / 1000)
         .unwrap_or(u64::MAX);
-    let progress_secs = if duration_secs == u64::MAX {
+    let current_ms = if duration_secs == u64::MAX {
         0
     } else {
-        interpolated_ms(state, received) / 1000
+        interpolated_ms(state, received)
     };
+    let progress_secs = current_ms / 1000;
     let listen_url = discord
         .listen
         .as_ref()
@@ -748,83 +1212,140 @@ fn project(
         });
     let listen_changed = listen_url.is_some() != discord.listen_shown;
 
-    if playing {
-        if enabled && !title.is_empty() && !discord.cover_lookup_attempted {
-            discord.cover_lookup_attempted = true;
-            let tx = cover_tx.clone();
-            let (artist_c, album_c) = (artist.clone(), album.clone());
-            let session = session.clone();
-            let key = track.map(|t| t.key.clone()).unwrap_or_default();
-            let upload_cover = options.upload_cover;
-            let (db, sources) = (discord.db.clone(), discord.sources.borrow().clone());
-            let artwork = discord.artwork.clone();
-            discord.cover_task = Some(tokio::spawn(async move {
-                let mirror = session.queue_mirror().await;
-                let listen = listen_queue(db, &sources, &mirror, &key);
-                let _ = tx.send((song_key.clone(), Found::Listen(listen)));
-                let track = mirror
-                    .tracks
-                    .into_iter()
-                    .find(|track| track.id.key() == key);
-                let local_path = track
-                    .as_ref()
-                    .and_then(|track| track.id.local_path())
-                    .map(std::path::Path::to_path_buf);
-                let resolved = match track
-                    .as_ref()
-                    .and_then(discord_presence::cover_art::source_cover_art_url)
-                {
-                    Some(url) => Some(url),
-                    None if session.offline().offline_mode() => None,
-                    None => {
-                        let mbid = track
-                            .as_ref()
-                            .and_then(|track| track.musicbrainz_release_id.clone());
-                        let found = discord_presence::cover_art::resolve_cover_art_url_cached(
-                            mbid.as_deref(),
-                            &artist_c,
-                            &album_c,
-                        )
-                        .await;
-                        match (found, local_path) {
-                            (Some(url), _) => Some(url),
-                            (None, Some(path)) if upload_cover => {
-                                discord_presence::cover_upload::uploaded_cover_url(&path).await
-                            }
-                            (None, None) if upload_cover => match track.as_ref() {
+    if (playing || paused_enabled)
+        && !discord.cover_lookup_attempted
+        && let Some(session) = session
+    {
+        discord.cover_lookup_attempted = true;
+        let tx = cover_tx.clone();
+        let (artist_c, album_c) = (artist.clone(), album.clone());
+        let session = session.clone();
+        let key = track.map(|t| t.key.clone()).unwrap_or_default();
+        let upload_cover = options.upload_cover;
+        let (db, sources) = (discord.db.clone(), discord.sources.borrow().clone());
+        let artwork = discord.artwork.clone();
+        let song_key_for_task = song_key.clone();
+        discord.cover_task = Some(tokio::spawn(async move {
+            let mirror = session.queue_mirror().await;
+            let listen = listen_queue(db, &sources, &mirror, &key);
+            let _ = tx.send((song_key_for_task.clone(), Found::Listen(listen)));
+            let track = mirror
+                .tracks
+                .into_iter()
+                .find(|track| track.id.key() == key);
+            let local_path = track
+                .as_ref()
+                .and_then(|track| track.id.local_path())
+                .map(std::path::Path::to_path_buf);
+            let resolved = match track
+                .as_ref()
+                .and_then(discord_presence::cover_art::source_cover_art_url)
+            {
+                Some(url) => Some(url),
+                None if session.offline().offline_mode() => None,
+                None => {
+                    let mbid = track
+                        .as_ref()
+                        .and_then(|track| track.musicbrainz_release_id.clone());
+                    let found = discord_presence::cover_art::resolve_cover_art_url_cached(
+                        mbid.as_deref(),
+                        &artist_c,
+                        &album_c,
+                    )
+                    .await;
+                    match found {
+                        Some(url) => Some(url),
+                        None if upload_cover => {
+                            let from_ref = match track.as_ref() {
                                 Some(track) => {
-                                    uploaded_server_cover(&artwork, &sources, track).await
+                                    uploaded_track_cover(&artwork, &sources, track).await
                                 }
                                 None => None,
-                            },
-                            (None, _) => None,
+                            };
+                            match (from_ref, local_path) {
+                                (Some(url), _) => Some(url),
+                                (None, Some(path)) => {
+                                    discord_presence::cover_upload::uploaded_cover_url(&path).await
+                                }
+                                (None, None) => None,
+                            }
                         }
+                        None => None,
                     }
-                };
-                let _ = tx.send((song_key, Found::Cover(resolved)));
-            }));
+                }
+            };
+            let _ = tx.send((song_key_for_task, Found::Cover(resolved)));
+        }));
+    }
+
+    let song_changed = song_key != discord.last_song_key;
+    let cover_just_resolved = discord.cover.is_some() && !discord.cover_sent;
+
+    if playing {
+        let seeked = duration_secs != u64::MAX
+            && discord.last_sent_pos.is_some_and(|(sent_ms, sent_at)| {
+                let expected_ms = sent_ms
+                    .saturating_add(received.saturating_duration_since(sent_at).as_millis() as u64);
+                current_ms.abs_diff(expected_ms) >= DISCORD_SEEK_THRESHOLD_MS
+            });
+        let resumed = discord.last_phase != Phase::Playing;
+        let toggled_on = !discord.last_enabled || !discord.activity_shown;
+        if song_changed
+            || resumed
+            || toggled_on
+            || cover_just_resolved
+            || source_changed
+            || listen_changed
+            || seeked
+        {
+            discord.last_song_key = song_key;
+            discord.last_source = source_name.clone();
+            discord.listen_shown = listen_url.is_some();
+            discord.activity_shown = true;
+            discord.last_sent_pos = (duration_secs != u64::MAX).then_some((current_ms, received));
+            presence.set_now_playing(
+                &title,
+                &artist,
+                &album,
+                progress_secs,
+                duration_secs,
+                discord.cover.as_deref(),
+                listen_url.as_deref(),
+                source_name.as_deref(),
+            );
+            if discord.cover.is_some() {
+                discord.cover_sent = true;
+            }
         }
-        if enabled {
-            let song_changed = title != discord.last_title;
-            let resumed = !discord.was_playing;
-            let toggled_on = !discord.last_enabled;
-            let cover_just_resolved = discord.cover.is_some() && !discord.cover_sent;
-            if song_changed
-                || resumed
+    } else {
+        // Phase::Paused
+        if !paused_enabled {
+            if discord.activity_shown {
+                presence.clear_activity();
+            }
+            discord.activity_shown = false;
+            discord.last_sent_pos = None;
+            discord.listen_shown = false;
+        } else {
+            let became_paused = discord.last_phase != Phase::Paused;
+            let toggled_on =
+                !discord.last_enabled || !discord.last_paused_enabled || !discord.activity_shown;
+            if became_paused
                 || toggled_on
+                || song_changed
                 || cover_just_resolved
                 || source_changed
                 || listen_changed
             {
-                discord.last_title = title.clone();
+                discord.last_song_key = song_key;
                 discord.last_source = source_name.clone();
                 discord.listen_shown = listen_url.is_some();
-                let _ = presence.set_now_playing(
+                discord.activity_shown = true;
+                discord.last_sent_pos = None;
+                presence.set_paused(
                     &title,
                     &artist,
                     &album,
-                    progress_secs,
-                    duration_secs,
                     discord.cover.as_deref(),
                     listen_url.as_deref(),
                     source_name.as_deref(),
@@ -833,44 +1354,13 @@ fn project(
                     discord.cover_sent = true;
                 }
             }
-        } else if discord.last_enabled {
-            let _ = presence.clear_activity();
         }
-    } else if discord.was_playing {
-        if enabled && paused_enabled {
-            discord.last_source = source_name.clone();
-            discord.listen_shown = listen_url.is_some();
-            let _ = presence.set_paused(
-                &title,
-                &artist,
-                &album,
-                discord.cover.as_deref(),
-                listen_url.as_deref(),
-                source_name.as_deref(),
-            );
-        } else if discord.last_enabled || !paused_enabled {
-            let _ = presence.clear_activity();
-        }
-    } else if !enabled && discord.last_enabled {
-        let _ = presence.clear_activity();
-    } else if enabled
-        && (!discord.last_enabled || ((source_changed || listen_changed) && paused_enabled))
-        && !title.is_empty()
-    {
-        discord.last_source = source_name.clone();
-        discord.listen_shown = listen_url.is_some();
-        let _ = presence.set_paused(
-            &title,
-            &artist,
-            &album,
-            discord.cover.as_deref(),
-            listen_url.as_deref(),
-            source_name.as_deref(),
-        );
     }
 
-    discord.was_playing = playing;
-    discord.last_enabled = enabled;
+    discord.last_phase = state.phase;
+    discord.last_enabled = true;
+    discord.last_paused_enabled = paused_enabled;
+    discord.last_upload_cover = options.upload_cover;
 }
 
 /// The integration ids a client addresses these by.
@@ -980,8 +1470,12 @@ fn librefm(credentials: &Credentials) -> IntegrationInfo {
         name: Text::key("librefm"),
         icon: Icon::Class("fa-solid fa-music".into()),
         configured: !credentials.librefm_session_key.trim().is_empty(),
-        connect: ConnectKind::WebSignIn,
-
+        // Android does not yet wire the browser callback flow for Libre.fm.
+        connect: if cfg!(target_os = "android") {
+            ConnectKind::None
+        } else {
+            ConnectKind::WebSignIn
+        },
         fields: Vec::new(),
     }
 }
@@ -1209,11 +1703,27 @@ impl IntegrationService {
                     .await?;
             }
         } else {
+            let mut updated_listenbrainz = false;
+            if id == LISTENBRAINZ
+                && let Some(raw) = value_of(&values, TOKEN)
+                && !raw.trim().is_empty()
+            {
+                if !scrobble::listenbrainz::is_valid_token(raw) {
+                    return Err(ApiError::invalid_input(
+                        "ListenBrainz token is invalid or contains unsupported characters",
+                    )
+                    .because(ErrorReason::CredentialRejected));
+                }
+                updated_listenbrainz = true;
+            }
             let target = id.to_string();
             self.credentials
                 .update(move |credentials| apply_credentials(&target, &values, credentials))
                 .await
                 .map_err(database_error)?;
+            if updated_listenbrainz {
+                crate::scrobbler::trigger_drain();
+            }
         }
         self.info(id).await
     }
@@ -1258,6 +1768,7 @@ impl IntegrationService {
             .update(move |credentials| credentials.librefm_session_key = session_key)
             .await
             .map_err(database_error)?;
+        crate::scrobbler::trigger_drain();
         self.info(id).await
     }
 
@@ -1277,13 +1788,18 @@ impl IntegrationService {
             )
             .because(ErrorReason::ConnectNotOffered));
         }
-        let profile = server::cookies::browser_profiles()
-            .into_iter()
-            .find(|candidate| candidate.dir.to_string_lossy() == profile)
-            .ok_or_else(|| {
-                ApiError::not_found("that browser profile is no longer there")
-                    .because(ErrorReason::BrowserProfileGone)
-            })?;
+        let requested = profile.to_string();
+        let profile = tokio::task::spawn_blocking(move || {
+            server::cookies::browser_profiles()
+                .into_iter()
+                .find(|candidate| candidate.dir.to_string_lossy() == requested)
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("browser profile scan failed: {error}")))?
+        .ok_or_else(|| {
+            ApiError::not_found("that browser profile is no longer there")
+                .because(ErrorReason::BrowserProfileGone)
+        })?;
         let token = listenbrainz_token_from(&profile).await?;
         let user = scrobble::listenbrainz::validate_token(&token)
             .await
@@ -1302,6 +1818,7 @@ impl IntegrationService {
             .update(move |credentials| credentials.musicbrainz_token = token)
             .await
             .map_err(database_error)?;
+        crate::scrobbler::trigger_drain();
         self.info(id).await
     }
 }
@@ -1368,8 +1885,9 @@ const PRESENCE_KEYS: [config::SettingKey; 4] = [
     config::SettingKey::Integrations(config::IntegrationsKey::DiscordPresenceListenButton),
 ];
 
-/// Open the approval page, then poll for the session key. The person has to
-/// click through in a browser, so the wait is generous and bounded.
+/// Open the approval page, then poll for the session key. Keeps polling only
+/// while Libre.fm reports code 14 ("token not yet authorized"); fails fast on
+/// network, offline, or permanent API errors.
 #[cfg(not(target_os = "android"))]
 async fn web_sign_in(api_key: &str, api_secret: &str) -> Result<String, ApiError> {
     let token = scrobble::librefm::get_auth_token(api_key)
@@ -1379,15 +1897,31 @@ async fn web_sign_in(api_key: &str, api_secret: &str) -> Result<String, ApiError
                 .because(ErrorReason::SignInNotStarted)
         })?;
     let url = scrobble::librefm::auth_url(api_key, &token);
-    webbrowser::open(&url).map_err(|error| {
-        ApiError::internal(format!("could not open a browser: {error}"))
-            .because(ErrorReason::BrowserNotOpened)
-    })?;
+    tokio::task::spawn_blocking(move || webbrowser::open(&url))
+        .await
+        .map_err(|error| {
+            ApiError::internal(format!("could not open a browser: {error}"))
+                .because(ErrorReason::BrowserNotOpened)
+        })?
+        .map_err(|error| {
+            ApiError::internal(format!("could not open a browser: {error}"))
+                .because(ErrorReason::BrowserNotOpened)
+        })?;
     for _ in 0..60 {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        let session = scrobble::librefm::get_session_key(api_key, api_secret, &token).await;
-        if let Ok(session) = session {
-            return Ok(session);
+        match scrobble::librefm::get_session_key(api_key, api_secret, &token).await {
+            Ok(session) => return Ok(session),
+            Err(error) if error.is_token_not_authorized() => continue,
+            Err(error) => {
+                let reason = match error {
+                    scrobble::librefm::LibreFmError::Api { .. } => ErrorReason::CredentialRejected,
+                    _ => ErrorReason::IntegrationUnreachable,
+                };
+                return Err(ApiError::internal(format!(
+                    "could not complete the Libre.fm sign-in: {error}"
+                ))
+                .because(reason));
+            }
         }
     }
     Err(ApiError::internal("the sign-in was not approved in time")
@@ -1405,21 +1939,601 @@ async fn web_sign_in(_api_key: &str, _api_secret: &str) -> Result<String, ApiErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    fn player_state(
+        phase: Phase,
+        intent: Intent,
+        uid: Option<&str>,
+        title: &str,
+        artist: &str,
+        pos_ms: u64,
+        duration_ms: Option<u64>,
+    ) -> PlayerState {
+        PlayerState {
+            phase,
+            intent,
+            track: uid.map(|u| api::TrackInfo {
+                uid: u.into(),
+                key: u.into(),
+                title: title.into(),
+                artist: artist.into(),
+                album: "Album".into(),
+                duration_ms,
+                ..Default::default()
+            }),
+            position: uid.map(|_| api::PositionAnchor {
+                ms: pos_ms,
+                at_ms: 0,
+                playing: phase == Phase::Playing,
+            }),
+            ..Default::default()
+        }
+    }
 
     #[test]
-    fn only_subsonic_covers_are_fetched_for_discord() {
+    fn interpolated_ms_clamps_to_duration_and_saturates() {
+        let playing = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 1 },
+            Some("jellyfin:1"),
+            "Song",
+            "Artist",
+            50_000,
+            Some(60_000),
+        );
+        assert_eq!(
+            interpolated_ms_for(&playing, Duration::from_secs(5)),
+            55_000
+        );
+        assert_eq!(
+            interpolated_ms_for(&playing, Duration::from_secs(30)),
+            60_000,
+            "playing position must clamp to track duration"
+        );
+
+        let paused = player_state(
+            Phase::Paused,
+            Intent::Committed { token: 1 },
+            Some("jellyfin:1"),
+            "Song",
+            "Artist",
+            12_000,
+            Some(60_000),
+        );
+        assert_eq!(
+            interpolated_ms_for(&paused, Duration::from_secs(100)),
+            12_000,
+            "paused position does not advance"
+        );
+
+        let live = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 1 },
+            Some("radio:1"),
+            "Live",
+            "Station",
+            10_000,
+            Some(u64::MAX),
+        );
+        assert_eq!(interpolated_ms_for(&live, Duration::from_secs(5)), 15_000);
+
+        assert_eq!(ms_to_ticks(u64::MAX), u64::MAX);
+        assert_eq!(ms_to_ticks(1_000), 10_000_000);
+    }
+
+    #[test]
+    fn jellyfin_tracker_orders_stop_before_start_and_stops_ticks_while_paused() {
+        let mut tracker = JellyfinTracker::new();
+        let t0 = Instant::now();
+
+        // Start Track A
+        let s1 = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 1 },
+            Some("jellyfin:track-a"),
+            "A",
+            "Artist",
+            1_000,
+            Some(120_000),
+        );
+        assert_eq!(
+            tracker.on_state(Box::new(s1), t0, true, true),
+            vec![JellyfinAction::Start {
+                item_id: "track-a".into(),
+                position_ms: 1_000,
+                is_paused: false,
+            }]
+        );
+        assert!(tracker.is_playing());
+
+        // First 5s tick while playing emits Progress + Ping (keepalive counter = 0)
+        assert_eq!(
+            tracker.on_tick(true, t0 + Duration::from_secs(5)),
+            vec![
+                JellyfinAction::Progress {
+                    item_id: "track-a".into(),
+                    position_ms: 6_000,
+                    is_paused: false,
+                },
+                JellyfinAction::Ping,
+            ]
+        );
+        // Next 5s tick emits Progress only
+        assert_eq!(
+            tracker.on_tick(true, t0 + Duration::from_secs(10)),
+            vec![JellyfinAction::Progress {
+                item_id: "track-a".into(),
+                position_ms: 11_000,
+                is_paused: false,
+            }]
+        );
+
+        // Pause -> sends Progress(is_paused: true) and suppresses further 5s ticks
+        let s2 = player_state(
+            Phase::Paused,
+            Intent::Committed { token: 1 },
+            Some("jellyfin:track-a"),
+            "A",
+            "Artist",
+            15_000,
+            Some(120_000),
+        );
+        assert_eq!(
+            tracker.on_state(Box::new(s2), t0 + Duration::from_secs(14), true, true),
+            vec![JellyfinAction::Progress {
+                item_id: "track-a".into(),
+                position_ms: 15_000,
+                is_paused: true,
+            }]
+        );
+        assert!(!tracker.is_playing());
+        assert!(
+            tracker
+                .on_tick(true, t0 + Duration::from_secs(19))
+                .is_empty()
+        );
+
+        // Track A -> Track B: Stop(A) strictly precedes Start(B)
+        let s3 = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 2 },
+            Some("jellyfin:track-b"),
+            "B",
+            "Artist",
+            0,
+            Some(180_000),
+        );
+        assert_eq!(
+            tracker.on_state(Box::new(s3), t0 + Duration::from_secs(20), true, true),
+            vec![
+                JellyfinAction::Stop {
+                    item_id: "track-a".into(),
+                    position_ticks: ms_to_ticks(15_000),
+                },
+                JellyfinAction::Start {
+                    item_id: "track-b".into(),
+                    position_ms: 0,
+                    is_paused: false,
+                },
+            ]
+        );
+
+        // Source switches away from Jellyfin -> emits Stop(B)
+        let s4 = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 2 },
+            Some("jellyfin:track-b"),
+            "B",
+            "Artist",
+            5_000,
+            Some(180_000),
+        );
+        let actions = tracker.on_state(Box::new(s4), t0 + Duration::from_secs(25), false, false);
+        assert!(matches!(
+            actions.as_slice(),
+            [JellyfinAction::Stop { item_id, .. }] if item_id == "track-b"
+        ));
+    }
+
+    #[test]
+    fn youtube_live_id_survives_buffering_and_respects_pause_watch_history() {
+        let playing = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 1 },
+            Some("ytmusic:vid123"),
+            "Song",
+            "Artist",
+            5_000,
+            Some(180_000),
+        );
+        assert_eq!(
+            youtube_live_id(&playing, true, false).as_deref(),
+            Some("vid123")
+        );
+        assert_eq!(youtube_live_id(&playing, true, true), None);
+
+        // Mid-track buffering/reloading: Phase::Idle + Intent::Loading stays live
+        let buffering = player_state(
+            Phase::Idle,
+            Intent::Loading {
+                token: 1,
+                from_token: None,
+            },
+            Some("ytmusic:vid123"),
+            "Song",
+            "Artist",
+            5_000,
+            Some(180_000),
+        );
+        assert_eq!(
+            youtube_live_id(&buffering, true, false).as_deref(),
+            Some("vid123")
+        );
+
+        // True stop clears live_id
+        let stopped = player_state(
+            Phase::Idle,
+            Intent::Stopped,
+            Some("ytmusic:vid123"),
+            "Song",
+            "Artist",
+            5_000,
+            Some(180_000),
+        );
+        assert_eq!(youtube_live_id(&stopped, true, false), None);
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum PresenceCall {
+        Playing {
+            title: String,
+            artist: String,
+            elapsed: u64,
+            source: Option<String>,
+        },
+        Paused {
+            title: String,
+            artist: String,
+            source: Option<String>,
+        },
+        Clear,
+    }
+
+    #[derive(Default)]
+    struct RecordingPresence {
+        calls: Mutex<Vec<PresenceCall>>,
+    }
+
+    impl RecordingPresence {
+        fn take(&self) -> Vec<PresenceCall> {
+            std::mem::take(&mut *self.calls.lock().unwrap())
+        }
+    }
+
+    impl PresenceSink for RecordingPresence {
+        fn set_now_playing(
+            &self,
+            title: &str,
+            artist: &str,
+            _album: &str,
+            elapsed_secs: u64,
+            _duration_secs: u64,
+            _cover_url: Option<&str>,
+            _listen_url: Option<&str>,
+            source: Option<&str>,
+        ) {
+            self.calls.lock().unwrap().push(PresenceCall::Playing {
+                title: title.into(),
+                artist: artist.into(),
+                elapsed: elapsed_secs,
+                source: source.map(str::to_string),
+            });
+        }
+
+        fn set_paused(
+            &self,
+            title: &str,
+            artist: &str,
+            _album: &str,
+            _cover_url: Option<&str>,
+            _listen_url: Option<&str>,
+            source: Option<&str>,
+        ) {
+            self.calls.lock().unwrap().push(PresenceCall::Paused {
+                title: title.into(),
+                artist: artist.into(),
+                source: source.map(str::to_string),
+            });
+        }
+
+        fn clear_activity(&self) {
+            self.calls.lock().unwrap().push(PresenceCall::Clear);
+        }
+    }
+
+    #[tokio::test]
+    async fn discord_project_handles_stop_pause_toggle_buffering_seek_and_same_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::init(&dir.path().join("discord-proj.db")).await.unwrap();
+        let (_src_tx, src_rx) = watch::channel(Arc::new(server::sources::Sources::default()));
+        let library = Arc::new(crate::LibraryService::new(
+            db.clone(),
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let session = crate::session::SessionHandle::try_spawn(
+            library,
+            crate::session::PlaybackServices {
+                settings: config::Settings::default(),
+                volume: 1.0,
+                muted: false,
+                sources: Arc::new(server::sources::Sources::default()),
+                active_source: None,
+                station_registry: Arc::new(radio::registry::StationRegistry::default()),
+                queue_store: None,
+                recorder: None,
+                scrobbler: None,
+                offline: crate::offline::OfflineIndex::default(),
+            },
+        )
+        .unwrap();
+        let artwork = crate::ArtworkService::new(db.clone(), session, dir.path().join("art"));
+        let (cover_tx, _cover_rx) = mpsc::unbounded_channel();
+        let mut discord = DiscordState {
+            last_song_key: String::new(),
+            last_phase: Phase::Idle,
+            last_enabled: false,
+            last_paused_enabled: false,
+            last_upload_cover: false,
+            activity_shown: false,
+            last_sent_pos: None,
+            last_source: None,
+            cover: None,
+            cover_sent: false,
+            cover_song_key: String::new(),
+            cover_lookup_attempted: false,
+            cover_task: None,
+            listen: None,
+            listen_shown: false,
+            db,
+            sources: src_rx,
+            artwork,
+        };
+        let sink = RecordingPresence::default();
+        let mut opts = PresenceOptions {
+            enabled: true,
+            paused: false,
+            source: true,
+            upload_cover: false,
+            listen_button: false,
+        };
+        let t0 = Instant::now();
+
+        // 1. Starting paused with paused_enabled = false must NOT show a paused card.
+        let paused_start = player_state(
+            Phase::Paused,
+            Intent::Committed { token: 1 },
+            Some("local:1"),
+            "Intro",
+            "Artist A",
+            0,
+            Some(180_000),
+        );
+        project(
+            &sink,
+            opts,
+            None,
+            &paused_start,
+            t0,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert!(sink.take().is_empty());
+
+        // 2. Toggling paused_enabled to true while already paused shows paused card.
+        opts.paused = true;
+        project(
+            &sink,
+            opts,
+            None,
+            &paused_start,
+            t0,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(
+            sink.take(),
+            vec![PresenceCall::Paused {
+                title: "Intro".into(),
+                artist: "Artist A".into(),
+                source: Some("Local".into()),
+            }]
+        );
+
+        // 3. Toggling paused_enabled back to false while paused clears the card.
+        opts.paused = false;
+        project(
+            &sink,
+            opts,
+            None,
+            &paused_start,
+            t0,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(sink.take(), vec![PresenceCall::Clear]);
+
+        // 4. Start playing Track 1 ("Intro" by Artist A).
+        let playing_a = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 1 },
+            Some("local:1"),
+            "Intro",
+            "Artist A",
+            5_000,
+            Some(180_000),
+        );
+        project(
+            &sink,
+            opts,
+            None,
+            &playing_a,
+            t0,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(
+            sink.take(),
+            vec![PresenceCall::Playing {
+                title: "Intro".into(),
+                artist: "Artist A".into(),
+                elapsed: 5,
+                source: Some("Local".into()),
+            }]
+        );
+
+        // 5. Transient buffering (Phase::Idle + Intent::Loading) must NOT flash Paused or Clear.
+        let buffering = player_state(
+            Phase::Idle,
+            Intent::Loading {
+                token: 1,
+                from_token: None,
+            },
+            Some("local:1"),
+            "Intro",
+            "Artist A",
+            5_000,
+            Some(180_000),
+        );
+        project(
+            &sink,
+            opts,
+            None,
+            &buffering,
+            t0,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert!(sink.take().is_empty());
+
+        // 6. Seek jump updates Discord timestamps immediately.
+        let seeked = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 1 },
+            Some("local:1"),
+            "Intro",
+            "Artist A",
+            45_000,
+            Some(180_000),
+        );
+        project(
+            &sink,
+            opts,
+            None,
+            &seeked,
+            t0,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(
+            sink.take(),
+            vec![PresenceCall::Playing {
+                title: "Intro".into(),
+                artist: "Artist A".into(),
+                elapsed: 45,
+                source: Some("Local".into()),
+            }]
+        );
+
+        // 7. Consecutive track with identical title ("Intro") by Artist B updates card.
+        let playing_b = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 2 },
+            Some("local:2"),
+            "Intro",
+            "Artist B",
+            0,
+            Some(180_000),
+        );
+        project(
+            &sink,
+            opts,
+            None,
+            &playing_b,
+            t0,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(
+            sink.take(),
+            vec![PresenceCall::Playing {
+                title: "Intro".into(),
+                artist: "Artist B".into(),
+                elapsed: 0,
+                source: Some("Local".into()),
+            }]
+        );
+
+        // 8. Live toggle of source updates card.
+        opts.source = false;
+        project(
+            &sink,
+            opts,
+            None,
+            &playing_b,
+            t0,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(
+            sink.take(),
+            vec![PresenceCall::Playing {
+                title: "Intro".into(),
+                artist: "Artist B".into(),
+                elapsed: 0,
+                source: None,
+            }]
+        );
+
+        // 9. Stopping playback (track = None) clears activity instead of set_paused("", "", "").
+        let stopped = player_state(Phase::Idle, Intent::Stopped, None, "", "", 0, None);
+        project(
+            &sink,
+            opts,
+            None,
+            &stopped,
+            t0,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(sink.take(), vec![PresenceCall::Clear]);
+    }
+
+    #[test]
+    fn private_and_local_covers_are_eligible_for_discord_upload() {
         use reader::CoverRef;
         assert!(needs_server_fetch(&CoverRef::SubsonicItem {
             item_id: "al-1".into()
         }));
-        assert!(!needs_server_fetch(&CoverRef::JellyfinItem {
+        assert!(needs_server_fetch(&CoverRef::JellyfinItem {
             item_id: "abc".into(),
             tag: None
         }));
+        assert!(needs_server_fetch(&CoverRef::Local("/music/a.jpg".into())));
         assert!(!needs_server_fetch(&CoverRef::EmbeddedUrl(
             "https://i.scdn.co/image/abc".into()
         )));
-        assert!(!needs_server_fetch(&CoverRef::Local("/music/a.jpg".into())));
         assert!(!needs_server_fetch(&CoverRef::None));
     }
 
@@ -1541,6 +2655,34 @@ mod tests {
                 .discord_presence_upload_cover,
             Some(true)
         );
+    }
+
+    #[tokio::test]
+    async fn pasted_listenbrainz_token_rejects_invalid_header_characters() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("lb-tok.db")).await.expect("db");
+        let config = Arc::new(crate::config_service::ConfigService::new(
+            database.clone(),
+            dir.path().join("settings.toml"),
+            config::Settings::default(),
+        ));
+        let credentials = CredentialStore::load(&database).await.expect("credentials");
+        let pause = PresencePause::load(&database).await.expect("pause");
+        let service = IntegrationService::new(config, credentials.clone(), pause);
+
+        let err = service
+            .set_settings(LISTENBRAINZ, vec![answer(TOKEN, "bad\ntoken")])
+            .await
+            .expect_err("CR/LF in token must be rejected");
+        assert_eq!(err.code, api::ErrorCode::InvalidInput);
+        assert_eq!(err.reason, Some(ErrorReason::CredentialRejected));
+        assert!(credentials.snapshot().musicbrainz_token.is_empty());
+
+        service
+            .set_settings(LISTENBRAINZ, vec![answer(TOKEN, "valid-token-123")])
+            .await
+            .expect("valid token accepted");
+        assert_eq!(credentials.snapshot().musicbrainz_token, "valid-token-123");
     }
 
     #[tokio::test]
