@@ -73,6 +73,10 @@ impl MediaSource for AudioCdSource {
         crate::audio_cd::supported()
     }
 
+    fn has_remote_favorites(&self) -> bool {
+        false
+    }
+
     async fn fetch_library(&self) -> Result<LibrarySnapshot, SourceError> {
         let device = self.device.clone();
         let disc = tokio::task::spawn_blocking(move || crate::audio_cd::inspect(&device))

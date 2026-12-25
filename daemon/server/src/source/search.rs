@@ -43,7 +43,7 @@ pub(super) fn filter(
         .collect();
     drop(album_genres);
 
-    let mut seen_titles = HashSet::new();
+    let mut seen_albums = HashSet::new();
     let matching_albums = albums
         .into_iter()
         .filter(|album| {
@@ -53,7 +53,7 @@ pub(super) fn filter(
                 album.genre.as_str(),
             ])
             .contains(query)
-                && seen_titles.insert(fold_fields([album.title.trim()]))
+                && seen_albums.insert(fold_fields([album.title.trim(), album.artist.trim()]))
         })
         .take(30)
         .collect();
@@ -71,5 +71,29 @@ mod tests {
         assert!(folded.contains(&"BJÖRK".to_lowercase()));
         assert!(folded.contains(&"İSTANBUL".to_lowercase()));
         assert!(folded.contains("rock"));
+    }
+
+    #[test]
+    fn album_dedup_preserves_same_title_from_different_artists() {
+        let make = |id: &str, title: &str, artist: &str| Album {
+            id: id.into(),
+            title: title.into(),
+            artist: artist.into(),
+            genre: String::new(),
+            year: 0,
+            cover_path: None,
+            manual_cover: false,
+            artist_id: None,
+            artist_key: None,
+        };
+        let albums = vec![
+            make("1", "Greatest Hits", "Queen"),
+            make("2", "Greatest Hits", "ABBA"),
+            make("3", "Greatest Hits", "Queen"),
+        ];
+        let (_, matched) = filter("greatest hits", Vec::new(), albums);
+        assert_eq!(matched.len(), 2);
+        assert_eq!(matched[0].artist, "Queen");
+        assert_eq!(matched[1].artist, "ABBA");
     }
 }

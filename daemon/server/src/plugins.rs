@@ -380,6 +380,26 @@ impl Reach {
         .with_folders(folders)
     }
 
+    /// Build a [`Reach`] using already-canonicalized folder roots so per-item
+    /// conversions never re-run synchronous `std::fs::canonicalize` on Tokio workers.
+    pub(crate) fn with_cached_folders(
+        plugin: &plugin_host::Plugin,
+        server_url: &str,
+        folders: &[String],
+        roots: &[PathBuf],
+    ) -> Self {
+        let mut reach = Self::from_parts(
+            plugin.origin() == plugin_host::Origin::Bundled,
+            plugin.manifest().permissions.clone(),
+            server_url,
+        );
+        if reach.permissions.reads_folders() {
+            reach.folders = folders.to_vec();
+            reach.roots = roots.to_vec();
+        }
+        reach
+    }
+
     /// Lets a plugin whose manifest reads folders name files in `folders`.
     pub fn with_folders(mut self, folders: &[String]) -> Self {
         if self.permissions.reads_folders() {

@@ -89,6 +89,10 @@ impl MediaSource for SmbSource {
         }
     }
 
+    fn has_remote_favorites(&self) -> bool {
+        false
+    }
+
     async fn fetch_library(&self) -> Result<LibrarySnapshot, SourceError> {
         self.fetch_library_with_progress(Arc::new(|_| {})).await
     }
@@ -107,7 +111,16 @@ impl MediaSource for SmbSource {
                     "SMB directory nesting exceeds 64 levels".into(),
                 ));
             }
-            for entry in session.list(&directory).await? {
+            let listed = match session.list(&directory).await {
+                Ok(listed) => listed,
+                Err(err @ (SourceError::Auth | SourceError::Connectivity)) => return Err(err),
+                Err(err) if directory.is_empty() => return Err(err),
+                Err(err) => {
+                    tracing::warn!(directory, %err, "skipping unreadable SMB directory");
+                    continue;
+                }
+            };
+            for entry in listed {
                 entries += 1;
                 if entries > 100_000 {
                     return Err(SourceError::Backend(
@@ -143,7 +156,16 @@ impl MediaSource for SmbSource {
             .map(|path| {
                 let session = &session;
                 async move {
-                    let stream = session.lock().await.open(&path).await?;
+                    let stream = match session.lock().await.open(&path).await {
+                        Ok(stream) => stream,
+                        Err(err @ (SourceError::Auth | SourceError::Connectivity)) => {
+                            return Err(err);
+                        }
+                        Err(err) => {
+                            tracing::warn!(path, %err, "skipping unreadable SMB audio file");
+                            return Ok((path, None));
+                        }
+                    };
                     tokio::task::spawn_blocking(move || {
                         scan_track(stream, &path).map(|scanned| (path, scanned))
                     })
@@ -358,7 +380,14 @@ async fn folder_cover(
         return Ok(None);
     };
     let dir = first.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let entries = session.lock().await.list(dir).await?;
+    let entries = match session.lock().await.list(dir).await {
+        Ok(entries) => entries,
+        Err(err @ (SourceError::Auth | SourceError::Connectivity)) => return Err(err),
+        Err(err) => {
+            tracing::debug!(dir, %err, "SMB folder cover list skipped");
+            return Ok(None);
+        }
+    };
     let files = entries
         .iter()
         .filter(|entry| !entry.is_directory)
@@ -370,7 +399,14 @@ async fn folder_cover(
         "" => name.to_string(),
         dir => format!("{dir}/{name}"),
     };
-    let mut stream = session.lock().await.open(&path).await?;
+    let mut stream = match session.lock().await.open(&path).await {
+        Ok(stream) => stream,
+        Err(err @ (SourceError::Auth | SourceError::Connectivity)) => return Err(err),
+        Err(err) => {
+            tracing::debug!(path, %err, "SMB folder cover open skipped");
+            return Ok(None);
+        }
+    };
     stream.limit_reads(COVER_READ_LIMIT);
     tokio::task::spawn_blocking(move || {
         let mut data = Vec::new();
@@ -390,7 +426,14 @@ async fn embedded_cover(
     paths: &[String],
 ) -> Result<Option<PathBuf>, SourceError> {
     for path in paths.iter().take(EMBEDDED_TRIES) {
-        let mut stream = session.lock().await.open(path).await?;
+        let mut stream = match session.lock().await.open(path).await {
+            Ok(stream) => stream,
+            Err(err @ (SourceError::Auth | SourceError::Connectivity)) => return Err(err),
+            Err(err) => {
+                tracing::debug!(path, %err, "SMB embedded cover open skipped");
+                continue;
+            }
+        };
         let path = path.clone();
         stream.limit_reads(COVER_READ_LIMIT);
         let cover = tokio::task::spawn_blocking(move || {

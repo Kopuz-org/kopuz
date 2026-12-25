@@ -29,6 +29,8 @@ pub(super) struct PluginSource {
     server_url: String,
     /// The source's folders, which a plugin allowed to read them names files in.
     folders: Vec<String>,
+    /// Canonicalized `folders`, computed once when the source is constructed.
+    folder_roots: Vec<PathBuf>,
 }
 
 impl PluginSource {
@@ -43,6 +45,10 @@ impl PluginSource {
         let folders = connection.folders.clone();
         let session = crate::plugins::session(connection)?;
         session.plugin().manifest().service(&slug)?;
+        let folder_roots = folders
+            .iter()
+            .filter_map(|folder| std::fs::canonicalize(folder).ok())
+            .collect();
         Some(Self {
             db,
             source,
@@ -51,6 +57,7 @@ impl PluginSource {
             slug,
             server_url,
             folders,
+            folder_roots,
         })
     }
 
@@ -60,7 +67,7 @@ impl PluginSource {
         Ok(StreamInfo {
             guard: self.artwork().stream_guard(),
             url: if stream.hls {
-                format!("__SC_HLS:{}", stream.url)
+                crate::playback_ref::ResolvedStreamRef::hls_marker(&stream.url)
             } else {
                 stream.url
             },
@@ -86,7 +93,12 @@ impl PluginSource {
     }
 
     fn artwork(&self) -> crate::plugins::Reach {
-        crate::plugins::Reach::new(&self.session.plugin(), &self.server_url, &self.folders)
+        crate::plugins::Reach::with_cached_folders(
+            &self.session.plugin(),
+            &self.server_url,
+            &self.folders,
+            &self.folder_roots,
+        )
     }
 
     /// What the plugin reported for a track outside its record.
@@ -196,8 +208,11 @@ pub(crate) fn source_error(error: wit::SourceError) -> SourceError {
     }
 }
 
-/// `Unsupported` takes a `&'static str`; a plugin's few names leak once each.
+/// `Unsupported` takes a `&'static str`; bound the intern table so a rogue
+/// plugin cannot leak host memory without limit.
 fn intern(operation: String) -> &'static str {
+    const MAX_INTERNED_NAMES: usize = 256;
+    const MAX_NAME_BYTES: usize = 128;
     static NAMES: OnceLock<Mutex<std::collections::HashSet<&'static str>>> = OnceLock::new();
     let mut names = NAMES
         .get_or_init(Default::default)
@@ -205,6 +220,9 @@ fn intern(operation: String) -> &'static str {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(name) = names.get(operation.as_str()) {
         return name;
+    }
+    if names.len() >= MAX_INTERNED_NAMES || operation.len() > MAX_NAME_BYTES {
+        return "plugin operation";
     }
     let name: &'static str = Box::leak(operation.into_boxed_str());
     names.insert(name);
@@ -843,10 +861,6 @@ impl MediaSource for PluginSource {
 
     async fn scrobble(&self, item_id: &str) -> Result<(), SourceError> {
         answer(self.session.scrobble(item_id).await)
-    }
-
-    async fn keepalive(&self) -> Result<(), SourceError> {
-        answer(self.session.keepalive().await)
     }
 
     async fn report_playback_start(&self, item_id: &str) -> Result<(), SourceError> {

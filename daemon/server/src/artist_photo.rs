@@ -5,6 +5,7 @@
 //! from an album search whose title matches one of the artist's own albums, and only then from an
 //! artist search that matches the name exactly.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const SEARCH_ALBUM: &str = "https://api.deezer.com/search/album";
@@ -12,6 +13,17 @@ const SEARCH_ARTIST: &str = "https://api.deezer.com/search/artist";
 const TIMEOUT: Duration = Duration::from_secs(8);
 /// How many of the artist's albums are searched for before the name is tried alone.
 const ALBUM_TRIES: usize = 3;
+
+fn shared_http() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        utils::http::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| utils::http::client())
+    })
+}
 
 /// The photo of the artist who made `albums`, by `name`. `Err` is a lookup that did not get an
 /// answer, which is no reason to stop asking; `Ok(None)` is Deezer not knowing the artist.
@@ -26,7 +38,7 @@ pub async fn lookup(name: &str, albums: &[String]) -> Result<Option<String>, Str
         .take(ALBUM_TRIES)
     {
         let found = search(SEARCH_ALBUM, &format!("{album} {name}")).await?;
-        if let Some(photo) = album_match(&found, album) {
+        if let Some(photo) = album_match(&found, album, &wanted) {
             return Ok(Some(photo));
         }
     }
@@ -35,7 +47,7 @@ pub async fn lookup(name: &str, albums: &[String]) -> Result<Option<String>, Str
 }
 
 async fn search(url: &str, query: &str) -> Result<serde_json::Value, String> {
-    utils::http::client()
+    shared_http()
         .get(url)
         .query(&[("q", query), ("limit", "10")])
         .timeout(TIMEOUT)
@@ -49,8 +61,8 @@ async fn search(url: &str, query: &str) -> Result<serde_json::Value, String> {
         .map_err(|error| error.without_url().to_string())
 }
 
-/// The artist photo on the first album result whose title is `album`.
-fn album_match(found: &serde_json::Value, album: &str) -> Option<String> {
+/// The artist photo on the first album result whose title is `album` and artist matches `wanted_artist`.
+fn album_match(found: &serde_json::Value, album: &str, wanted_artist: &str) -> Option<String> {
     let wanted = normalized(album);
     found
         .get("data")?
@@ -58,6 +70,13 @@ fn album_match(found: &serde_json::Value, album: &str) -> Option<String> {
         .iter()
         .filter(|hit| {
             hit.get("title").and_then(|t| t.as_str()).map(normalized) == Some(wanted.clone())
+                && hit
+                    .get("artist")
+                    .and_then(|a| a.get("name"))
+                    .and_then(|n| n.as_str())
+                    .map(normalized)
+                    .as_deref()
+                    == Some(wanted_artist)
         })
         .find_map(|hit| photo(hit.get("artist")?))
 }
@@ -131,11 +150,16 @@ mod tests {
     #[test]
     fn the_album_decides_which_artist_it_is() {
         let found = serde_json::json!({ "data": [
+            { "title": "Greatest Hits", "artist": artist("Stranger", 999, "wrong") },
             { "title": "Late Orchestration", "artist": artist("Kanye West", 1, "a") },
             { "title": "Late Registration", "artist": artist("Kanye West", 1, "b") },
         ]});
-        assert!(album_match(&found, "Late Registration").is_some_and(|url| url.contains("/b/")));
-        assert_eq!(album_match(&found, "Graduation"), None);
+        assert!(
+            album_match(&found, "Late Registration", "kanyewest")
+                .is_some_and(|url| url.contains("/b/"))
+        );
+        assert_eq!(album_match(&found, "Greatest Hits", "kanyewest"), None);
+        assert_eq!(album_match(&found, "Graduation", "kanyewest"), None);
     }
 
     #[test]
