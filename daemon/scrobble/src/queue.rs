@@ -28,7 +28,13 @@ pub fn is_transient(error: &reqwest::Error) -> bool {
                 || status == reqwest::StatusCode::TOO_MANY_REQUESTS
                 || status == reqwest::StatusCode::REQUEST_TIMEOUT
         }
-        None => error.is_timeout() || error.is_connect() || error.is_request(),
+        None => {
+            error.is_timeout()
+                || error.is_connect()
+                || error.is_request()
+                || error.is_body()
+                || error.is_decode()
+        }
     }
 }
 

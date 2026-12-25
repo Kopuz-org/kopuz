@@ -19,14 +19,24 @@ pub const API_SECRET: &str = "kopuz";
 
 static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 
-fn client() -> &'static Client {
-    HTTP_CLIENT.get_or_init(|| {
-        utils::http::builder()
+fn client() -> Client {
+    if utils::http::offline() {
+        return utils::http::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
+            .pool_max_idle_per_host(0)
             .build()
-            .unwrap_or_else(|_| utils::http::client())
-    })
+            .unwrap_or_else(|_| utils::http::client());
+    }
+    HTTP_CLIENT
+        .get_or_init(|| {
+            utils::http::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .unwrap_or_else(|_| utils::http::client())
+        })
+        .clone()
 }
 
 #[derive(Debug)]
@@ -163,10 +173,15 @@ async fn read_checked_body(resp: reqwest::Response) -> Result<String, LibreFmErr
         .error_for_status_ref()
         .err()
         .map(reqwest::Error::without_url);
-    let body = resp
-        .text()
-        .await
-        .map_err(|error| LibreFmError::Http(error.without_url()))?;
+    let body = match resp.text().await {
+        Ok(body) => body,
+        Err(error) => {
+            if let Some(http_err) = status_err {
+                return Err(LibreFmError::Http(http_err));
+            }
+            return Err(LibreFmError::Http(error.without_url()));
+        }
+    };
     // Audioscrobbler can return JSON `{"error": ...}` with either HTTP 200 or 4xx.
     if let Ok(json) = serde_json::from_str::<Value>(&body)
         && let Some(api_err) = extract_api_error(&json)

@@ -88,7 +88,6 @@ async fn submit_listens_with_attempts(
     } else {
         REQUEST_TIMEOUT
     };
-    let client = client();
     let url = "https://api.listenbrainz.org/1/submit-listens";
     let auth = auth_header(token);
     let count = listens.len();
@@ -100,6 +99,21 @@ async fn submit_listens_with_attempts(
     let mut attempt: u32 = 0;
     loop {
         attempt += 1;
+
+        // When offline mode is enabled, bypass the shared client's idle pool so
+        // `OfflineGate` rejects before any socket connects rather than reusing
+        // a recently opened keep-alive connection.
+        let offline_client;
+        let client = if utils::http::offline() {
+            offline_client = utils::http::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .pool_max_idle_per_host(0)
+                .build()
+                .unwrap_or_else(|_| utils::http::client());
+            &offline_client
+        } else {
+            client()
+        };
 
         let result = client
             .post(url)
