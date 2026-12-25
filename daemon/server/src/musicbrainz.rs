@@ -95,6 +95,9 @@ async fn get_json(url: &str, rate_limited: bool) -> Result<serde_json::Value, St
     if rate_limited {
         wait_rate_limit().await;
     }
+    if utils::http::offline() {
+        return Err("offline mode is enabled".to_string());
+    }
     let response = shared_client()
         .get(url)
         .header("User-Agent", USER_AGENT)

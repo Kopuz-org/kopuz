@@ -47,6 +47,9 @@ pub async fn lookup(name: &str, albums: &[String]) -> Result<Option<String>, Str
 }
 
 async fn search(url: &str, query: &str) -> Result<serde_json::Value, String> {
+    if utils::http::offline() {
+        return Err("offline mode is enabled".to_string());
+    }
     shared_http()
         .get(url)
         .query(&[("q", query), ("limit", "10")])

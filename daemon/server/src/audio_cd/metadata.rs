@@ -110,6 +110,9 @@ pub async fn lookup(disc: &Disc) -> Option<DiscMetadata> {
         return Some(metadata);
     }
     crate::musicbrainz::wait_rate_limit().await;
+    if utils::http::offline() {
+        return None;
+    }
     let mut response = crate::musicbrainz::shared_client()
         .get(format!("https://musicbrainz.org/ws/2/discid/{id}"))
         .timeout(Duration::from_secs(8))
