@@ -653,7 +653,11 @@ impl YouTubeMusicClient {
             };
             match innertube::browse("VLLM", cookies).await {
                 Ok(json) => session_in(&json),
-                Err(error) if error.contains("SAPISID missing") || error.contains("HTTP 401") => {
+                Err(error)
+                    if error == innertube::SIGNED_OUT
+                        || error.contains("SAPISID missing")
+                        || error.contains("HTTP 401") =>
+                {
                     SessionCheck::SignedOut
                 }
                 Err(error) => SessionCheck::Unknown(error),

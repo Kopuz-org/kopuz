@@ -205,6 +205,195 @@ fn is_google_block_page(status: reqwest::StatusCode, body: &str) -> bool {
         && body.contains("<title>Sorry...</title>")
 }
 
+/// Everything needed to send one `/youtubei/v1/{endpoint}` POST through the
+/// single InnerTube transport.
+pub(super) struct PostRequest<'a> {
+    pub client: YouTubeClient,
+    pub host: &'a str,
+    pub endpoint: &'a str,
+    pub query: &'a [(&'a str, &'a str)],
+    pub payload: Value,
+    pub cookies: Option<&'a str>,
+    pub visitor: Option<&'a str>,
+    /// When true, cookies lacking `SAPISID` degrade to an anonymous request
+    /// instead of failing with `MissingSapisid`.
+    pub allow_anon_fallback: bool,
+    pub third_party_embed_url: Option<String>,
+}
+
+#[derive(Debug)]
+pub(super) enum TransportError {
+    MissingSapisid,
+    Request {
+        endpoint: String,
+        error: reqwest::Error,
+    },
+    GoogleBlock(reqwest::StatusCode),
+    Unauthorized,
+    Status {
+        endpoint: String,
+        status: reqwest::StatusCode,
+        body: String,
+    },
+    Json {
+        endpoint: String,
+        error: reqwest::Error,
+    },
+}
+
+impl TransportError {
+    pub(super) fn into_string(self) -> String {
+        match self {
+            Self::MissingSapisid => "SAPISID missing".to_string(),
+            Self::Request { endpoint, error } => {
+                format!("{endpoint} HTTP: {}", error.without_url())
+            }
+            Self::GoogleBlock(status) => format!("{GOOGLE_BLOCK}: HTTP {status}"),
+            Self::Unauthorized => SIGNED_OUT.to_string(),
+            Self::Status {
+                endpoint,
+                status,
+                body,
+            } => {
+                let snippet: String = body.chars().take(300).collect();
+                if snippet.is_empty() {
+                    format!("{endpoint} HTTP {status}")
+                } else {
+                    format!("{endpoint} HTTP {status}: {snippet}")
+                }
+            }
+            Self::Json { endpoint, error } => {
+                format!("{endpoint} JSON parse: {}", error.without_url())
+            }
+        }
+    }
+
+    pub(super) fn into_source_error(self) -> crate::source::SourceError {
+        match self {
+            Self::MissingSapisid | Self::Unauthorized => crate::source::SourceError::Auth,
+            Self::Request { error, .. } => crate::source::SourceError::from_request(error),
+            Self::GoogleBlock(status) => {
+                crate::source::SourceError::Backend(format!("{GOOGLE_BLOCK}: HTTP {status}"))
+            }
+            Self::Status {
+                endpoint, status, ..
+            } => crate::source::SourceError::from_status(status, &endpoint),
+            Self::Json { endpoint, error } => crate::source::SourceError::Backend(format!(
+                "{endpoint} JSON parse: {}",
+                error.without_url()
+            )),
+        }
+    }
+}
+
+/// Build an InnerTube POST request and its JSON body with consistent headers,
+/// empty-cookie filtering, and brand-account signing.
+pub(super) fn build_post_request(
+    opts: PostRequest<'_>,
+) -> Result<(reqwest::RequestBuilder, Value), TransportError> {
+    let mut context_client = build_context(opts.client);
+    if let (Some(visitor), Some(fields)) = (opts.visitor, context_client.as_object_mut()) {
+        fields.insert("visitorData".into(), Value::String(visitor.into()));
+    }
+
+    let mut body = json!({
+        "context": {
+            "client": context_client,
+            "user": { "lockedSafetyMode": false }
+        },
+    });
+    if let Some(embed_url) = opts.third_party_embed_url {
+        body["context"]["thirdParty"] = json!({ "embedUrl": embed_url });
+    }
+    if let (Some(map), Value::Object(fields)) = (body.as_object_mut(), opts.payload) {
+        for (k, v) in fields {
+            if k != "context" {
+                map.insert(k, v);
+            }
+        }
+    }
+
+    let mut req = http_client()
+        .post(format!("{}/youtubei/v1/{}", opts.host, opts.endpoint))
+        .query(&[("prettyPrint", "false")]);
+    if !opts.query.is_empty() {
+        req = req.query(opts.query);
+    }
+    req = req
+        .header("User-Agent", opts.client.user_agent)
+        .header("Content-Type", "application/json")
+        .header("X-Goog-Api-Format-Version", "1")
+        .header("X-YouTube-Client-Name", opts.client.client_id)
+        .header("X-YouTube-Client-Version", opts.client.version());
+    if opts.client.client_name.starts_with("WEB") {
+        req = req
+            .header("X-Origin", ORIGIN_YOUTUBE_MUSIC)
+            .header("Origin", ORIGIN_YOUTUBE_MUSIC)
+            .header("Referer", format!("{ORIGIN_YOUTUBE_MUSIC}/"));
+    }
+    if let Some(visitor) = opts.visitor {
+        req = req.header("X-Goog-Visitor-Id", visitor);
+    }
+    if opts.client.login_supported
+        && let Some(c) = opts.cookies.filter(|c| !c.is_empty())
+    {
+        match sapisid_hash(c, ORIGIN_YOUTUBE_MUSIC) {
+            Some(auth) => req = signed(req, &mut body, c, auth),
+            None if opts.allow_anon_fallback => {}
+            None => return Err(TransportError::MissingSapisid),
+        }
+    }
+    Ok((req, body))
+}
+
+pub(super) async fn send_post(opts: PostRequest<'_>) -> Result<Value, TransportError> {
+    let endpoint = opts.endpoint.to_string();
+    let client_name = opts.client.client_name;
+    let (req, body) = build_post_request(opts)?;
+
+    let resp = match req.json(&body).send().await {
+        Ok(resp) => resp,
+        Err(error) => {
+            if endpoint == "player" {
+                tracing::warn!(client = client_name, %error, "player request failed");
+            }
+            return Err(TransportError::Request { endpoint, error });
+        }
+    };
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if is_google_block_page(status, &text) {
+            tracing::warn!(
+                client = client_name,
+                %endpoint,
+                "InnerTube request hit Google's abuse block"
+            );
+            return Err(TransportError::GoogleBlock(status));
+        }
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(TransportError::Unauthorized);
+        }
+        if endpoint == "player" {
+            let snippet: String = text.chars().take(300).collect();
+            tracing::warn!(
+                client = client_name,
+                %status,
+                body = %snippet,
+                "player request rejected"
+            );
+        }
+        return Err(TransportError::Status {
+            endpoint,
+            status,
+            body: text,
+        });
+    }
+    resp.json::<Value>()
+        .await
+        .map_err(|error| TransportError::Json { endpoint, error })
+}
+
 /// Hits `/youtubei/v1/player`. For WEB_REMIX we go via music.youtube.com,
 /// everything else uses www.youtube.com.
 #[tracing::instrument(name = "yt.player_http", skip(cookies, extras), fields(client = client.client_name, video_id = %video_id))]
@@ -214,98 +403,40 @@ pub async fn player(
     cookies: Option<&str>,
     extras: PlayerExtras<'_>,
 ) -> Result<Value, String> {
-    let mut context_client = build_context(client);
-    if let Some(vd) = extras.visitor_data
-        && let Value::Object(ref mut m) = context_client
-    {
-        m.insert("visitorData".into(), Value::String(vd.to_string()));
-    }
-
-    let mut body = json!({
-        "context": {
-            "client": context_client,
-            "user": { "lockedSafetyMode": false }
-        },
+    let mut payload = json!({
         "videoId": video_id,
         "contentCheckOk": true,
         "racyCheckOk": true,
     });
     if let Some(pot) = extras.content_pot {
-        body["serviceIntegrityDimensions"] = json!({ "poToken": pot });
+        payload["serviceIntegrityDimensions"] = json!({ "poToken": pot });
     }
     if let Some(sts) = extras.signature_timestamp {
-        body["playbackContext"] = json!({
+        payload["playbackContext"] = json!({
             "contentPlaybackContext": { "signatureTimestamp": sts }
         });
     }
-    if client.is_embedded {
-        body["context"]["thirdParty"] = json!({
-            "embedUrl": format!("https://www.youtube.com/watch?v={video_id}")
-        });
-    }
-
     let host = if client.client_name == "WEB_REMIX" {
         ORIGIN_YOUTUBE_MUSIC
     } else {
         "https://www.youtube.com"
     };
-    let url = format!("{host}/youtubei/v1/player?prettyPrint=false");
-
-    let mut req = http_client()
-        .post(&url)
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version());
-    if client.client_name.starts_with("WEB") {
-        req = req
-            .header("X-Origin", ORIGIN_YOUTUBE_MUSIC)
-            .header("Referer", format!("{ORIGIN_YOUTUBE_MUSIC}/"));
-    }
-    // A browser sends the visitor id as a header as well as in the context.
-    if let Some(visitor) = extras.visitor_data {
-        req = req.header("X-Goog-Visitor-Id", visitor);
-    }
-    if client.login_supported
-        && let Some(c) = cookies
-    {
-        let auth =
-            sapisid_hash(c, ORIGIN_YOUTUBE_MUSIC).ok_or_else(|| "SAPISID missing".to_string())?;
-        req = signed(req, &mut body, c, auth);
-    }
-
-    let resp = match req.json(&body).send().await {
-        Ok(resp) => resp,
-        Err(error) => {
-            // On the span, so a failed call is not just a slow one with no
-            // outcome recorded next to it.
-            tracing::warn!(client = client.client_name, %error, "player request failed");
-            return Err(format!("player HTTP: {error}"));
-        }
-    };
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        if is_google_block_page(status, &text) {
-            tracing::warn!(
-                client = client.client_name,
-                "player request hit Google's abuse block"
-            );
-            return Err(format!("{GOOGLE_BLOCK}: HTTP {status}"));
-        }
-        let snippet: String = text.chars().take(300).collect();
-        tracing::warn!(
-            client = client.client_name,
-            %status,
-            body = %snippet,
-            "player request rejected"
-        );
-        return Err(format!("player HTTP {status}: {snippet}"));
-    }
-    resp.json::<Value>()
-        .await
-        .map_err(|e| format!("player JSON parse: {e}"))
+    let third_party_embed_url = client
+        .is_embedded
+        .then(|| format!("https://www.youtube.com/watch?v={video_id}"));
+    send_post(PostRequest {
+        client,
+        host,
+        endpoint: "player",
+        query: &[],
+        payload,
+        cookies,
+        visitor: extras.visitor_data,
+        allow_anon_fallback: false,
+        third_party_embed_url,
+    })
+    .await
+    .map_err(TransportError::into_string)
 }
 
 /// Any `/youtubei/v1/{endpoint}` call on music.youtube.com as `client`, with
@@ -329,54 +460,42 @@ pub async fn post_as_visitor(
     cookies: Option<&str>,
     visitor: Option<&str>,
 ) -> Result<Value, String> {
-    let mut context = build_context(client);
-    if let (Some(visitor), Some(fields)) = (visitor, context.as_object_mut()) {
-        fields.insert("visitorData".into(), Value::String(visitor.into()));
-    }
-    let mut body = json!({
-        "context": {
-            "client": context,
-            "user": { "lockedSafetyMode": false }
-        },
-    });
-    if let (Some(body), Value::Object(fields)) = (body.as_object_mut(), payload) {
-        body.extend(fields);
-    }
-    let mut req = http_client()
-        .post(format!(
-            "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/{endpoint}?prettyPrint=false"
-        ))
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version());
-    if client.client_name.starts_with("WEB") {
-        req = req
-            .header("X-Origin", ORIGIN_YOUTUBE_MUSIC)
-            .header("Referer", format!("{ORIGIN_YOUTUBE_MUSIC}/"));
-    }
-    if let Some(visitor) = visitor {
-        req = req.header("X-Goog-Visitor-Id", visitor);
-    }
-    if client.login_supported
-        && let Some(c) = cookies.filter(|c| !c.is_empty())
-    {
-        let auth =
-            sapisid_hash(c, ORIGIN_YOUTUBE_MUSIC).ok_or_else(|| "SAPISID missing".to_string())?;
-        req = signed(req, &mut body, c, auth);
-    }
-    let resp = req
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("{endpoint} HTTP: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("{endpoint} HTTP {}", resp.status()));
-    }
-    resp.json::<Value>()
-        .await
-        .map_err(|e| format!("{endpoint} JSON parse: {e}"))
+    send_post(PostRequest {
+        client,
+        host: ORIGIN_YOUTUBE_MUSIC,
+        endpoint,
+        query: &[],
+        payload,
+        cookies,
+        visitor,
+        allow_anon_fallback: false,
+        third_party_embed_url: None,
+    })
+    .await
+    .map_err(TransportError::into_string)
+}
+
+/// Public InnerTube POST that falls back to an anonymous request if the cookie
+/// jar is empty or lacks `SAPISID`.
+pub(super) async fn post_public(
+    client: YouTubeClient,
+    endpoint: &str,
+    payload: Value,
+    cookies: Option<&str>,
+) -> Result<Value, String> {
+    send_post(PostRequest {
+        client,
+        host: ORIGIN_YOUTUBE_MUSIC,
+        endpoint,
+        query: &[],
+        payload,
+        cookies,
+        visitor: None,
+        allow_anon_fallback: true,
+        third_party_embed_url: None,
+    })
+    .await
+    .map_err(TransportError::into_string)
 }
 
 /// Hits `/youtubei/v1/browse` (used for Liked Music validation and library
@@ -392,39 +511,13 @@ pub async fn browse(browse_id: &str, cookies: &str) -> Result<Value, String> {
 /// sign-in shelf for anonymous callers — caller has to detect that.
 #[tracing::instrument(name = "yt.browse", skip(cookies), fields(browse_id = %browse_id, anon = cookies.is_none()))]
 pub async fn browse_maybe_auth(browse_id: &str, cookies: Option<&str>) -> Result<Value, String> {
-    let client = super::clients::WEB_REMIX;
-    let context = build_context(client);
-    let mut body = json!({
-        "context": { "client": context, "user": { "lockedSafetyMode": false } },
-        "browseId": browse_id,
-    });
-    let mut req = http_client()
-        .post(format!(
-            "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?prettyPrint=false"
-        ))
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version())
-        .header("X-Origin", ORIGIN_YOUTUBE_MUSIC)
-        .header("Referer", format!("{ORIGIN_YOUTUBE_MUSIC}/"));
-    if let Some(c) = cookies {
-        let auth =
-            sapisid_hash(c, ORIGIN_YOUTUBE_MUSIC).ok_or_else(|| "SAPISID missing".to_string())?;
-        req = signed(req, &mut body, c, auth);
-    }
-    let resp = req
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("browse HTTP: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("browse HTTP {}", resp.status()));
-    }
-    resp.json::<Value>()
-        .await
-        .map_err(|e| format!("browse JSON parse: {e}"))
+    post(
+        super::clients::WEB_REMIX,
+        "browse",
+        json!({ "browseId": browse_id }),
+        cookies,
+    )
+    .await
 }
 
 /// Pull `responseContext.visitorData` out of any InnerTube response. The
@@ -463,78 +556,29 @@ pub async fn browse_continuation_maybe_auth(
     continuation: &str,
     cookies: Option<&str>,
 ) -> Result<Value, String> {
-    let client = super::clients::WEB_REMIX;
-    let context = build_context(client);
-    let mut body = json!({
-        "context": { "client": context, "user": { "lockedSafetyMode": false } },
-    });
     let continuation = super::browse::decode_percent(continuation);
-    let mut req = http_client()
-        .post(format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse"))
-        .query(&[
+    send_post(PostRequest {
+        client: super::clients::WEB_REMIX,
+        host: ORIGIN_YOUTUBE_MUSIC,
+        endpoint: "browse",
+        query: &[
             ("ctoken", continuation.as_str()),
             ("continuation", continuation.as_str()),
-            ("prettyPrint", "false"),
-        ])
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version())
-        .header("X-Origin", ORIGIN_YOUTUBE_MUSIC)
-        .header("Referer", format!("{ORIGIN_YOUTUBE_MUSIC}/"));
-    if let Some(c) = cookies {
-        let auth =
-            sapisid_hash(c, ORIGIN_YOUTUBE_MUSIC).ok_or_else(|| "SAPISID missing".to_string())?;
-        req = signed(req, &mut body, c, auth);
-    }
-    let resp = req
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("browse continuation HTTP: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("browse continuation HTTP {}", resp.status()));
-    }
-    resp.json::<Value>()
-        .await
-        .map_err(|e| format!("browse continuation JSON parse: {e}"))
+        ],
+        payload: json!({}),
+        cookies,
+        visitor: None,
+        allow_anon_fallback: false,
+        third_party_embed_url: None,
+    })
+    .await
+    .map_err(TransportError::into_string)
 }
 
 /// Fetch a fresh visitor_data via the lightweight `/visitor_id` endpoint.
 /// Used when no prior InnerTube call has happened in this session.
 pub async fn visitor_id(cookies: Option<&str>) -> Result<String, String> {
-    let client = super::clients::WEB_REMIX;
-    let context = build_context(client);
-    let mut body = json!({ "context": { "client": context } });
-    let mut req = http_client()
-        .post(format!(
-            "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/visitor_id?prettyPrint=false"
-        ))
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version())
-        .header("X-Origin", ORIGIN_YOUTUBE_MUSIC)
-        .header("Referer", format!("{ORIGIN_YOUTUBE_MUSIC}/"));
-    if let Some(c) = cookies {
-        let auth =
-            sapisid_hash(c, ORIGIN_YOUTUBE_MUSIC).ok_or_else(|| "SAPISID missing".to_string())?;
-        req = signed(req, &mut body, c, auth);
-    }
-    let resp = req
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("visitor_id HTTP: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("visitor_id HTTP {}", resp.status()));
-    }
-    let json: Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("visitor_id JSON: {e}"))?;
+    let json = post(super::clients::WEB_REMIX, "visitor_id", json!({}), cookies).await?;
     extract_visitor_data(&json).ok_or_else(|| "no visitorData in response".to_string())
 }
 

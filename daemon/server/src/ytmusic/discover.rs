@@ -5,8 +5,8 @@ use reader::models::{ArtistCredit, Track};
 use serde_json::{Value, json};
 
 use super::actions;
-use super::clients::{ORIGIN_YOUTUBE_MUSIC, WEB_REMIX};
-use super::innertube::{http_client, sapisid_hash, signed};
+use super::clients::WEB_REMIX;
+use super::innertube;
 use super::search::album_id as album_id_of;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -218,13 +218,7 @@ pub enum DiscoverItem {
 
 #[tracing::instrument(name = "yt.discover_home", skip(cookies))]
 pub async fn fetch_home(cookies: &str) -> Result<DiscoverHome, String> {
-    let body = build_browse_body(Some(HOME));
-    let resp = post(
-        &format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?prettyPrint=false"),
-        &body,
-        cookies,
-    )
-    .await?;
+    let resp = browse_public(HOME, cookies).await?;
     Ok(parse_initial(&resp))
 }
 
@@ -296,13 +290,7 @@ pub struct YtArtist {
 
 #[tracing::instrument(name = "yt.fetch_artist", skip(cookies), fields(channel_id = %channel_id))]
 pub async fn fetch_artist(channel_id: &str, cookies: &str) -> Result<YtArtist, String> {
-    let body = build_browse_body(Some(channel_id));
-    let resp = post(
-        &format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?prettyPrint=false"),
-        &body,
-        cookies,
-    )
-    .await?;
+    let resp = browse_public(channel_id, cookies).await?;
     let artist = parse_artist(channel_id, &resp);
     // Ghost channels exist: songs (and even the artists search, typed
     // MUSIC_PAGE_TYPE_UNKNOWN) link them, but the browse returns an empty
@@ -383,13 +371,7 @@ pub struct ChannelHeader {
 
 /// The channel's header, which names the artist and holds the photo the Artists grid shows.
 pub async fn artist_header(channel_id: &str, cookies: &str) -> Result<ChannelHeader, String> {
-    let body = build_browse_body(Some(channel_id));
-    let resp = post(
-        &format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?prettyPrint=false"),
-        &body,
-        cookies,
-    )
-    .await?;
+    let resp = browse_public(channel_id, cookies).await?;
     let Some(header) = find_artist_header(&resp) else {
         return Ok(ChannelHeader::default());
     };
@@ -612,13 +594,7 @@ fn parse_artist_song_row(row: &Value) -> Option<Track> {
 
 #[tracing::instrument(name = "yt.fetch_album", skip(cookies), fields(browse_id = %browse_id))]
 pub async fn fetch_album(browse_id: &str, cookies: &str) -> Result<YtAlbum, String> {
-    let body = build_browse_body(Some(browse_id));
-    let resp = post(
-        &format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?prettyPrint=false"),
-        &body,
-        cookies,
-    )
-    .await?;
+    let resp = browse_public(browse_id, cookies).await?;
     Ok(parse_album(browse_id, &resp))
 }
 
@@ -998,71 +974,35 @@ fn parse_mm_ss(s: &str) -> Option<u64> {
     Some(hours * 3600 + mins * 60 + secs)
 }
 
+async fn browse_public(browse_id: &str, cookies: &str) -> Result<Value, String> {
+    innertube::post_public(
+        WEB_REMIX,
+        "browse",
+        json!({ "browseId": browse_id }),
+        Some(cookies),
+    )
+    .await
+}
+
 pub async fn fetch_continuation(token: &str, cookies: &str) -> Result<DiscoverHome, String> {
-    let body = build_browse_body(None);
-    let url = format!(
-        "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?ctoken={token}&continuation={token}&prettyPrint=false"
-    );
-    let resp = post(&url, &body, cookies).await?;
+    let decoded = super::browse::decode_percent(token);
+    let resp = innertube::send_post(innertube::PostRequest {
+        client: WEB_REMIX,
+        host: super::clients::ORIGIN_YOUTUBE_MUSIC,
+        endpoint: "browse",
+        query: &[
+            ("ctoken", decoded.as_str()),
+            ("continuation", decoded.as_str()),
+        ],
+        payload: json!({}),
+        cookies: Some(cookies),
+        visitor: None,
+        allow_anon_fallback: true,
+        third_party_embed_url: None,
+    })
+    .await
+    .map_err(innertube::TransportError::into_string)?;
     Ok(parse_continuation(&resp))
-}
-
-fn build_browse_body(browse_id: Option<&str>) -> Value {
-    let client = WEB_REMIX;
-    let mut body = json!({
-        "context": {
-            "client": {
-                "clientName": client.client_name,
-                "clientVersion": client.version(),
-                "hl": "en",
-                "gl": "US",
-                "userAgent": client.user_agent,
-            },
-            "user": { "lockedSafetyMode": false },
-        },
-    });
-    if let Some(id) = browse_id {
-        body["browseId"] = Value::String(id.to_string());
-    }
-    body
-}
-
-/// Anonymous-friendly POST against the YT browse endpoint. When
-/// cookies is None / empty, omits Cookie + SAPISID auth so anonymous
-/// YT mode can hit discover/album/artist endpoints. Private surfaces
-/// (FEmusic_liked_playlists, the user's library) silently fall back
-/// to a sign-in shelf the parsers will surface as empty.
-async fn post(url: &str, body: &Value, cookies: &str) -> Result<Value, String> {
-    let client = WEB_REMIX;
-    let mut req = http_client()
-        .post(url)
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version())
-        .header("X-Origin", ORIGIN_YOUTUBE_MUSIC)
-        .header("Referer", format!("{ORIGIN_YOUTUBE_MUSIC}/"));
-    // Attach auth only when we have cookies that actually yield a
-    // SAPISIDHASH. Empty cookies (anonymous mode) or a partial/expired
-    // jar with no SAPISID both fall through to an anonymous request —
-    // discover still returns generic recommendations rather than
-    // hard-failing with "SAPISID missing".
-    let mut body = body.clone();
-    if !cookies.is_empty()
-        && let Some(auth) = sapisid_hash(cookies, ORIGIN_YOUTUBE_MUSIC)
-    {
-        req = signed(req, &mut body, cookies, auth);
-    }
-    req.json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("discover HTTP: {}", e.without_url()))?
-        .error_for_status()
-        .map_err(|e| format!("discover HTTP: {}", e.without_url()))?
-        .json::<Value>()
-        .await
-        .map_err(|e| format!("discover JSON: {}", e.without_url()))
 }
 
 pub(super) fn parse_initial(resp: &Value) -> DiscoverHome {

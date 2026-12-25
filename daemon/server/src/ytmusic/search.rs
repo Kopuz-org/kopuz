@@ -2,11 +2,10 @@ use reader::models::{ArtistCredit, Track};
 use serde_json::{Value, json};
 
 use super::SOURCE_PREFIX;
-use super::clients::WEB_REMIX;
-use super::innertube::{sapisid_hash, signed};
+use super::clients::{ORIGIN_YOUTUBE_MUSIC, WEB_REMIX};
+use super::innertube::{self, PostRequest, TransportError};
 use crate::source::SourceError;
 
-const ORIGIN_YT_MUSIC: &str = "https://music.youtube.com";
 const SONGS_FILTER: &str = "EgWKAQIIAWoMEAMQBBAJEAoQDhAV";
 const VIDEOS_FILTER: &str = "EgWKAQIQAWoMEAMQBBAJEAoQDhAV";
 
@@ -55,11 +54,10 @@ pub async fn music_search_tracks(
     query: &str,
     cookies: Option<&str>,
 ) -> Result<Vec<Track>, SourceError> {
-    let http = super::innertube::http_client();
     let (top, songs, videos) = tokio::join!(
-        do_search(http, query, None, cookies),
-        do_search(http, query, Some(SONGS_FILTER), cookies),
-        do_search(http, query, Some(VIDEOS_FILTER), cookies),
+        do_search(query, None, cookies),
+        do_search(query, Some(SONGS_FILTER), cookies),
+        do_search(query, Some(VIDEOS_FILTER), cookies),
     );
 
     let top = top?;
@@ -113,66 +111,35 @@ fn leading_text(row: &Value, col: usize) -> String {
 }
 
 async fn do_search_raw(
-    http: &reqwest::Client,
     query: &str,
     params: Option<&str>,
     cookies: Option<&str>,
 ) -> Result<Value, SourceError> {
-    let client = WEB_REMIX;
-    let mut body = json!({
-        "context": {
-            "client": {
-                "clientName": client.client_name,
-                "clientVersion": client.version(),
-                "hl": "en",
-                "gl": "US",
-            },
-        },
-        "query": query,
-    });
+    let mut payload = json!({ "query": query });
     if let Some(p) = params {
-        body.as_object_mut()
-            .unwrap()
-            .insert("params".into(), json!(p));
+        payload["params"] = json!(p);
     }
-    let mut req = http
-        .post(format!(
-            "{ORIGIN_YT_MUSIC}/youtubei/v1/search?prettyPrint=false"
-        ))
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version())
-        .header("X-Origin", ORIGIN_YT_MUSIC)
-        .header("Origin", ORIGIN_YT_MUSIC)
-        .header("Referer", format!("{ORIGIN_YT_MUSIC}/"));
-    if let Some(c) = cookies {
-        req = match sapisid_hash(c, ORIGIN_YT_MUSIC) {
-            Some(auth) => signed(req, &mut body, c, auth),
-            None => req.header("Cookie", c),
-        };
-    }
-    let resp = req
-        .json(&body)
-        .send()
-        .await
-        .map_err(SourceError::from_request)?;
-    if !resp.status().is_success() {
-        return Err(SourceError::from_status(resp.status(), "search"));
-    }
-    resp.json::<Value>()
-        .await
-        .map_err(|e| SourceError::Backend(format!("search JSON: {e}")))
+    innertube::send_post(PostRequest {
+        client: WEB_REMIX,
+        host: ORIGIN_YOUTUBE_MUSIC,
+        endpoint: "search",
+        query: &[],
+        payload,
+        cookies,
+        visitor: None,
+        allow_anon_fallback: true,
+        third_party_embed_url: None,
+    })
+    .await
+    .map_err(TransportError::into_source_error)
 }
 
 async fn do_search(
-    http: &reqwest::Client,
     query: &str,
     params: Option<&str>,
     cookies: Option<&str>,
 ) -> Result<Vec<Track>, SourceError> {
-    let resp = do_search_raw(http, query, params, cookies).await?;
+    let resp = do_search_raw(query, params, cookies).await?;
     Ok(walk_tracks(&resp))
 }
 
