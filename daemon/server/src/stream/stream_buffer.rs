@@ -691,19 +691,22 @@ impl Seek for StreamBuffer {
         let total = state.total_size.unwrap_or(len);
 
         let new_pos = match pos {
-            SeekFrom::Start(p) => p as i64,
-            SeekFrom::Current(p) => self.pos as i64 + p,
-            SeekFrom::End(p) => total as i64 + p,
+            SeekFrom::Start(p) => p,
+            SeekFrom::Current(p) => self.pos.checked_add_signed(p).ok_or_else(|| {
+                IoError::new(
+                    ErrorKind::InvalidInput,
+                    "Seek to negative or overflowed position",
+                )
+            })?,
+            SeekFrom::End(p) => total.checked_add_signed(p).ok_or_else(|| {
+                IoError::new(
+                    ErrorKind::InvalidInput,
+                    "Seek to negative or overflowed position",
+                )
+            })?,
         };
 
-        if new_pos < 0 {
-            return Err(IoError::new(
-                ErrorKind::InvalidInput,
-                "Seek to negative position",
-            ));
-        }
-
-        self.pos = new_pos as u64;
+        self.pos = new_pos;
         Ok(self.pos)
     }
 }
@@ -753,6 +756,90 @@ mod tests {
         waiter.join().expect("join header waiter");
 
         assert_eq!(result, None);
+    }
+
+    #[test]
+    fn track_seek_to_start_works_without_content_length_while_streaming() {
+        let initial_len = MIN_PREBUFFER_BYTES + 16 * 1024;
+        let tail_len = 32 * 1024;
+        let initial: Vec<u8> = (0..initial_len).map(|i| (i % 251) as u8).collect();
+        let tail: Vec<u8> = (initial_len..initial_len + tail_len)
+            .map(|i| (i % 251) as u8)
+            .collect();
+
+        let state = Arc::new((
+            Mutex::new(SharedState {
+                storage: BufferStorage::Track(initial.clone()),
+                done: false,
+                error: None,
+                total_size: None,
+                response_ready: true,
+                prebuffer_ready: true,
+            }),
+            Condvar::new(),
+        ));
+        let mut stream = StreamBuffer {
+            state: state.clone(),
+            pos: 0,
+            ahead_threshold: MIN_BUFFER_AHEAD,
+            download_task: None,
+        };
+
+        // Read partway into the stream while Content-Length is unknown and download is still open.
+        let mut first = vec![0u8; 64 * 1024];
+        stream.read_exact(&mut first).expect("initial read");
+        assert_eq!(first, initial[..64 * 1024]);
+
+        // Rewind to byte 0 even though Content-Length is None and `done` is false.
+        assert_eq!(stream.seek(SeekFrom::Start(0)).expect("seek to start"), 0);
+        let mut replay = vec![0u8; 64 * 1024];
+        stream.read_exact(&mut replay).expect("re-read from start");
+        assert_eq!(replay, initial[..64 * 1024]);
+
+        // Finish streaming the tail and verify the full buffer reads cleanly to EOF.
+        {
+            let (lock, condvar) = &*state;
+            let mut s = lock.lock().unwrap();
+            s.storage.push(&tail).expect("push tail");
+            s.done = true;
+            condvar.notify_all();
+        }
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).expect("read remaining");
+        let mut expected = initial[64 * 1024..].to_vec();
+        expected.extend_from_slice(&tail);
+        assert_eq!(rest, expected);
+    }
+
+    #[test]
+    fn track_seek_to_start_works_without_content_length_after_eof() {
+        let payload: Vec<u8> = (0..10_000).map(|i| (i % 239) as u8).collect();
+        let state = Arc::new((
+            Mutex::new(SharedState {
+                storage: BufferStorage::Track(payload.clone()),
+                done: true,
+                error: None,
+                total_size: None,
+                response_ready: true,
+                prebuffer_ready: true,
+            }),
+            Condvar::new(),
+        ));
+        let mut stream = StreamBuffer {
+            state,
+            pos: 0,
+            ahead_threshold: MIN_BUFFER_AHEAD,
+            download_task: None,
+        };
+
+        let mut first = Vec::new();
+        stream.read_to_end(&mut first).expect("first full read");
+        assert_eq!(first, payload);
+
+        assert_eq!(stream.seek(SeekFrom::Start(0)).expect("seek to 0"), 0);
+        let mut second = Vec::new();
+        stream.read_to_end(&mut second).expect("second full read");
+        assert_eq!(second, payload);
     }
 
     #[test]
