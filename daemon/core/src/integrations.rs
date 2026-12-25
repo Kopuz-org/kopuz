@@ -183,9 +183,11 @@ enum JellyfinAction {
 }
 
 /// Pure state machine for Jellyfin playback reporting: orders Stop before Start
-/// on track transitions and stops periodic progress/ping ticks while paused.
+/// on track or server/user transitions and stops periodic progress/ping ticks
+/// while paused.
 struct JellyfinTracker {
     active_item: Option<String>,
+    active_target: Option<(String, Option<String>)>,
     last_state: Option<(Box<PlayerState>, Instant)>,
     was_playing: bool,
     ticks_until_keepalive: u32,
@@ -195,6 +197,7 @@ impl JellyfinTracker {
     fn new() -> Self {
         Self {
             active_item: None,
+            active_target: None,
             last_state: None,
             was_playing: false,
             ticks_until_keepalive: 0,
@@ -210,10 +213,11 @@ impl JellyfinTracker {
         state: Box<PlayerState>,
         received: Instant,
         jellyfin_configured: bool,
-        has_client: bool,
+        target: Option<(&str, Option<&str>)>,
     ) -> Vec<JellyfinAction> {
         let mut actions = Vec::new();
-        let current_id = (jellyfin_configured && has_client && state.external.is_none())
+        let next_target = target.map(|(url, user)| (url.to_string(), user.map(str::to_string)));
+        let current_id = (jellyfin_configured && next_target.is_some() && state.external.is_none())
             .then(|| {
                 state
                     .track
@@ -225,8 +229,13 @@ impl JellyfinTracker {
         let playing = state.phase == Phase::Playing;
         let position_ms = interpolated_ms_for(&state, Duration::ZERO);
 
-        if current_id.as_deref() != self.active_item.as_deref() {
+        let item_changed = current_id.as_deref() != self.active_item.as_deref();
+        let target_changed =
+            self.active_item.is_some() && current_id.is_some() && next_target != self.active_target;
+
+        if item_changed || target_changed {
             if let Some(old_id) = self.active_item.take() {
+                self.active_target = None;
                 let stopped_ms = self
                     .last_state
                     .as_ref()
@@ -240,7 +249,7 @@ impl JellyfinTracker {
                 });
             }
             if let Some(new_id) = current_id
-                && has_client
+                && let Some(target_key) = next_target
             {
                 actions.push(JellyfinAction::Start {
                     item_id: new_id.clone(),
@@ -248,6 +257,7 @@ impl JellyfinTracker {
                     is_paused: !playing,
                 });
                 self.active_item = Some(new_id);
+                self.active_target = Some(target_key);
             }
             self.ticks_until_keepalive = 0;
         } else if playing != self.was_playing
@@ -323,6 +333,26 @@ struct JellyfinQueueState {
     closed: bool,
 }
 
+/// Remove one complete, not-yet-dispatched `(Start(X), Stop(X))` pair from
+/// `transitions` without touching any leading `Stop` whose `Start` was already
+/// sent to Jellyfin.
+fn compact_undispatched_pair(transitions: &mut std::collections::VecDeque<JellyfinOp>) {
+    for i in 0..transitions.len().saturating_sub(1) {
+        let pair_matches = matches!(
+            (&transitions[i], &transitions[i + 1]),
+            (
+                JellyfinOp::Start { client: sc, payload },
+                JellyfinOp::Stop { client: ec, item_id, .. }
+            ) if payload.item_id == *item_id && sc.target_key() == ec.target_key()
+        );
+        if pair_matches {
+            transitions.remove(i + 1);
+            transitions.remove(i);
+            return;
+        }
+    }
+}
+
 /// Bounded, coalescing queue for Jellyfin playback reports.
 ///
 /// Ordered `Stop`/`Start` transitions stay FIFO (strictly preserving
@@ -354,15 +384,30 @@ impl JellyfinOpQueue {
             op @ JellyfinOp::Stop { .. } => {
                 state.latest_progress = None;
                 state.pending_ping = None;
-                if state.transitions.len() >= MAX_JELLYFIN_TRANSITIONS {
-                    state.transitions.pop_front();
+                // If the matching Start for this exact item/target was never
+                // dispatched yet, cancel the whole un-dispatched Start+Stop pair
+                // so rapid skips stay bounded without ever dropping a Stop for
+                // an already-dispatched Start.
+                let cancelled_pair = matches!(
+                    (state.transitions.back(), &op),
+                    (
+                        Some(JellyfinOp::Start { client: sc, payload }),
+                        JellyfinOp::Stop { client: ec, item_id, .. }
+                    ) if payload.item_id == *item_id && sc.target_key() == ec.target_key()
+                );
+                if cancelled_pair {
+                    state.transitions.pop_back();
+                } else {
+                    if state.transitions.len() >= MAX_JELLYFIN_TRANSITIONS {
+                        compact_undispatched_pair(&mut state.transitions);
+                    }
+                    state.transitions.push_back(op);
                 }
-                state.transitions.push_back(op);
             }
             op @ JellyfinOp::Start { .. } => {
                 state.latest_progress = None;
                 if state.transitions.len() >= MAX_JELLYFIN_TRANSITIONS {
-                    state.transitions.pop_front();
+                    compact_undispatched_pair(&mut state.transitions);
                 }
                 state.transitions.push_back(op);
             }
@@ -500,7 +545,7 @@ pub fn spawn_jellyfin_reporter(
                         state,
                         received,
                         jellyfin_configured,
-                        next_client.is_some(),
+                        next_client.as_deref().map(server::jellyfin::JellyfinClient::target_key),
                     );
                     dispatch_jellyfin_actions(
                         &session,
@@ -513,6 +558,9 @@ pub fn spawn_jellyfin_reporter(
                     .await;
                     if tracker.active_item.is_some()
                         && let Some(client) = next_client
+                        && active_client
+                            .as_deref()
+                            .is_some_and(|cur| cur.target_key() == client.target_key())
                     {
                         active_client = Some(client);
                     }
@@ -537,7 +585,7 @@ pub fn spawn_jellyfin_reporter(
                         state,
                         received,
                         jellyfin_configured,
-                        next_client.is_some(),
+                        next_client.as_deref().map(server::jellyfin::JellyfinClient::target_key),
                     );
                     dispatch_jellyfin_actions(
                         &session,
@@ -550,6 +598,9 @@ pub fn spawn_jellyfin_reporter(
                     .await;
                     if tracker.active_item.is_some()
                         && let Some(client) = next_client
+                        && active_client
+                            .as_deref()
+                            .is_some_and(|cur| cur.target_key() == client.target_key())
                     {
                         active_client = Some(client);
                     }
@@ -1837,7 +1888,8 @@ impl IntegrationService {
                     .await?;
             }
         } else {
-            let mut updated_listenbrainz = false;
+            let prev_mb = self.credentials.snapshot().musicbrainz_token;
+            let mut should_drain = false;
             if id == LISTENBRAINZ
                 && let Some(raw) = value_of(&values, TOKEN)
                 && !raw.trim().is_empty()
@@ -1848,14 +1900,17 @@ impl IntegrationService {
                     )
                     .because(ErrorReason::CredentialRejected));
                 }
-                updated_listenbrainz = true;
+                // Only auto-drain queued listens when connecting fresh or saving
+                // the same token; replacing a different account's token must not
+                // replay the previous account's backlog into the new account.
+                should_drain = prev_mb.trim().is_empty() || prev_mb.trim() == raw.trim();
             }
             let target = id.to_string();
             self.credentials
                 .update(move |credentials| apply_credentials(&target, &values, credentials))
                 .await
                 .map_err(database_error)?;
-            if updated_listenbrainz {
+            if should_drain {
                 crate::scrobbler::trigger_drain();
             }
         }
@@ -1896,13 +1951,17 @@ impl IntegrationService {
             )
             .because(ErrorReason::ConnectNotOffered));
         }
+        let prev_key = self.credentials.snapshot().librefm_session_key;
         let session_key =
             web_sign_in(scrobble::librefm::API_KEY, scrobble::librefm::API_SECRET).await?;
+        let should_drain = prev_key.trim().is_empty() || prev_key.trim() == session_key.trim();
         self.credentials
             .update(move |credentials| credentials.librefm_session_key = session_key)
             .await
             .map_err(database_error)?;
-        crate::scrobbler::trigger_drain();
+        if should_drain {
+            crate::scrobbler::trigger_drain();
+        }
         self.info(id).await
     }
 
@@ -1948,11 +2007,15 @@ impl IntegrationService {
                 .because(ErrorReason::CredentialRejected)
             })?;
         tracing::info!(%user, browser = profile.browser.id(), "connected to listenbrainz from a browser");
+        let prev_mb = self.credentials.snapshot().musicbrainz_token;
+        let should_drain = prev_mb.trim().is_empty() || prev_mb.trim() == token.trim();
         self.credentials
             .update(move |credentials| credentials.musicbrainz_token = token)
             .await
             .map_err(database_error)?;
-        crate::scrobbler::trigger_drain();
+        if should_drain {
+            crate::scrobbler::trigger_drain();
+        }
         self.info(id).await
     }
 }
@@ -2160,6 +2223,8 @@ mod tests {
     fn jellyfin_tracker_orders_stop_before_start_and_stops_ticks_while_paused() {
         let mut tracker = JellyfinTracker::new();
         let t0 = Instant::now();
+        let target_a = Some(("http://jellyfin-a.test", Some("user-1")));
+        let target_b = Some(("http://jellyfin-b.test", Some("user-2")));
 
         // Start Track A
         let s1 = player_state(
@@ -2172,7 +2237,7 @@ mod tests {
             Some(120_000),
         );
         assert_eq!(
-            tracker.on_state(Box::new(s1), t0, true, true),
+            tracker.on_state(Box::new(s1), t0, true, target_a),
             vec![JellyfinAction::Start {
                 item_id: "track-a".into(),
                 position_ms: 1_000,
@@ -2214,7 +2279,7 @@ mod tests {
             Some(120_000),
         );
         assert_eq!(
-            tracker.on_state(Box::new(s2), t0 + Duration::from_secs(14), true, true),
+            tracker.on_state(Box::new(s2), t0 + Duration::from_secs(14), true, target_a),
             vec![JellyfinAction::Progress {
                 item_id: "track-a".into(),
                 position_ms: 15_000,
@@ -2239,7 +2304,7 @@ mod tests {
             Some(180_000),
         );
         assert_eq!(
-            tracker.on_state(Box::new(s3), t0 + Duration::from_secs(20), true, true),
+            tracker.on_state(Box::new(s3), t0 + Duration::from_secs(20), true, target_a),
             vec![
                 JellyfinAction::Stop {
                     item_id: "track-a".into(),
@@ -2248,6 +2313,36 @@ mod tests {
                 JellyfinAction::Start {
                     item_id: "track-b".into(),
                     position_ms: 0,
+                    is_paused: false,
+                },
+            ]
+        );
+
+        // Replacing Jellyfin server/user while same item is playing emits Stop (old) + Start (new)
+        let s3_handoff = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 2 },
+            Some("jellyfin:track-b"),
+            "B",
+            "Artist",
+            3_000,
+            Some(180_000),
+        );
+        assert_eq!(
+            tracker.on_state(
+                Box::new(s3_handoff),
+                t0 + Duration::from_secs(23),
+                true,
+                target_b
+            ),
+            vec![
+                JellyfinAction::Stop {
+                    item_id: "track-b".into(),
+                    position_ticks: ms_to_ticks(3_000),
+                },
+                JellyfinAction::Start {
+                    item_id: "track-b".into(),
+                    position_ms: 3_000,
                     is_paused: false,
                 },
             ]
@@ -2263,7 +2358,7 @@ mod tests {
             5_000,
             Some(180_000),
         );
-        let actions = tracker.on_state(Box::new(s4), t0 + Duration::from_secs(25), false, false);
+        let actions = tracker.on_state(Box::new(s4), t0 + Duration::from_secs(25), false, None);
         assert!(matches!(
             actions.as_slice(),
             [JellyfinAction::Stop { item_id, .. }] if item_id == "track-b"
@@ -2280,7 +2375,7 @@ mod tests {
             Some(180_000),
         );
         assert_eq!(
-            tracker.on_state(Box::new(s5), t0 + Duration::from_secs(30), true, true),
+            tracker.on_state(Box::new(s5), t0 + Duration::from_secs(30), true, target_a),
             vec![JellyfinAction::Start {
                 item_id: "track-c".into(),
                 position_ms: 1_000,
@@ -2296,7 +2391,7 @@ mod tests {
             4_000,
             Some(180_000),
         );
-        let cleared = tracker.on_state(Box::new(s6), t0 + Duration::from_secs(33), true, false);
+        let cleared = tracker.on_state(Box::new(s6), t0 + Duration::from_secs(33), true, None);
         assert!(matches!(
             cleared.as_slice(),
             [JellyfinAction::Stop { item_id, .. }] if item_id == "track-c"
@@ -2386,6 +2481,46 @@ mod tests {
         assert!(matches!(
             queue.try_pop(),
             Some(JellyfinOp::Progress { ref payload, .. }) if payload.item_id == "track-b" && payload.position_ticks == 50
+        ));
+        assert!(queue.try_pop().is_none());
+
+        // Rapid track skipping while an earlier Start(A) was already dispatched:
+        // intermediate un-dispatched Start+Stop pairs cancel out so Stop(A) is
+        // NEVER evicted even after > MAX_JELLYFIN_TRANSITIONS skips.
+        let client = Arc::new(server::jellyfin::JellyfinClient::new(
+            "http://jellyfin.test",
+            Some("tok"),
+            "dev-1",
+            Some("user-1"),
+        ));
+        queue.push(JellyfinOp::Stop {
+            client: client.clone(),
+            item_id: "track-a".into(),
+            position_ticks: 99,
+        });
+        for i in 0..25 {
+            let id = format!("skip-{i}");
+            queue.push(JellyfinOp::Start {
+                client: client.clone(),
+                payload: report(&id, 0),
+            });
+            queue.push(JellyfinOp::Stop {
+                client: client.clone(),
+                item_id: id,
+                position_ticks: 1,
+            });
+        }
+        queue.push(JellyfinOp::Start {
+            client,
+            payload: report("final-track", 0),
+        });
+        assert!(matches!(
+            queue.try_pop(),
+            Some(JellyfinOp::Stop { ref item_id, position_ticks: 99, .. }) if item_id == "track-a"
+        ));
+        assert!(matches!(
+            queue.try_pop(),
+            Some(JellyfinOp::Start { ref payload, .. }) if payload.item_id == "final-track"
         ));
         assert!(queue.try_pop().is_none());
     }
