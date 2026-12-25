@@ -27,10 +27,16 @@ usage: kopuzd [options]
   --app-icon <path>      .ico or .png registered for the app id (Windows)
   -h, --help             show this help";
 
+#[derive(Debug)]
+enum ParseOutcome {
+    Run(ServeArgs),
+    Help(&'static str),
+}
+
 fn parse_args(
     argv: impl IntoIterator<Item = String>,
     env_app_id: Option<String>,
-) -> Result<ServeArgs, String> {
+) -> Result<ParseOutcome, String> {
     let mut args = ServeArgs::default();
     let mut app_id = None;
     let mut app_name = None;
@@ -76,7 +82,7 @@ fn parse_args(
             }
             "--offline" => args.offline = true,
             "--exit-with-app" => args.exit_with_app = true,
-            "--help" | "-h" => return Err(USAGE.to_string()),
+            "--help" | "-h" => return Ok(ParseOutcome::Help(USAGE)),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -91,7 +97,7 @@ fn parse_args(
         }
         None => flavor_identity(Flavor::current()),
     };
-    Ok(args)
+    Ok(ParseOutcome::Run(args))
 }
 
 /// Kopuz Nightly names itself; the stable daemon keeps the identity it has always had.
@@ -136,17 +142,24 @@ fn raise_open_file_limit() {
 }
 
 fn main() -> ExitCode {
+    let args = match parse_args(std::env::args().skip(1), std::env::var("KOPUZ_APP_ID").ok()) {
+        Ok(ParseOutcome::Run(args)) => args,
+        Ok(ParseOutcome::Help(usage)) => {
+            use std::io::Write;
+            let _ = writeln!(std::io::stdout(), "{usage}");
+            return ExitCode::SUCCESS;
+        }
+        Err(message) => {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "{message}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     let _log_guard = kopuzd::init_logging();
     #[cfg(target_os = "macos")]
     raise_open_file_limit();
 
-    let args = match parse_args(std::env::args().skip(1), std::env::var("KOPUZ_APP_ID").ok()) {
-        Ok(args) => args,
-        Err(message) => {
-            tracing::error!("{message}");
-            return ExitCode::FAILURE;
-        }
-    };
     match kopuzd::block_on_run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -161,10 +174,20 @@ mod tests {
     use super::*;
 
     fn parse(argv: &[&str], env: Option<&str>) -> Result<ServeArgs, String> {
-        parse_args(
+        match parse_args(
             argv.iter().map(|arg| arg.to_string()),
             env.map(str::to_string),
-        )
+        )? {
+            ParseOutcome::Run(args) => Ok(args),
+            ParseOutcome::Help(usage) => Err(usage.to_string()),
+        }
+    }
+
+    fn parse_help(argv: &[&str]) -> &'static str {
+        match parse_args(argv.iter().map(|arg| arg.to_string()), None) {
+            Ok(ParseOutcome::Help(usage)) => usage,
+            other => panic!("expected Help outcome, got {other:?}"),
+        }
     }
 
     #[test]
@@ -227,25 +250,22 @@ mod tests {
     fn offline_is_off_unless_asked_for() {
         assert!(!parse(&[], None).unwrap().offline);
         assert!(parse(&["--offline"], None).unwrap().offline);
-        assert!(parse(&["--help"], None).unwrap_err().contains("--offline"));
+        assert!(parse_help(&["--help"]).contains("--offline"));
     }
 
     #[test]
     fn only_an_app_started_daemon_exits_with_it() {
         assert!(!parse(&[], None).unwrap().exit_with_app);
         assert!(parse(&["--exit-with-app"], None).unwrap().exit_with_app);
-        assert!(
-            parse(&["--help"], None)
-                .unwrap_err()
-                .contains("--exit-with-app")
-        );
+        assert!(parse_help(&["--help"]).contains("--exit-with-app"));
     }
 
     #[test]
     fn help_lists_the_identity_flags() {
-        let usage = parse(&["--help"], None).unwrap_err();
+        let usage = parse_help(&["--help"]);
         for flag in ["--app-id", "--app-name", "--app-icon", "KOPUZ_APP_ID"] {
             assert!(usage.contains(flag), "{flag} missing from --help");
         }
+        assert_eq!(parse_help(&["-h"]), usage);
     }
 }

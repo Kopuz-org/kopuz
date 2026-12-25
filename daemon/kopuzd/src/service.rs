@@ -65,10 +65,21 @@ fn failed(error: ApiError) -> Status {
     proto::status::to_status(error)
 }
 
-/// Installing runs code someone else wrote, so it is left to the owner of
-/// the socket or pipe; `--listen` carries no credentials to say who asked.
+/// Privileged RPCs (credential access, local disk writes/deletes, self-update,
+/// configuration mutation, and plugin install/removal) are left to the owner of
+/// the local socket or pipe; `--listen` carries no credentials to say who asked.
 fn over_tcp<T>(request: &Request<T>) -> bool {
     request.remote_addr().is_some()
+}
+
+#[allow(clippy::result_large_err)]
+fn local_only<T>(request: &Request<T>, what: &str) -> Result<(), Status> {
+    if over_tcp(request) {
+        return Err(failed(ApiError::unsupported(format!(
+            "{what} is allowed only from this computer"
+        ))));
+    }
+    Ok(())
 }
 
 fn not_from_here() -> Status {
@@ -341,6 +352,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::InstallUpdateRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
+        local_only(&request, "installing updates")?;
         self.updater()
             .ok_or_else(no_updater)?
             .install(request.get_ref().app_pid)
@@ -812,6 +824,9 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::DeleteTracksRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
+        if request.get_ref().from_disk {
+            local_only(&request, "deleting files from disk")?;
+        }
         let request = request.into_inner();
         self.0
             .api
@@ -825,6 +840,9 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::DeleteAlbumRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
+        if request.get_ref().from_disk {
+            local_only(&request, "deleting files from disk")?;
+        }
         let request = request.into_inner();
         self.0
             .api
@@ -1398,6 +1416,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::RipAudioRequest>,
     ) -> Result<Response<proto::JobRef>, Status> {
+        local_only(&request, "ripping audio")?;
         let request = request.into_inner();
         let job = self
             .0
@@ -1425,6 +1444,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::DownloadUrlRequest>,
     ) -> Result<Response<proto::JobRef>, Status> {
+        local_only(&request, "downloading URLs")?;
         let request = request.into_inner();
         let job = self
             .0
@@ -1480,6 +1500,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::SetArtworkSettingsRequest>,
     ) -> Result<Response<proto::ArtworkSettings>, Status> {
+        local_only(&request, "changing artwork settings")?;
         let values = request
             .into_inner()
             .values
@@ -1511,6 +1532,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::SetDownloaderSettingsRequest>,
     ) -> Result<Response<proto::DownloaderSettings>, Status> {
+        local_only(&request, "changing downloader settings")?;
         let values = request
             .into_inner()
             .values
@@ -1601,6 +1623,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::EditConfigRequest>,
     ) -> Result<Response<proto::EditReport>, Status> {
+        local_only(&request, "editing configuration")?;
         let decoded: Vec<Option<config::SettingsEdit>> = request
             .get_ref()
             .edits
@@ -1902,6 +1925,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::SetSourceSettingsRequest>,
     ) -> Result<Response<proto::SourceInfo>, Status> {
+        local_only(&request, "changing source settings")?;
         let request = request.into_inner();
         let values = request
             .values
@@ -1946,30 +1970,34 @@ impl Kopuz for KopuzGrpc {
             || header.total_bytes > api::MAX_MUSIC_UPLOAD_BYTES as u64
             || header.source_id.is_empty()
             || header.filename.is_empty()
+            || header.filename.len() > MAX_UPLOAD_FILENAME_BYTES
             || !header.content.is_empty()
             || header.album.as_deref().is_some_and(str::is_empty)
         {
             return Err(Status::invalid_argument("invalid upload metadata"));
         }
         self.uploads_to(&header.source_id).await?;
-        let _buffering = upload_buffer().await?;
-        let mut content = Vec::new();
-        while let Some(chunk) = next_upload_message(&mut stream).await? {
-            if !chunk.source_id.is_empty()
-                || !chunk.filename.is_empty()
-                || chunk.total_bytes != 0
-                || chunk.album.is_some()
-                || chunk.content.is_empty()
-                || chunk.content.len() > 256 * 1024
-                || content.len() as u64 + chunk.content.len() as u64 > header.total_bytes
-            {
-                return Err(Status::invalid_argument("invalid upload chunk"));
+        let content = {
+            let _buffering = upload_buffer().await?;
+            let mut content = Vec::new();
+            while let Some(chunk) = next_upload_message(&mut stream).await? {
+                if !chunk.source_id.is_empty()
+                    || !chunk.filename.is_empty()
+                    || chunk.total_bytes != 0
+                    || chunk.album.is_some()
+                    || chunk.content.is_empty()
+                    || chunk.content.len() > 256 * 1024
+                    || content.len() as u64 + chunk.content.len() as u64 > header.total_bytes
+                {
+                    return Err(Status::invalid_argument("invalid upload chunk"));
+                }
+                content.extend(chunk.content);
             }
-            content.extend(chunk.content);
-        }
-        if content.len() as u64 != header.total_bytes {
-            return Err(Status::invalid_argument("incomplete upload"));
-        }
+            if content.len() as u64 != header.total_bytes {
+                return Err(Status::invalid_argument("incomplete upload"));
+            }
+            content
+        };
         self.0
             .api
             .upload_track(api::TrackUpload {
@@ -2001,53 +2029,57 @@ impl Kopuz for KopuzGrpc {
             return Err(Status::invalid_argument("invalid upload metadata"));
         }
         self.uploads_to(&header.source_id).await?;
-        let _buffering = upload_buffer().await?;
-        // Each file's declared size, checked against what arrives for it.
-        let mut declared: Vec<u64> = Vec::new();
-        let mut files: Vec<api::UploadFile> = Vec::new();
-        let mut received: u64 = 0;
-        while let Some(chunk) = next_upload_message(&mut stream).await? {
-            if !chunk.source_id.is_empty() || !chunk.title.is_empty() || chunk.artist.is_some() {
-                return Err(Status::invalid_argument("invalid upload chunk"));
-            }
-            if !chunk.filename.is_empty() {
-                let complete = files
-                    .last()
-                    .zip(declared.last())
-                    .is_none_or(|(file, size)| file.content.len() as u64 == *size);
-                if !complete
-                    || files.len() >= MAX_ALBUM_FILES
-                    || chunk.filename.len() > MAX_UPLOAD_FILENAME_BYTES
-                    || chunk.total_bytes == 0
-                    || !chunk.content.is_empty()
-                    || received.saturating_add(chunk.total_bytes) > header.total_bytes
+        let files = {
+            let _buffering = upload_buffer().await?;
+            // Each file's declared size, checked against what arrives for it.
+            let mut declared: Vec<u64> = Vec::new();
+            let mut files: Vec<api::UploadFile> = Vec::new();
+            let mut received: u64 = 0;
+            while let Some(chunk) = next_upload_message(&mut stream).await? {
+                if !chunk.source_id.is_empty() || !chunk.title.is_empty() || chunk.artist.is_some()
                 {
                     return Err(Status::invalid_argument("invalid upload chunk"));
                 }
-                received += chunk.total_bytes;
-                declared.push(chunk.total_bytes);
-                files.push(api::UploadFile {
-                    filename: chunk.filename,
-                    content: Vec::new(),
-                });
-                continue;
+                if !chunk.filename.is_empty() {
+                    let complete = files
+                        .last()
+                        .zip(declared.last())
+                        .is_none_or(|(file, size)| file.content.len() as u64 == *size);
+                    if !complete
+                        || files.len() >= MAX_ALBUM_FILES
+                        || chunk.filename.len() > MAX_UPLOAD_FILENAME_BYTES
+                        || chunk.total_bytes == 0
+                        || !chunk.content.is_empty()
+                        || received.saturating_add(chunk.total_bytes) > header.total_bytes
+                    {
+                        return Err(Status::invalid_argument("invalid upload chunk"));
+                    }
+                    received += chunk.total_bytes;
+                    declared.push(chunk.total_bytes);
+                    files.push(api::UploadFile {
+                        filename: chunk.filename,
+                        content: Vec::new(),
+                    });
+                    continue;
+                }
+                let Some((file, size)) = files.last_mut().zip(declared.last()) else {
+                    return Err(Status::invalid_argument("invalid upload chunk"));
+                };
+                if chunk.total_bytes != 0
+                    || chunk.content.is_empty()
+                    || chunk.content.len() > 256 * 1024
+                    || file.content.len() as u64 + chunk.content.len() as u64 > *size
+                {
+                    return Err(Status::invalid_argument("invalid upload chunk"));
+                }
+                file.content.extend(chunk.content);
             }
-            let Some((file, size)) = files.last_mut().zip(declared.last()) else {
-                return Err(Status::invalid_argument("invalid upload chunk"));
-            };
-            if chunk.total_bytes != 0
-                || chunk.content.is_empty()
-                || chunk.content.len() > 256 * 1024
-                || file.content.len() as u64 + chunk.content.len() as u64 > *size
-            {
-                return Err(Status::invalid_argument("invalid upload chunk"));
+            let held: u64 = files.iter().map(|file| file.content.len() as u64).sum();
+            if held != header.total_bytes || received != header.total_bytes {
+                return Err(Status::invalid_argument("incomplete upload"));
             }
-            file.content.extend(chunk.content);
-        }
-        let held: u64 = files.iter().map(|file| file.content.len() as u64).sum();
-        if held != header.total_bytes || received != header.total_bytes {
-            return Err(Status::invalid_argument("incomplete upload"));
-        }
+            files
+        };
         self.0
             .api
             .upload_album(api::AlbumUpload {
@@ -2115,6 +2147,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::SourceDraft>,
     ) -> Result<Response<proto::SourceInfo>, Status> {
+        local_only(&request, "changing sources")?;
         let info = self
             .0
             .api
@@ -2128,6 +2161,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::SourceId>,
     ) -> Result<Response<proto::Unit>, Status> {
+        local_only(&request, "deleting sources")?;
         self.0
             .api
             .delete_source(request.into_inner().id)
@@ -2140,6 +2174,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::CredentialProvision>,
     ) -> Result<Response<proto::SourceInfo>, Status> {
+        local_only(&request, "provisioning credentials")?;
         let info = self
             .0
             .api
@@ -2153,6 +2188,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::SourceLoginRequest>,
     ) -> Result<Response<proto::SourceInfo>, Status> {
+        local_only(&request, "signing in to sources")?;
         let request = request.into_inner();
         let info = self
             .0
@@ -2171,6 +2207,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::SourceId>,
     ) -> Result<Response<proto::Unit>, Status> {
+        local_only(&request, "clearing credentials")?;
         self.0
             .api
             .clear_credentials(request.into_inner().id)
@@ -2183,6 +2220,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::SourceId>,
     ) -> Result<Response<proto::SourceInfo>, Status> {
+        local_only(&request, "authenticating sources")?;
         let info = self
             .0
             .api
@@ -2196,6 +2234,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::GetBrowserSessionsRequest>,
     ) -> Result<Response<proto::BrowserSessionList>, Status> {
+        local_only(&request, "reading browser sessions")?;
         let sessions = self
             .0
             .api
@@ -2219,6 +2258,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::ImportBrowserSessionRequest>,
     ) -> Result<Response<proto::SourceInfo>, Status> {
+        local_only(&request, "importing browser sessions")?;
         let request = request.into_inner();
         let info = self
             .0
@@ -2362,6 +2402,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::SetIntegrationSettingsRequest>,
     ) -> Result<Response<proto::IntegrationInfo>, Status> {
+        local_only(&request, "changing integration settings")?;
         let request = request.into_inner();
         let values = request
             .values
@@ -2381,6 +2422,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::IntegrationId>,
     ) -> Result<Response<proto::Unit>, Status> {
+        local_only(&request, "clearing integrations")?;
         self.0
             .api
             .clear_integration(request.into_inner().id)
@@ -2425,6 +2467,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::IntegrationId>,
     ) -> Result<Response<proto::IntegrationInfo>, Status> {
+        local_only(&request, "authenticating integrations")?;
         let info = self
             .0
             .api
@@ -2436,8 +2479,9 @@ impl Kopuz for KopuzGrpc {
 
     async fn get_browser_profiles(
         &self,
-        _: Request<proto::GetBrowserProfilesRequest>,
+        request: Request<proto::GetBrowserProfilesRequest>,
     ) -> Result<Response<proto::BrowserProfileList>, Status> {
+        local_only(&request, "reading browser profiles")?;
         let profiles = self.0.api.browser_profiles().await.map_err(failed)?;
         Ok(Response::new(proto::BrowserProfileList {
             profiles: profiles
@@ -2451,6 +2495,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::ConnectIntegrationFromBrowserRequest>,
     ) -> Result<Response<proto::IntegrationInfo>, Status> {
+        local_only(&request, "importing browser sessions")?;
         let request = request.into_inner();
         let info = self
             .0
@@ -2473,6 +2518,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubRegisterRequest>,
     ) -> Result<Response<proto::HubAuthResult>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let request = request.into_inner();
         let result = self
             .0
@@ -2487,6 +2533,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubLoginRequest>,
     ) -> Result<Response<proto::HubAuthResult>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let request = request.into_inner();
         let result = self
             .0
@@ -2501,6 +2548,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubOauthLoginRequest>,
     ) -> Result<Response<proto::HubAuthResult>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let provider = convert::hub_oauth_provider_from_proto(request.into_inner().provider)
             .ok_or_else(|| failed(ApiError::invalid_input("unknown OAuth provider")))?;
         let result = self.0.api.hub_oauth_login(provider).await.map_err(failed)?;
@@ -2511,6 +2559,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubBeginOauthRequest>,
     ) -> Result<Response<proto::HubOauthStart>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let request = request.into_inner();
         let provider = convert::hub_oauth_provider_from_proto(request.provider)
             .ok_or_else(|| failed(ApiError::invalid_input("unknown OAuth provider")))?;
@@ -2527,6 +2576,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubCompleteOauthRequest>,
     ) -> Result<Response<proto::HubAuthResult>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let request = convert::hub_oauth_complete_from_proto(&request.into_inner())
             .ok_or_else(|| failed(ApiError::invalid_input("unknown OAuth provider")))?;
         let result = self
@@ -2542,6 +2592,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubBeginPasskeyRegistrationRequest>,
     ) -> Result<Response<proto::HubPasskeyChallenge>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let challenge = self
             .0
             .api
@@ -2557,6 +2608,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubFinishPasskeyRegistrationRequest>,
     ) -> Result<Response<proto::HubPasskeyInfo>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let request = request.into_inner();
         let info = self
             .0
@@ -2575,6 +2627,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubBeginPasskeyLoginRequest>,
     ) -> Result<Response<proto::HubPasskeyChallenge>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let challenge = self
             .0
             .api
@@ -2590,6 +2643,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubFinishPasskeyLoginRequest>,
     ) -> Result<Response<proto::HubAuthResult>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let request = request.into_inner();
         let result = self
             .0
@@ -2617,6 +2671,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubDeletePasskeyRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         self.0
             .api
             .hub_delete_passkey(request.into_inner().passkey_id)
@@ -2629,6 +2684,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubLogoutRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         let expected = request.into_inner().user_id;
         let expected = (!expected.is_empty()).then_some(expected);
         self.0.api.hub_logout(expected).await.map_err(failed)?;
@@ -2652,6 +2708,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::HubRevokeDeviceRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
         self.0
             .api
             .hub_revoke_device(request.into_inner().device_id)
@@ -2770,8 +2827,9 @@ impl Kopuz for KopuzGrpc {
 
     async fn create_hub_account_key(
         &self,
-        _request: Request<proto::CreateHubAccountKeyRequest>,
+        request: Request<proto::CreateHubAccountKeyRequest>,
     ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
+        local_only(&request, "managing the Kopuzer account key")?;
         let status = self.0.api.hub_create_account_key().await.map_err(failed)?;
         Ok(Response::new(convert::hub_account_key_status_to_proto(
             &status,
@@ -2782,6 +2840,7 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::ImportHubAccountKeyRequest>,
     ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
+        local_only(&request, "managing the Kopuzer account key")?;
         let request = request.into_inner();
         let status = self
             .0
@@ -2796,8 +2855,9 @@ impl Kopuz for KopuzGrpc {
 
     async fn export_hub_account_key(
         &self,
-        _request: Request<proto::ExportHubAccountKeyRequest>,
+        request: Request<proto::ExportHubAccountKeyRequest>,
     ) -> Result<Response<proto::HubRecoveryCode>, Status> {
+        local_only(&request, "managing the Kopuzer account key")?;
         let recovery_code = self.0.api.hub_export_account_key().await.map_err(failed)?;
         Ok(Response::new(proto::HubRecoveryCode { recovery_code }))
     }
@@ -2843,7 +2903,7 @@ pub type Listener = proto::pipe::Listener;
 #[cfg(unix)]
 pub fn bind_socket(path: &std::path::Path) -> std::io::Result<Listener> {
     use std::io::{Error, ErrorKind};
-    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    use std::os::unix::fs::FileTypeExt;
 
     const SUN_PATH_MAX: usize = 100;
     if path.as_os_str().len() > SUN_PATH_MAX {
@@ -2888,13 +2948,51 @@ pub fn bind_socket(path: &std::path::Path) -> std::io::Result<Listener> {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let listener = tokio::net::UnixListener::bind(path)?;
+    // Bind inside a 0o700 staging directory, set 0o600, and rename into place
+    // so no other user can connect in a window between bind(2) and chmod(2).
+    let listener = bind_private_unix_socket(path, SUN_PATH_MAX)?;
     let guard = Listener {
         incoming: tokio_stream::wrappers::UnixListenerStream::new(listener),
         path: path.to_path_buf(),
     };
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(guard)
+}
+
+#[cfg(unix)]
+fn bind_private_unix_socket(
+    path: &std::path::Path,
+    sun_path_max: usize,
+) -> std::io::Result<tokio::net::UnixListener> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(parent) = parent {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let stage_dir = parent.join(format!(".k-{}-{seq}", std::process::id()));
+        let stage_sock = stage_dir.join("s");
+        if stage_sock.as_os_str().len() <= sun_path_max {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.mode(0o700);
+            builder.create(&stage_dir)?;
+            let outcome = (|| -> std::io::Result<tokio::net::UnixListener> {
+                let listener = tokio::net::UnixListener::bind(&stage_sock)?;
+                std::fs::set_permissions(&stage_sock, std::fs::Permissions::from_mode(0o600))?;
+                std::fs::rename(&stage_sock, path)?;
+                Ok(listener)
+            })();
+            let _ = std::fs::remove_file(&stage_sock);
+            let _ = std::fs::remove_dir(&stage_dir);
+            return outcome;
+        }
+    }
+    let listener = tokio::net::UnixListener::bind(path)?;
+    if let Err(error) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(listener)
 }
 
 /// Bind the pipe the frontend dials; see `proto::pipe` for the access
