@@ -386,6 +386,11 @@ impl JellyfinClient {
         &self.base_url
     }
 
+    /// Identifies the remote Jellyfin server and user this client reports to.
+    pub fn target_key(&self) -> (&str, Option<&str>) {
+        (&self.base_url, self.user_id.as_deref())
+    }
+
     pub fn device_id(&self) -> &str {
         &self.device_id
     }
@@ -597,7 +602,7 @@ impl JellyfinClient {
                 ("ParentId", parent_id),
                 ("Recursive", "true"),
                 ("IncludeItemTypes", "Audio"),
-                ("SortBy", "SortName,Id"),
+                ("SortBy", "SortName"),
                 ("SortOrder", "Ascending"),
                 ("StartIndex", start.as_str()),
                 ("Limit", limit.as_str()),
@@ -624,7 +629,7 @@ impl JellyfinClient {
                 ("ParentId", parent_id),
                 ("Recursive", "true"),
                 ("IncludeItemTypes", "MusicAlbum"),
-                ("SortBy", "SortName,Id"),
+                ("SortBy", "SortName"),
                 ("SortOrder", "Ascending"),
                 ("StartIndex", start.as_str()),
                 ("Limit", limit.as_str()),
@@ -846,7 +851,7 @@ impl JellyfinClient {
     pub async fn get_playlists(&self) -> Result<Vec<Item>, SourceError> {
         let path = format!("/Users/{}/Items", enc(self.user_id()?));
         let mut query = with_fields(PLAYLIST_QUERY, PLAYLIST_FIELDS);
-        query.push(("SortBy", "SortName,Id"));
+        query.push(("SortBy", "SortName"));
         query.push(("SortOrder", "Ascending"));
         self.get_items_paginated(&path, &query).await
     }
@@ -862,7 +867,7 @@ impl JellyfinClient {
         let query = [
             ("IncludeItemTypes", "MusicArtist"),
             ("Recursive", "true"),
-            ("SortBy", "SortName,Id"),
+            ("SortBy", "SortName"),
             ("SortOrder", "Ascending"),
         ];
         self.get_items_paginated(&path, &query).await
@@ -875,7 +880,7 @@ impl JellyfinClient {
                 ("Filters", "IsFavorite"),
                 ("IncludeItemTypes", "Audio"),
                 ("Recursive", "true"),
-                ("SortBy", "SortName,Id"),
+                ("SortBy", "SortName"),
                 ("SortOrder", "Ascending"),
             ],
             TRACK_FIELDS,
@@ -1633,9 +1638,10 @@ mod tests {
 
         let requests = seen.lock().unwrap().clone();
         assert!(
-            requests[0].contains("SortBy=SortName%2CId")
+            requests[0].contains("SortBy=SortName")
+                && !requests[0].contains("SortBy=SortName%2CId")
                 && requests[0].contains("SortOrder=Ascending"),
-            "track pagination must use stable sort: {}",
+            "track pagination must use valid ItemSortBy enum values: {}",
             requests[0]
         );
         assert!(
