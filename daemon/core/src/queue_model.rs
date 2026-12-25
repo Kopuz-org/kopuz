@@ -517,7 +517,8 @@ impl QueueModel {
         let was_empty = self.items.is_empty();
         if self.shuffle {
             self.repair_shuffle_order();
-            let visual_insert = position.min(self.shuffle_order.len());
+            let old_len = self.shuffle_order.len();
+            let visual_insert = position.min(old_len);
             let physical_insert = self
                 .shuffle_order
                 .get(visual_insert)
@@ -537,7 +538,28 @@ impl QueueModel {
                         *idx += count;
                     }
                 }
-                round.extend(physical_insert..physical_insert + count);
+                let round_insert = if visual_insert == old_len {
+                    // Appending past the end of play order keeps ordinary append placement.
+                    round.len()
+                } else if visual_insert > 0 {
+                    // Positional insert after `shuffle_order[visual_insert - 1]`
+                    // (e.g., PlayNext after incoming A during a wraparound fade).
+                    let anchor_phys = self.shuffle_order[visual_insert - 1];
+                    round
+                        .iter()
+                        .position(|&idx| idx == anchor_phys)
+                        .map_or(round.len(), |pos| pos + 1)
+                } else {
+                    let anchor_phys = self.shuffle_order[0];
+                    round
+                        .iter()
+                        .position(|&idx| idx == anchor_phys)
+                        .unwrap_or(0)
+                };
+                round.splice(
+                    round_insert..round_insert,
+                    physical_insert..physical_insert + count,
+                );
             }
             for offset in 0..count {
                 self.shuffle_order
@@ -1546,5 +1568,36 @@ mod tests {
             target_key
         );
         assert_eq!(m.shuffle_order().len(), 5);
+    }
+
+    #[test]
+    fn play_next_during_wraparound_transition_lands_after_incoming_track() {
+        let mut m = QueueModel::default();
+        m.replace((0..4).map(track).collect());
+        m.set_shuffle(true);
+        m.set_loop_mode(LoopMode::Queue);
+        m.jump_to_position(3);
+
+        let NextOutcome::Play(target_pos) = m.peek_next_where(|_| true) else {
+            panic!("expected wraparound target");
+        };
+        let target_key = m.track_at(target_pos).expect("target").id.uid();
+        m.lock_transition_round();
+
+        // PlayNext during a wraparound crossfade inserts right after `target_pos`.
+        m.insert_at(target_pos + 1, vec![track(4)]);
+        let committed_pos = m
+            .commit_transition_to(target_pos)
+            .expect("commit transition");
+        assert_eq!(
+            m.track_at(committed_pos).expect("committed").id.uid(),
+            target_key
+        );
+        let next_pos = committed_pos + 1;
+        assert_eq!(
+            m.track_at(next_pos).expect("next after incoming").title,
+            "t4",
+            "PlayNext track must remain immediately after the incoming track once the pinned round commits"
+        );
     }
 }
