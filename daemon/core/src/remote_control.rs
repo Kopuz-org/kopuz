@@ -11,27 +11,37 @@
 //!   Devices picker.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use api::{
-    ApiError, ExternalDevice, LoopMode, PlayerCommand, QueueContext, QueueMode, SetQueueRequest,
+    ApiError, ApiEvent, ExternalDevice, Intent, LoopMode, Phase, PlayerCommand, PlayerState,
+    QueueContext, QueueMode, SetQueueRequest,
 };
 use config::MusicService;
+use futures_util::StreamExt;
 use reader::Track;
 use server::jellyfin::{
     JellyfinClient, JellyfinGeneralCommand, JellyfinPlayCommand, JellyfinPlaystateCommand,
     JellyfinRemoteCommand, RemoteSession,
 };
 use server::subsonic::{SubsonicClient, SubsonicJukeboxPlaylist};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 
 use crate::external::{ExternalDeviceController, ExternalPlayer, ExternalReport};
 use crate::library::LibraryService;
 use crate::session::SessionHandle;
 
+#[cfg(not(test))]
 const REMOTE_POLL: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const REMOTE_POLL: Duration = Duration::from_millis(40);
 const SUBSONIC_JUKEBOX_ID: &str = "jukebox";
+/// Concurrent metadata fetches when Jellyfin casts an uncached queue.
+const REMOTE_FETCH_CONCURRENCY: usize = 6;
+/// How long a remote `Play` waits for the track to commit before seeking to `start_position_ticks`.
+const REMOTE_SEEK_PATIENCE: Duration = Duration::from_secs(20);
 
 fn jellyfin_client_from(sources: &server::sources::Sources) -> Option<JellyfinClient> {
     let server = sources.server.as_ref()?;
@@ -178,7 +188,17 @@ impl JellyfinSink {
             .ok_or_else(|| ApiError::invalid_input("no Jellyfin remote device is selected"))
     }
 
-    fn restart_poll(self: &Arc<Self>, run: bool) {
+    fn require_selected_with_gen(&self) -> Result<(String, u64), ApiError> {
+        self.with_state(|state| {
+            state
+                .selected
+                .clone()
+                .map(|selected| (selected, state.generation))
+        })
+        .ok_or_else(|| ApiError::invalid_input("no Jellyfin remote device is selected"))
+    }
+
+    fn restart_poll(self: &Arc<Self>, run: bool, generation: u64) {
         let previous = self.with_state(|state| state.poll.take());
         if let Some(task) = previous {
             task.abort();
@@ -187,35 +207,59 @@ impl JellyfinSink {
             return;
         }
         let sink = self.clone();
-        let handle = tokio::spawn(async move { sink.poll_session().await });
-        self.with_state(|state| state.poll = Some(handle));
+        let handle = tokio::spawn(async move { sink.poll_session(generation).await });
+        self.with_state(|state| {
+            if state.generation == generation {
+                state.poll = Some(handle);
+            } else {
+                handle.abort();
+            }
+        });
     }
 
-    async fn poll_session(self: Arc<Self>) {
+    async fn poll_session(self: Arc<Self>, generation: u64) {
         let mut was_playing = false;
         let mut last_position_ms = 0u64;
         let mut last_duration_ms = 0u64;
         loop {
             tokio::time::sleep(REMOTE_POLL).await;
-            let Some(session_id) = self.with_state(|state| state.selected.clone()) else {
+            let Some(session_id) = self.with_state(|state| {
+                (state.generation == generation)
+                    .then(|| state.selected.clone())
+                    .flatten()
+            }) else {
                 return;
             };
             let Some(client) = self.client() else {
-                self.with_state(|state| {
-                    state.selected = None;
-                    state.playing_key = None;
+                let current = self.with_state(|state| {
+                    if state.generation == generation {
+                        state.selected = None;
+                        state.playing_key = None;
+                        true
+                    } else {
+                        false
+                    }
                 });
-                self.session.detach_external();
+                if current {
+                    self.session.detach_external_if(self.clone());
+                }
                 return;
             };
             let remote = match client.session_by_id(&session_id).await {
                 Ok(Some(remote)) => remote,
                 Ok(None) => {
-                    self.with_state(|state| {
-                        state.selected = None;
-                        state.playing_key = None;
+                    let current = self.with_state(|state| {
+                        if state.generation == generation {
+                            state.selected = None;
+                            state.playing_key = None;
+                            true
+                        } else {
+                            false
+                        }
                     });
-                    self.session.detach_external();
+                    if current {
+                        self.session.detach_external_if(self.clone());
+                    }
                     return;
                 }
                 Err(error) => {
@@ -223,6 +267,12 @@ impl JellyfinSink {
                     continue;
                 }
             };
+            if !self.with_state(|state| {
+                state.generation == generation
+                    && state.selected.as_deref() == Some(session_id.as_str())
+            }) {
+                return;
+            }
 
             let ended_before =
                 was_playing && last_duration_ms > 0 && last_position_ms + 5000 >= last_duration_ms;
@@ -245,11 +295,21 @@ impl JellyfinSink {
             let completed = !playing && ended_before && at_end;
 
             let report = jellyfin_report(&self.session.sources(), &remote, completed);
-            if let Some(track) = report.track.as_ref() {
-                let key = track.id.key().into_owned();
-                self.with_state(|state| state.playing_key = Some(key));
-            } else {
-                self.with_state(|state| state.playing_key = None);
+            // A completed track is no longer playing; clear `playing_key` so
+            // repeat-one or replaying the same song is not treated as a no-op.
+            let next_key = (!completed)
+                .then(|| report.track.as_ref().map(|t| t.id.key().into_owned()))
+                .flatten();
+            let current = self.with_state(|state| {
+                if state.generation == generation {
+                    state.playing_key = next_key;
+                    true
+                } else {
+                    false
+                }
+            });
+            if !current {
+                return;
             }
             self.session.report_external(report);
 
@@ -293,24 +353,23 @@ impl ExternalDeviceController for JellyfinSink {
             .arc()
             .ok_or_else(|| ApiError::internal("Jellyfin remote sink is no longer available"))?;
         let Some(session_id) = device_id else {
-            let generation = self.with_state(|state| state.generation);
-            // Stopped while it is still selected: once let go, nothing can reach it.
-            if let Err(error) = ExternalPlayer::stop(self).await {
+            let (generation, prev_selected, prev_poll) = self.with_state(|state| {
+                state.generation = state.generation.wrapping_add(1);
+                state.playing_key = None;
+                (state.generation, state.selected.take(), state.poll.take())
+            });
+            if let Some(task) = prev_poll {
+                task.abort();
+            }
+            if let Some(prev_id) = prev_selected
+                && let Some(client) = self.client()
+                && let Err(error) = client.send_playstate(&prev_id, "Stop", None).await
+            {
                 tracing::debug!(%error, "could not stop the Jellyfin device being let go");
             }
-            let current = self.with_state(|state| {
-                let current = state.generation == generation;
-                if current {
-                    state.selected = None;
-                    state.playing_key = None;
-                }
-                current
-            });
-            if !current {
-                return Ok(());
+            if self.with_state(|state| state.generation == generation) {
+                self.session.detach_external_if(sink);
             }
-            sink.restart_poll(false);
-            self.session.detach_external();
             return Ok(());
         };
 
@@ -323,19 +382,30 @@ impl ExternalDeviceController for JellyfinSink {
             .and_then(|track| track.uid.strip_prefix("jellyfin:"))
             .map(str::to_string);
 
-        self.with_state(|state| {
+        let (generation, prev_poll) = self.with_state(|state| {
             state.selected = Some(session_id.clone());
             state.generation = state.generation.wrapping_add(1);
             state.playing_key = None;
+            (state.generation, state.poll.take())
         });
+        if let Some(task) = prev_poll {
+            task.abort();
+        }
         self.session.attach_external(sink.clone());
 
         if let Ok(Some(remote)) = client.session_by_id(&session_id).await {
+            if !self.with_state(|state| state.generation == generation) {
+                return Ok(());
+            }
             if remote.now_playing_item.is_some() {
                 let report = jellyfin_report(&self.session.sources(), &remote, false);
                 if let Some(track) = report.track.as_ref() {
                     let key = track.id.key().into_owned();
-                    self.with_state(|state| state.playing_key = Some(key));
+                    self.with_state(|state| {
+                        if state.generation == generation {
+                            state.playing_key = Some(key);
+                        }
+                    });
                 }
                 self.session.report_external(report);
             } else if let Some(item_id) = local_track_id {
@@ -343,7 +413,9 @@ impl ExternalDeviceController for JellyfinSink {
             }
         }
 
-        sink.restart_poll(true);
+        if self.with_state(|state| state.generation == generation) {
+            sink.restart_poll(true, generation);
+        }
         Ok(())
     }
 }
@@ -363,13 +435,17 @@ impl ExternalPlayer for JellyfinSink {
         if self.with_state(|state| state.playing_key.as_deref() == Some(key.as_str())) {
             return Ok(());
         }
-        let session_id = self.require_selected()?;
+        let (session_id, generation) = self.require_selected_with_gen()?;
         let client = self.require_client()?;
         client
             .send_play(&session_id, std::slice::from_ref(&key), "PlayNow")
             .await
             .map_err(crate::sources::source_error)?;
-        self.with_state(|state| state.playing_key = Some(key));
+        self.with_state(|state| {
+            if state.generation == generation {
+                state.playing_key = Some(key);
+            }
+        });
         Ok(())
     }
 
@@ -407,7 +483,12 @@ impl ExternalPlayer for JellyfinSink {
     async fn set_volume(&self, volume: f32) -> Result<(), ApiError> {
         let session_id = self.require_selected()?;
         let client = self.require_client()?;
-        let percent = (volume.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let volume = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let percent = (volume * 100.0).round() as u8;
         let args = HashMap::from([("Volume".to_string(), percent.to_string())]);
         client
             .send_general_command(&session_id, "SetVolume", args)
@@ -420,7 +501,7 @@ impl ExternalPlayer for JellyfinSink {
     }
 
     async fn next(&self) -> Result<(), ApiError> {
-        let session_id = self.require_selected()?;
+        let (session_id, generation) = self.require_selected_with_gen()?;
         let client = self.require_client()?;
         client
             .send_playstate(&session_id, "NextTrack", None)
@@ -429,13 +510,23 @@ impl ExternalPlayer for JellyfinSink {
         if let Some(sink) = self.arc() {
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(250)).await;
+                if !sink.with_state(|state| state.generation == generation) {
+                    return;
+                }
                 if let Ok(Some(remote)) = client.session_by_id(&session_id).await {
                     let report = jellyfin_report(&sink.session.sources(), &remote, false);
-                    if let Some(track) = report.track.as_ref() {
-                        let key = track.id.key().into_owned();
-                        sink.with_state(|state| state.playing_key = Some(key));
+                    let next_key = report.track.as_ref().map(|t| t.id.key().into_owned());
+                    let current = sink.with_state(|state| {
+                        if state.generation == generation {
+                            state.playing_key = next_key;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if current {
+                        sink.session.report_external(report);
                     }
-                    sink.session.report_external(report);
                 }
             });
         }
@@ -443,7 +534,7 @@ impl ExternalPlayer for JellyfinSink {
     }
 
     async fn previous(&self) -> Result<(), ApiError> {
-        let session_id = self.require_selected()?;
+        let (session_id, generation) = self.require_selected_with_gen()?;
         let client = self.require_client()?;
         client
             .send_playstate(&session_id, "PreviousTrack", None)
@@ -452,13 +543,23 @@ impl ExternalPlayer for JellyfinSink {
         if let Some(sink) = self.arc() {
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(250)).await;
+                if !sink.with_state(|state| state.generation == generation) {
+                    return;
+                }
                 if let Ok(Some(remote)) = client.session_by_id(&session_id).await {
                     let report = jellyfin_report(&sink.session.sources(), &remote, false);
-                    if let Some(track) = report.track.as_ref() {
-                        let key = track.id.key().into_owned();
-                        sink.with_state(|state| state.playing_key = Some(key));
+                    let next_key = report.track.as_ref().map(|t| t.id.key().into_owned());
+                    let current = sink.with_state(|state| {
+                        if state.generation == generation {
+                            state.playing_key = next_key;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if current {
+                        sink.session.report_external(report);
                     }
-                    sink.session.report_external(report);
                 }
             });
         }
@@ -480,6 +581,20 @@ impl ExternalPlayer for JellyfinSink {
     }
 }
 
+/// Resolves when a network/offline status change arrives (or events lagged),
+/// or returns `false` if the session event channel closed.
+async fn wait_network_change(events: &mut broadcast::Receiver<ApiEvent>) -> bool {
+    loop {
+        match events.recv().await {
+            Ok(ApiEvent::NetworkStatus(_)) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                return true;
+            }
+            Ok(_) => {}
+            Err(broadcast::error::RecvError::Closed) => return false,
+        }
+    }
+}
+
 /// Keeps a Jellyfin `/socket` WebSocket alive whenever Jellyfin is the active
 /// online source so phone/web Jellyfin clients can cast to and control Kopuz.
 pub fn spawn_jellyfin_remote(
@@ -489,6 +604,8 @@ pub fn spawn_jellyfin_remote(
 ) -> tokio::task::JoinHandle<()> {
     let session = session.clone();
     let offline = session.offline().clone();
+    let mut events = session.subscribe();
+    let play_gen = Arc::new(AtomicU64::new(0));
     tokio::spawn(async move {
         let mut backoff = Duration::from_secs(2);
         loop {
@@ -503,8 +620,17 @@ pub fn spawn_jellyfin_remote(
 
             let Some(client) = client else {
                 backoff = Duration::from_secs(2);
-                if sources.changed().await.is_err() {
-                    return;
+                tokio::select! {
+                    changed = sources.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                    }
+                    alive = wait_network_change(&mut events) => {
+                        if !alive {
+                            return;
+                        }
+                    }
                 }
                 continue;
             };
@@ -515,17 +641,25 @@ pub fn spawn_jellyfin_remote(
 
             let session_ref = session.clone();
             let library_ref = library.clone();
+            let play_gen_ref = play_gen.clone();
             let socket_result = tokio::select! {
                 res = client.run_remote_socket(|cmd| {
                     let session = session_ref.clone();
                     let library = library_ref.clone();
-                    let client = &client;
+                    let client = client.clone();
+                    let play_gen = play_gen_ref.clone();
                     async move {
-                        apply_jellyfin_command(&session, &library, client, cmd).await;
+                        dispatch_jellyfin_command(session, library, client, play_gen, cmd).await;
                     }
                 }) => Some(res),
                 changed = sources.changed() => {
                     if changed.is_err() {
+                        return;
+                    }
+                    None
+                }
+                alive = wait_network_change(&mut events) => {
+                    if !alive {
                         return;
                     }
                     None
@@ -545,6 +679,11 @@ pub fn spawn_jellyfin_remote(
                                 return;
                             }
                         }
+                        alive = wait_network_change(&mut events) => {
+                            if !alive {
+                                return;
+                            }
+                        }
                     }
                 }
                 Some(Err(error)) => {
@@ -558,6 +697,13 @@ pub fn spawn_jellyfin_remote(
                             backoff = Duration::from_secs(2);
                             continue;
                         }
+                        alive = wait_network_change(&mut events) => {
+                            if !alive {
+                                return;
+                            }
+                            backoff = Duration::from_secs(2);
+                            continue;
+                        }
                     }
                     backoff = (backoff * 2).min(Duration::from_secs(30));
                 }
@@ -566,10 +712,36 @@ pub fn spawn_jellyfin_remote(
     })
 }
 
+/// Dispatches an inbound Jellyfin remote command without stalling the WebSocket
+/// read loop: `Play` metadata fetches and post-load seeking run asynchronously.
+async fn dispatch_jellyfin_command(
+    session: SessionHandle,
+    library: Arc<LibraryService>,
+    client: JellyfinClient,
+    play_gen: Arc<AtomicU64>,
+    command: JellyfinRemoteCommand,
+) {
+    match command {
+        play @ JellyfinRemoteCommand::Play { .. } => {
+            let generation = play_gen.fetch_add(1, Ordering::AcqRel) + 1;
+            tokio::spawn(async move {
+                apply_jellyfin_command(&session, &library, &client, &play_gen, generation, play)
+                    .await;
+            });
+        }
+        other => {
+            let generation = play_gen.load(Ordering::Acquire);
+            apply_jellyfin_command(&session, &library, &client, &play_gen, generation, other).await;
+        }
+    }
+}
+
 async fn apply_jellyfin_command(
     session: &SessionHandle,
     library: &LibraryService,
     client: &JellyfinClient,
+    play_gen: &AtomicU64,
+    generation: u64,
     command: JellyfinRemoteCommand,
 ) {
     match command {
@@ -594,13 +766,22 @@ async fn apply_jellyfin_command(
                 let _ = session.set_queue(request).await;
                 return;
             }
-            // Fetch metadata for any items that have not been synced locally yet
-            // so remote cast works even for freshly added server tracks.
-            let mut fetched = Vec::new();
-            for id in item_ids.iter().take(50) {
-                if let Ok(item) = client.get_item(id).await {
-                    fetched.push(server::jellyfin::item_to_track(item));
-                }
+            // Fetch metadata concurrently with bounded fan-out so remote cast
+            // works for freshly added server tracks without stalling the socket.
+            let fetched: Vec<Track> = futures_util::stream::iter(item_ids.iter().take(50).cloned())
+                .map(|id| async move {
+                    client
+                        .get_item(&id)
+                        .await
+                        .ok()
+                        .map(server::jellyfin::item_to_track)
+                })
+                .buffered(REMOTE_FETCH_CONCURRENCY)
+                .filter_map(std::future::ready)
+                .collect()
+                .await;
+            if play_gen.load(Ordering::Acquire) != generation {
+                return;
             }
             if !fetched.is_empty() {
                 library.register_transient(&fetched);
@@ -621,16 +802,27 @@ async fn apply_jellyfin_command(
                 start_index: index,
                 shuffle,
             };
+            let mut events = session.subscribe();
             if session.set_queue(request).await.is_ok()
                 && let Some(ticks) = start_position_ticks.filter(|ticks| *ticks > 0)
                 && mode == QueueMode::Replace
             {
-                let _ = session
-                    .player_command(PlayerCommand::Seek {
-                        position_ms: ticks / 10_000,
-                        expected_token: None,
-                    })
+                let state = session.state();
+                let expected = match state.intent {
+                    Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
+                    Intent::Stopped => None,
+                };
+                if let Some(expected_token) = expected {
+                    seek_after_commit(
+                        session,
+                        &mut events,
+                        expected_token,
+                        ticks / 10_000,
+                        play_gen,
+                        generation,
+                    )
                     .await;
+                }
             }
         }
         JellyfinRemoteCommand::Playstate {
@@ -647,6 +839,62 @@ async fn apply_jellyfin_command(
                 let _ = session.player_command(player_cmd).await;
             }
         }
+    }
+}
+
+/// Waits for `expected_token` to commit and play before seeking, aborting
+/// immediately if playback stops, switches tracks, or another remote `Play`
+/// supersedes this one.
+async fn seek_after_commit(
+    session: &SessionHandle,
+    events: &mut broadcast::Receiver<ApiEvent>,
+    expected_token: u64,
+    position_ms: u64,
+    play_gen: &AtomicU64,
+    generation: u64,
+) {
+    enum Outcome {
+        Ready,
+        Aborted,
+        Wait,
+    }
+    let inspect = |state: &PlayerState| -> Outcome {
+        if play_gen.load(Ordering::Acquire) != generation {
+            return Outcome::Aborted;
+        }
+        match state.intent {
+            Intent::Stopped => Outcome::Aborted,
+            Intent::Committed { token } if token == expected_token => {
+                if state.phase == Phase::Playing {
+                    Outcome::Ready
+                } else {
+                    Outcome::Wait
+                }
+            }
+            Intent::Loading { token, .. } if token == expected_token => Outcome::Wait,
+            _ => Outcome::Aborted,
+        }
+    };
+    let committed = tokio::time::timeout(REMOTE_SEEK_PATIENCE, async {
+        loop {
+            match inspect(&session.state()) {
+                Outcome::Ready => return true,
+                Outcome::Aborted => return false,
+                Outcome::Wait => {}
+            }
+            if let Err(broadcast::error::RecvError::Closed) = events.recv().await {
+                return false;
+            }
+        }
+    })
+    .await;
+    if matches!(committed, Ok(true)) {
+        let _ = session
+            .player_command(PlayerCommand::Seek {
+                position_ms,
+                expected_token: Some(expected_token),
+            })
+            .await;
     }
 }
 
@@ -789,7 +1037,7 @@ impl SubsonicJukeboxSink {
         })
     }
 
-    fn restart_poll(self: &Arc<Self>, run: bool) {
+    fn restart_poll(self: &Arc<Self>, run: bool, generation: u64) {
         let previous = self.with_state(|state| state.poll.take());
         if let Some(task) = previous {
             task.abort();
@@ -798,25 +1046,38 @@ impl SubsonicJukeboxSink {
             return;
         }
         let sink = self.clone();
-        let handle = tokio::spawn(async move { sink.poll_jukebox().await });
-        self.with_state(|state| state.poll = Some(handle));
+        let handle = tokio::spawn(async move { sink.poll_jukebox(generation).await });
+        self.with_state(|state| {
+            if state.generation == generation {
+                state.poll = Some(handle);
+            } else {
+                handle.abort();
+            }
+        });
     }
 
-    async fn poll_jukebox(self: Arc<Self>) {
+    async fn poll_jukebox(self: Arc<Self>, generation: u64) {
         let mut was_playing = false;
         let mut last_position_ms = 0u64;
         let mut last_duration_ms = 0u64;
         loop {
             tokio::time::sleep(REMOTE_POLL).await;
-            if !self.with_state(|state| state.selected) {
+            if !self.with_state(|state| state.selected && state.generation == generation) {
                 return;
             }
             let Some((service, client)) = self.client() else {
-                self.with_state(|state| {
-                    state.selected = false;
-                    state.playing_key = None;
+                let current = self.with_state(|state| {
+                    if state.generation == generation {
+                        state.selected = false;
+                        state.playing_key = None;
+                        true
+                    } else {
+                        false
+                    }
                 });
-                self.session.detach_external();
+                if current {
+                    self.session.detach_external_if(self.clone());
+                }
                 return;
             };
             let playlist = match client.jukebox_get().await {
@@ -826,6 +1087,9 @@ impl SubsonicJukeboxSink {
                     continue;
                 }
             };
+            if !self.with_state(|state| state.selected && state.generation == generation) {
+                return;
+            }
             let ended_before =
                 was_playing && last_duration_ms > 0 && last_position_ms + 5000 >= last_duration_ms;
             let report = jukebox_report(service, &self.session.sources(), &playlist, false);
@@ -841,11 +1105,21 @@ impl SubsonicJukeboxSink {
                 completed,
                 ..report
             };
-            if let Some(track) = final_report.track.as_ref() {
-                let key = track.id.key().into_owned();
-                self.with_state(|state| state.playing_key = Some(key));
-            } else {
-                self.with_state(|state| state.playing_key = None);
+            // A completed track is no longer playing; clear `playing_key` so
+            // repeat-one or replaying the same song is not treated as a no-op.
+            let next_key = (!completed)
+                .then(|| final_report.track.as_ref().map(|t| t.id.key().into_owned()))
+                .flatten();
+            let current = self.with_state(|state| {
+                if state.generation == generation {
+                    state.playing_key = next_key;
+                    true
+                } else {
+                    false
+                }
+            });
+            if !current {
+                return;
             }
             let now_playing = final_report.playing;
             let now_position = final_report.position_ms;
@@ -892,25 +1166,25 @@ impl ExternalDeviceController for SubsonicJukeboxSink {
             .arc()
             .ok_or_else(|| ApiError::internal("Subsonic jukebox sink is no longer available"))?;
         if device_id.is_none() {
-            let (selected, generation) =
-                self.with_state(|state| (state.selected, state.generation));
-            // Stopped while it is still selected: once let go, nothing can reach it.
-            if selected && let Err(error) = ExternalPlayer::stop(self).await {
+            let (was_selected, generation, prev_poll) = self.with_state(|state| {
+                let was_selected = state.selected;
+                state.selected = false;
+                state.playing_key = None;
+                state.generation = state.generation.wrapping_add(1);
+                (was_selected, state.generation, state.poll.take())
+            });
+            if let Some(task) = prev_poll {
+                task.abort();
+            }
+            if was_selected
+                && let Some((_, client)) = self.client()
+                && let Err(error) = client.jukebox_stop().await
+            {
                 tracing::debug!(%error, "could not stop the jukebox being let go");
             }
-            let current = self.with_state(|state| {
-                let current = state.generation == generation;
-                if current {
-                    state.selected = false;
-                    state.playing_key = None;
-                }
-                current
-            });
-            if !current {
-                return Ok(());
+            if self.with_state(|state| state.generation == generation) {
+                self.session.detach_external_if(sink);
             }
-            sink.restart_poll(false);
-            self.session.detach_external();
             return Ok(());
         }
 
@@ -923,19 +1197,30 @@ impl ExternalDeviceController for SubsonicJukeboxSink {
                 .map(str::to_string)
         });
 
-        self.with_state(|state| {
+        let (generation, prev_poll) = self.with_state(|state| {
             state.selected = true;
             state.generation = state.generation.wrapping_add(1);
             state.playing_key = None;
+            (state.generation, state.poll.take())
         });
+        if let Some(task) = prev_poll {
+            task.abort();
+        }
         self.session.attach_external(sink.clone());
 
         if let Ok(playlist) = client.jukebox_get().await {
+            if !self.with_state(|state| state.generation == generation) {
+                return Ok(());
+            }
             if playlist.playing && !playlist.entry.is_empty() {
                 let report = jukebox_report(service, &self.session.sources(), &playlist, false);
                 if let Some(track) = report.track.as_ref() {
                     let key = track.id.key().into_owned();
-                    self.with_state(|state| state.playing_key = Some(key));
+                    self.with_state(|state| {
+                        if state.generation == generation {
+                            state.playing_key = Some(key);
+                        }
+                    });
                 }
                 self.session.report_external(report);
             } else if let Some(item_id) = local_track_id {
@@ -944,7 +1229,9 @@ impl ExternalDeviceController for SubsonicJukeboxSink {
             }
         }
 
-        sink.restart_poll(true);
+        if self.with_state(|state| state.generation == generation) {
+            sink.restart_poll(true, generation);
+        }
         Ok(())
     }
 }
@@ -965,7 +1252,13 @@ impl ExternalPlayer for SubsonicJukeboxSink {
 
     async fn load(&self, track: &Track, _artwork: Option<String>) -> Result<(), ApiError> {
         let key = track.id.key().into_owned();
-        if self.with_state(|state| state.playing_key.as_deref() == Some(key.as_str())) {
+        let (already_playing, generation) = self.with_state(|state| {
+            (
+                state.playing_key.as_deref() == Some(key.as_str()),
+                state.generation,
+            )
+        });
+        if already_playing {
             return Ok(());
         }
         let (_, client) = self.require_client()?;
@@ -977,7 +1270,11 @@ impl ExternalPlayer for SubsonicJukeboxSink {
             .jukebox_start()
             .await
             .map_err(crate::sources::source_error)?;
-        self.with_state(|state| state.playing_key = Some(key));
+        self.with_state(|state| {
+            if state.generation == generation {
+                state.playing_key = Some(key);
+            }
+        });
         Ok(())
     }
 
@@ -1006,6 +1303,11 @@ impl ExternalPlayer for SubsonicJukeboxSink {
 
     async fn set_volume(&self, volume: f32) -> Result<(), ApiError> {
         let (_, client) = self.require_client()?;
+        let volume = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         client
             .jukebox_set_gain(volume)
             .await
@@ -1281,5 +1583,584 @@ mod tests {
                 && path.contains("action=setGain")
                 && path.contains("gain=0.500")
         }));
+    }
+
+    struct TestMaterializer;
+
+    #[async_trait::async_trait]
+    impl crate::session::QueueMaterializer for TestMaterializer {
+        async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+            let QueueContext::Tracks { keys } = context else {
+                return Ok(Vec::new());
+            };
+            Ok(keys.iter().map(|key| jellyfin_track(key, 6)).collect())
+        }
+    }
+
+    fn remote_track(service: MusicService, id: &str, duration: u64) -> Track {
+        Track {
+            id: reader::models::TrackId::Server {
+                service,
+                item_id: id.to_string(),
+            },
+            cover: None,
+            album_id: String::new(),
+            title: id.to_string(),
+            artist: String::new(),
+            album: String::new(),
+            duration,
+            khz: 44,
+            bitrate: 320,
+            bit_depth: 0,
+            bpm: None,
+            track_number: None,
+            disc_number: None,
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: Vec::new(),
+            credits: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+            explicit: false,
+            plays: None,
+            counterpart: None,
+        }
+    }
+
+    fn jellyfin_track(id: &str, duration: u64) -> Track {
+        remote_track(MusicService::Jellyfin, id, duration)
+    }
+
+    fn subsonic_track(id: &str, duration: u64) -> Track {
+        remote_track(MusicService::Subsonic, id, duration)
+    }
+
+    fn silent_wav_factory(secs: u64) -> player::engine::SourceFactory {
+        let frames = 44_100usize * secs as usize;
+        let channels = 2u16;
+        let data_bytes = (frames * usize::from(channels) * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&channels.to_le_bytes());
+        wav.extend_from_slice(&44_100u32.to_le_bytes());
+        wav.extend_from_slice(&(44_100u32 * u32::from(channels) * 2).to_le_bytes());
+        wav.extend_from_slice(&(channels * 2).to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        wav.resize(44 + data_bytes as usize, 0);
+        Box::new(move || Ok(player::decoder::from_stream(std::io::Cursor::new(wav))))
+    }
+
+    fn test_session_for(service: MusicService, url: &str) -> SessionHandle {
+        let server = config::MusicServer {
+            id: Some("srv-1".to_string()),
+            name: "Test Server".to_string(),
+            service,
+            url: url.to_string(),
+            user_id: Some("alice".to_string()),
+            access_token: Some("tok".to_string()),
+            yt_browser: None,
+            yt_anonymous: false,
+            yt_profile: None,
+            account: None,
+            apple_music_storefront: "us".to_string(),
+            apple_music_language: "en-US".to_string(),
+            plugin_service: None,
+        };
+        let sources = Arc::new(server::sources::Sources {
+            active: config::Source::Server("srv-1".to_string()),
+            server: Some(server),
+            device_id: "own-dev".to_string(),
+            ..Default::default()
+        });
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::default()))
+                .expect("headless player");
+        let services = crate::session::PlaybackServices {
+            sources,
+            ..Default::default()
+        };
+        SessionHandle::spawn_with_factory(
+            Arc::new(TestMaterializer),
+            player,
+            services,
+            Arc::new(|track| Some(silent_wav_factory(track.duration.clamp(1, 6)))),
+        )
+    }
+
+    async fn mock_dynamic_http(
+        handler: impl Fn(&str, &str) -> (u16, String, Duration) + Send + Sync + 'static,
+    ) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let handler = Arc::new(handler);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let recorded = Arc::clone(&recorded);
+                let handler = Arc::clone(&handler);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 32 * 1024];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let raw = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let head = raw.split("\r\n\r\n").next().unwrap_or(&raw);
+                    let mut words = head.split_whitespace();
+                    let method = words.next().unwrap_or_default().to_string();
+                    let target = words.next().unwrap_or_default().to_string();
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push((method.clone(), target.clone()));
+                    let (status, body, delay) = handler(&method, &target);
+                    if !delay.is_zero() {
+                        tokio::time::sleep(delay).await;
+                    }
+                    let reply = format!(
+                        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (format!("http://{addr}"), seen)
+    }
+
+    #[tokio::test]
+    async fn jellyfin_repeat_replays_track_after_poll_reports_completion() {
+        let phase = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let phase_srv = Arc::clone(&phase);
+        let (url, seen) = mock_dynamic_http(move |_method, target| {
+            let path = target.split('?').next().unwrap_or_default();
+            match path {
+                "/Sessions" => {
+                    let step = phase_srv.load(Ordering::SeqCst);
+                    let session = match step {
+                        // Initially idle before load
+                        0 => serde_json::json!([{
+                            "Id": "sess-pc",
+                            "DeviceId": "pc-dev",
+                            "DeviceName": "Living Room",
+                            "Client": "Jellyfin Web",
+                            "SupportsRemoteControl": true,
+                            "PlayableMediaTypes": ["Audio"]
+                        }]),
+                        // Mid-track playing (keeps playing_key alive while testing dedup)
+                        1 => serde_json::json!([{
+                            "Id": "sess-pc",
+                            "DeviceId": "pc-dev",
+                            "DeviceName": "Living Room",
+                            "Client": "Jellyfin Web",
+                            "SupportsRemoteControl": true,
+                            "PlayableMediaTypes": ["Audio"],
+                            "NowPlayingItem": {
+                                "Id": "track-1",
+                                "Name": "Song",
+                                "RunTimeTicks": 100_000_000u64
+                            },
+                            "PlayState": {
+                                "PositionTicks": 20_000_000u64,
+                                "IsPaused": false
+                            }
+                        }]),
+                        // Playing near the end of a 10s track (9s in)
+                        2 => {
+                            phase_srv.store(3, Ordering::SeqCst);
+                            serde_json::json!([{
+                                "Id": "sess-pc",
+                                "DeviceId": "pc-dev",
+                                "DeviceName": "Living Room",
+                                "Client": "Jellyfin Web",
+                                "SupportsRemoteControl": true,
+                                "PlayableMediaTypes": ["Audio"],
+                                "NowPlayingItem": {
+                                    "Id": "track-1",
+                                    "Name": "Song",
+                                    "RunTimeTicks": 100_000_000u64
+                                },
+                                "PlayState": {
+                                    "PositionTicks": 90_000_000u64,
+                                    "IsPaused": false
+                                }
+                            }])
+                        }
+                        // Stopped/paused at the end while still showing the finished item
+                        _ => serde_json::json!([{
+                            "Id": "sess-pc",
+                            "DeviceId": "pc-dev",
+                            "DeviceName": "Living Room",
+                            "Client": "Jellyfin Web",
+                            "SupportsRemoteControl": true,
+                            "PlayableMediaTypes": ["Audio"],
+                            "NowPlayingItem": {
+                                "Id": "track-1",
+                                "Name": "Song",
+                                "RunTimeTicks": 100_000_000u64
+                            },
+                            "PlayState": {
+                                "PositionTicks": 100_000_000u64,
+                                "IsPaused": true
+                            }
+                        }]),
+                    };
+                    (200, session.to_string(), Duration::ZERO)
+                }
+                "/Sessions/sess-pc/Playing" => {
+                    let _ = phase_srv.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst);
+                    (204, String::new(), Duration::ZERO)
+                }
+                "/Sessions/sess-pc/Playing/Stop" => (204, String::new(), Duration::ZERO),
+                _ => (404, String::new(), Duration::ZERO),
+            }
+        })
+        .await;
+
+        let session = test_session_for(MusicService::Jellyfin, &url);
+        let sink = JellyfinSink::new(session);
+        sink.select_device(Some("sess-pc".into()))
+            .await
+            .expect("select");
+
+        let track = jellyfin_track("track-1", 10);
+        sink.load(&track, None).await.expect("first load");
+        // While playing, a duplicate load is a no-op.
+        sink.load(&track, None).await.expect("dedup load");
+        let play_count = || {
+            seen.lock()
+                .unwrap()
+                .iter()
+                .filter(|(m, p)| m == "POST" && p.starts_with("/Sessions/sess-pc/Playing?"))
+                .count()
+        };
+        assert_eq!(play_count(), 1);
+
+        // Drive poll_session through playing-near-end -> completed-at-end.
+        phase.store(2, Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while sink.with_state(|s| s.playing_key.is_some()) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "poll_session did not clear playing_key on completion"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // Replaying the same track must send PlayNow again.
+        sink.load(&track, None).await.expect("replay load");
+        assert_eq!(
+            play_count(),
+            2,
+            "replay after completion must re-send PlayNow"
+        );
+
+        sink.select_device(None).await.expect("detach");
+    }
+
+    #[tokio::test]
+    async fn jellyfin_rapid_select_and_detach_ignore_stale_next_refresh() {
+        let (url, _seen) = mock_dynamic_http(|_method, target| {
+            let path = target.split('?').next().unwrap_or_default();
+            match path {
+                "/Sessions" => (
+                    200,
+                    serde_json::json!([{
+                        "Id": "sess-a",
+                        "DeviceId": "a-dev",
+                        "DeviceName": "Speaker A",
+                        "Client": "Jellyfin Web",
+                        "SupportsRemoteControl": true,
+                        "PlayableMediaTypes": ["Audio"],
+                        "NowPlayingItem": {
+                            "Id": "stale-track",
+                            "Name": "Stale Track",
+                            "RunTimeTicks": 100_000_000u64
+                        },
+                        "PlayState": {
+                            "PositionTicks": 10_000_000u64,
+                            "IsPaused": false
+                        }
+                    }])
+                    .to_string(),
+                    Duration::ZERO,
+                ),
+                "/Sessions/sess-a/Playing/NextTrack" | "/Sessions/sess-a/Playing/Stop" => {
+                    (204, String::new(), Duration::ZERO)
+                }
+                _ => (404, String::new(), Duration::ZERO),
+            }
+        })
+        .await;
+
+        let session = test_session_for(MusicService::Jellyfin, &url);
+        let sink = JellyfinSink::new(session.clone());
+        sink.select_device(Some("sess-a".into()))
+            .await
+            .expect("select A");
+        sink.next().await.expect("next spawns 250ms refresh");
+        // Immediately detach before the 250ms refresh fires.
+        sink.select_device(None).await.expect("detach");
+
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        assert!(
+            sink.with_state(|s| s.selected.is_none() && s.playing_key.is_none()),
+            "stale next() refresh must not repopulate playing_key after detach"
+        );
+        assert!(
+            session.state().external.is_none(),
+            "session must remain detached"
+        );
+    }
+
+    #[tokio::test]
+    async fn jellyfin_dispatch_play_is_non_blocking_and_supersedes_slow_fetch() {
+        let (url, _seen) = mock_dynamic_http(|_method, target| {
+            let path = target.split('?').next().unwrap_or_default();
+            if path.ends_with("/Items/slow-1") {
+                (
+                    200,
+                    serde_json::json!({ "Id": "slow-1", "Name": "Slow Song", "RunTimeTicks": 60_000_000u64 })
+                        .to_string(),
+                    Duration::from_millis(250),
+                )
+            } else if path.ends_with("/Items/fast-1") {
+                (
+                    200,
+                    serde_json::json!({ "Id": "fast-1", "Name": "Fast Song", "RunTimeTicks": 60_000_000u64 })
+                        .to_string(),
+                    Duration::ZERO,
+                )
+            } else {
+                (404, String::new(), Duration::ZERO)
+            }
+        })
+        .await;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("jf.db")).await.expect("db");
+        let registry = Arc::new(radio::registry::StationRegistry::new());
+        let library = Arc::new(LibraryService::new(
+            database,
+            config::Source::Server("srv-1".into()),
+            registry,
+            dir.path().join("covers"),
+        ));
+        let session = test_session_for(MusicService::Jellyfin, &url);
+        let client = JellyfinClient::new(&url, Some("tok"), "own-dev", Some("alice"));
+        let play_gen = Arc::new(AtomicU64::new(0));
+
+        let started = std::time::Instant::now();
+        dispatch_jellyfin_command(
+            session.clone(),
+            library.clone(),
+            client.clone(),
+            play_gen.clone(),
+            JellyfinRemoteCommand::Play {
+                item_ids: vec!["slow-1".into()],
+                play_command: JellyfinPlayCommand::PlayNow,
+                start_index: Some(0),
+                start_position_ticks: None,
+            },
+        )
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "dispatching Play must not block the WebSocket read loop"
+        );
+
+        dispatch_jellyfin_command(
+            session.clone(),
+            library,
+            client,
+            play_gen,
+            JellyfinRemoteCommand::Play {
+                item_ids: vec!["fast-1".into()],
+                play_command: JellyfinPlayCommand::PlayNow,
+                start_index: Some(0),
+                start_position_ticks: None,
+            },
+        )
+        .await;
+
+        // Wait past slow-1's 250ms HTTP delay and verify fast-1 still owns the queue.
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        let current = session.state().track.map(|t| t.key);
+        assert_eq!(
+            current.as_deref(),
+            Some("fast-1"),
+            "superseded slow Play must not overwrite newer Play"
+        );
+    }
+
+    #[tokio::test]
+    async fn jellyfin_play_with_start_position_ticks_seeks_after_commit() {
+        let (url, _seen) = mock_dynamic_http(|_method, target| {
+            let path = target.split('?').next().unwrap_or_default();
+            if path.ends_with("/Items/track-seek") {
+                (
+                    200,
+                    serde_json::json!({ "Id": "track-seek", "Name": "Seek Song", "RunTimeTicks": 60_000_000u64 })
+                        .to_string(),
+                    Duration::ZERO,
+                )
+            } else {
+                (404, String::new(), Duration::ZERO)
+            }
+        })
+        .await;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("jf-seek.db")).await.expect("db");
+        let registry = Arc::new(radio::registry::StationRegistry::new());
+        let library = Arc::new(LibraryService::new(
+            database,
+            config::Source::Server("srv-1".into()),
+            registry,
+            dir.path().join("covers"),
+        ));
+        let session = test_session_for(MusicService::Jellyfin, &url);
+        let client = JellyfinClient::new(&url, Some("tok"), "own-dev", Some("alice"));
+        let play_gen = Arc::new(AtomicU64::new(1));
+
+        apply_jellyfin_command(
+            &session,
+            &library,
+            &client,
+            &play_gen,
+            1,
+            JellyfinRemoteCommand::Play {
+                item_ids: vec!["track-seek".into()],
+                play_command: JellyfinPlayCommand::PlayNow,
+                start_index: Some(0),
+                start_position_ticks: Some(25_000_000), // 2.5 s
+            },
+        )
+        .await;
+
+        let pos = session.state().position.map(|p| p.ms).unwrap_or(0);
+        assert!(
+            pos >= 2_500,
+            "expected post-commit seek to >= 2500ms, got {pos}ms"
+        );
+    }
+
+    #[tokio::test]
+    async fn subsonic_jukebox_completed_poll_clears_playing_key_and_select_none_detaches() {
+        let phase = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let phase_srv = Arc::clone(&phase);
+        let (url, seen) = mock_dynamic_http(move |_method, target| {
+            let ok = |data: serde_json::Value| {
+                let mut resp = serde_json::json!({ "status": "ok", "version": "1.16.1" });
+                if let (Some(r), Some(d)) = (resp.as_object_mut(), data.as_object()) {
+                    r.extend(d.clone());
+                }
+                (
+                    200,
+                    serde_json::json!({ "subsonic-response": resp }).to_string(),
+                    Duration::ZERO,
+                )
+            };
+            if target.contains("action=get") {
+                let step = phase_srv.load(Ordering::SeqCst);
+                let playlist = match step {
+                    0 => serde_json::json!({
+                        "jukeboxPlaylist": { "currentIndex": 0, "playing": false, "gain": 1.0, "position": 0, "entry": [] }
+                    }),
+                    1 => serde_json::json!({
+                        "jukeboxPlaylist": {
+                            "currentIndex": 0,
+                            "playing": true,
+                            "gain": 1.0,
+                            "position": 2,
+                            "entry": [{ "id": "s-1", "title": "Track", "duration": 10 }]
+                        }
+                    }),
+                    2 => {
+                        phase_srv.store(3, Ordering::SeqCst);
+                        serde_json::json!({
+                            "jukeboxPlaylist": {
+                                "currentIndex": 0,
+                                "playing": true,
+                                "gain": 1.0,
+                                "position": 9,
+                                "entry": [{ "id": "s-1", "title": "Track", "duration": 10 }]
+                            }
+                        })
+                    }
+                    _ => serde_json::json!({
+                        "jukeboxPlaylist": {
+                            "currentIndex": 0,
+                            "playing": false,
+                            "gain": 1.0,
+                            "position": 10,
+                            "entry": [{ "id": "s-1", "title": "Track", "duration": 10 }]
+                        }
+                    }),
+                };
+                ok(playlist)
+            } else {
+                if target.contains("action=set") {
+                    let _ = phase_srv.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst);
+                }
+                ok(serde_json::json!({
+                    "jukeboxStatus": { "currentIndex": 0, "playing": true, "gain": 1.0, "position": 0 }
+                }))
+            }
+        })
+        .await;
+
+        let session = test_session_for(MusicService::Subsonic, &url);
+        let sink = SubsonicJukeboxSink::new(session.clone());
+        sink.select_device(Some(SUBSONIC_JUKEBOX_ID.into()))
+            .await
+            .expect("select jukebox");
+
+        let track = subsonic_track("s-1", 10);
+        sink.load(&track, None).await.expect("first load");
+        sink.load(&track, None).await.expect("dedup load");
+        let set_count = || {
+            seen.lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, p)| p.contains("action=set"))
+                .count()
+        };
+        assert_eq!(set_count(), 1);
+
+        phase.store(2, Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while sink.with_state(|s| s.playing_key.is_some()) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "poll_jukebox did not clear playing_key on completion"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        sink.load(&track, None).await.expect("replay load");
+        assert_eq!(
+            set_count(),
+            2,
+            "replay after completion must re-send action=set"
+        );
+
+        sink.select_device(None).await.expect("detach jukebox");
+        assert!(sink.with_state(|s| !s.selected && s.poll.is_none()));
+        let detach_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while session.state().external.is_some() {
+            assert!(
+                tokio::time::Instant::now() < detach_deadline,
+                "session did not detach jukebox"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 }

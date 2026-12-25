@@ -103,6 +103,25 @@ impl SpotifySink {
 
     /// Stop what plays here for good, as the daemon exits.
     pub async fn close(&self) {
+        let (poll, host, local) = self.with_state(|state| {
+            state.generation += 1;
+            state.cancel += 1;
+            state.selected = None;
+            state.playing_key = None;
+            state.pending_uri = None;
+            state.commanded = None;
+            state.local_identity = None;
+            (state.poll.take(), state.host.take(), state.local.take())
+        });
+        if let Some(task) = poll {
+            task.abort();
+        }
+        if let Some(host) = host {
+            host.disconnect();
+        }
+        if let Some(local) = local {
+            let _ = local.pause().await;
+        }
         // A Soloist still starting holds the launcher; quitting does not wait for it.
         if let Ok(mut launcher) =
             tokio::time::timeout(Duration::from_secs(2), self.launcher.lock()).await
@@ -182,27 +201,34 @@ impl SpotifySink {
         self: &Arc<Self>,
         device_id: Option<String>,
     ) -> Result<(), ApiError> {
-        let mut launcher = self.launcher.lock().await;
         if let Some(target) = device_id.as_ref() {
             let access = self.require_access()?;
             let playing = self.session.state().phase == api::Phase::Playing;
             server::spotify::api::transfer_playback(&access, target, playing)
                 .await
                 .map_err(crate::sources::source_error)?;
-            self.with_state(|state| {
+            let prev_local = self.with_state(|state| {
                 state.generation += 1;
                 state.cancel += 1;
-                state.local = None;
                 state.local_identity = None;
                 state.pending_uri = None;
                 state.chosen = true;
                 state.selected = device_id;
+                state.local.take()
             });
+            if let Some(local) = prev_local {
+                let _ = local.pause().await;
+            }
+            self.session.attach_external(self.clone());
             self.restart_poll(true);
         } else {
             #[cfg(not(target_os = "android"))]
             {
-                if let Some(local) = self.local(&mut launcher, None).await? {
+                let local = {
+                    let mut launcher = self.launcher.lock().await;
+                    self.local(&mut launcher, None).await?
+                };
+                if let Some(local) = local {
                     local.activate().await.map_err(ApiError::internal)?;
                 } else if let Some(target) = self.with_state(|state| state.device.clone()) {
                     let playing = self.session.state().phase == api::Phase::Playing;
@@ -215,9 +241,8 @@ impl SpotifySink {
                     .map_err(crate::sources::source_error)?;
                 }
             }
-            #[cfg(target_os = "android")]
-            let _ = &mut launcher;
             self.with_state(|state| {
+                state.generation += 1;
                 state.chosen = true;
                 state.selected = None;
             });
@@ -252,7 +277,7 @@ impl SpotifySink {
 
     /// Start, or stop, the loop that follows a Connect device.
     fn restart_poll(self: &Arc<Self>, run: bool) {
-        let previous = self.with_state(|state| state.poll.take());
+        let (previous, generation) = self.with_state(|state| (state.poll.take(), state.generation));
         if let Some(task) = previous {
             task.abort();
         }
@@ -260,23 +285,35 @@ impl SpotifySink {
             return;
         }
         let sink = self.clone();
-        let handle = tokio::spawn(async move { sink.poll_connect().await });
+        let handle = tokio::spawn(async move { sink.poll_connect(generation).await });
         self.with_state(|state| state.poll = Some(handle));
     }
 
     /// Follow the selected Connect device: its position, its play state, and
     /// the track it moved on to.
-    async fn poll_connect(self: Arc<Self>) {
+    async fn poll_connect(self: Arc<Self>, generation: u64) {
         let mut was_playing = false;
         let mut last_position = 0u64;
         let mut last_duration = 0u64;
         loop {
             tokio::time::sleep(CONNECT_POLL).await;
-            if self.with_state(|state| state.selected.is_none()) {
+            if self.with_state(|state| state.selected.is_none() || state.generation != generation) {
                 return;
             }
             let Some(access) = self.access() else {
-                continue;
+                let detached = self.with_state(|state| {
+                    if state.generation == generation {
+                        state.selected = None;
+                        state.playing_key = None;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if detached {
+                    self.detach();
+                }
+                return;
             };
             let ended_before =
                 was_playing && last_duration > 0 && last_position + 5000 >= last_duration;
@@ -288,6 +325,9 @@ impl SpotifySink {
                     continue;
                 }
             };
+            if self.with_state(|state| state.selected.is_none() || state.generation != generation) {
+                return;
+            }
             let at_end = state.progress_ms == 0
                 || (state.duration_ms > 0 && state.progress_ms + 1500 >= state.duration_ms);
             let completed = !state.is_playing && ended_before && at_end;
@@ -437,9 +477,6 @@ impl SpotifySink {
         loop {
             let result = updates.next().await;
             if !self.with_state(|state| state.generation == generation) {
-                if matches!(result, Ok(Some(_))) {
-                    continue;
-                }
                 return;
             }
             match result {
@@ -662,27 +699,36 @@ impl SpotifySink {
         let Some((device, uri)) = ready else {
             return;
         };
-        self.start_uri(device, uri).await;
+        let _ = self.start_uri(device, uri).await;
     }
 
     /// Android has no Web Playback SDK, so the official Spotify app on the phone
     /// plays as a Connect device that this follows like any other.
     #[cfg(target_os = "android")]
-    async fn play_on_phone(&self, uri: String) {
+    async fn play_on_phone(&self, uri: String) -> Result<(), ApiError> {
         let Some(sink) = self.arc() else {
-            return;
+            return Err(ApiError::internal("Spotify player unavailable"));
         };
         let Some(access) = self.access() else {
             self.notice("Spotify session expired, sign in again from settings.".to_string());
-            return;
+            return Err(ApiError::new(
+                api::ErrorCode::SourceAuthExpired,
+                "Spotify is not signed in",
+            ));
         };
         let Some(device) = self.phone_device(&access, &uri).await else {
             sink.session.detach_external();
-            return;
+            return Err(ApiError::new(
+                api::ErrorCode::SourceUnreachable,
+                "Spotify app did not register as a Connect device",
+            ));
         };
-        self.with_state(|state| state.selected = Some(device.clone()));
+        self.with_state(|state| {
+            state.generation += 1;
+            state.selected = Some(device.clone());
+        });
         sink.restart_poll(true);
-        self.start_uri(device, uri).await;
+        self.start_uri(device, uri).await
     }
 
     /// The phone's Spotify app as a Connect device, woken in the background
@@ -716,14 +762,28 @@ impl SpotifySink {
         device
     }
 
-    async fn start_uri(&self, device: String, uri: String) {
-        let Some(access) = self.access() else {
-            return;
+    async fn start_uri(&self, device: String, uri: String) -> Result<(), ApiError> {
+        let access = self.require_access()?;
+        let uris = [uri];
+        let result = server::spotify::api::start_playback(&access, &device, &uris).await;
+        let err = match result {
+            Ok(()) => return Ok(()),
+            Err(err) => err,
         };
-        if let Err(error) = server::spotify::api::start_playback(&access, &device, &[uri]).await {
-            tracing::warn!(%error, "spotify would not start the track");
-            self.notice(error);
+        if err.contains("401") && self.refresh_due() && self.refresh().await.is_ok() {
+            let refreshed = self.require_access()?;
+            match server::spotify::api::start_playback(&refreshed, &device, &uris).await {
+                Ok(()) => return Ok(()),
+                Err(retry_err) => {
+                    tracing::warn!(error = %retry_err, "spotify would not start the track");
+                    self.notice(retry_err.clone());
+                    return Err(ApiError::new(api::ErrorCode::SourceUnreachable, retry_err));
+                }
+            }
         }
+        tracing::warn!(error = %err, "spotify would not start the track");
+        self.notice(err.clone());
+        Err(ApiError::new(api::ErrorCode::SourceUnreachable, err))
     }
 
     /// An error from the SDK. An expired token is refreshed once and the play
@@ -853,7 +913,6 @@ impl ExternalPlayer for SpotifySink {
     async fn load(&self, track: &Track, artwork: Option<String>) -> Result<(), ApiError> {
         let key = track.id.key().into_owned();
 
-        let mut launcher = self.launcher.lock().await;
         let uri = format!("spotify:track:{key}");
         let cancel = self.with_state(|state| {
             state.chosen = true;
@@ -861,17 +920,20 @@ impl ExternalPlayer for SpotifySink {
             state.cancel
         });
         if let Some(device) = self.with_state(|state| state.selected.clone()) {
-            self.start_uri(device, uri).await;
-            return Ok(());
+            return self.start_uri(device, uri).await;
         }
         #[cfg(target_os = "android")]
         {
-            let _ = (&mut launcher, artwork, cancel);
-            self.play_on_phone(uri).await;
+            let _ = (artwork, cancel);
+            return self.play_on_phone(uri).await;
         }
         #[cfg(not(target_os = "android"))]
         {
-            match self.local(&mut launcher, Some(cancel)).await {
+            let local_result = {
+                let mut launcher = self.launcher.lock().await;
+                self.local(&mut launcher, Some(cancel)).await
+            };
+            match local_result {
                 Ok(Some(local)) => {
                     if self.with_state(|state| state.cancel != cancel) {
                         return Ok(());
@@ -912,15 +974,15 @@ impl ExternalPlayer for SpotifySink {
                 ready
             });
             match ready {
-                Some(device) => self.start_uri(device, uri).await,
+                Some(device) => self.start_uri(device, uri).await?,
                 None => {
                     if let Some(sink) = self.arc() {
                         sink.ensure_host();
                     }
                 }
             }
+            Ok(())
         }
-        Ok(())
     }
 
     async fn resume(&self) -> Result<(), ApiError> {
@@ -991,9 +1053,14 @@ impl ExternalPlayer for SpotifySink {
     }
 
     async fn set_volume(&self, volume: f32) -> Result<(), ApiError> {
+        let volume = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         if let Some(_device) = self.with_state(|state| state.selected.clone()) {
             let access = self.require_access()?;
-            let percent = (volume.clamp(0.0, 1.0) * 100.0).round() as u8;
+            let percent = (volume * 100.0).round() as u8;
             return server::spotify::api::player_volume(&access, percent)
                 .await
                 .map_err(ApiError::internal);
@@ -1008,7 +1075,7 @@ impl ExternalPlayer for SpotifySink {
     }
 
     async fn stop(&self) -> Result<(), ApiError> {
-        let local = self.with_state(|state| {
+        let (local, selected) = self.with_state(|state| {
             state.pending_uri = None;
             state.commanded = None;
             state.playing_key = None;
@@ -1019,12 +1086,26 @@ impl ExternalPlayer for SpotifySink {
                 self.pairing_notice("spotify_pairing_done");
             }
             self.detach();
-            state.local.take()
+            (state.local.take(), state.selected.take())
         });
+        if let Some(sink) = self.arc() {
+            sink.restart_poll(false);
+        }
         if let Some(local) = local {
             return local.pause().await.map_err(ApiError::internal);
         }
-        self.pause().await
+        if selected.is_some() {
+            if let Some(access) = self.access() {
+                return server::spotify::api::player_pause(&access)
+                    .await
+                    .map_err(ApiError::internal);
+            }
+            return Ok(());
+        }
+        if let Some(host) = self.with_state(|state| state.host.clone()) {
+            host.pause();
+        }
+        Ok(())
     }
 
     fn accepts_report(&self, route: Option<u64>) -> bool {
@@ -1057,7 +1138,9 @@ impl crate::external::ExternalDeviceController for SpotifySink {
             .state()
             .external
             .is_some_and(|external| external.kind == ExternalPlayer::kind(self));
-        if !attached {
+        let active_remote =
+            self.with_state(|state| state.selected.is_some() || state.poll.is_some());
+        if !attached && !active_remote {
             return Ok(());
         }
         ExternalPlayer::stop(self).await
@@ -1142,5 +1225,61 @@ mod tests {
         ];
         assert_eq!(pick_phone(&devices).as_deref(), Some("this"));
         assert_eq!(pick_phone(&devices[..2]).as_deref(), Some("old"));
+    }
+
+    #[tokio::test]
+    async fn stop_and_release_clear_selected_and_abort_poll() {
+        use crate::external::{ExternalDeviceController, ExternalPlayer};
+
+        struct EmptyMat;
+        #[async_trait::async_trait]
+        impl crate::session::QueueMaterializer for EmptyMat {
+            async fn materialize(
+                &self,
+                _context: &api::QueueContext,
+            ) -> Result<Vec<reader::Track>, api::ApiError> {
+                Ok(Vec::new())
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("sp.db")).await.expect("db");
+        let sources_snapshot = std::sync::Arc::new(server::sources::Sources::default());
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::default()))
+                .expect("headless player");
+        let session = crate::session::SessionHandle::spawn_with_player(
+            std::sync::Arc::new(EmptyMat),
+            player,
+            crate::session::PlaybackServices {
+                sources: sources_snapshot.clone(),
+                ..Default::default()
+            },
+        );
+        let config = std::sync::Arc::new(crate::config_service::ConfigService::new(
+            database.clone(),
+            dir.path().join("settings.toml"),
+            config::Settings::default(),
+        ));
+        let sources =
+            crate::sources::SourceService::new(database, session.clone(), config, sources_snapshot);
+        let sink = super::SpotifySink::new(session, sources);
+
+        sink.with_state(|state| {
+            state.selected = Some("dev-1".to_string());
+        });
+        sink.restart_poll(true);
+        assert!(sink.with_state(|s| s.selected.is_some() && s.poll.is_some()));
+
+        sink.release().await.expect("release");
+        assert!(
+            sink.with_state(|s| s.selected.is_none() && s.poll.is_none()),
+            "release() must clear selected and abort poll_connect"
+        );
+
+        sink.set_volume(f32::NAN).await.expect("nan volume");
+        assert_eq!(sink.with_state(|s| s.volume), Some(0.0));
+        sink.set_volume(2.5).await.expect("high volume");
+        assert_eq!(sink.with_state(|s| s.volume), Some(1.0));
     }
 }

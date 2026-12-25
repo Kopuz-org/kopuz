@@ -99,6 +99,32 @@ pub fn spawn(session: &SessionHandle) {
     tokio::spawn(async move {
         let mut last_modes: Option<(bool, LoopMode)> = None;
         let mut last_volume: Option<f64> = None;
+        let sync_state = |state: &api::PlayerState,
+                          last_modes: &mut Option<(bool, LoopMode)>,
+                          last_volume: &mut Option<f64>| {
+            let modes = (state.queue.shuffle, state.queue.loop_mode);
+            if *last_modes != Some(modes) {
+                *last_modes = Some(modes);
+                player::systemint::update_modes(
+                    modes.0,
+                    match modes.1 {
+                        LoopMode::None => RepeatMode::Off,
+                        LoopMode::Queue => RepeatMode::Playlist,
+                        LoopMode::Track => RepeatMode::Track,
+                    },
+                );
+            }
+            let volume = if state.muted {
+                0.0
+            } else {
+                f64::from(state.volume)
+            };
+            if *last_volume != Some(volume) {
+                *last_volume = Some(volume);
+                player::systemint::update_volume(volume);
+            }
+        };
+        sync_state(&session.state(), &mut last_modes, &mut last_volume);
         loop {
             tokio::select! {
 
@@ -139,26 +165,12 @@ pub fn spawn(session: &SessionHandle) {
                 received = events.recv() => {
                     match received {
                         Ok(ApiEvent::PlayerState(state)) => {
-                            let modes = (state.queue.shuffle, state.queue.loop_mode);
-                            if last_modes != Some(modes) {
-                                last_modes = Some(modes);
-                                player::systemint::update_modes(
-                                    modes.0,
-                                    match modes.1 {
-                                        LoopMode::None => RepeatMode::Off,
-                                        LoopMode::Queue => RepeatMode::Playlist,
-                                        LoopMode::Track => RepeatMode::Track,
-                                    },
-                                );
-                            }
-                            let volume = if state.muted { 0.0 } else { f64::from(state.volume) };
-                            if last_volume != Some(volume) {
-                                last_volume = Some(volume);
-                                player::systemint::update_volume(volume);
-                            }
+                            sync_state(&state, &mut last_modes, &mut last_volume);
                         }
                         Ok(_) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            sync_state(&session.state(), &mut last_modes, &mut last_volume);
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                     }
                 }
@@ -237,7 +249,8 @@ pub fn spawn(session: &SessionHandle) {
     });
 
     let mut events = session.subscribe();
-    let initial = session.state();
+    let mirror = session.clone();
+    let initial = mirror.state();
     tokio::spawn(async move {
         let mut last = (initial.queue.shuffle, initial.queue.loop_mode);
         player::systemint::update_modes(last.0, repeat_mode(last.1));
@@ -250,7 +263,15 @@ pub fn spawn(session: &SessionHandle) {
                         player::systemint::update_modes(modes.0, repeat_mode(modes.1));
                     }
                 }
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    let state = mirror.state();
+                    let modes = (state.queue.shuffle, state.queue.loop_mode);
+                    if modes != last {
+                        last = modes;
+                        player::systemint::update_modes(modes.0, repeat_mode(modes.1));
+                    }
+                }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             }
         }
