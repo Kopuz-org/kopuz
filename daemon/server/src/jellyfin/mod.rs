@@ -493,7 +493,7 @@ impl JellyfinClient {
             if count < SYNC_PAGE_SIZE
                 || page
                     .total_record_count
-                    .is_some_and(|total| all.len() >= total)
+                    .is_some_and(|total| total > 0 && all.len() >= total)
             {
                 break;
             }

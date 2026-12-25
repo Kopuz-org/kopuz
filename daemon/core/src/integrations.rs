@@ -213,7 +213,7 @@ impl JellyfinTracker {
         has_client: bool,
     ) -> Vec<JellyfinAction> {
         let mut actions = Vec::new();
-        let current_id = (jellyfin_configured && state.external.is_none())
+        let current_id = (jellyfin_configured && has_client && state.external.is_none())
             .then(|| {
                 state
                     .track
@@ -383,11 +383,16 @@ pub fn spawn_jellyfin_reporter(
                         &session,
                         &ops_tx,
                         &mut active_client,
-                        next_client,
+                        next_client.clone(),
                         &state_snap,
                         actions,
                     )
                     .await;
+                    if tracker.active_item.is_some()
+                        && let Some(client) = next_client
+                    {
+                        active_client = Some(client);
+                    }
                     if !was_playing && tracker.is_playing() {
                         report.reset();
                     }
@@ -415,11 +420,16 @@ pub fn spawn_jellyfin_reporter(
                         &session,
                         &ops_tx,
                         &mut active_client,
-                        next_client,
+                        next_client.clone(),
                         &state_snap,
                         actions,
                     )
                     .await;
+                    if tracker.active_item.is_some()
+                        && let Some(client) = next_client
+                    {
+                        active_client = Some(client);
+                    }
                     if !was_playing && tracker.is_playing() {
                         report.reset();
                     }
@@ -2134,6 +2144,45 @@ mod tests {
             actions.as_slice(),
             [JellyfinAction::Stop { item_id, .. }] if item_id == "track-b"
         ));
+
+        // Token cleared while Jellyfin remains the configured service -> emits Stop and halts ticks
+        let s5 = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 3 },
+            Some("jellyfin:track-c"),
+            "C",
+            "Artist",
+            1_000,
+            Some(180_000),
+        );
+        assert_eq!(
+            tracker.on_state(Box::new(s5), t0 + Duration::from_secs(30), true, true),
+            vec![JellyfinAction::Start {
+                item_id: "track-c".into(),
+                position_ms: 1_000,
+                is_paused: false,
+            }]
+        );
+        let s6 = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 3 },
+            Some("jellyfin:track-c"),
+            "C",
+            "Artist",
+            4_000,
+            Some(180_000),
+        );
+        let cleared = tracker.on_state(Box::new(s6), t0 + Duration::from_secs(33), true, false);
+        assert!(matches!(
+            cleared.as_slice(),
+            [JellyfinAction::Stop { item_id, .. }] if item_id == "track-c"
+        ));
+        assert!(!tracker.is_playing());
+        assert!(
+            tracker
+                .on_tick(true, t0 + Duration::from_secs(38))
+                .is_empty()
+        );
     }
 
     #[test]
