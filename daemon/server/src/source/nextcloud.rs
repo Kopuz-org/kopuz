@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use config::{MusicService, Source};
@@ -111,6 +112,7 @@ async fn track_durations(
     db: &Db,
     source: &Source,
     paths: &[String],
+    on_progress: &(dyn Fn(String) + Send + Sync),
 ) -> HashMap<String, u64> {
     let mut durations: HashMap<String, u64> = db
         .tracks_by_keys(source, paths)
@@ -130,16 +132,25 @@ async fn track_durations(
         .filter(|path| !durations.contains_key(*path))
         .cloned()
         .collect();
+    let total = missing.len();
+    let mut probed_count = 0usize;
 
-    let probed = futures_util::stream::iter(missing.into_iter().map(|path| async move {
+    let mut stream = futures_util::stream::iter(missing.into_iter().map(|path| async move {
         let secs = client.probe_duration(&path).await?;
         Some((path, secs))
     }))
-    .buffered(DURATION_CONCURRENCY)
-    .collect::<Vec<_>>()
-    .await;
+    .buffered(DURATION_CONCURRENCY);
 
-    durations.extend(probed.into_iter().flatten());
+    while let Some(entry) = stream.next().await {
+        probed_count += 1;
+        if let Some((path, secs)) = entry {
+            durations.insert(path, secs);
+        }
+        if probed_count.is_multiple_of(16) || probed_count == total {
+            on_progress(format!("durations: {probed_count}/{total}"));
+        }
+    }
+
     durations
 }
 
@@ -162,13 +173,22 @@ impl MediaSource for NextcloudSource {
     }
 
     async fn fetch_library(&self) -> Result<LibrarySnapshot, SourceError> {
+        self.fetch_library_with_progress(Arc::new(|_| {})).await
+    }
+
+    async fn fetch_library_with_progress(
+        &self,
+        on_progress: Arc<dyn Fn(String) + Send + Sync>,
+    ) -> Result<LibrarySnapshot, SourceError> {
         use std::path::PathBuf;
 
         let client = self.client()?;
+        on_progress("scanning Nextcloud folders".to_string());
         let (albums, tracks) = client.scan(&self.folders).await?;
 
         // Nothing persists until the snapshot is whole, so a serial pass here stalls the sync.
-        let mut jobs = Vec::with_capacity(albums.len());
+        let total_albums = albums.len();
+        let mut jobs = Vec::with_capacity(total_albums);
         for album in &albums {
             jobs.push(album_art(
                 client,
@@ -176,10 +196,14 @@ impl MediaSource for NextcloudSource {
                 album.art_track.clone(),
             ));
         }
-        let covers = futures_util::stream::iter(jobs)
-            .buffered(ART_CONCURRENCY)
-            .collect::<Vec<_>>()
-            .await;
+        let mut covers = Vec::with_capacity(total_albums);
+        let mut cover_stream = futures_util::stream::iter(jobs).buffered(ART_CONCURRENCY);
+        while let Some(cached) = cover_stream.next().await {
+            covers.push(cached);
+            if covers.len().is_multiple_of(8) || covers.len() == total_albums {
+                on_progress(format!("covers: {}/{total_albums}", covers.len()));
+            }
+        }
 
         // Per album, before the tracks, so an album's tracks share one file.
         let mut cached_covers: HashMap<String, String> = HashMap::new();
@@ -205,13 +229,18 @@ impl MediaSource for NextcloudSource {
         }
 
         let paths: Vec<String> = tracks.iter().map(|track| track.path.clone()).collect();
-        let durations = track_durations(client, &self.db, &self.source, &paths).await;
+        let durations =
+            track_durations(client, &self.db, &self.source, &paths, on_progress.as_ref()).await;
 
         let out_tracks = tracks
             .into_iter()
             .map(|track| {
                 let cached = cached_covers.get(&track.album_path).map(String::as_str);
                 let duration = durations.get(&track.path).copied().unwrap_or(0);
+                let artists = (!track.artist.trim().is_empty())
+                    .then(|| track.artist.clone())
+                    .into_iter()
+                    .collect();
                 reader::Track {
                     id: reader::models::TrackId::Server {
                         service: MusicService::Nextcloud,
@@ -224,7 +253,7 @@ impl MediaSource for NextcloudSource {
                         None,
                     ),
                     title: track.title,
-                    artist: track.artist.clone(),
+                    artist: track.artist,
                     album: track.album,
                     // 0 when neither the listing nor the header stated one.
                     duration,
@@ -239,7 +268,7 @@ impl MediaSource for NextcloudSource {
                     musicbrainz_track_id: None,
                     playlist_item_id: None,
                     credits: Vec::new(),
-                    artists: vec![track.artist],
+                    artists,
                     replay_gain: config::ReplayGainInfo::default(),
                     explicit: false,
                     plays: None,
@@ -281,7 +310,7 @@ impl MediaSource for NextcloudSource {
         };
         match client.ping().await {
             Ok(()) => AuthOutcome::Valid,
-            Err(e) if e.is_auth_error() => AuthOutcome::Expired,
+            Err(SourceError::Auth) => AuthOutcome::Expired,
             Err(_) => AuthOutcome::Unreachable,
         }
     }
