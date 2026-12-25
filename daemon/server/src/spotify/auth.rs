@@ -272,25 +272,60 @@ fn handle_conn(
         }
     }
 
-    let body = "<!doctype html><html><body style=\"font-family:sans-serif;background:#121212;\
-        color:#fff;text-align:center;padding-top:4rem\"><h2>kopuz is connected to Spotify.</h2>\
-        <p>You can close this tab and return to the app.</p></body></html>";
-    let resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    );
-    let _ = stream.write_all(resp.as_bytes());
+    let send_html = |stream: &mut std::net::TcpStream,
+                     status: &str,
+                     heading: &str,
+                     detail: &str| {
+        let body = format!(
+            "<!doctype html><html><body style=\"font-family:sans-serif;background:#121212;\
+             color:#fff;text-align:center;padding-top:4rem\"><h2>{heading}</h2>\
+             <p>{detail}</p></body></html>"
+        );
+        let resp = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(resp.as_bytes());
+    };
 
     if let Some(err) = error {
+        send_html(
+            &mut stream,
+            "400 Bad Request",
+            "Spotify authorization was denied.",
+            "You can close this tab and try again from kopuz.",
+        );
         return Err(format!("Spotify authorization was denied: {err}"));
     }
     if state.as_deref() != Some(expected_state) {
+        send_html(
+            &mut stream,
+            "400 Bad Request",
+            "Spotify sign-in failed a security check.",
+            "You can close this tab and start sign-in again from kopuz.",
+        );
         return Err("Spotify sign-in failed a security check (state mismatch)".to_string());
     }
     match code {
-        Some(c) if !c.is_empty() => Ok(Some(c)),
-        _ => Err("Spotify redirect carried no authorization code".to_string()),
+        Some(c) if !c.is_empty() => {
+            send_html(
+                &mut stream,
+                "200 OK",
+                "kopuz is connected to Spotify.",
+                "You can close this tab and return to the app.",
+            );
+            Ok(Some(c))
+        }
+        _ => {
+            send_html(
+                &mut stream,
+                "400 Bad Request",
+                "Spotify did not complete sign-in.",
+                "You can close this tab and try again from kopuz.",
+            );
+            Err("Spotify redirect carried no authorization code".to_string())
+        }
     }
 }
 
@@ -360,5 +395,52 @@ mod tests {
     #[test]
     fn urldecode_roundtrip() {
         assert_eq!(urldecode("a%20b%2Fc"), "a b/c");
+    }
+
+    fn run_callback(path: &str, expected_state: &str) -> (Result<Option<String>, String>, String) {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let path = path.to_string();
+        let client = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            s.write_all(req.as_bytes()).unwrap();
+            let mut resp = String::new();
+            let _ = s.read_to_string(&mut resp);
+            resp
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let outcome = handle_conn(stream, expected_state);
+        let response = client.join().unwrap();
+        (outcome, response)
+    }
+
+    #[test]
+    fn oauth_callback_replies_200_only_when_state_and_code_are_valid() {
+        let (outcome, resp) = run_callback("/callback?code=abc123&state=goodstate", "goodstate");
+        assert_eq!(outcome.unwrap(), Some("abc123".to_string()));
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+        assert!(resp.contains("kopuz is connected to Spotify."), "{resp}");
+    }
+
+    #[test]
+    fn oauth_callback_replies_400_on_error_or_state_mismatch() {
+        let (denied, resp) =
+            run_callback("/callback?error=access_denied&state=goodstate", "goodstate");
+        assert!(denied.unwrap_err().contains("denied"));
+        assert!(resp.starts_with("HTTP/1.1 400 Bad Request"), "{resp}");
+        assert!(!resp.contains("kopuz is connected"), "{resp}");
+
+        let (csrf, resp) = run_callback("/callback?code=abc123&state=wrongstate", "goodstate");
+        assert!(csrf.unwrap_err().contains("state mismatch"));
+        assert!(resp.starts_with("HTTP/1.1 400 Bad Request"), "{resp}");
+        assert!(!resp.contains("kopuz is connected"), "{resp}");
+
+        let (empty, resp) = run_callback("/callback?state=goodstate", "goodstate");
+        assert!(empty.unwrap_err().contains("no authorization code"));
+        assert!(resp.starts_with("HTTP/1.1 400 Bad Request"), "{resp}");
+        assert!(!resp.contains("kopuz is connected"), "{resp}");
     }
 }

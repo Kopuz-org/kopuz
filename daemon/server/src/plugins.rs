@@ -380,6 +380,26 @@ impl Reach {
         .with_folders(folders)
     }
 
+    /// Build a [`Reach`] using already-canonicalized folder roots so per-item
+    /// conversions never re-run synchronous `std::fs::canonicalize` on Tokio workers.
+    pub(crate) fn with_cached_folders(
+        plugin: &plugin_host::Plugin,
+        server_url: &str,
+        folders: &[String],
+        roots: &[PathBuf],
+    ) -> Self {
+        let mut reach = Self::from_parts(
+            plugin.origin() == plugin_host::Origin::Bundled,
+            plugin.manifest().permissions.clone(),
+            server_url,
+        );
+        if reach.permissions.reads_folders() {
+            reach.folders = folders.to_vec();
+            reach.roots = roots.to_vec();
+        }
+        reach
+    }
+
     /// Lets a plugin whose manifest reads folders name files in `folders`.
     pub fn with_folders(mut self, folders: &[String]) -> Self {
         if self.permissions.reads_folders() {
@@ -397,9 +417,16 @@ impl Reach {
     pub fn local_file(&self, path: &str) -> Option<PathBuf> {
         let path = plugin_host::folders::host_path(path, &self.folders)?;
         let real = std::fs::canonicalize(path).ok()?;
-        self.roots
+        if self.roots.iter().any(|root| real.starts_with(root)) {
+            return Some(real);
+        }
+        // A configured folder may have been unmounted when the source was
+        // constructed; re-canonicalize on a cache miss so newly mounted roots
+        // still pass containment checks.
+        self.folders
             .iter()
-            .any(|root| real.starts_with(root))
+            .filter_map(|folder| std::fs::canonicalize(folder).ok())
+            .any(|root| real.starts_with(&root))
             .then_some(real)
     }
 

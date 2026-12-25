@@ -18,9 +18,10 @@ workspace = true
 [dependencies]
 reqwest = { workspace = true, features = ["json", "multipart"] }
 image = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
 utils = { workspace = true, features = ["http"] }
 serde.workspace = true
+sha2.workspace = true
 tracing.workspace = true
 db = { workspace = true }
 reader.workspace = true

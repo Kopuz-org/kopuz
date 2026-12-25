@@ -15,19 +15,23 @@ const BUILDS: &[(&str, &str, &str)] = &[
 const MAX_ARCHIVE_BYTES: usize = 40 * 1024 * 1024;
 const MAX_BINARY_BYTES: u64 = 200 * 1024 * 1024;
 
-/// The person's own Soloist, or the one kopuz keeps. `replace` downloads the latest over that one.
+/// The person's own Soloist, or the one kopuz keeps. `replace` skips `$PATH`
+/// and downloads the latest into kopuz's local install so an expired `$PATH`
+/// binary does not keep looping.
 pub(super) async fn executable(replace: bool) -> Result<PathBuf, &'static str> {
     let name = if cfg!(windows) {
         "soloist.exe"
     } else {
         "soloist"
     };
-    if let Some(path) = std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(name))
-            .find(|p| is_executable(p))
-    }) {
+    if !replace
+        && let Some(path) = std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(name))
+                .find(|p| is_executable(p))
+        })
+    {
         return Ok(path);
     }
     let (_, _, file) = BUILDS
@@ -62,10 +66,27 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
+fn is_spotify_https_host(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|host| {
+            host == "spotifycdn.com"
+                || host.ends_with(".spotifycdn.com")
+                || host == "spotify.com"
+                || host.ends_with(".spotify.com")
+        })
+}
+
 async fn download(file: &str, path: &Path) -> Result<(), &'static str> {
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 || !is_spotify_https_host(attempt.url()) {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    });
     let mut response = utils::http::builder()
         .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(redirects)
         .timeout(Duration::from_secs(60))
         .build()
         .map_err(|_| FAILED)?
@@ -76,6 +97,9 @@ async fn download(file: &str, path: &Path) -> Result<(), &'static str> {
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|_| FAILED)?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(FAILED);
+    }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| FAILED)? {
         if bytes.len() + chunk.len() > MAX_ARCHIVE_BYTES {
@@ -170,6 +194,25 @@ mod tests {
         unpack(&bytes, &dest).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"latest");
         assert!(cfg!(windows) || is_executable(&dest));
+    }
+
+    #[test]
+    fn redirect_host_check_only_allows_spotify_https_hosts() {
+        assert!(is_spotify_https_host(
+            &reqwest::Url::parse("https://soloist-builds.spotifycdn.com/a.tar.gz").unwrap()
+        ));
+        assert!(is_spotify_https_host(
+            &reqwest::Url::parse("https://cdn.spotify.com/a.tar.gz").unwrap()
+        ));
+        assert!(!is_spotify_https_host(
+            &reqwest::Url::parse("http://soloist-builds.spotifycdn.com/a.tar.gz").unwrap()
+        ));
+        assert!(!is_spotify_https_host(
+            &reqwest::Url::parse("https://evil.example/a.tar.gz").unwrap()
+        ));
+        assert!(!is_spotify_https_host(
+            &reqwest::Url::parse("https://notspotifycdn.com/a.tar.gz").unwrap()
+        ));
     }
 
     #[tokio::test]

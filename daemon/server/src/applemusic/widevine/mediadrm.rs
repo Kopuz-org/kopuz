@@ -1,14 +1,6 @@
 //! Widevine on Android
 use super::super::cenc::EncryptedSample;
 
-/// `MediaDrm.KEY_TYPE_STREAMING`.
-pub const KEY_TYPE_STREAMING: i32 = 1;
-/// `MediaCodec.CRYPTO_MODE_AES_CTR`
-pub const CRYPTO_MODE_AES_CTR: i32 = 1;
-pub const AUDIO_MIME: &str = "audio/mp4";
-pub const SECURITY_LEVEL_PROPERTY: &str = "securityLevel";
-pub const SECURITY_LEVEL_L3: &str = "L3";
-
 /// Widevine's scheme id split the way `java.util.UUID(long, long)` takes it.
 ///
 /// Derived from [`WIDEVINE_SYSTEM_ID`](super::WIDEVINE_SYSTEM_ID) rather than

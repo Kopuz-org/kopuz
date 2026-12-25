@@ -1,23 +1,18 @@
 //! Request signing and payloads for Libre.fm.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-#[derive(Serialize)]
 pub struct TrackMetadata<'a> {
     pub(crate) artist_name: &'a str,
     pub(crate) track_name: &'a str,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) release_name: Option<&'a str>,
 }
 
-#[derive(Serialize)]
 pub struct Scrobble<'a> {
     pub(crate) timestamp: i64,
     pub(crate) track_metadata: TrackMetadata<'a>,
 }
 
-#[derive(Serialize)]
 pub struct NowPlaying<'a> {
     pub(crate) track_metadata: TrackMetadata<'a>,
 }

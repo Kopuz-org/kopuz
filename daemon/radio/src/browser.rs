@@ -6,8 +6,9 @@
 use crate::manifest::{MetadataSourceDef, StaticSourceDef, StationManifest, StreamDef};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
+use tokio::task::JoinSet;
 
 /// Round-robin DNS entry point: mirror discovery, and fallback when
 /// discovery fails.
@@ -15,6 +16,8 @@ const ENTRY_HOST: &str = "all.api.radio-browser.info";
 
 /// The stream id used for every radio-browser station's single stream.
 pub const BROWSER_STREAM_ID: &str = "main";
+
+const FALLBACK_DESCRIPTION: &str = "Internet radio station";
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrowserError {
@@ -69,13 +72,19 @@ struct ServerEntry {
     name: String,
 }
 
-fn http_client() -> Result<reqwest::Client, BrowserError> {
-    utils::http::builder()
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn http_client() -> Result<&'static reqwest::Client, BrowserError> {
+    if let Some(client) = HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = utils::http::builder()
         .user_agent(format!("Kopuz/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|e| BrowserError::Network(e.to_string()))
+        .map_err(|e| BrowserError::Network(e.to_string()))?;
+    Ok(HTTP_CLIENT.get_or_init(|| client))
 }
 
 /// A mirror answering this cheap endpoint with a 2xx is considered healthy.
@@ -91,10 +100,13 @@ async fn is_healthy(client: &reqwest::Client, base: &str) -> bool {
     }
 }
 
-/// First healthy mirror from the entry host's list, the entry host itself
-/// last. `None` (whole pool down) is deliberately not cached so the next
-/// request probes again.
+/// First healthy mirror from the entry host's list, probed concurrently, with
+/// the entry host itself included as fallback. `None` (whole pool down) is
+/// deliberately not cached so the next request probes again.
 async fn discover_base() -> Option<String> {
+    if utils::http::offline() {
+        return None;
+    }
     let client = http_client().ok()?;
 
     let mut candidates: Vec<String> = match client
@@ -127,9 +139,18 @@ async fn discover_base() -> Option<String> {
     candidates.push(ENTRY_HOST.to_string());
     candidates.dedup();
 
+    let mut probes = JoinSet::new();
     for host in candidates {
-        let base = format!("https://{host}");
-        if is_healthy(&client, &base).await {
+        let client = client.clone();
+        probes.spawn(async move {
+            let base = format!("https://{host}");
+            is_healthy(&client, &base).await.then_some((host, base))
+        });
+    }
+
+    while let Some(res) = probes.join_next().await {
+        if let Ok(Some((host, base))) = res {
+            probes.abort_all();
             tracing::debug!("radio-browser mirror selected: {host}");
             return Some(base);
         }
@@ -141,6 +162,9 @@ async fn discover_base() -> Option<String> {
 static BASE: RwLock<Option<String>> = RwLock::new(None);
 
 async fn base_url() -> Result<String, BrowserError> {
+    if utils::http::offline() {
+        return Err(BrowserError::Network("offline mode is active".to_string()));
+    }
     if let Some(base) = BASE.read().ok().and_then(|g| g.clone()) {
         return Ok(base);
     }
@@ -166,9 +190,11 @@ fn invalidate_base() {
 pub fn is_hls(station: &BrowserStation) -> bool {
     station.hls != 0
         || station.codec.eq_ignore_ascii_case("hls")
-        || [&station.url_resolved, &station.url]
-            .iter()
-            .any(|u| u.split(['?', '#']).next().unwrap_or("").ends_with(".m3u8"))
+        || [&station.url_resolved, &station.url].iter().any(|u| {
+            let path = u.split(['?', '#']).next().unwrap_or("");
+            let bytes = path.as_bytes();
+            bytes.len() >= 5 && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b".m3u8")
+        })
 }
 
 async fn fetch_stations_from(
@@ -200,10 +226,16 @@ async fn fetch_stations(
     path: &str,
     query: &[(&str, &str)],
 ) -> Result<Vec<BrowserStation>, BrowserError> {
+    if utils::http::offline() {
+        return Err(BrowserError::Network("offline mode is active".to_string()));
+    }
     let base = base_url().await?;
     match fetch_stations_from(&base, path, query).await {
         Ok(stations) => Ok(stations),
         Err(first_err) => {
+            if utils::http::offline() {
+                return Err(first_err);
+            }
             invalidate_base();
             let retry_base = base_url().await.map_err(|_| first_err)?;
             fetch_stations_from(&retry_base, path, query).await
@@ -244,8 +276,14 @@ pub async fn search(query: &str, limit: u32) -> Result<Vec<BrowserStation>, Brow
 
 /// Report a play for radio-browser's popularity data. Fire&Forget
 pub fn count_click(stationuuid: &str) {
+    if utils::http::offline() {
+        return;
+    }
     let uuid = stationuuid.to_string();
     tokio::spawn(async move {
+        if utils::http::offline() {
+            return;
+        }
         let Ok(base) = base_url().await else { return };
         let Ok(client) = http_client() else { return };
         if let Err(e) = client.get(format!("{base}/json/url/{uuid}")).send().await {
@@ -269,9 +307,9 @@ pub fn station_detail(station: &BrowserStation) -> String {
     parts.join(" - ")
 }
 
-/// Convert a radio-browser station into a playable manifest. Inserted into
-/// the live registry at play time, skipping registry JSON validation, so
-/// plain-http streams (suprisingly common here) stay playable.
+/// Convert a radio-browser station into a playable manifest. Falls back to a
+/// non-empty description when directory metadata is sparse so pinning passes
+/// manifest validation.
 pub fn to_manifest(station: &BrowserStation) -> StationManifest {
     let stream_url = if station.url_resolved.is_empty() {
         station.url.clone()
@@ -287,11 +325,18 @@ pub fn to_manifest(station: &BrowserStation) -> StationManifest {
         station.country.clone()
     };
 
+    let detail = station_detail(station);
+    let description = if detail.trim().is_empty() {
+        FALLBACK_DESCRIPTION.to_string()
+    } else {
+        detail
+    };
+
     StationManifest {
         schema_version: "1.0".to_string(),
         id: station.stationuuid.clone(),
         name: station.name.trim().to_string(),
-        description: station_detail(station),
+        description,
         icon: "fa-solid fa-radio".to_string(),
         tags: station
             .tags
@@ -375,6 +420,17 @@ mod tests {
     }
 
     #[test]
+    fn manifest_with_empty_detail_gets_valid_fallback_description() {
+        let mut st = sample_station();
+        st.country.clear();
+        st.codec.clear();
+        st.bitrate = 0;
+        let manifest = to_manifest(&st);
+        assert!(!manifest.description.trim().is_empty());
+        assert!(manifest.validate().is_ok());
+    }
+
+    #[test]
     fn manifest_falls_back_to_raw_url_and_drops_http_favicon() {
         let mut st = sample_station();
         st.url_resolved.clear();
@@ -393,7 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn detects_hls_stations() {
+    fn detects_hls_stations_case_insensitively() {
         assert!(!is_hls(&sample_station()));
 
         let mut st = sample_station();
@@ -406,6 +462,10 @@ mod tests {
 
         let mut st = sample_station();
         st.url_resolved = "https://stream.example.org/live/master.m3u8?token=x".to_string();
+        assert!(is_hls(&st));
+
+        let mut st = sample_station();
+        st.url_resolved = "https://stream.example.org/live/MASTER.M3U8?token=x".to_string();
         assert!(is_hls(&st));
 
         let mut st = sample_station();

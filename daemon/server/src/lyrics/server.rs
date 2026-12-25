@@ -75,18 +75,31 @@ struct SubsonicPlainLyricsData {
     value: String,
 }
 
+fn offline_blocks_url(url: &str) -> bool {
+    if !utils::http::offline() {
+        return false;
+    }
+    !reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(utils::http::local_host))
+        .unwrap_or(false)
+}
+
 pub(super) async fn fetch_jellyfin_lyrics(
     item_id: &str,
     server_url: &str,
     token: &str,
     reach: &ProviderReach,
 ) -> Option<Lyrics> {
+    if offline_blocks_url(server_url) {
+        return None;
+    }
     let url = format!(
         "{}/Items/{}/Lyrics",
         server_url.trim_end_matches('/'),
-        item_id
+        urlencoding::encode(item_id)
     );
-    let client = utils::http::client();
+    let client = super::shared_http();
     let resp = client
         .get(&url)
         .header(
@@ -99,7 +112,7 @@ pub(super) async fn fetch_jellyfin_lyrics(
         .map_err(|_| reach.unreachable())
         .ok()?;
 
-    if !resp.status().is_success() {
+    if !super::check_provider_status(resp.status(), reach) {
         return None;
     }
 
@@ -158,19 +171,22 @@ pub(super) async fn fetch_subsonic_lyrics(
     title: &str,
     reach: &ProviderReach,
 ) -> Option<Lyrics> {
+    if offline_blocks_url(server_url) {
+        return None;
+    }
     let base_url = server_url.trim_end_matches('/');
-    let client = utils::http::client();
+    let client = super::shared_http();
     let salt = crate::subsonic::random_salt();
     let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
 
     if let Some(lyrics) =
-        subsonic_get_by_id(&client, base_url, username, &token, &salt, song_id, reach).await
+        subsonic_get_by_id(client, base_url, username, &token, &salt, song_id, reach).await
     {
         return Some(lyrics);
     }
 
     subsonic_get_by_title(
-        &client, base_url, username, &token, &salt, artist, title, reach,
+        client, base_url, username, &token, &salt, artist, title, reach,
     )
     .await
 }
@@ -203,7 +219,7 @@ async fn subsonic_get_by_id(
         .await
         .map_err(|_| reach.unreachable())
         .ok()?;
-    if !resp.status().is_success() {
+    if !super::check_provider_status(resp.status(), reach) {
         return None;
     }
 
@@ -212,51 +228,51 @@ async fn subsonic_get_by_id(
         return None;
     }
 
-    let structured = data
-        .response
-        .lyrics_list?
-        .structured_lyrics
-        .into_iter()
-        .next()?;
+    select_subsonic_structured_lyrics(data.response.lyrics_list?.structured_lyrics)
+}
 
-    if structured.synced {
-        let mut lines: Vec<LyricLine> = structured
-            .line
-            .iter()
-            .filter(|l| !l.value.trim().is_empty())
-            .filter_map(|l| {
-                l.start.map(|ms| LyricLine {
-                    start_time: ms as f64 / 1000.0,
-                    end_time: None,
-                    text: l.value.clone(),
-                    chunks: Vec::new(),
-                    parent_line_index: None,
-                    background: false,
-                    opposite_turn: false,
+fn select_subsonic_structured_lyrics(entries: Vec<SubsonicStructuredLyric>) -> Option<Lyrics> {
+    let mut plain_fallback: Option<String> = None;
+    for structured in entries {
+        if structured.synced {
+            let mut lines: Vec<LyricLine> = structured
+                .line
+                .iter()
+                .filter(|l| !l.value.trim().is_empty())
+                .filter_map(|l| {
+                    l.start.map(|ms| LyricLine {
+                        start_time: ms as f64 / 1000.0,
+                        end_time: None,
+                        text: l.value.clone(),
+                        chunks: Vec::new(),
+                        parent_line_index: None,
+                        background: false,
+                        opposite_turn: false,
+                    })
                 })
-            })
-            .collect();
-        lines.sort_by(|a, b| {
-            a.start_time
-                .partial_cmp(&b.start_time)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if has_usable_line_timing(&lines) {
-            return Some(Lyrics::Synced(lines));
+                .collect();
+            lines.sort_by(|a, b| {
+                a.start_time
+                    .partial_cmp(&b.start_time)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            if has_usable_line_timing(&lines) {
+                return Some(Lyrics::Synced(lines));
+            }
+        }
+        if plain_fallback.is_none() {
+            let text: String = structured
+                .line
+                .iter()
+                .map(|l| l.value.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !text.trim().is_empty() {
+                plain_fallback = Some(text);
+            }
         }
     }
-
-    let text: String = structured
-        .line
-        .iter()
-        .map(|l| l.value.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if !text.trim().is_empty() {
-        Some(Lyrics::Plain(text))
-    } else {
-        None
-    }
+    plain_fallback.map(Lyrics::Plain)
 }
 
 async fn subsonic_get_by_title(
@@ -289,7 +305,7 @@ async fn subsonic_get_by_title(
         .await
         .map_err(|_| reach.unreachable())
         .ok()?;
-    if !resp.status().is_success() {
+    if !super::check_provider_status(resp.status(), reach) {
         return None;
     }
 
@@ -312,5 +328,44 @@ async fn subsonic_get_by_title(
         Some(Lyrics::Synced(parsed))
     } else {
         Some(Lyrics::Plain(value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subsonic_structured_lyrics_prefers_synced_entry_over_earlier_plain_entry() {
+        let entries = vec![
+            SubsonicStructuredLyric {
+                synced: false,
+                line: vec![SubsonicLyricLine {
+                    start: None,
+                    value: "Plain first".into(),
+                }],
+            },
+            SubsonicStructuredLyric {
+                synced: true,
+                line: vec![
+                    SubsonicLyricLine {
+                        start: Some(1000),
+                        value: "Synced one".into(),
+                    },
+                    SubsonicLyricLine {
+                        start: Some(2500),
+                        value: "Synced two".into(),
+                    },
+                ],
+            },
+        ];
+        let Lyrics::Synced(lines) =
+            select_subsonic_structured_lyrics(entries).expect("synced lyrics")
+        else {
+            panic!("expected synced lyrics");
+        };
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Synced one");
+        assert!((lines[1].start_time - 2.5).abs() < 1e-6);
     }
 }

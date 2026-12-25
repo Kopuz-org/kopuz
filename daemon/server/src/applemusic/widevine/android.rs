@@ -302,25 +302,6 @@ fn jni_close_media_drm(java_drm: jni::objects::GlobalRef) {
 unsafe impl Send for DrmSession {}
 
 impl DrmSession {
-    /// Open a Widevine session and build a licence challenge for `pssh_box`.
-    ///
-    /// Tries L3 software security first so ordinary software AAC decoders can
-    /// always use the keys; if the device has no L3 certificate and refuses to
-    /// provision one (common on L1-provisioned devices), falls back to the
-    /// device's default security level.
-    pub fn open_and_challenge(pssh_box: &[u8]) -> Result<ChallengeOutcome, String> {
-        match Self::open_and_challenge_with_level(pssh_box, true) {
-            Ok(outcome) => Ok(outcome),
-            Err(l3_err) => {
-                tracing::warn!(
-                    error = %l3_err,
-                    "am.mediadrm: L3 session failed, retrying with device default security level"
-                );
-                Self::open_and_challenge_with_level(pssh_box, false)
-            }
-        }
-    }
-
     pub fn open_and_challenge_with_level(
         pssh_box: &[u8],
         force_l3: bool,

@@ -7,5 +7,4 @@ pub mod listenbrainz;
 pub mod musicbrainz;
 pub mod queue;
 
-pub use audioscrobbler::{NowPlaying, Scrobble, TrackMetadata};
 pub use db::ScrobbleService;

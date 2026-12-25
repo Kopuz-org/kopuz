@@ -47,7 +47,7 @@ where
         && !v.trim().is_empty()
     {
         tracing::info!("$KOPUZ_BROWSER_COMMAND used to override browser command");
-        BrowserBin::CommandLine(v)
+        BrowserBin::from_command_line(&v)
     } else {
         let error = if in_flatpak() {
             format!(

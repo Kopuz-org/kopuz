@@ -35,13 +35,37 @@ pub fn set_minter(
     MINTER.set(tx)
 }
 
-/// True once the minter is registered.
+/// True when PO-token minting is available on this platform (either already
+/// registered, or backed by the embedded V8 runtime that starts lazily).
 pub fn is_available() -> bool {
-    MINTER.get().is_some()
+    if MINTER.get().is_some() {
+        return true;
+    }
+    #[cfg(not(any(
+        target_os = "android",
+        all(target_os = "windows", target_arch = "aarch64")
+    )))]
+    {
+        !SPAWN_FAILED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(any(
+        target_os = "android",
+        all(target_os = "windows", target_arch = "aarch64")
+    ))]
+    {
+        false
+    }
 }
 
-/// Spawn the BotGuard runtime thread once. The channel is registered before the
-/// (slow) V8 boot so racing callers can enqueue immediately. No-op on targets without embedded V8.
+#[cfg(not(any(
+    target_os = "android",
+    all(target_os = "windows", target_arch = "aarch64")
+)))]
+static SPAWN_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Spawn the BotGuard runtime thread once. Only registers the minter channel
+/// after the thread starts so a spawn failure never leaves a dead channel in
+/// `MINTER`. No-op on targets without embedded V8.
 #[cfg(not(any(
     target_os = "android",
     all(target_os = "windows", target_arch = "aarch64")
@@ -52,12 +76,17 @@ pub fn ensure_started() {
     START.call_once(|| {
         crate::ytmusic::ensure_v8_platform();
         let (tx, rx) = mpsc::unbounded_channel::<MintRequest>();
-        let _ = set_minter(tx);
-        if let Err(e) = std::thread::Builder::new()
+        match std::thread::Builder::new()
             .name("botguard".into())
             .spawn(move || runtime::run(rx))
         {
-            tracing::error!(error = %e, "failed to spawn BotGuard runtime thread");
+            Ok(_) => {
+                let _ = set_minter(tx);
+            }
+            Err(e) => {
+                SPAWN_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+                tracing::error!(error = %e, "failed to spawn BotGuard runtime thread");
+            }
         }
     });
 }
@@ -76,6 +105,11 @@ pub fn ensure_started() {}
     ))
 ))]
 mod tests {
+
+    #[test]
+    fn desktop_reports_available_before_first_mint() {
+        assert!(super::is_available());
+    }
 
     #[tokio::test]
     #[ignore = "hits live YouTube BotGuard"]

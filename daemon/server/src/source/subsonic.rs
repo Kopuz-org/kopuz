@@ -27,7 +27,7 @@ use super::{
     AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, Check, CheckStep, FavoritesSync,
     LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed, PlaylistDetails, PlaylistMeta,
     PlaylistOps, RadioPage, RadioSeeds, RadioStation, ReleaseKind, RemoteAlbum, RemotePlayQueue,
-    RemotePlayRecord, SourceError, StreamInfo, mirror_added, mirror_created, parse_iso8601_unix,
+    RemotePlayRecord, SourceError, StreamInfo, mirror_added, mirror_created,
 };
 
 /// How many neighbours a radio start asks for.
@@ -234,7 +234,7 @@ fn song_play_record(song: &SubsonicSong) -> Option<RemotePlayRecord> {
     Some(RemotePlayRecord {
         track_key: song.id.clone(),
         count: u64::from(count),
-        last_played_at: song.played.as_deref().and_then(parse_iso8601_unix),
+        last_played_at: song.last_played(),
     })
 }
 
@@ -399,54 +399,88 @@ fn plain_biography(html: &str) -> String {
 
 impl SubsonicSource {
     /// Songs like the seeds', blended by rank and without the seeds themselves.
-    async fn mix_of(&self, ids: &[String]) -> RadioPage {
+    async fn mix_of(&self, ids: &[String]) -> Result<RadioPage, SourceError> {
         let excluded: HashSet<String> = ids.iter().cloned().collect();
         let per_seed = SIMILAR_SONGS_COUNT.div_ceil(MIX_SEEDS);
 
         let mut bases = Vec::new();
         let mut lists = Vec::new();
+        let mut any_ok = false;
+        let mut first_err: Option<SourceError> = None;
         for seed in spread(ids, MIX_SEEDS) {
             match self.client.get_similar_songs(seed, per_seed).await {
                 Ok(similar) => {
+                    any_ok = true;
                     bases.push(similar.basis);
                     lists.push(similar.songs);
                 }
-                Err(e) => tracing::debug!("mix seed {seed} failed: {e}"),
+                Err(SourceError::Auth) => return Err(SourceError::Auth),
+                Err(e) => {
+                    tracing::debug!("mix seed {seed} failed: {e}");
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
             }
         }
+        if !any_ok && let Some(err) = first_err {
+            return Err(err);
+        }
 
-        RadioPage {
+        Ok(RadioPage {
             tracks: blend(&excluded, lists, SIMILAR_SONGS_COUNT)
                 .into_iter()
                 .map(|song| self.track(song))
                 .collect(),
             more: None,
             basis: strongest(bases),
-        }
+        })
     }
 
     /// The songs of each album, which a mix seeds from; an album that cannot be read is skipped.
-    async fn album_song_ids(&self, album_refs: &[String]) -> Vec<String> {
+    async fn album_song_ids(&self, album_refs: &[String]) -> Result<Vec<String>, SourceError> {
         let mut ids = Vec::new();
+        let mut any_ok = false;
+        let mut first_err: Option<SourceError> = None;
         for stored in album_refs {
             let id = album_item_id(stored);
-            let songs = self.client.get_album_songs(id).await.unwrap_or_else(|e| {
-                tracing::debug!("mix album {id} failed: {e}");
-                Vec::new()
-            });
-            ids.extend(songs.into_iter().map(|song| song.id));
+            match self.client.get_album_songs(id).await {
+                Ok(songs) => {
+                    any_ok = true;
+                    ids.extend(songs.into_iter().map(|song| song.id));
+                }
+                Err(SourceError::Auth) => return Err(SourceError::Auth),
+                Err(e) => {
+                    tracing::debug!("mix album {id} failed: {e}");
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
         }
-        ids
+        if !any_ok && let Some(err) = first_err {
+            return Err(err);
+        }
+        Ok(ids)
     }
 
     /// Songs from a few of each artist's albums, spread over the discography.
-    async fn artist_song_ids(&self, artist_ids: &[String]) -> Vec<String> {
+    async fn artist_song_ids(&self, artist_ids: &[String]) -> Result<Vec<String>, SourceError> {
         let mut ids = Vec::new();
+        let mut any_ok = false;
+        let mut first_err: Option<SourceError> = None;
         for artist_id in artist_ids {
             let albums = match self.client.get_artist_albums(artist_id).await {
-                Ok(albums) => albums,
+                Ok(albums) => {
+                    any_ok = true;
+                    albums
+                }
+                Err(SourceError::Auth) => return Err(SourceError::Auth),
                 Err(e) => {
                     tracing::debug!("mix artist {artist_id} failed: {e}");
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
                     continue;
                 }
             };
@@ -454,9 +488,12 @@ impl SubsonicSource {
                 .into_iter()
                 .map(|album| album.id.clone())
                 .collect();
-            ids.extend(self.album_song_ids(&album_refs).await);
+            ids.extend(self.album_song_ids(&album_refs).await?);
         }
-        ids
+        if !any_ok && let Some(err) = first_err {
+            return Err(err);
+        }
+        Ok(ids)
     }
 }
 
@@ -839,7 +876,10 @@ impl MediaSource for SubsonicSource {
             name: detail.name,
             subscribers: None,
             monthly_listeners: None,
-            description: info.and_then(|i| i.biography),
+            description: info
+                .and_then(|i| i.biography)
+                .map(|bio| plain_biography(&bio))
+                .filter(|bio| !bio.is_empty()),
             banner_thumbnail,
             shuffle_ref: None,
             mix_ref: None,
@@ -863,6 +903,19 @@ impl MediaSource for SubsonicSource {
             self.client.get_genres(),
         );
 
+        let mut any_ok = false;
+        let mut first_err: Option<SourceError> = None;
+        let mut record_err = |err: SourceError| -> Result<(), SourceError> {
+            if matches!(err, SourceError::Auth) {
+                return Err(SourceError::Auth);
+            }
+            tracing::debug!(%err, "Subsonic discover shelf failed");
+            if first_err.is_none() {
+                first_err = Some(err);
+            }
+            Ok(())
+        };
+
         let mut shelves = Vec::new();
         for (title, list) in [
             ("Recently added", newest),
@@ -871,45 +924,58 @@ impl MediaSource for SubsonicSource {
             ("Highest rated", highest),
             ("Rediscover", random),
         ] {
-            if let Ok(albums) = list
-                && !albums.is_empty()
-            {
-                shelves.push(DiscoverShelf {
-                    title: title.to_string(),
-                    strapline: None,
-                    more: None,
-                    items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
-                    layout: ShelfLayout::Carousel,
-                    continuation: None,
-                    search_filter: None,
-                });
+            match list {
+                Ok(albums) => {
+                    any_ok = true;
+                    if !albums.is_empty() {
+                        shelves.push(DiscoverShelf {
+                            title: title.to_string(),
+                            strapline: None,
+                            more: None,
+                            items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
+                            layout: ShelfLayout::Carousel,
+                            continuation: None,
+                            search_filter: None,
+                        });
+                    }
+                }
+                Err(err) => record_err(err)?,
             }
         }
 
-        if let Ok(mut genres) = genres {
-            genres
-                .retain(|g| !g.value.trim().is_empty() && (g.song_count > 0 || g.album_count > 0));
-            genres.sort_by_key(|b| std::cmp::Reverse(b.song_count));
-            genres.truncate(24);
-            if !genres.is_empty() {
-                shelves.push(DiscoverShelf {
-                    title: "Genres".to_string(),
-                    strapline: None,
-                    more: None,
-                    items: genres
-                        .into_iter()
-                        .map(|genre| DiscoverItem::Mood {
-                            browse_id: format!("{GENRE_PAGE_PREFIX}{}", genre.value),
-                            title: genre.value,
-                            thumbnail: None,
-                            accent: None,
-                        })
-                        .collect(),
-                    layout: ShelfLayout::Carousel,
-                    continuation: None,
-                    search_filter: None,
+        match genres {
+            Ok(mut genres) => {
+                any_ok = true;
+                genres.retain(|g| {
+                    !g.value.trim().is_empty() && (g.song_count > 0 || g.album_count > 0)
                 });
+                genres.sort_by_key(|b| std::cmp::Reverse(b.song_count));
+                genres.truncate(24);
+                if !genres.is_empty() {
+                    shelves.push(DiscoverShelf {
+                        title: "Genres".to_string(),
+                        strapline: None,
+                        more: None,
+                        items: genres
+                            .into_iter()
+                            .map(|genre| DiscoverItem::Mood {
+                                browse_id: format!("{GENRE_PAGE_PREFIX}{}", genre.value),
+                                title: genre.value,
+                                thumbnail: None,
+                                accent: None,
+                            })
+                            .collect(),
+                        layout: ShelfLayout::Carousel,
+                        continuation: None,
+                        search_filter: None,
+                    });
+                }
             }
+            Err(err) => record_err(err)?,
+        }
+
+        if !any_ok && let Some(err) = first_err {
+            return Err(err);
         }
 
         Ok(DiscoverHome {
@@ -1109,23 +1175,25 @@ impl MediaSource for SubsonicSource {
             .as_deref()
             .map(plain_biography)
             .filter(|text| !text.is_empty());
-        if biography.is_none() {
-            return Ok(None);
-        }
-
         let image = [info.large_image_url, info.medium_image_url]
             .into_iter()
             .flatten()
             .find(|url| !url.is_empty());
+        let similar: Vec<ArtistCredit> = info
+            .similar_artist
+            .into_iter()
+            .map(|artist| ArtistCredit::linked(artist.name, artist.id))
+            .collect();
+        let link = info.last_fm_url.filter(|url| !url.is_empty());
+        if biography.is_none() && image.is_none() && similar.is_empty() && link.is_none() {
+            return Ok(None);
+        }
+
         Ok(Some(ArtistInfo {
             biography,
             image,
-            similar: info
-                .similar_artist
-                .into_iter()
-                .map(|artist| ArtistCredit::linked(artist.name, artist.id))
-                .collect(),
-            link: info.last_fm_url.filter(|url| !url.is_empty()),
+            similar,
+            link,
         }))
     }
 
@@ -1197,16 +1265,16 @@ impl MediaSource for SubsonicSource {
             .into_iter()
             .map(|song| song.id)
             .collect();
-        Ok(self.mix_of(&ids).await)
+        self.mix_of(&ids).await
     }
 
     async fn start_mix(&self, seed: MixSeed, refs: &[String]) -> Result<RadioPage, SourceError> {
         let ids = match seed {
             MixSeed::Tracks => refs.to_vec(),
-            MixSeed::Album => self.album_song_ids(refs).await,
-            MixSeed::Artist => self.artist_song_ids(refs).await,
+            MixSeed::Album => self.album_song_ids(refs).await?,
+            MixSeed::Artist => self.artist_song_ids(refs).await?,
         };
-        Ok(self.mix_of(&ids).await)
+        self.mix_of(&ids).await
     }
 
     async fn sonic_path(
@@ -1852,5 +1920,126 @@ mod tests {
                 && target.contains("submission=true")
                 && target.contains("time=1741964966000")
         }));
+    }
+
+    #[tokio::test]
+    async fn artist_strips_html_and_keeps_photo_when_bio_missing() {
+        let (url, _) = fake_subsonic(HashMap::from([
+            (
+                "/rest/getArtist.view",
+                subsonic_ok(serde_json::json!({
+                    "artist": { "id": "ar-1", "name": "Ada", "album": [] }
+                })),
+            ),
+            (
+                "/rest/getArtistInfo2.view",
+                subsonic_ok(serde_json::json!({
+                    "artistInfo2": {
+                        "biography": "Bio &amp; notes <a href=\"https://www.last.fm/music/Ada\">Read more on Last.fm</a>",
+                        "largeImageUrl": "https://img.example/ada.jpg",
+                        "similarArtist": [{ "id": "ar-2", "name": "Boris" }]
+                    }
+                })),
+            ),
+            (
+                "/rest/getTopSongs.view",
+                subsonic_ok(serde_json::json!({ "topSongs": { "song": [] } })),
+            ),
+        ]))
+        .await;
+        let source = source_for(&url).await;
+        let artist = source.fetch_artist("ar-1").await.expect("artist");
+        assert_eq!(artist.description.as_deref(), Some("Bio & notes"));
+
+        let (no_bio_url, _) = fake_subsonic(HashMap::from([(
+            "/rest/getArtistInfo2.view",
+            subsonic_ok(serde_json::json!({
+                "artistInfo2": {
+                    "biography": "",
+                    "largeImageUrl": "https://img.example/nobio.jpg",
+                    "similarArtist": [{ "id": "ar-2", "name": "Boris" }]
+                }
+            })),
+        )]))
+        .await;
+        let no_bio_source = source_for(&no_bio_url).await;
+        let info = no_bio_source
+            .fetch_artist_info("ar-1")
+            .await
+            .expect("artist info")
+            .expect("present without bio");
+        assert_eq!(info.biography, None);
+        assert_eq!(info.image.as_deref(), Some("https://img.example/nobio.jpg"));
+        assert_eq!(info.similar.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn extensions_404_is_cached_and_large_get_playlists_batch() {
+        let initial_entries: Vec<serde_json::Value> = (0..150)
+            .map(|i| serde_json::json!({ "id": format!("s-{i}"), "title": format!("Song {i}") }))
+            .collect();
+        let (url, seen) = fake_subsonic(HashMap::from([
+            (
+                "/rest/getOpenSubsonicExtensions.view",
+                (404, "Not Found".to_string()),
+            ),
+            (
+                "/rest/createPlaylist.view",
+                subsonic_ok(serde_json::json!({
+                    "playlist": { "id": "pl-big", "name": "Big" }
+                })),
+            ),
+            (
+                "/rest/getPlaylist.view",
+                subsonic_ok(serde_json::json!({
+                    "playlist": {
+                        "id": "pl-big",
+                        "name": "Big",
+                        "songCount": 150,
+                        "entry": initial_entries
+                    }
+                })),
+            ),
+            (
+                "/rest/updatePlaylist.view",
+                subsonic_ok(serde_json::json!({})),
+            ),
+        ]))
+        .await;
+        let client_a = SubsonicClient::new(&url, "alice", "pw");
+        let ext_a = client_a.extensions().await;
+        assert!(!ext_a.form_post);
+        // Second client against the same server reuses the cached 404 probe result.
+        let client_b = SubsonicClient::new(&url, "alice", "pw");
+        let ext_b = client_b.extensions().await;
+        assert!(!ext_b.form_post);
+
+        let ids: Vec<String> = (0..150).map(|i| format!("s-{i}")).collect();
+        let created_id = client_b
+            .create_playlist("Big", &ids)
+            .await
+            .expect("batched create");
+        assert_eq!(created_id, "pl-big");
+
+        let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        client_b
+            .reorder_playlist("pl-big", &id_refs, 150)
+            .await
+            .expect("batched reorder");
+
+        let requests = seen.lock().unwrap().clone();
+        let ext_probes = requests
+            .iter()
+            .filter(|(_, p, _)| p.starts_with("/rest/getOpenSubsonicExtensions.view"))
+            .count();
+        assert_eq!(ext_probes, 1, "HTTP 404 probe should be cached once");
+        assert!(
+            requests
+                .iter()
+                .filter(|(m, p, _)| m == "GET" && p.starts_with("/rest/updatePlaylist.view"))
+                .count()
+                >= 4,
+            "large GET create + reorder should batch into multiple requests"
+        );
     }
 }

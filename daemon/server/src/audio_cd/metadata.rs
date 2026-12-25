@@ -101,7 +101,6 @@ pub fn disc_id(disc: &Disc) -> Option<String> {
     )
 }
 
-static REQUESTS: Mutex<Option<tokio::time::Instant>> = Mutex::const_new(None);
 static CACHE: LazyLock<Mutex<HashMap<String, DiscMetadata>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -110,28 +109,14 @@ pub async fn lookup(disc: &Disc) -> Option<DiscMetadata> {
     if let Some(metadata) = CACHE.lock().await.get(&id).cloned() {
         return Some(metadata);
     }
-    let client = utils::http::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
-        .ok()?;
-    {
-        // Serialize request starts, including multiple drives inserted together.
-        let mut last = REQUESTS.lock().await;
-        if let Some(at) = *last {
-            tokio::time::sleep_until(at + Duration::from_millis(1100)).await;
-        }
-        *last = Some(tokio::time::Instant::now());
+    crate::musicbrainz::wait_rate_limit().await;
+    if utils::http::offline() {
+        return None;
     }
-    let mut response = client
+    let mut response = crate::musicbrainz::shared_client()
         .get(format!("https://musicbrainz.org/ws/2/discid/{id}"))
-        .header(
-            reqwest::header::USER_AGENT,
-            concat!(
-                "Kopuz/",
-                env!("CARGO_PKG_VERSION"),
-                " (https://github.com/Kopuz-org/kopuz)"
-            ),
-        )
+        .timeout(Duration::from_secs(8))
+        .header(reqwest::header::USER_AGENT, crate::musicbrainz::USER_AGENT)
         .query(&[
             ("fmt", "json"),
             ("inc", "recordings+artist-credits"),

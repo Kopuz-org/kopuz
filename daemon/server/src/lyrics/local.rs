@@ -1,6 +1,13 @@
 use super::{Lyrics, has_usable_line_timing, lrc::parse_lrc, lrc_has_usable_timing};
 
 pub(super) async fn fetch_local_lrc(audio_path: &str) -> Option<Lyrics> {
+    let path = audio_path.to_string();
+    tokio::task::spawn_blocking(move || read_local_lyrics_blocking(&path))
+        .await
+        .ok()?
+}
+
+fn read_local_lyrics_blocking(audio_path: &str) -> Option<Lyrics> {
     let content = read_local_lrc(audio_path).or_else(|| read_embedded_lyrics(audio_path))?;
     if content.trim().is_empty() {
         return None;

@@ -2,6 +2,8 @@
 
 pub mod stats;
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use config::{MusicService, ReplayGainInfo, StreamQuality};
@@ -12,6 +14,21 @@ use serde::de::DeserializeOwned;
 use tokio::sync::OnceCell;
 
 use crate::source::{MixBasis, SourceError};
+
+fn shared_http() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        utils::http::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|_| utils::http::client())
+    })
+}
+
+fn extension_cache() -> &'static Mutex<HashMap<String, OpenSubsonicExtensions>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, OpenSubsonicExtensions>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 const SUBSONIC_API_VERSION: &str = "1.16.1";
 const CLIENT_NAME: &str = "kopuz";
@@ -589,12 +606,8 @@ impl SubsonicClient {
             matches!(url.host_str(), Some("bandcamp.com" | "www.bandcamp.com"))
                 && url.path() == "/api/subsonic"
         });
-        let http = utils::http::builder()
-            .timeout(DEFAULT_TIMEOUT)
-            .build()
-            .unwrap_or_else(|_| utils::http::client());
         Self {
-            http,
+            http: shared_http().clone(),
             base_url: base_url.to_string(),
             bandcamp,
             username: username.to_string(),
@@ -645,10 +658,15 @@ impl SubsonicClient {
             form_post: false,
             index_based_queue: false,
         };
-        let probe = self
+        let probe: Result<&OpenSubsonicExtensions, SourceError> = self
             .extensions
             .get_or_try_init(|| async {
-                match self
+                if let Ok(cache) = extension_cache().lock()
+                    && let Some(cached) = cache.get(&self.base_url)
+                {
+                    return Ok(cached.clone());
+                }
+                let resolved = match self
                     .call::<GetOpenSubsonicExtensionsData>(
                         "getOpenSubsonicExtensions.view",
                         Vec::new(),
@@ -656,12 +674,19 @@ impl SubsonicClient {
                     .await
                 {
                     Ok(data) => Ok(parse_extensions(&data.open_subsonic_extensions)),
-                    // The server answered that it has no such call: it has no extensions either.
-                    Err(SourceError::Backend(message)) if message.starts_with(ENVELOPE_FAILED) => {
+                    // Plain Subsonic servers reject the endpoint with an API envelope error
+                    // or HTTP 404/405/501 — cache "no extensions" so we stop re-probing.
+                    Err(SourceError::Backend(message))
+                        if is_missing_extensions_endpoint(&message) =>
+                    {
                         Ok(OpenSubsonicExtensions::default())
                     }
                     Err(e) => Err(e),
+                }?;
+                if let Ok(mut cache) = extension_cache().lock() {
+                    cache.insert(self.base_url.clone(), resolved.clone());
                 }
+                Ok(resolved)
             })
             .await;
         match probe {
@@ -979,12 +1004,19 @@ impl SubsonicClient {
         name: &str,
         item_ids: &[String],
     ) -> Result<String, SourceError> {
+        let form_post = self.extensions().await.form_post;
+        let use_post = form_post && item_ids.len() > 20;
+        let (initial, rest) = if !use_post && item_ids.len() > PLAYLIST_ADD_BATCH {
+            item_ids.split_at(PLAYLIST_ADD_BATCH)
+        } else {
+            (item_ids, &[][..])
+        };
+
         let mut params = vec![("name".to_string(), name.to_string())];
-        for item_id in item_ids {
+        for item_id in initial {
             params.push(("songId".to_string(), item_id.clone()));
         }
 
-        let use_post = self.extensions().await.form_post && item_ids.len() > 20;
         let data = self
             .call_with_method::<PlaylistCreationData>(
                 "createPlaylist.view",
@@ -993,12 +1025,24 @@ impl SubsonicClient {
                 use_post,
             )
             .await?;
-        if let Some(playlist) = data.playlist {
-            return Ok(playlist.id);
+        let Some(playlist) = data.playlist else {
+            return Err(SourceError::Backend(
+                "Subsonic createPlaylist did not return a playlist id".to_string(),
+            ));
+        };
+        if !rest.is_empty()
+            && let Err(err) = self.add_to_playlist(&playlist.id, rest).await
+        {
+            if let Err(cleanup_err) = self.delete_playlist(&playlist.id).await {
+                tracing::warn!(
+                    playlist_id = %playlist.id,
+                    %cleanup_err,
+                    "failed to remove partially created Subsonic playlist"
+                );
+            }
+            return Err(err);
         }
-        Err(SourceError::Backend(
-            "Subsonic createPlaylist did not return a playlist id".to_string(),
-        ))
+        Ok(playlist.id)
     }
 
     pub async fn update_playlist_details(
@@ -1073,12 +1117,101 @@ impl SubsonicClient {
         .map(|_| ())
     }
 
+    async fn remove_playlist_index_range(
+        &self,
+        playlist_id: &str,
+        start_index: usize,
+        end_index: usize,
+    ) -> Result<(), SourceError> {
+        // Remove tail batches first so earlier indices never shift mid-loop.
+        for start in (start_index..end_index).step_by(PLAYLIST_ADD_BATCH).rev() {
+            let end = (start + PLAYLIST_ADD_BATCH).min(end_index);
+            let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
+            for i in start..end {
+                params.push(("songIndexToRemove".to_string(), i.to_string()));
+            }
+            self.call_with_method::<EmptyData>(
+                "updatePlaylist.view",
+                params,
+                DEFAULT_TIMEOUT,
+                false,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     pub async fn reorder_playlist(
         &self,
         playlist_id: &str,
         ordered_song_ids: &[&str],
         total_tracks: usize,
     ) -> Result<(), SourceError> {
+        let use_post = self.extensions().await.form_post;
+        if !use_post && total_tracks + ordered_song_ids.len() > PLAYLIST_ADD_BATCH {
+            // Query the authoritative remote entry count first so retries after
+            // a partial removal failure or concurrent server edit always use
+            // the true prefix boundary and converge cleanly to `ordered_song_ids`.
+            let remote_total = self.get_playlist_entries(playlist_id).await?.len();
+            // Append all replacement entries BEFORE removing the old prefix so
+            // a network failure mid-reorder can never leave the playlist empty.
+            let mut appended = 0usize;
+            for chunk in ordered_song_ids.chunks(PLAYLIST_ADD_BATCH) {
+                let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
+                for id in chunk {
+                    params.push(("songIdToAdd".to_string(), (*id).to_string()));
+                }
+                if let Err(err) = self
+                    .call_with_method::<EmptyData>(
+                        "updatePlaylist.view",
+                        params,
+                        DEFAULT_TIMEOUT,
+                        false,
+                    )
+                    .await
+                {
+                    if appended > 0
+                        && let Err(rollback_err) = self
+                            .remove_playlist_index_range(
+                                playlist_id,
+                                remote_total,
+                                remote_total + appended,
+                            )
+                            .await
+                    {
+                        tracing::warn!(
+                            playlist_id,
+                            %rollback_err,
+                            "failed to roll back appended entries after Subsonic reorder error"
+                        );
+                    }
+                    return Err(err);
+                }
+                appended += chunk.len();
+            }
+            if let Err(err) = self
+                .remove_playlist_index_range(playlist_id, 0, remote_total)
+                .await
+            {
+                // Best-effort undo of the appended tail if nothing from the old
+                // prefix was removed yet; even if this also fails, the next
+                // retry re-reads `remote_total` via `get_playlist` and cleans up.
+                if let Ok(current) = self.get_playlist_entries(playlist_id).await
+                    && current.len() == remote_total + appended
+                {
+                    let _ = self
+                        .remove_playlist_index_range(
+                            playlist_id,
+                            remote_total,
+                            remote_total + appended,
+                        )
+                        .await;
+                }
+                return Err(err);
+            }
+            return Ok(());
+        }
+
         let mut params: Vec<(String, String)> =
             vec![("playlistId".to_string(), playlist_id.to_string())];
         for i in 0..total_tracks {
@@ -1087,7 +1220,6 @@ impl SubsonicClient {
         for id in ordered_song_ids {
             params.push(("songIdToAdd".to_string(), (*id).to_string()));
         }
-        let use_post = self.extensions().await.form_post;
         self.call_with_method::<EmptyData>("updatePlaylist.view", params, DEFAULT_TIMEOUT, use_post)
             .await
             .map(|_| ())
@@ -1268,16 +1400,6 @@ impl SubsonicClient {
         Ok(data.user)
     }
 
-    pub async fn jukebox_status(&self) -> Result<SubsonicJukeboxStatus, SourceError> {
-        let data = self
-            .call::<JukeboxStatusData>(
-                "jukeboxControl.view",
-                vec![("action".to_string(), "status".to_string())],
-            )
-            .await?;
-        Ok(data.jukebox_status)
-    }
-
     pub async fn jukebox_get(&self) -> Result<SubsonicJukeboxPlaylist, SourceError> {
         let data = self
             .call::<JukeboxPlaylistData>(
@@ -1404,6 +1526,9 @@ impl SubsonicClient {
         timeout: Duration,
         use_post: bool,
     ) -> Result<SubsonicResponse<T>, SourceError> {
+        if utils::http::offline() && !is_local_base_url(&self.base_url) {
+            return Err(SourceError::Connectivity);
+        }
         let mut params = self.auth_params();
         params.append(&mut extra_params);
 
@@ -1432,6 +1557,13 @@ impl SubsonicClient {
     }
 }
 
+fn is_local_base_url(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(utils::http::local_host))
+        .unwrap_or(false)
+}
+
 fn parse_extensions(list: &[OpenSubsonicExtension]) -> OpenSubsonicExtensions {
     let has = |name: &str| list.iter().any(|ext| ext.name == name);
     OpenSubsonicExtensions {
@@ -1455,6 +1587,13 @@ fn unwrap_response<T>(parsed: SubsonicEnvelope<T>) -> Result<SubsonicResponse<T>
 
 /// How an error the server answered with begins, as opposed to a request that got no answer.
 const ENVELOPE_FAILED: &str = "Subsonic request failed (";
+
+fn is_missing_extensions_endpoint(message: &str) -> bool {
+    message.starts_with(ENVELOPE_FAILED)
+        || message.contains(" 404")
+        || message.contains(" 405")
+        || message.contains(" 501")
+}
 
 /// 40 is wrong credentials, 44 an invalid API key (OpenSubsonic) and 50 an account not allowed to do it.
 fn envelope_error(code: i32, message: &str) -> SourceError {
@@ -1584,6 +1723,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unwrap_response(parsed).err(), Some(SourceError::Auth));
+    }
+
+    #[test]
+    fn missing_extensions_endpoint_detects_envelope_and_http_404_501() {
+        assert!(is_missing_extensions_endpoint(
+            "Subsonic request failed (0): unknown endpoint"
+        ));
+        assert!(is_missing_extensions_endpoint(
+            "Subsonic request failed: 404 Not Found"
+        ));
+        assert!(is_missing_extensions_endpoint(
+            "Subsonic request failed: 501 Not Implemented"
+        ));
+        assert!(!is_missing_extensions_endpoint(
+            "Subsonic request failed: 503 Service Unavailable"
+        ));
     }
 
     fn parse<T: DeserializeOwned + Default>(body: serde_json::Value) -> T {
@@ -1797,5 +1952,192 @@ mod tests {
         assert_eq!(gain.album_gain_db, Some(-4.2));
         assert_eq!(gain.track_peak, Some(0.95));
         assert_eq!(gain.album_peak, Some(1.0));
+    }
+
+    #[tokio::test]
+    async fn reorder_playlist_without_form_post_appends_before_removing_and_rolls_back_on_error() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn serve_requests(
+            initial_songs: Vec<String>,
+            fail_on_update_call: Option<usize>,
+        ) -> (
+            String,
+            Arc<Mutex<Vec<String>>>,
+            Arc<Mutex<Vec<String>>>,
+            tokio::task::JoinHandle<()>,
+        ) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            let recorded = Arc::new(Mutex::new(Vec::<String>::new()));
+            let playlist = Arc::new(Mutex::new(initial_songs));
+            let recorded_clone = recorded.clone();
+            let playlist_clone = playlist.clone();
+            let handle = tokio::spawn(async move {
+                let mut update_calls = 0usize;
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let mut buf = vec![0u8; 16384];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or_default().to_string();
+                    let path = first_line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .to_string();
+                    recorded_clone.lock().unwrap().push(path.clone());
+
+                    let (status, body) = if path.contains("getOpenSubsonicExtensions") {
+                        ("404 Not Found", "not found".to_string())
+                    } else if path.contains("getPlaylist.view") {
+                        let entries: Vec<serde_json::Value> = playlist_clone
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .map(|id| serde_json::json!({ "id": id, "title": id }))
+                            .collect();
+                        let json = serde_json::json!({
+                            "subsonic-response": {
+                                "status": "ok",
+                                "version": "1.16.1",
+                                "playlist": {
+                                    "id": "pl-1",
+                                    "name": "Test",
+                                    "songCount": entries.len(),
+                                    "entry": entries
+                                }
+                            }
+                        });
+                        ("200 OK", json.to_string())
+                    } else if path.contains("updatePlaylist.view") {
+                        update_calls += 1;
+                        if fail_on_update_call == Some(update_calls) {
+                            ("500 Internal Server Error", "boom".to_string())
+                        } else {
+                            if let Ok(parsed) = reqwest::Url::parse(&format!("http://h{path}")) {
+                                let mut pl = playlist_clone.lock().unwrap();
+                                let mut removes: Vec<usize> = parsed
+                                    .query_pairs()
+                                    .filter(|(k, _)| k == "songIndexToRemove")
+                                    .filter_map(|(_, v)| v.parse::<usize>().ok())
+                                    .collect();
+                                removes.sort_unstable_by(|a, b| b.cmp(a));
+                                for idx in removes {
+                                    if idx < pl.len() {
+                                        pl.remove(idx);
+                                    }
+                                }
+                                for (k, v) in parsed.query_pairs() {
+                                    if k == "songIdToAdd" {
+                                        pl.push(v.into_owned());
+                                    }
+                                }
+                            }
+                            (
+                                "200 OK",
+                                r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#
+                                    .to_string(),
+                            )
+                        }
+                    } else {
+                        (
+                            "200 OK",
+                            r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#
+                                .to_string(),
+                        )
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                }
+            });
+            (format!("http://{addr}"), recorded, playlist, handle)
+        }
+
+        let initial_60: Vec<String> = (0..60).map(|i| format!("orig{i}")).collect();
+
+        // Case 1: Happy path with 60 tracks (total + ordered = 120 > PLAYLIST_ADD_BATCH).
+        // Must append new entries BEFORE removing 0..60.
+        let (base_url, recorded, playlist, server) = serve_requests(initial_60.clone(), None).await;
+        let client = SubsonicClient::new(&base_url, "alice", "pw");
+        let ids: Vec<String> = (0..60).map(|i| format!("s{i}")).collect();
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        client
+            .reorder_playlist("pl-1", &refs, 60)
+            .await
+            .expect("batched reorder succeeds");
+        server.abort();
+        assert_eq!(*playlist.lock().unwrap(), ids);
+        let updates: Vec<String> = recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.contains("updatePlaylist.view"))
+            .cloned()
+            .collect();
+        assert_eq!(updates.len(), 2);
+        assert!(
+            updates[0].contains("songIdToAdd=") && !updates[0].contains("songIndexToRemove="),
+            "first request must append new songs: {}",
+            updates[0]
+        );
+        assert!(
+            updates[1].contains("songIndexToRemove=") && !updates[1].contains("songIdToAdd="),
+            "second request must remove old prefix: {}",
+            updates[1]
+        );
+
+        // Case 2: Second append batch fails (120 new tracks -> 2 append batches).
+        // Must roll back appended indices 60..160 and preserve original 0..60.
+        let (base_url, recorded, playlist, server) =
+            serve_requests(initial_60.clone(), Some(2)).await;
+        let client = SubsonicClient::new(&base_url, "alice", "pw");
+        let many_ids: Vec<String> = (0..120).map(|i| format!("m{i}")).collect();
+        let many_refs: Vec<&str> = many_ids.iter().map(String::as_str).collect();
+        assert!(
+            client
+                .reorder_playlist("pl-1", &many_refs, 60)
+                .await
+                .is_err()
+        );
+        server.abort();
+        assert_eq!(*playlist.lock().unwrap(), initial_60);
+        let updates: Vec<String> = recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.contains("updatePlaylist.view"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            updates.len(),
+            3,
+            "add batch 1, failed add batch 2, rollback"
+        );
+        assert!(updates[2].contains("songIndexToRemove=60"));
+        assert!(!updates[2].contains("songIndexToRemove=0&"));
+
+        // Case 3: Prefix removal fails on call #2; rollback restores original 60,
+        // and a subsequent retry converges cleanly to the exact 60 requested songs.
+        let (base_url, _recorded, playlist, server) =
+            serve_requests(initial_60.clone(), Some(2)).await;
+        let client = SubsonicClient::new(&base_url, "alice", "pw");
+        assert!(client.reorder_playlist("pl-1", &refs, 60).await.is_err());
+        assert_eq!(
+            *playlist.lock().unwrap(),
+            initial_60,
+            "failed prefix removal rolls back appended entries"
+        );
+        client
+            .reorder_playlist("pl-1", &refs, 60)
+            .await
+            .expect("retry converges cleanly");
+        server.abort();
+        assert_eq!(*playlist.lock().unwrap(), ids);
     }
 }

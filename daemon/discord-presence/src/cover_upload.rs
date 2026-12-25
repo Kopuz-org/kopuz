@@ -1,13 +1,16 @@
 //! A cover Discord cannot reach on its own -- a local file's embedded picture,
-//! or one a Subsonic server serves only to signed
-//! requests -- put on a temporary image host, since Discord shows only images
-//! a public URL serves.
+//! folder art, or one a private media server serves only to signed requests --
+//! put on a temporary image host, since Discord shows only images a public URL
+//! serves.
 
+use std::fmt::Write as _;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::cover_art::USER_AGENT;
 
@@ -19,34 +22,75 @@ const UPLOAD_META_KIND: &str = "discord_uploaded_cover";
 /// Litterbox keeps an upload for a day and Uguu for three hours, so one is
 /// reused for less than the shorter of the two.
 const REUSE_FOR_SECS: u64 = 2 * 60 * 60;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The cover's public URL, uploaded now or reused from a recent upload; `None`
-/// when the file carries no picture or no host took it.
-pub async fn uploaded_cover_url(path: &Path) -> Option<String> {
-    let key = cache_key(path)?;
-    if let Some(url) = recent_upload(&key).await {
-        return Some(url);
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn http_client() -> Option<&'static reqwest::Client> {
+    if let Some(client) = HTTP_CLIENT.get() {
+        return Some(client);
     }
+    let client = utils::http::builder()
+        .user_agent(USER_AGENT)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(UPLOAD_TIMEOUT)
+        .build()
+        .ok()?;
+    Some(HTTP_CLIENT.get_or_init(|| client))
+}
+
+/// Content-addressed cache key for shrunk JPEG bytes so tracks sharing the same
+/// album cover reuse a single upload instead of re-uploading per audio file.
+fn content_cache_key(jpeg: &[u8]) -> String {
+    let digest = Sha256::digest(jpeg);
+    let mut key = String::with_capacity("sha256|".len() + digest.len() * 2);
+    key.push_str("sha256|");
+    for byte in digest {
+        let _ = write!(key, "{byte:02x}");
+    }
+    key
+}
+
+/// The cover's public URL for a local audio file's embedded picture, uploaded
+/// now or reused from a recent upload of identical cover bytes; `None` when the
+/// file carries no picture or no host took it.
+pub async fn uploaded_cover_url(path: &Path) -> Option<String> {
     let owned: PathBuf = path.to_path_buf();
     let jpeg = tokio::task::spawn_blocking(move || {
         shrunk_jpeg(&reader::metadata::embedded_cover_bytes(&owned)?)
     })
     .await
     .ok()??;
-    upload_and_remember(&key, jpeg).await
+    upload_or_reuse_jpeg(jpeg).await
 }
 
-/// The public URL of a cover whose bytes the caller already fetched (from a
-/// media server, say), uploaded now or reused from a recent upload. `cover_key`
-/// names the picture stably -- never a signed URL, whose salt changes per call.
-pub async fn uploaded_cover_url_for_bytes(cover_key: &str, bytes: Vec<u8>) -> Option<String> {
-    let key = format!("remote|{cover_key}");
-    if let Some(url) = recent_upload(&key).await {
-        return Some(url);
-    }
+/// The cover's public URL for a local image file (e.g. album folder art or a
+/// cached Nextcloud cover), uploaded now or reused from a recent upload of
+/// identical cover bytes.
+pub async fn uploaded_cover_url_from_image_file(path: &Path) -> Option<String> {
+    let bytes = tokio::fs::read(path).await.ok()?;
     let jpeg = tokio::task::spawn_blocking(move || shrunk_jpeg(&bytes))
         .await
         .ok()??;
+    upload_or_reuse_jpeg(jpeg).await
+}
+
+/// The public URL of a cover whose bytes the caller already fetched (from a
+/// media server, say), uploaded now or reused from a recent upload of identical
+/// cover bytes.
+pub async fn uploaded_cover_url_for_bytes(_cover_key: &str, bytes: Vec<u8>) -> Option<String> {
+    let jpeg = tokio::task::spawn_blocking(move || shrunk_jpeg(&bytes))
+        .await
+        .ok()??;
+    upload_or_reuse_jpeg(jpeg).await
+}
+
+async fn upload_or_reuse_jpeg(jpeg: Vec<u8>) -> Option<String> {
+    let key = content_cache_key(&jpeg);
+    if let Some(url) = recent_upload(&key).await {
+        return Some(url);
+    }
     upload_and_remember(&key, jpeg).await
 }
 
@@ -62,18 +106,6 @@ async fn upload_and_remember(key: &str, jpeg: Vec<u8>) -> Option<String> {
             .await;
     }
     Some(url)
-}
-
-/// The file and its modification time, so a retagged cover is uploaded again.
-fn cache_key(path: &Path) -> Option<String> {
-    let modified = std::fs::metadata(path)
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs();
-    Some(format!("{}|{modified}", path.display()))
 }
 
 async fn recent_upload(key: &str) -> Option<String> {
@@ -105,16 +137,12 @@ fn shrunk_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 async fn upload(jpeg: Vec<u8>) -> Option<String> {
-    let client = utils::http::builder()
-        .user_agent(USER_AGENT)
-        .timeout(Duration::from_secs(20))
-        .build()
-        .ok()?;
-    match litterbox(&client, jpeg.clone()).await {
+    let client = http_client()?;
+    match litterbox(client, jpeg.clone()).await {
         Ok(url) => return Some(url),
         Err(error) => tracing::debug!(%error, "Litterbox did not take the cover"),
     }
-    match uguu(&client, jpeg).await {
+    match uguu(client, jpeg).await {
         Ok(url) => Some(url),
         Err(error) => {
             tracing::warn!(%error, "no image host took the cover for Discord");
@@ -212,5 +240,15 @@ mod tests {
         assert!(public_url("https://litter.catbox.moe/abc.jpg").is_ok());
         assert!(public_url("Error: file too big").is_err());
         assert!(public_url("http://plain.example/a.jpg").is_err());
+    }
+
+    #[test]
+    fn content_cache_key_hashes_bytes_deterministically() {
+        let a = content_cache_key(b"same-cover-jpeg");
+        let b = content_cache_key(b"same-cover-jpeg");
+        let c = content_cache_key(b"different-cover-jpeg");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert!(a.starts_with("sha256|"));
     }
 }

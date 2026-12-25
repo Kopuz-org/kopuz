@@ -70,6 +70,13 @@ pub trait MediaSource: Send + Sync {
         false
     }
 
+    /// Whether this source backs favorites with a remote server rather than
+    /// local SQLite alone. Returning `false` skips periodic remote validation
+    /// and push/pull reconciliation.
+    fn has_remote_favorites(&self) -> bool {
+        true
+    }
+
     /// Append refs to an existing playlist. Local writes the DB; a server calls
     /// the remote and mirrors what landed into the DB cache. Returns the refs
     /// that landed.
@@ -489,19 +496,6 @@ pub trait MediaSource: Send + Sync {
         Err(SourceError::unsupported("album by ref"))
     }
 
-    /// One page of a remote playlist: `cursor = None` for the first page, then
-    /// the returned cursor for each next (`None` once exhausted). Lets a UI loop
-    /// stream a long playlist (play page 1 instantly, queue the rest) without a
-    /// non-`Send` callback. Default unsupported; only catalog remotes (YT)
-    /// override. Cross-page dedup is the caller's job.
-    async fn fetch_playlist_page(
-        &self,
-        _playlist_id: &str,
-        _cursor: Option<String>,
-    ) -> Result<(Vec<reader::Track>, Option<String>), SourceError> {
-        Err(SourceError::unsupported("playlist paging"))
-    }
-
     /// A remote artist profile (banner, top songs, albums, related) by channel
     /// id. Default unsupported; only catalog remotes (YT) override.
     async fn fetch_artist(
@@ -691,12 +685,6 @@ pub trait MediaSource: Send + Sync {
         Ok(false)
     }
 
-    /// Keep the remote session warm (periodic ping). Default no-op; only remotes
-    /// with sessions (Jellyfin) override.
-    async fn keepalive(&self) -> Result<(), SourceError> {
-        Ok(())
-    }
-
     /// Report playback start of `item_id` to the remote's session API. Default
     /// no-op; only session remotes (Jellyfin) override.
     async fn report_playback_start(&self, _item_id: &str) -> Result<(), SourceError> {
@@ -744,18 +732,6 @@ pub trait MediaSource: Send + Sync {
     ) -> Result<(), SourceError> {
         self.db()
             .remove_playlist_entry(self.source(), playlist_id, index)
-            .await
-            .map_err(SourceError::from)
-    }
-
-    /// Remove refs from one playlist. DB-cache op.
-    async fn remove_playlist_tracks(
-        &self,
-        playlist_id: &str,
-        refs: &[String],
-    ) -> Result<(), SourceError> {
-        self.db()
-            .remove_playlist_tracks(self.source(), playlist_id, refs)
             .await
             .map_err(SourceError::from)
     }
@@ -1107,13 +1083,26 @@ pub fn local(db: Db, source: Source) -> Box<dyn MediaSource> {
 pub fn resolve(db: Db, sources: &Sources, source: &Source) -> Box<dyn MediaSource> {
     match source {
         Source::LocalLibrary(_) => local(db, source.clone()),
-        Source::Server(id) => match ServerConn::resolve(sources) {
-            Some(conn) => remote_source(db, Source::Server(id.clone()), &conn),
-            None => Box::new(OfflineServerSource {
-                db,
-                source: Source::Server(id.clone()),
-            }),
-        },
+        Source::Server(id) => {
+            let matches_active_server = sources
+                .server
+                .as_ref()
+                .and_then(|server| server.id.as_deref())
+                .is_none_or(|active_id| active_id == id.as_str());
+            if !matches_active_server {
+                return Box::new(OfflineServerSource {
+                    db,
+                    source: Source::Server(id.clone()),
+                });
+            }
+            match ServerConn::resolve(sources) {
+                Some(conn) => remote_source(db, Source::Server(id.clone()), &conn),
+                None => Box::new(OfflineServerSource {
+                    db,
+                    source: Source::Server(id.clone()),
+                }),
+            }
+        }
     }
 }
 
@@ -1125,4 +1114,29 @@ pub fn active(db: Db, sources: &Sources) -> Box<dyn MediaSource> {
 /// Rows for an inserted disc, without another drive read.
 pub fn audio_cd_snapshot(disc: crate::audio_cd::Disc) -> LibrarySnapshot {
     audio_cd::snapshot(disc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn resolve_returns_offline_source_when_server_id_mismatches() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = db::init(&dir.path().join("test.db")).await.expect("db");
+        let mut sources = Sources::default();
+        sources.set_active_server(config::MusicServer {
+            id: Some("srv-b".into()),
+            service: config::MusicService::Jellyfin,
+            url: "https://b.example.test".into(),
+            access_token: Some("tok".into()),
+            user_id: Some("u1".into()),
+            ..Default::default()
+        });
+
+        let mismatched = resolve(db, &sources, &Source::Server("srv-a".into()));
+        assert_eq!(mismatched.source(), &Source::Server("srv-a".into()));
+        assert!(!mismatched.capabilities().sync);
+        assert_eq!(mismatched.validate().await, AuthOutcome::Unreachable);
+    }
 }

@@ -176,20 +176,72 @@ pub(super) fn parse_enhanced_words(content: &str) -> (String, Vec<LyricChunk>) {
     (text.trim().to_string(), words)
 }
 
+fn parse_uint_digits(part: &str) -> Option<u64> {
+    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse::<u64>().ok()
+}
+
 fn parse_lrc_time(time_str: &str) -> Option<f64> {
-    let parts: Vec<&str> = time_str.split([':', '.']).collect();
-    if parts.len() >= 2 {
-        let min = parts[0].parse::<f64>().ok()?;
-        let sec = parts[1].parse::<f64>().ok()?;
-        let mut total = min * 60.0 + sec;
-        if parts.len() == 3 {
-            let ms_str = parts[2];
-            let ms = ms_str.parse::<f64>().ok()?;
-            let divisor = 10_f64.powi(ms_str.len() as i32);
-            total += ms / divisor;
+    let (whole, frac_secs) = match time_str.split_once('.') {
+        Some((whole, frac)) => {
+            if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let capped = &frac[..frac.len().min(9)];
+            let frac_val = capped.parse::<u64>().ok()?;
+            let divisor = 10_f64.powi(capped.len() as i32);
+            (whole, frac_val as f64 / divisor)
         }
-        Some(total)
-    } else {
-        None
+        None => (time_str, 0.0),
+    };
+
+    let mut parts = whole.split(':');
+    let first = parse_uint_digits(parts.next()?)?;
+    let second = parse_uint_digits(parts.next()?)?;
+    let total_secs = match parts.next() {
+        None => (first as f64) * 60.0 + (second as f64) + frac_secs,
+        Some(third_str) => {
+            if parts.next().is_some() {
+                return None;
+            }
+            let third = parse_uint_digits(third_str)?;
+            (first as f64) * 3600.0 + (second as f64) * 60.0 + (third as f64) + frac_secs
+        }
+    };
+    total_secs.is_finite().then_some(total_secs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_mm_ss_and_hh_mm_ss_with_optional_fraction() {
+        assert!((parse_lrc_time("01:23.45").unwrap() - 83.45).abs() < 1e-6);
+        assert!((parse_lrc_time("02:05").unwrap() - 125.0).abs() < 1e-6);
+        assert!((parse_lrc_time("01:02:03").unwrap() - 3723.0).abs() < 1e-6);
+        assert!((parse_lrc_time("01:02:03.45").unwrap() - 3723.45).abs() < 1e-6);
+        assert!((parse_lrc_time("00:05.125").unwrap() - 5.125).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rejects_nan_inf_negative_and_malformed_timestamps() {
+        for bad in [
+            "NaN:00",
+            "inf:00",
+            "-01:00",
+            "01:-02",
+            "01:02.-5",
+            "01:02.3.4",
+            "01:02:03:04",
+            "01:",
+            ":05",
+            "01:05.",
+            "abc:def",
+        ] {
+            assert_eq!(parse_lrc_time(bad), None, "expected None for {bad:?}");
+        }
     }
 }

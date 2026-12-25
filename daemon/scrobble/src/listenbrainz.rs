@@ -2,19 +2,45 @@
 //! browser session signed in to listenbrainz.org, whose settings page is where
 //! ListenBrainz shows a signed-in user their token.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::Client;
 
 const SETTINGS: &str = "https://listenbrainz.org/settings/";
 const VALIDATE: &str = "https://api.listenbrainz.org/1/validate-token";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-fn client() -> Client {
-    utils::http::builder()
-        .timeout(TIMEOUT)
-        .build()
-        .unwrap_or_else(|_| utils::http::client())
+static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
+
+fn client() -> &'static Client {
+    HTTP_CLIENT.get_or_init(|| {
+        utils::http::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| utils::http::client())
+    })
+}
+
+/// Whether a user-supplied ListenBrainz token is non-empty and safe to place in
+/// an HTTP `Authorization` header.
+pub fn is_valid_token(token: &str) -> bool {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let raw = trimmed
+        .strip_prefix("Token")
+        .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    if raw.is_empty() || !raw.bytes().all(|b| (0x21..0x7f).contains(&b)) {
+        return false;
+    }
+    let header = crate::musicbrainz::auth_header(trimmed);
+    reqwest::header::HeaderValue::from_str(&header).is_ok()
 }
 
 /// The user the token belongs to, or `None` for a token ListenBrainz does not
@@ -88,13 +114,17 @@ pub async fn token_from_session(cookie_header: &str) -> Option<String> {
 
 /// The UUID after an `auth_token` key, in JSON or in HTML-escaped JSON.
 pub fn find_token(body: &str) -> Option<String> {
-    let at = body.find("auth_token")?;
-    let rest = &body[at + "auth_token".len()..];
-    let window = &rest[..rest.floor_char_boundary(64)];
-    window
-        .split(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
-        .find(|run| is_uuid(run))
-        .map(str::to_string)
+    for (at, _) in body.match_indices("auth_token") {
+        let rest = &body[at + "auth_token".len()..];
+        let window = &rest[..rest.floor_char_boundary(64)];
+        if let Some(found) = window
+            .split(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
+            .find(|run| is_uuid(run))
+        {
+            return Some(found.to_string());
+        }
+    }
+    None
 }
 
 fn is_uuid(s: &str) -> bool {
@@ -144,9 +174,33 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_token_after_earlier_auth_token_occurrences() {
+        let html = format!(
+            r#"<script>const label = "auth_token"; /* placeholder */</script>
+            <script>{{"auth_token": null}}</script>
+            <script>{{"current_user":{{"auth_token":"{TOKEN}"}}}}</script>"#
+        );
+        assert_eq!(find_token(&html), Some(TOKEN.into()));
+    }
+
+    #[test]
     fn a_signed_out_page_has_no_token() {
         assert_eq!(find_token(r#"{"auth_token":null}"#), None);
         assert_eq!(find_token(r#"{"auth_token":"not-a-uuid"}"#), None);
         assert_eq!(find_token("<html>Sign in</html>"), None);
+    }
+
+    #[test]
+    fn validates_pasted_listenbrainz_tokens() {
+        assert!(is_valid_token(TOKEN));
+        assert!(is_valid_token("a-key-nobody-should-see"));
+        assert!(is_valid_token(&format!("Token {TOKEN}")));
+        assert!(!is_valid_token(""));
+        assert!(!is_valid_token("   "));
+        assert!(!is_valid_token("Token   "));
+        assert!(!is_valid_token("bad\ntoken"));
+        assert!(!is_valid_token("bad\rtoken"));
+        assert!(!is_valid_token("bad\x00token"));
+        assert!(!is_valid_token("non-ascii-héllo"));
     }
 }

@@ -12,15 +12,20 @@
 //! `set_token`/`disconnect`). browser → kopuz: [`HostEvent`]s (`ready`, `state`,
 //! `activated`, `error`, …), broadcast to subscribers.
 
+use std::io::Cursor;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::task::{Context, Poll};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, broadcast};
 use tokio_tungstenite::tungstenite::Message;
+
+const MAX_HTTP_HEADER_BYTES: usize = 32 * 1024;
 
 /// Events reported by the browser player, fanned out to subscribers.
 #[derive(Debug, Clone)]
@@ -536,6 +541,88 @@ async fn accept_loop(
     }
 }
 
+/// Replays already-read HTTP header bytes before delegating to the underlying
+/// TCP stream, so `tokio_tungstenite::accept_async` sees the full handshake
+/// even when large local cookies pushed headers past a small `peek` buffer.
+struct PrefixedStream {
+    prefix: Cursor<Vec<u8>>,
+    inner: TcpStream,
+}
+
+impl AsyncRead for PrefixedStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let pos = self.prefix.position() as usize;
+        let data = self.prefix.get_ref();
+        if pos < data.len() {
+            let avail = &data[pos..];
+            let n = avail.len().min(buf.remaining());
+            buf.put_slice(&avail[..n]);
+            self.prefix.set_position((pos + n) as u64);
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for PrefixedStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
+}
+
+async fn read_http_head(stream: &mut TcpStream) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    let read_all = async {
+        loop {
+            let n = stream.read(&mut chunk).await.map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            if buf.len().saturating_add(n) > MAX_HTTP_HEADER_BYTES {
+                return Err("HTTP request headers exceeded 32 KiB limit".to_string());
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if find_header_end(&buf).is_some() {
+                break;
+            }
+        }
+        Ok(buf)
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), read_all)
+        .await
+        .map_err(|_| "timed out reading HTTP request headers".to_string())?
+}
+
+fn is_websocket_upgrade(head: &str) -> bool {
+    head.lines().skip(1).any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("upgrade")
+                && value.trim().eq_ignore_ascii_case("websocket")
+        })
+    })
+}
+
 async fn handle_stream(
     mut stream: TcpStream,
     cmd_tx: broadcast::Sender<String>,
@@ -544,31 +631,36 @@ async fn handle_stream(
     gate: Arc<WsGate>,
     connections: Arc<BrowserConnections>,
 ) -> Result<(), String> {
-    let mut peek = [0u8; 2048];
-    let n = stream.peek(&mut peek).await.map_err(|e| e.to_string())?;
-    let head = String::from_utf8_lossy(&peek[..n]).into_owned();
+    let raw = read_http_head(&mut stream).await?;
+    if raw.is_empty() {
+        return Ok(());
+    }
+    let head_end = find_header_end(&raw).unwrap_or(raw.len());
+    let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
     let path = head
         .lines()
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .unwrap_or("/")
         .to_string();
-    let is_ws = head.to_ascii_lowercase().contains("upgrade: websocket");
+    let is_ws = is_websocket_upgrade(&head);
 
     if is_ws {
         if !gate.authorizes(&path, &head) {
             let _ = stream.shutdown().await;
             return Err("unauthorized websocket upgrade rejected".to_string());
         }
-        let ws = tokio_tungstenite::accept_async(stream)
+        let prefixed = PrefixedStream {
+            prefix: Cursor::new(raw),
+            inner: stream,
+        };
+        let ws = tokio_tungstenite::accept_async(prefixed)
             .await
             .map_err(|e| e.to_string())?;
         let _connection = connections.connect(event_tx.clone());
         run_ws(ws, cmd_tx, event_tx, token).await;
         Ok(())
     } else {
-        let mut scratch = vec![0u8; n.max(1)];
-        let _ = stream.read(&mut scratch).await;
         serve_page(&mut stream, &path).await;
         Ok(())
     }
@@ -589,12 +681,14 @@ async fn serve_page(stream: &mut TcpStream, path: &str) {
     let _ = stream.shutdown().await;
 }
 
-async fn run_ws(
-    ws: tokio_tungstenite::WebSocketStream<TcpStream>,
+async fn run_ws<S>(
+    ws: tokio_tungstenite::WebSocketStream<S>,
     cmd_tx: broadcast::Sender<String>,
     event_tx: broadcast::Sender<HostEvent>,
     token: Arc<Mutex<String>>,
-) {
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (mut sink, mut source) = ws.split();
 
     let initial = {
@@ -1154,5 +1248,108 @@ mod tests {
             track.cover.as_deref(),
             Some("https://i.scdn.co/image/cover")
         );
+    }
+
+    #[tokio::test]
+    async fn ws_upgrade_succeeds_with_cookie_header_larger_than_2kib() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let gate = Arc::new(WsGate {
+            nonce: "testnonce".to_string(),
+            port,
+        });
+        let (cmd_tx, _) = broadcast::channel(8);
+        let (event_tx, _) = broadcast::channel(8);
+        let token = Arc::new(Mutex::new("access-123".to_string()));
+        let connections = Arc::new(BrowserConnections::default());
+
+        let server = tokio::spawn({
+            let cmd_tx = cmd_tx.clone();
+            let event_tx = event_tx.clone();
+            let token = token.clone();
+            let gate = gate.clone();
+            let connections = connections.clone();
+            async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                handle_stream(stream, cmd_tx, event_tx, token, gate, connections).await
+            }
+        });
+
+        let client_stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let big_cookie = format!("session={}", "a".repeat(4096));
+        let req = tokio_tungstenite::tungstenite::http::Request::builder()
+            .uri(format!("ws://127.0.0.1:{port}/ws?k=testnonce"))
+            .header("Host", format!("127.0.0.1:{port}"))
+            .header("Cookie", big_cookie)
+            .header("Origin", format!("http://127.0.0.1:{port}"))
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(())
+            .unwrap();
+
+        let (mut ws, _) = tokio_tungstenite::client_async(req, client_stream)
+            .await
+            .expect("WS upgrade must succeed even with >2 KiB Cookie header");
+        let first = ws
+            .next()
+            .await
+            .expect("initial set_token frame")
+            .expect("valid ws frame");
+        let Message::Text(text) = first else {
+            panic!("expected text message");
+        };
+        let val: Value = serde_json::from_str(text.as_str()).unwrap();
+        assert_eq!(val["cmd"], "set_token");
+        assert_eq!(val["token"], "access-123");
+
+        let _ = ws.close(None).await;
+        server.await.unwrap().expect("server exited cleanly");
+    }
+
+    #[tokio::test]
+    async fn ws_upgrade_with_large_cookie_still_rejects_bad_origin() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let gate = Arc::new(WsGate {
+            nonce: "testnonce".to_string(),
+            port,
+        });
+        let (cmd_tx, _) = broadcast::channel(8);
+        let (event_tx, _) = broadcast::channel(8);
+        let token = Arc::new(Mutex::new("access-123".to_string()));
+        let connections = Arc::new(BrowserConnections::default());
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            handle_stream(stream, cmd_tx, event_tx, token, gate, connections).await
+        });
+
+        let client_stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let big_cookie = format!("session={}", "b".repeat(4096));
+        let req = tokio_tungstenite::tungstenite::http::Request::builder()
+            .uri(format!("ws://127.0.0.1:{port}/ws?k=testnonce"))
+            .header("Host", format!("127.0.0.1:{port}"))
+            .header("Cookie", big_cookie)
+            .header("Origin", "https://evil.example")
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(())
+            .unwrap();
+
+        assert!(
+            tokio_tungstenite::client_async(req, client_stream)
+                .await
+                .is_err()
+        );
+        let err = server.await.unwrap().expect_err("must reject bad origin");
+        assert!(err.contains("unauthorized"), "{err}");
     }
 }

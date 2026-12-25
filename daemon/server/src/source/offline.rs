@@ -57,6 +57,10 @@ impl MediaSource for OfflineServerSource {
         }
     }
 
+    fn has_remote_favorites(&self) -> bool {
+        false
+    }
+
     async fn add_to_playlist(&self, _: &str, _: &[String]) -> Result<Vec<String>, SourceError> {
         Err(SourceError::Connectivity)
     }

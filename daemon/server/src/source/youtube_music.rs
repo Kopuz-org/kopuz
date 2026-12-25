@@ -347,7 +347,7 @@ impl MediaSource for YtSource {
     }
 
     async fn discover_home(&self) -> Result<crate::ytmusic::discover::DiscoverHome, SourceError> {
-        self.client.discover_home().await.map_err(SourceError::from)
+        self.client.discover_home().await.map_err(session_error)
     }
 
     async fn discover_continuation(
@@ -357,7 +357,7 @@ impl MediaSource for YtSource {
         self.client
             .discover_continuation(token)
             .await
-            .map_err(SourceError::from)
+            .map_err(session_error)
     }
 
     fn catalog_pages(&self) -> Vec<CatalogPageEntry> {
@@ -567,18 +567,6 @@ impl MediaSource for YtSource {
             .await
             .ok()
             .filter(|a| !a.tracks.is_empty()))
-    }
-
-    async fn fetch_playlist_page(
-        &self,
-        playlist_id: &str,
-        cursor: Option<String>,
-    ) -> Result<(Vec<reader::Track>, Option<String>), SourceError> {
-        let (tracks, next, _) = self
-            .client
-            .playlist_page(playlist_id, cursor.as_deref())
-            .await?;
-        Ok((tracks, next))
     }
 
     async fn fetch_artist(
