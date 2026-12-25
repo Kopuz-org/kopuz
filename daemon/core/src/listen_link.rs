@@ -229,7 +229,7 @@ pub(crate) async fn play(
     let first = keys[0].clone();
 
     let mut events = session.subscribe();
-    session
+    let ack = session
         .set_queue(SetQueueRequest {
             mode: QueueMode::Replace,
             context: QueueContext::Tracks { keys },
@@ -240,6 +240,8 @@ pub(crate) async fn play(
         .map_err(|error| Refusal::new("listen_link_failed", error))?;
     if link.at.position_ms(utils::unix_now() as u64) > 0 {
         let state = session.state();
+        let expected_queue_rev = state.queue.rev;
+        let waiting_external = state.external.is_some();
         let expected = if state.track.as_ref().is_some_and(|track| track.key == first) {
             match state.intent {
                 Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
@@ -248,10 +250,19 @@ pub(crate) async fn play(
         } else {
             None
         };
+        let _ = ack;
         let session = session.clone();
         let at = link.at;
         tokio::spawn(async move {
-            catch_up(&session, &mut events, &first, at, expected).await;
+            catch_up(
+                &session,
+                &mut events,
+                &first,
+                at,
+                expected,
+                waiting_external.then_some(expected_queue_rev),
+            )
+            .await;
         });
     }
     Ok(())
@@ -267,6 +278,7 @@ async fn catch_up(
     key: &str,
     at: At,
     expected: Option<u64>,
+    external_queue_rev: Option<u64>,
 ) {
     enum Outcome {
         Ready(u64),
@@ -275,6 +287,18 @@ async fn catch_up(
     }
     let inspect = |state: &PlayerState| -> Outcome {
         let track_matches = state.track.as_ref().is_some_and(|track| track.key == key);
+        if let Some(expected_qrev) = external_queue_rev {
+            if state.queue.rev != expected_qrev || state.external.is_none() {
+                return Outcome::Aborted;
+            }
+            if track_matches
+                && let Intent::Committed { token } = state.intent
+                && state.phase == Phase::Playing
+            {
+                return Outcome::Ready(token);
+            }
+            return Outcome::Wait;
+        }
         match state.intent {
             Intent::Stopped => Outcome::Aborted,
             Intent::Committed { token } => {

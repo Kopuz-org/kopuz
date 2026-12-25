@@ -51,6 +51,12 @@ struct State {
     local: Option<Soloist>,
     local_identity: Option<(String, Option<String>)>,
     generation: u64,
+    /// Generation for the Connect polling loop, kept separate from `generation`
+    /// so returning to local playback does not invalidate a retained `pump_local`.
+    poll_gen: u64,
+    /// Generation for in-flight `select_device` calls so stale transfers cannot
+    /// overwrite a newer device pick.
+    select_gen: u64,
     /// Incremented only on explicit Stop / remote takeover, never on route
     /// retirement inside `local()` (key rotation or Browser-only override).
     cancel: u64,
@@ -105,6 +111,8 @@ impl SpotifySink {
     pub async fn close(&self) {
         let (poll, host, local) = self.with_state(|state| {
             state.generation += 1;
+            state.poll_gen += 1;
+            state.select_gen += 1;
             state.cancel += 1;
             state.selected = None;
             state.playing_key = None;
@@ -201,6 +209,11 @@ impl SpotifySink {
         self: &Arc<Self>,
         device_id: Option<String>,
     ) -> Result<(), ApiError> {
+        let my_select = self.with_state(|state| {
+            state.select_gen += 1;
+            state.select_gen
+        });
+        let pick = self.session.current_device_pick();
         if let Some(target) = device_id.as_ref() {
             let access = self.require_access()?;
             let playing = self.session.state().phase == api::Phase::Playing;
@@ -208,18 +221,25 @@ impl SpotifySink {
                 .await
                 .map_err(crate::sources::source_error)?;
             let prev_local = self.with_state(|state| {
+                if state.select_gen != my_select || self.session.current_device_pick() != pick {
+                    return None;
+                }
                 state.generation += 1;
+                state.poll_gen += 1;
                 state.cancel += 1;
                 state.local_identity = None;
                 state.pending_uri = None;
                 state.chosen = true;
                 state.selected = device_id;
-                state.local.take()
+                Some(state.local.take())
             });
+            let Some(prev_local) = prev_local else {
+                return Ok(());
+            };
             if let Some(local) = prev_local {
                 let _ = local.pause().await;
             }
-            self.session.attach_external(self.clone());
+            self.session.attach_external_for_pick(self.clone(), pick);
             self.restart_poll(true);
         } else {
             #[cfg(not(target_os = "android"))]
@@ -228,6 +248,9 @@ impl SpotifySink {
                     let mut launcher = self.launcher.lock().await;
                     self.local(&mut launcher, None).await?
                 };
+                if self.with_state(|state| state.select_gen != my_select) {
+                    return Ok(());
+                }
                 if let Some(local) = local {
                     local.activate().await.map_err(ApiError::internal)?;
                 } else if let Some(target) = self.with_state(|state| state.device.clone()) {
@@ -241,12 +264,20 @@ impl SpotifySink {
                     .map_err(crate::sources::source_error)?;
                 }
             }
-            self.with_state(|state| {
-                state.generation += 1;
+            let current = self.with_state(|state| {
+                if state.select_gen != my_select {
+                    return false;
+                }
+                // Bump only `poll_gen` so a retained `state.local` keeps its
+                // active `pump_local` task and Soloist command receiver alive.
+                state.poll_gen += 1;
                 state.chosen = true;
                 state.selected = None;
+                true
             });
-            self.restart_poll(false);
+            if current {
+                self.restart_poll(false);
+            }
         }
         Ok(())
     }
@@ -277,7 +308,10 @@ impl SpotifySink {
 
     /// Start, or stop, the loop that follows a Connect device.
     fn restart_poll(self: &Arc<Self>, run: bool) {
-        let (previous, generation) = self.with_state(|state| (state.poll.take(), state.generation));
+        let (previous, poll_gen) = self.with_state(|state| {
+            state.poll_gen += 1;
+            (state.poll.take(), state.poll_gen)
+        });
         if let Some(task) = previous {
             task.abort();
         }
@@ -285,24 +319,24 @@ impl SpotifySink {
             return;
         }
         let sink = self.clone();
-        let handle = tokio::spawn(async move { sink.poll_connect(generation).await });
+        let handle = tokio::spawn(async move { sink.poll_connect(poll_gen).await });
         self.with_state(|state| state.poll = Some(handle));
     }
 
     /// Follow the selected Connect device: its position, its play state, and
     /// the track it moved on to.
-    async fn poll_connect(self: Arc<Self>, generation: u64) {
+    async fn poll_connect(self: Arc<Self>, poll_gen: u64) {
         let mut was_playing = false;
         let mut last_position = 0u64;
         let mut last_duration = 0u64;
         loop {
             tokio::time::sleep(CONNECT_POLL).await;
-            if self.with_state(|state| state.selected.is_none() || state.generation != generation) {
+            if self.with_state(|state| state.selected.is_none() || state.poll_gen != poll_gen) {
                 return;
             }
             let Some(access) = self.access() else {
                 let detached = self.with_state(|state| {
-                    if state.generation == generation {
+                    if state.poll_gen == poll_gen {
                         state.selected = None;
                         state.playing_key = None;
                         true
@@ -325,7 +359,7 @@ impl SpotifySink {
                     continue;
                 }
             };
-            if self.with_state(|state| state.selected.is_none() || state.generation != generation) {
+            if self.with_state(|state| state.selected.is_none() || state.poll_gen != poll_gen) {
                 return;
             }
             let at_end = state.progress_ms == 0
@@ -1080,6 +1114,8 @@ impl ExternalPlayer for SpotifySink {
             state.commanded = None;
             state.playing_key = None;
             state.generation += 1;
+            state.poll_gen += 1;
+            state.select_gen += 1;
             state.cancel += 1;
             state.local_identity = None;
             if state.pairing.take().is_some() {
@@ -1138,12 +1174,28 @@ impl crate::external::ExternalDeviceController for SpotifySink {
             .state()
             .external
             .is_some_and(|external| external.kind == ExternalPlayer::kind(self));
-        let active_remote =
-            self.with_state(|state| state.selected.is_some() || state.poll.is_some());
-        if !attached && !active_remote {
-            return Ok(());
+        if attached {
+            return ExternalPlayer::stop(self).await;
         }
-        ExternalPlayer::stop(self).await
+        // If Spotify no longer owns the session, clear stale Connect selection
+        // and stop polling locally without issuing an untargeted account-wide
+        // pause that could interrupt another Spotify device on the account.
+        let had_remote = self.with_state(|state| {
+            let had = state.selected.take().is_some() || state.poll.is_some();
+            if had {
+                state.pending_uri = None;
+                state.commanded = None;
+                state.playing_key = None;
+                state.poll_gen += 1;
+                state.select_gen += 1;
+                state.cancel += 1;
+            }
+            had
+        });
+        if had_remote && let Some(sink) = self.arc() {
+            sink.restart_poll(false);
+        }
+        Ok(())
     }
 }
 
