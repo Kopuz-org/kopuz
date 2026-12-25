@@ -1,105 +1,7 @@
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
-use tokio::sync::Notify;
-
-static BACK_PENDING: AtomicBool = AtomicBool::new(false);
-
-/// Returns true once per back press, clearing the pending flag.
-pub fn take_back_pressed() -> bool {
-    BACK_PENDING.swap(false, Ordering::SeqCst)
-}
-
-/// Wait on the UI runtime, keeping JNI callbacks away from Dioxus signals.
-pub async fn wait_back_pressed() {
-    while !take_back_pressed() {
-        super::back_notify().notified().await;
-    }
-}
-
-const PERMISSION_UNANSWERED: u8 = 0;
-const PERMISSION_GRANTED: u8 = 1;
-const PERMISSION_DENIED: u8 = 2;
-static MEDIA_PERMISSION: AtomicU8 = AtomicU8::new(PERMISSION_UNANSWERED);
-
-fn permission_notify() -> &'static Notify {
-    static N: OnceLock<Notify> = OnceLock::new();
-    N.get_or_init(Notify::new)
-}
-
-/// Whether the app already holds the permission to read shared media. Android
-/// skips the dialog for one that is already granted, so a caller that only waited
-/// for the answer would wait forever.
-pub fn has_media_permission() -> bool {
-    let Some(vm) = JVM.get() else {
-        return false;
-    };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return false;
-    };
-    let ctx = ndk_context::android_context();
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let granted: Result<bool, jni::errors::Error> = (|env: &mut JNIEnv| {
-        let class = find_app_class(env, "moe/kopuz/kopuz/MediaSessionHelper")?;
-        env.call_static_method(
-            &class,
-            "hasMediaPermission",
-            "(Landroid/content/Context;)Z",
-            &[JValue::Object(&activity)],
-        )?
-        .z()
-    })(&mut env);
-    match granted {
-        Ok(granted) => granted,
-        Err(e) => {
-            tracing::warn!(error = %e, "MediaSessionHelper.hasMediaPermission failed");
-            clear_jni_exception(&mut env);
-            false
-        }
-    }
-}
-
-/// Records the user's answer and releases anyone waiting on it. `notify_one` stores
-/// a permit for a waiter that has not registered yet, `notify_waiters` covers the
-/// ones that already have; an answer landing in that gap would otherwise be lost.
-fn set_media_permission(answer: u8) {
-    MEDIA_PERMISSION.store(answer, Ordering::SeqCst);
-    permission_notify().notify_waiters();
-    permission_notify().notify_one();
-}
-
-/// Resolves once the user has answered the media permission dialog: `true` for a
-/// grant, `false` for a denial or a dismissal (Android reports an empty result for
-/// a dialog swiped away, which counts as a denial).
-///
-/// The answer stays readable after the fact, so a late caller still sees it;
-/// `request_permissions` clears it before each new dialog. Every wait is
-/// bounded and re-checks the actual permission, so a lost native callback
-/// degrades to the real permission state after two minutes instead of hanging
-/// the caller forever.
-pub async fn await_media_permission() -> bool {
-    if has_media_permission() {
-        return true;
-    }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    loop {
-        let answered = permission_notify().notified();
-        match MEDIA_PERMISSION.load(Ordering::SeqCst) {
-            PERMISSION_GRANTED => return true,
-            PERMISSION_DENIED => return false,
-            _ => {
-                if std::time::Instant::now() >= deadline {
-                    return has_media_permission();
-                }
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(2), answered).await;
-                if has_media_permission() {
-                    return true;
-                }
-            }
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy)]
 pub enum SystemEvent {
@@ -144,35 +46,6 @@ static CLASSLOADER: OnceLock<GlobalRef> = OnceLock::new();
 type BackgroundHandler = Arc<Mutex<Option<Box<dyn Fn(SystemEvent) + Send + Sync>>>>;
 static BACKGROUND_HANDLER: OnceLock<BackgroundHandler> = OnceLock::new();
 
-type TokioWaker = Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
-static TOKIO_WAKER: OnceLock<TokioWaker> = OnceLock::new();
-
-fn get_tokio_waker() -> TokioWaker {
-    TOKIO_WAKER
-        .get_or_init(|| Arc::new(Mutex::new(None)))
-        .clone()
-}
-
-/// Register the poke that makes dioxus poll its tasks. Dioxus only advances its
-/// tokio runtime inside `poll_vdom`, which runs when the event loop receives a
-/// proxy event — so with the activity hidden nothing time-based ever fires and the
-/// player task loop stops: no queue advance at the end of a track, no now-playing
-/// refresh, and media buttons only land because the JNI callback happens to wake it.
-/// The waker is what the keepalive ticker below calls to keep that loop turning.
-pub fn set_tokio_waker(waker: impl Fn() + Send + Sync + 'static) {
-    let arc = get_tokio_waker();
-    let mut guard = arc.lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(Box::new(waker));
-}
-
-fn wake_tokio() {
-    if let Ok(guard) = get_tokio_waker().lock()
-        && let Some(ref waker) = *guard
-    {
-        waker();
-    }
-}
-
 fn get_bg_handler() -> BackgroundHandler {
     BACKGROUND_HANDLER
         .get_or_init(|| Arc::new(Mutex::new(None)))
@@ -191,8 +64,16 @@ fn dispatch_event(event: SystemEvent) {
     {
         handler(event);
     }
+}
 
-    wake_run_loop();
+/// Borrow the Android `Context` from `ndk_context`, returning `None` if null.
+fn android_context_obj<'local>() -> Option<JObject<'local>> {
+    let raw = ndk_context::android_context().context();
+    if raw.is_null() {
+        None
+    } else {
+        Some(unsafe { JObject::from_raw(raw.cast()) })
+    }
 }
 
 pub fn init() {
@@ -246,6 +127,7 @@ fn cache_classloader() {
     })();
     if let Err(e) = result {
         tracing::warn!(error = %e, "failed to cache classloader");
+        clear_jni_exception(&mut env);
     }
 }
 
@@ -278,8 +160,10 @@ fn init_media_session() {
             return;
         }
     };
-    let ctx = ndk_context::android_context();
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let Some(activity) = android_context_obj() else {
+        tracing::warn!("null android context; skipping MediaSessionHelper.init");
+        return;
+    };
     let result: Result<(), jni::errors::Error> = (|| {
         let class = find_app_class(&mut env, "moe/kopuz/kopuz/MediaSessionHelper")?;
         env.call_static_method(
@@ -301,8 +185,7 @@ fn dir_via_jni(method: &str) -> Option<String> {
     init();
     let vm = JVM.get()?;
     let mut env = vm.attach_current_thread().ok()?;
-    let ctx = ndk_context::android_context();
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let activity = android_context_obj()?;
     let r: Result<String, jni::errors::Error> = (|| {
         let file = env
             .call_method(&activity, method, "()Ljava/io/File;", &[])?
@@ -522,8 +405,9 @@ pub fn update_now_playing(
         Ok(e) => e,
         Err(_) => return,
     };
-    let ctx = ndk_context::android_context();
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let Some(activity) = android_context_obj() else {
+        return;
+    };
     let duration_ms = (duration * 1000.0) as i64;
     let position_ms = (position * 1000.0) as i64;
     let resolved_art = artwork_path.and_then(resolve_artwork);
@@ -575,8 +459,9 @@ pub fn update_modes(shuffle: bool, repeat: RepeatMode) {
     let Ok(mut env) = vm.attach_current_thread() else {
         return;
     };
-    let ctx = ndk_context::android_context();
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let Some(activity) = android_context_obj() else {
+        return;
+    };
     let result: Result<(), jni::errors::Error> = (|env: &mut JNIEnv| {
         let class = find_app_class(env, "moe/kopuz/kopuz/MediaSessionHelper")?;
         env.call_static_method(
@@ -598,95 +483,6 @@ pub fn update_modes(shuffle: bool, repeat: RepeatMode) {
     }
 }
 
-unsafe extern "C" {
-    fn ALooper_forThread() -> *mut std::ffi::c_void;
-    fn ALooper_acquire(looper: *mut std::ffi::c_void);
-    fn ALooper_release(looper: *mut std::ffi::c_void);
-    fn ALooper_wake(looper: *mut std::ffi::c_void);
-}
-
-static EVENT_LOOP: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static KEEPALIVE: AtomicBool = AtomicBool::new(false);
-
-/// Capture the looper of the calling thread as the one to wake. Must be called
-/// from the event loop thread (a dioxus hook body qualifies); every other thread
-/// has a different looper, or none at all.
-pub fn capture_event_loop() {
-    let looper = unsafe { ALooper_forThread() };
-    if looper.is_null() {
-        tracing::warn!("no looper on the event loop thread; background control will stall");
-        return;
-    }
-    unsafe { ALooper_acquire(looper) };
-    if EVENT_LOOP
-        .compare_exchange(
-            std::ptr::null_mut(),
-            looper,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        )
-        .is_err()
-    {
-        unsafe { ALooper_release(looper) };
-        return;
-    }
-    start_keepalive();
-}
-
-/// Wake the event loop so dioxus polls its tasks now.
-pub fn wake_run_loop() {
-    let looper = EVENT_LOOP.load(Ordering::SeqCst);
-    if !looper.is_null() {
-        unsafe { ALooper_wake(looper) };
-    }
-}
-
-/// While the activity is hidden the loop has to be turned by hand — the same task
-/// loop drains the notification buttons, advances the queue at the end of a track
-/// and refreshes now-playing, and none of it runs while the loop is parked.
-/// Foregrounded the loop runs on its own, so the ticker stands down.
-pub fn set_keepalive(active: bool) {
-    if KEEPALIVE.swap(active, Ordering::SeqCst) == active {
-        return;
-    }
-    if active {
-        wake_run_loop();
-    }
-    let (lock, signal) = keepalive_signal();
-    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    signal.notify_all();
-}
-
-/// Parks the keepalive thread while the app is foregrounded; `set_keepalive`
-/// signals it on every state flip so ticking starts and stops promptly instead
-/// of on a polling interval.
-fn keepalive_signal() -> &'static (Mutex<()>, std::sync::Condvar) {
-    static SIGNAL: OnceLock<(Mutex<()>, std::sync::Condvar)> = OnceLock::new();
-    SIGNAL.get_or_init(|| (Mutex::new(()), std::sync::Condvar::new()))
-}
-
-fn start_keepalive() {
-    std::thread::Builder::new()
-        .name("kopuz-loop-keepalive".into())
-        .spawn(|| {
-            loop {
-                if KEEPALIVE.load(Ordering::SeqCst) {
-                    wake_tokio();
-                    wake_run_loop();
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                } else {
-                    let (lock, signal) = keepalive_signal();
-                    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                    while !KEEPALIVE.load(Ordering::SeqCst) {
-                        guard = signal.wait(guard).unwrap_or_else(|e| e.into_inner());
-                    }
-                }
-            }
-        })
-        .ok();
-}
-
 pub fn stop_session() {
     let vm = match JVM.get() {
         Some(v) => v,
@@ -696,8 +492,9 @@ pub fn stop_session() {
         Ok(e) => e,
         Err(_) => return,
     };
-    let ctx = ndk_context::android_context();
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let Some(activity) = android_context_obj() else {
+        return;
+    };
     let result: Result<(), jni::errors::Error> = (|| {
         let class = find_app_class(&mut env, "moe/kopuz/kopuz/MediaSessionHelper")?;
         env.call_static_method(
@@ -711,36 +508,6 @@ pub fn stop_session() {
     })();
     if let Err(e) = result {
         tracing::warn!(error = %e, "MediaSessionHelper.stopSession failed");
-        clear_jni_exception(&mut env);
-    }
-}
-
-pub fn request_permissions() {
-    init();
-    MEDIA_PERMISSION.store(PERMISSION_UNANSWERED, Ordering::SeqCst);
-    let vm = match JVM.get() {
-        Some(v) => v,
-        None => return,
-    };
-    let mut env = match vm.attach_current_thread() {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-    let ctx = ndk_context::android_context();
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let result: Result<(), jni::errors::Error> = (|env: &mut JNIEnv| {
-        let class = find_app_class(env, "moe/kopuz/kopuz/MediaSessionHelper")?;
-        env.call_static_method(
-            &class,
-            "requestPermissions",
-            "(Landroid/app/Activity;)V",
-            &[JValue::Object(&activity)],
-        )?
-        .v()?;
-        Ok(())
-    })(&mut env);
-    if let Err(e) = result {
-        tracing::warn!(error = %e, "MediaSessionHelper.requestPermissions failed");
         clear_jni_exception(&mut env);
     }
 }
@@ -777,25 +544,16 @@ pub extern "system" fn Java_moe_kopuz_kopuz_MediaReceiver_nativeOnAction(
         "next" => dispatch_event(SystemEvent::Next),
         "prev" => dispatch_event(SystemEvent::Prev),
         "stop" => dispatch_event(SystemEvent::Stop),
-
-        "back" => {
-            BACK_PENDING.store(true, Ordering::SeqCst);
-            super::back_wake();
-        }
-
-        "bg-enter" => set_keepalive(true),
-        "bg-exit" => set_keepalive(false),
         "shuffle" => dispatch_event(SystemEvent::ToggleShuffle),
         "loop" => dispatch_event(SystemEvent::CycleRepeat),
-        "media-granted" => set_media_permission(PERMISSION_GRANTED),
         "folder-cancelled" => finish_folder_pick(None),
         "folder-unsupported" => {
             tracing::warn!("picked folder has no filesystem path (not on device storage)");
             finish_folder_pick(None);
         }
+        "media-granted" => {}
         "media-denied" => {
             tracing::warn!("media permission denied — the library scan cannot read shared storage");
-            set_media_permission(PERMISSION_DENIED);
         }
         other => {
             if let Some(path) = other.strip_prefix("folder-picked:") {
@@ -815,8 +573,7 @@ pub fn login_open(url: &str) -> Result<(), String> {
     let mut env = vm
         .attach_current_thread()
         .map_err(|error| error.to_string())?;
-    let ctx = ndk_context::android_context();
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let activity = android_context_obj().ok_or("Android context is not available")?;
     let result: Result<(), jni::errors::Error> = (|env: &mut JNIEnv| {
         let class = find_app_class(env, "moe/kopuz/kopuz/LoginActivity")?;
         let j_url = env.new_string(url)?;
@@ -919,8 +676,9 @@ fn spotify_call(method: &str, uri: Option<&str>) -> bool {
     let Ok(mut env) = vm.attach_current_thread() else {
         return false;
     };
-    let ctx = ndk_context::android_context();
-    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let Some(context) = android_context_obj() else {
+        return false;
+    };
     let result: Result<bool, jni::errors::Error> = (|env: &mut JNIEnv| {
         let class = find_app_class(env, "moe/kopuz/kopuz/SpotifyApp")?;
         match uri {
@@ -964,29 +722,6 @@ pub fn spotify_wake_quietly() -> bool {
 /// Open the Spotify app on `uri`, for when the quiet wake registers no device.
 pub fn spotify_open(uri: &str) -> bool {
     spotify_call("open", Some(uri))
-}
-
-/// Send the app to the background (like Home) instead of finishing it, so playback
-/// survives. Delegates to AppHost.moveToBack(), which marshals onto the UI thread.
-pub fn move_task_to_back() {
-    let vm = match JVM.get() {
-        Some(v) => v,
-        None => return,
-    };
-    let mut env = match vm.attach_current_thread() {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-    let result: Result<(), jni::errors::Error> = (|| {
-        let class = find_app_class(&mut env, "moe/kopuz/kopuz/AppHost")?;
-        env.call_static_method(&class, "moveToBack", "()V", &[])?
-            .v()?;
-        Ok(())
-    })();
-    if let Err(e) = result {
-        tracing::warn!(error = %e, "AppHost.moveToBack failed");
-        clear_jni_exception(&mut env);
-    }
 }
 
 type FolderReply = tokio::sync::oneshot::Sender<Option<String>>;

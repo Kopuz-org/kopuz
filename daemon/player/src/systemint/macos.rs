@@ -1,16 +1,16 @@
 use std::ptr::NonNull;
 use std::sync::Mutex as StdMutex;
 use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 use block2::RcBlock;
 use objc2::AllocAnyThread;
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2_app_kit::NSImage;
 use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayback};
-use objc2_foundation::{
-    NSActivityOptions, NSCopying, NSDictionary, NSMutableDictionary, NSNumber, NSProcessInfo,
-    NSString,
-};
+use objc2_core_foundation::CGSize;
+use objc2_foundation::{NSActivityOptions, NSMutableDictionary, NSNumber, NSProcessInfo, NSString};
 use objc2_media_player::{
     MPChangePlaybackPositionCommandEvent, MPMediaItemArtwork, MPMediaItemPropertyAlbumTitle,
     MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork, MPMediaItemPropertyPlaybackDuration,
@@ -23,22 +23,6 @@ unsafe extern "C" {
     fn CFRunLoopGetMain() -> *mut std::ffi::c_void;
     fn CFRunLoopWakeUp(rl: *mut std::ffi::c_void);
     fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, after_source: u8) -> i32;
-    fn CFRunLoopAddTimer(
-        rl: *mut std::ffi::c_void,
-        timer: *mut std::ffi::c_void,
-        mode: *const std::ffi::c_void,
-    );
-    fn CFRunLoopTimerCreate(
-        allocator: *const std::ffi::c_void,
-        fire_date: f64,
-        interval: f64,
-        flags: u64,
-        order: i64,
-        callout: unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void),
-        context: *const std::ffi::c_void,
-    ) -> *mut std::ffi::c_void;
-    fn CFAbsoluteTimeGetCurrent() -> f64;
-    static kCFRunLoopCommonModes: *const std::ffi::c_void;
     static kCFRunLoopDefaultMode: *const std::ffi::c_void;
 }
 
@@ -58,9 +42,9 @@ unsafe extern "C" {
 
 /// Run the main CFRunLoop until `done` answers true. A headless daemon must
 /// call this from its main thread (with async work on other threads) or the
-/// Now Playing heartbeat timer and MPRemoteCommandCenter callbacks installed
-/// by [`init`] never fire. `done` is polled between bounded runs, so a worker
-/// that finishes before the loop starts is still noticed.
+/// MPRemoteCommandCenter callbacks installed by [`init`] never fire. `done` is
+/// polled between bounded runs, so a worker that finishes before the loop
+/// starts is still noticed.
 pub fn park_main_loop_until(mut done: impl FnMut() -> bool) {
     while !done() {
         if HELPER_APP.load(std::sync::atomic::Ordering::Relaxed) {
@@ -126,7 +110,7 @@ extern "C-unwind" fn handle_apple_event(
 pub fn register_helper_app(handler: impl Fn(HelperAppEvent) + Send + Sync + 'static) {
     use objc2::ClassType;
     use objc2::runtime::{ClassBuilder, NSObject};
-    unsafe {
+    autoreleasepool(|_| unsafe {
         let bundle: *mut AnyObject = objc2::msg_send![objc2::class!(NSBundle), mainBundle];
         let key = NSString::from_str("LSUIElement");
         let value: *mut AnyObject = objc2::msg_send![bundle, objectForInfoDictionaryKey: &*key];
@@ -178,13 +162,13 @@ pub fn register_helper_app(handler: impl Fn(HelperAppEvent) + Send + Sync + 'sta
         let _: *mut AnyObject = objc2::msg_send![observer, retain];
 
         HELPER_APP.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
+    });
 }
 
 /// One bounded turn of the helper app's event loop, which also runs the main
 /// run loop. Apple events only reach an application that takes its events.
 fn pump_helper_app_events() {
-    objc2::rc::autoreleasepool(|_| unsafe {
+    autoreleasepool(|_| unsafe {
         let app: *mut AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
         let until: *mut AnyObject =
             objc2::msg_send![objc2::class!(NSDate), dateWithTimeIntervalSinceNow: 0.5f64];
@@ -212,36 +196,13 @@ pub enum SystemEvent {
 }
 
 type BgHandler = Arc<StdMutex<Option<Box<dyn Fn(SystemEvent) + Send + Sync>>>>;
-type TokioWaker = Arc<StdMutex<Option<Box<dyn Fn() + Send + Sync>>>>;
 
 static BACKGROUND_HANDLER: OnceLock<BgHandler> = OnceLock::new();
-
-static TOKIO_WAKER: OnceLock<TokioWaker> = OnceLock::new();
 
 fn get_bg_handler() -> BgHandler {
     BACKGROUND_HANDLER
         .get_or_init(|| Arc::new(StdMutex::new(None)))
         .clone()
-}
-
-fn get_tokio_waker() -> TokioWaker {
-    TOKIO_WAKER
-        .get_or_init(|| Arc::new(StdMutex::new(None)))
-        .clone()
-}
-
-pub fn set_tokio_waker(waker: impl Fn() + Send + Sync + 'static) {
-    let arc = get_tokio_waker();
-    let mut guard = arc.lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(Box::new(waker));
-}
-
-fn wake_tokio() {
-    if let Ok(guard) = get_tokio_waker().lock()
-        && let Some(ref waker) = *guard
-    {
-        waker();
-    }
 }
 
 pub fn set_background_handler(handler: impl Fn(SystemEvent) + Send + Sync + 'static) {
@@ -259,182 +220,182 @@ fn dispatch_event(event: SystemEvent) {
     wake_run_loop();
 }
 
-unsafe extern "C" fn main_loop_heartbeat(
-    _timer: *mut std::ffi::c_void,
-    _info: *mut std::ffi::c_void,
-) {
-    wake_tokio();
+struct PlayingHold {
+    assertion: Option<IOPMAssertionID>,
+    activity: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
 
-/// Keep the Mac from idle sleeping while something plays, and let it sleep otherwise.
+// SAFETY: `NSProcessInfo` activity tokens are opaque thread-safe handles
+// documented for `endActivity:` from any thread.
+unsafe impl Send for PlayingHold {}
+
+/// Keep the Mac from idle sleeping and App Nap while something plays, and let
+/// it sleep and nap otherwise.
 pub fn set_playing(playing: bool) {
-    static HELD: StdMutex<Option<IOPMAssertionID>> = StdMutex::new(None);
-    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-    if held.is_some() == playing {
-        return;
-    }
-    if let Some(id) = held.take() {
-        let kr = unsafe { IOPMAssertionRelease(id) };
-        if kr != 0 {
-            tracing::warn!(kr, "failed to release the sleep assertion");
+    static HELD: StdMutex<Option<PlayingHold>> = StdMutex::new(None);
+    autoreleasepool(|_| {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if held.is_some() == playing {
+            return;
         }
-        return;
-    }
-    let assertion_type = NSString::from_str("NoIdleSleepAssertion");
-    let reason = NSString::from_str("Kopuz is playing audio");
-    let mut id: IOPMAssertionID = 0;
-    let kr = unsafe {
-        IOPMAssertionCreateWithName(
-            (&raw const *assertion_type).cast(),
-            255,
-            (&raw const *reason).cast(),
-            &mut id,
-        )
-    };
-    if kr == 0 {
-        *held = Some(id);
-    } else {
-        tracing::warn!(kr, "failed to create the sleep assertion");
-    }
-}
-
-pub fn init() {
-    static ONCE: OnceLock<()> = OnceLock::new();
-    ONCE.get_or_init(|| unsafe {
-        // Idle sleep stays allowed here: `set_playing` blocks it while something plays.
+        if let Some(hold) = held.take() {
+            if let Some(id) = hold.assertion {
+                let kr = unsafe { IOPMAssertionRelease(id) };
+                if kr != 0 {
+                    tracing::warn!(kr, "failed to release the sleep assertion");
+                }
+            }
+            unsafe {
+                NSProcessInfo::processInfo().endActivity(&hold.activity);
+            }
+            return;
+        }
         let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
             NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
                 | NSActivityOptions::LatencyCritical,
             &NSString::from_str("Kopuz Background Audio Playback"),
         );
-        // The activity lasts until its token is released, so for the whole run.
-        std::mem::forget(activity);
-
-        let session = AVAudioSession::sharedInstance();
-        if let Some(category) = AVAudioSessionCategoryPlayback {
-            if let Err(e) = session.setCategory_error(category) {
-                tracing::warn!(error = ?e, "failed to set AVAudioSession category");
-            }
-            if let Err(e) = session.setActive_error(true) {
-                tracing::warn!(error = ?e, "failed to activate AVAudioSession");
-            } else {
-                tracing::debug!("AVAudioSession configured for background playback");
-            }
+        let assertion_type = NSString::from_str("NoIdleSleepAssertion");
+        let reason = NSString::from_str("Kopuz is playing audio");
+        let mut id: IOPMAssertionID = 0;
+        let kr = unsafe {
+            IOPMAssertionCreateWithName(
+                (&raw const *assertion_type).cast(),
+                255,
+                (&raw const *reason).cast(),
+                &mut id,
+            )
+        };
+        let assertion = if kr == 0 {
+            Some(id)
         } else {
-            tracing::error!("AVAudioSessionCategoryPlayback not available");
-        }
-
-        let center = MPRemoteCommandCenter::sharedCommandCenter();
-
-        center.playCommand().addTargetWithHandler(&RcBlock::new(
-            move |_: NonNull<MPRemoteCommandEvent>| {
-                dispatch_event(SystemEvent::Play);
-                MPRemoteCommandHandlerStatus::Success
-            },
-        ));
-
-        center.pauseCommand().addTargetWithHandler(&RcBlock::new(
-            move |_: NonNull<MPRemoteCommandEvent>| {
-                dispatch_event(SystemEvent::Pause);
-                MPRemoteCommandHandlerStatus::Success
-            },
-        ));
-
-        center
-            .togglePlayPauseCommand()
-            .addTargetWithHandler(&RcBlock::new(move |_: NonNull<MPRemoteCommandEvent>| {
-                dispatch_event(SystemEvent::Toggle);
-                MPRemoteCommandHandlerStatus::Success
-            }));
-
-        center
-            .nextTrackCommand()
-            .addTargetWithHandler(&RcBlock::new(move |_: NonNull<MPRemoteCommandEvent>| {
-                dispatch_event(SystemEvent::Next);
-                MPRemoteCommandHandlerStatus::Success
-            }));
-
-        center
-            .previousTrackCommand()
-            .addTargetWithHandler(&RcBlock::new(move |_: NonNull<MPRemoteCommandEvent>| {
-                dispatch_event(SystemEvent::Prev);
-                MPRemoteCommandHandlerStatus::Success
-            }));
-
-        center
-            .changePlaybackPositionCommand()
-            .addTargetWithHandler(&RcBlock::new(
-                move |event: NonNull<MPRemoteCommandEvent>| {
-                    match event
-                        .as_ref()
-                        .downcast_ref::<MPChangePlaybackPositionCommandEvent>()
-                    {
-                        Some(event) => {
-                            dispatch_event(SystemEvent::Seek(event.positionTime()));
-                            MPRemoteCommandHandlerStatus::Success
-                        }
-                        None => MPRemoteCommandHandlerStatus::CommandFailed,
-                    }
-                },
-            ));
-
-        let fire_date = CFAbsoluteTimeGetCurrent();
-        let timer = CFRunLoopTimerCreate(
-            std::ptr::null(),
-            fire_date,
-            0.25,
-            0,
-            0,
-            main_loop_heartbeat,
-            std::ptr::null(),
-        );
-        if !timer.is_null() {
-            CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
-            tracing::debug!("CFRunLoopTimer heartbeat started on main run loop (250ms)");
-        } else {
-            tracing::warn!("failed to create CFRunLoopTimer, falling back to thread");
-            std::thread::spawn(|| {
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    wake_tokio();
-                    wake_run_loop();
-                }
-            });
-        }
+            tracing::warn!(kr, "failed to create the sleep assertion");
+            None
+        };
+        *held = Some(PlayingHold {
+            assertion,
+            activity,
+        });
     });
 }
 
-/// Cached `MPMediaItemArtwork` keyed by source path. Building one decodes the
-/// whole image file, far too slow to repeat on every position push (scrubbing
-/// floods them); a cache hit is just a retain.
+pub fn init() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        autoreleasepool(|_| unsafe {
+            let session = AVAudioSession::sharedInstance();
+            if let Some(category) = AVAudioSessionCategoryPlayback {
+                if let Err(e) = session.setCategory_error(category) {
+                    tracing::warn!(error = ?e, "failed to set AVAudioSession category");
+                }
+                if let Err(e) = session.setActive_error(true) {
+                    tracing::warn!(error = ?e, "failed to activate AVAudioSession");
+                } else {
+                    tracing::debug!("AVAudioSession configured for background playback");
+                }
+            } else {
+                tracing::error!("AVAudioSessionCategoryPlayback not available");
+            }
+
+            let center = MPRemoteCommandCenter::sharedCommandCenter();
+
+            center.playCommand().addTargetWithHandler(&RcBlock::new(
+                move |_: NonNull<MPRemoteCommandEvent>| {
+                    dispatch_event(SystemEvent::Play);
+                    MPRemoteCommandHandlerStatus::Success
+                },
+            ));
+
+            center.pauseCommand().addTargetWithHandler(&RcBlock::new(
+                move |_: NonNull<MPRemoteCommandEvent>| {
+                    dispatch_event(SystemEvent::Pause);
+                    MPRemoteCommandHandlerStatus::Success
+                },
+            ));
+
+            center
+                .togglePlayPauseCommand()
+                .addTargetWithHandler(&RcBlock::new(move |_: NonNull<MPRemoteCommandEvent>| {
+                    dispatch_event(SystemEvent::Toggle);
+                    MPRemoteCommandHandlerStatus::Success
+                }));
+
+            center
+                .nextTrackCommand()
+                .addTargetWithHandler(&RcBlock::new(move |_: NonNull<MPRemoteCommandEvent>| {
+                    dispatch_event(SystemEvent::Next);
+                    MPRemoteCommandHandlerStatus::Success
+                }));
+
+            center
+                .previousTrackCommand()
+                .addTargetWithHandler(&RcBlock::new(move |_: NonNull<MPRemoteCommandEvent>| {
+                    dispatch_event(SystemEvent::Prev);
+                    MPRemoteCommandHandlerStatus::Success
+                }));
+
+            center
+                .changePlaybackPositionCommand()
+                .addTargetWithHandler(&RcBlock::new(
+                    move |event: NonNull<MPRemoteCommandEvent>| {
+                        match event
+                            .as_ref()
+                            .downcast_ref::<MPChangePlaybackPositionCommandEvent>()
+                        {
+                            Some(event) => {
+                                dispatch_event(SystemEvent::Seek(event.positionTime()));
+                                MPRemoteCommandHandlerStatus::Success
+                            }
+                            None => MPRemoteCommandHandlerStatus::CommandFailed,
+                        }
+                    },
+                ));
+        });
+    });
+}
+
+/// Cached `MPMediaItemArtwork` keyed by source path and file stamp. Building
+/// one decodes the whole image file, far too slow to repeat on every position
+/// push (scrubbing floods them); a cache hit is just a retain.
 struct ArtworkCache {
     path: String,
-    artwork: objc2::rc::Retained<MPMediaItemArtwork>,
+    stamp: Option<(u64, Option<SystemTime>)>,
+    artwork: Retained<MPMediaItemArtwork>,
 }
 
 unsafe impl Send for ArtworkCache {}
 
 static ARTWORK_CACHE: StdMutex<Option<ArtworkCache>> = StdMutex::new(None);
 
-fn artwork_for_path(path: &str) -> Option<objc2::rc::Retained<MPMediaItemArtwork>> {
+fn file_stamp(path: &str) -> Option<(u64, Option<SystemTime>)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+fn artwork_for_path(path: &str) -> Option<Retained<MPMediaItemArtwork>> {
+    let stamp = file_stamp(path);
     let mut cache = ARTWORK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(c) = cache.as_ref()
         && c.path == path
+        && c.stamp == stamp
     {
         return Some(c.artwork.clone());
     }
 
-    let artwork = unsafe {
+    let artwork = autoreleasepool(|_| unsafe {
         let ns_path = NSString::from_str(path);
         let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &ns_path)?;
-        use objc2::msg_send;
-        let artwork_alloc = MPMediaItemArtwork::alloc();
-        let artwork_ptr: *mut MPMediaItemArtwork = std::mem::transmute(artwork_alloc);
-        let artwork_raw: *mut MPMediaItemArtwork = msg_send![artwork_ptr, initWithImage: &*image];
-        objc2::rc::Retained::from_raw(artwork_raw)?
-    };
+        let bounds = image.size();
+        let handler = RcBlock::new(move |_size: CGSize| NonNull::from(&*image));
+        Some(MPMediaItemArtwork::initWithBoundsSize_requestHandler(
+            MPMediaItemArtwork::alloc(),
+            bounds,
+            &handler,
+        ))
+    })?;
     *cache = Some(ArtworkCache {
         path: path.to_string(),
+        stamp,
         artwork: artwork.clone(),
     });
     Some(artwork)
@@ -453,7 +414,7 @@ pub fn update_now_playing(
 ) {
     init();
 
-    unsafe {
+    autoreleasepool(|_| unsafe {
         let center = MPNowPlayingInfoCenter::defaultCenter();
 
         let title_ns = NSString::from_str(title);
@@ -463,53 +424,22 @@ pub fn update_now_playing(
         let position_ns = NSNumber::numberWithDouble(position);
         let rate_ns = NSNumber::numberWithDouble(if playing { 1.0 } else { 0.0 });
 
-        let info = NSMutableDictionary::<ProtocolObject<dyn NSCopying>, AnyObject>::new();
+        let info = NSMutableDictionary::<NSString, AnyObject>::new();
 
-        info.setObject_forKey(
-            std::mem::transmute::<&NSString, &AnyObject>(&*title_ns),
-            ProtocolObject::from_ref(MPMediaItemPropertyTitle),
+        info.insert(MPMediaItemPropertyTitle, title_ns.as_ref());
+        info.insert(MPMediaItemPropertyArtist, artist_ns.as_ref());
+        info.insert(MPMediaItemPropertyAlbumTitle, album_ns.as_ref());
+        info.insert(MPMediaItemPropertyPlaybackDuration, duration_ns.as_ref());
+        info.insert(
+            MPNowPlayingInfoPropertyElapsedPlaybackTime,
+            position_ns.as_ref(),
         );
-        info.setObject_forKey(
-            std::mem::transmute::<&NSString, &AnyObject>(&*artist_ns),
-            ProtocolObject::from_ref(MPMediaItemPropertyArtist),
-        );
-        info.setObject_forKey(
-            std::mem::transmute::<&NSString, &AnyObject>(&*album_ns),
-            ProtocolObject::from_ref(MPMediaItemPropertyAlbumTitle),
-        );
-        info.setObject_forKey(
-            std::mem::transmute::<&NSNumber, &AnyObject>(&*duration_ns),
-            ProtocolObject::from_ref(MPMediaItemPropertyPlaybackDuration),
-        );
-        info.setObject_forKey(
-            std::mem::transmute::<&NSNumber, &AnyObject>(&*position_ns),
-            ProtocolObject::from_ref(MPNowPlayingInfoPropertyElapsedPlaybackTime),
-        );
-        info.setObject_forKey(
-            std::mem::transmute::<&NSNumber, &AnyObject>(&*rate_ns),
-            ProtocolObject::from_ref(MPNowPlayingInfoPropertyPlaybackRate),
-        );
+        info.insert(MPNowPlayingInfoPropertyPlaybackRate, rate_ns.as_ref());
 
         if let Some(retained) = artwork_path.and_then(artwork_for_path) {
-            let artwork_ref: &AnyObject =
-                &*(&*retained as *const objc2_media_player::MPMediaItemArtwork as *const AnyObject);
-            info.setObject_forKey(
-                artwork_ref,
-                ProtocolObject::from_ref(MPMediaItemPropertyArtwork),
-            );
+            info.insert(MPMediaItemPropertyArtwork, retained.as_ref());
         }
 
-        center.setNowPlayingInfo(Some(std::mem::transmute::<
-            &NSMutableDictionary<_, _>,
-            &NSDictionary<NSString, AnyObject>,
-        >(&*info)));
-    }
-}
-
-pub fn refresh_now_playing() {
-    unsafe {
-        let center = MPNowPlayingInfoCenter::defaultCenter();
-        let existing = center.nowPlayingInfo();
-        center.setNowPlayingInfo(existing.as_deref());
-    }
+        center.setNowPlayingInfo(Some(&info));
+    });
 }
