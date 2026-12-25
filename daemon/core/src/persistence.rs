@@ -177,10 +177,11 @@ pub async fn adopt_remote_queue(
     let adopted = snapshot.queue.len();
     // Network rows, not library ones: they resolve through the transient cache.
     library.register_transient(&snapshot.queue);
-    match session.adopt_queue(snapshot, &queried, queue_rev).await {
-        Ok(Some(_)) => {
-            store.set_synced_remote(&queried, &fingerprint).await;
-        }
+    match session
+        .adopt_queue_synced(snapshot, &queried, queue_rev, fingerprint)
+        .await
+    {
+        Ok(Some(_)) => {}
         Ok(None) => {
             tracing::debug!("the queue changed while the server's was read; keeping it");
             return;

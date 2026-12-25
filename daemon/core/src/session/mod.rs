@@ -265,6 +265,13 @@ async fn write_local_queue(
 
 enum RemoteQueueJob {
     Push(RemoteQueuePush),
+    /// Records an adopted remote queue fingerprint in FIFO order with remote
+    /// pushes so a late adoption marker cannot overwrite a newer push.
+    RecordSynced {
+        source: config::Source,
+        fingerprint: String,
+        done: oneshot::Sender<()>,
+    },
     /// Answered once every push sent before it has been tried.
     Flush(oneshot::Sender<()>),
 }
@@ -283,6 +290,21 @@ async fn write_remote_queue(
         while let Some(job) = next {
             match job {
                 RemoteQueueJob::Push(push) => latest = Some(push),
+                RemoteQueueJob::RecordSynced {
+                    source,
+                    fingerprint,
+                    done,
+                } => {
+                    // Flush any prior push before recording this adoption marker
+                    // so every push queued after adoption still supersedes it.
+                    if let Some(push) = latest.take() {
+                        push.send(&synced, store.as_deref()).await;
+                    }
+                    if let Some(store) = store.as_deref() {
+                        store.set_synced_remote(&source, &fingerprint).await;
+                    }
+                    let _ = done.send(());
+                }
                 RemoteQueueJob::Flush(done) => flushes.push(done),
             }
             next = jobs.try_recv().ok();
@@ -305,12 +327,15 @@ fn api_basis(basis: server::source::MixBasis) -> api::MixBasis {
 
 pub type FactoryOverride = Arc<dyn Fn(&Track) -> Option<SourceFactory> + Send + Sync>;
 
+type AdoptReply = Option<(CommandAck, Option<oneshot::Receiver<()>>)>;
+
 enum SessionCmd {
     Player(PlayerCommand, oneshot::Sender<Result<CommandAck, ApiError>>),
     Edit {
         edit: QueueEdit,
         materialized: Option<Vec<Track>>,
-        source_epoch: Option<u64>,
+        source_prep: Option<(config::Source, u64)>,
+        replace_gen: Option<u64>,
         reply: oneshot::Sender<Result<CommandAck, ApiError>>,
     },
     RadioMetadata {
@@ -326,7 +351,7 @@ enum SessionCmd {
     SetQueue {
         request: SetQueueRequest,
         page: RadioPage,
-        source_epoch: u64,
+        source_prep: (config::Source, u64),
         replace_gen: Option<u64>,
         reply: oneshot::Sender<Result<CommandAck, ApiError>>,
     },
@@ -339,7 +364,8 @@ enum SessionCmd {
         snapshot: Box<db::QueueSnapshot>,
         source: config::Source,
         queue_rev: u64,
-        reply: oneshot::Sender<Result<Option<CommandAck>, ApiError>>,
+        fingerprint: Option<String>,
+        reply: oneshot::Sender<Result<AdoptReply, ApiError>>,
     },
     SetSettings {
         settings: Box<config::Settings>,
@@ -348,6 +374,7 @@ enum SessionCmd {
     },
     SetSources {
         sources: Arc<server::sources::Sources>,
+        epoch: u64,
         adopted: Option<oneshot::Sender<()>>,
     },
     QueueUnread,
@@ -447,9 +474,16 @@ pub struct SessionHandle {
     /// off-actor materialized queue commands cannot land on the wrong source,
     /// while back-to-back `set_sources` + `set_queue` calls stay ordered.
     source_state: Arc<std::sync::Mutex<(config::Source, u64)>>,
-    /// Incremented on every Replace / Stop / Restore so superseded off-actor
-    /// replacement materializations cannot overwrite newer playback.
+    /// Updated by the actor immediately after `sources_tx` publishes an adopted
+    /// source switch, binding off-actor materialization to the adopted source.
+    adopted_source_rx: watch::Receiver<(config::Source, u64)>,
+    /// Incremented on every Replace / Stop / Clear / Restore so superseded
+    /// off-actor materializations cannot overwrite newer playback.
     replace_gen: Arc<AtomicU64>,
+    /// Active off-actor `Replace` generations so later additive edits wait for
+    /// an earlier in-flight replacement instead of being erased when it commits.
+    in_flight_replaces: Arc<std::sync::Mutex<std::collections::BTreeSet<u64>>>,
+    replace_done: Arc<tokio::sync::Notify>,
     /// Shared output-device selection counter enforced at external attach time.
     device_pick: Arc<AtomicU64>,
 }
@@ -508,7 +542,13 @@ impl SessionHandle {
             services.sources.active.clone(),
             0u64,
         )));
+        let (adopted_source_tx, adopted_source_rx) =
+            watch::channel((services.sources.active.clone(), 0u64));
         let replace_gen = Arc::new(AtomicU64::new(0));
+        let in_flight_replaces = Arc::new(std::sync::Mutex::new(
+            std::collections::BTreeSet::<u64>::new(),
+        ));
+        let replace_done = Arc::new(tokio::sync::Notify::new());
         let device_pick = Arc::new(AtomicU64::new(0));
 
         let mut session = Session {
@@ -519,6 +559,7 @@ impl SessionHandle {
             current_token: 0,
             pending_resume: None,
             pending_seek: None,
+            pending_seek_notify: None,
             replaced: None,
             engine_released: false,
             target_route: target_route::TargetRoute::default(),
@@ -575,7 +616,9 @@ impl SessionHandle {
             mix_ahead_playing_tried: None,
             rounds_seen: 0,
             source_state: Arc::clone(&source_state),
+            adopted_source_tx,
             replace_gen: Arc::clone(&replace_gen),
+            replace_done: Arc::clone(&replace_done),
             device_pick: Arc::clone(&device_pick),
         };
         // A fresh start is not a clear, and must not wipe what another device saved before the boot adopt reads it.
@@ -594,7 +637,10 @@ impl SessionHandle {
             offline: services.offline,
             meter,
             source_state,
+            adopted_source_rx,
             replace_gen,
+            in_flight_replaces,
+            replace_done,
             device_pick,
         }
     }
@@ -682,7 +728,7 @@ impl SessionHandle {
             .1
     }
 
-    fn record_source_switch(&self, active: &config::Source) {
+    fn record_source_switch(&self, active: &config::Source) -> u64 {
         let mut state = self
             .source_state
             .lock()
@@ -691,6 +737,53 @@ impl SessionHandle {
             state.0 = active.clone();
             state.1 = state.1.wrapping_add(1);
             self.replace_gen.fetch_add(1, Ordering::AcqRel);
+            self.replace_done.notify_waiters();
+        }
+        state.1
+    }
+
+    /// Wait for the actor to publish every requested source switch to
+    /// `sources_tx`, then return the adopted `(source, epoch)` actually used by
+    /// the materializer.
+    async fn wait_for_adopted_source(&self) -> Result<(config::Source, u64), ApiError> {
+        let target_epoch = self.current_source_epoch();
+        let mut rx = self.adopted_source_rx.clone();
+        let adopted = tokio::time::timeout(
+            MATERIALIZE_TIMEOUT,
+            rx.wait_for(|(_, epoch)| *epoch >= target_epoch),
+        )
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                api::ErrorCode::SourceUnreachable,
+                "timed out waiting for source switch",
+            )
+        })?
+        .map_err(|_| ApiError::internal("daemon session terminated"))?
+        .clone();
+        Ok(adopted)
+    }
+
+    async fn wait_for_in_flight_replaces(&self, barrier_gen: u64) -> Result<(), ApiError> {
+        loop {
+            let notified = self.replace_done.notified();
+            tokio::pin!(notified);
+            if self.replace_gen.load(Ordering::Acquire) != barrier_gen {
+                return Err(ApiError::new(
+                    api::ErrorCode::Conflict,
+                    "queue was replaced while preparing edit",
+                ));
+            }
+            let pending = self
+                .in_flight_replaces
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .any(|&g| g <= barrier_gen);
+            if !pending {
+                return Ok(());
+            }
+            notified.await;
         }
     }
 
@@ -702,9 +795,38 @@ impl SessionHandle {
                 "start_index and shuffle apply to mode \"replace\" only",
             ));
         }
-        let source_epoch = self.current_source_epoch();
-        let replace_gen = (request.mode == QueueMode::Replace)
-            .then(|| self.replace_gen.fetch_add(1, Ordering::AcqRel) + 1);
+        struct ReplaceGuard {
+            generation: u64,
+            in_flight: Arc<std::sync::Mutex<std::collections::BTreeSet<u64>>>,
+            done: Arc<tokio::sync::Notify>,
+        }
+        impl Drop for ReplaceGuard {
+            fn drop(&mut self) {
+                self.in_flight
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&self.generation);
+                self.done.notify_waiters();
+            }
+        }
+        let (replace_gen, _replace_guard, barrier_gen) = if request.mode == QueueMode::Replace {
+            let generation = self.replace_gen.fetch_add(1, Ordering::AcqRel) + 1;
+            self.in_flight_replaces
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(generation);
+            self.replace_done.notify_waiters();
+            let guard = ReplaceGuard {
+                generation,
+                in_flight: Arc::clone(&self.in_flight_replaces),
+                done: Arc::clone(&self.replace_done),
+            };
+            (Some(generation), Some(guard), None)
+        } else {
+            let barrier = self.replace_gen.load(Ordering::Acquire);
+            (Some(barrier), None, Some(barrier))
+        };
+        let source_prep = self.wait_for_adopted_source().await?;
         // Materialize off-actor so slow remote fetches never wedge transport
         // commands, sleep timers, or engine events in `Session::run`.
         let page = tokio::time::timeout(
@@ -718,10 +840,13 @@ impl SessionHandle {
                 "queue materialization timed out",
             )
         })??;
+        if let Some(barrier) = barrier_gen {
+            self.wait_for_in_flight_replaces(barrier).await?;
+        }
         self.request(|reply| SessionCmd::SetQueue {
             request,
             page,
-            source_epoch,
+            source_prep,
             replace_gen,
             reply,
         })
@@ -733,25 +858,28 @@ impl SessionHandle {
     }
 
     pub async fn queue_edit(&self, edit: QueueEdit) -> Result<CommandAck, ApiError> {
-        // Capture source epoch before off-actor materialization so a concurrent
-        // source switch cannot apply source A's tracks onto source B's queue.
-        let (materialized, source_epoch) = match &edit {
+        let barrier_gen = self.replace_gen.load(Ordering::Acquire);
+        // Capture the adopted source identity and epoch from the same state the
+        // materializer reads so source A's tracks can never enter source B's queue.
+        let (materialized, source_prep) = match &edit {
             QueueEdit::Insert { keys, .. } => {
-                let epoch = self.current_source_epoch();
+                let prep = self.wait_for_adopted_source().await?;
                 let tracks = self.materialize_keys_off_actor(keys.clone()).await?;
-                (Some(tracks), Some(epoch))
+                (Some(tracks), Some(prep))
             }
             QueueEdit::ReplaceUpcoming { keys } if !keys.is_empty() => {
-                let epoch = self.current_source_epoch();
+                let prep = self.wait_for_adopted_source().await?;
                 let tracks = self.materialize_keys_off_actor(keys.clone()).await?;
-                (Some(tracks), Some(epoch))
+                (Some(tracks), Some(prep))
             }
             _ => (None, None),
         };
+        self.wait_for_in_flight_replaces(barrier_gen).await?;
         self.request(|reply| SessionCmd::Edit {
             edit,
             materialized,
-            source_epoch,
+            source_prep,
+            replace_gen: Some(barrier_gen),
             reply,
         })
         .await
@@ -872,13 +1000,47 @@ impl SessionHandle {
         source: &config::Source,
         queue_rev: u64,
     ) -> Result<Option<CommandAck>, ApiError> {
-        self.request(|reply| SessionCmd::AdoptQueue {
-            snapshot: Box::new(snapshot),
-            source: source.clone(),
-            queue_rev,
-            reply,
-        })
-        .await
+        self.adopt_queue_inner(snapshot, source, queue_rev, None)
+            .await
+    }
+
+    /// Same as [`Self::adopt_queue`], additionally queueing `fingerprint` onto
+    /// the session's remote writer in FIFO order with remote pushes once the
+    /// adopted snapshot is durably stored locally.
+    pub(crate) async fn adopt_queue_synced(
+        &self,
+        snapshot: db::QueueSnapshot,
+        source: &config::Source,
+        queue_rev: u64,
+        fingerprint: String,
+    ) -> Result<Option<CommandAck>, ApiError> {
+        self.adopt_queue_inner(snapshot, source, queue_rev, Some(fingerprint))
+            .await
+    }
+
+    async fn adopt_queue_inner(
+        &self,
+        snapshot: db::QueueSnapshot,
+        source: &config::Source,
+        queue_rev: u64,
+        fingerprint: Option<String>,
+    ) -> Result<Option<CommandAck>, ApiError> {
+        let outcome = self
+            .request(|reply| SessionCmd::AdoptQueue {
+                snapshot: Box::new(snapshot),
+                source: source.clone(),
+                queue_rev,
+                fingerprint,
+                reply,
+            })
+            .await?;
+        let Some((ack, marker_done)) = outcome else {
+            return Ok(None);
+        };
+        if let Some(done) = marker_done {
+            let _ = done.await;
+        }
+        Ok(Some(ack))
     }
 
     /// Emit an event through the session's sequenced stream (services use
@@ -1012,10 +1174,11 @@ impl SessionHandle {
         &self,
         sources: Arc<server::sources::Sources>,
     ) -> oneshot::Receiver<()> {
-        self.record_source_switch(&sources.active);
+        let epoch = self.record_source_switch(&sources.active);
         let (adopted, done) = oneshot::channel();
         let _ = self.cmd_tx.send(SessionCmd::SetSources {
             sources,
+            epoch,
             adopted: Some(adopted),
         });
         done
@@ -1023,9 +1186,10 @@ impl SessionHandle {
 
     #[cfg(test)]
     pub(crate) fn set_sources(&self, sources: Arc<server::sources::Sources>) {
-        self.record_source_switch(&sources.active);
+        let epoch = self.record_source_switch(&sources.active);
         let _ = self.cmd_tx.send(SessionCmd::SetSources {
             sources,
+            epoch,
             adopted: None,
         });
     }
@@ -1128,6 +1292,9 @@ struct Session {
     /// A seek issued while an immediate load was still resolving, scoped to
     /// that load token so it is applied once and never leaks to later loads.
     pending_seek: Option<(u64, u64)>,
+    /// Recovery reload seeking back to the outgoing track after a fade finished:
+    /// emit an MPRIS seek notification on exact landing when the load commits.
+    pending_seek_notify: Option<(u64, u64)>,
     /// One slot: a newer replace overwrites it, an undo or a source switch empties it.
     replaced: Option<Box<Replaced>>,
     /// A paused version switch stopped the engine for good: whatever session
@@ -1203,7 +1370,9 @@ struct Session {
     /// reorders the queue without any command to publish it.
     rounds_seen: u64,
     source_state: Arc<std::sync::Mutex<(config::Source, u64)>>,
+    adopted_source_tx: watch::Sender<(config::Source, u64)>,
     replace_gen: Arc<AtomicU64>,
+    replace_done: Arc<tokio::sync::Notify>,
     device_pick: Arc<AtomicU64>,
 }
 
@@ -1279,7 +1448,7 @@ impl Session {
             SessionCmd::SetQueue {
                 request,
                 page,
-                source_epoch,
+                source_prep: (prep_source, prep_epoch),
                 replace_gen,
                 reply,
             } => {
@@ -1288,7 +1457,11 @@ impl Session {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .1;
-                let result = if source_epoch != current_epoch {
+                let adopted_epoch = self.adopted_source_tx.borrow().1;
+                let result = if prep_source != self.sources.active
+                    || prep_epoch != current_epoch
+                    || prep_epoch != adopted_epoch
+                {
                     Err(ApiError::new(
                         api::ErrorCode::Conflict,
                         "source changed while preparing queue",
@@ -1310,7 +1483,8 @@ impl Session {
             SessionCmd::Edit {
                 edit,
                 materialized,
-                source_epoch,
+                source_prep,
+                replace_gen,
                 reply,
             } => {
                 let current_epoch = self
@@ -1318,10 +1492,19 @@ impl Session {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .1;
-                let result = if source_epoch.is_some_and(|epoch| epoch != current_epoch) {
+                let adopted_epoch = self.adopted_source_tx.borrow().1;
+                let result = if source_prep.is_some_and(|(src, epoch)| {
+                    src != self.sources.active || epoch != current_epoch || epoch != adopted_epoch
+                }) {
                     Err(ApiError::new(
                         api::ErrorCode::Conflict,
                         "source changed while preparing queue edit",
+                    ))
+                } else if replace_gen.is_some_and(|g| g != self.replace_gen.load(Ordering::Acquire))
+                {
+                    Err(ApiError::new(
+                        api::ErrorCode::Conflict,
+                        "queue was replaced while preparing edit",
                     ))
                 } else {
                     self.handle_queue_edit(edit, materialized, state_tx)
@@ -1340,6 +1523,7 @@ impl Session {
             } => self.apply_radio_page(feed, cursor, *result, state_tx),
             SessionCmd::RestoreQueue(snapshot, reply) => {
                 self.replace_gen.fetch_add(1, Ordering::AcqRel);
+                self.replace_done.notify_waiters();
                 self.replaced = None;
                 let result = self.handle_restore(*snapshot, state_tx);
                 let _ = reply.send(result);
@@ -1348,34 +1532,56 @@ impl Session {
                 snapshot,
                 source,
                 queue_rev,
+                fingerprint,
                 reply,
             } => {
                 let current = self.queue_rev == queue_rev && self.sources.active == source;
                 let result = match current {
                     true => {
+                        let preserve_unread = self.queue_unread;
                         self.replace_gen.fetch_add(1, Ordering::AcqRel);
+                        self.replace_done.notify_waiters();
                         self.replaced = None;
                         match self.handle_restore(*snapshot, state_tx) {
+                            Ok(ack) if preserve_unread => {
+                                // Honor the unread-queue preservation guard:
+                                // update in-memory playback without clobbering
+                                // unreadable local store rows or advancing the
+                                // synced-remote recovery marker.
+                                self.queue_unread = true;
+                                Ok(Some((ack, None)))
+                            }
                             Ok(ack) => {
-                                // Persist the adopted snapshot durably BEFORE the caller
-                                // records its synced-remote fingerprint so a crash or DB
-                                // write error never leaves the new fingerprint beside the
-                                // old local snapshot.
-                                if let Some(store) = self.queue_store.clone() {
+                                // Persist the adopted snapshot durably BEFORE
+                                // queuing its synced-remote fingerprint onto the
+                                // single remote writer so a crash/DB error never
+                                // leaves a stale snapshot under the new marker
+                                // and a late marker write can never overtake a
+                                // newer push from this install.
+                                let saved = if let Some(store) = self.queue_store.clone() {
                                     self.settle_persists().await;
-                                    let saved = store.save(&source, self.snapshot()).await;
-                                    if saved {
-                                        self.queue_dirty = false;
-                                        Ok(Some(ack))
-                                    } else {
-                                        self.queue_dirty = true;
-                                        Err(ApiError::internal(
-                                            "adopted queue snapshot could not be persisted",
-                                        ))
-                                    }
+                                    store.save(&source, self.snapshot()).await
+                                } else {
+                                    true
+                                };
+                                if saved {
+                                    self.queue_dirty = self.queue_store.is_none();
+                                    let marker_done = fingerprint.map(|fingerprint| {
+                                        let (done, rx) = oneshot::channel();
+                                        let _ =
+                                            self.remote_writer.send(RemoteQueueJob::RecordSynced {
+                                                source: source.clone(),
+                                                fingerprint,
+                                                done,
+                                            });
+                                        rx
+                                    });
+                                    Ok(Some((ack, marker_done)))
                                 } else {
                                     self.queue_dirty = true;
-                                    Ok(Some(ack))
+                                    Err(ApiError::internal(
+                                        "adopted queue snapshot could not be persisted",
+                                    ))
                                 }
                             }
                             Err(error) => Err(error),
@@ -1390,13 +1596,20 @@ impl Session {
                 changed,
                 revision,
             } => self.apply_settings(*settings, changed, revision, state_tx),
-            SessionCmd::SetSources { sources, adopted } => {
+            SessionCmd::SetSources {
+                sources,
+                epoch,
+                adopted,
+            } => {
                 if sources.active != self.sources.active {
                     self.swap_queue(sources, state_tx).await;
                 } else {
                     self.sources = sources;
                 }
                 let _ = self.sources_tx.send(self.sources.clone());
+                let _ = self
+                    .adopted_source_tx
+                    .send((self.sources.active.clone(), epoch));
                 if let Some(adopted) = adopted {
                     let _ = adopted.send(());
                 }
@@ -1743,6 +1956,7 @@ impl Session {
             PlayerCommand::Previous => self.play_previous(state_tx)?,
             PlayerCommand::Stop => {
                 self.replace_gen.fetch_add(1, Ordering::AcqRel);
+                self.replace_done.notify_waiters();
                 self.stop(state_tx);
             }
             PlayerCommand::Seek { position_ms, .. } => self.seek(position_ms, state_tx)?,
@@ -2182,6 +2396,7 @@ impl Session {
                 // playback later; the stale-Loaded rule catches a promoted one.
                 self.cancel_load_task();
                 self.pending_transition = None;
+                self.model.clear_transition_round();
                 self.set_intent(PlaybackIntent::Stopped);
                 if was_fading {
                     // The engine's live session is the incoming track; stop it
@@ -2590,6 +2805,7 @@ impl Session {
         self.armed_transition = None;
         self.pending_resume = None;
         self.pending_seek = None;
+        self.pending_seek_notify = None;
         self.set_intent(PlaybackIntent::Stopped);
         self.player.stop();
         // The stop is async on the engine thread; mark it released so an immediate Play loads instead of adopting the old token.
@@ -3339,6 +3555,12 @@ impl Session {
             reason: None,
         });
         self.buffered.clear();
+        if self
+            .pending_seek_notify
+            .is_some_and(|(notify_token, _)| notify_token == token)
+        {
+            self.pending_seek_notify = None;
+        }
         match intent {
             PlaybackIntent::Loading {
                 deferred: true,
@@ -3350,10 +3572,12 @@ impl Session {
                     .take()
                     .filter(|pending| pending.gapless)
                     .map(|_| from_token);
+                self.model.clear_transition_round();
                 self.set_intent(PlaybackIntent::Committed { token: from_token });
             }
             _ => {
                 self.pending_transition = None;
+                self.model.clear_transition_round();
                 self.armed_transition = None;
                 self.set_intent(PlaybackIntent::Stopped);
                 self.player.stop_for_transition();

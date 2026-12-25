@@ -80,6 +80,7 @@ impl Session {
         self.cancel_load_task();
         self.cancel_radio_task();
         self.pending_transition = None;
+        self.model.clear_transition_round();
         self.player.stop_for_transition();
         self.engine_released = true;
         self.set_intent(PlaybackIntent::Stopped);
@@ -506,6 +507,14 @@ impl Session {
                 });
                 if finished.clear_pending_resume {
                     self.pending_resume = None;
+                }
+                if let Some((notify_token, notify_ms)) = self.pending_seek_notify.take()
+                    && notify_token == finished.token
+                {
+                    #[cfg(target_os = "linux")]
+                    player::systemint::notify_seeked(notify_ms as f64 / 1000.0);
+                    #[cfg(not(target_os = "linux"))]
+                    let _ = notify_ms;
                 }
                 if let Some((seek_token, seek_ms)) = self.pending_seek.take()
                     && seek_token == finished.token

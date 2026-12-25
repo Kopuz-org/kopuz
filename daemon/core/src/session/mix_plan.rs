@@ -317,6 +317,7 @@ impl Session {
         if self.phase == ApiPhase::Ended {
             tracing::debug!(token, "the engine refused the mix of an ended track");
             self.pending_transition = None;
+            self.model.clear_transition_round();
             // Not `idx`: a removal since the load began moved the track.
             let idx = self.model.current_position();
             if !self.start_load(idx, false) {
@@ -327,6 +328,7 @@ impl Session {
         tracing::debug!(token, "the engine refused the planned mix");
         self.mixes.missed = Some(from_token);
         self.pending_transition = None;
+        self.model.clear_transition_round();
         self.set_intent(PlaybackIntent::Committed { token: from_token });
         true
     }

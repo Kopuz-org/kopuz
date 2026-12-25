@@ -7266,3 +7266,127 @@ async fn seek_on_non_seekable_stream_returns_unsupported_without_fake_anchor() {
         after.position
     );
 }
+
+#[tokio::test]
+async fn append_during_slow_replace_waits_and_survives_replace() {
+    struct DelayedReplaceMaterializer {
+        gate: Arc<tokio::sync::Notify>,
+    }
+    #[async_trait::async_trait]
+    impl QueueMaterializer for DelayedReplaceMaterializer {
+        async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+            let QueueContext::Tracks { keys } = context else {
+                return Ok(Vec::new());
+            };
+            if keys.iter().any(|k| k == "slow-replace") {
+                self.gate.notified().await;
+            }
+            Ok(keys.iter().map(test_track).collect())
+        }
+    }
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(DelayedReplaceMaterializer {
+            gate: Arc::clone(&gate),
+        }),
+        player,
+        PlaybackServices::default(),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+
+    let s1 = session.clone();
+    let replace_task = tokio::spawn(async move {
+        s1.set_queue(SetQueueRequest {
+            mode: QueueMode::Replace,
+            context: QueueContext::Tracks {
+                keys: vec!["slow-replace".into()],
+            },
+            start_index: Some(0),
+            shuffle: None,
+        })
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let s2 = session.clone();
+    let append_task = tokio::spawn(async move {
+        s2.set_queue(SetQueueRequest {
+            mode: QueueMode::Append,
+            context: QueueContext::Tracks {
+                keys: vec!["fast-append".into()],
+            },
+            start_index: None,
+            shuffle: None,
+        })
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // Release slow-replace: fast-append must land AFTER it instead of being wiped.
+    gate.notify_waiters();
+    replace_task.await.expect("join").expect("replace ok");
+    append_task.await.expect("join").expect("append ok");
+
+    let window = session
+        .queue_window(Page {
+            offset: 0,
+            limit: 10,
+        })
+        .await
+        .expect("window");
+    let keys: Vec<&str> = window.items.iter().map(|i| i.track.key.as_str()).collect();
+    assert_eq!(keys, ["slow-replace", "fast-append"]);
+}
+
+#[tokio::test]
+async fn adopt_queue_synced_preserves_unread_local_store() {
+    use crate::persistence::QueueStore as _;
+    let store = Arc::new(MemoryStore::default());
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let services = PlaybackServices {
+        queue_store: Some(store.clone()),
+        ..Default::default()
+    };
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(StubLibrary),
+        player,
+        services,
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+    // Mark the local queue unreadable as boot does after a transient DB read error.
+    session.hold_unread_queue();
+
+    let remote = db::QueueSnapshot {
+        version: 1,
+        queue: vec![test_track(&"remote-0".to_string())],
+        progress_secs: 2,
+        ..Default::default()
+    };
+    let adopted = session
+        .adopt_queue_synced(
+            remote,
+            &config::Source::default(),
+            session.state().queue.rev,
+            "fp-remote".into(),
+        )
+        .await
+        .expect("adopt ok");
+    assert!(adopted.is_some());
+    session.persist_now().await;
+
+    assert!(
+        store.saved.lock().expect("saved lock").is_empty(),
+        "adoption must not overwrite an unread local queue store"
+    );
+    assert!(
+        store
+            .synced_remote(&config::Source::default())
+            .await
+            .is_none(),
+        "adoption must not advance synced_remote when the local store was preserved unread"
+    );
+}
