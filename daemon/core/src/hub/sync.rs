@@ -34,9 +34,15 @@ const PERIODIC_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 const NS_FAVORITES: &str = "favorites";
 const NS_PLAY_COUNTS: &str = "play_counts";
 const BASELINE_KIND: &str = "hub_sync_baseline";
+const SOURCE_OWNER_KIND: &str = "hub_sync_source_owner";
+const BASELINE_FLUSH_BATCH: usize = 64;
 
 fn baseline_cache_key(user_id: &str, hub_url: &str, source_key: &str) -> String {
     format!("{user_id}:{hub_url}:{source_key}")
+}
+
+fn source_owner_value(user_id: &str, hub_url: &str) -> String {
+    format!("{user_id}:{hub_url}")
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -159,6 +165,24 @@ impl HubSyncService {
         })
     }
 
+    async fn has_persisted_baseline(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        source_key: &str,
+    ) -> Result<bool, ApiError> {
+        let key = baseline_cache_key(user_id, hub_url, source_key);
+        let raw = self
+            .db
+            .meta_get(&key, BASELINE_KIND)
+            .await
+            .map_err(|e| ApiError::internal(format!("reading sync baseline: {e}")))?;
+        Ok(raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<SyncBaseline>(s).ok())
+            .is_some())
+    }
+
     async fn load_baseline(
         &self,
         user_id: &str,
@@ -198,16 +222,54 @@ impl HubSyncService {
             .meta_put(&key, BASELINE_KIND, &raw)
             .await
             .map_err(|e| ApiError::internal(format!("saving sync baseline: {e}")))?;
+        let owner = source_owner_value(user_id, hub_url);
+        let _ = self
+            .db
+            .meta_put(source_key, SOURCE_OWNER_KIND, &owner)
+            .await;
         self.with_state(|s| {
             s.baselines.insert(key, baseline.clone());
         });
         Ok(())
     }
 
+    /// Snapshot the current local favorites and play counts into a baseline without
+    /// enqueuing diffs (used when bootstrapping an upgraded install that already has
+    /// a non-zero sync cursor or when another Hub account previously synced this source).
+    async fn seed_baseline_from_local(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        active_source: &Source,
+    ) -> Result<(), ApiError> {
+        let source_key = active_source.as_str();
+        let current_favs: HashSet<String> = self
+            .db
+            .favorites(source_key)
+            .await
+            .map_err(|e| ApiError::internal(format!("reading favorites: {e}")))?
+            .into_iter()
+            .collect();
+        let current_plays: HashMap<String, u64> = self
+            .db
+            .local_play_records(active_source)
+            .await
+            .map_err(|e| ApiError::internal(format!("reading play counts: {e}")))?
+            .into_iter()
+            .map(|(k, count, _)| (k, count.max(0) as u64))
+            .collect();
+        let baseline = SyncBaseline {
+            favorites: current_favs,
+            plays: current_plays,
+        };
+        self.save_baseline(user_id, hub_url, source_key, &baseline)
+            .await
+    }
+
     /// Capture local favorite & play-count diffs for the active source into
     /// `hub_sync_outbox`. The baseline is persisted in SQLite per `(user, hub, source)`
-    /// and starts empty on first sync so pre-existing items and offline/pre-restart
-    /// mutations are never dropped.
+    /// in bounded batches so pre-existing items and offline/pre-restart mutations sync
+    /// without quadratic serialization overhead.
     pub async fn capture_local_changes(&self) -> Result<usize, ApiError> {
         let Ok((user_id, account_key)) = self.hub.account_key_snapshot() else {
             return Ok(0);
@@ -224,13 +286,13 @@ impl HubSyncService {
             .map_err(|e| ApiError::internal(format!("reading favorites: {e}")))?
             .into_iter()
             .collect();
-        let current_plays: HashMap<String, u64> = self
+        let current_play_records: Vec<(String, u64, Option<i64>)> = self
             .db
-            .local_play_counts(&active_source)
+            .local_play_records(&active_source)
             .await
             .map_err(|e| ApiError::internal(format!("reading play counts: {e}")))?
             .into_iter()
-            .map(|(k, count)| (k, count.max(0) as u64))
+            .map(|(k, count, ts)| (k, count.max(0) as u64, ts))
             .collect();
 
         let mut baseline = self.load_baseline(&user_id, &hub_url, &source_key).await?;
@@ -244,14 +306,14 @@ impl HubSyncService {
             .cloned()
             .collect();
 
-        let mut play_bumped: Vec<(String, u64)> = Vec::new();
+        let mut play_bumped: Vec<(String, u64, Option<i64>)> = Vec::new();
         let mut baseline_dirty = false;
-        for (k, &count) in &current_plays {
-            let before = baseline.plays.get(k).copied().unwrap_or(0);
+        for (k, count, last_played_at) in current_play_records {
+            let before = baseline.plays.get(&k).copied().unwrap_or(0);
             if count > before {
-                play_bumped.push((k.clone(), count));
+                play_bumped.push((k, count, last_played_at));
             } else if count < before {
-                baseline.plays.insert(k.clone(), count);
+                baseline.plays.insert(k, count);
                 baseline_dirty = true;
             }
         }
@@ -260,6 +322,7 @@ impl HubSyncService {
         let now_secs = unix_now_secs();
         let key_fingerprint = crypto::account_key_fingerprint(&account_key);
         let mut enqueued = 0usize;
+        let mut unflushed = 0usize;
 
         for track_key in fav_added {
             let queued = track_key.clone();
@@ -274,7 +337,8 @@ impl HubSyncService {
                 favorited: true,
             })
             .map_err(|e| ApiError::internal(format!("encoding favorite op: {e}")))?;
-            self.db
+            if let Err(error) = self
+                .db
                 .hub_sync_enqueue_op(
                     &user_id,
                     &hub_url,
@@ -285,12 +349,24 @@ impl HubSyncService {
                     &key_fingerprint,
                 )
                 .await
-                .map_err(|e| ApiError::internal(format!("queuing favorite op: {e}")))?;
+            {
+                if unflushed > 0 {
+                    let _ = self
+                        .save_baseline(&user_id, &hub_url, &source_key, &baseline)
+                        .await;
+                }
+                return Err(ApiError::internal(format!("queuing favorite op: {error}")));
+            }
             baseline.favorites.insert(queued);
             baseline_dirty = true;
-            self.save_baseline(&user_id, &hub_url, &source_key, &baseline)
-                .await?;
             enqueued += 1;
+            unflushed += 1;
+            if unflushed >= BASELINE_FLUSH_BATCH {
+                self.save_baseline(&user_id, &hub_url, &source_key, &baseline)
+                    .await?;
+                unflushed = 0;
+                baseline_dirty = false;
+            }
         }
 
         for track_key in fav_removed {
@@ -306,7 +382,8 @@ impl HubSyncService {
                 favorited: false,
             })
             .map_err(|e| ApiError::internal(format!("encoding unfavorite op: {e}")))?;
-            self.db
+            if let Err(error) = self
+                .db
                 .hub_sync_enqueue_op(
                     &user_id,
                     &hub_url,
@@ -317,15 +394,29 @@ impl HubSyncService {
                     &key_fingerprint,
                 )
                 .await
-                .map_err(|e| ApiError::internal(format!("queuing unfavorite op: {e}")))?;
+            {
+                if unflushed > 0 {
+                    let _ = self
+                        .save_baseline(&user_id, &hub_url, &source_key, &baseline)
+                        .await;
+                }
+                return Err(ApiError::internal(format!(
+                    "queuing unfavorite op: {error}"
+                )));
+            }
             baseline.favorites.remove(&queued);
             baseline_dirty = true;
-            self.save_baseline(&user_id, &hub_url, &source_key, &baseline)
-                .await?;
             enqueued += 1;
+            unflushed += 1;
+            if unflushed >= BASELINE_FLUSH_BATCH {
+                self.save_baseline(&user_id, &hub_url, &source_key, &baseline)
+                    .await?;
+                unflushed = 0;
+                baseline_dirty = false;
+            }
         }
 
-        for (track_key, count) in play_bumped {
+        for (track_key, count, stored_last_played_at) in play_bumped {
             let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
             let _ = self
@@ -336,10 +427,11 @@ impl HubSyncService {
                 source: source_key.clone(),
                 track_key,
                 count,
-                last_played_at: Some(now_secs),
+                last_played_at: stored_last_played_at.or(Some(now_secs)),
             })
             .map_err(|e| ApiError::internal(format!("encoding play op: {e}")))?;
-            self.db
+            if let Err(error) = self
+                .db
                 .hub_sync_enqueue_op(
                     &user_id,
                     &hub_url,
@@ -350,16 +442,28 @@ impl HubSyncService {
                     &key_fingerprint,
                 )
                 .await
-                .map_err(|e| ApiError::internal(format!("queuing play op: {e}")))?;
+            {
+                if unflushed > 0 {
+                    let _ = self
+                        .save_baseline(&user_id, &hub_url, &source_key, &baseline)
+                        .await;
+                }
+                return Err(ApiError::internal(format!("queuing play op: {error}")));
+            }
             let held = baseline.plays.entry(queued).or_default();
             *held = (*held).max(count);
             baseline_dirty = true;
-            self.save_baseline(&user_id, &hub_url, &source_key, &baseline)
-                .await?;
             enqueued += 1;
+            unflushed += 1;
+            if unflushed >= BASELINE_FLUSH_BATCH {
+                self.save_baseline(&user_id, &hub_url, &source_key, &baseline)
+                    .await?;
+                unflushed = 0;
+                baseline_dirty = false;
+            }
         }
 
-        if baseline_dirty && enqueued == 0 {
+        if baseline_dirty {
             self.save_baseline(&user_id, &hub_url, &source_key, &baseline)
                 .await?;
         }
@@ -422,6 +526,40 @@ impl HubSyncService {
             result?;
         } else {
             self.with_state(|s| s.profile_locked = false);
+        }
+        // When no persisted baseline exists for this (user, hub, source), pull remote ops
+        // first so remote deletions reconcile before local capture. If this install upgraded
+        // from a pre-baseline sync cursor or another Hub account previously synced the same
+        // local store, seed the baseline from post-pull state instead of re-uploading existing
+        // items with fresh timestamps or leaking another account's rows.
+        if let Ok((user_id, _)) = self.hub.account_key_snapshot() {
+            let hub_url = self.hub.hub_url().await;
+            let active_source = self.session.sources().active.clone();
+            let source_key = active_source.as_str();
+            if !self
+                .has_persisted_baseline(&user_id, &hub_url, source_key)
+                .await?
+            {
+                let prior_cursor = self
+                    .db
+                    .hub_sync_cursor(&user_id, &hub_url)
+                    .await
+                    .map(|c| c.last_server_seq > 0)
+                    .unwrap_or(false);
+                let current_owner = source_owner_value(&user_id, &hub_url);
+                let other_owner = self
+                    .db
+                    .meta_get(source_key, SOURCE_OWNER_KIND)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|owner| owner != current_owner);
+                self.pull_all().await?;
+                if prior_cursor || other_owner {
+                    self.seed_baseline_from_local(&user_id, &hub_url, &active_source)
+                        .await?;
+                }
+            }
         }
         self.capture_local_changes().await?;
         self.push_pending().await?;
@@ -617,8 +755,6 @@ impl HubSyncService {
                     .set_favorite(&source, &track_key, favorited)
                     .await
                     .map_err(|e| ApiError::internal(format!("applying synced favorite: {e}")))?;
-                self.record_lww(NS_FAVORITES, &entity, op, !favorited)
-                    .await?;
                 let mut baseline = self.load_baseline(user_id, hub_url, &source).await?;
                 if favorited {
                     baseline.favorites.insert(track_key);
@@ -626,6 +762,8 @@ impl HubSyncService {
                     baseline.favorites.remove(&track_key);
                 }
                 self.save_baseline(user_id, hub_url, &source, &baseline)
+                    .await?;
+                self.record_lww(NS_FAVORITES, &entity, op, !favorited)
                     .await?;
                 self.session.invalidate(Table::Favorites);
             }
@@ -651,12 +789,12 @@ impl HubSyncService {
                     )
                     .await
                     .map_err(|e| ApiError::internal(format!("applying synced plays: {e}")))?;
-                self.record_lww(NS_PLAY_COUNTS, &entity, op, false).await?;
                 let mut baseline = self.load_baseline(user_id, hub_url, &source).await?;
                 let cur = baseline.plays.entry(track_key).or_insert(0);
                 *cur = (*cur).max(count);
                 self.save_baseline(user_id, hub_url, &source, &baseline)
                     .await?;
+                self.record_lww(NS_PLAY_COUNTS, &entity, op, false).await?;
                 self.session.invalidate(Table::Recents);
             }
         }
@@ -1450,5 +1588,42 @@ mod tests {
             .await
             .expect("HubSyncService should wake and connect after leaving offline mode");
         worker.abort();
+    }
+
+    #[tokio::test]
+    async fn upgraded_device_reconciles_remote_removal_before_capturing_baseline() {
+        let server = MockSyncServer::default();
+        let url = serve_sync(server.clone()).await;
+
+        let (_dir_a, db_a, sync_a) = build_device(&url, "device-a").await;
+        let (_dir_b, db_b, sync_b) = build_device(&url, "device-b").await;
+        let code = sync_a.hub.export_account_key().await.unwrap();
+        sync_b.import_account_key(code, true).await.unwrap();
+
+        let local = Source::default();
+        // Device A synced favorite K previously.
+        db_a.set_favorite(local.as_str(), "fav-k", true)
+            .await
+            .unwrap();
+        sync_a.sync_now().await.unwrap();
+        sync_b.sync_now().await.unwrap();
+        assert!(db_b.is_favorite(local.as_str(), "fav-k").await.unwrap());
+
+        // While Device A is offline, Device B removes K and pushes.
+        db_b.set_favorite(local.as_str(), "fav-k", false)
+            .await
+            .unwrap();
+        sync_b.sync_now().await.unwrap();
+
+        // Simulate Device A upgrading from a pre-baseline version (cursor > 0, no valid saved baseline).
+        let (user_id, _) = sync_a.hub.account_key_snapshot().unwrap();
+        let key = baseline_cache_key(&user_id, &url, local.as_str());
+        db_a.meta_put(&key, BASELINE_KIND, "").await.unwrap();
+        let sync_a2 = HubSyncService::new(sync_a.hub.clone(), db_a.clone(), sync_a.session.clone());
+        sync_a2.sync_now().await.unwrap();
+        assert!(
+            !db_a.is_favorite(local.as_str(), "fav-k").await.unwrap(),
+            "remote removal must win and must not be resurrected by initial baseline capture"
+        );
     }
 }

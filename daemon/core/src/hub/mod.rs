@@ -1241,12 +1241,17 @@ fn escape_html(input: &str) -> String {
     escaped
 }
 
-async fn read_http_head(stream: &mut tokio::net::TcpStream) -> std::io::Result<Vec<u8>> {
+async fn read_http_head(
+    stream: &mut tokio::net::TcpStream,
+    deadline: tokio::time::Instant,
+) -> std::io::Result<Vec<u8>> {
     const MAX_HEADER_BYTES: usize = 16 * 1024;
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
     while buf.len() < MAX_HEADER_BYTES {
-        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk))
+        let per_read_deadline =
+            (tokio::time::Instant::now() + Duration::from_secs(5)).min(deadline);
+        let n = tokio::time::timeout_at(per_read_deadline, stream.read(&mut chunk))
             .await
             .map_err(|_| {
                 std::io::Error::new(std::io::ErrorKind::TimedOut, "header read timeout")
@@ -1263,6 +1268,18 @@ async fn read_http_head(stream: &mut tokio::net::TcpStream) -> std::io::Result<V
     Ok(buf)
 }
 
+async fn write_http_response(
+    stream: &mut tokio::net::TcpStream,
+    deadline: tokio::time::Instant,
+    bytes: &[u8],
+) {
+    let _ = tokio::time::timeout_at(deadline, async {
+        let _ = stream.write_all(bytes).await;
+        let _ = stream.shutdown().await;
+    })
+    .await;
+}
+
 async fn accept_oauth_callback(listener: TcpListener) -> Result<(String, String), ApiError> {
     let deadline = tokio::time::Instant::now() + OAUTH_TIMEOUT;
     loop {
@@ -1273,7 +1290,7 @@ async fn accept_oauth_callback(listener: TcpListener) -> Result<(String, String)
                     .because(ErrorReason::SignInTimedOut),
             );
         }
-        let accepted = tokio::time::timeout(remaining, listener.accept())
+        let accepted = tokio::time::timeout_at(deadline, listener.accept())
             .await
             .map_err(|_| {
                 ApiError::new(ErrorCode::SourceAuthExpired, "OAuth sign-in timed out")
@@ -1282,7 +1299,7 @@ async fn accept_oauth_callback(listener: TcpListener) -> Result<(String, String)
             .map_err(|error| ApiError::internal(format!("accepting OAuth callback: {error}")))?;
         let (mut stream, _) = accepted;
 
-        let buf = match read_http_head(&mut stream).await {
+        let buf = match read_http_head(&mut stream, deadline).await {
             Ok(buf) if !buf.is_empty() => buf,
             // Browser speculative preconnects often open and close without sending a request.
             Ok(_) | Err(_) => continue,
@@ -1293,14 +1310,12 @@ async fn accept_oauth_callback(listener: TcpListener) -> Result<(String, String)
 
         let Ok(parsed) = reqwest::Url::parse(&format!("http://127.0.0.1{target}")) else {
             let resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            let _ = stream.write_all(resp.as_bytes()).await;
-            let _ = stream.shutdown().await;
+            write_http_response(&mut stream, deadline, resp.as_bytes()).await;
             continue;
         };
         if parsed.path() != "/callback" {
             let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            let _ = stream.write_all(resp.as_bytes()).await;
-            let _ = stream.shutdown().await;
+            write_http_response(&mut stream, deadline, resp.as_bytes()).await;
             continue;
         }
 
@@ -1342,8 +1357,7 @@ async fn accept_oauth_callback(listener: TcpListener) -> Result<(String, String)
             "{status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
-        let _ = stream.write_all(response.as_bytes()).await;
-        let _ = stream.shutdown().await;
+        write_http_response(&mut stream, deadline, response.as_bytes()).await;
 
         if let Some(err) = error_param {
             return Err(ApiError::new(
