@@ -1975,6 +1975,9 @@ mod tests {
 
     #[tokio::test]
     async fn extensions_404_is_cached_and_large_get_playlists_batch() {
+        let initial_entries: Vec<serde_json::Value> = (0..150)
+            .map(|i| serde_json::json!({ "id": format!("s-{i}"), "title": format!("Song {i}") }))
+            .collect();
         let (url, seen) = fake_subsonic(HashMap::from([
             (
                 "/rest/getOpenSubsonicExtensions.view",
@@ -1984,6 +1987,17 @@ mod tests {
                 "/rest/createPlaylist.view",
                 subsonic_ok(serde_json::json!({
                     "playlist": { "id": "pl-big", "name": "Big" }
+                })),
+            ),
+            (
+                "/rest/getPlaylist.view",
+                subsonic_ok(serde_json::json!({
+                    "playlist": {
+                        "id": "pl-big",
+                        "name": "Big",
+                        "songCount": 150,
+                        "entry": initial_entries
+                    }
                 })),
             ),
             (
