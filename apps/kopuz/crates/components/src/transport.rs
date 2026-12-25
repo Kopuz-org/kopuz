@@ -5,7 +5,8 @@ use std::rc::Rc;
 use api::{LoopMode, SleepAfter, SleepTimer};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Context, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels,
@@ -239,9 +240,9 @@ impl RenderOnce for PlayPauseButton {
                 .rounded_full()
                 .text_sm()
                 .font_weight(FontWeight::BOLD)
-                .icon(icons::icon(glyph))
+                .when(!self.loading, |button| button.icon(icons::icon(glyph)))
+                .when(self.loading, |button| button.child(Spinner::new().xsmall()))
                 .label(word)
-                .loading(self.loading)
                 .disabled(self.disabled)
                 .when_some(click, |button, click| {
                     button.on_click(move |event, window, cx| {

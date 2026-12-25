@@ -184,7 +184,13 @@ impl PlayerModel {
     }
 
     pub fn is_loading(&self) -> bool {
-        matches!(self.state.intent, Intent::Loading { .. })
+        matches!(
+            self.state.intent,
+            Intent::Loading {
+                from_token: None,
+                ..
+            }
+        )
     }
 
     pub fn is_radio(&self) -> bool {
