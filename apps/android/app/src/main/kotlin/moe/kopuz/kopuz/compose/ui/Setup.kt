@@ -322,7 +322,7 @@ private fun LazyListScope.readyStep(viewModel: KopuzViewModel) {
         val library by viewModel.library.collectAsStateWithLifecycle()
         val sources by viewModel.sources.collectAsStateWithLifecycle()
         val line = if (sources.isEmpty()) {
-            t("onboarding_ready_no_source")
+            t("onboarding_ready_no_source", "page" to t("sources"))
         } else {
             t("onboarding_ready_summary", "tracks" to library.tracks.size, "albums" to library.albums.size)
         }

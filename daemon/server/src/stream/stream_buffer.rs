@@ -37,6 +37,7 @@ pub type CompleteSink = Box<dyn FnOnce(Captured) + Send>;
 /// - `prebuffer_ready`: enough data buffered to start playback safely
 struct SharedState {
     buffer: Vec<u8>,
+    base_offset: u64,
     done: bool,
     error: Option<(ErrorKind, String)>,
     total_size: Option<u64>,
@@ -46,7 +47,17 @@ struct SharedState {
 
 pub struct StreamBuffer {
     state: Arc<(Mutex<SharedState>, Notify)>,
+    task: Option<tokio::task::JoinHandle<()>>,
+    is_radio: bool,
     pos: u64,
+}
+
+impl Drop for StreamBuffer {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
 }
 
 fn configured(
@@ -54,7 +65,11 @@ fn configured(
     user_agent: Option<String>,
 ) -> reqwest::Result<reqwest::Client> {
     let ua = user_agent.unwrap_or_else(|| concat!("Kopuz/", env!("CARGO_PKG_VERSION")).to_string());
-    builder.tcp_nodelay(true).user_agent(ua).build()
+    builder
+        .tcp_nodelay(true)
+        .connect_timeout(Duration::from_secs(30))
+        .user_agent(ua)
+        .build()
 }
 
 /// The client a progressive stream of a track is fetched with.
@@ -171,6 +186,7 @@ impl StreamBuffer {
         let state = Arc::new((
             Mutex::new(SharedState {
                 buffer: Vec::with_capacity(prebuffer_size * 4),
+                base_offset: 0,
                 done: false,
                 error: None,
                 total_size: None,
@@ -182,7 +198,7 @@ impl StreamBuffer {
 
         let state_clone = state.clone();
 
-        runtime.spawn(
+        let task = runtime.spawn(
             async move {
                 // Radio directories often hand out a playlist (.pls/.m3u)
                 // instead of the stream; follow it to its first entry.
@@ -203,6 +219,16 @@ impl StreamBuffer {
                                 .headers()
                                 .get("content-type")
                                 .and_then(|v| v.to_str().ok());
+                            // Subsonic answers 200 with JSON or XML when it refuses, and a login page
+                            // is HTML; decoded, either would pass for a broken song.
+                            if let Some(document) =
+                                content_type.filter(|kind| !is_radio && is_document(kind))
+                            {
+                                break Err((
+                                    ErrorKind::Other,
+                                    format!("the server answered with {document} instead of audio"),
+                                ));
+                            }
                             if !utils::playlist::is_playlist(content_type, response.url().path()) {
                                 break Ok(response);
                             }
@@ -336,7 +362,7 @@ impl StreamBuffer {
                             };
                             let chunk_len = data.len();
 
-                            if total_buffered + chunk_len > MAX_BUFFER_SIZE {
+                            if !is_radio && total_buffered + chunk_len > MAX_BUFFER_SIZE {
                                 let (lock, notify) = &*state_clone;
                                 let mut state = lock.lock().await;
                                 state.error = Some((
@@ -352,6 +378,14 @@ impl StreamBuffer {
                             {
                                 let (lock, notify) = &*state_clone;
                                 let mut state = lock.lock().await;
+                                if is_radio && state.buffer.len() + chunk_len > 8 * 1024 * 1024 {
+                                    // Drop oldest unread radio audio if decoder stalls so live streams stay bounded.
+                                    let drop_len =
+                                        (state.buffer.len() + chunk_len) - 4 * 1024 * 1024;
+                                    let drop_len = drop_len.min(state.buffer.len());
+                                    state.buffer.drain(..drop_len);
+                                    state.base_offset += drop_len as u64;
+                                }
                                 state.buffer.extend_from_slice(data);
                                 total_buffered += chunk_len;
 
@@ -421,7 +455,12 @@ impl StreamBuffer {
             .instrument(tracing::info_span!("player.stream_buffer")),
         );
 
-        Self { state, pos: 0 }
+        Self {
+            state,
+            task: Some(task),
+            is_radio,
+            pos: 0,
+        }
     }
 
     fn wait_for_prebuffer(&self) {
@@ -472,8 +511,8 @@ impl StreamBuffer {
         let (lock, _notify) = &*self.state;
         loop {
             let state = lock.blocking_lock();
-            let buffer_len = state.buffer.len() as u64;
-            let buffered_ahead = buffer_len.saturating_sub(self.pos) as usize;
+            let buffer_end = state.base_offset + state.buffer.len() as u64;
+            let buffered_ahead = buffer_end.saturating_sub(self.pos) as usize;
 
             if buffered_ahead >= min_ahead || state.done || state.error.is_some() {
                 return;
@@ -495,6 +534,18 @@ fn request_kind(error: &reqwest::Error) -> ErrorKind {
     }
 }
 
+fn is_document(content_type: &str) -> bool {
+    let mime = content_type.split(';').next().unwrap_or_default().trim();
+    [
+        "application/json",
+        "application/xml",
+        "text/xml",
+        "text/html",
+    ]
+    .iter()
+    .any(|document| mime.eq_ignore_ascii_case(document))
+}
+
 fn status_kind(status: reqwest::StatusCode) -> ErrorKind {
     match status {
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE => ErrorKind::NotFound,
@@ -511,8 +562,8 @@ impl Read for StreamBuffer {
         {
             let (lock, _) = &*self.state;
             let state = lock.blocking_lock();
-            let buffer_len = state.buffer.len() as u64;
-            let buffered_ahead = buffer_len.saturating_sub(self.pos) as usize;
+            let buffer_end = state.base_offset + state.buffer.len() as u64;
+            let buffered_ahead = buffer_end.saturating_sub(self.pos) as usize;
 
             if buffered_ahead < MIN_BUFFER_AHEAD && !state.done && state.error.is_none() {
                 drop(state);
@@ -522,16 +573,23 @@ impl Read for StreamBuffer {
 
         let (lock, _notify) = &*self.state;
         loop {
-            let state = lock.blocking_lock();
-            let current_len = state.buffer.len() as u64;
+            let mut state = lock.blocking_lock();
+            if self.pos < state.base_offset {
+                self.pos = state.base_offset;
+            }
+            let current_end = state.base_offset + state.buffer.len() as u64;
 
-            if self.pos < current_len {
-                let available = (current_len - self.pos) as usize;
+            if self.pos < current_end {
+                let offset = (self.pos - state.base_offset) as usize;
+                let available = (current_end - self.pos) as usize;
                 let to_read = min(buf.len(), available);
-                buf[0..to_read].copy_from_slice(
-                    &state.buffer[self.pos as usize..(self.pos as usize + to_read)],
-                );
+                buf[0..to_read].copy_from_slice(&state.buffer[offset..(offset + to_read)]);
                 self.pos += to_read as u64;
+                if self.is_radio && self.pos - state.base_offset >= 512 * 1024 {
+                    let drain = (self.pos - state.base_offset) as usize;
+                    state.buffer.drain(..drain);
+                    state.base_offset += drain as u64;
+                }
                 return Ok(to_read);
             }
 
@@ -554,7 +612,7 @@ impl Seek for StreamBuffer {
         let (lock, _notify) = &*self.state;
         let state = lock.blocking_lock();
 
-        let len = state.buffer.len() as u64;
+        let len = state.base_offset + state.buffer.len() as u64;
         let total = state.total_size.unwrap_or(len);
 
         let new_pos = match pos {
@@ -585,6 +643,7 @@ mod tests {
         let state = Arc::new((
             Mutex::new(SharedState {
                 buffer: Vec::new(),
+                base_offset: 0,
                 done: false,
                 error: None,
                 total_size: None,
@@ -595,6 +654,8 @@ mod tests {
         ));
         let stream = StreamBuffer {
             state: state.clone(),
+            task: None,
+            is_radio: false,
             pos: 0,
         };
         let (result_tx, result_rx) = mpsc::channel();
@@ -670,6 +731,44 @@ mod tests {
             error.map(|error| error.kind()),
             Some(ErrorKind::PermissionDenied)
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_in_place_of_audio_is_an_error() {
+        use std::io::{Read as _, Write as _};
+        for (content_type, refused) in [
+            ("application/json; charset=utf-8", true),
+            ("text/xml", true),
+            ("audio/flac", false),
+            ("application/octet-stream", false),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("addr").port();
+            let served = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().expect("accept");
+                let _ = socket.read(&mut [0u8; 1024]);
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+            });
+            let stream = StreamBuffer::capturing(
+                format!("http://127.0.0.1:{port}/stream"),
+                guarded_stream_client(None, None).expect("client"),
+                None,
+                tokio::runtime::Handle::current(),
+                None,
+                None,
+            );
+            let error = tokio::task::spawn_blocking(move || {
+                stream.wait_for_response_headers();
+                stream.response_error()
+            })
+            .await
+            .expect("join");
+            served.join().expect("server");
+            assert_eq!(error.is_some(), refused, "{content_type}");
+        }
     }
 
     /// The extension types of the first ClientHello `client` sends to a local listener that never answers.

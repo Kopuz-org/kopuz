@@ -102,7 +102,9 @@ impl MediaSource for SpotifySource {
         };
         match crate::spotify::api::me(token).await {
             Ok(()) => AuthOutcome::Valid,
-            Err(e) if e.contains("401") || e.contains("403") => AuthOutcome::Expired,
+            Err(SourceError::Auth) => AuthOutcome::Expired,
+            // An account the app's owner has not let in.
+            Err(SourceError::Backend(text)) if text.contains("403") => AuthOutcome::Expired,
             Err(_) => AuthOutcome::Unreachable,
         }
     }
@@ -135,9 +137,7 @@ impl MediaSource for SpotifySource {
 
     async fn push_favorite(&self, item_id: &str, on: bool) -> Result<(), SourceError> {
         let token = self.token()?;
-        crate::spotify::api::set_saved(token, item_id, on)
-            .await
-            .map_err(SourceError::from)
+        crate::spotify::api::set_saved(token, item_id, on).await
     }
 
     async fn search(
@@ -145,16 +145,12 @@ impl MediaSource for SpotifySource {
         query: &str,
     ) -> Result<(Vec<reader::Track>, Vec<reader::Album>), SourceError> {
         let token = self.token()?;
-        crate::spotify::api::search(token, query)
-            .await
-            .map_err(SourceError::from)
+        crate::spotify::api::search(token, query).await
     }
 
     async fn fetch_album_tracks(&self, album_id: &str) -> Result<Vec<reader::Track>, SourceError> {
         let token = self.token()?;
-        crate::spotify::api::album_tracks_full(token, album_id)
-            .await
-            .map_err(SourceError::from)
+        crate::spotify::api::album_tracks_full(token, album_id).await
     }
 
     async fn fetch_album_by_ref(
@@ -165,14 +161,11 @@ impl MediaSource for SpotifySource {
         crate::spotify::api::album_remote(token, id)
             .await
             .map(|a| (!a.tracks.is_empty()).then_some(a))
-            .map_err(SourceError::from)
     }
 
     async fn discover_home(&self) -> Result<crate::ytmusic::discover::DiscoverHome, SourceError> {
         let token = self.token()?;
-        crate::spotify::api::discover_home(token)
-            .await
-            .map_err(SourceError::from)
+        crate::spotify::api::discover_home(token).await
     }
 
     async fn fetch_library(&self) -> Result<LibrarySnapshot, SourceError> {
@@ -205,9 +198,7 @@ impl MediaSource for SpotifySource {
         playlist_id: &str,
     ) -> Result<Vec<reader::Track>, SourceError> {
         let token = self.token()?;
-        crate::spotify::api::playlist_entries(token, playlist_id)
-            .await
-            .map_err(SourceError::from)
+        crate::spotify::api::playlist_entries(token, playlist_id).await
     }
 
     async fn add_to_playlist(

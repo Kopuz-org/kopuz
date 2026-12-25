@@ -137,6 +137,11 @@ impl Player {
         self.engine.meter()
     }
 
+    /// Lock-free PCM tap for audio visualizers; see [`crate::spectrum`].
+    pub fn audio_spectrum(&self) -> std::sync::Arc<crate::spectrum::AudioSpectrum> {
+        self.engine.spectrum()
+    }
+
     /// Subscribe to the engine's event stream. Multiple subscribers are
     /// supported — each receives every event; a subscriber whose receiver is
     /// dropped is pruned on the next emit.
@@ -251,6 +256,7 @@ impl Player {
 
     pub fn stop(&mut self) {
         self.engine.send(Command::Stop { pause_device: true });
+        self.engine.send(Command::ClearNowPlaying);
         self.now_playing = None;
         self.metadata_token = None;
         self.incoming = None;
@@ -334,6 +340,21 @@ impl Player {
 
     pub fn play_here(&self) {
         self.engine.send(Command::PlayHere);
+    }
+
+    /// The track the OS display shows: the audible one, switched at a crossfade or gapless boundary.
+    pub fn now_playing(&self) -> Option<&NowPlayingMeta> {
+        self.now_playing.as_ref()
+    }
+
+    /// Whether a target sink holds the output, the only kind that shows now-playing artwork itself.
+    pub fn on_target(&self) -> bool {
+        self.status().on_target()
+    }
+
+    /// Tell the output what is audible; see [`crate::engine::AudioSink::now_playing`].
+    pub fn set_now_playing(&self, info: crate::engine::NowPlaying) {
+        self.engine.send(Command::NowPlaying(info));
     }
 
     /// Hold the chosen ALSA device's hardware path alone at each track's rate, or share it again.

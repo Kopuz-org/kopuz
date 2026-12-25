@@ -1,7 +1,5 @@
 //! Tops a radio queue up from its source once few tracks follow the current one.
 
-use std::collections::HashSet;
-
 use super::*;
 
 pub(super) const RADIO_LOW_WATER: usize = 5;

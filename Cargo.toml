@@ -52,6 +52,9 @@ ring = "0.17"
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
 x509-cert = { version = "0.2.5", default-features = false }
 mdns-sd = "0.23"
+if-addrs = "0.15"
+num-bigint = "0.4"
+plist = { version = "1", default-features = false }
 protox = "0.7"
 tokio-stream = "0.1"
 libc = "0.2"
@@ -104,12 +107,9 @@ objc2 = "0.6.4"
 objc2-foundation = "0.3.2"
 objc2-media-player = "0.3.2"
 objc2-app-kit = "0.3.2"
-objc2-av-foundation = "0.3.2"
 objc2-avf-audio = "0.3.2"
 objc2-core-audio = { version = "0.3.2", default-features = false }
-objc2-core-audio-types = "0.3.2"
 objc2-core-foundation = { version = "0.3.2", default-features = false }
-objc2-core-media = "0.3.2"
 objc2-core-video = "0.3.2"
 dispatch2 = "0.3"
 core-video = "0.5"
@@ -182,6 +182,7 @@ server = { package = "kopuz-server", version = "1.4.0", path = "./daemon/server"
 discord-presence = { package = "kopuz-discord-presence", version = "1.4.0", path = "./daemon/discord-presence" }
 scrobble = { package = "kopuz-scrobble", version = "1.4.0", path = "./daemon/scrobble" }
 cast = { package = "kopuz-cast", version = "1.4.0", path = "./daemon/cast" }
+airplay = { package = "kopuz-airplay", version = "1.4.0", path = "./daemon/airplay" }
 radio = { package = "kopuz-radio", version = "1.4.0", path = "./daemon/radio" }
 plugin-host = { package = "kopuz-plugin-host", version = "1.4.0", path = "./daemon/plugin-host" }
 bundled-plugins = { package = "kopuz-bundled-plugins", version = "1.4.0", path = "./daemon/bundled-plugins" }

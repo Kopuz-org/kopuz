@@ -652,6 +652,8 @@ pub async fn sweep_favorites(
     Ok(())
 }
 
+/// Delete tracks, and the albums they were the last tracks of. An album that
+/// had none to begin with stays: some sources sync albums without their tracks.
 #[tracing::instrument(skip_all, fields(count = keys.len(), source = %source.as_str()))]
 pub async fn delete_tracks(
     pool: &SqlitePool,
@@ -664,6 +666,19 @@ pub async fn delete_tracks(
     let keys_json = serde_json::to_string(keys)?;
     let src = source.as_str();
     let mut tx = pool.begin().await?;
+    // Before the tracks go, while they still say which albums they belong to.
+    sqlx::query(
+        "DELETE FROM albums WHERE source = ?1 \
+         AND source_album_id IN (SELECT source_album_id FROM tracks WHERE source = ?1 \
+             AND track_key IN (SELECT value FROM json_each(?2))) \
+         AND NOT EXISTS (SELECT 1 FROM tracks t \
+             WHERE t.source = ?1 AND t.source_album_id = albums.source_album_id \
+             AND t.track_key NOT IN (SELECT value FROM json_each(?2)))",
+    )
+    .bind(src)
+    .bind(&keys_json)
+    .execute(&mut *tx)
+    .await?;
     let res = sqlx::query!(
         "DELETE FROM tracks WHERE source = ?1 \
          AND track_key IN (SELECT value FROM json_each(?2))",

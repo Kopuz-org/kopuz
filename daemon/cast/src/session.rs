@@ -12,12 +12,12 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use tokio::io::{AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{mpsc, oneshot};
 
 use crate::auth::{self, Challenge, Trust};
 use crate::controller::{Controller, Event};
 use crate::frame::{CastMessage, Frames, encode};
-use crate::message::{Out, PLATFORM, SENDER};
+use crate::message::{Metadata, Out, PLATFORM, SENDER};
 
 /// How long a cast waits on the receiver at each step.
 #[derive(Debug, Clone, Copy)]
@@ -53,6 +53,10 @@ impl Default for Timing {
 }
 /// Readings outside this are a receiver that does not count the live stream's position from its start.
 const PLAUSIBLE_LATENCY: std::ops::Range<f64> = 0.0..30.0;
+/// How long a reload waits for the other kind to join it. Skipping to a track flushes and
+/// changes the metadata a few milliseconds apart, in either order, and each alone would
+/// cost the receiver a load.
+const COALESCE: Duration = Duration::from_millis(150);
 
 /// Cast receivers present a short-lived self-signed TLS certificate, with no name to check. The
 /// handshake still proves the receiver holds its key; [`authenticate`] then has the receiver
@@ -213,10 +217,39 @@ pub(crate) async fn probe(address: SocketAddr, timing: Timing) -> Result<(), Str
     Ok(())
 }
 
+/// What the sink asks of a running cast.
+pub(crate) enum Request {
+    /// Pause the receiver (`true`) or play it again.
+    Hold(bool),
+    /// Load the stream again: to drop what the receiver buffered (`flush`), or to show `metadata`.
+    /// `seq` numbers the request, so the stream knows which requests a restart answered.
+    Reload {
+        flush: bool,
+        metadata: Option<Metadata>,
+        seq: u64,
+    },
+}
+
+/// Starts the stream over under a new URL, which it returns, primed for the receiver: from
+/// the engine after a flush (`true`), else with what the receiver had not played yet. The
+/// second argument is the newest request [`Request::Reload::seq`] the restart answers.
+pub(crate) type Restart = Box<dyn Fn(bool, u64) -> String + Send + Sync>;
+
+pub(crate) type Requests = mpsc::UnboundedSender<Request>;
+
+/// A reload waiting to go out.
+struct Pending {
+    flush: bool,
+    metadata: Option<Metadata>,
+    seq: u64,
+    /// `None` while the receiver is held: a reload would play it, so it waits for the resume.
+    due: Option<tokio::time::Instant>,
+}
+
 /// A running cast. Dropping it stops the receiver's app.
 pub(crate) struct Session {
     stop: Option<oneshot::Sender<()>>,
-    resume: Arc<Notify>,
+    requests: Requests,
 }
 
 impl Drop for Session {
@@ -230,11 +263,16 @@ impl Drop for Session {
 impl Session {
     /// Connect, authenticate the receiver, launch the media app and have it load `url`; returns
     /// once it took the stream. A receiver that fails authentication is sent nothing more.
+    /// `requests` carries what [`Self::request`] and any other holder of its sender ask.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn start(
+        (requests, requested): (Requests, mpsc::UnboundedReceiver<Request>),
         address: SocketAddr,
         url: String,
         content_type: &'static str,
+        metadata: Option<Metadata>,
         report: Report,
+        restart: Restart,
         trust: &Trust,
         timing: Timing,
     ) -> Result<Self, String> {
@@ -242,22 +280,24 @@ impl Session {
         let frames = authenticate(&mut tls, trust, timing).await?;
         let (launched_tx, launched) = oneshot::channel();
         let (stop, stopped) = oneshot::channel();
-        let resume = Arc::new(Notify::new());
-        let controller = Controller::new(url, content_type);
+        let controller = Controller::new(url, content_type, metadata);
         tokio::spawn(run(
             tls,
             frames,
-            controller,
-            launched_tx,
-            stopped,
-            resume.clone(),
-            report,
-            timing,
+            Run {
+                controller,
+                launched: launched_tx,
+                stopped,
+                requested,
+                restart,
+                report,
+                timing,
+            },
         ));
         match tokio::time::timeout(timing.start, launched).await {
             Ok(Ok(Ok(()))) => Ok(Self {
                 stop: Some(stop),
-                resume,
+                requests,
             }),
             Ok(Ok(Err(reason))) => Err(reason),
             Ok(Err(_)) => Err("the connection to the receiver ended".to_string()),
@@ -265,9 +305,8 @@ impl Session {
         }
     }
 
-    /// The player resumed; a receiver paused from its own controls is told to play.
-    pub(crate) fn resume(&self) {
-        self.resume.notify_one();
+    pub(crate) fn request(&self, request: Request) {
+        let _ = self.requests.send(request);
     }
 }
 
@@ -278,16 +317,26 @@ pub(crate) struct Report {
     pub link: TargetLink,
 }
 
-async fn run(
-    tls: tokio_rustls::client::TlsStream<TcpStream>,
-    mut frames: Frames,
-    mut controller: Controller,
+struct Run {
+    controller: Controller,
     launched: oneshot::Sender<Result<(), String>>,
-    mut stopped: oneshot::Receiver<()>,
-    resume: Arc<Notify>,
+    stopped: oneshot::Receiver<()>,
+    requested: mpsc::UnboundedReceiver<Request>,
+    restart: Restart,
     report: Report,
     timing: Timing,
-) {
+}
+
+async fn run(tls: tokio_rustls::client::TlsStream<TcpStream>, mut frames: Frames, run: Run) {
+    let Run {
+        mut controller,
+        launched,
+        mut stopped,
+        mut requested,
+        restart,
+        report,
+        timing,
+    } = run;
     let (mut reader, mut writer) = tokio::io::split(tls);
     let mut launched = Some(launched);
     let lost = |launched: &mut Option<oneshot::Sender<Result<(), String>>>, reason: String| {
@@ -307,8 +356,15 @@ async fn run(
     let mut heartbeat = tokio::time::interval(timing.heartbeat);
     let mut poll = tokio::time::interval(timing.poll);
     let mut heard = Instant::now();
+    let mut pending: Option<Pending> = None;
+    let mut held = false;
+    let reload = |controller: &mut Controller, pending: Pending| {
+        let url = restart(pending.flush, pending.seq);
+        controller.reload(url, pending.metadata)
+    };
 
     loop {
+        let due = pending.as_ref().and_then(|pending| pending.due);
         tokio::select! {
             _ = &mut stopped => {
                 let _ = send(&mut writer, controller.stop(), timing.write).await;
@@ -343,10 +399,19 @@ async fn run(
                                 let _ = launched.send(Ok(()));
                             }
                         }
-                        Some(Event::Held(held)) => report.link.held(held),
+                        // The receiver's own pause holds a waiting reload, which would play it, until it plays again.
+                        Some(Event::Held(paused)) => {
+                            held = paused;
+                            if let Some(pending) = pending.as_mut() {
+                                pending.due = (!paused).then(tokio::time::Instant::now);
+                            }
+                            report.link.held(paused);
+                        }
                         Some(Event::Position(played)) => {
-                            let latency = crate::stream::streamed_secs(&report.streamed) - played;
-                            if PLAUSIBLE_LATENCY.contains(&latency) {
+                            let streamed = crate::stream::streamed_secs(&report.streamed);
+                            let latency = streamed - played;
+                            // Nothing streamed is a reload whose stream has not opened yet.
+                            if streamed > 0.0 && PLAUSIBLE_LATENCY.contains(&latency) {
                                 report.latency_micros.store((latency * 1e6) as u64, Ordering::Relaxed);
                             }
                         }
@@ -363,8 +428,60 @@ async fn run(
                     return lost(&mut launched, error);
                 }
             }
-            _ = resume.notified() => {
-                if let Err(error) = send(&mut writer, controller.resume(), timing.write).await {
+            Some(request) = requested.recv() => {
+                let out = match request {
+                    Request::Hold(true) => {
+                        held = true;
+                        if let Some(pending) = pending.as_mut() {
+                            pending.due = None;
+                        }
+                        controller.hold(true)
+                    }
+                    // A reload held back by the pause plays the receiver itself. One that came
+                    // while playing keeps waiting for the other kind to join it.
+                    Request::Hold(false) => {
+                        let mut out = match std::mem::replace(&mut held, false) {
+                            true => pending
+                                .take()
+                                .map(|pending| reload(&mut controller, pending))
+                                .unwrap_or_default(),
+                            false => Vec::new(),
+                        };
+                        out.extend(controller.hold(false));
+                        out
+                    }
+                    Request::Reload { flush, metadata, seq } => {
+                        let now = tokio::time::Instant::now();
+                        let wanted = pending.get_or_insert(Pending {
+                            flush: false,
+                            metadata: None,
+                            seq,
+                            due: Some(now + COALESCE),
+                        });
+                        wanted.flush |= flush;
+                        wanted.seq = wanted.seq.max(seq);
+                        if metadata.is_some() {
+                            wanted.metadata = metadata;
+                        }
+                        let both = wanted.flush && wanted.metadata.is_some();
+                        wanted.due = match (held, both) {
+                            (true, _) => None,
+                            (false, true) => Some(now),
+                            (false, false) => wanted.due.or(Some(now + COALESCE)),
+                        };
+                        Vec::new()
+                    }
+                };
+                if let Err(error) = send(&mut writer, out, timing.write).await {
+                    return lost(&mut launched, error);
+                }
+            }
+            _ = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {
+                let out = pending
+                    .take()
+                    .map(|pending| reload(&mut controller, pending))
+                    .unwrap_or_default();
+                if let Err(error) = send(&mut writer, out, timing.write).await {
                     return lost(&mut launched, error);
                 }
             }

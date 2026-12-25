@@ -134,7 +134,7 @@ pub fn resolve(server: Option<&MusicServer>, cover: CoverRef, max_width: u32) ->
                 tag.as_deref(),
                 server.access_token.as_deref(),
                 max_width,
-                80,
+                if max_width > 512 { 90 } else { 80 },
             )
         }
         CoverRef::SubsonicItem { item_id } => {

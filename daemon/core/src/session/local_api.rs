@@ -686,6 +686,14 @@ impl api::PlayerApi for LocalApi {
         }
     }
 
+    async fn pair_external_device(
+        &self,
+        device_id: String,
+        code: Option<String>,
+    ) -> Result<(), ApiError> {
+        self.targets.pair(&device_id, code).await
+    }
+
     async fn output_devices(&self) -> Result<Vec<api::OutputDevice>, ApiError> {
         // Enumeration probes sound cards, so it stays off the async workers.
         let devices = tokio::task::spawn_blocking(player::output_devices)
@@ -824,6 +832,11 @@ impl api::LibraryApi for LocalApi {
 
     async fn refresh_discover_rows(&self) -> Result<api::DiscoverRows, ApiError> {
         self.recovering(|| async move { self.catalog()?.refresh_discover_rows().await })
+            .await
+    }
+
+    async fn quick_dial(&self, limit: u32) -> Result<api::QuickDial, ApiError> {
+        self.recovering(|| async move { self.catalog()?.quick_dial(limit).await })
             .await
     }
 
@@ -1044,7 +1057,7 @@ impl api::ArtworkApi for LocalApi {
                 "this daemon runs without an artwork service",
             ));
         };
-        let payload = artwork.fetch(&request.target, request.hq).await?;
+        let payload = artwork.fetch(&request.target, request.size).await?;
         Ok(api::ArtworkData {
             content_type: payload.content_type.to_string(),
             bytes: payload.bytes,

@@ -38,21 +38,8 @@ fn retry_after(resp: &reqwest::Response) -> u64 {
 
 /// `GET` a JSON endpoint, transparently backing off and retrying on 429. The
 /// library sync fires these back-to-back, so a single rate-limit hit must not
-/// fail the whole pull.
+/// fail the whole pull. A refused token and an unanswered request are told apart.
 async fn get_json(
-    access: &str,
-    url: &str,
-    query: &[(&str, String)],
-    ctx: &str,
-) -> Result<Value, String> {
-    let resp = get_retrying(access, url, query, ctx)
-        .await
-        .map_err(|e| e.to_string())?;
-    ok_json(resp, ctx).await
-}
-
-/// [`get_json`], with a refused token and an unanswered request told apart.
-async fn fetch_json(
     access: &str,
     url: &str,
     query: &[(&str, String)],
@@ -117,7 +104,10 @@ async fn read_json(
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        return Err((Some(status), format!("{ctx} failed ({status}): {body}")));
+        return Err((
+            Some(status),
+            format!("{ctx} failed ({status}): {}", refusal(&body)),
+        ));
     }
     if status.as_u16() == 204 {
         return Ok(Value::Null);
@@ -125,6 +115,14 @@ async fn read_json(
     resp.json::<Value>()
         .await
         .map_err(|e| (None, format!("{ctx}: couldn't parse response: {e}")))
+}
+
+/// What Spotify's error object says, or the body as it is when it holds none.
+fn refusal(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|body| body["error"]["message"].as_str().map(str::to_string))
+        .unwrap_or_else(|| body.trim().to_string())
 }
 
 /// Start playback of `uris` on the given Connect device. kopuz passes a single
@@ -173,14 +171,17 @@ pub async fn start_playback(access: &str, device_id: &str, uris: &[String]) -> R
 }
 
 /// Lightweight auth probe used by `validate`.
-pub(crate) async fn me(access: &str) -> Result<(), String> {
+pub(crate) async fn me(access: &str) -> Result<(), SourceError> {
     get_json(access, &format!("{API}/me"), &[], "me")
         .await
         .map(|_| ())
 }
 
 /// Search tracks (and albums) for `query`.
-pub async fn search(access: &str, query: &str) -> Result<(Vec<Track>, Vec<reader::Album>), String> {
+pub async fn search(
+    access: &str,
+    query: &str,
+) -> Result<(Vec<Track>, Vec<reader::Album>), SourceError> {
     let body = get_json(
         access,
         &format!("{API}/search"),
@@ -209,7 +210,7 @@ pub async fn search(access: &str, query: &str) -> Result<(Vec<Track>, Vec<reader
 pub async fn saved_tracks_page(
     access: &str,
     cursor: Option<&str>,
-) -> Result<(Vec<Track>, Option<String>), String> {
+) -> Result<(Vec<Track>, Option<String>), SourceError> {
     let offset: u32 = cursor.and_then(|c| c.parse().ok()).unwrap_or(0);
     let body = get_json(
         access,
@@ -236,7 +237,7 @@ pub async fn saved_tracks_page(
 /// The user's playlists. In Development Mode Spotify may list followed
 /// playlists while denying access to their entries; [`playlist_entries`]
 /// reports that restriction explicitly.
-pub async fn list_playlists(access: &str) -> Result<Vec<PlaylistSummary>, String> {
+pub async fn list_playlists(access: &str) -> Result<Vec<PlaylistSummary>, SourceError> {
     let mut out = Vec::new();
     let mut offset: u32 = 0;
     loop {
@@ -275,7 +276,7 @@ pub async fn list_playlists(access: &str) -> Result<Vec<PlaylistSummary>, String
 /// `/playlists/{id}/items` (each wrapping its track under `item`), and the old
 /// `/tracks` path returns 403 Forbidden. Older apps still serve `/tracks` with
 /// the track under `track`, so parse accepts both wrapper keys.
-pub async fn playlist_entries(access: &str, playlist_id: &str) -> Result<Vec<Track>, String> {
+pub async fn playlist_entries(access: &str, playlist_id: &str) -> Result<Vec<Track>, SourceError> {
     let mut out = Vec::new();
     let mut offset: u32 = 0;
     loop {
@@ -286,13 +287,12 @@ pub async fn playlist_entries(access: &str, playlist_id: &str) -> Result<Vec<Tra
             "playlist entries",
         )
         .await
-        .map_err(|e| {
-            if e.contains("403") {
+        .map_err(|error| match error {
+            SourceError::Backend(text) if text.contains("403") => SourceError::Backend(
                 "Spotify only exposes playlist tracks for playlists you own or collaborate on"
-                    .to_string()
-            } else {
-                e
-            }
+                    .to_string(),
+            ),
+            error => error,
         })?;
         let items = body["items"].as_array().cloned().unwrap_or_default();
         if items.is_empty() {
@@ -317,7 +317,7 @@ pub async fn playlist_entries(access: &str, playlist_id: &str) -> Result<Vec<Tra
 }
 
 /// Every track of one album, in album order.
-pub async fn album_tracks_full(access: &str, album_id: &str) -> Result<Vec<Track>, String> {
+pub async fn album_tracks_full(access: &str, album_id: &str) -> Result<Vec<Track>, SourceError> {
     album_remote(access, album_id).await.map(|a| a.tracks)
 }
 
@@ -328,7 +328,7 @@ pub async fn album_tracks_full(access: &str, album_id: &str) -> Result<Vec<Track
 pub async fn album_remote(
     access: &str,
     album_id: &str,
-) -> Result<crate::source::RemoteAlbum, String> {
+) -> Result<crate::source::RemoteAlbum, SourceError> {
     let album = get_json(access, &format!("{API}/albums/{album_id}"), &[], "album").await?;
     let album_summary = serde_json::json!({
         "name": album["name"],
@@ -399,7 +399,9 @@ pub async fn album_remote(
 /// Shelves whose endpoint fails (e.g. a token signed in before
 /// the `user-top-read` / `user-read-recently-played` scopes were added) are
 /// skipped, so the page degrades instead of erroring.
-pub async fn discover_home(access: &str) -> Result<crate::ytmusic::discover::DiscoverHome, String> {
+pub async fn discover_home(
+    access: &str,
+) -> Result<crate::ytmusic::discover::DiscoverHome, SourceError> {
     use crate::ytmusic::discover::{DiscoverHome, DiscoverItem, DiscoverShelf, ShelfLayout};
 
     let song_shelf = |title: &str, tracks: Vec<Track>| DiscoverShelf {
@@ -437,6 +439,7 @@ pub async fn discover_home(access: &str) -> Result<crate::ytmusic::discover::Dis
                 shelves.push(song_shelf("On repeat", tracks));
             }
         }
+        Err(SourceError::Auth) => return Err(SourceError::Auth),
         Err(e) => tracing::warn!(error = %e, "spotify discover: top tracks unavailable"),
     }
 
@@ -465,6 +468,7 @@ pub async fn discover_home(access: &str) -> Result<crate::ytmusic::discover::Dis
                 shelves.push(song_shelf("Jump back in", tracks));
             }
         }
+        Err(SourceError::Auth) => return Err(SourceError::Auth),
         Err(e) => tracing::warn!(error = %e, "spotify discover: recently played unavailable"),
     }
 
@@ -488,15 +492,16 @@ pub async fn discover_home(access: &str) -> Result<crate::ytmusic::discover::Dis
                 shelves.push(song_shelf("All-time favorites", tracks));
             }
         }
+        Err(SourceError::Auth) => return Err(SourceError::Auth),
         Err(e) => tracing::warn!(error = %e, "spotify discover: all-time top tracks unavailable"),
     }
 
     if shelves.is_empty() {
-        return Err(
-            "Spotify discover returned nothing — if you signed in before this feature, \
-             sign in again from Settings to grant the new permissions."
+        return Err(SourceError::Backend(
+            "Spotify has nothing to show here yet. If you signed in a long time ago, \
+             sign in again from Settings to grant the permissions it needs."
                 .to_string(),
-        );
+        ));
     }
     Ok(DiscoverHome {
         shelves,
@@ -505,7 +510,7 @@ pub async fn discover_home(access: &str) -> Result<crate::ytmusic::discover::Dis
 }
 
 /// Saved albums with their tracks, for the library sync snapshot.
-pub async fn saved_albums(access: &str) -> Result<(Vec<reader::Album>, Vec<Track>), String> {
+pub async fn saved_albums(access: &str) -> Result<(Vec<reader::Album>, Vec<Track>), SourceError> {
     let mut albums = Vec::new();
     let mut tracks = Vec::new();
     let mut offset: u32 = 0;
@@ -559,7 +564,7 @@ pub async fn saved_albums(access: &str) -> Result<(Vec<reader::Album>, Vec<Track
 
 /// Like / unlike a track via the consolidated save-library-items endpoint —
 /// the old `PUT/DELETE /me/tracks` returns a bare 403 for newer apps.
-pub async fn set_saved(access: &str, track_id: &str, on: bool) -> Result<(), String> {
+pub async fn set_saved(access: &str, track_id: &str, on: bool) -> Result<(), SourceError> {
     let method = if on {
         reqwest::Method::PUT
     } else {
@@ -574,7 +579,7 @@ pub async fn set_saved(access: &str, track_id: &str, on: bool) -> Result<(), Str
             .bearer_auth(access)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(SourceError::from_request)?;
         let status = resp.status();
         if status.as_u16() == 429 && attempt < MAX_RETRIES {
             let wait = retry_after(&resp);
@@ -585,8 +590,7 @@ pub async fn set_saved(access: &str, track_id: &str, on: bool) -> Result<(), Str
         if status.is_success() {
             return Ok(());
         }
-        let body = resp.text().await.unwrap_or_default();
-        return Err(format!("set saved failed ({status}): {body}"));
+        return checked_json(resp, "set saved").await.map(|_| ());
     }
 }
 
@@ -601,7 +605,7 @@ pub struct ConnectDevice {
 
 /// The account's currently available Connect devices.
 pub async fn devices(access: &str) -> Result<Vec<ConnectDevice>, SourceError> {
-    let body = fetch_json(access, &format!("{API}/me/player/devices"), &[], "devices").await?;
+    let body = get_json(access, &format!("{API}/me/player/devices"), &[], "devices").await?;
     Ok(body["devices"]
         .as_array()
         .map(|arr| {
@@ -684,7 +688,7 @@ pub struct PlayerState {
     pub device_id: Option<String>,
 }
 
-pub async fn player_state(access: &str) -> Result<Option<PlayerState>, String> {
+pub async fn player_state(access: &str) -> Result<Option<PlayerState>, SourceError> {
     let body = get_json(access, &format!("{API}/me/player"), &[], "player state").await?;
     Ok(parse_player_state(&body))
 }

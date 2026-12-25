@@ -103,7 +103,7 @@ portable! {
     }
     playback Playback PlaybackEdit {
         volume_scroll_step => VolumeScrollStep, crossfade_seconds => CrossfadeSeconds,
-        smart_crossfade => SmartCrossfade, back_behavior => BackBehavior, channel_mode => ChannelMode,
+        smart_crossfade => SmartCrossfade, soft_switch => SoftSwitch, back_behavior => BackBehavior, channel_mode => ChannelMode,
         equalizer => Equalizer, replay_gain => ReplayGain, stream_quality => StreamQuality,
         autoplay_radio => AutoplayRadio, skip_explicit => SkipExplicit, pause_watch_history => PauseWatchHistory,
     }

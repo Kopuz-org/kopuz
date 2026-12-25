@@ -144,7 +144,7 @@ pub enum SourceCommand {
     Check { id: String },
     /// Remove stored credentials from a source.
     Logout { id: String },
-    /// Delete a configured source.
+    /// Delete a configured source and the songs downloaded from it.
     Remove { id: String },
 }
 

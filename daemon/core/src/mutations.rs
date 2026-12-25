@@ -214,23 +214,27 @@ impl MutationService {
             .delete_tracks(keys)
             .await
             .map_err(source_error)?;
+        self.session.drop_deleted(&active, keys);
         self.session.invalidate(Table::Tracks);
+        self.session.invalidate(Table::Albums);
         Ok(())
     }
 
     pub async fn delete_album(&self, id: &str, from_disk: bool) -> Result<(), ApiError> {
+        let active = self.active();
+        let keys: Vec<String> = self
+            .db
+            .album_tracks(&active, id)
+            .await
+            .map_err(db_error)?
+            .iter()
+            .map(|track| track.id.key().into_owned())
+            .collect();
         if from_disk {
-            let keys: Vec<String> = self
-                .db
-                .album_tracks(&self.active(), id)
-                .await
-                .map_err(db_error)?
-                .iter()
-                .map(|track| track.id.key().into_owned())
-                .collect();
             self.delete_tracks(&keys, true).await?;
         }
         self.source().delete_album(id).await.map_err(source_error)?;
+        self.session.drop_deleted(&active, &keys);
         self.session.invalidate(Table::Albums);
         self.session.invalidate(Table::Tracks);
         Ok(())

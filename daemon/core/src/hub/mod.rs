@@ -199,7 +199,7 @@ impl HubService {
     /// For the account's first device. Refuses to replace a key this device
     /// already holds, since that would orphan everything encrypted with it.
     pub async fn create_account_key(&self) -> Result<HubAccountKeyStatus, ApiError> {
-        self.save_account_key(&crypto::generate_account_key(), false)
+        self.store_account_key(&crypto::generate_account_key(), false, false)
             .await
     }
 
@@ -253,31 +253,55 @@ impl HubService {
         key: &[u8; crypto::ACCOUNT_KEY_LEN],
         replace: bool,
     ) -> Result<HubAccountKeyStatus, ApiError> {
+        self.store_account_key(key, replace, true).await
+    }
+
+    async fn store_account_key(
+        &self,
+        key: &[u8; crypto::ACCOUNT_KEY_LEN],
+        replace: bool,
+        verify_public_replacement: bool,
+    ) -> Result<HubAccountKeyStatus, ApiError> {
         let user_id = self.current_user_id().ok_or_else(|| {
             ApiError::new(ErrorCode::SourceAuthExpired, "not signed in to Kopuzer hub")
         })?;
+        // On the public hub a different key must open the account's synced profile, which
+        // also proves it is the account's own key, so it replaces without `replace`.
+        let verified = if verify_public_replacement
+            && self.account_key().is_some_and(|old| old != *key)
+            && config::is_public_hub(&self.hub_url().await)
+        {
+            profile::verify_replacement(self, &user_id, key).await?;
+            if self.current_user_id().as_ref() != Some(&user_id) {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "Account changed during key import",
+                ));
+            }
+            true
+        } else {
+            false
+        };
         let encoded = URL_SAFE_NO_PAD.encode(key);
-        let mut conflict = false;
+        let mut refused = None;
         self.credentials
             .update(|creds| {
-                if creds.hub.user_id != user_id
-                    || (!replace
-                        && Self::decode_account_key(&creds.hub)
-                            .is_some_and(|existing| existing != *key))
+                if creds.hub.user_id != user_id {
+                    refused = Some("the signed-in account changed while saving the key");
+                } else if !replace
+                    && !verified
+                    && Self::decode_account_key(&creds.hub).is_some_and(|existing| existing != *key)
                 {
-                    conflict = true;
-                    return;
+                    refused = Some("this device already has an encryption key for this account");
+                } else {
+                    creds.hub.account_key = encoded;
+                    creds.hub.account_key_user_id = user_id;
                 }
-                creds.hub.account_key = encoded;
-                creds.hub.account_key_user_id = user_id;
             })
             .await
             .map_err(|error| ApiError::internal(format!("saving hub encryption key: {error}")))?;
-        if conflict {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "the account or its encryption key changed; check the account before replacing a key",
-            ));
+        if let Some(reason) = refused {
+            return Err(ApiError::new(ErrorCode::Conflict, reason));
         }
         // Wakes the remote and sync loops, which idle until a key exists.
         self.session.invalidate(Table::Hub);

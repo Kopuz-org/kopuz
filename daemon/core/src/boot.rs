@@ -188,6 +188,16 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
                     _ = downloads_pruned.notified() => {}
                     _ = cache_changed.notified() => {}
                 }
+                // Coalesce bursts from track caching + eviction + prefetch into one invalidation.
+                let debounce = tokio::time::sleep(std::time::Duration::from_millis(400));
+                tokio::pin!(debounce);
+                loop {
+                    tokio::select! {
+                        _ = &mut debounce => break,
+                        _ = downloads_pruned.notified() => {}
+                        _ = cache_changed.notified() => {}
+                    }
+                }
                 session.invalidate(api::Table::Tracks);
                 session.invalidate(api::Table::Albums);
             }
@@ -206,8 +216,14 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     let downloads = crate::DownloadsService::new(
         database.clone(),
         session.clone(),
+        // Removing a source deletes files here, so a debug build must not share the installed app's.
         config::flavor::project_dirs()
-            .map(|dirs| dirs.cache_dir().join("offline_tracks"))
+            .map(|dirs| {
+                dirs.cache_dir().join(match cfg!(debug_assertions) {
+                    true => "offline_tracks-debug",
+                    false => "offline_tracks",
+                })
+            })
             .unwrap_or_else(|| std::env::temp_dir().join("kopuz-offline")),
     );
     let favorites = FavoritesService::new(database.clone(), session.clone());
@@ -303,6 +319,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
         config_service.clone(),
         sources,
     );
+    sources.attach_downloads(downloads.clone());
     favorites.attach_sources(&sources);
     playlists.attach_sources(&sources);
     sources.spawn_credential_upkeep();
@@ -375,7 +392,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
         hub_remote.clone(),
     );
     let integrations =
-        crate::IntegrationService::new(config_service_for_api, credentials, presence_pause);
+        crate::IntegrationService::new(config_service_for_api, credentials.clone(), presence_pause);
     let plugin_integrations = Arc::clone(integrations.plugins());
     library.attach_plugins(&plugin_integrations);
     let api = Arc::new(
@@ -403,7 +420,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_hub_remote(hub_remote)
             .with_hub_jam(hub_jam)
             .with_hub_sync(hub_sync)
-            .with_targets(crate::targets::local()),
+            .with_targets(crate::targets::local(credentials)),
     );
     api.watch_plugins();
     api.start_profile_sync();

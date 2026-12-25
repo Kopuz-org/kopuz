@@ -4,6 +4,8 @@
 use super::*;
 use server::source::Opened;
 
+const SOFT_SWITCH_FADE: Duration = Duration::from_millis(450);
+
 impl Session {
     /// Two-phase load pipeline. Classification is mutation-free except stale
     /// offline-cache eviction; only after every early bail do we cancel the
@@ -13,6 +15,8 @@ impl Session {
     /// track until the engine reports the switch.
     pub(super) fn start_load(&mut self, idx: usize, allow_crossfade: bool) -> bool {
         self.engine_released = false;
+        self.moving_on = allow_crossfade.then(HashSet::new);
+        self.autoplay_resume = false;
         let Some(track) = self.model.track_at(idx).cloned() else {
             return false;
         };
@@ -27,28 +31,34 @@ impl Session {
         }
         let track_key = track.id.uid();
         let (restore_seek, clear_pending_resume) = self.pending_resume_seek(&track);
-        let transition =
-            if !allow_crossfade || restore_seek.is_some_and(|position| !position.is_zero()) {
-                Transition::Immediate
-            } else if self.should_crossfade(Some(&track)) {
-                Transition::Crossfade(Duration::from_secs(
-                    self.settings.playback.crossfade_seconds as u64,
-                ))
-            } else if self.should_play_gapless(Some(&track)) {
-                Transition::Gapless
-            } else {
-                Transition::Immediate
-            };
+        let soft_switch = !allow_crossfade
+            && self.settings.playback.soft_switch
+            && self.phase == ApiPhase::Playing
+            && restore_seek.is_none_or(|position| position.is_zero())
+            && self.pending_transition.is_none();
+        let transition = if soft_switch {
+            Transition::Crossfade(SOFT_SWITCH_FADE)
+        } else if !allow_crossfade || restore_seek.is_some_and(|position| !position.is_zero()) {
+            Transition::Immediate
+        } else if self.should_crossfade(Some(&track)) {
+            Transition::Crossfade(Duration::from_secs(
+                self.settings.playback.crossfade_seconds as u64,
+            ))
+        } else if self.should_play_gapless(Some(&track)) {
+            Transition::Gapless
+        } else {
+            Transition::Immediate
+        };
         // A planned mix fades for its own length; the engine refuses it rather
         // than start it otherwise.
         let staged = self
             .mixes
             .take_staged(&track.id.key())
-            .filter(|_| matches!(transition, Transition::Crossfade(_)));
+            .filter(|_| allow_crossfade && matches!(transition, Transition::Crossfade(_)));
         let transition = staged
             .as_ref()
             .map_or(transition, |staged| Transition::Crossfade(staged.length));
-        let deferred = transition != Transition::Immediate;
+        let deferred = allow_crossfade && transition != Transition::Immediate;
         let item_ref = PlaybackItemRef::from_id(&track.id);
         let is_radio = item_ref.is_radio();
         let is_server = item_ref.is_server();
@@ -263,7 +273,7 @@ impl Session {
         };
 
         if !deferred {
-            if is_server || is_radio {
+            if (is_server || is_radio) && !soft_switch {
                 // Remote resolution deliberately silences the old session;
                 // local files switch seamlessly inside the engine.
                 self.player.stop_for_transition();
@@ -313,7 +323,8 @@ impl Session {
         let mut prepared = match result {
             Ok(prepared) => prepared,
             Err(failure) => {
-                if self.fail_load(failure.token, failure.code, failure.message) {
+                let broken = failure.code == api::ErrorCode::ItemUnavailable;
+                if self.fail_load(failure.token, failure.code, broken, failure.message) {
                     self.publish(state_tx, false);
                 }
                 return;
@@ -365,6 +376,7 @@ impl Session {
         let mix = self.mixes.take_incoming(prepared.token);
         let leading_silence = match mix {
             Some(_) => LeadingSilence::Keep,
+            None if self.pending_transition.is_none() => LeadingSilence::Keep,
             None => self.leading_silence_for(prepared.transition),
         };
         self.player.load(LoadArgs {
@@ -388,17 +400,16 @@ impl Session {
         let token = prepared.token;
         #[cfg(target_os = "macos")]
         if let Some((url, key, mut meta)) = artwork_fetch {
+            self.cover_fetch = Some((token, url.clone()));
             let artwork_tx = self.cmd_tx.clone();
             let reach = self
                 .sources
                 .server
                 .as_ref()
                 .and_then(server::plugins::Reach::of_installed);
+            // Sent without a cover when the fetch fails too: an output waits for this answer.
             tokio::spawn(async move {
-                let Some(path) = fetch_cover_to_temp(&url, &key, reach.as_ref()).await else {
-                    return;
-                };
-                meta.artwork = Some(path);
+                meta.artwork = fetch_cover_to_temp(&url, &key, reach.as_ref()).await;
                 let _ = artwork_tx.send(SessionCmd::ArtworkFetched {
                     token,
                     meta: Box::new(meta),
@@ -429,6 +440,9 @@ impl Session {
         self.load_task = None;
         match finished.result {
             Some(Ok(outcome)) => {
+                if let Some(duration) = outcome.probed_duration {
+                    self.stamp_decoded_duration(finished.token, duration);
+                }
                 self.mixes.settle(finished.token);
                 self.set_intent(PlaybackIntent::Committed {
                     token: finished.token,
@@ -469,7 +483,7 @@ impl Session {
                     } else {
                         self.commit_transition(finished.token);
                     }
-                } else if !outcome.crossfaded && !outcome.gapless {
+                } else if !outcome.gapless {
                     self.player.commit_now_playing(finished.token);
                 }
                 self.maybe_record_recent();
@@ -503,7 +517,8 @@ impl Session {
             }
             Some(Err(error)) => {
                 tracing::error!(error = %error, "playback failed");
-                if self.fail_load(finished.token, engine_failure_code(error.kind), error) {
+                let (code, broken) = (engine_failure_code(error.kind), song_is_broken(error.kind));
+                if self.fail_load(finished.token, code, broken, error) {
                     self.publish(state_tx, false);
                 }
             }
@@ -552,6 +567,7 @@ impl Session {
         // The same track may play again, and its next end counts too.
         if let Some(external) = self.external.as_mut() {
             external.completed_key = None;
+            external.picks_queued = false;
         }
         let artwork = server::cover::track(self.sources.server.as_ref(), &track, 800)
             .map(|cover| cover.as_ref().to_string());
@@ -617,6 +633,42 @@ pub(super) fn now_playing_artwork(
         server::cover::Located::File(path) => Some(path.to_string_lossy().into_owned()),
         server::cover::Located::Url(url) => Some(url),
     }
+}
+
+/// How long a remote cover may take before the output is told the track without it.
+const ARTWORK_WAIT: Duration = Duration::from_secs(5);
+
+/// The bytes of a now-playing cover, a file path or a URL, for an output that serves them itself.
+pub(super) async fn artwork_bytes(
+    artwork: &str,
+    reach: Option<&server::plugins::Reach>,
+) -> Option<player::engine::Artwork> {
+    let bytes = if artwork.starts_with("http://") || artwork.starts_with("https://") {
+        let fetch = async {
+            crate::artwork::get(&utils::http::client(), artwork, reach)
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?
+                .bytes()
+                .await
+                .ok()
+        };
+        tokio::time::timeout(ARTWORK_WAIT, fetch)
+            .await
+            .ok()??
+            .to_vec()
+    } else {
+        tokio::fs::read(artwork.strip_prefix("file://").unwrap_or(artwork))
+            .await
+            .ok()?
+    };
+    // A Subsonic error answer arrives as 200, and is no picture.
+    let mime = image::guess_format(&bytes).ok()?.to_mime_type();
+    Some(player::engine::Artwork {
+        bytes: bytes.into(),
+        mime,
+    })
 }
 
 /// What a temp cover file is named by: a Subsonic cover's id, whose URL is signed afresh on every play, else its URL.
@@ -980,10 +1032,16 @@ pub(super) fn engine_failure_code(kind: player::engine::FailureKind) -> api::Err
     match kind {
         player::engine::FailureKind::Unreachable => api::ErrorCode::SourceUnreachable,
         player::engine::FailureKind::NotFound => api::ErrorCode::NotFound,
-        player::engine::FailureKind::MixMissed | player::engine::FailureKind::Other => {
-            api::ErrorCode::Internal
-        }
+        player::engine::FailureKind::MixMissed
+        | player::engine::FailureKind::Undecodable
+        | player::engine::FailureKind::Other => api::ErrorCode::Internal,
     }
+}
+
+/// Whether the failure is the song's own, so another song may well play.
+pub(super) fn song_is_broken(kind: player::engine::FailureKind) -> bool {
+    use player::engine::FailureKind;
+    matches!(kind, FailureKind::NotFound | FailureKind::Undecodable)
 }
 
 pub(super) struct LoadFinished {
@@ -994,7 +1052,7 @@ pub(super) struct LoadFinished {
 
 #[cfg(test)]
 mod tests {
-    use super::{fetch_cover_to_temp, temp_cover_path};
+    use super::{artwork_bytes, fetch_cover_to_temp, temp_cover_path};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     /// Answers every request with 200 and `body`, as Subsonic does for a bad cover id.
@@ -1023,6 +1081,23 @@ mod tests {
         let key = format!("error-answer-{url}");
 
         assert_eq!(fetch_cover_to_temp(&url, &key, None).await, None);
+    }
+
+    #[tokio::test]
+    async fn now_playing_artwork_is_read_from_a_file_or_fetched_and_must_be_a_picture() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        let path =
+            std::env::temp_dir().join(format!("kopuz-artwork-bytes-{}.png", std::process::id()));
+        std::fs::write(&path, &png).unwrap();
+        let read = artwork_bytes(&path.to_string_lossy(), None).await;
+        let _ = std::fs::remove_file(&path);
+        let read = read.expect("a cover file is read");
+        assert_eq!(read.mime, "image/png");
+        assert_eq!(&*read.bytes, &png[..]);
+
+        let url = serve(r#"{"subsonic-response":{"status":"failed"}}"#).await;
+        assert_eq!(artwork_bytes(&url, None).await, None);
+        assert_eq!(artwork_bytes("/no/such/cover.jpg", None).await, None);
     }
 
     #[tokio::test]

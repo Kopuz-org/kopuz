@@ -982,6 +982,39 @@ mod tests {
     }
 
     #[test]
+    fn a_timed_blank_row_ends_the_line_before_it() {
+        let ends = |text: &str| {
+            parse_lrc(text)
+                .iter()
+                .map(|line| line.end_time)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            ends(
+                "[00:05.00]\n[00:10.00]One\n[00:14.00]\n[00:16.00] \n[00:30.00]Two\n[00:33.00]Three"
+            ),
+            [Some(14.0), None, None],
+            "the first blank after a line ends it, and one before every line ends nothing"
+        );
+        assert_eq!(
+            ends("[00:10.00][00:40.00]Chorus\n[00:20.00]Verse\n[00:14.00][00:44.00]"),
+            [Some(14.0), None, Some(44.0)],
+            "rows out of order still find their line"
+        );
+        assert_eq!(
+            ends("[00:10.00]One\n[00:10.00]\n[00:15.00]Two\n[00:15.00]"),
+            [None, None],
+            "an empty translation row is not a stop"
+        );
+        assert_eq!(
+            ends("[00:10.00]<00:10.00>One <00:12.00>two\n[00:11.00]\n[00:13.00]"),
+            [Some(13.0)],
+            "a line does not end before its last word"
+        );
+    }
+
+    #[test]
     fn detects_word_timed_lyrics() {
         let line_only = Lyrics::Synced(parse_lrc("[00:01.00]Hello"));
         let single_chunk = Lyrics::Synced(parse_lrc("[00:01.00]<00:01.10>Hello"));

@@ -14,6 +14,7 @@
   "cover_fetch_strategy": "MusicBrainzOnly",
   "crossfade_seconds": 4,
   "smart_crossfade": true,
+  "soft_switch": false,
   "custom_background_path": "/home/me/Pictures/wall.png",
   "custom_font_path": "",
   "custom_themes": {
@@ -120,6 +121,7 @@
   "show_row_images": true,
   "show_source_toggle": true,
   "skip_explicit": false,
+  "skip_sponsors": false,
   "spotify_browser": "brave",
   "spotify_prefer_active_device": true,
   "stream_quality": "High",

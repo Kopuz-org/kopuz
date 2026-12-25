@@ -195,6 +195,7 @@ impl Session {
                 if self.fail_load(
                     token,
                     super::load::engine_failure_code(message.kind),
+                    super::load::song_is_broken(message.kind),
                     message,
                 ) {
                     self.publish(state_tx, false);

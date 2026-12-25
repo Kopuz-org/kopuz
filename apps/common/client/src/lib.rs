@@ -293,6 +293,21 @@ impl api::PlayerApi for GrpcApi {
         Ok(())
     }
 
+    async fn pair_external_device(
+        &self,
+        device_id: String,
+        code: Option<String>,
+    ) -> Result<(), ApiError> {
+        self.client()
+            .pair_external_device(Request::new(proto::PairExternalDeviceRequest {
+                device_id,
+                code,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
     async fn output_devices(&self) -> Result<Vec<api::OutputDevice>, ApiError> {
         let list = self
             .client()
@@ -631,6 +646,15 @@ impl api::LibraryApi for GrpcApi {
             .await
             .map_err(wire_error)?;
         Ok(convert::for_you_from_proto(mix.get_ref()))
+    }
+
+    async fn quick_dial(&self, limit: u32) -> Result<api::QuickDial, ApiError> {
+        let dial = self
+            .client()
+            .get_quick_dial(Request::new(proto::GetQuickDialRequest { limit }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::quick_dial_from_proto(dial.get_ref()))
     }
 
     async fn discover_rows(&self) -> Result<api::DiscoverRows, ApiError> {

@@ -897,6 +897,127 @@ impl CatalogService {
         self.discover(true).await
     }
 
+    /// Build the active source's "Quick dial" picks: recent albums/tracks, leading catalog shelf items, and recent additions.
+    pub async fn quick_dial(&self, limit: u32) -> Result<api::QuickDial, ApiError> {
+        const DEFAULT_LIMIT: usize = 36;
+        const MAX_LIMIT: usize = 60;
+        let cap = if limit == 0 {
+            DEFAULT_LIMIT
+        } else {
+            (limit as usize).clamp(1, MAX_LIMIT)
+        };
+
+        let mut items = Vec::with_capacity(cap);
+        let mut seen = std::collections::HashSet::new();
+        fn push_dial(
+            items: &mut Vec<api::QuickDialItem>,
+            seen: &mut std::collections::HashSet<String>,
+            cap: usize,
+            key: String,
+            item: api::QuickDialItem,
+        ) {
+            if items.len() < cap && !key.is_empty() && seen.insert(key) {
+                items.push(item);
+            }
+        }
+
+        let recent_page = api::Page {
+            offset: 0,
+            limit: 60,
+        };
+        if let Ok(recents) = self.library.recent_tracks(recent_page).await {
+            let mut album_ids = Vec::new();
+            let mut seen_ids = std::collections::HashSet::new();
+            for track in &recents.items {
+                let id = &track.album_id;
+                if !id.is_empty() && seen_ids.insert(id.clone()) {
+                    album_ids.push(id.clone());
+                    if album_ids.len() >= cap {
+                        break;
+                    }
+                }
+            }
+            let by_id: HashMap<String, api::AlbumInfo> = if album_ids.is_empty() {
+                HashMap::new()
+            } else {
+                let query = api::AlbumQuery {
+                    ids: Some(album_ids.clone()),
+                    ..Default::default()
+                };
+                let page = api::Page {
+                    offset: 0,
+                    limit: album_ids.len() as u32,
+                };
+                self.library
+                    .albums(query, page)
+                    .await
+                    .map(|p| p.albums.into_iter().map(|a| (a.id.clone(), a)).collect())
+                    .unwrap_or_default()
+            };
+            for id in &album_ids {
+                if let Some(album) = by_id.get(id) {
+                    push_dial(
+                        &mut items,
+                        &mut seen,
+                        cap,
+                        format!("a:{id}"),
+                        api::QuickDialItem::Album(album.clone()),
+                    );
+                }
+            }
+            for track in recents.items {
+                if !track.album_id.is_empty() && seen.contains(&format!("a:{}", track.album_id)) {
+                    continue;
+                }
+                push_dial(
+                    &mut items,
+                    &mut seen,
+                    cap,
+                    format!("t:{}", track.key),
+                    api::QuickDialItem::Track(Box::new(track)),
+                );
+            }
+        }
+
+        if items.len() < cap
+            && let Ok(source) = self.source()
+            && (source.capabilities().discover || !source.catalog_pages().is_empty())
+            && let Ok(page) = self.catalog(None).await
+            && let Some(shelf) = page.shelves.into_iter().find(|s| !s.items.is_empty())
+        {
+            for entry in shelf.items {
+                let key = format!("c:{:?}:{}", entry.kind, entry.id);
+                push_dial(
+                    &mut items,
+                    &mut seen,
+                    cap,
+                    key,
+                    api::QuickDialItem::Catalog(Box::new(entry)),
+                );
+            }
+        }
+
+        if items.len() < cap {
+            let page = api::Page {
+                offset: 0,
+                limit: cap as u32,
+            };
+            if let Ok(added) = self.library.albums_recently_added(page).await {
+                for album in added.albums {
+                    push_dial(
+                        &mut items,
+                        &mut seen,
+                        cap,
+                        format!("a:{}", album.id),
+                        api::QuickDialItem::Album(album),
+                    );
+                }
+            }
+        }
+
+        Ok(api::QuickDial { items })
+    }
+
     async fn discover(&self, fresh: bool) -> Result<DiscoverRows, ApiError> {
         let source = self.source()?;
         let build = held_build(&self.discover, source.source(), fresh);

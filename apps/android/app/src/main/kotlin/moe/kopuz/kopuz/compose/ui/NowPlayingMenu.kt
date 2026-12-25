@@ -10,6 +10,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField as MaterialTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Cast
@@ -30,6 +36,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,12 +46,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kopuz.v1.KopuzOuterClass as K
 import moe.kopuz.kopuz.compose.KopuzViewModel
 import moe.kopuz.kopuz.compose.Sleep
 import moe.kopuz.kopuz.compose.externalDevices
+import moe.kopuz.kopuz.compose.pairDevice
 import moe.kopuz.kopuz.compose.selectDevice
 import moe.kopuz.kopuz.compose.setSpeed
 import moe.kopuz.kopuz.compose.stop
@@ -56,7 +73,6 @@ private val SLEEP_MINUTES = listOf(5, 15, 30, 45, 60)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.PlayerState?, actions: TrackActions?) {
-    val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val source = sources.firstOrNull { it.active }
     var menu by remember { mutableStateOf(false) }
@@ -95,7 +111,7 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
                     }
                 })
             }
-            if (capabilities.externalDevices && source != null) {
+            if (source != null) {
                 DropdownMenuItem(text = { Text(t("output_device")) }, leadingIcon = { Icon(Icons.Rounded.Cast, null) }, onClick = {
                     close()
                     sheet = Sheet.Devices
@@ -135,15 +151,27 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
         }
         Sheet.Devices -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
             val id = source?.id.orEmpty()
-            val devices by produceState(emptyList<K.ExternalDevice>(), id) { value = viewModel.fetch { externalDevices(id) }.orEmpty() }
-            Column(Modifier.padding(bottom = 24.dp)) {
+            var pairing by remember(id) { mutableStateOf<K.ExternalDevice?>(null) }
+            val devices by produceState(emptyList<K.ExternalDevice>(), id) {
+                value = emptyList()
+                value = viewModel.fetch { externalDevices(id) }.orEmpty()
+            }
+            fun select(device: String?) {
+                sheet = null
+                viewModel.command { selectDevice(id, device) }
+            }
+            pairing?.let { device ->
+                key(id, device.id) {
+                    PairDeviceDialog(viewModel, device, onDismiss = { pairing = null }) {
+                        if (pairing?.id == device.id) select(device.id)
+                    }
+                }
+            }
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 SectionTitle(t("output_device"))
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable {
-                        sheet = null
-                        viewModel.command { selectDevice(id, null) }
-                    },
+                    modifier = Modifier.clickable { select(null) },
                     headlineContent = { Text(t("source_on_this_device")) },
                     leadingContent = { Icon(Icons.Rounded.Speaker, null) },
                     trailingContent = { if (devices.none { it.active }) Icon(Icons.Rounded.Check, null) },
@@ -152,11 +180,10 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable {
-                            sheet = null
-                            viewModel.command { selectDevice(id, device.id) }
+                            if (device.pairing) pairing = device else select(device.id)
                         },
                         headlineContent = { Text(device.name) },
-                        supportingContent = { Text(device.kind) },
+                        supportingContent = { Text(if (device.pairing) t("output_pair_required") else device.kind) },
                         leadingContent = { Icon(Icons.Rounded.Cast, null) },
                         trailingContent = { if (device.active) Icon(Icons.Rounded.Check, null) },
                     )
@@ -172,6 +199,69 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
         }
         null -> Unit
     }
+}
+
+@Composable
+private fun PairDeviceDialog(viewModel: KopuzViewModel, device: K.ExternalDevice, onDismiss: () -> Unit, onPaired: () -> Unit) {
+    var code by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val prompt = t("output_pair_prompt", "device" to device.name)
+    val focus = remember { FocusRequester() }
+    val canSubmit = !pending && (error != null || code.isNotEmpty())
+    fun submit() {
+        if (!canSubmit) return
+        error = null
+        pending = true
+    }
+    LaunchedEffect(pending) {
+        if (!pending) return@LaunchedEffect
+        val answer = code.takeIf { it.isNotEmpty() }
+        viewModel.attempt { pairDevice(device.id, answer) }
+            .onSuccess {
+                if (answer == null) pending = false else onPaired()
+            }
+            .onFailure {
+                code = ""
+                error = it.message ?: t("daemon_unreachable")
+                pending = false
+            }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("output_pair_required")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(prompt)
+                val failure = error
+                when {
+                    pending -> CircularProgressIndicator()
+                    failure != null -> Text(
+                        failure,
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    else -> {
+                        MaterialTextField(
+                            value = code,
+                            onValueChange = { code = it.filter { digit -> digit in '0'..'9' } },
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = prompt },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submit() }),
+                        )
+                        LaunchedEffect(Unit) { focus.requestFocus() }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = ::submit, enabled = canSubmit) {
+                Text(if (error == null) t("output_pair") else t("output_pair_new_code"))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("cancel")) } },
+    )
 }
 
 @Composable

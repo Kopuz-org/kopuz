@@ -339,7 +339,8 @@ pub fn artwork_request_to_proto(value: &api::ArtworkRequest) -> ArtworkRequest {
     };
     ArtworkRequest {
         entity: Some(entity),
-        hq: value.hq,
+        hq: value.size != api::ArtworkSize::Thumb,
+        full: value.size == api::ArtworkSize::Full,
     }
 }
 
@@ -354,10 +355,14 @@ pub fn artwork_request_from_proto(value: &ArtworkRequest) -> Option<api::Artwork
         Entity::Station(id) => api::ArtworkTarget::Station(id.clone()),
         Entity::Account(id) => api::ArtworkTarget::Account(id.clone()),
     };
-    Some(api::ArtworkRequest {
-        target,
-        hq: value.hq,
-    })
+    let size = if value.full {
+        api::ArtworkSize::Full
+    } else if value.hq {
+        api::ArtworkSize::Hq
+    } else {
+        api::ArtworkSize::Thumb
+    };
+    Some(api::ArtworkRequest { target, size })
 }
 
 pub fn artwork_target_to_proto(value: &api::ArtworkTarget) -> ArtworkTarget {
@@ -981,7 +986,7 @@ mod tests {
     fn an_account_picture_is_asked_for_by_its_source() {
         let request = api::ArtworkRequest {
             target: api::ArtworkTarget::Account("yt".into()),
-            hq: false,
+            size: api::ArtworkSize::Full,
         };
         assert_eq!(
             Some(request.clone()),

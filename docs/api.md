@@ -170,6 +170,7 @@ Playback and queue:
 | `EditQueue` | `jump {index}` / `jump_physical {index}` / `move {from, to}` / `remove {index}` / `insert {index, keys}` | `MutationResult {rev}` |
 | `GetExternalDevices` | `{kind}` | where an integration can play: `[{id, name, kind, active}]` |
 | `SelectExternalDevice` | `{kind, device_id?}` | move playback there, or back to this app with no id |
+| `PairExternalDevice` | `{device_id, code?}` | have a target marked `pairing` show a code, then finish with it |
 
 Library:
 
