@@ -10,7 +10,7 @@ use api::{
     IntegrationInfo, Intent, Phase, PlayerState, Text, value_of,
 };
 use reader::Track;
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{broadcast, watch};
 
 use crate::credentials::{CredentialStore, Credentials};
 use crate::session::{PlaybackRecorder, SessionHandle};
@@ -223,14 +223,16 @@ impl JellyfinTracker {
             })
             .flatten();
         let playing = state.phase == Phase::Playing;
-        let position_ms = interpolated_ms(&state, received);
+        let position_ms = interpolated_ms_for(&state, Duration::ZERO);
 
         if current_id.as_deref() != self.active_item.as_deref() {
             if let Some(old_id) = self.active_item.take() {
                 let stopped_ms = self
                     .last_state
                     .as_ref()
-                    .map(|(prev, prev_at)| interpolated_ms(prev, *prev_at))
+                    .map(|(prev, prev_at)| {
+                        interpolated_ms_for(prev, received.saturating_duration_since(*prev_at))
+                    })
                     .unwrap_or_default();
                 actions.push(JellyfinAction::Stop {
                     item_id: old_id,
@@ -311,8 +313,129 @@ enum JellyfinOp {
     },
 }
 
-async fn run_jellyfin_ops(mut rx: mpsc::UnboundedReceiver<JellyfinOp>) {
-    while let Some(op) = rx.recv().await {
+const MAX_JELLYFIN_TRANSITIONS: usize = 16;
+
+#[derive(Default)]
+struct JellyfinQueueState {
+    transitions: std::collections::VecDeque<JellyfinOp>,
+    latest_progress: Option<JellyfinOp>,
+    pending_ping: Option<Arc<server::jellyfin::JellyfinClient>>,
+    closed: bool,
+}
+
+/// Bounded, coalescing queue for Jellyfin playback reports.
+///
+/// Ordered `Stop`/`Start` transitions stay FIFO (strictly preserving
+/// Stop-before-Start), while periodic `Progress` and `Ping` reports coalesce
+/// to the latest value and are dropped whenever a `Stop` arrives so obsolete
+/// progress reports can never delay a stop against a slow server.
+#[derive(Clone)]
+struct JellyfinOpQueue {
+    inner: Arc<(std::sync::Mutex<JellyfinQueueState>, tokio::sync::Notify)>,
+}
+
+impl JellyfinOpQueue {
+    fn new() -> Self {
+        Self {
+            inner: Arc::new((
+                std::sync::Mutex::new(JellyfinQueueState::default()),
+                tokio::sync::Notify::new(),
+            )),
+        }
+    }
+
+    fn push(&self, op: JellyfinOp) {
+        let mut state = self
+            .inner
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match op {
+            op @ JellyfinOp::Stop { .. } => {
+                state.latest_progress = None;
+                state.pending_ping = None;
+                if state.transitions.len() >= MAX_JELLYFIN_TRANSITIONS {
+                    state.transitions.pop_front();
+                }
+                state.transitions.push_back(op);
+            }
+            op @ JellyfinOp::Start { .. } => {
+                state.latest_progress = None;
+                if state.transitions.len() >= MAX_JELLYFIN_TRANSITIONS {
+                    state.transitions.pop_front();
+                }
+                state.transitions.push_back(op);
+            }
+            op @ JellyfinOp::Progress { .. } => {
+                state.latest_progress = Some(op);
+            }
+            JellyfinOp::Ping { client } => {
+                state.pending_ping = Some(client);
+            }
+        }
+        drop(state);
+        self.inner.1.notify_one();
+    }
+
+    fn close(&self) {
+        let mut state = self
+            .inner
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.closed = true;
+        drop(state);
+        self.inner.1.notify_one();
+    }
+
+    #[cfg(test)]
+    fn try_pop(&self) -> Option<JellyfinOp> {
+        let mut state = self
+            .inner
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(op) = state.transitions.pop_front() {
+            return Some(op);
+        }
+        if let Some(op) = state.latest_progress.take() {
+            return Some(op);
+        }
+        state
+            .pending_ping
+            .take()
+            .map(|client| JellyfinOp::Ping { client })
+    }
+
+    async fn pop(&self) -> Option<JellyfinOp> {
+        loop {
+            let notified = self.inner.1.notified();
+            {
+                let mut state = self
+                    .inner
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(op) = state.transitions.pop_front() {
+                    return Some(op);
+                }
+                if let Some(op) = state.latest_progress.take() {
+                    return Some(op);
+                }
+                if let Some(client) = state.pending_ping.take() {
+                    return Some(JellyfinOp::Ping { client });
+                }
+                if state.closed {
+                    return None;
+                }
+            }
+            notified.await;
+        }
+    }
+}
+
+async fn run_jellyfin_ops(queue: JellyfinOpQueue) {
+    while let Some(op) = queue.pop().await {
         match op {
             JellyfinOp::Stop {
                 client,
@@ -351,8 +474,8 @@ pub fn spawn_jellyfin_reporter(
     let session = session.clone();
     let offline = session.offline().clone();
     tokio::spawn(async move {
-        let (ops_tx, ops_rx) = mpsc::unbounded_channel();
-        tokio::spawn(run_jellyfin_ops(ops_rx));
+        let ops_queue = JellyfinOpQueue::new();
+        tokio::spawn(run_jellyfin_ops(ops_queue.clone()));
 
         let mut tracker = JellyfinTracker::new();
         let mut active_client: Option<Arc<server::jellyfin::JellyfinClient>> = None;
@@ -381,7 +504,7 @@ pub fn spawn_jellyfin_reporter(
                     );
                     dispatch_jellyfin_actions(
                         &session,
-                        &ops_tx,
+                        &ops_queue,
                         &mut active_client,
                         next_client.clone(),
                         &state_snap,
@@ -418,7 +541,7 @@ pub fn spawn_jellyfin_reporter(
                     );
                     dispatch_jellyfin_actions(
                         &session,
-                        &ops_tx,
+                        &ops_queue,
                         &mut active_client,
                         next_client.clone(),
                         &state_snap,
@@ -444,7 +567,7 @@ pub fn spawn_jellyfin_reporter(
                     let actions = tracker.on_tick(jellyfin_configured, now);
                     dispatch_jellyfin_actions(
                         &session,
-                        &ops_tx,
+                        &ops_queue,
                         &mut active_client,
                         None,
                         &state_snap,
@@ -454,12 +577,13 @@ pub fn spawn_jellyfin_reporter(
                 }
             }
         }
+        ops_queue.close();
     })
 }
 
 async fn dispatch_jellyfin_actions(
     session: &SessionHandle,
-    ops_tx: &mpsc::UnboundedSender<JellyfinOp>,
+    ops_queue: &JellyfinOpQueue,
     active_client: &mut Option<Arc<server::jellyfin::JellyfinClient>>,
     next_client: Option<Arc<server::jellyfin::JellyfinClient>>,
     state_snap: &PlayerState,
@@ -472,7 +596,7 @@ async fn dispatch_jellyfin_actions(
                 position_ticks,
             } => {
                 if let Some(client) = active_client.take() {
-                    let _ = ops_tx.send(JellyfinOp::Stop {
+                    ops_queue.push(JellyfinOp::Stop {
                         client,
                         item_id,
                         position_ticks,
@@ -493,7 +617,7 @@ async fn dispatch_jellyfin_actions(
                         is_paused,
                     )
                     .await;
-                    let _ = ops_tx.send(JellyfinOp::Start {
+                    ops_queue.push(JellyfinOp::Start {
                         client: client.clone(),
                         payload,
                     });
@@ -514,12 +638,12 @@ async fn dispatch_jellyfin_actions(
                         is_paused,
                     )
                     .await;
-                    let _ = ops_tx.send(JellyfinOp::Progress { client, payload });
+                    ops_queue.push(JellyfinOp::Progress { client, payload });
                 }
             }
             JellyfinAction::Ping => {
                 if let Some(client) = active_client.clone() {
-                    let _ = ops_tx.send(JellyfinOp::Ping { client });
+                    ops_queue.push(JellyfinOp::Ping { client });
                 }
             }
         }
@@ -2186,6 +2310,87 @@ mod tests {
     }
 
     #[test]
+    fn jellyfin_op_queue_coalesces_progress_and_preserves_stop_before_start() {
+        let client = Arc::new(server::jellyfin::JellyfinClient::new(
+            "http://jellyfin.test",
+            Some("tok"),
+            "dev-1",
+            Some("user-1"),
+        ));
+        let report = |id: &str, ticks: u64| server::jellyfin::PlaybackStateReport {
+            item_id: id.into(),
+            position_ticks: ticks,
+            is_paused: false,
+            volume_level: None,
+            is_muted: None,
+            repeat_mode: None,
+            playlist_item_id: None,
+            now_playing_queue: Vec::new(),
+        };
+
+        let queue = JellyfinOpQueue::new();
+        queue.push(JellyfinOp::Progress {
+            client: client.clone(),
+            payload: report("track-a", 10),
+        });
+        queue.push(JellyfinOp::Progress {
+            client: client.clone(),
+            payload: report("track-a", 20),
+        });
+        queue.push(JellyfinOp::Ping {
+            client: client.clone(),
+        });
+        queue.push(JellyfinOp::Ping {
+            client: client.clone(),
+        });
+
+        // Coalesced to latest progress (20) and one ping.
+        match queue.try_pop().expect("latest progress") {
+            JellyfinOp::Progress { payload, .. } => assert_eq!(payload.position_ticks, 20),
+            _ => panic!("expected coalesced progress"),
+        }
+        assert!(matches!(queue.try_pop(), Some(JellyfinOp::Ping { .. })));
+        assert!(queue.try_pop().is_none());
+
+        // Pending obsolete progress/ping are dropped when Stop arrives, and
+        // Stop strictly precedes Start.
+        queue.push(JellyfinOp::Progress {
+            client: client.clone(),
+            payload: report("track-a", 30),
+        });
+        queue.push(JellyfinOp::Ping {
+            client: client.clone(),
+        });
+        queue.push(JellyfinOp::Stop {
+            client: client.clone(),
+            item_id: "track-a".into(),
+            position_ticks: 40,
+        });
+        queue.push(JellyfinOp::Start {
+            client: client.clone(),
+            payload: report("track-b", 0),
+        });
+        queue.push(JellyfinOp::Progress {
+            client,
+            payload: report("track-b", 50),
+        });
+
+        assert!(matches!(
+            queue.try_pop(),
+            Some(JellyfinOp::Stop { ref item_id, position_ticks: 40, .. }) if item_id == "track-a"
+        ));
+        assert!(matches!(
+            queue.try_pop(),
+            Some(JellyfinOp::Start { ref payload, .. }) if payload.item_id == "track-b"
+        ));
+        assert!(matches!(
+            queue.try_pop(),
+            Some(JellyfinOp::Progress { ref payload, .. }) if payload.item_id == "track-b" && payload.position_ticks == 50
+        ));
+        assert!(queue.try_pop().is_none());
+    }
+
+    #[test]
     fn youtube_live_id_survives_buffering_and_respects_pause_watch_history() {
         let playing = player_state(
             Phase::Playing,
@@ -2329,7 +2534,7 @@ mod tests {
         )
         .unwrap();
         let artwork = crate::ArtworkService::new(db.clone(), session, dir.path().join("art"));
-        let (cover_tx, _cover_rx) = mpsc::unbounded_channel();
+        let (cover_tx, _cover_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut discord = DiscordState {
             last_song_key: String::new(),
             last_phase: Phase::Idle,
