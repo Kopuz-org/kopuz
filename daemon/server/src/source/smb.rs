@@ -104,6 +104,7 @@ impl MediaSource for SmbSource {
         let mut session = self.connect().await?;
         let mut pending = vec![(String::new(), 0)];
         let mut paths = Vec::new();
+        let mut skipped_dirs = Vec::new();
         let mut entries = 0;
         while let Some((directory, depth)) = pending.pop() {
             if depth > 64 {
@@ -117,6 +118,7 @@ impl MediaSource for SmbSource {
                 Err(err) if directory.is_empty() => return Err(err),
                 Err(err) => {
                     tracing::warn!(directory, %err, "skipping unreadable SMB directory");
+                    skipped_dirs.push(directory);
                     continue;
                 }
             };
@@ -145,6 +147,21 @@ impl MediaSource for SmbSource {
             albums: self.db.albums(&self.source).await?,
             ..Default::default()
         };
+        if !skipped_dirs.is_empty() {
+            let mut seen_keys: HashSet<String> = library
+                .tracks
+                .iter()
+                .map(|track| track.id.key().into_owned())
+                .collect();
+            for dir in &skipped_dirs {
+                let prefix = format!("{dir}/");
+                for cached in self.db.folder_tracks(&self.source, &prefix).await? {
+                    if seen_keys.insert(cached.id.key().into_owned()) {
+                        library.tracks.push(cached);
+                    }
+                }
+            }
+        }
         let missing = scan_candidates(paths, &library);
         tracing::info!(
             new_files = missing.len(),
