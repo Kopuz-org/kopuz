@@ -95,6 +95,12 @@ fn select_asset(song: &serde_json::Value) -> Result<Asset, String> {
         .ok_or_else(|| format!("no {CTR_FLAVOR} asset found"))
 }
 
+/// Maximum total size retained in `cache_dir/applemusic` before LRU eviction.
+const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Maximum M3U8 playlist size we will buffer in memory when probing an asset.
+const MAX_M3U8_BYTES: usize = 2 * 1024 * 1024;
+
 /// Calls the Apple Music web playback API and extracts the audio stream info.
 pub async fn get_web_playback(
     adam_id: &str,
@@ -104,19 +110,36 @@ pub async fn get_web_playback(
     let client = utils::http::client();
     let body = web_playback_body(adam_id);
 
-    let resp = client
-        .post("https://play.music.apple.com/WebObjects/MZPlay.woa/wa/webPlayback")
-        .header("Content-Type", "application/json")
-        .header("Origin", "https://music.apple.com")
-        .header("User-Agent", USER_AGENT)
-        .header("Referer", "https://music.apple.com/")
-        .header("Authorization", format!("Bearer {bearer_token}"))
-        .header("x-apple-music-user-token", media_user_token)
-        .header("Cookie", format!("media-user-token={media_user_token}"))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("webPlayback request: {}", e.without_url()))?;
+    let mut current_bearer = bearer_token.to_string();
+    let mut refreshed_bearer = false;
+    let resp = loop {
+        let resp = client
+            .post("https://play.music.apple.com/WebObjects/MZPlay.woa/wa/webPlayback")
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://music.apple.com")
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", "https://music.apple.com/")
+            .header("Authorization", format!("Bearer {current_bearer}"))
+            .header("x-apple-music-user-token", media_user_token)
+            .header("Cookie", format!("media-user-token={media_user_token}"))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("webPlayback request: {}", e.without_url()))?;
+
+        if resp.status().as_u16() == 401 && !refreshed_bearer {
+            refreshed_bearer = true;
+            auth::invalidate_bearer_token(&current_bearer);
+            if let Ok(fresh) = auth::get_bearer_token().await
+                && fresh != current_bearer
+            {
+                tracing::info!("am.webplayback: refreshed developer JWT after 401; retrying");
+                current_bearer = fresh;
+                continue;
+            }
+        }
+        break resp;
+    };
 
     let status = resp.status();
     tracing::info!("am.webplayback: HTTP {status}");
@@ -153,47 +176,166 @@ pub async fn get_web_playback(
     match select_asset(song)? {
         Asset::Flavored(url) => {
             tracing::debug!("am.webplayback: {CTR_FLAVOR} asset found, extracting KID");
-            let info = read_encrypted_playlist(&client, &url)
+            let info = read_encrypted_playlist(&client, &url, None)
                 .await?
                 .ok_or("catalog asset carried no Widevine KEY")?;
             Ok(WebPlayback::Encrypted(info))
         }
 
-        Asset::Uploaded(url) => match read_encrypted_playlist(&client, &url).await? {
-            Some(info) => {
-                tracing::info!("am.webplayback: uploaded asset is encrypted");
-                Ok(WebPlayback::Encrypted(info))
+        Asset::Uploaded(url) => {
+            match probe_uploaded_playlist(&client, &url, media_user_token).await? {
+                Some(info) => {
+                    tracing::info!("am.webplayback: uploaded asset is encrypted");
+                    Ok(WebPlayback::Encrypted(info))
+                }
+                None => {
+                    tracing::info!("am.webplayback: uploaded asset is a plain file");
+                    Ok(WebPlayback::Plain { file_url: url })
+                }
             }
-            None => {
-                tracing::info!("am.webplayback: uploaded asset is a plain file");
-                Ok(WebPlayback::Plain { file_url: url })
-            }
-        },
+        }
     }
+}
+
+fn url_looks_like_m3u8(url: &str) -> bool {
+    let path = url.split('?').next().unwrap_or(url);
+    path.rsplit('/')
+        .next()
+        .is_some_and(|seg| seg.to_ascii_lowercase().ends_with(".m3u8"))
+}
+
+fn is_binary_audio_content_type(content_type: &str) -> bool {
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    mime.starts_with("audio/") || mime.starts_with("video/") || mime == "application/octet-stream"
+}
+
+fn looks_like_m3u8_prefix(bytes: &[u8]) -> bool {
+    let trimmed = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let trimmed = trimmed
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|i| &trimmed[i..])
+        .unwrap_or(&[]);
+    trimmed.starts_with(b"#EXTM3U")
+}
+
+/// Probe an uploaded asset without downloading the entire binary audio file
+/// just to discover it isn't an M3U8 playlist.
+async fn probe_uploaded_playlist(
+    client: &reqwest::Client,
+    asset_url: &str,
+    media_user_token: &str,
+) -> Result<Option<WebPlaybackInfo>, String> {
+    if url_looks_like_m3u8(asset_url) {
+        return read_encrypted_playlist(client, asset_url, Some(media_user_token)).await;
+    }
+
+    let mut resp = client
+        .get(asset_url)
+        .header("User-Agent", USER_AGENT)
+        .header("Range", "bytes=0-63")
+        .header("x-apple-music-user-token", media_user_token)
+        .header("Cookie", format!("media-user-token={media_user_token}"))
+        .send()
+        .await
+        .map_err(|e| format!("probe uploaded asset: {}", e.without_url()))?;
+
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("probe uploaded asset HTTP {status}"));
+    }
+
+    if let Some(ct) = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        && is_binary_audio_content_type(ct)
+    {
+        return Ok(None);
+    }
+
+    if status == reqwest::StatusCode::PARTIAL_CONTENT {
+        let prefix = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("read uploaded asset prefix: {}", e.without_url()))?;
+        if !looks_like_m3u8_prefix(&prefix) {
+            return Ok(None);
+        }
+        return read_encrypted_playlist(client, asset_url, Some(media_user_token)).await;
+    }
+
+    // Server ignored Range and returned 200 OK: inspect only the first chunk
+    // before committing to buffer the body as an M3U8 playlist.
+    let Some(first) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("read uploaded asset header: {}", e.without_url()))?
+    else {
+        return Ok(None);
+    };
+    if !looks_like_m3u8_prefix(&first) {
+        return Ok(None);
+    }
+    let mut buf = Vec::with_capacity(first.len());
+    buf.extend_from_slice(&first);
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("read uploaded M3U8: {}", e.without_url()))?
+    {
+        if buf.len().saturating_add(chunk.len()) > MAX_M3U8_BYTES {
+            return Err("uploaded M3U8 playlist exceeds size limit".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    parse_encrypted_playlist(asset_url, &buf)
 }
 
 /// Read the M3U8 at `asset_url` and pull out the Widevine KID plus the fMP4 its
 /// segments map to.
 ///
 /// `Ok(None)` means it simply isn't an encrypted media playlist — an unreadable
-/// playlist, or one with no KEY. Only a transport failure is an error.
+/// playlist, or one with no KEY. Only a transport or HTTP error fails.
 async fn read_encrypted_playlist(
     client: &reqwest::Client,
     asset_url: &str,
+    media_user_token: Option<&str>,
 ) -> Result<Option<WebPlaybackInfo>, String> {
-    let m3u8_resp = client
-        .get(asset_url)
-        .header("User-Agent", USER_AGENT)
+    let mut req = client.get(asset_url).header("User-Agent", USER_AGENT);
+    if let Some(token) = media_user_token {
+        req = req
+            .header("x-apple-music-user-token", token)
+            .header("Cookie", format!("media-user-token={token}"));
+    }
+    let m3u8_resp = req
         .send()
         .await
         .map_err(|e| format!("fetch M3U8: {}", e.without_url()))?;
 
+    let status = m3u8_resp.status();
+    if !status.is_success() {
+        return Err(format!("fetch M3U8 HTTP {status}"));
+    }
+
     let m3u8_body = m3u8_resp
-        .text()
+        .bytes()
         .await
         .map_err(|e| format!("read M3U8: {}", e.without_url()))?;
 
-    let Ok((_, media_playlist)) = m3u8_rs::parse_media_playlist(m3u8_body.as_bytes()) else {
+    parse_encrypted_playlist(asset_url, &m3u8_body)
+}
+
+fn parse_encrypted_playlist(
+    asset_url: &str,
+    m3u8_body: &[u8],
+) -> Result<Option<WebPlaybackInfo>, String> {
+    let Ok((_, media_playlist)) = m3u8_rs::parse_media_playlist(m3u8_body) else {
         tracing::debug!("am.webplayback: asset is not a media playlist");
         return Ok(None);
     };
@@ -219,10 +361,11 @@ async fn read_encrypted_playlist(
         .segments
         .first()
         .and_then(|s| s.map.as_ref())
-        .map(|m| m.uri.as_str())
-        .unwrap_or("");
+        .map(|m| m.uri.as_str().trim())
+        .filter(|u| !u.is_empty())
+        .ok_or("media playlist carries no EXT-X-MAP URI")?;
 
-    let file_url = if map_uri.starts_with("http") {
+    let file_url = if map_uri.starts_with("http://") || map_uri.starts_with("https://") {
         map_uri.to_string()
     } else {
         format!("{base_url}/{map_uri}")
@@ -281,19 +424,36 @@ async fn fetch_license(
     );
 
     let client = utils::http::client();
-    let resp = client
-        .post(LICENSE_SERVER_URL)
-        .header("Content-Type", "application/json")
-        .header("Origin", "https://music.apple.com")
-        .header("User-Agent", USER_AGENT)
-        .header("Referer", "https://music.apple.com/")
-        .header("Authorization", format!("Bearer {bearer_token}"))
-        .header("x-apple-music-user-token", media_user_token)
-        .header("Cookie", format!("media-user-token={media_user_token}"))
-        .json(&envelope)
-        .send()
-        .await
-        .map_err(|e| format!("license request: {}", e.without_url()))?;
+    let mut current_bearer = bearer_token.to_string();
+    let mut refreshed_bearer = false;
+    let resp = loop {
+        let resp = client
+            .post(LICENSE_SERVER_URL)
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://music.apple.com")
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", "https://music.apple.com/")
+            .header("Authorization", format!("Bearer {current_bearer}"))
+            .header("x-apple-music-user-token", media_user_token)
+            .header("Cookie", format!("media-user-token={media_user_token}"))
+            .json(&envelope)
+            .send()
+            .await
+            .map_err(|e| format!("license request: {}", e.without_url()))?;
+
+        if resp.status().as_u16() == 401 && !refreshed_bearer {
+            refreshed_bearer = true;
+            auth::invalidate_bearer_token(&current_bearer);
+            if let Ok(fresh) = auth::get_bearer_token().await
+                && fresh != current_bearer
+            {
+                tracing::info!("am.license: refreshed developer JWT after 401; retrying");
+                current_bearer = fresh;
+                continue;
+            }
+        }
+        break resp;
+    };
 
     let status = resp.status();
     tracing::info!("am.license: HTTP {status}");
@@ -465,6 +625,7 @@ async fn resolve_and_decrypt_inner(
             if let Ok(cached) = tokio::fs::read(&cache_path).await
                 && !cached.is_empty()
             {
+                touch_cache_entry_async(&cache_path).await;
                 tracing::info!(
                     "am.stream: reusing decrypted {} ({} bytes)",
                     cache_path.display(),
@@ -480,40 +641,63 @@ async fn resolve_and_decrypt_inner(
                 ));
             }
         }
-        CachePolicy::Ciphertext => {
-            if let Some(key) = read_sidecar(&cache_path)
-                && let Ok(cached) = tokio::fs::read(&cache_path).await
-                && !cached.is_empty()
-            {
-                if for_download && cfg!(target_os = "android") {
-                    return Err(ANDROID_DOWNLOAD_UNSUPPORTED.to_string());
+        CachePolicy::Ciphertext => match read_cache_kind_async(&cache_path).await {
+            Some(CacheKind::Plain) => {
+                if let Ok(cached) = tokio::fs::read(&cache_path).await
+                    && !cached.is_empty()
+                {
+                    touch_cache_entry_async(&cache_path).await;
+                    tracing::info!(
+                        "am.stream: reusing cached plain upload {} ({} bytes)",
+                        cache_path.display(),
+                        cached.len()
+                    );
+                    if let Some(p) = &progress {
+                        let total = cached.len() as u64;
+                        p(0, total, Some(total));
+                    }
+                    hand_over(&cached, complete);
+                    return Ok(AppleMusicTrack::Fmp4(
+                        super::progressive::ProgressiveTrack::ready(cached),
+                    ));
                 }
-                tracing::info!(
-                    "am.stream: reusing encrypted {} ({} bytes), licensing it again",
-                    cache_path.display(),
-                    cached.len()
-                );
-                let key_id = STANDARD
-                    .decode(&key.kid_base64)
-                    .map_err(|e| format!("decode cached KID: {e}"))?;
-                let (track, sink) =
-                    super::progressive::ProgressiveTrack::streaming(cached.len() as u64);
-                sink.push(&cached);
-                sink.finish();
-                let licensing = Licensing {
-                    adam_id: &adam_id,
-                    key: &key,
-                    key_id,
-                    bearer_token: &bearer_token,
-                    media_user_token,
-                    duration: None,
-                };
-                return start_playback(track, licensing, progress, move |decrypted| {
-                    hand_over(&decrypted, complete);
-                })
-                .await;
             }
-        }
+            Some(CacheKind::Encrypted(key)) => {
+                if let Ok(cached) = tokio::fs::read(&cache_path).await
+                    && !cached.is_empty()
+                {
+                    if for_download && cfg!(target_os = "android") {
+                        return Err(ANDROID_DOWNLOAD_UNSUPPORTED.to_string());
+                    }
+                    touch_cache_entry_async(&cache_path).await;
+                    tracing::info!(
+                        "am.stream: reusing encrypted {} ({} bytes), licensing it again",
+                        cache_path.display(),
+                        cached.len()
+                    );
+                    let key_id = STANDARD
+                        .decode(&key.kid_base64)
+                        .map_err(|e| format!("decode cached KID: {e}"))?;
+                    let (track, sink) =
+                        super::progressive::ProgressiveTrack::streaming(cached.len() as u64);
+                    sink.push(&cached);
+                    sink.finish();
+                    let licensing = Licensing {
+                        adam_id: &adam_id,
+                        key: &key,
+                        key_id,
+                        bearer_token: &bearer_token,
+                        media_user_token,
+                        duration: None,
+                    };
+                    return start_playback(track, licensing, progress, move |decrypted| {
+                        hand_over(&decrypted, complete);
+                    })
+                    .await;
+                }
+            }
+            None => {}
+        },
     }
 
     tracing::info!("am.stream: resolving web playback for adam_id={adam_id}");
@@ -534,13 +718,24 @@ async fn resolve_and_decrypt_inner(
                 let total = bytes.len() as u64;
                 p(0, total, Some(total));
             }
-            store_decrypted_blocking(&cache_path, &bytes);
+            let path_for_cache = cache_path.clone();
+            let bytes_for_cache = bytes.clone();
+            let mark_plain = cache_policy() == CachePolicy::Ciphertext;
+            let _ = tokio::task::spawn_blocking(move || {
+                store_decrypted_blocking(&path_for_cache, &bytes_for_cache);
+                if mark_plain && let Err(e) = write_plain_sidecar(&path_for_cache) {
+                    tracing::debug!("am.stream: could not write plain cache sidecar ({e})");
+                }
+            })
+            .await;
             hand_over(&bytes, complete);
             return Ok(AppleMusicTrack::Fmp4(
                 super::progressive::ProgressiveTrack::ready(bytes),
             ));
         }
     };
+
+    let bearer_token = auth::get_bearer_token().await?;
 
     let key = CachedKeyInfo {
         uri_prefix: playback.uri_prefix.clone(),
@@ -589,10 +784,14 @@ async fn resolve_and_decrypt_inner(
     })
     .await?;
 
-    if cache_policy() == CachePolicy::Ciphertext
-        && let Err(e) = write_sidecar(&cache_path, &key)
-    {
-        tracing::debug!("am.stream: could not write the cache sidecar ({e})");
+    if cache_policy() == CachePolicy::Ciphertext {
+        let sidecar_audio = cache_path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Err(e) = write_sidecar(&sidecar_audio, &key) {
+                tracing::debug!("am.stream: could not write the cache sidecar ({e})");
+            }
+        })
+        .await;
     }
     Ok(track)
 }
@@ -932,6 +1131,13 @@ async fn pump(
     };
 
     loop {
+        if sink.is_cancelled() {
+            drop(file);
+            if let Some(path) = &staging {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+            return;
+        }
         match response.chunk().await {
             Ok(Some(chunk)) => {
                 got += chunk.len() as u64;
@@ -976,6 +1182,12 @@ async fn pump(
         if let Err(e) = tokio::fs::rename(&staging, &final_path).await {
             tracing::debug!("am.stream: ciphertext cache publish failed ({e})");
             let _ = tokio::fs::remove_file(&staging).await;
+        } else if let Some(dir) = final_path.parent().map(std::path::Path::to_path_buf) {
+            let protect = final_path;
+            let _ = tokio::task::spawn_blocking(move || {
+                enforce_cache_limit(&dir, MAX_CACHE_BYTES, Some(&protect));
+            })
+            .await;
         }
     }
 }
@@ -1049,6 +1261,13 @@ pub struct CachedKeyInfo {
     pub kid_base64: String,
 }
 
+/// What a cached file under [`CachePolicy::Ciphertext`] holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CacheKind {
+    Encrypted(CachedKeyInfo),
+    Plain,
+}
+
 /// The sidecar sits beside the audio, sharing its stem.
 fn sidecar_path(audio: &std::path::Path) -> std::path::PathBuf {
     audio.with_extension("json")
@@ -1063,12 +1282,97 @@ fn write_sidecar(audio: &std::path::Path, info: &CachedKeyInfo) -> std::io::Resu
     std::fs::write(path, json)
 }
 
-/// Read the sidecar for `audio`, if there is a usable one.
+fn write_plain_sidecar(audio: &std::path::Path) -> std::io::Result<()> {
+    let path = sidecar_path(audio);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, br#"{"plain":true}"#)
+}
+
+fn parse_cache_kind(raw: &[u8]) -> Option<CacheKind> {
+    let val: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    if val.get("plain").and_then(|v| v.as_bool()) == Some(true) {
+        return Some(CacheKind::Plain);
+    }
+    let info: CachedKeyInfo = serde_json::from_value(val).ok()?;
+    (!info.kid_base64.is_empty() && !info.uri_prefix.is_empty())
+        .then_some(CacheKind::Encrypted(info))
+}
+
+async fn read_cache_kind_async(audio: &std::path::Path) -> Option<CacheKind> {
+    let raw = tokio::fs::read(sidecar_path(audio)).await.ok()?;
+    parse_cache_kind(&raw)
+}
+
+/// Read the sidecar for `audio`, if there is a usable encrypted one.
+#[cfg(test)]
 fn read_sidecar(audio: &std::path::Path) -> Option<CachedKeyInfo> {
     let raw = std::fs::read(sidecar_path(audio)).ok()?;
-    let info: CachedKeyInfo = serde_json::from_slice(&raw).ok()?;
+    match parse_cache_kind(&raw)? {
+        CacheKind::Encrypted(info) => Some(info),
+        CacheKind::Plain => None,
+    }
+}
 
-    (!info.kid_base64.is_empty() && !info.uri_prefix.is_empty()).then_some(info)
+fn touch_cache_entry(path: &std::path::Path) {
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
+async fn touch_cache_entry_async(path: &std::path::Path) {
+    let path = path.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || touch_cache_entry(&path)).await;
+}
+
+/// Evict the least-recently-used `.m4a` entries (plus their `.json` sidecars)
+/// from `dir` until total cached bytes are within `max_bytes`.
+fn enforce_cache_limit(dir: &std::path::Path, max_bytes: u64, protect: Option<&std::path::Path>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut tracks: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total_bytes = 0u64;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("m4a") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let sidecar_size = std::fs::metadata(sidecar_path(&path))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let size = meta.len().saturating_add(sidecar_size);
+        let modified = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        total_bytes = total_bytes.saturating_add(size);
+        tracks.push((path, size, modified));
+    }
+
+    if total_bytes <= max_bytes {
+        return;
+    }
+
+    tracks.sort_by_key(|(_, _, modified)| *modified);
+    for (path, size, _) in tracks {
+        if total_bytes <= max_bytes {
+            break;
+        }
+        if protect.is_some_and(|p| p == path.as_path()) {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            let _ = std::fs::remove_file(sidecar_path(&path));
+            total_bytes = total_bytes.saturating_sub(size);
+            tracing::debug!(path = %path.display(), size, "am.stream: evicted LRU cache entry");
+        }
+    }
 }
 
 /// Where a track's decrypted audio is cached, keyed by catalog id so a replay
@@ -1092,7 +1396,7 @@ fn decrypted_cache_path(adam_id: &str) -> std::path::PathBuf {
 /// Publish `bytes` at `path` via a temp file + rename, so a crash mid-write
 /// can't leave a truncated file that later reads back as a valid cache hit.
 ///
-/// Blocking: it runs on the decrypt thread once the last fragment lands.
+/// Blocking: it runs on the decrypt thread or a `spawn_blocking` task.
 fn store_decrypted_blocking(path: &std::path::Path, bytes: &[u8]) {
     let Some(dir) = path.parent() else { return };
     if let Err(e) = std::fs::create_dir_all(dir) {
@@ -1113,6 +1417,7 @@ fn store_decrypted_blocking(path: &std::path::Path, bytes: &[u8]) {
             bytes.len(),
             path.display()
         );
+        enforce_cache_limit(dir, MAX_CACHE_BYTES, Some(path));
     }
 }
 
@@ -1276,5 +1581,82 @@ mod tests {
             "assets": [{ "flavor": "32:cbcp64", "URL": "https://example.com/cbcp.m3u8" }]
         });
         assert!(select_asset(&song).is_err());
+    }
+
+    #[test]
+    fn playlist_parser_rejects_empty_map_uri_and_detects_m3u8_prefixes() {
+        let no_map = b"#EXTM3U\n\
+#EXT-X-VERSION:4\n\
+#EXT-X-TARGETDURATION:10\n\
+#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"data:text/plain;base64,AAAA\"\n\
+#EXTINF:10.0,\n\
+seg.m4s\n\
+#EXT-X-ENDLIST\n";
+        let err = parse_encrypted_playlist("https://cdn.example/dir/index.m3u8", no_map)
+            .expect_err("missing EXT-X-MAP must error");
+        assert!(err.contains("EXT-X-MAP"), "{err}");
+
+        let valid = b"#EXTM3U\n\
+#EXT-X-VERSION:4\n\
+#EXT-X-TARGETDURATION:10\n\
+#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"data:text/plain;base64,AAAA\"\n\
+#EXT-X-MAP:URI=\"track.mp4\"\n\
+#EXTINF:10.0,\n\
+seg.m4s\n\
+#EXT-X-ENDLIST\n";
+        let info = parse_encrypted_playlist("https://cdn.example/dir/index.m3u8", valid)
+            .expect("valid M3U8")
+            .expect("encrypted");
+        assert_eq!(info.file_url, "https://cdn.example/dir/track.mp4");
+        assert_eq!(info.kid_base64, "AAAA");
+
+        assert!(looks_like_m3u8_prefix(b"#EXTM3U\n"));
+        assert!(looks_like_m3u8_prefix(b"\xEF\xBB\xBF  #EXTM3U\n"));
+        assert!(!looks_like_m3u8_prefix(b"\x00\x00\x00\x18ftypM4A "));
+        assert!(is_binary_audio_content_type("audio/mp4; codecs=mp4a.40.2"));
+        assert!(!is_binary_audio_content_type(
+            "application/vnd.apple.mpegurl"
+        ));
+    }
+
+    #[test]
+    fn plain_sidecar_is_recognized_under_ciphertext_policy() {
+        let dir = temp_dir("plain-sidecar");
+        let audio = dir.join("i.upload1.m4a");
+        write_plain_sidecar(&audio).expect("write plain sidecar");
+        let raw = std::fs::read(sidecar_path(&audio)).unwrap();
+        assert_eq!(parse_cache_kind(&raw), Some(CacheKind::Plain));
+        assert_eq!(read_sidecar(&audio), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lru_eviction_removes_oldest_tracks_and_sidecars_first() {
+        let dir = temp_dir("lru");
+        let now = std::time::SystemTime::now();
+        let oldest = dir.join("old.m4a");
+        let middle = dir.join("mid.m4a");
+        let newest = dir.join("new.m4a");
+
+        for (path, age_secs) in [(&oldest, 300), (&middle, 200), (&newest, 100)] {
+            std::fs::write(path, vec![1u8; 1000]).unwrap();
+            write_plain_sidecar(path).unwrap();
+            let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+            f.set_modified(now - std::time::Duration::from_secs(age_secs))
+                .unwrap();
+        }
+
+        enforce_cache_limit(&dir, 1500, Some(&newest));
+        assert!(!oldest.exists(), "oldest track should be evicted");
+        assert!(
+            !sidecar_path(&oldest).exists(),
+            "oldest sidecar should be evicted"
+        );
+        assert!(
+            !middle.exists(),
+            "middle track should be evicted to fit cap"
+        );
+        assert!(newest.exists(), "newest protected track must remain");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

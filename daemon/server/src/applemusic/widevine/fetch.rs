@@ -146,6 +146,8 @@ pub async fn resolve() -> Result<CdmRelease, String> {
         .send()
         .await
         .map_err(|e| format!("fetch GMP manifest: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("fetch GMP manifest: {e}"))?
         .text()
         .await
         .map_err(|e| format!("read GMP manifest: {e}"))?;
@@ -280,25 +282,36 @@ async fn install(release: &CdmRelease) -> Result<std::path::PathBuf, String> {
             release.size
         ));
     }
-    verify_sha512(&bytes, &release.sha512)?;
-    tracing::debug!("am.widevine.fetch: sha512 verified");
 
-    let staging = root.join(format!("{}.part", release.version));
-    let final_dir = root.join(&release.version);
-    let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| format!("create {}: {e}", staging.display()))?;
+    let version = release.version.clone();
+    let expected_sha512 = release.sha512.clone();
+    let installed_path =
+        tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
+            verify_sha512(&bytes, &expected_sha512)?;
+            tracing::debug!("am.widevine.fetch: sha512 verified");
 
-    let library = extract_cdm(&bytes, &staging).inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(&staging);
-    })?;
+            let staging = root.join(format!("{version}.part"));
+            let final_dir = root.join(&version);
+            let _ = std::fs::remove_dir_all(&staging);
+            std::fs::create_dir_all(&staging)
+                .map_err(|e| format!("create {}: {e}", staging.display()))?;
 
-    let _ = std::fs::remove_dir_all(&final_dir);
-    std::fs::rename(&staging, &final_dir).map_err(|e| {
-        let _ = std::fs::remove_dir_all(&staging);
-        format!("install CDM to {}: {e}", final_dir.display())
-    })?;
+            let library = extract_cdm(&bytes, &staging).inspect_err(|_| {
+                let _ = std::fs::remove_dir_all(&staging);
+            })?;
 
-    let installed_path = final_dir.join(library.file_name().ok_or("extracted CDM has no name")?);
+            let _ = std::fs::remove_dir_all(&final_dir);
+            std::fs::rename(&staging, &final_dir).map_err(|e| {
+                let _ = std::fs::remove_dir_all(&staging);
+                format!("install CDM to {}: {e}", final_dir.display())
+            })?;
+
+            let name = library.file_name().ok_or("extracted CDM has no name")?;
+            Ok(final_dir.join(name))
+        })
+        .await
+        .map_err(|e| format!("install CDM task failed: {e}"))??;
+
     tracing::info!(path = %installed_path.display(), "am.widevine.fetch: CDM installed");
     Ok(installed_path)
 }

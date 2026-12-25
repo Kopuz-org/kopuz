@@ -450,7 +450,6 @@ pub fn index_fmp4(data: &[u8]) -> Result<Fmp4Layout, String> {
                     tfhd,
                     moof_start_pos,
                     mdat_payload_offset,
-                    &mdat_body_start,
                     mdat_total_size,
                 ),
                 None => (0, vec![]),
@@ -536,8 +535,7 @@ fn parse_trun(
     tfhd: Option<(usize, usize, usize)>,
     moof_start_pos: u64,
     mdat_payload_offset: u64,
-    _mdat_body_start: &usize,
-    _mdat_total_size: usize,
+    mdat_total_size: usize,
 ) -> (usize, Vec<u32>) {
     if trun_bs + 8 > trun_be {
         return (0, vec![]);
@@ -549,7 +547,6 @@ fn parse_trun(
 
     let mut has_data_offset = false;
     let mut trun_data_offset_i32 = 0i32;
-    let mut has_first_sample_flags = false;
 
     if trun_flags & 0x000001 != 0 && tpos + 4 <= trun_be {
         trun_data_offset_i32 = i32::from_be_bytes(data[tpos..tpos + 4].try_into().unwrap());
@@ -557,42 +554,42 @@ fn parse_trun(
         tpos += 4;
     }
     if trun_flags & 0x000004 != 0 && tpos + 4 <= trun_be {
-        has_first_sample_flags = true;
         tpos += 4;
     }
 
-    let mut durations = Vec::with_capacity(sample_count);
-    let mut sizes = Vec::with_capacity(sample_count);
-    let mut flags = Vec::with_capacity(sample_count);
-    let mut composition_offsets = Vec::with_capacity(sample_count);
+    let has_duration = trun_flags & 0x000100 != 0;
+    let has_size = trun_flags & 0x000200 != 0;
+    let has_flags = trun_flags & 0x000400 != 0;
+    let has_cto = trun_flags & 0x000800 != 0;
 
-    for i in 0..sample_count {
-        if trun_flags & 0x000100 != 0 && tpos + 4 <= trun_be {
-            durations.push(u32be(data, tpos));
-            tpos += 4;
-        }
-        if trun_flags & 0x000200 != 0 && tpos + 4 <= trun_be {
+    let mut sizes = if has_size {
+        let entry_bytes =
+            4 * (usize::from(has_duration) + 1 + usize::from(has_flags) + usize::from(has_cto));
+        let max_entries = trun_be.saturating_sub(tpos) / entry_bytes;
+        let count = sample_count.min(max_entries);
+        let mut sizes = Vec::with_capacity(count);
+        for _ in 0..count {
+            if has_duration {
+                tpos += 4;
+            }
             sizes.push(u32be(data, tpos));
             tpos += 4;
+            if has_flags {
+                tpos += 4;
+            }
+            if has_cto {
+                tpos += 4;
+            }
         }
-        if trun_flags & 0x000400 != 0 && tpos + 4 <= trun_be {
-            flags.push(u32be(data, tpos));
-            tpos += 4;
-        } else if i == 0 && has_first_sample_flags {
-            flags.push(u32be(
-                data,
-                trun_bs + 8 + if has_data_offset { 4 } else { 0 },
-            ));
-        }
-        if trun_flags & 0x000800 != 0 && tpos + 4 <= trun_be {
-            composition_offsets.push(i32::from_be_bytes(data[tpos..tpos + 4].try_into().unwrap()));
-            tpos += 4;
-        }
-    }
+        sizes
+    } else {
+        Vec::new()
+    };
 
     if sizes.is_empty()
         && sample_count > 0
-        && let Some((tfhd_bs, _, _)) = tfhd
+        && let Some((tfhd_bs, tfhd_be, _)) = tfhd
+        && tfhd_bs + 8 <= tfhd_be
     {
         let tfhd_version_flags = u32be(data, tfhd_bs);
         let tfhd_flags = tfhd_version_flags & 0x00FFFFFF;
@@ -606,10 +603,11 @@ fn parse_trun(
         if tfhd_flags & 0x000008 != 0 {
             off += 4;
         }
-        if tfhd_flags & 0x000010 != 0 && off + 4 <= data.len() {
+        if tfhd_flags & 0x000010 != 0 && off + 4 <= tfhd_be {
             let def_size = u32be(data, off);
             if def_size > 0 {
-                sizes = vec![def_size; sample_count];
+                let capped = sample_count.min(mdat_total_size / (def_size as usize));
+                sizes = vec![def_size; capped];
             }
         }
     }
