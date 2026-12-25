@@ -2,6 +2,8 @@
 
 pub mod stats;
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use config::{MusicService, ReplayGainInfo, StreamQuality};
@@ -12,6 +14,21 @@ use serde::de::DeserializeOwned;
 use tokio::sync::OnceCell;
 
 use crate::source::{MixBasis, SourceError};
+
+fn shared_http() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        utils::http::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|_| utils::http::client())
+    })
+}
+
+fn extension_cache() -> &'static Mutex<HashMap<String, OpenSubsonicExtensions>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, OpenSubsonicExtensions>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 const SUBSONIC_API_VERSION: &str = "1.16.1";
 const CLIENT_NAME: &str = "kopuz";
@@ -589,12 +606,8 @@ impl SubsonicClient {
             matches!(url.host_str(), Some("bandcamp.com" | "www.bandcamp.com"))
                 && url.path() == "/api/subsonic"
         });
-        let http = utils::http::builder()
-            .timeout(DEFAULT_TIMEOUT)
-            .build()
-            .unwrap_or_else(|_| utils::http::client());
         Self {
-            http,
+            http: shared_http().clone(),
             base_url: base_url.to_string(),
             bandcamp,
             username: username.to_string(),
@@ -645,10 +658,15 @@ impl SubsonicClient {
             form_post: false,
             index_based_queue: false,
         };
-        let probe = self
+        let probe: Result<&OpenSubsonicExtensions, SourceError> = self
             .extensions
             .get_or_try_init(|| async {
-                match self
+                if let Ok(cache) = extension_cache().lock()
+                    && let Some(cached) = cache.get(&self.base_url)
+                {
+                    return Ok(cached.clone());
+                }
+                let resolved = match self
                     .call::<GetOpenSubsonicExtensionsData>(
                         "getOpenSubsonicExtensions.view",
                         Vec::new(),
@@ -656,12 +674,19 @@ impl SubsonicClient {
                     .await
                 {
                     Ok(data) => Ok(parse_extensions(&data.open_subsonic_extensions)),
-                    // The server answered that it has no such call: it has no extensions either.
-                    Err(SourceError::Backend(message)) if message.starts_with(ENVELOPE_FAILED) => {
+                    // Plain Subsonic servers reject the endpoint with an API envelope error
+                    // or HTTP 404/405/501 — cache "no extensions" so we stop re-probing.
+                    Err(SourceError::Backend(message))
+                        if is_missing_extensions_endpoint(&message) =>
+                    {
                         Ok(OpenSubsonicExtensions::default())
                     }
                     Err(e) => Err(e),
+                }?;
+                if let Ok(mut cache) = extension_cache().lock() {
+                    cache.insert(self.base_url.clone(), resolved.clone());
                 }
+                Ok(resolved)
             })
             .await;
         match probe {
@@ -979,12 +1004,19 @@ impl SubsonicClient {
         name: &str,
         item_ids: &[String],
     ) -> Result<String, SourceError> {
+        let form_post = self.extensions().await.form_post;
+        let use_post = form_post && item_ids.len() > 20;
+        let (initial, rest) = if !use_post && item_ids.len() > PLAYLIST_ADD_BATCH {
+            item_ids.split_at(PLAYLIST_ADD_BATCH)
+        } else {
+            (item_ids, &[][..])
+        };
+
         let mut params = vec![("name".to_string(), name.to_string())];
-        for item_id in item_ids {
+        for item_id in initial {
             params.push(("songId".to_string(), item_id.clone()));
         }
 
-        let use_post = self.extensions().await.form_post && item_ids.len() > 20;
         let data = self
             .call_with_method::<PlaylistCreationData>(
                 "createPlaylist.view",
@@ -993,12 +1025,15 @@ impl SubsonicClient {
                 use_post,
             )
             .await?;
-        if let Some(playlist) = data.playlist {
-            return Ok(playlist.id);
+        let Some(playlist) = data.playlist else {
+            return Err(SourceError::Backend(
+                "Subsonic createPlaylist did not return a playlist id".to_string(),
+            ));
+        };
+        if !rest.is_empty() {
+            self.add_to_playlist(&playlist.id, rest).await?;
         }
-        Err(SourceError::Backend(
-            "Subsonic createPlaylist did not return a playlist id".to_string(),
-        ))
+        Ok(playlist.id)
     }
 
     pub async fn update_playlist_details(
@@ -1079,6 +1114,39 @@ impl SubsonicClient {
         ordered_song_ids: &[&str],
         total_tracks: usize,
     ) -> Result<(), SourceError> {
+        let use_post = self.extensions().await.form_post;
+        if !use_post && total_tracks + ordered_song_ids.len() > PLAYLIST_ADD_BATCH {
+            // Remove tail batches first so earlier indices never shift mid-loop.
+            for start in (0..total_tracks).step_by(PLAYLIST_ADD_BATCH).rev() {
+                let end = (start + PLAYLIST_ADD_BATCH).min(total_tracks);
+                let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
+                for i in start..end {
+                    params.push(("songIndexToRemove".to_string(), i.to_string()));
+                }
+                self.call_with_method::<EmptyData>(
+                    "updatePlaylist.view",
+                    params,
+                    DEFAULT_TIMEOUT,
+                    false,
+                )
+                .await?;
+            }
+            for chunk in ordered_song_ids.chunks(PLAYLIST_ADD_BATCH) {
+                let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
+                for id in chunk {
+                    params.push(("songIdToAdd".to_string(), (*id).to_string()));
+                }
+                self.call_with_method::<EmptyData>(
+                    "updatePlaylist.view",
+                    params,
+                    DEFAULT_TIMEOUT,
+                    false,
+                )
+                .await?;
+            }
+            return Ok(());
+        }
+
         let mut params: Vec<(String, String)> =
             vec![("playlistId".to_string(), playlist_id.to_string())];
         for i in 0..total_tracks {
@@ -1087,7 +1155,6 @@ impl SubsonicClient {
         for id in ordered_song_ids {
             params.push(("songIdToAdd".to_string(), (*id).to_string()));
         }
-        let use_post = self.extensions().await.form_post;
         self.call_with_method::<EmptyData>("updatePlaylist.view", params, DEFAULT_TIMEOUT, use_post)
             .await
             .map(|_| ())
@@ -1268,16 +1335,6 @@ impl SubsonicClient {
         Ok(data.user)
     }
 
-    pub async fn jukebox_status(&self) -> Result<SubsonicJukeboxStatus, SourceError> {
-        let data = self
-            .call::<JukeboxStatusData>(
-                "jukeboxControl.view",
-                vec![("action".to_string(), "status".to_string())],
-            )
-            .await?;
-        Ok(data.jukebox_status)
-    }
-
     pub async fn jukebox_get(&self) -> Result<SubsonicJukeboxPlaylist, SourceError> {
         let data = self
             .call::<JukeboxPlaylistData>(
@@ -1456,6 +1513,13 @@ fn unwrap_response<T>(parsed: SubsonicEnvelope<T>) -> Result<SubsonicResponse<T>
 /// How an error the server answered with begins, as opposed to a request that got no answer.
 const ENVELOPE_FAILED: &str = "Subsonic request failed (";
 
+fn is_missing_extensions_endpoint(message: &str) -> bool {
+    message.starts_with(ENVELOPE_FAILED)
+        || message.contains(" 404")
+        || message.contains(" 405")
+        || message.contains(" 501")
+}
+
 /// 40 is wrong credentials, 44 an invalid API key (OpenSubsonic) and 50 an account not allowed to do it.
 fn envelope_error(code: i32, message: &str) -> SourceError {
     match code {
@@ -1584,6 +1648,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unwrap_response(parsed).err(), Some(SourceError::Auth));
+    }
+
+    #[test]
+    fn missing_extensions_endpoint_detects_envelope_and_http_404_501() {
+        assert!(is_missing_extensions_endpoint(
+            "Subsonic request failed (0): unknown endpoint"
+        ));
+        assert!(is_missing_extensions_endpoint(
+            "Subsonic request failed: 404 Not Found"
+        ));
+        assert!(is_missing_extensions_endpoint(
+            "Subsonic request failed: 501 Not Implemented"
+        ));
+        assert!(!is_missing_extensions_endpoint(
+            "Subsonic request failed: 503 Service Unavailable"
+        ));
     }
 
     fn parse<T: DeserializeOwned + Default>(body: serde_json::Value) -> T {
