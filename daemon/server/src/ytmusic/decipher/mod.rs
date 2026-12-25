@@ -117,8 +117,8 @@ pub async fn deciphered_url(base_js: &str, format: &Value) -> Result<String, Str
 
     let responses = solve(base_js, &requests).await?;
 
-    if let (Some(old), Some(new)) = (&n, n.as_ref().and_then(|n| lookup(&responses, n))) {
-        url = replace_query_value(&url, "n", old, &new);
+    if let Some(new) = n.as_ref().and_then(|n| lookup(&responses, n)) {
+        url = replace_query_value(&url, "n", &new);
     }
     if let Some(s) = &sig {
         let solved = lookup(&responses, s).ok_or("signature solve produced no result")?;
@@ -310,16 +310,51 @@ fn extract_cipher(format: &Value) -> Result<(String, Option<String>, String), St
 }
 
 fn query_param(url: &str, key: &str) -> Option<String> {
-    url.split(['?', '&']).find_map(|kv| {
+    let (_, rest) = url.split_once('?')?;
+    let query = rest.split_once('#').map_or(rest, |(q, _)| q);
+    query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
         (k == key).then(|| pct_decode(v))
     })
 }
 
-/// Replace the first `key=old` occurrence with `key=new` (values raw/undecoded
-/// in the URL). `n` and the solved `n` are URL-safe base64, so no re-encoding.
-fn replace_query_value(url: &str, key: &str, old: &str, new: &str) -> String {
-    url.replacen(&format!("{key}={old}"), &format!("{key}={new}"), 1)
+/// Replace the first query parameter matching `key` with percent-encoded `new`.
+/// Matches against raw query pairs so percent-encoded existing values (such as
+/// `n=abc%2Bdef%3D`) are replaced accurately without matching keys that merely
+/// end with `key`.
+fn replace_query_value(url: &str, key: &str, new: &str) -> String {
+    let Some((base, rest)) = url.split_once('?') else {
+        return url.to_string();
+    };
+    let (query, fragment) = match rest.split_once('#') {
+        Some((q, f)) => (q, Some(f)),
+        None => (rest, None),
+    };
+    let encoded = pct_encode(new);
+    let mut replaced = false;
+    let mut new_query = String::with_capacity(query.len() + encoded.len());
+    for (i, part) in query.split('&').enumerate() {
+        if i > 0 {
+            new_query.push('&');
+        }
+        if !replaced
+            && let Some((k, _)) = part.split_once('=')
+            && k == key
+        {
+            new_query.push_str(key);
+            new_query.push('=');
+            new_query.push_str(&encoded);
+            replaced = true;
+        } else {
+            new_query.push_str(part);
+        }
+    }
+    let mut out = format!("{base}?{new_query}");
+    if let Some(frag) = fragment {
+        out.push('#');
+        out.push_str(frag);
+    }
+    out
 }
 
 fn pct_decode(s: &str) -> String {
@@ -398,9 +433,18 @@ async fn fetch_player_js(video_id: &str) -> Result<(String, u64), String> {
             "https://www.youtube.com/watch?v={video_id}&bpctr=9999999999"
         ))
         .header("User-Agent", WEB_UA)
+        // Skip the EU consent interstitial, which carries no jsUrl.
+        .header("Cookie", "SOCS=CAI")
         .send()
         .await
         .map_err(|e| format!("watch page fetch: {e}"))?
+        .error_for_status()
+        .map_err(|e| {
+            format!(
+                "watch page HTTP {}",
+                e.status().map(|s| s.as_u16()).unwrap_or(0)
+            )
+        })?
         .text()
         .await
         .map_err(|e| format!("watch page body: {e}"))?;
@@ -411,9 +455,17 @@ async fn fetch_player_js(video_id: &str) -> Result<(String, u64), String> {
     let base_js = http
         .get(&js_url)
         .header("User-Agent", WEB_UA)
+        .header("Cookie", "SOCS=CAI")
         .send()
         .await
         .map_err(|e| format!("base.js fetch: {e}"))?
+        .error_for_status()
+        .map_err(|e| {
+            format!(
+                "base.js HTTP {}",
+                e.status().map(|s| s.as_u16()).unwrap_or(0)
+            )
+        })?
         .text()
         .await
         .map_err(|e| format!("base.js body: {e}"))?;
@@ -603,7 +655,7 @@ mod tests {
     fn replace_n_and_lookup() {
         let url = "https://r1.googlevideo.com/videoplayback?n=OLD&mime=audio";
         assert_eq!(
-            replace_query_value(url, "n", "OLD", "NEW"),
+            replace_query_value(url, "n", "NEW"),
             "https://r1.googlevideo.com/videoplayback?n=NEW&mime=audio"
         );
         let responses = json!([
@@ -616,6 +668,16 @@ mod tests {
             Some("UNSCRAMBLED")
         );
         assert_eq!(lookup(&responses, "MISSING"), None);
+    }
+
+    #[test]
+    fn replace_query_value_handles_percent_encoded_n_and_exact_keys() {
+        let url = "https://r1.googlevideo.com/videoplayback?session=abc%2Bdef&n=abc%2Bdef%3D&mime=audio#frag";
+        assert_eq!(query_param(url, "n").as_deref(), Some("abc+def="));
+        assert_eq!(
+            replace_query_value(url, "n", "x+y/z="),
+            "https://r1.googlevideo.com/videoplayback?session=abc%2Bdef&n=x%2By%2Fz%3D&mime=audio#frag"
+        );
     }
 
     #[test]
