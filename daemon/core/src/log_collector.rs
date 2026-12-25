@@ -83,6 +83,8 @@ impl CollectorMemory {
     }
 
     async fn persist_state(&mut self, dir: &Path) {
+        // Mark dirty before awaiting so cancelling this future mid-save still retries persistence.
+        self.state_dirty = true;
         let dir_owned = dir.to_path_buf();
         let candidates: Vec<String> = self.uploaded_crashes.iter().cloned().collect();
         let outcome = tokio::task::spawn_blocking(move || {

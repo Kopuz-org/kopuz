@@ -248,6 +248,7 @@ impl ThemeService {
         } else {
             self.submit_remote(&normalized).await?
         };
+        let _fetch_guard = self.fetching.lock().await;
         *self.index.lock().await = None;
         Ok(published)
     }

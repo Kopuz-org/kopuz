@@ -103,33 +103,40 @@ fn copy_tree_inner(
     if !from.is_dir() {
         return Ok(());
     }
-    if let Ok(canon) = std::fs::canonicalize(from)
-        && !visited.insert(canon)
+    let canon = std::fs::canonicalize(from).ok();
+    if let Some(ref c) = canon
+        && !visited.insert(c.clone())
     {
         return Ok(());
     }
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if skipped(&name.to_string_lossy()) {
-            continue;
+    let outcome = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if skipped(&name.to_string_lossy()) {
+                continue;
+            }
+            let source = entry.path();
+            let target = to.join(&name);
+            // Follow symlinks so Nix/hjem store links (`settings.toml`, `settings.d/*`) are copied.
+            let meta = match std::fs::metadata(&source) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            if meta.is_dir() {
+                copy_tree_inner(&source, &target, visited)?;
+            } else if meta.is_file() {
+                std::fs::copy(&source, &target)?;
+            }
         }
-        let source = entry.path();
-        let target = to.join(&name);
-        // Follow symlinks so Nix/hjem store links (`settings.toml`, `settings.d/*`) are copied.
-        let meta = match std::fs::metadata(&source) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        if meta.is_dir() {
-            copy_tree_inner(&source, &target, visited)?;
-        } else if meta.is_file() {
-            std::fs::copy(&source, &target)?;
-        }
+        Ok(())
+    })();
+    if let Some(c) = canon {
+        visited.remove(&c);
     }
-    Ok(())
+    outcome
 }
 
 #[cfg(test)]
@@ -206,8 +213,15 @@ mod tests {
         )
         .unwrap();
 
+        // Sibling symlink pointing to a real directory must not block copying the real directory.
+        std::fs::create_dir_all(from.path().join("settings.d")).unwrap();
+        std::fs::write(from.path().join("settings.d/10.toml"), "a = 1\n").unwrap();
+        symlink(from.path().join("settings.d"), from.path().join("a_backup")).unwrap();
+
         let target = to.path().join("nightly");
         copy_tree(from.path(), &target).unwrap();
+        assert!(target.join("settings.d/10.toml").is_file());
+        assert!(target.join("a_backup/10.toml").is_file());
 
         assert_eq!(
             std::fs::read_to_string(target.join("settings.toml")).unwrap(),

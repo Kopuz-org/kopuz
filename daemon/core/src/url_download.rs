@@ -157,7 +157,8 @@ impl Target {
 }
 
 /// Probe the login shell's PATH with a short timeout so a slow/interactive shell rc
-/// cannot wedge binary discovery.
+/// cannot wedge binary discovery, draining stdout concurrently so large PATH values
+/// cannot deadlock on the pipe buffer.
 fn login_shell_path(shell: &std::ffi::OsStr) -> Option<String> {
     let mut child = std::process::Command::new(shell)
         .arg("-lc")
@@ -167,24 +168,30 @@ fn login_shell_path(shell: &std::ffi::OsStr) -> Option<String> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok()?;
+    let reader = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            use std::io::Read as _;
+            let mut buf = String::new();
+            let _ = pipe.read_to_string(&mut buf);
+            buf
+        })
+    });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                if !status.success() {
-                    return None;
-                }
-                let mut stdout = String::new();
-                if let Some(mut pipe) = child.stdout.take() {
-                    use std::io::Read as _;
-                    let _ = pipe.read_to_string(&mut stdout);
-                }
-                return Some(stdout);
+                let stdout = reader
+                    .and_then(|handle| handle.join().ok())
+                    .unwrap_or_default();
+                return status.success().then_some(stdout);
             }
             Ok(None) => {
                 if std::time::Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
+                    if let Some(handle) = reader {
+                        let _ = handle.join();
+                    }
                     return None;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
@@ -192,6 +199,9 @@ fn login_shell_path(shell: &std::ffi::OsStr) -> Option<String> {
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                if let Some(handle) = reader {
+                    let _ = handle.join();
+                }
                 return None;
             }
         }
@@ -691,6 +701,9 @@ impl UrlDownloadService {
                 count,
             };
             let result = self.download_track(&request, track, &step).await;
+            if ctx.cancelled() && result.is_err() {
+                break;
+            }
             if let Err(error) = &result {
                 tracing::warn!(video = %track.id.key(), %error, "a download failed");
                 failures.push(error.clone());
@@ -704,6 +717,9 @@ impl UrlDownloadService {
             && let Err(error) = library.spawn_scan(jobs, crate::jobs::Trigger::User)
         {
             tracing::debug!(%error, "no rescan after the download");
+        }
+        if ctx.cancelled() && failures.is_empty() {
+            return Ok(());
         }
         match failures.as_slice() {
             [] => Ok(()),
