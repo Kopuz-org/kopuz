@@ -75,12 +75,25 @@ struct SubsonicPlainLyricsData {
     value: String,
 }
 
+fn offline_blocks_url(url: &str) -> bool {
+    if !utils::http::offline() {
+        return false;
+    }
+    !reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(utils::http::local_host))
+        .unwrap_or(false)
+}
+
 pub(super) async fn fetch_jellyfin_lyrics(
     item_id: &str,
     server_url: &str,
     token: &str,
     reach: &ProviderReach,
 ) -> Option<Lyrics> {
+    if offline_blocks_url(server_url) {
+        return None;
+    }
     let url = format!(
         "{}/Items/{}/Lyrics",
         server_url.trim_end_matches('/'),
@@ -158,6 +171,9 @@ pub(super) async fn fetch_subsonic_lyrics(
     title: &str,
     reach: &ProviderReach,
 ) -> Option<Lyrics> {
+    if offline_blocks_url(server_url) {
+        return None;
+    }
     let base_url = server_url.trim_end_matches('/');
     let client = super::shared_http();
     let salt = crate::subsonic::random_salt();

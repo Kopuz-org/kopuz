@@ -94,6 +94,9 @@ async fn get(
     query: &[(&str, &str)],
     reach: &ProviderReach,
 ) -> Option<serde_json::Value> {
+    if utils::http::offline() {
+        return None;
+    }
     let response = super::shared_http()
         .get(url)
         .query(query)

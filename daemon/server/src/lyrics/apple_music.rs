@@ -41,6 +41,9 @@ pub(super) async fn fetch_apple_music_lyrics(
     auth: &super::request::AppleMusicLyricsAuth,
     reach: &super::ProviderReach,
 ) -> Option<Lyrics> {
+    if utils::http::offline() {
+        return None;
+    }
     const AM_BASE: &str = "https://amp-api.music.apple.com";
     const AM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
     const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";

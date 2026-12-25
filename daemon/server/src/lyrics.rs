@@ -803,6 +803,26 @@ fn extract_server_id(path: &str, prefix: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+fn strip_featured_suffix(value: &str) -> &str {
+    let lower = value.to_lowercase();
+    for marker in [
+        " (feat.",
+        " (ft.",
+        " (featuring ",
+        " [feat.",
+        " [ft.",
+        " [featuring ",
+        " feat.",
+        " ft.",
+        " featuring ",
+    ] {
+        if let Some(idx) = lower.find(marker) {
+            return value[..idx].trim();
+        }
+    }
+    value.trim()
+}
+
 fn lyrics_match_score(candidate: &str, query: &str) -> f64 {
     let candidate_tokens = normalized_lyric_match_tokens(candidate);
     let query_tokens = normalized_lyric_match_tokens(query);
@@ -852,6 +872,9 @@ async fn fetch_from_lrclib(
         url.push_str(&format!("&duration={}", duration));
     }
 
+    if utils::http::offline() {
+        return None;
+    }
     let client = shared_http();
     let res = match client
         .get(&url)
@@ -940,12 +963,17 @@ fn best_lrclib_search_match(
         let cand_title = data.track_name.as_deref().unwrap_or_default();
         let cand_artist = data.artist_name.as_deref().unwrap_or_default();
         if !query.is_empty() && (!cand_title.is_empty() || !cand_artist.is_empty()) {
-            let title_score = if title.trim().is_empty() {
+            let clean_cand_title = strip_featured_suffix(cand_title);
+            let clean_title = strip_featured_suffix(title);
+            let title_score = if clean_title.is_empty() {
                 100.0
             } else {
-                lyrics_match_score(cand_title, title)
+                lyrics_match_score(clean_cand_title, clean_title)
             };
-            let combined_score = lyrics_match_score(&format!("{cand_title} {cand_artist}"), query);
+            let combined_score = lyrics_match_score(
+                &format!("{clean_cand_title} {cand_artist}"),
+                format!("{clean_title} {artist}").trim(),
+            );
             if title_score < 60.0 || combined_score < 60.0 {
                 continue;
             }
@@ -1020,6 +1048,26 @@ mod tests {
             &reach_5xx
         ));
         assert!(!reach_5xx.every_provider_answered());
+    }
+
+    #[test]
+    fn lrclib_search_accepts_featured_artist_suffix_when_artist_and_duration_match() {
+        let hit = LrcLibResponse {
+            track_name: Some("Song feat. Guest".into()),
+            artist_name: Some("Artist".into()),
+            duration: Some(180.0),
+            synced_lyrics: Some("[00:01.00] <00:01.00>Hello <00:01.50>world".into()),
+            plain_lyrics: None,
+        };
+        let wrong_artist = LrcLibResponse {
+            track_name: Some("Song feat. Guest".into()),
+            artist_name: Some("Someone Else".into()),
+            duration: Some(180.0),
+            synced_lyrics: Some("[00:01.00] Wrong".into()),
+            plain_lyrics: None,
+        };
+        assert!(best_lrclib_search_match(&[hit], "Artist", "Song", 180).is_some());
+        assert!(best_lrclib_search_match(&[wrong_artist], "Artist", "Song", 180).is_none());
     }
 
     #[test]

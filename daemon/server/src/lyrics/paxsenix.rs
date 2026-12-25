@@ -24,6 +24,10 @@ pub(super) async fn fetch_from_paxsenix_apple_music(
         return None;
     }
 
+    if utils::http::offline() {
+        return None;
+    }
+
     let client = super::shared_http();
     let search_resp = client
         .get(ITUNES_SEARCH_ROOT_URL)
