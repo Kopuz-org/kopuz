@@ -7169,3 +7169,99 @@ async fn slow_queue_materialization_does_not_block_transport_commands() {
     gate.notify_one();
     slow_task.await.expect("join").expect("slow set_queue");
 }
+
+#[tokio::test]
+async fn toggle_while_loading_pauses_and_duplicate_play_does_not_restart_load() {
+    let gate = Arc::new((Mutex::new(true), Condvar::new()));
+    let loads = Arc::new(AtomicUsize::new(0));
+    let provider_gate = gate.clone();
+    let provider_loads = loads.clone();
+    let provider: FactoryOverride = Arc::new(move |_| {
+        provider_loads.fetch_add(1, Ordering::Relaxed);
+        Some(gated_factory(6, provider_gate.clone()))
+    });
+    let harness = harness_with_provider(|_| {}, provider);
+    harness
+        .api
+        .set_queue(replace(&["slow"]))
+        .await
+        .expect("set queue");
+    let loading = wait_state(&harness.api, "loading intent", |state| {
+        matches!(state.intent, Intent::Loading { .. })
+    })
+    .await;
+    let first_token = match loading.intent {
+        Intent::Loading { token, .. } => token,
+        other => panic!("expected loading intent, got {other:?}"),
+    };
+
+    // A duplicate Play while already loading the same track must not cancel and restart it.
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("duplicate play");
+    let after_play = harness.api.player_state().await.expect("state");
+    assert_eq!(
+        after_play.intent,
+        Intent::Loading {
+            token: first_token,
+            from_token: None
+        }
+    );
+    assert_eq!(loads.load(Ordering::Relaxed), 1);
+
+    // Toggle while loading must cancel/pause instead of starting yet another load.
+    harness
+        .api
+        .player_command(PlayerCommand::Toggle)
+        .await
+        .expect("toggle while loading");
+    let after_toggle = harness.api.player_state().await.expect("state");
+    assert_eq!(after_toggle.intent, Intent::Stopped);
+    assert_ne!(after_toggle.phase, ApiPhase::Playing);
+
+    {
+        *gate.0.lock().expect("gate lock") = false;
+        gate.1.notify_all();
+    }
+}
+
+#[tokio::test]
+async fn seek_on_non_seekable_stream_returns_unsupported_without_fake_anchor() {
+    let provider: FactoryOverride = Arc::new(|_| {
+        let bytes = wav_bytes(6);
+        Some(Box::new(move || {
+            Ok(player::decoder::from_stream_with_hint(
+                std::io::Cursor::new(bytes),
+                "wav",
+            ))
+        }))
+    });
+    let harness = harness_with_provider(|_| {}, provider);
+    harness
+        .api
+        .set_queue(replace(&["transcoded"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+
+    let before = harness.api.player_state().await.expect("state");
+    let err = harness
+        .api
+        .player_command(PlayerCommand::Seek {
+            position_ms: 3_000,
+            expected_token: None,
+        })
+        .await
+        .expect_err("seeking non-seekable stream must be rejected");
+    assert_eq!(err.code, ErrorCode::Unsupported);
+
+    let after = harness.api.player_state().await.expect("state");
+    assert!(
+        after.position.map(|p| p.ms).unwrap_or(0) < 2_500,
+        "failed seek must not publish a fake 3s anchor: before={:?} after={:?}",
+        before.position,
+        after.position
+    );
+}

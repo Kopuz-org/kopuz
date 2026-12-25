@@ -1496,7 +1496,11 @@ impl Session {
                 _ => {}
             }
             let command = match command {
-                PlayerCommand::Toggle if self.phase == ApiPhase::Playing => PlayerCommand::Pause,
+                PlayerCommand::Toggle
+                    if self.phase == ApiPhase::Playing || self.intent.is_loading() =>
+                {
+                    PlayerCommand::Pause
+                }
                 PlayerCommand::Toggle => PlayerCommand::Play,
                 other => other,
             };
@@ -1543,7 +1547,7 @@ impl Session {
             PlayerCommand::Play => self.resume(state_tx),
             PlayerCommand::Pause => self.pause(state_tx),
             PlayerCommand::Toggle => {
-                if self.phase == ApiPhase::Playing {
+                if self.phase == ApiPhase::Playing || self.intent.is_loading() {
                     self.pause(state_tx);
                 } else {
                     self.resume(state_tx);
@@ -2289,6 +2293,18 @@ impl Session {
 
     fn resume(&mut self, state_tx: &watch::Sender<PlayerState>) {
         let idx = self.model.current_position();
+        // A non-deferred load for this track is already in flight; a duplicate
+        // Play must not cancel and restart it from scratch.
+        if matches!(
+            self.intent,
+            PlaybackIntent::Loading {
+                idx: loading_idx,
+                deferred: false,
+                ..
+            } if loading_idx == idx
+        ) {
+            return;
+        }
         let is_radio = self.current_track_is_radio();
         if is_radio || !self.player.can_resume() || self.engine_released {
             if self.model.track_at(idx).is_some() {
@@ -2388,6 +2404,9 @@ impl Session {
     ) -> Result<(), ApiError> {
         if self.current_track_is_radio() {
             return Err(ApiError::invalid_input("radio tracks are not seekable"));
+        }
+        if self.player.can_resume() && !self.engine_released && !self.player.is_seekable() {
+            return Err(ApiError::unsupported("this stream is not seekable"));
         }
 
         let clamped_ms = match self.model.current_track() {
