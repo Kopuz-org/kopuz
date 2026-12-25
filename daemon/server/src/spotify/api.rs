@@ -653,6 +653,18 @@ pub async fn devices(access: &str) -> Result<Vec<ConnectDevice>, SourceError> {
         .unwrap_or_default())
 }
 
+static TRANSPORT_COMMAND_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static VOLUME_COMMAND_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SEEK_COMMAND_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn command_gen_for(path: &str) -> &'static std::sync::atomic::AtomicU64 {
+    match path {
+        "volume" => &VOLUME_COMMAND_GEN,
+        "seek" => &SEEK_COMMAND_GEN,
+        _ => &TRANSPORT_COMMAND_GEN,
+    }
+}
+
 /// Move the live playback session to another Connect device.
 pub async fn transfer_playback(
     access: &str,
@@ -660,9 +672,14 @@ pub async fn transfer_playback(
     play: bool,
 ) -> Result<(), SourceError> {
     const MAX_RETRIES: u32 = 4;
+    let seq = TRANSPORT_COMMAND_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
     let payload = serde_json::json!({ "device_ids": [device_id], "play": play });
     let mut attempt = 0;
     loop {
+        if attempt > 0 && TRANSPORT_COMMAND_GEN.load(std::sync::atomic::Ordering::Acquire) != seq {
+            tracing::debug!("spotify transfer_playback retry superseded by newer command");
+            return Ok(());
+        }
         let resp = client()
             .put(format!("{API}/me/player"))
             .bearer_auth(access)
@@ -687,8 +704,17 @@ pub async fn transfer_playback(
 
 async fn player_put(access: &str, path: &str, query: &[(&str, String)]) -> Result<(), String> {
     const MAX_RETRIES: u32 = 4;
+    let counter = command_gen_for(path);
+    let seq = counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
     let mut attempt = 0;
     loop {
+        if attempt > 0 && counter.load(std::sync::atomic::Ordering::Acquire) != seq {
+            tracing::debug!(
+                path,
+                "spotify player command retry superseded by newer command"
+            );
+            return Ok(());
+        }
         let resp = client()
             .put(format!("{API}/me/player/{path}"))
             .query(query)
