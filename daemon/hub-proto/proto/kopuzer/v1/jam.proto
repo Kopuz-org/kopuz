@@ -6,7 +6,6 @@ service JamService {
   rpc CreateRoom(CreateRoomRequest) returns (JamRoom);
   rpc JoinRoom(JoinRoomRequest) returns (JamRoom);
   rpc LeaveRoom(LeaveRoomRequest) returns (LeaveRoomResponse);
-  rpc GetRoom(GetRoomRequest) returns (JamRoom);
 
   // Bidirectional real-time Jam stream for clock synchronization, collaborative
   // queue updates, and playback anchor broadcasts across all room members.
@@ -85,10 +84,6 @@ message LeaveRoomRequest {
 }
 
 message LeaveRoomResponse {}
-
-message GetRoomRequest {
-  string room_id = 1;
-}
 
 message JamHello {
   string room_id = 1;
