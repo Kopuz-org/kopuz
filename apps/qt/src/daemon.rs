@@ -218,17 +218,15 @@ impl cxx_qt::Initialize for qobject::Daemon {
         }
         let thread = self.qt_thread();
         link.runtime.spawn(async move {
-            match crate::server::start(link).await {
-                Ok(base) => {
-                    let base = QString::from(base);
-                    queue(&thread, move |mut daemon| daemon.as_mut().set_base(base));
-                }
+            crate::server::set_compatible(false);
+            let base = match crate::server::start(link).await {
+                Ok(base) => base,
                 Err(error) => {
                     report(&thread, "fatal", &error.to_string(), 0);
                     return;
                 }
-            }
-            follow(link, thread).await;
+            };
+            follow(link, thread, base).await;
         });
     }
 }
@@ -301,8 +299,9 @@ async fn connect(link: &Link, thread: &Thread, attempt: i32) -> Result<(), (&'st
     Ok(())
 }
 
-async fn follow(link: &'static Link, thread: Thread) {
+async fn follow(link: &'static Link, thread: Thread, base: String) {
     let mut attempt: i32 = 0;
+    let mut published_base = false;
     loop {
         attempt = attempt.saturating_add(1);
         let result = async {
@@ -316,6 +315,12 @@ async fn follow(link: &'static Link, thread: Thread) {
         match result {
             Ok(mut events) => {
                 attempt = 0;
+                crate::server::set_compatible(true);
+                if !published_base {
+                    published_base = true;
+                    let base = QString::from(base.as_str());
+                    queue(&thread, move |mut daemon| daemon.as_mut().set_base(base));
+                }
                 report(&thread, "connected", "", attempt);
                 let mut reason = i18n::t("daemon_unreachable");
                 let mut pending_buffered: Option<prost_reflect::DynamicMessage> = None;
@@ -401,10 +406,15 @@ async fn follow(link: &'static Link, thread: Thread) {
                     queue(&thread, move |mut daemon| daemon.as_mut().received(json));
                 }
                 let _ = flush_buffered(&mut pending_buffered, &mut last_buffered);
+                crate::server::set_compatible(false);
                 OWNED.store(false, Ordering::Release);
                 report(&thread, "failed", &reason, attempt);
             }
-            Err((phase, reason)) => report(&thread, phase, &reason, attempt),
+            Err((phase, reason)) => {
+                crate::server::set_compatible(false);
+                OWNED.store(false, Ordering::Release);
+                report(&thread, phase, &reason, attempt);
+            }
         }
         tokio::select! {
             () = RETRY.notified() => {}

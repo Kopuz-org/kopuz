@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
@@ -10,6 +11,12 @@ use tokio::sync::broadcast;
 
 use crate::link::{Failure, Link};
 use crate::palette;
+
+static COMPATIBLE: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn set_compatible(ok: bool) {
+    COMPATIBLE.store(ok, Ordering::Release);
+}
 
 pub async fn start(link: &'static Link) -> std::io::Result<String> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -93,6 +100,16 @@ async fn serve(link: &'static Link, stream: TcpStream, prefix: &str) -> std::io:
 }
 
 async fn handle(link: &'static Link, request: &Request, route: &str) -> Response {
+    if !COMPATIBLE.load(Ordering::Acquire) {
+        return Response::json(
+            503,
+            Failure {
+                code: tonic::Code::Unavailable as i32,
+                message: i18n::t("daemon_unreachable"),
+            }
+            .json(),
+        );
+    }
     if let Some(name) = route.strip_prefix("call/") {
         if request.method != "POST" {
             return Response::missing();
@@ -201,7 +218,7 @@ async fn video(link: &'static Link, request: &Request) -> Result<Response, Failu
         });
     }
     let length = end
-        .map_or(STEP, |end| end.saturating_sub(start) + 1)
+        .map_or(STEP, |end| end.saturating_sub(start).saturating_add(1))
         .min(STEP);
     let chunk = grpc(link)?
         .video(api::VideoRequest {
@@ -376,12 +393,21 @@ fn sniff(bytes: &[u8]) -> &'static str {
 }
 
 async fn read(stream: &mut BufReader<TcpStream>) -> std::io::Result<Option<Request>> {
+    const MAX_HEAD: usize = 64 * 1024;
     let mut head = Vec::with_capacity(1024);
     while !head.ends_with(b"\r\n\r\n") {
-        if stream.read_until(b'\n', &mut head).await? == 0 {
+        let remaining = MAX_HEAD.saturating_sub(head.len());
+        if remaining == 0 {
+            return Err(std::io::Error::other("request head too large"));
+        }
+        let n = (&mut *stream)
+            .take((remaining + 1) as u64)
+            .read_until(b'\n', &mut head)
+            .await?;
+        if n == 0 {
             return Ok(None);
         }
-        if head.len() > 64 * 1024 {
+        if head.len() > MAX_HEAD {
             return Err(std::io::Error::other("request head too large"));
         }
     }
@@ -428,6 +454,7 @@ async fn write(stream: &mut TcpStream, response: Response, head_only: bool) -> s
         416 => "Range Not Satisfiable",
         404 => "Not Found",
         500 => "Internal Server Error",
+        503 => "Service Unavailable",
         _ => "Error",
     };
     let cache = if response.cache {
@@ -589,7 +616,23 @@ async fn upload(link: &'static Link, body: &[u8]) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{inspect_upload, read_upload};
+    use super::{inspect_upload, read, read_upload};
+    use tokio::io::{AsyncWriteExt as _, BufReader};
+    use tokio::net::{TcpListener, TcpStream};
+
+    #[tokio::test]
+    async fn rejects_oversized_unterminated_header_line() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let writer = tokio::spawn(async move {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            let _ = client.write_all(&vec![b'A'; 70 * 1024]).await;
+        });
+        let (server, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(server);
+        assert!(read(&mut reader).await.is_err());
+        writer.abort();
+    }
 
     #[tokio::test]
     async fn upload_selection_checks_size_before_reading() -> Result<(), String> {

@@ -97,9 +97,11 @@ fn bridge_round_trip() {
     assert!(socket.exists());
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _guard = runtime.enter();
+    let lazy_channel = channel(socket.clone());
+    drop(_guard);
     static BRIDGE: OnceLock<Link> = OnceLock::new();
     let link = BRIDGE.get_or_init(|| Link {
-        channel: channel(socket.clone()),
+        channel: lazy_channel,
         address: client::Address::Socket(socket),
         managed: false,
         runtime,

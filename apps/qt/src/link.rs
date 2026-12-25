@@ -86,6 +86,7 @@ pub fn endpoint() -> Result<&'static Link, &'static str> {
                 managed,
             )
         };
+        drop(_context);
         Ok(Link {
             channel,
             runtime,

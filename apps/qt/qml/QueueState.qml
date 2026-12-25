@@ -10,8 +10,10 @@ QtObject {
     property var tracks: []
     property int current: -1
     property bool loading: false
+    property bool awaitingReload: false
     property string failure: ""
     property var pending: []
+    readonly property bool indexEditingBlocked: awaitingReload || pending.some(item => !!item.op.shuffleUpcoming)
     readonly property int upcoming: Math.max(0, tracks.length - current - 1)
     readonly property real duration: tracks.reduce((sum, row) => sum + Number(row.durationMs || 0), 0)
     readonly property string stamp: Store.queueRevision + "/" + Store.queueEpoch
@@ -64,15 +66,19 @@ QtObject {
         if (pending.length)
             return
         const mine = ++serial
+        const targetStamp = stamp
         loading = true
         failure = ""
         Api.queue(items => {
             if (mine !== serial)
                 return
             tracks = items.map(item => item.track)
-            loadedStamp = stamp
+            loadedStamp = targetStamp
             current = position
             loading = false
+            awaitingReload = false
+            if (targetStamp !== stamp && viewers)
+                debounce.restart()
         }, error => {
             if (mine === serial) {
                 loading = false
@@ -83,6 +89,8 @@ QtObject {
 
     // Each index refers to the result of the previous edit. Send in that order.
     function edit(op, after) {
+        if (op.shuffleUpcoming)
+            awaitingReload = true
         ++serial
         loading = false
         pending = pending.concat([{ op, after }])
@@ -95,6 +103,17 @@ QtObject {
             pending = pending.slice(1)
             if (change.after)
                 change.after()
+            if (change.op.shuffleUpcoming) {
+                pending = []
+                if (viewers)
+                    load()
+                else {
+                    tracks = []
+                    loadedStamp = ""
+                    awaitingReload = false
+                }
+                return
+            }
             if (pending.length)
                 send()
             else if (viewers)
@@ -103,17 +122,22 @@ QtObject {
                 tracks = []
         }, error => {
             pending = []
+            awaitingReload = false
             Store.raise(error.message, "NOTICE_LEVEL_ERROR")
             load()
         })
     }
     function jump(index) {
+        if (indexEditingBlocked)
+            return
         if (index >= 0 && index < tracks.length) {
             current = index
             edit({ jump: { index } })
         }
     }
     function move(from, to) {
+        if (indexEditingBlocked)
+            return
         if (from === to || Math.min(from, to) < 0 || Math.max(from, to) >= tracks.length)
             return
         const next = tracks.slice()
@@ -129,7 +153,7 @@ QtObject {
     }
     function remove(index) {
         // The daemon never removes the playing song.
-        if (!tracks[index] || index === current)
+        if (indexEditingBlocked || !tracks[index] || index === current)
             return
         const next = tracks.slice()
         const removed = next.splice(index, 1)[0]
@@ -140,7 +164,7 @@ QtObject {
             () => queue.insert(index, [removed])))
     }
     function insert(at, rows) {
-        if (!rows.length)
+        if (indexEditingBlocked || !rows.length)
             return
         const index = Math.min(at, viewers ? tracks.length : Store.queueLength)
         if (viewers) {
@@ -151,7 +175,7 @@ QtObject {
         edit({ insert: { index, keys: rows.map(row => row.key) } })
     }
     function clear() {
-        if (!upcoming)
+        if (indexEditingBlocked || !upcoming)
             return
         const removed = tracks.slice(current + 1)
         tracks = tracks.slice(0, current + 1)
