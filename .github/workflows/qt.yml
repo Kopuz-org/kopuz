@@ -1,0 +1,168 @@
+name: Qt
+
+on:
+  pull_request:
+    paths:
+      - "apps/qt/**"
+      - "daemon/**"
+      - "Justfile"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - "apps/common/**"
+      - "shared/**"
+      - ".github/workflows/qt.yml"
+  push:
+    branches: [master]
+    paths:
+      - "apps/qt/**"
+      - "daemon/**"
+      - "Justfile"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - "apps/common/**"
+      - "shared/**"
+      - ".github/workflows/qt.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            # Keep Linux on the oldest supported Qt for distribution compatibility.
+            qt: "6.8.*"
+          - name: macos-arm64
+            os: macos-15
+            # Cocoa needs Qt 6.9 or later for the transparent titlebar.
+            qt: "6.10.3"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install protobuf
+        if: runner.os == 'macOS'
+        run: brew install protobuf
+
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgl1-mesa-dev libxkbcommon-dev libfontconfig1-dev libssl-dev protobuf-compiler libwayland-dev
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ matrix.qt }}
+          cache: true
+
+      # A runner image can already hold this toolchain without the host std, and install then only adds the listed components.
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustup component add rust-std
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/qt
+
+      - name: Build
+        working-directory: apps/qt
+        run: |
+          QMAKE="$(command -v qmake6 || command -v qmake)"
+          export QMAKE
+          cargo build --release --locked
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          tar -C apps/qt/target/release -czf dist/kopuz-qt-${{ matrix.name }}.tar.gz kopuz-qt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kopuz-qt-${{ matrix.name }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  test:
+    name: Qt Quick and live daemon (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            qt: "6.8.*"
+          - os: macos-15
+            qt: "6.10.3"
+    env:
+      QT_QPA_PLATFORM: offscreen
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP: none
+      CARGO_INCREMENTAL: "0"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake pkg-config protobuf-compiler libssl-dev \
+            libgl1-mesa-dev libxkbcommon-dev libfontconfig1-dev libwayland-dev \
+            libopus-dev libasound2-dev libasound2-plugins pulseaudio
+
+      - name: Install protobuf
+        if: runner.os == 'macOS'
+        run: brew install protobuf
+
+      - uses: extractions/setup-just@v2
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ matrix.qt }}
+          modules: qtmultimedia
+          cache: true
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustup component add rust-std
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/qt
+      - name: Lint Qt
+        if: runner.os == 'Linux'
+        working-directory: apps/qt
+        run: |
+          export QMAKE="$(command -v qmake6 || command -v qmake)"
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets --release -- -D warnings
+
+      - name: Build kopuzd
+        run: cargo build --release --locked -p kopuz-kopuzd
+      # The bridge clears the daemon environment and checks playback against a real clock.
+      - name: Start a silent audio device
+        if: runner.os == 'Linux'
+        run: |
+          pulseaudio -n --daemonize=yes --exit-idle-time=-1 \
+            --load="module-native-protocol-unix socket=$RUNNER_TEMP/pulse auth-anonymous=1" \
+            --load="module-null-sink sink_name=kopuz"
+          echo "pcm.!default { type pulse server \"unix:$RUNNER_TEMP/pulse\" }" | sudo tee /etc/asound.conf
+
+      - name: Test offscreen against kopuzd
+        env:
+          KOPUZ_TEST_DAEMON: ${{ github.workspace }}/target/release/kopuzd
+        run: just qt test

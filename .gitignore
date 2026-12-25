@@ -33,3 +33,5 @@ docs/daemon-split-plan.md
 # Python bytecode
 __pycache__/
 *.pyc
+# Qt QML language server local config
+.qmlls.ini
