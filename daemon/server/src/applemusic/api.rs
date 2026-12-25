@@ -5,6 +5,32 @@ use super::types::*;
 
 const BASE: &str = "https://amp-api.music.apple.com";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const MAX_429_RETRIES: u32 = 4;
+
+enum RequestBody<'a> {
+    None,
+    Empty,
+    Json(&'a serde_json::Value),
+}
+
+/// Seconds to wait after a 429, from the `Retry-After` header (integer seconds
+/// or HTTP-date, clamped so a hostile value can't stall forever). Falls back to 2s.
+fn retry_after_secs(resp: &reqwest::Response) -> u64 {
+    let parsed = resp
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .and_then(|raw| {
+            raw.parse::<u64>().ok().or_else(|| {
+                httpdate::parse_http_date(raw)
+                    .ok()
+                    .and_then(|when| when.duration_since(std::time::SystemTime::now()).ok())
+                    .map(|d| d.as_secs())
+            })
+        });
+    parsed.unwrap_or(2).clamp(1, 30)
+}
 
 /// Playlist track references. Apple requires the resource `type` alongside the
 /// id; without it the request is accepted and the tracks silently dropped.
@@ -153,31 +179,91 @@ impl AppleMusicApi {
         self.media_user_token.as_deref()
     }
 
-    async fn get(&self, path: &str) -> Result<reqwest::Response, String> {
-        let bearer = auth::get_bearer_token().await?;
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: RequestBody<'_>,
+    ) -> Result<reqwest::Response, String> {
         let url = format!("{BASE}{path}");
-        let mut req = self
-            .http
-            .get(&url)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .header("User-Agent", USER_AGENT)
-            .header("Origin", "https://music.apple.com")
-            .header("Referer", "https://music.apple.com/");
+        let mut rate_retries = 0u32;
+        let mut refreshed_bearer = false;
 
-        if let Some(token) = &self.media_user_token {
-            req = req
-                .header("Media-User-Token", token)
-                .header("Cookie", format!("media-user-token={token}"));
-        }
+        loop {
+            let bearer = auth::get_bearer_token().await?;
+            let mut req = self
+                .http
+                .request(method.clone(), &url)
+                .header("Authorization", format!("Bearer {bearer}"))
+                .header("User-Agent", USER_AGENT)
+                .header("Origin", "https://music.apple.com")
+                .header("Referer", "https://music.apple.com/");
 
-        tracing::debug!("am.get: {url}");
-        let resp = req.send().await.map_err(|e| format!("GET {path}: {e}"))?;
-        let status = resp.status();
-        tracing::debug!("am.get: {path} → {status}");
-        if !status.is_success() {
-            tracing::warn!("am.get: {path} failed ({status})");
+            match body {
+                RequestBody::None => {}
+                RequestBody::Empty => {
+                    req = req.header("Content-Length", "0");
+                }
+                RequestBody::Json(payload) => {
+                    req = req.header("Content-Type", "application/json").json(payload);
+                }
+            }
+
+            if let Some(token) = &self.media_user_token {
+                req = req
+                    .header("Media-User-Token", token)
+                    .header("Cookie", format!("media-user-token={token}"));
+            }
+
+            tracing::debug!("am.{}: {url}", method.as_str().to_ascii_lowercase());
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| format!("{} {path}: {e}", method.as_str()))?;
+            let status = resp.status();
+            tracing::debug!(
+                "am.{}: {path} → {status}",
+                method.as_str().to_ascii_lowercase()
+            );
+
+            if status.as_u16() == 429 && rate_retries < MAX_429_RETRIES {
+                let wait = retry_after_secs(&resp);
+                rate_retries += 1;
+                tracing::warn!(
+                    method = %method,
+                    path,
+                    wait_secs = wait,
+                    attempt = rate_retries,
+                    "am.api: rate limited (429); backing off"
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                continue;
+            }
+
+            if status.as_u16() == 401 && !refreshed_bearer {
+                refreshed_bearer = true;
+                auth::invalidate_bearer_token(&bearer);
+                if let Ok(fresh) = auth::get_bearer_token().await
+                    && fresh != bearer
+                {
+                    tracing::info!(path, "am.api: refreshed developer JWT after 401; retrying");
+                    continue;
+                }
+            }
+
+            if !status.is_success() {
+                tracing::warn!(
+                    "am.{}: {path} failed ({status})",
+                    method.as_str().to_ascii_lowercase()
+                );
+            }
+            return Ok(resp);
         }
-        Ok(resp)
+    }
+
+    async fn get(&self, path: &str) -> Result<reqwest::Response, String> {
+        self.send(reqwest::Method::GET, path, RequestBody::None)
+            .await
     }
 
     async fn post(
@@ -185,92 +271,20 @@ impl AppleMusicApi {
         path: &str,
         body: &serde_json::Value,
     ) -> Result<reqwest::Response, String> {
-        let bearer = auth::get_bearer_token().await?;
-        let url = format!("{BASE}{path}");
-        let mut req = self
-            .http
-            .post(&url)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .header("User-Agent", USER_AGENT)
-            .header("Origin", "https://music.apple.com")
-            .header("Referer", "https://music.apple.com/")
-            .header("Content-Type", "application/json")
-            .json(body);
-
-        if let Some(token) = &self.media_user_token {
-            req = req
-                .header("Media-User-Token", token)
-                .header("Cookie", format!("media-user-token={token}"));
-        }
-
-        tracing::debug!("am.post: {url}");
-        let resp = req.send().await.map_err(|e| format!("POST {path}: {e}"))?;
-        let status = resp.status();
-        tracing::debug!("am.post: {path} → {status}");
-        if !status.is_success() {
-            tracing::warn!("am.post: {path} failed ({status})");
-        }
-        Ok(resp)
+        self.send(reqwest::Method::POST, path, RequestBody::Json(body))
+            .await
     }
 
     /// POST with no body. The library and favorites mutations take their
     /// arguments as query parameters and reject a JSON payload.
     async fn post_empty(&self, path: &str) -> Result<reqwest::Response, String> {
-        let bearer = auth::get_bearer_token().await?;
-        let url = format!("{BASE}{path}");
-        let mut req = self
-            .http
-            .post(&url)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .header("User-Agent", USER_AGENT)
-            .header("Origin", "https://music.apple.com")
-            .header("Referer", "https://music.apple.com/")
-            .header("Content-Length", "0");
-
-        if let Some(token) = &self.media_user_token {
-            req = req
-                .header("Media-User-Token", token)
-                .header("Cookie", format!("media-user-token={token}"));
-        }
-
-        tracing::debug!("am.post_empty: {url}");
-        let resp = req.send().await.map_err(|e| format!("POST {path}: {e}"))?;
-        let status = resp.status();
-        tracing::debug!("am.post_empty: {path} → {status}");
-        if !status.is_success() {
-            tracing::warn!("am.post_empty: {path} failed ({status})");
-        }
-        Ok(resp)
+        self.send(reqwest::Method::POST, path, RequestBody::Empty)
+            .await
     }
 
     async fn delete(&self, path: &str) -> Result<reqwest::Response, String> {
-        let bearer = auth::get_bearer_token().await?;
-        let url = format!("{BASE}{path}");
-        let mut req = self
-            .http
-            .delete(&url)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .header("User-Agent", USER_AGENT)
-            .header("Origin", "https://music.apple.com")
-            .header("Referer", "https://music.apple.com/");
-
-        if let Some(token) = &self.media_user_token {
-            req = req
-                .header("Media-User-Token", token)
-                .header("Cookie", format!("media-user-token={token}"));
-        }
-
-        tracing::debug!("am.delete: {url}");
-        let resp = req
-            .send()
+        self.send(reqwest::Method::DELETE, path, RequestBody::None)
             .await
-            .map_err(|e| format!("DELETE {path}: {e}"))?;
-        let status = resp.status();
-        tracing::debug!("am.delete: {path} → {status}");
-        if !status.is_success() {
-            tracing::warn!("am.delete: {path} failed ({status})");
-        }
-        Ok(resp)
     }
 
     pub async fn get_song(&self, id: &str) -> Result<TrackData, String> {
@@ -315,29 +329,6 @@ impl AppleMusicApi {
         album.data.into_iter().next().ok_or_else(|| {
             let msg = format!("album {id} not found in response");
             tracing::warn!("am.get_album: {msg}");
-            msg
-        })
-    }
-
-    pub async fn get_playlist(&self, id: &str) -> Result<PlaylistData, String> {
-        let path = format!(
-            "/v1/catalog/{}/playlists/{}?include=tracks,artists&extend=extendedAssetUrls&l={}",
-            self.storefront, id, self.language
-        );
-        tracing::debug!("am.get_playlist: id={id}");
-        let resp = self.get(&path).await?;
-        if !resp.status().is_success() {
-            let err = format!("get_playlist {id}: HTTP {}", resp.status());
-            tracing::warn!("am.get_playlist: {err}");
-            return Err(err);
-        }
-        let pl: PlaylistResp = resp.json().await.map_err(|e| {
-            tracing::warn!("am.get_playlist: parse failed: {e}");
-            format!("parse playlist: {e}")
-        })?;
-        pl.data.into_iter().next().ok_or_else(|| {
-            let msg = format!("playlist {id} not found in response");
-            tracing::warn!("am.get_playlist: {msg}");
             msg
         })
     }
@@ -465,15 +456,6 @@ impl AppleMusicApi {
         .await
     }
 
-    pub async fn get_library_artists(&self) -> Result<Vec<LibraryArtistResource>, String> {
-        tracing::debug!("am.get_library_artists: starting");
-        self.library_page(&format!(
-            "/v1/me/library/artists?l={}&limit=100&sort=name",
-            self.language
-        ))
-        .await
-    }
-
     /// Fetch tracks of a library playlist using the standard format.
     /// Like the Go code, we fetch the playlist with `include=tracks` and
     /// paginate `relationships.tracks.next`.
@@ -537,11 +519,12 @@ impl AppleMusicApi {
             tracing::info!("am.get_library_playlist_tracks: page {page_num}, path={path}");
             let resp = self.get(&path).await?;
             if !resp.status().is_success() {
-                tracing::warn!(
-                    "am.get_library_playlist_tracks: page {page_num} HTTP {}",
+                let err = format!(
+                    "get_library_playlist_tracks page {page_num}: HTTP {}",
                     resp.status()
                 );
-                break;
+                tracing::warn!("am.get_library_playlist_tracks: {err}");
+                return Err(err);
             }
             let next_body = resp
                 .text()
@@ -946,32 +929,62 @@ impl AppleMusicApi {
             tracing::warn!("am.validate: no media user token stored");
             return Err("no media user token".to_string());
         };
-        let bearer = match auth::get_bearer_token().await {
-            Ok(b) => b,
-            Err(e) => {
-                tracing::warn!("am.validate: bearer token fetch failed: {e}");
-                return Err(e);
-            }
-        };
-        tracing::debug!(
-            "am.validate: token_len={}, bearer_len={}",
-            token.len(),
-            bearer.len()
+        let url = format!(
+            "{BASE}/v1/me/library/songs?l={}&limit=1&platform=web",
+            self.language
         );
-        let resp = self
-            .http
-            .get(format!(
-                "{BASE}/v1/me/library/songs?l={}&limit=1&platform=web",
-                self.language
-            ))
-            .header("Authorization", format!("Bearer {bearer}"))
-            .header("User-Agent", USER_AGENT)
-            .header("Origin", "https://music.apple.com")
-            .header("Referer", "https://music.apple.com/")
-            .header("Cookie", format!("media-user-token={token}"))
-            .send()
-            .await
-            .map_err(|e| format!("validate: {e}"))?;
+        let mut rate_retries = 0u32;
+        let mut refreshed_bearer = false;
+
+        let resp = loop {
+            let bearer = match auth::get_bearer_token().await {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!("am.validate: bearer token fetch failed: {e}");
+                    return Err(e);
+                }
+            };
+            tracing::debug!(
+                "am.validate: token_len={}, bearer_len={}",
+                token.len(),
+                bearer.len()
+            );
+            let resp = self
+                .http
+                .get(&url)
+                .header("Authorization", format!("Bearer {bearer}"))
+                .header("User-Agent", USER_AGENT)
+                .header("Origin", "https://music.apple.com")
+                .header("Referer", "https://music.apple.com/")
+                .header("Cookie", format!("media-user-token={token}"))
+                .send()
+                .await
+                .map_err(|e| format!("validate: {e}"))?;
+            let status = resp.status();
+            if status.as_u16() == 429 && rate_retries < MAX_429_RETRIES {
+                let wait = retry_after_secs(&resp);
+                rate_retries += 1;
+                tracing::warn!(
+                    wait_secs = wait,
+                    attempt = rate_retries,
+                    "am.validate: rate limited (429); backing off"
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                continue;
+            }
+            if status.as_u16() == 401 && !refreshed_bearer {
+                refreshed_bearer = true;
+                auth::invalidate_bearer_token(&bearer);
+                if let Ok(fresh) = auth::get_bearer_token().await
+                    && fresh != bearer
+                {
+                    tracing::info!("am.validate: refreshed developer JWT after 401; retrying");
+                    continue;
+                }
+            }
+            break resp;
+        };
+
         let status = resp.status();
         if status.is_success() {
             tracing::debug!("am.validate: OK");
