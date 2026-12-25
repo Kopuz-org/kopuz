@@ -30,7 +30,7 @@ const MAX_PLAYLIST_PAGES: usize = 100;
 #[tracing::instrument(name = "yt.list_playlists", skip(cookies))]
 pub async fn list_playlists(cookies: &str) -> Result<Vec<YtPlaylistSummary>, String> {
     let resp: Value = innertube::browse("FEmusic_liked_playlists", cookies).await?;
-    if has_sign_in_endpoint(&resp) {
+    if has_sign_in_endpoint(&resp) || innertube::answered_signed_out(&resp) {
         return Err(innertube::SIGNED_OUT.to_string());
     }
 
@@ -49,7 +49,7 @@ pub async fn list_playlists(cookies: &str) -> Result<Vec<YtPlaylistSummary>, Str
             break;
         }
         let resp = innertube::browse_continuation(&token, cookies).await?;
-        if has_sign_in_endpoint(&resp) {
+        if has_sign_in_endpoint(&resp) || innertube::answered_signed_out(&resp) {
             return Err(innertube::SIGNED_OUT.to_string());
         }
         let (more, next_token) = parse_playlist_grid_continuation(&resp);
