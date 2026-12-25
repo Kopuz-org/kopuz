@@ -61,7 +61,6 @@ pub(crate) fn scrobble_eligible(track: &Track) -> bool {
 
 struct LiveTracker {
     heard_at: Option<u32>,
-    heard_queue_rev: Option<u64>,
     last_anchor: Option<PositionAnchor>,
 }
 
@@ -69,7 +68,6 @@ impl LiveTracker {
     fn seed(state: &PlayerState, token: u64, uid: &str) -> Self {
         let mut tracker = Self {
             heard_at: None,
-            heard_queue_rev: None,
             last_anchor: None,
         };
         let _ = tracker.is_live(state, token, uid, false);
@@ -88,7 +86,6 @@ impl LiveTracker {
         let same_track = state.track.as_ref().is_some_and(|track| track.uid == uid);
         if current || (self.heard_at.is_none() && same_track) {
             self.heard_at = state.queue.index;
-            self.heard_queue_rev = Some(state.queue.rev);
         }
         if current {
             if let Some(pos) = state.position {
@@ -123,10 +120,7 @@ impl LiveTracker {
         {
             return false;
         }
-        self.heard_at.is_some()
-            && state.queue.index == self.heard_at
-            && self.heard_queue_rev == Some(state.queue.rev)
-            && same_track
+        self.heard_at.is_some() && state.queue.index == self.heard_at && same_track
     }
 }
 
@@ -355,8 +349,12 @@ impl Scrobbler {
         }
 
         let mut scrobble_ok = false;
-        let has_librefm = !creds.librefm_session_key.is_empty();
-        if has_librefm {
+        // Bind submission to the account that started the play: signing out
+        // stops submission, and switching to a different account mid-track does
+        // not attribute the outgoing account's play to the new account.
+        let librefm_same_account = !creds.librefm_session_key.is_empty()
+            && creds.librefm_session_key == initial_creds.librefm_session_key;
+        if librefm_same_account {
             if offline {
                 scrobble::queue::enqueue(
                     &self.db,
@@ -407,7 +405,8 @@ impl Scrobbler {
         }
 
         let token_mb = creds.musicbrainz_token.trim();
-        if !token_mb.is_empty() {
+        let initial_mb = initial_creds.musicbrainz_token.trim();
+        if !token_mb.is_empty() && token_mb == initial_mb {
             let info = listen_additional_info(&track, include_ids);
             let queued_info: serde_json::Map<String, serde_json::Value> = info
                 .iter()
@@ -476,13 +475,8 @@ impl Scrobbler {
         if !scrobble_eligible(track) {
             return;
         }
-        if self
-            .credentials
-            .snapshot()
-            .musicbrainz_token
-            .trim()
-            .is_empty()
-        {
+        let initial_mb_token = self.credentials.snapshot().musicbrainz_token;
+        if initial_mb_token.trim().is_empty() {
             return;
         }
         let scrobbler = self.clone();
@@ -501,7 +495,7 @@ impl Scrobbler {
                         return;
                     }
                     let mb_token = scrobbler.credentials.snapshot().musicbrainz_token;
-                    if mb_token.trim().is_empty() {
+                    if mb_token.trim().is_empty() || mb_token != initial_mb_token {
                         return;
                     }
                     let sleep_secs = if snapshot.phase == Phase::Playing {
@@ -676,9 +670,10 @@ mod tests {
         // position jumped back to 0.
         assert!(!tracker.is_live(&replay, 1, "track-a", false));
 
-        // Same-index replay after SetQueue: queue rev changed -> dead.
-        let replaced_queue = state_with(2, "track-a", 0, 2, 6_000, 11_000);
-        assert!(!tracker.is_live(&replaced_queue, 1, "track-a", false));
+        // Editing the queue (advancing `queue.rev`) while a deferred gapless preload
+        // is armed must NOT stop tracking the still-audible outgoing track.
+        let edited_queue = state_with(2, "track-a", 0, 2, 6_000, 11_000);
+        assert!(tracker.is_live(&edited_queue, 1, "track-a", false));
     }
 
     #[tokio::test(start_paused = true)]

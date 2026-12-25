@@ -176,6 +176,18 @@ async fn submit_one(
             {
                 Ok(_) => Outcome::Sent,
                 Err(e) if e.is_transient() => Outcome::Transient,
+                Err(librefm::LibreFmError::Api {
+                    code: 4 | 9 | 10 | 26,
+                    ..
+                }) => Outcome::NoCredentials,
+                Err(librefm::LibreFmError::Http(ref e))
+                    if matches!(
+                        e.status(),
+                        Some(reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN)
+                    ) =>
+                {
+                    Outcome::NoCredentials
+                }
                 Err(e) => Outcome::Permanent(e.to_string()),
             }
         }
@@ -195,6 +207,16 @@ async fn submit_one(
             match musicbrainz::submit_listens_once(token, vec![listen], "import").await {
                 Ok(()) => Outcome::Sent,
                 Err(e) if is_transient(&e) => Outcome::Transient,
+                // Retain queued listens when a token is invalid/expired so a typo
+                // or rotated credential never deletes the user's offline backlog.
+                Err(e)
+                    if matches!(
+                        e.status(),
+                        Some(reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN)
+                    ) =>
+                {
+                    Outcome::NoCredentials
+                }
                 Err(e) => Outcome::Permanent(e.to_string()),
             }
         }
