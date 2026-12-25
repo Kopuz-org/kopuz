@@ -235,26 +235,23 @@ pub fn set_playing(playing: bool) {
     static HELD: StdMutex<Option<PlayingHold>> = StdMutex::new(None);
     autoreleasepool(|_| {
         let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-        if held.is_some() == playing {
-            return;
-        }
-        if let Some(hold) = held.take() {
-            if let Some(id) = hold.assertion {
-                let kr = unsafe { IOPMAssertionRelease(id) };
-                if kr != 0 {
-                    tracing::warn!(kr, "failed to release the sleep assertion");
+        if !playing {
+            if let Some(hold) = held.take() {
+                if let Some(id) = hold.assertion {
+                    let kr = unsafe { IOPMAssertionRelease(id) };
+                    if kr != 0 {
+                        tracing::warn!(kr, "failed to release the sleep assertion");
+                    }
+                }
+                unsafe {
+                    NSProcessInfo::processInfo().endActivity(&hold.activity);
                 }
             }
-            unsafe {
-                NSProcessInfo::processInfo().endActivity(&hold.activity);
-            }
             return;
         }
-        let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
-            NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
-                | NSActivityOptions::LatencyCritical,
-            &NSString::from_str("Kopuz Background Audio Playback"),
-        );
+        if held.as_ref().is_some_and(|hold| hold.assertion.is_some()) {
+            return;
+        }
         let assertion_type = NSString::from_str("NoIdleSleepAssertion");
         let reason = NSString::from_str("Kopuz is playing audio");
         let mut id: IOPMAssertionID = 0;
@@ -272,6 +269,15 @@ pub fn set_playing(playing: bool) {
             tracing::warn!(kr, "failed to create the sleep assertion");
             None
         };
+        if let Some(hold) = held.as_mut() {
+            hold.assertion = assertion;
+            return;
+        }
+        let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+            NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+                | NSActivityOptions::LatencyCritical,
+            &NSString::from_str("Kopuz Background Audio Playback"),
+        );
         *held = Some(PlayingHold {
             assertion,
             activity,

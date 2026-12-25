@@ -259,7 +259,7 @@ fn stream_ref_from_bytes(bytes: &[u8]) -> Option<RandomAccessStreamReference> {
     let stream = InMemoryRandomAccessStream::new().ok()?;
     let writer = DataWriter::CreateDataWriter(&stream).ok()?;
     writer.WriteBytes(bytes).ok()?;
-    writer.StoreAsync().ok()?.get().ok()?;
+    writer.StoreAsync().ok()?.join().ok()?;
     writer.DetachStream().ok()?;
     stream.Seek(0).ok()?;
     RandomAccessStreamReference::CreateFromStream(&stream).ok()
