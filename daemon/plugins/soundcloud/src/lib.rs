@@ -299,8 +299,7 @@ impl Source for SoundCloud {
         }
         match self.me() {
             Ok(_) => AuthOutcome::Valid,
-            // An expired token and a network blip look alike here, so don't
-            // force a re-sign-in: any failure reads as unreachable.
+            Err(SourceError::Auth) => AuthOutcome::Expired,
             Err(_) => AuthOutcome::Unreachable,
         }
     }
@@ -391,19 +390,23 @@ impl Source for SoundCloud {
     }
 
     fn fetch_favorites(&self) -> Result<Vec<String>> {
+        const MAX_FAVORITES_PAGES: usize = 100;
         if self.token.is_none() {
             return Ok(Vec::new());
         }
         let mut ids = Vec::new();
         let mut cursor: Option<String> = None;
-        loop {
+        let mut seen_cursors = HashSet::new();
+        for _ in 0..MAX_FAVORITES_PAGES {
             let page = self.fetch_favorites_page(cursor.as_deref())?;
             ids.extend(page.tracks.into_iter().map(|track| track.item_id));
             match page.next {
-                Some(next) => cursor = Some(next),
-                None => return Ok(ids),
+                Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
+                _ => return Ok(ids),
             }
         }
+        kopuz_plugin_sdk::warn!("SoundCloud likes pagination cap hit; list is partial");
+        Ok(ids)
     }
 
     /// The `/me/likes/tracks` route 404s, so the web player's
@@ -413,7 +416,10 @@ impl Source for SoundCloud {
             return Ok(TrackPage::last(Vec::new()));
         }
         let json = match cursor {
-            Some(cursor) => self.json(self.get(cursor), "SoundCloud likes")?,
+            Some(cursor) => self.with_client_id(|cid| {
+                let url = attach_client_id(cursor, cid);
+                self.json(self.get(&url), "SoundCloud likes")
+            })?,
             None => {
                 let user_id = self.signed_in_user()?;
                 self.with_client_id(|cid| {
@@ -478,6 +484,7 @@ impl Source for SoundCloud {
             self.json(self.get(&url), "SoundCloud playlists")
         })?;
         let mut out = Vec::new();
+        let mut seen_cursors = HashSet::new();
         let mut pages = 1;
         loop {
             for playlist in json
@@ -506,12 +513,18 @@ impl Source for SoundCloud {
             let Some(url) = next_href(&json) else {
                 break;
             };
+            if !seen_cursors.insert(url.clone()) {
+                break;
+            }
             if pages >= 10 {
                 kopuz_plugin_sdk::warn!("SoundCloud playlists pagination cap hit; list is partial");
                 break;
             }
             pages += 1;
-            json = self.json(self.get(&url), "SoundCloud playlists")?;
+            json = self.with_client_id(|cid| {
+                let next = attach_client_id(&url, cid);
+                self.json(self.get(&next), "SoundCloud playlists")
+            })?;
         }
         Ok(out)
     }
@@ -569,9 +582,47 @@ impl Source for SoundCloud {
     }
 }
 
+/// Ensure `url` carries `client_id={cid}`, replacing any stale `client_id` query parameter.
+fn attach_client_id(url: &str, cid: &str) -> String {
+    match url.split_once('?') {
+        Some((base, query)) => {
+            let mut pairs: Vec<&str> = query
+                .split('&')
+                .filter(|pair| !pair.is_empty() && !pair.starts_with("client_id="))
+                .collect();
+            let cid_param = format!("client_id={cid}");
+            pairs.push(&cid_param);
+            format!("{base}?{}", pairs.join("&"))
+        }
+        None => format!("{url}?client_id={cid}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attach_client_id_adds_or_replaces_query_param() {
+        assert_eq!(
+            attach_client_id(
+                "https://api-v2.soundcloud.com/users/1/track_likes?offset=abc&limit=200",
+                "cid123"
+            ),
+            "https://api-v2.soundcloud.com/users/1/track_likes?offset=abc&limit=200&client_id=cid123"
+        );
+        assert_eq!(
+            attach_client_id(
+                "https://api-v2.soundcloud.com/users/1/playlists?client_id=old&offset=2",
+                "newcid"
+            ),
+            "https://api-v2.soundcloud.com/users/1/playlists?offset=2&client_id=newcid"
+        );
+        assert_eq!(
+            attach_client_id("https://api-v2.soundcloud.com/next", "cid"),
+            "https://api-v2.soundcloud.com/next?client_id=cid"
+        );
+    }
 
     #[test]
     fn find_client_id_from_bundle_forms() {

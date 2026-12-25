@@ -31,16 +31,8 @@ fn main() {
         .expect("the crate sits at daemon/bundled-plugins")
         .to_path_buf();
     let plugins_dir = workspace.join("daemon").join("plugins");
+    emit_rerun_tree(&plugins_dir.join("sdk"));
     println!("cargo:rerun-if-changed={}", plugins_dir.display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        workspace
-            .join("daemon")
-            .join("plugins")
-            .join("sdk")
-            .join("wit")
-            .display()
-    );
     println!("cargo:rerun-if-env-changed=KOPUZ_PLUGIN_WASM_DIR");
 
     let plugins = plugin_crates(&plugins_dir);
@@ -50,6 +42,11 @@ fn main() {
         None => Vec::new(),
     };
     let every: Vec<&PluginCrate> = plugins.iter().chain(&examples).collect();
+    for plugin in &every {
+        if let Some(dir) = plugin.manifest.parent() {
+            emit_rerun_tree(dir);
+        }
+    }
     let wasm_dir = match std::env::var_os("KOPUZ_PLUGIN_WASM_DIR") {
         Some(dir) => std::fs::canonicalize(&dir).unwrap_or_else(|error| {
             panic!(
@@ -151,6 +148,25 @@ fn build(workspace: &Path, plugins: &[&PluginCrate]) -> PathBuf {
         "building the plugins for {TARGET} failed; is the target installed? (rustup target add {TARGET})"
     );
     target_dir.join(TARGET).join(PROFILE)
+}
+
+fn emit_rerun_tree(root: &Path) {
+    println!("cargo:rerun-if-changed={}", root.display());
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.file_name().is_some_and(|name| name == "target") {
+            continue;
+        }
+        if path.is_dir() {
+            emit_rerun_tree(&path);
+        } else {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
 }
 
 fn env(key: &str) -> String {
