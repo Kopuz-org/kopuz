@@ -10,7 +10,7 @@
 //! concurrency, per-segment retry with backoff, and cancellation support,
 //! returning the assembled bytes in segment order.
 
-use std::io::{Error, ErrorKind, Result};
+use std::io::{Error, ErrorKind, Read as _, Result};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -67,7 +67,13 @@ pub fn assemble_cancellable(
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.text())
-        .map_err(|e| Error::other(format!("HLS playlist fetch: {}", e.without_url())))?;
+        .map_err(|e| {
+            if cancel.load(Ordering::Acquire) {
+                Error::new(ErrorKind::Interrupted, "HLS download cancelled")
+            } else {
+                Error::other(format!("HLS playlist fetch: {}", e.without_url()))
+            }
+        })?;
 
     if cancel.load(Ordering::Acquire) {
         return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
@@ -113,45 +119,51 @@ pub fn assemble_cancellable(
         abort.store(true, Ordering::Release);
     };
 
+    let run_worker = || loop {
+        if abort.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
+            return;
+        }
+        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+        if idx >= count {
+            return;
+        }
+        match fetch_segment_with_retry(
+            &http,
+            &segments[idx],
+            user_agent,
+            &total_bytes,
+            &abort,
+            cancel,
+        ) {
+            Ok(bytes) => {
+                let mut guard = slots
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard[idx] = Some(bytes);
+            }
+            Err(err) => {
+                record_error(err);
+                return;
+            }
+        }
+    };
+
     std::thread::scope(|scope| {
+        let mut spawned = 0usize;
         for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    if abort.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
-                        return;
-                    }
-                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                    if idx >= count {
-                        return;
-                    }
-                    match fetch_segment_with_retry(
-                        &http,
-                        &segments[idx],
-                        user_agent,
-                        &abort,
-                        cancel,
-                    ) {
-                        Ok(bytes) => {
-                            let prev = total_bytes.fetch_add(bytes.len(), Ordering::AcqRel);
-                            if prev.saturating_add(bytes.len()) > MAX_TOTAL_BYTES {
-                                record_error(Error::new(
-                                    ErrorKind::InvalidData,
-                                    "HLS stream exceeds maximum allowed size",
-                                ));
-                                return;
-                            }
-                            let mut guard = slots
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            guard[idx] = Some(bytes);
-                        }
-                        Err(err) => {
-                            record_error(err);
-                            return;
-                        }
-                    }
+            match std::thread::Builder::new()
+                .name("kopuz-hls-seg".into())
+                .spawn_scoped(scope, run_worker)
+            {
+                Ok(_) => spawned += 1,
+                Err(error) => {
+                    tracing::warn!(%error, spawned, "could not spawn additional HLS segment worker");
+                    break;
                 }
-            });
+            }
+        }
+        if spawned == 0 {
+            run_worker();
         }
     });
 
@@ -188,10 +200,86 @@ pub fn assemble_cancellable(
     Ok(out)
 }
 
+/// Tracks bytes reserved against the shared `MAX_TOTAL_BYTES` budget for a
+/// single segment read attempt, releasing them automatically if the read fails
+/// or retries before `commit()`.
+struct BudgetGuard<'a> {
+    total: &'a AtomicUsize,
+    reserved: usize,
+}
+
+impl<'a> BudgetGuard<'a> {
+    fn new(total: &'a AtomicUsize) -> Self {
+        Self { total, reserved: 0 }
+    }
+
+    fn try_reserve(&mut self, bytes: usize) -> Result<()> {
+        let mut current = self.total.load(Ordering::Acquire);
+        loop {
+            let next = current.saturating_add(bytes);
+            if next > MAX_TOTAL_BYTES {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "HLS stream exceeds maximum allowed size",
+                ));
+            }
+            match self.total.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    self.reserved = self.reserved.saturating_add(bytes);
+                    return Ok(());
+                }
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    fn commit(mut self) {
+        self.reserved = 0;
+    }
+}
+
+impl Drop for BudgetGuard<'_> {
+    fn drop(&mut self) {
+        if self.reserved > 0 {
+            self.total.fetch_sub(self.reserved, Ordering::AcqRel);
+        }
+    }
+}
+
+fn read_response_bounded(
+    mut response: reqwest::blocking::Response,
+    total_bytes: &AtomicUsize,
+    abort: &AtomicBool,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>> {
+    let mut budget = BudgetGuard::new(total_bytes);
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 32 * 1024];
+    loop {
+        if abort.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
+            return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
+        }
+        let n = response.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        budget.try_reserve(n)?;
+        out.extend_from_slice(&chunk[..n]);
+    }
+    budget.commit();
+    Ok(out)
+}
+
 fn fetch_segment_with_retry(
     http: &reqwest::blocking::Client,
     url: &str,
     user_agent: Option<&str>,
+    total_bytes: &AtomicUsize,
     abort: &AtomicBool,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>> {
@@ -204,13 +292,39 @@ fn fetch_segment_with_retry(
         if let Some(ua) = user_agent {
             req = req.header("User-Agent", ua);
         }
-        let result = req
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes());
-        match result {
-            Ok(bytes) => return Ok(bytes.to_vec()),
+        match req.send().and_then(|r| r.error_for_status()) {
+            Ok(resp) => match read_response_bounded(resp, total_bytes, abort, cancel) {
+                Ok(bytes) => return Ok(bytes),
+                Err(err)
+                    if matches!(err.kind(), ErrorKind::InvalidData | ErrorKind::Interrupted) =>
+                {
+                    return Err(err);
+                }
+                Err(err) => {
+                    if attempt < RETRY_BACKOFFS.len() {
+                        let delay = RETRY_BACKOFFS[attempt];
+                        attempt += 1;
+                        tracing::debug!(
+                            attempt,
+                            ?delay,
+                            error = %err,
+                            "retrying HLS segment after body read error"
+                        );
+                        if !sleep_cancellable(delay, abort, cancel) {
+                            return Err(Error::new(
+                                ErrorKind::Interrupted,
+                                "HLS download cancelled",
+                            ));
+                        }
+                        continue;
+                    }
+                    return Err(Error::other(format!("HLS segment body read: {err}")));
+                }
+            },
             Err(err) => {
+                if cancel.load(Ordering::Acquire) {
+                    return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
+                }
                 let retryable = is_retryable(&err);
                 if retryable && attempt < RETRY_BACKOFFS.len() {
                     let delay = RETRY_BACKOFFS[attempt];
