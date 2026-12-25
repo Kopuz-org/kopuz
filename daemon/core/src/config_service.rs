@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use api::{ApiError, ConfigView, EditOutcome, EditReport, SettingLock};
 use config::store::FileLayers;
 use config::{SettingKey, SettingsEdit};
-use tokio::sync::{RwLock, RwLockWriteGuard};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 
 use crate::session::SessionHandle;
 
@@ -17,7 +17,7 @@ const POLL_INTERVAL: Duration = Duration::from_secs(2);
 pub struct ConfigService {
     db: db::Db,
     settings_path: PathBuf,
-    current: RwLock<Held>,
+    current: Arc<RwLock<Held>>,
     session: OnceLock<SessionHandle>,
 }
 
@@ -51,12 +51,12 @@ impl ConfigService {
         Self {
             db,
             settings_path,
-            current: RwLock::new(Held {
+            current: Arc::new(RwLock::new(Held {
                 settings: current,
                 locks: layers.locks(),
                 layers,
                 revision,
-            }),
+            })),
             session: OnceLock::new(),
         }
     }
@@ -64,13 +64,16 @@ impl ConfigService {
     /// Re-read the layers and, only when the settings or what is pinned differ from what is held, publish them as a new revision; answers whether anything changed.
     #[tracing::instrument(name = "config.reload", skip_all)]
     pub async fn reload(&self) -> Result<bool, ApiError> {
-        let mut held = self.current.write().await;
-        self.take_in_disk(&mut held)
+        let mut held = self.current.clone().write_owned().await;
+        self.take_in_disk(&mut held).await
     }
 
     /// Bring what is held up to the files as they are now; every write decides on this rather than the last poll, so a pin that landed since is honoured.
-    fn take_in_disk(&self, held: &mut RwLockWriteGuard<'_, Held>) -> Result<bool, ApiError> {
-        let layers = held.layers.reread();
+    async fn take_in_disk(&self, held: &mut Held) -> Result<bool, ApiError> {
+        let prev_layers = held.layers.clone();
+        let layers = tokio::task::spawn_blocking(move || prev_layers.reread())
+            .await
+            .map_err(|error| ApiError::internal(format!("settings reload failed: {error}")))?;
         let settings = settings_of(&layers)?;
         let locks = layers.locks();
         held.layers = layers;
@@ -95,7 +98,10 @@ impl ConfigService {
     ) {
         let service = self.clone();
         tokio::spawn(async move {
-            let mut seen = file_stamps(&service.settings_path);
+            let init_path = service.settings_path.clone();
+            let mut seen = tokio::task::spawn_blocking(move || file_stamps(&init_path))
+                .await
+                .unwrap_or_default();
             let mut ticks = tokio::time::interval(POLL_INTERVAL);
             ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
@@ -108,7 +114,11 @@ impl ConfigService {
                         continue;
                     }
                 }
-                let stamps = file_stamps(&service.settings_path);
+                let path = service.settings_path.clone();
+                let Ok(stamps) = tokio::task::spawn_blocking(move || file_stamps(&path)).await
+                else {
+                    continue;
+                };
                 if stamps == seen {
                     continue;
                 }
@@ -126,7 +136,7 @@ impl ConfigService {
     }
 
     /// Mark a saved change and pass it on while the write guard is still held, so the session sees changes in the order they were saved.
-    fn publish(&self, held: &mut RwLockWriteGuard<'_, Held>, changed: Vec<SettingKey>) {
+    fn publish(&self, held: &mut Held, changed: Vec<SettingKey>) {
         held.revision += 1;
         let Some(session) = self.session.get() else {
             return;
@@ -134,35 +144,55 @@ impl ConfigService {
         session.set_settings(held.settings.clone(), changed, held.revision);
     }
 
-    /// Write `keys` of `settings` into the settings file and take the layers in again, so what is held matches the disk.
+    /// Write `keys` of `settings` into the settings file, take the layers in again,
+    /// commit `settings` and publish while holding the owned write guard inside a
+    /// non-cancellable task so dropping the caller future cannot release the guard
+    /// before disk persistence completes.
     #[tracing::instrument(name = "config.save", skip_all)]
-    async fn save(
+    async fn save_and_publish(
         &self,
-        held: &mut RwLockWriteGuard<'_, Held>,
-        settings: &config::Settings,
-        keys: &[SettingKey],
-    ) -> Result<(), ApiError> {
-        let failed = |error: String| ApiError::internal(format!("config save failed: {error}"));
-        self.db
-            .ensure_app_state()
+        mut held: OwnedRwLockWriteGuard<Held>,
+        next: config::Settings,
+        changed: Vec<SettingKey>,
+    ) -> Result<ConfigView, ApiError> {
+        let db = self.db.clone();
+        let path_display = self.settings_path.display().to_string();
+        let session = self.session.get().cloned();
+        tokio::spawn(async move {
+            let failed = |error: String| ApiError::internal(format!("config save failed: {error}"));
+            db.ensure_app_state()
+                .await
+                .map_err(|error| failed(error.to_string()))?;
+            let layers = held.layers.clone();
+            let next_settings = next.clone();
+            let next_keys = changed.clone();
+            let reread = tokio::task::spawn_blocking(move || {
+                layers
+                    .save(&next_settings, &next_keys)
+                    .map_err(|error| format!("{path_display}: {error}"))?;
+                Ok::<FileLayers, String>(layers.reread())
+            })
             .await
-            .map_err(|error| failed(error.to_string()))?;
-        held.layers
-            .save(settings, keys)
-            .map_err(|error| failed(format!("{}: {error}", self.settings_path.display())))?;
-        held.layers = held.layers.reread();
-        held.locks = held.layers.locks();
-        Ok(())
+            .map_err(|error| failed(error.to_string()))?
+            .map_err(failed)?;
+            held.layers = reread;
+            held.locks = held.layers.locks();
+            held.settings = next;
+            held.revision += 1;
+            if let Some(session) = session {
+                session.set_settings(held.settings.clone(), changed, held.revision);
+            }
+            Ok(view_of(&held))
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("config save task failed: {error}")))?
     }
 
-    /// Refuse a write that a settings layer has pinned, naming each key the caller is about to change and what pins it.
-    pub async fn ensure_unlocked(&self, keys: &[SettingKey]) -> Result<(), ApiError> {
-        let mut held = self.current.write().await;
-        self.take_in_disk(&mut held)?;
+    fn check_locks(locks: &[SettingLock], keys: &[SettingKey]) -> Result<(), ApiError> {
         let refused: Vec<String> = keys
             .iter()
             .filter_map(|key| {
-                let lock = held.locks.iter().find(|lock| lock.key == *key)?;
+                let lock = locks.iter().find(|lock| lock.key == *key)?;
                 Some(format!("{} (by {})", key.name(), lock.by))
             })
             .collect();
@@ -177,24 +207,30 @@ impl ConfigService {
         }
     }
 
-    /// Change settings from inside the daemon, daemon-owned keys included, persist them, pass them to the session under `keys`, and hand back the result.
+    /// Refuse a write that a settings layer has pinned, naming each key the caller is about to change and what pins it.
+    pub async fn ensure_unlocked(&self, keys: &[SettingKey]) -> Result<(), ApiError> {
+        let mut held = self.current.clone().write_owned().await;
+        self.take_in_disk(&mut held).await?;
+        Self::check_locks(&held.locks, keys)
+    }
+
+    /// Change settings from inside the daemon, daemon-owned keys included, persist them, pass them to the session under the changed keys, and hand back the result.
     pub async fn mutate_state(
         &self,
-        keys: &[SettingKey],
+        _keys: &[SettingKey],
         mutate: impl FnOnce(&mut config::Settings) + Send,
     ) -> Result<config::Settings, ApiError> {
-        let mut held = self.current.write().await;
-        self.take_in_disk(&mut held)?;
+        let mut held = self.current.clone().write_owned().await;
+        self.take_in_disk(&mut held).await?;
         let mut next = held.settings.clone();
         mutate(&mut next);
         if next == held.settings {
             return Ok(next);
         }
         let changed = held.settings.changed_keys(&next);
-        self.save(&mut held, &next, &changed).await?;
-        held.settings = next;
-        self.publish(&mut held, keys.to_vec());
-        Ok(held.settings.clone())
+        Self::check_locks(&held.locks, &changed)?;
+        let view = self.save_and_publish(held, next, changed).await?;
+        Ok(view.settings)
     }
 
     pub async fn snapshot(&self) -> config::Settings {
@@ -207,8 +243,8 @@ impl ConfigService {
 
     /// Answer each edit in order: a daemon-owned key names the API that sets it, a pinned one is locked, and the rest apply unless their value breaks a rule; what applied is saved and published once.
     pub async fn edit(&self, edits: Vec<SettingsEdit>) -> Result<EditReport, ApiError> {
-        let mut held = self.current.write().await;
-        self.take_in_disk(&mut held)?;
+        let mut held = self.current.clone().write_owned().await;
+        self.take_in_disk(&mut held).await?;
         let locked: Vec<SettingKey> = held.locks.iter().map(|lock| lock.key).collect();
         let mut next = held.settings.clone();
         let mut changed: Vec<SettingKey> = Vec::new();
@@ -236,15 +272,12 @@ impl ConfigService {
                 }
             })
             .collect();
-        if next != held.settings {
-            self.save(&mut held, &next, &changed).await?;
-            held.settings = next;
-            self.publish(&mut held, changed);
-        }
-        Ok(EditReport {
-            outcomes,
-            view: view_of(&held),
-        })
+        let view = if next != held.settings {
+            self.save_and_publish(held, next, changed).await?
+        } else {
+            view_of(&held)
+        };
+        Ok(EditReport { outcomes, view })
     }
 }
 
@@ -527,6 +560,28 @@ mod tests {
         let err = service.ensure_unlocked(&[local]).await.expect_err("pinned");
         assert_eq!(err.code, api::ErrorCode::InvalidInput);
         assert!(err.message.contains("local_sources"), "{}", err.message);
+        // mutate_state must refuse modifying a pinned key atomically under the write guard,
+        // while still allowing writes to unlocked sibling keys passed in a broader group slice.
+        let before = service.snapshot().await;
+        let mutate_err = service
+            .mutate_state(&[local], |s| {
+                s.library.local_sources.push(config::SavedLocalSource::new(
+                    "Music".into(),
+                    vec![PathBuf::from("/tmp/music")],
+                ));
+            })
+            .await
+            .expect_err("mutate_state must refuse pinned key");
+        assert_eq!(mutate_err.code, api::ErrorCode::InvalidInput);
+        assert_eq!(service.snapshot().await, before);
+        let updated = service
+            .mutate_state(
+                &[local, SettingKey::Playback(PlaybackKey::CrossfadeSeconds)],
+                |s| s.playback.crossfade_seconds = 5,
+            )
+            .await
+            .expect("unlocked sibling key must still save when pinned key is untouched");
+        assert_eq!(updated.playback.crossfade_seconds, 5);
         service
             .ensure_unlocked(&[SettingKey::Playback(PlaybackKey::CrossfadeSeconds)])
             .await

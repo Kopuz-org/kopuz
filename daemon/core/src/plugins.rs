@@ -180,45 +180,7 @@ impl PluginService {
         // are what an approval would load.
         // One that waited across a restart has nothing loaded to attach to.
         for waiting in registry.pending() {
-            let manifest = waiting.plugin.manifest();
-            let update = PluginUpdate {
-                version: manifest.version.clone(),
-                network: manifest.permissions.network.clone(),
-                added_hosts: waiting.added_hosts.clone(),
-            };
-            match plugins.iter_mut().find(|info| info.id == manifest.id) {
-                Some(info) => {
-                    if info.installed_version.is_none() {
-                        info.system = waiting.plugin.origin() == plugin_host::Origin::Extension;
-                    }
-                    info.update = Some(update);
-                }
-                None => plugins.push(PluginInfo {
-                    id: manifest.id.clone(),
-                    name: manifest.name.clone(),
-                    description: manifest.description.clone(),
-                    author: String::new(),
-                    homepage: None,
-                    origin: PluginOrigin::Community,
-                    sandboxed: true,
-                    system: waiting.plugin.origin() == plugin_host::Origin::Extension,
-                    installed_version: None,
-                    available_version: Some(manifest.version.clone()),
-                    services: manifest
-                        .services
-                        .iter()
-                        .map(|service| service.id.clone())
-                        .collect(),
-                    network: Vec::new(),
-                    update: Some(update),
-                    reads_folders: manifest.permissions.reads_folders(),
-                    integration: manifest.is_integration(),
-                    controls_playback: manifest.permissions.controls_playback(),
-                    reads_library: manifest.permissions.reads_library(),
-                    reads_audio: manifest.permissions.reads_audio(),
-                    keeps_storage: manifest.permissions.keeps_storage(),
-                }),
-            }
+            apply_pending(&mut plugins, waiting);
         }
         PluginCatalog {
             plugins,
@@ -232,11 +194,17 @@ impl PluginService {
     /// anything beyond them is refused.
     pub async fn install(&self, id: &str, network: &[String]) -> Result<PluginInfo, ApiError> {
         let _changing = self.changing.lock().await;
-        if server::plugins::registry()
+        let registry = server::plugins::registry();
+        if registry
             .pending()
             .iter()
             .any(|waiting| waiting.plugin.id() == id)
         {
+            if registry.is_approved_corrupt() {
+                return Err(ApiError::internal(
+                    "cannot approve plugin while .approved-hosts.toml is unreadable; repair or remove it and restart",
+                ));
+            }
             return match server::plugins::approve(id, network).await {
                 Some(()) => {
                     tracing::info!(plugin = %id, "plugin update allowed its new hosts");
@@ -422,32 +390,18 @@ pub(crate) fn installed() -> Vec<PluginInfo> {
 
 /// What a listed update reaches or may do that the installed copy does not.
 fn added_grants(installed: &PluginInfo, listing: &plugin_host::market::Listing) -> Vec<String> {
-    let mut added = added(&installed.network, &listing.network);
-    if listing.playback == plugin_host::manifest::PlaybackAccess::Control
-        && !installed.controls_playback
-    {
-        added.push(plugin_host::PLAYBACK_GRANT.to_string());
+    let mut allowed = plugin_host::host_set(&installed.network);
+    plugin_host::CapabilityGrants {
+        controls_playback: installed.controls_playback,
+        reads_library: installed.reads_library,
+        reads_audio: installed.reads_audio,
+        keeps_storage: installed.keeps_storage,
+        reads_folders: installed.reads_folders,
     }
-    if listing.library == plugin_host::manifest::LibraryAccess::Read && !installed.reads_library {
-        added.push(plugin_host::LIBRARY_GRANT.to_string());
-    }
-    if listing.audio == plugin_host::manifest::AudioAccess::Read && !installed.reads_audio {
-        added.push(plugin_host::AUDIO_GRANT.to_string());
-    }
-    if listing.storage == plugin_host::manifest::StorageAccess::Own && !installed.keeps_storage {
-        added.push(plugin_host::STORAGE_GRANT.to_string());
-    }
-    if listing.folders == plugin_host::manifest::FolderAccess::Read && !installed.reads_folders {
-        added.push(plugin_host::FOLDERS_GRANT.to_string());
-    }
-    added
-}
-
-fn added(installed: &[String], update: &[String]) -> Vec<String> {
-    let allowed = plugin_host::host_set(installed);
-    plugin_host::host_set(update)
+    .insert_into(&mut allowed);
+    plugin_host::listing_grants(listing)
         .into_iter()
-        .filter(|host| !allowed.contains(host))
+        .filter(|grant| !allowed.contains(grant))
         .collect()
 }
 
@@ -507,12 +461,26 @@ where
         return;
     };
     tokio::spawn(async move {
-        // Nothing yet, so the first quiet poll rescans whatever it finds, even
-        // a directory emptied between boot loading the plugins and now.
-        let mut loaded: Option<Stamps> = None;
-        let mut last = stamps(dir);
+        // When no plugins are installed on disk, seed `loaded` as empty so idle boot
+        // stays quiet. When plugin files already exist, leave `loaded` empty so one
+        // settled reconciliation catches any change that raced with startup load.
+        let initial = tokio::task::spawn_blocking(move || stamps(dir))
+            .await
+            .unwrap_or_default();
+        let mut loaded = if initial.is_empty() {
+            initial.clone()
+        } else {
+            Stamps::new()
+        };
+        let mut last = initial;
         loop {
-            tokio::time::sleep(WATCH_INTERVAL).await;
+            // Back off when no plugin directory / plugins exist yet to avoid idle 0.5 Hz disk polls.
+            let wait = if last.is_empty() {
+                WATCH_INTERVAL * 5
+            } else {
+                WATCH_INTERVAL
+            };
+            tokio::time::sleep(wait).await;
             if owner.strong_count() == 0 {
                 return;
             }
@@ -523,10 +491,10 @@ where
             // not read half written.
             let settled = now == last;
             last.clone_from(&now);
-            if !settled || loaded.as_ref() == Some(&now) {
+            if !settled || loaded == now {
                 continue;
             }
-            loaded = Some(now);
+            loaded = now;
             if server::plugins::rescan().await {
                 let Some(owner) = owner.upgrade() else {
                     return;
@@ -537,7 +505,57 @@ where
     });
 }
 
+fn apply_pending(plugins: &mut Vec<PluginInfo>, waiting: &plugin_host::Pending) {
+    let manifest = waiting.plugin.manifest();
+    let cap = plugin_host::CapabilityGrants::from_manifest(manifest);
+    let update = PluginUpdate {
+        version: manifest.version.clone(),
+        network: manifest.permissions.network.clone(),
+        added_hosts: waiting.added_hosts.clone(),
+    };
+    match plugins.iter_mut().find(|info| info.id == manifest.id) {
+        Some(info) => {
+            if info.installed_version.is_none() {
+                info.system = waiting.plugin.origin() == plugin_host::Origin::Extension;
+                info.integration = manifest.is_integration();
+                info.reads_folders = cap.reads_folders;
+                info.controls_playback = cap.controls_playback;
+                info.reads_library = cap.reads_library;
+                info.reads_audio = cap.reads_audio;
+                info.keeps_storage = cap.keeps_storage;
+            }
+            info.update = Some(update);
+        }
+        None => plugins.push(PluginInfo {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            description: manifest.description.clone(),
+            author: String::new(),
+            homepage: None,
+            origin: PluginOrigin::Community,
+            sandboxed: true,
+            system: waiting.plugin.origin() == plugin_host::Origin::Extension,
+            installed_version: None,
+            available_version: Some(manifest.version.clone()),
+            services: manifest
+                .services
+                .iter()
+                .map(|service| service.id.clone())
+                .collect(),
+            network: Vec::new(),
+            update: Some(update),
+            reads_folders: cap.reads_folders,
+            integration: manifest.is_integration(),
+            controls_playback: cap.controls_playback,
+            reads_library: cap.reads_library,
+            reads_audio: cap.reads_audio,
+            keeps_storage: cap.keeps_storage,
+        }),
+    }
+}
+
 fn listed(listing: &Listing) -> PluginInfo {
+    let cap = plugin_host::CapabilityGrants::from_listing(listing);
     PluginInfo {
         id: listing.id.clone(),
         name: listing.name.clone(),
@@ -552,12 +570,12 @@ fn listed(listing: &Listing) -> PluginInfo {
         services: listing.services.clone(),
         network: listing.network.clone(),
         update: None,
-        reads_folders: listing.folders == plugin_host::manifest::FolderAccess::Read,
+        reads_folders: cap.reads_folders,
         integration: listing.integration,
-        controls_playback: listing.playback == plugin_host::manifest::PlaybackAccess::Control,
-        reads_library: listing.library == plugin_host::manifest::LibraryAccess::Read,
-        reads_audio: listing.audio == plugin_host::manifest::AudioAccess::Read,
-        keeps_storage: listing.storage == plugin_host::manifest::StorageAccess::Own,
+        controls_playback: cap.controls_playback,
+        reads_library: cap.reads_library,
+        reads_audio: cap.reads_audio,
+        keeps_storage: cap.keeps_storage,
     }
 }
 
@@ -621,5 +639,83 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
 
         assert_ne!(before, after);
+    }
+
+    #[tokio::test]
+    async fn pending_update_merges_capability_grants_over_narrower_marketplace_listing() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_dir = dir.path().join("ctrl");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        let manifest_v1 = "\
+            id = \"ctrl\"\n\
+            name = \"Ctrl\"\n\
+            version = \"1.0.0\"\n\
+            api = \"0.2\"\n\
+            [permissions]\n\
+            network = [\"a.test\"]\n\
+            playback = \"control\"\n\
+            [integration]\n";
+        let manifest_v2 = "\
+            id = \"ctrl\"\n\
+            name = \"Ctrl\"\n\
+            version = \"2.0.0\"\n\
+            api = \"0.2\"\n\
+            [permissions]\n\
+            network = [\"a.test\", \"b.test\"]\n\
+            playback = \"control\"\n\
+            [integration]\n";
+        let empty_component: &[u8] = &[0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
+        std::fs::write(plugin_dir.join(plugin_host::MANIFEST_FILE), manifest_v1).unwrap();
+        std::fs::write(
+            plugin_dir.join(plugin_host::COMPONENT_FILE),
+            empty_component,
+        )
+        .unwrap();
+        plugin_host::Registry::load(&[], Some(dir.path()), &[])
+            .await
+            .save_approved(dir.path())
+            .unwrap();
+        // Replace with v2 (which adds b.test while keeping previously approved playback=control) and restart.
+        std::fs::write(plugin_dir.join(plugin_host::MANIFEST_FILE), manifest_v2).unwrap();
+        let registry = plugin_host::Registry::load(&[], Some(dir.path()), &[]).await;
+        let [waiting] = registry.pending() else {
+            panic!("expected pending update");
+        };
+
+        // Marketplace listing has narrower grants (playback = None).
+        let listing = Listing {
+            id: "ctrl".into(),
+            name: "Ctrl".into(),
+            version: "1.0.0".into(),
+            api: "0.2".into(),
+            description: String::new(),
+            author: String::new(),
+            homepage: None,
+            services: Vec::new(),
+            network: vec!["a.test".into()],
+            folders: Default::default(),
+            integration: true,
+            playback: plugin_host::manifest::PlaybackAccess::None,
+            library: Default::default(),
+            audio: Default::default(),
+            storage: Default::default(),
+            manifest: plugin_host::market::Download {
+                url: String::new(),
+                sha256: String::new(),
+            },
+            component: plugin_host::market::Download {
+                url: String::new(),
+                sha256: String::new(),
+            },
+        };
+        let mut plugins = vec![listed(&listing)];
+        apply_pending(&mut plugins, waiting);
+        assert!(plugins[0].controls_playback);
+        // Consent derived from PluginInfo must now satisfy Registry::approve!
+        assert!(
+            registry.approve("ctrl", &plugins[0].consent()).is_some(),
+            "consent {:?} must approve pending update",
+            plugins[0].consent()
+        );
     }
 }

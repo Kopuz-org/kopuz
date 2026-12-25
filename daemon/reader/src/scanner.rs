@@ -22,6 +22,20 @@ fn normalize_artist_key(value: &str) -> Option<String> {
     }
 }
 
+fn file_stamp(path: &Path) -> Option<(i64, i64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = i64::try_from(
+        meta.modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos(),
+    )
+    .unwrap_or(i64::MAX);
+    let size = i64::try_from(meta.len()).unwrap_or(i64::MAX);
+    Some((mtime, size))
+}
+
 #[tracing::instrument(name = "library.scan", skip(_cover_cache, library, on_progress), fields(dir = %dir.display()))]
 pub async fn scan_directory(
     dir: PathBuf,
@@ -29,17 +43,42 @@ pub async fn scan_directory(
     library: &mut Library,
     on_progress: Arc<dyn Fn(String) + Send + Sync>,
 ) -> std::io::Result<()> {
+    let empty = HashMap::new();
+    let _ = scan_directory_with_stamps(dir, _cover_cache, library, &empty, on_progress).await?;
+    Ok(())
+}
+
+/// Scan `dir`, skipping tag reads for files whose `(mtime, size)` matches `known_stamps`
+/// and whose track is already present in `library`. Returns fresh `(track_key, mtime, size)`
+/// stamps for all audio files found under `dir`.
+#[tracing::instrument(name = "library.scan", skip(_cover_cache, library, known_stamps, on_progress), fields(dir = %dir.display()))]
+pub async fn scan_directory_with_stamps(
+    dir: PathBuf,
+    _cover_cache: PathBuf,
+    library: &mut Library,
+    known_stamps: &HashMap<String, (i64, i64)>,
+    on_progress: Arc<dyn Fn(String) + Send + Sync>,
+) -> std::io::Result<Vec<(String, i64, i64)>> {
     library
         .local_artist_images
         .retain(|_, image_path| !image_path.starts_with(&dir));
 
-    let (mut all_audio, artist_image_dirs) = collect_audio_files(&dir).await;
+    let (mut all_audio, artist_image_dirs) = collect_audio_files(&dir).await?;
     all_audio.sort_unstable();
     tracing::info!(
         audio_files = all_audio.len(),
         existing = library.tracks.len(),
         "scanning library directory"
     );
+
+    let existing_tracks: Arc<HashSet<String>> = Arc::new(
+        library
+            .tracks
+            .iter()
+            .filter_map(|t| t.id.local_path().map(|p| p.to_string_lossy().into_owned()))
+            .collect(),
+    );
+    let known_stamps = Arc::new(known_stamps.clone());
 
     let available_workers = std::thread::available_parallelism()
         .map(usize::from)
@@ -58,33 +97,73 @@ pub async fn scan_directory(
             let chunk = chunk.to_vec();
             let pr = on_progress.clone();
             let completed = completed.clone();
+            let existing_tracks = existing_tracks.clone();
+            let known_stamps = known_stamps.clone();
 
             tokio::task::spawn_blocking(move || {
-                let mut scanned = Vec::with_capacity(chunk.len());
+                let mut scanned = Vec::new();
+                let mut stamps = Vec::with_capacity(chunk.len());
                 for path in chunk {
-                    let result = read_metadata(&path);
+                    let key = path.to_string_lossy().into_owned();
+                    let stamp = file_stamp(&path);
+                    let unchanged = stamp.is_some()
+                        && existing_tracks.contains(&key)
+                        && known_stamps.get(&key).copied() == stamp;
+                    if unchanged {
+                        if let Some((mtime, size)) = stamp {
+                            stamps.push((key, mtime, size));
+                        }
+                    } else if let Some(track) = read_metadata(&path) {
+                        scanned.push(track);
+                        if let Some((mtime, size)) = stamp {
+                            stamps.push((key, mtime, size));
+                        }
+                    }
                     let count = completed.fetch_add(1, Ordering::Relaxed) + 1;
                     if (count.is_multiple_of(PROGRESS_INTERVAL) || count == total)
                         && let Some(name) = path.file_name()
                     {
                         pr(name.to_string_lossy().into_owned());
                     }
-                    scanned.extend(result);
                 }
-                scanned
+                (scanned, stamps)
             })
         })
         .collect();
 
-    let mut scanned_tracks = Vec::with_capacity(all_audio.len());
+    let mut scanned_tracks = Vec::new();
+    let mut fresh_stamps = Vec::with_capacity(all_audio.len());
     for handle in handles {
         match handle.await {
-            Ok(mut scanned) => scanned_tracks.append(&mut scanned),
+            Ok((mut scanned, mut stamps)) => {
+                scanned_tracks.append(&mut scanned);
+                fresh_stamps.append(&mut stamps);
+            }
             Err(e) => tracing::warn!("scan task failed: {e}"),
         }
     }
 
-    merge_scanned_tracks(library, scanned_tracks);
+    let track_paths: Vec<(PathBuf, String)> = library
+        .tracks
+        .iter()
+        .filter_map(|track| {
+            track
+                .id
+                .local_path()
+                .map(|path| (path.to_path_buf(), track.album_id.clone()))
+        })
+        .collect();
+    let on_disk: HashSet<String> = tokio::task::spawn_blocking(move || {
+        track_paths
+            .into_iter()
+            .filter(|(path, _)| path.exists())
+            .map(|(_, album_id)| album_id)
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+
+    merge_scanned_tracks_with_on_disk(library, scanned_tracks, &on_disk);
     settle_local_albums(library);
 
     for (img_dir, img_path) in artist_image_dirs {
@@ -118,7 +197,7 @@ pub async fn scan_directory(
     }
 
     tracing::info!(total_tracks = library.tracks.len(), "library scan complete");
-    Ok(())
+    Ok(fresh_stamps)
 }
 
 fn merge_album_state(mut new_album: Album, existing: &Album) -> Album {
@@ -139,6 +218,15 @@ fn album_metadata_key(album: &Album) -> (String, String) {
 }
 
 pub fn merge_scanned_tracks(library: &mut Library, scanned_tracks: Vec<ScannedTrack>) {
+    let on_disk = albums_with_files(library);
+    merge_scanned_tracks_with_on_disk(library, scanned_tracks, &on_disk);
+}
+
+fn merge_scanned_tracks_with_on_disk(
+    library: &mut Library,
+    scanned_tracks: Vec<ScannedTrack>,
+    on_disk: &HashSet<String>,
+) {
     let mut track_indexes: HashMap<_, _> = library
         .tracks
         .iter()
@@ -151,7 +239,6 @@ pub fn merge_scanned_tracks(library: &mut Library, scanned_tracks: Vec<ScannedTr
         .enumerate()
         .map(|(index, album)| (album.id.clone(), index))
         .collect();
-    let on_disk = albums_with_files(library);
     // Safe to carry: a chosen cover, any artist-keyed (alb2_) one, or a current album's whose files all moved away; title-only ones collided.
     let legacy_album_indexes: HashMap<_, _> = library
         .albums
@@ -461,12 +548,34 @@ fn tagged_releases(library: &Library) -> HashMap<(String, String), BTreeSet<Stri
 /// Each directory is read once, by its real path where one is reachable: real
 /// directories are all walked before any symlinked one, which only adds what
 /// the walk has not reached, and a link back up the tree is not followed.
-async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBuf)>) {
+async fn collect_audio_files(
+    root: &Path,
+) -> std::io::Result<(Vec<PathBuf>, Vec<(PathBuf, PathBuf)>)> {
     let mut audio_files = Vec::new();
     let mut artist_image_dirs = Vec::new();
     let mut visited = HashSet::new();
-    let mut dirs = vec![root.to_path_buf()];
+    let root_canon = tokio::fs::canonicalize(root).await?;
+    // Verify the root itself is readable so a transient mount/permission failure surfaces as an error.
+    let mut root_entries = tokio::fs::read_dir(root).await?;
+    visited.insert(root_canon);
+    let mut dirs = Vec::new();
     let mut linked = Vec::new();
+
+    while let Some(entry) = root_entries.next_entry().await? {
+        let path = entry.path();
+        let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|t| t.is_dir());
+        if is_dir {
+            if entry.file_type().await.is_ok_and(|t| t.is_symlink()) {
+                linked.push(path);
+            } else {
+                dirs.push(path);
+            }
+        } else if is_artist_image_file(&path) {
+            artist_image_dirs.push((root.to_path_buf(), path));
+        } else if is_audio_file(&path) {
+            audio_files.push(path);
+        }
+    }
 
     while let Some(dir) = dirs.pop().or_else(|| linked.pop()) {
         let Ok(canon) = tokio::fs::canonicalize(&dir).await else {
@@ -497,7 +606,7 @@ async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBu
         }
     }
 
-    (audio_files, artist_image_dirs)
+    Ok((audio_files, artist_image_dirs))
 }
 
 pub fn is_audio_file(path: &Path) -> bool {
@@ -523,7 +632,7 @@ mod tests {
         std::os::unix::fs::symlink(&album, root.join("Alias")).unwrap();
         std::os::unix::fs::symlink(&root, album.join("loop")).unwrap();
 
-        let (audio, images) = collect_audio_files(&root).await;
+        let (audio, images) = collect_audio_files(&root).await.unwrap();
         let _ = std::fs::remove_dir_all(&root);
 
         assert_eq!(audio, vec![album.join("song.flac")]);

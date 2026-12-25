@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use wasmtime::component::ResourceTable;
@@ -13,7 +14,8 @@ use crate::manifest::Permissions;
 
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
-const MAX_BODY_BYTES: usize = 512 * 1024 * 1024;
+const MAX_SOURCE_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_INTEGRATION_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Room for the largest upload a plugin takes (Clippsly's 500 MiB) twice over:
 /// wrapping it in a request body can move it to a bigger allocation, and the
@@ -57,8 +59,11 @@ pub(crate) struct State {
     pub(crate) limits: StoreLimits,
     plugin_id: Arc<str>,
     permissions: Arc<Permissions>,
-    /// What `$server` names.
+    /// What `$server` names (normalized host and optional pinned port).
     server_host: Option<String>,
+    server_port: Option<u16>,
+    /// Maximum HTTP response body bytes for synchronous `http::send`.
+    max_response_bytes: usize,
     /// Nothing when it failed to build, since a client without the gate and
     /// redirect policy is no substitute.
     client: Option<reqwest::Client>,
@@ -73,6 +78,8 @@ pub(crate) struct State {
     background: Background,
     /// Set only while a call that may sign in runs.
     opener: Option<Opener>,
+    in_sign_in: Arc<AtomicBool>,
+    sign_in_changed: Arc<tokio::sync::Notify>,
     /// Set only for an integration the host runs.
     bridge: Option<std::sync::Arc<dyn crate::Bridge>>,
 }
@@ -84,8 +91,8 @@ impl State {
         server_url: &str,
         folders: &[String],
     ) -> Self {
-        let server_host = host_of(server_url);
-        let client = client_for(&permissions, server_host.clone());
+        let (server_host, server_port) = endpoint_of(server_url);
+        let client = client_for(&permissions, server_host.clone(), server_port);
         // Linked so `std` runs, with no sockets or environment, and no files
         // beyond the source's folders for a plugin allowed to read them.
         let mut wasi = WasiCtx::builder();
@@ -107,6 +114,8 @@ impl State {
             plugin_id,
             permissions,
             server_host,
+            server_port,
+            max_response_bytes: MAX_SOURCE_RESPONSE_BYTES,
             client,
             bit_depths: HashMap::new(),
             bpms: HashMap::new(),
@@ -115,8 +124,21 @@ impl State {
             next_connection: 0,
             background: Background::default(),
             opener: None,
+            in_sign_in: Arc::new(AtomicBool::new(false)),
+            sign_in_changed: Arc::new(tokio::sync::Notify::new()),
             bridge: None,
         }
+    }
+
+    pub(crate) fn set_integration_limits(&mut self) {
+        self.max_response_bytes = MAX_INTEGRATION_RESPONSE_BYTES;
+    }
+
+    pub(crate) fn sign_in_signals(&self) -> (Arc<AtomicBool>, Arc<tokio::sync::Notify>) {
+        (
+            Arc::clone(&self.in_sign_in),
+            Arc::clone(&self.sign_in_changed),
+        )
     }
 
     pub(crate) fn allow_sign_in(&mut self, opener: Option<Opener>) {
@@ -171,10 +193,38 @@ impl State {
             .ok_or_else(|| "playback cannot be controlled from here".into())
     }
 
-    fn reaches(&self, host: &str) -> bool {
-        self.permissions.allows(host, self.server_host.as_deref())
-            && !local_literal(host, self.server_host.as_deref())
+    fn reaches(&self, host: &str, port: Option<u16>) -> bool {
+        allows_endpoint(
+            &self.permissions,
+            host,
+            port,
+            self.server_host.as_deref(),
+            self.server_port,
+        )
     }
+}
+
+fn allows_endpoint(
+    permissions: &Permissions,
+    host: &str,
+    port: Option<u16>,
+    server_host: Option<&str>,
+    server_port: Option<u16>,
+) -> bool {
+    if !permissions.allows(host, server_host) || local_literal(host, server_host) {
+        return false;
+    }
+    // When `$server` is the only reason this host is allowed (or it targets the configured
+    // server), pin the port as well so a `$server` pointed at localhost cannot probe other ports.
+    let normal = normalize_host(host);
+    if server_host == Some(normal.as_str())
+        && !permissions.allows(host, None)
+        && let (Some(expected), Some(got)) = (server_port, port)
+        && got != expected
+    {
+        return false;
+    }
+    true
 }
 
 impl WasiView for State {
@@ -191,6 +241,7 @@ impl WasiView for State {
 fn client_for(
     permissions: &Arc<Permissions>,
     server_host: Option<String>,
+    server_port: Option<u16>,
 ) -> Option<reqwest::Client> {
     let permissions = Arc::clone(permissions);
     let gate = Gate {
@@ -198,8 +249,13 @@ fn client_for(
     };
     let policy = reqwest::redirect::Policy::custom(move |attempt| {
         let allowed = attempt.url().host_str().is_some_and(|host| {
-            permissions.allows(host, server_host.as_deref())
-                && !local_literal(host, server_host.as_deref())
+            allows_endpoint(
+                &permissions,
+                host,
+                attempt.url().port_or_known_default(),
+                server_host.as_deref(),
+                server_port,
+            )
         });
         if !allowed {
             attempt.error("redirected to a host the plugin's manifest does not allow")
@@ -275,18 +331,32 @@ async fn lookup(
 }
 
 fn local(ip: std::net::IpAddr) -> bool {
-    ip.is_unspecified() || utils::http::local_ip(ip)
+    if ip.is_unspecified() || ip.is_multicast() || utils::http::local_ip(ip) {
+        return true;
+    }
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            // Block limited broadcast and RFC 6598 CGNAT / Tailscale (100.64.0.0/10).
+            v4.is_broadcast() || (a == 100 && (64..=127).contains(&b))
+        }
+        std::net::IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .is_some_and(|v4| local(std::net::IpAddr::V4(v4))),
+    }
 }
 
 fn gate_error(message: &str) -> Box<dyn std::error::Error + Send + Sync> {
     message.into()
 }
 
-fn host_of(url: &str) -> Option<String> {
-    reqwest::Url::parse(url)
-        .ok()?
-        .host_str()
-        .map(normalize_host)
+fn endpoint_of(url: &str) -> (Option<String>, Option<u16>) {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return (None, None);
+    };
+    let host = parsed.host_str().map(normalize_host);
+    let port = parsed.port_or_known_default();
+    (host, port)
 }
 
 impl State {
@@ -304,7 +374,7 @@ impl State {
             )));
         }
         let host = url.host_str().unwrap_or_default().to_string();
-        if !self.reaches(&host) {
+        if !self.reaches(&host, url.port_or_known_default()) {
             tracing::warn!(plugin = %self.plugin_id, %host, "plugin request to an undeclared host refused");
             return Err(http::HttpError::Denied(format!(
                 "the plugin's manifest does not allow {host}"
@@ -374,7 +444,7 @@ impl http::Host for State {
             builder,
             Arc::clone(&self.plugin_id),
             host,
-            MAX_BODY_BYTES,
+            self.max_response_bytes,
         ));
         AbortOnDrop(task).await
     }
@@ -532,7 +602,7 @@ impl tcp::Host for State {
         timeout_ms: Option<u32>,
     ) -> Result<u32, tcp::TcpError> {
         let host = normalize_host(&host);
-        if !self.reaches(&host) {
+        if !self.reaches(&host, Some(port)) {
             tracing::warn!(plugin = %self.plugin_id, %host, "plugin connection to an undeclared host refused");
             return Err(tcp::TcpError::Denied(format!(
                 "the plugin's manifest does not allow {host}"
@@ -640,7 +710,7 @@ impl browser::Host for State {
         let url = reqwest::Url::parse(&authorize_url)
             .map_err(|error| SignInError::Other(format!("invalid URL: {error}")))?;
         let host = url.host_str().unwrap_or_default();
-        if url.scheme() != "https" || !self.reaches(host) {
+        if url.scheme() != "https" || !self.reaches(host, url.port_or_known_default()) {
             tracing::warn!(plugin = %self.plugin_id, %host, "plugin sign-in on an undeclared host refused");
             return Err(SignInError::Denied(format!(
                 "the plugin's manifest does not allow {host}"
@@ -656,6 +726,22 @@ impl browser::Host for State {
             .map_err(|error| {
                 SignInError::Unavailable(format!("port {port} is not free: {error}"))
             })?;
+        struct SignInGuard {
+            flag: Arc<AtomicBool>,
+            changed: Arc<tokio::sync::Notify>,
+        }
+        impl Drop for SignInGuard {
+            fn drop(&mut self) {
+                self.flag.store(false, Ordering::Release);
+                self.changed.notify_one();
+            }
+        }
+        self.in_sign_in.store(true, Ordering::Release);
+        self.sign_in_changed.notify_one();
+        let _guard = SignInGuard {
+            flag: Arc::clone(&self.in_sign_in),
+            changed: Arc::clone(&self.sign_in_changed),
+        };
         open(url.as_str()).map_err(SignInError::Unavailable)?;
         tokio::time::timeout(SIGN_IN_LIMIT, redirected(&listener, &path))
             .await
@@ -834,6 +920,9 @@ impl crate::integration_bindings::kopuz::plugin::playback::Host for State {
         keys: Vec<String>,
         mode: crate::wit::playback::QueueMode,
     ) -> Result<(), String> {
+        if keys.len() > crate::MAX_PAGE as usize {
+            return Err(format!("at most {} keys a call", crate::MAX_PAGE));
+        }
         let bridge = std::sync::Arc::clone(self.playback()?);
         bridge.queue(keys, mode).await
     }
@@ -868,6 +957,33 @@ mod tests {
         assert!(local_literal("192.168.1.20", None));
         assert!(local_literal("127.0.0.1", Some("music.example")));
         assert!(local_literal("[::1]", None));
+        // RFC 6598 CGNAT/Tailscale, multicast, and broadcast must also be blocked.
+        assert!(local_literal("100.64.0.1", None));
+        assert!(local_literal("100.127.255.254", None));
+        assert!(local_literal("224.0.0.1", None));
+        assert!(local_literal("255.255.255.255", None));
+
+        let perms = Permissions {
+            network: vec!["$server".into()],
+            ..Default::default()
+        };
+        assert!(allows_endpoint(
+            &perms,
+            "127.0.0.1",
+            Some(8096),
+            Some("127.0.0.1"),
+            Some(8096)
+        ));
+        assert!(
+            !allows_endpoint(
+                &perms,
+                "127.0.0.1",
+                Some(6379),
+                Some("127.0.0.1"),
+                Some(8096)
+            ),
+            "$server must pin the configured port on localhost"
+        );
         assert!(local_literal("0.0.0.0", None));
         assert!(!local_literal("192.168.1.20", Some("192.168.1.20")));
         assert!(!local_literal("93.184.216.34", None));
@@ -1039,24 +1155,55 @@ mod tests {
         ));
     }
 
+    async fn held_server_multi() -> (u16, tokio::sync::watch::Sender<bool>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let (release, rx) = tokio::sync::watch::channel(false);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut wait = rx.clone();
+                tokio::spawn(async move {
+                    let mut request = [0; 1024];
+                    let _ = stream.read(&mut request).await;
+                    let _ = wait.wait_for(|done| *done).await;
+                    let answer = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+                    let _ = stream.write_all(answer).await;
+                });
+            }
+        });
+        (port, release)
+    }
+
     #[tokio::test]
     async fn a_background_request_is_held_to_the_manifest_and_a_limit() {
         use http::Host as _;
-        let mut state = state(&["$server"], "http://127.0.0.1:9");
+        let (port, _release) = held_server_multi().await;
+        let url = format!("http://127.0.0.1:{port}/");
+        let mut state = state(&["$server"], &url);
         assert!(matches!(
             state.start(get("https://evil.example/".into())).await,
             Err(http::HttpError::Denied(_))
         ));
+        // A different port on the same localhost `$server` must also be denied.
+        let other_port = if port == 9 { 10 } else { 9 };
+        assert!(matches!(
+            state
+                .start(get(format!("http://127.0.0.1:{other_port}/")))
+                .await,
+            Err(http::HttpError::Denied(_))
+        ));
 
-        let mut held = Vec::new();
         for _ in 0..MAX_BACKGROUND {
-            let (port, release) = held_server().await;
-            let url = format!("http://127.0.0.1:{port}/");
-            state.start(get(url)).await.expect("under the limit");
-            held.push(release);
+            state
+                .start(get(url.clone()))
+                .await
+                .expect("under the limit");
         }
         assert!(matches!(
-            state.start(get("http://127.0.0.1:9/".into())).await,
+            state.start(get(url)).await,
             Err(http::HttpError::Other(_))
         ));
     }
@@ -1101,29 +1248,21 @@ mod tests {
     #[tokio::test]
     async fn a_discarded_request_gives_its_place_back() {
         use http::Host as _;
-        let mut state = state(&["$server"], "http://127.0.0.1:9");
-        let mut held = Vec::new();
+        let (port, _release) = held_server_multi().await;
+        let url = format!("http://127.0.0.1:{port}/");
+        let mut state = state(&["$server"], &url);
         let mut ids = Vec::new();
         for _ in 0..MAX_BACKGROUND {
-            let (port, release) = held_server().await;
             ids.push(
                 state
-                    .start(get(format!("http://127.0.0.1:{port}/")))
+                    .start(get(url.clone()))
                     .await
                     .expect("under the limit"),
             );
-            held.push(release);
         }
 
         state.discard(ids[0]).await;
-        let (port, release) = held_server().await;
-        held.push(release);
-        assert!(
-            state
-                .start(get(format!("http://127.0.0.1:{port}/")))
-                .await
-                .is_ok()
-        );
+        assert!(state.start(get(url)).await.is_ok());
         assert!(matches!(
             state.collect(ids[0]).await,
             Some(Err(http::HttpError::Other(_)))
@@ -1159,9 +1298,9 @@ mod tests {
     #[test]
     fn the_server_host_is_read_from_its_url() {
         assert_eq!(
-            host_of("https://Music.Home.test:4533/navidrome").as_deref(),
-            Some("music.home.test")
+            endpoint_of("https://Music.Home.test:4533/navidrome"),
+            (Some("music.home.test".into()), Some(4533))
         );
-        assert_eq!(host_of("not a url"), None);
+        assert_eq!(endpoint_of("not a url"), (None, None));
     }
 }

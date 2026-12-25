@@ -36,6 +36,9 @@ impl LibraryService {
         artists: Vec<String>,
         force: bool,
     ) -> Result<(), ApiError> {
+        if self.offline().offline_mode() {
+            return Ok(());
+        }
         self.refresh_photos(Wanted::Keys {
             keys: artists.into_iter().collect(),
             force,
@@ -149,26 +152,40 @@ impl LibraryService {
             .into_iter()
             .collect();
         let albums = self.db.albums(scope).await.map_err(db_error)?;
-        let pending: Vec<db::ArtistRow> = self
-            .db
-            .artists(scope)
-            .await
-            .map_err(db_error)?
-            .into_iter()
-            .filter(|row| match wanted {
-                Wanted::Missing => true,
-                Wanted::Keys { keys, .. } => keys.contains(&row.key),
-            })
-            .filter(|row| {
-                if let Wanted::Keys { force: true, .. } = wanted {
-                    return true;
-                }
-                let identity = (scope.as_str().to_string(), row.key.clone());
-                !overrides.contains_key(&identity)
-                    && !photos.contains_key(&identity)
-                    && !fresh_misses.contains(&db::artist_miss_name(scope, &row.key))
-            })
-            .collect();
+        let rows = self.db.artists(scope).await.map_err(db_error)?;
+        let mut claim = Claim {
+            in_flight: self.artwork_in_flight.clone(),
+            keys: Vec::new(),
+        };
+        let pending: Vec<db::ArtistRow> = {
+            let Ok(mut in_flight) = claim.in_flight.lock() else {
+                return Ok(());
+            };
+            rows.into_iter()
+                .filter(|row| match wanted {
+                    Wanted::Missing => true,
+                    Wanted::Keys { keys, .. } => keys.contains(&row.key),
+                })
+                .filter(|row| {
+                    let miss = db::artist_miss_name(scope, &row.key);
+                    let wanted_now = if let Wanted::Keys { force: true, .. } = wanted {
+                        true
+                    } else {
+                        let identity = (scope.as_str().to_string(), row.key.clone());
+                        !overrides.contains_key(&identity)
+                            && !photos.contains_key(&identity)
+                            && !fresh_misses.contains(&miss)
+                    };
+                    wanted_now && in_flight.insert(miss.clone()) && {
+                        claim.keys.push(miss);
+                        true
+                    }
+                })
+                .collect()
+        };
+        if pending.is_empty() {
+            return Ok(());
+        }
         let mut found = 0;
         for row in pending {
             let titles = albums_of(&albums, &row);
@@ -357,9 +374,12 @@ fn albums_of(albums: &[reader::Album], artist: &db::ArtistRow) -> Vec<String> {
     let name = artist.name.to_lowercase();
     albums
         .iter()
-        .filter(|album| match &album.artist_id {
-            Some(id) => *id == artist.key,
-            None => album.artist.to_lowercase() == name,
+        .filter(|album| match album.artist_key.as_deref() {
+            Some(key) => key == artist.key,
+            None => match album.artist_id.as_deref() {
+                Some(id) => id == artist.key || artist.source_id.as_deref() == Some(id),
+                None => album.artist.to_lowercase() == name,
+            },
         })
         .map(|album| album.title.clone())
         .collect()
@@ -571,5 +591,33 @@ mod tests {
             ..reader::ArtistCredit::linked("Ada", "id-ada")
         };
         assert_eq!(credit_key(&by_id, &linked).as_deref(), Some("ada"));
+    }
+
+    #[test]
+    fn albums_of_matches_by_artist_key() {
+        let artist = row("key-ada", Some("src-ada"), "Ada");
+        let matching = reader::Album {
+            id: "a1".into(),
+            title: "First".into(),
+            artist: "Ada (Feat)".into(),
+            genre: String::new(),
+            year: 2024,
+            cover_path: None,
+            manual_cover: false,
+            artist_id: Some("src-other".into()),
+            artist_key: Some("key-ada".into()),
+        };
+        let other = reader::Album {
+            id: "a2".into(),
+            title: "Other".into(),
+            artist: "Boris".into(),
+            genre: String::new(),
+            year: 2024,
+            cover_path: None,
+            manual_cover: false,
+            artist_id: None,
+            artist_key: Some("key-boris".into()),
+        };
+        assert_eq!(albums_of(&[matching, other], &artist), vec!["First"]);
     }
 }

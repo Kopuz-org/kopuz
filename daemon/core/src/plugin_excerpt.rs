@@ -12,9 +12,10 @@ use plugin_host::wit::audio::{Clip, End};
 use symphonia::core::audio::GenericAudioBufferRef;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as DecodeFailure;
-use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::units::{Time, Timestamp};
 
 /// Samples per second an excerpt comes close to.
 const TARGET_RATE: f64 = 11_025.0;
@@ -37,14 +38,52 @@ pub fn excerpt(path: &Path, end: End, seconds: f32, cancel: &AtomicBool) -> Resu
         .first_track(TrackType::Audio)
         .ok_or_else(undecodable)?;
     let track_id = track.id;
+    let time_base = track.time_base;
+    let num_frames = track.num_frames;
     let params = track
         .codec_params
         .as_ref()
         .and_then(|params| params.audio())
         .ok_or_else(undecodable)?;
+    let known_duration = time_base
+        .zip(num_frames)
+        .and_then(|(tb, frames)| tb.calc_time(Timestamp::from(frames as i64)))
+        .map(|t| t.as_secs_f64())
+        .or_else(|| {
+            num_frames
+                .zip(params.sample_rate)
+                .filter(|(_, rate)| *rate > 0)
+                .map(|(frames, rate)| frames as f64 / f64::from(rate))
+        });
     // Beat analysis ignores the level, so libopus's unapplied output gain does not matter here.
     let (mut decoder, _) = player::decoder::audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|_| undecodable())?;
+
+    // For tail excerpts of long tracks with known duration, seek close to the tail
+    // instead of decoding the entire file from 0:00.
+    let mut seeked_offset_secs: Option<f64> = None;
+    if matches!(end, End::Tail)
+        && let Some(total_secs) = known_duration
+        && total_secs > f64::from(seconds) + 2.0
+    {
+        let seek_secs = (total_secs - f64::from(seconds) - 1.0).max(0.0);
+        if let Some(time) = Time::try_from_secs_f64(seek_secs) {
+            let seek_to = SeekTo::Time {
+                time,
+                track_id: Some(track_id),
+            };
+            let seek_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                format.seek(SeekMode::Coarse, seek_to)
+            }));
+            if let Ok(Ok(seeked)) = seek_res {
+                decoder.reset();
+                seeked_offset_secs = time_base
+                    .and_then(|tb| tb.calc_time(seeked.actual_ts))
+                    .map(|t| t.as_secs_f64())
+                    .or(Some(seek_secs));
+            }
+        }
+    }
 
     let mut window: Option<Window> = None;
     let mut interleaved: Vec<f32> = Vec::new();
@@ -62,9 +101,13 @@ pub fn excerpt(path: &Path, end: End, seconds: f32, cancel: &AtomicBool) -> Resu
         };
         let window = window.get_or_insert_with(|| Window::new(decoded.spec().rate(), end, seconds));
         mix_down(&decoded, &mut interleaved, |sample| window.push(sample));
+        // Stop decoding immediately once the head window is full and duration is known.
+        if matches!(end, End::Head) && known_duration.is_some() && window.is_head_full() {
+            break;
+        }
     }
     window
-        .and_then(Window::finish)
+        .and_then(|w| w.finish(known_duration, seeked_offset_secs))
         .ok_or_else(|| "the file holds no audio".to_string())
 }
 
@@ -139,19 +182,34 @@ impl Window {
         }
     }
 
-    fn finish(self) -> Option<Clip> {
+    fn is_head_full(&self) -> bool {
+        self.kept.len() >= self.keep
+    }
+
+    fn finish(self, known_duration: Option<f64>, seeked_offset_secs: Option<f64>) -> Option<Clip> {
         if self.kept.is_empty() {
             return None;
         }
 
-        let first = match self.end {
-            End::Head => 0,
-            End::Tail => self.produced - self.kept.len() as u64,
+        let decoded_secs = self.frames as f64 / f64::from(self.input_rate);
+        let duration = match (known_duration, seeked_offset_secs) {
+            (Some(known), Some(seeked)) => known.max(seeked + decoded_secs),
+            (Some(known), None) => known.max(decoded_secs),
+            (None, Some(seeked)) => seeked + decoded_secs,
+            (None, None) => decoded_secs,
+        };
+        let offset = match self.end {
+            End::Head => 0.0,
+            End::Tail => {
+                let first = self.produced.saturating_sub(self.kept.len() as u64);
+                let local_offset = first as f64 * self.factor as f64 / f64::from(self.input_rate);
+                (seeked_offset_secs.unwrap_or(0.0) + local_offset).max(0.0)
+            }
         };
         Some(Clip {
             rate: self.rate,
-            offset: first as f64 * self.factor as f64 / f64::from(self.input_rate),
-            duration: self.frames as f64 / f64::from(self.input_rate),
+            offset,
+            duration,
             samples: self.kept.into(),
         })
     }

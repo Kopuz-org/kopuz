@@ -66,10 +66,21 @@ fn split_display(display: &str) -> (Option<String>, Option<String>) {
 }
 
 /// The entry's path with forward slashes and no `file://`, resolved against
-/// `base_dir` when relative, and `.`/`..` folded away.
+/// `base_dir` when relative, and `.`/`..` folded away. Remote URLs (`http://`, `https://`)
+/// are kept untouched instead of joined onto `base_dir`.
 fn resolve(location: &str, base_dir: Option<&str>) -> String {
+    if location.starts_with("http://") || location.starts_with("https://") {
+        return location.to_string();
+    }
     let location = match location.strip_prefix("file://") {
-        Some(url) => percent_decode(url.strip_prefix("localhost").unwrap_or(url)),
+        Some(url) => {
+            let decoded = percent_decode(url.strip_prefix("localhost").unwrap_or(url));
+            // RFC 8089 Windows file URLs carry a leading slash before the drive letter (`file:///C:/...`).
+            match decoded.strip_prefix('/') {
+                Some(rest) if has_drive(rest) => rest.to_string(),
+                _ => decoded,
+            }
+        }
         None => location.to_string(),
     };
     let location = location.replace('\\', "/");
@@ -261,6 +272,14 @@ mod tests {
         assert_eq!(
             resolve("C:\\Music\\a.flac", Some("/elsewhere")),
             "C:/Music/a.flac"
+        );
+        assert_eq!(
+            resolve("file:///C:/Music/My%20Song.flac", Some("/elsewhere")),
+            "C:/Music/My Song.flac"
+        );
+        assert_eq!(
+            resolve("https://stream.example.com/live.mp3", Some("/music")),
+            "https://stream.example.com/live.mp3"
         );
     }
 

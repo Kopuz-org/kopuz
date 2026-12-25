@@ -1,5 +1,39 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Keep `album_id` strictly within `cache_dir`: preserve pure ASCII alphanumeric/slug ids,
+/// and append a digest whenever sanitization alters any character so distinct Unicode album
+/// identities cannot collide.
+fn sanitize_cover_stem(album_id: &str) -> String {
+    let clean: String = album_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '~') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let digest = || {
+        album_id
+            .as_bytes()
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+            })
+    };
+    if clean.is_empty() || clean.chars().all(|c| c == '_') {
+        format!("cover_{:016x}", digest())
+    } else if clean != album_id {
+        format!("{clean}_{:016x}", digest())
+    } else {
+        clean
+    }
+}
 
 /// The file extension an image's own bytes say it has; JPEG when they say nothing known.
 pub fn detect_image_extension(data: &[u8]) -> &'static str {
@@ -18,9 +52,9 @@ pub fn detect_image_extension(data: &[u8]) -> &'static str {
     }
 }
 
-fn remove_stale_cover_variants(album_id: &str, cache_dir: &Path, keep_path: &Path) {
+fn remove_stale_cover_variants(stem: &str, cache_dir: &Path, keep_path: &Path) {
     for extension in ["jpg", "png", "webp", "gif", "bmp", "tif"] {
-        let candidate = cache_dir.join(format!("{album_id}.{extension}"));
+        let candidate = cache_dir.join(format!("{stem}.{extension}"));
         if candidate != keep_path {
             let _ = fs::remove_file(candidate);
         }
@@ -150,11 +184,29 @@ pub fn save_cover(
     cache_dir: &Path,
 ) -> std::io::Result<PathBuf> {
     fs::create_dir_all(cache_dir)?;
-    let extension = extension.unwrap_or_else(|| detect_image_extension(data));
-    let path = cache_dir.join(format!("{album_id}.{extension}"));
+    let stem = sanitize_cover_stem(album_id);
+    let extension = extension
+        .map(|ext| ext.trim_start_matches('.'))
+        .filter(|ext| {
+            !ext.is_empty() && ext.len() <= 8 && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+        .unwrap_or_else(|| detect_image_extension(data));
+    let path = cache_dir.join(format!("{stem}.{extension}"));
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let staging = cache_dir.join(format!(
+        ".{stem}.{extension}.part-{}-{seq}",
+        std::process::id()
+    ));
 
-    remove_stale_cover_variants(album_id, cache_dir, &path);
-    fs::write(&path, data)?;
+    if let Err(err) = fs::write(&staging, data) {
+        let _ = fs::remove_file(&staging);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&staging, &path) {
+        let _ = fs::remove_file(&staging);
+        return Err(err);
+    }
+    remove_stale_cover_variants(&stem, cache_dir, &path);
     Ok(path)
 }
 
@@ -225,5 +277,25 @@ mod tests {
         assert!(find_folder_cover(&dir_path).is_none());
 
         let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    #[test]
+    fn save_cover_sanitizes_album_id_and_writes_atomically() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let cache_dir = std::env::temp_dir().join(format!("kopuz_save_cover_{nanos}"));
+        let saved =
+            save_cover("../../etc/evil", b"\x89PNG\r\n\x1a\n1234", None, &cache_dir).expect("save");
+        assert_eq!(saved.parent(), Some(cache_dir.as_path()));
+        // Distinct Unicode album IDs must not collide after filename sanitization.
+        assert_ne!(
+            sanitize_cover_stem("alb3_1_x_é"),
+            sanitize_cover_stem("alb3_1_x_ö")
+        );
+        assert_eq!(saved.extension().and_then(|e| e.to_str()), Some("png"));
+        assert_eq!(std::fs::read(&saved).unwrap(), b"\x89PNG\r\n\x1a\n1234");
+        let _ = std::fs::remove_dir_all(&cache_dir);
     }
 }

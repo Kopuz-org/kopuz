@@ -8,9 +8,11 @@
 //! The socket path is the whole rendezvous: a frontend opens it or it does
 //! not exist. Its 0600 mode is the access control, so the channel carries no
 //! credentials; the pipe carries a DACL that draws the same line (see
-//! `proto::pipe`). A daemon started with `--listen` also serves plain
-//! HTTP/2 on whatever address it is given, with no credentials either, so
-//! installing or removing a plugin is refused there.
+//! `proto::pipe`). A daemon started with `--listen` also serves plain HTTP/2
+//! on whatever address it is given, with no credentials either, so privileged
+//! host-mutating operations (plugin management, daemon updates, configuration
+//! and credential writes, disk deletions, and Hub authentication/key
+//! management) are refused over TCP and require the local socket or pipe.
 //! Reflection is on:
 //!
 //! ```sh
@@ -144,7 +146,7 @@ async fn apps_gone(exit_with_app: bool, core: &Core, clients: &service::Clients)
                 Ok(_) => {}
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => playing = playing_now().await,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    return std::future::pending().await;
+                    return;
                 }
             },
             _ = tick.tick() => {
@@ -195,7 +197,12 @@ async fn terminate_signal() {
 
 pub async fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let core = daemon::boot::assemble(&args.core()).await?;
+    let result = run_assembled(args, &core).await;
+    daemon::boot::shutdown(core).await;
+    result
+}
 
+async fn run_assembled(args: ServeArgs, core: &Core) -> Result<(), Box<dyn std::error::Error>> {
     let Some(socket) = args.socket.clone().or_else(default_socket_path) else {
         return Err("no usable address for the daemon socket".into());
     };
@@ -207,21 +214,21 @@ pub async fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(path = %socket.display(), "kopuzd listening");
     let listen = match args.listen {
         Some(address) => Some(address),
-        None => configured_listen(&core).await,
+        None => configured_listen(core).await,
     };
     let tcp = match listen {
         Some(address) => Some(bind_tcp(address).await?),
         None => None,
     };
-    let result = tokio::select! {
-        served = serve(listener, state(&core, Some(&updater), &clients)) => served.map_err(Into::into),
-        served = serve_tcp_if(tcp, state(&core, Some(&updater), &clients)) => served.map_err(Into::into),
+    tokio::select! {
+        served = serve(listener, state(core, Some(&updater), &clients)) => served.map_err(Into::into),
+        served = serve_tcp_if(tcp, state(core, Some(&updater), &clients)) => served.map_err(Into::into),
         signal = tokio::signal::ctrl_c() => {
             signal?;
             tracing::info!("shutting down");
             Ok(())
         }
-        () = apps_gone(args.exit_with_app, &core, &clients) => {
+        () = apps_gone(args.exit_with_app, core, &clients) => {
             tracing::info!("no app left and nothing playing; shutting down");
             Ok(())
         }
@@ -233,10 +240,7 @@ pub async fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!("shutting down");
             Ok(())
         }
-    };
-
-    daemon::boot::shutdown(core).await;
-    result
+    }
 }
 
 pub type LogGuard = tracing_appender::non_blocking::WorkerGuard;

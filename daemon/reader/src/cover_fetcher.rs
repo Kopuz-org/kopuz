@@ -1,11 +1,17 @@
-use crate::cover_indexer::missing_cover_ids;
+use crate::cover_indexer::missing_cover_ids_async;
 use crate::models::Library;
 use crate::utils::save_cover;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tracing;
+
+/// Definite cover lookup misses are remembered for a week so rescans do not
+/// re-query MusicBrainz and sleep 1.1s for every unmatched album.
+const NEGATIVE_CACHE_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+const NEGATIVE_CACHE_FILE: &str = ".cover-misses.json";
 
 #[derive(Debug, Default)]
 pub struct FetchReport {
@@ -14,10 +20,47 @@ pub struct FetchReport {
     pub errors: usize,
 }
 
+enum LookupOutcome {
+    Found(Vec<u8>),
+    NotFound,
+    TransientError,
+}
+
 pub struct CoverFetcher {
     client: reqwest::Client,
     cache_dir: PathBuf,
     on_progress: Arc<dyn Fn(String) + Send + Sync>,
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn load_negative_cache(cache_dir: &Path, now: u64) -> HashMap<String, u64> {
+    let path = cache_dir.join(NEGATIVE_CACHE_FILE);
+    let Ok(raw) = std::fs::read(&path) else {
+        return HashMap::new();
+    };
+    let mut map: HashMap<String, u64> = serde_json::from_slice(&raw).unwrap_or_default();
+    map.retain(|_, &mut stamped| now.saturating_sub(stamped) < NEGATIVE_CACHE_TTL_SECS);
+    map
+}
+
+fn save_negative_cache(cache_dir: &Path, misses: &HashMap<String, u64>) {
+    if std::fs::create_dir_all(cache_dir).is_err() {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec(misses) else {
+        return;
+    };
+    let path = cache_dir.join(NEGATIVE_CACHE_FILE);
+    let staging = cache_dir.join(format!("{NEGATIVE_CACHE_FILE}.part-{}", std::process::id()));
+    if std::fs::write(&staging, &bytes).is_ok() && std::fs::rename(&staging, &path).is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
 }
 
 impl CoverFetcher {
@@ -40,13 +83,20 @@ impl CoverFetcher {
 
     pub async fn fetch_missing_covers(&self, library: &mut Library) -> FetchReport {
         let mut report = FetchReport::default();
-        let missing_ids = missing_cover_ids(library);
+        let missing_ids = missing_cover_ids_async(library).await;
+        let now = unix_now();
+        let cache_dir = self.cache_dir.clone();
+        let mut misses = tokio::task::spawn_blocking(move || load_negative_cache(&cache_dir, now))
+            .await
+            .unwrap_or_default();
+
         let missing: Vec<usize> = library
             .albums
             .iter()
             .enumerate()
             .filter(|(_, album)| {
                 missing_ids.contains(&album.id)
+                    && !misses.contains_key(&album.id)
                     && album.title != "Unknown Album"
                     && !crate::metadata::is_untitled_album(&album.id)
             })
@@ -59,6 +109,7 @@ impl CoverFetcher {
         }
 
         tracing::info!("Cover fetcher: fetching {} missing covers", missing.len());
+        let mut misses_dirty = false;
 
         for &idx in &missing {
             let artist = library.albums[idx].artist.clone();
@@ -73,34 +124,65 @@ impl CoverFetcher {
                 .filter(|t| t.album_id == album_id)
                 .find_map(|t| t.musicbrainz_release_id.as_deref());
 
-            let result = self.fetch_cover(release_id, &title, &artist).await;
-
-            match result {
-                Some(img_data) => match save_cover(&album_id, &img_data, None, &self.cache_dir) {
-                    Ok(saved_path) => {
-                        library.albums[idx].cover_path = Some(saved_path);
-                        report.found += 1;
-                        tracing::info!(
-                            "Cover fetcher: successfully found and saved cover for {} — {}",
-                            artist,
-                            title,
-                        );
+            match self.fetch_cover(release_id, &title, &artist).await {
+                LookupOutcome::Found(img_data) => {
+                    let save_id = album_id.clone();
+                    let save_dir = self.cache_dir.clone();
+                    let saved = tokio::task::spawn_blocking(move || {
+                        save_cover(&save_id, &img_data, None, &save_dir)
+                    })
+                    .await;
+                    match saved {
+                        Ok(Ok(saved_path)) => {
+                            library.albums[idx].cover_path = Some(saved_path);
+                            report.found += 1;
+                            tracing::info!(
+                                "Cover fetcher: successfully found and saved cover for {} — {}",
+                                artist,
+                                title,
+                            );
+                        }
+                        Ok(Err(e)) => {
+                            report.errors += 1;
+                            tracing::warn!(
+                                "Cover fetcher: failed to save cover for {} — {}: {}",
+                                artist,
+                                title,
+                                e,
+                            );
+                        }
+                        Err(e) => {
+                            report.errors += 1;
+                            tracing::warn!(
+                                "Cover fetcher: save task failed for {} — {}: {}",
+                                artist,
+                                title,
+                                e,
+                            );
+                        }
                     }
-                    Err(e) => {
-                        report.errors += 1;
-                        tracing::warn!(
-                            "Cover fetcher: failed to save cover for {} — {}: {}",
-                            artist,
-                            title,
-                            e,
-                        );
-                    }
-                },
-                None => {
+                }
+                LookupOutcome::NotFound => {
                     report.missing += 1;
+                    misses.insert(album_id, unix_now());
+                    misses_dirty = true;
                     tracing::info!("Cover fetcher: no cover found for {} — {}", artist, title);
                 }
+                LookupOutcome::TransientError => {
+                    report.errors += 1;
+                    tracing::debug!(
+                        "Cover fetcher: transient error for {} — {}; will retry later",
+                        artist,
+                        title
+                    );
+                }
             }
+        }
+
+        if misses_dirty {
+            let cache_dir = self.cache_dir.clone();
+            let _ =
+                tokio::task::spawn_blocking(move || save_negative_cache(&cache_dir, &misses)).await;
         }
 
         tracing::info!(
@@ -117,7 +199,7 @@ impl CoverFetcher {
         release_id: Option<&str>,
         album: &str,
         artist: &str,
-    ) -> Option<Vec<u8>> {
+    ) -> LookupOutcome {
         self.try_musicbrainz(release_id, album, artist).await
     }
 
@@ -126,7 +208,7 @@ impl CoverFetcher {
         release_id: Option<&str>,
         album: &str,
         artist: &str,
-    ) -> Option<Vec<u8>> {
+    ) -> LookupOutcome {
         let mbid = match release_id {
             Some(id) => {
                 tracing::info!(
@@ -141,25 +223,37 @@ impl CoverFetcher {
                     album,
                     artist
                 );
-                let found = self.search_musicbrainz_release(album, artist).await?;
-                tracing::info!(
-                    "Cover fetcher: MusicBrainz search returned Release ID: {}",
-                    found
-                );
-                found
+                match self.search_musicbrainz_release(album, artist).await {
+                    Ok(Some(found)) => {
+                        tracing::info!(
+                            "Cover fetcher: MusicBrainz search returned Release ID: {}",
+                            found
+                        );
+                        found
+                    }
+                    Ok(None) => return LookupOutcome::NotFound,
+                    Err(()) => return LookupOutcome::TransientError,
+                }
             }
         };
 
-        self.sleep_rate_limit().await;
-        let resp = self
+        // CoverArtArchive is a separate service (Internet Archive) and is not bound by MusicBrainz's 1 req/s limit.
+        let Ok(resp) = self
             .client
             .get(format!("https://coverartarchive.org/release/{mbid}"))
             .send()
             .await
-            .ok()?;
+        else {
+            return LookupOutcome::TransientError;
+        };
 
+        if resp.status() == reqwest::StatusCode::NOT_FOUND
+            || resp.status() == reqwest::StatusCode::BAD_REQUEST
+        {
+            return LookupOutcome::NotFound;
+        }
         if !resp.status().is_success() {
-            return None;
+            return LookupOutcome::TransientError;
         }
 
         #[derive(Deserialize)]
@@ -175,27 +269,33 @@ impl CoverFetcher {
             types: Vec<String>,
         }
 
-        let body: CoverArchiveResponse = resp.json().await.ok()?;
-        let url = body
+        let Ok(body) = resp.json::<CoverArchiveResponse>().await else {
+            return LookupOutcome::TransientError;
+        };
+        let Some(url) = body
             .images
             .iter()
             .find(|i| i.front || i.types.iter().any(|t| t == "Front"))
-            .or_else(|| body.images.first())?;
+            .or_else(|| body.images.first())
+        else {
+            return LookupOutcome::NotFound;
+        };
 
-        self.client
-            .get(&url.image)
-            .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .bytes()
-            .await
-            .ok()
-            .map(|b| b.to_vec())
+        match self.client.get(&url.image).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                Ok(b) => LookupOutcome::Found(b.to_vec()),
+                Err(_) => LookupOutcome::TransientError,
+            },
+            Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => LookupOutcome::NotFound,
+            _ => LookupOutcome::TransientError,
+        }
     }
 
-    async fn search_musicbrainz_release(&self, album: &str, artist: &str) -> Option<String> {
+    async fn search_musicbrainz_release(
+        &self,
+        album: &str,
+        artist: &str,
+    ) -> Result<Option<String>, ()> {
         let (esc_album, esc_artist) = (
             album.replace('\\', "\\\\").replace('"', "\\\""),
             artist.replace('\\', "\\\\").replace('"', "\\\""),
@@ -213,7 +313,10 @@ impl CoverFetcher {
             .query(&[("query", query.as_str()), ("fmt", "json")])
             .send()
             .await
-            .ok()?;
+            .map_err(|_| ())?;
+        if !resp.status().is_success() {
+            return Err(());
+        }
 
         #[derive(Deserialize)]
         struct SearchResponse {
@@ -225,11 +328,12 @@ impl CoverFetcher {
             score: u32,
         }
 
-        let body: SearchResponse = resp.json().await.ok()?;
-        body.releases
+        let body: SearchResponse = resp.json().await.map_err(|_| ())?;
+        Ok(body
+            .releases
             .into_iter()
             .find(|r| r.score >= 80)
-            .map(|r| r.id)
+            .map(|r| r.id))
     }
 
     async fn sleep_rate_limit(&self) {

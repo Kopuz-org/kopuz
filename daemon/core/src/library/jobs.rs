@@ -9,19 +9,32 @@ use super::*;
 /// at their music folder, since a copy can carry the mtime it was published
 /// with but never an older birth time. Only the DB's first stamp for a track
 /// sticks, so a later tag rewrite bumping the mtime cannot resurface old music.
-fn added_at_stamps(tracks: &[reader::Track]) -> Vec<(String, i64)> {
-    tracks
+async fn added_at_stamps_async(tracks: &[reader::Track]) -> Vec<(String, i64)> {
+    let entries: Vec<(String, PathBuf)> = tracks
         .iter()
         .filter_map(|track| {
-            let meta = std::fs::metadata(track.id.local_path()?).ok()?;
-            let stamped = meta.created().or_else(|_| meta.modified()).ok()?;
-            let secs = stamped
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()?
-                .as_secs();
-            Some((track.id.key().into_owned(), secs as i64))
+            Some((
+                track.id.key().into_owned(),
+                track.id.local_path()?.to_path_buf(),
+            ))
         })
-        .collect()
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        entries
+            .into_iter()
+            .filter_map(|(key, path)| {
+                let meta = std::fs::metadata(&path).ok()?;
+                let stamped = meta.created().or_else(|_| meta.modified()).ok()?;
+                let secs = stamped
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_secs();
+                Some((key, secs as i64))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 impl LibraryService {
@@ -63,15 +76,20 @@ impl LibraryService {
     /// checked between phases and chunks.
     pub async fn run_scan(&self, ctx: &JobCtx, config: &config::Settings) -> Result<(), ApiError> {
         let db_error = |error: db::DbError| ApiError::internal(format!("database error: {error}"));
+        let mut all_scan_errors: Vec<String> = Vec::new();
         for (source, configured_dirs) in Self::scan_roots(config) {
             if ctx.cancelled() {
                 return Ok(());
             }
-            let scannable_dirs: Vec<PathBuf> = configured_dirs
-                .iter()
-                .filter(|dir| dir.exists())
-                .cloned()
-                .collect();
+            let dirs_to_check = configured_dirs.clone();
+            let scannable_dirs: Vec<PathBuf> = tokio::task::spawn_blocking(move || {
+                dirs_to_check
+                    .into_iter()
+                    .filter(|dir| dir.exists())
+                    .collect()
+            })
+            .await
+            .unwrap_or_default();
 
             if configured_dirs.is_empty() {
                 self.db
@@ -102,7 +120,19 @@ impl LibraryService {
                     }
                 }
             }
+            let track_cover_overrides = self
+                .db
+                .track_cover_overrides(&source)
+                .await
+                .unwrap_or_default();
+            for track in &mut seed_tracks {
+                // Keep only explicit per-track cover overrides, never inherited album covers,
+                // so skipping read_metadata for unchanged files does not persist stale album art.
+                let key = track.id.key();
+                track.cover = track_cover_overrides.get(key.as_ref()).cloned();
+            }
             let seed_albums = self.db.albums(&source).await.map_err(db_error)?;
+            let known_stamps = self.db.local_file_stamps(&source).await.unwrap_or_default();
             let mut library = reader::Library {
                 root_paths: configured_dirs.clone(),
                 tracks: seed_tracks,
@@ -114,18 +144,54 @@ impl LibraryService {
             let progress: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |file: String| {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
             });
+            let mut succeeded_dirs: Vec<PathBuf> = Vec::new();
+            let mut all_fresh_stamps: Vec<(String, i64, i64)> = Vec::new();
+            let mut scan_errors: Vec<String> = Vec::new();
             for dir in &scannable_dirs {
                 if ctx.cancelled() {
                     return Ok(());
                 }
-                let _ = reader::scan_directory(
+                match reader::scan_directory_with_stamps(
                     dir.clone(),
                     self.cover_cache.clone(),
                     &mut library,
+                    &known_stamps,
                     progress.clone(),
                 )
-                .await;
+                .await
+                {
+                    Ok(stamps) => {
+                        succeeded_dirs.push(dir.clone());
+                        all_fresh_stamps.extend(stamps);
+                    }
+                    Err(error) => {
+                        tracing::warn!(dir = %dir.display(), %error, "library directory scan failed; preserving existing rows for this root");
+                        scan_errors.push(format!("{}: {error}", dir.display()));
+                    }
+                }
             }
+
+            // Offload bulk file-existence checks to the blocking pool, and only check
+            // roots whose scan actually succeeded so an IO error cannot trigger pruning.
+            let check_paths: Vec<PathBuf> = library
+                .tracks
+                .iter()
+                .filter_map(|track| {
+                    let path = track.id.local_path()?;
+                    succeeded_dirs
+                        .iter()
+                        .any(|dir| path.starts_with(dir))
+                        .then(|| path.to_path_buf())
+                })
+                .collect();
+            let existing_paths: HashSet<PathBuf> = tokio::task::spawn_blocking(move || {
+                check_paths
+                    .into_iter()
+                    .filter(|path| path.exists())
+                    .collect()
+            })
+            .await
+            .unwrap_or_default();
 
             library.tracks.retain(|track| {
                 let in_configured_root = configured_dirs.iter().any(|dir| {
@@ -134,15 +200,18 @@ impl LibraryService {
                         .local_path()
                         .is_some_and(|path| path.starts_with(dir))
                 });
-                let in_scannable_root = scannable_dirs.iter().any(|dir| {
+                let in_succeeded_root = succeeded_dirs.iter().any(|dir| {
                     track
                         .id
                         .local_path()
                         .is_some_and(|path| path.starts_with(dir))
                 });
                 in_configured_root
-                    && (!in_scannable_root
-                        || track.id.local_path().is_some_and(|path| path.exists()))
+                    && (!in_succeeded_root
+                        || track
+                            .id
+                            .local_path()
+                            .is_some_and(|path| existing_paths.contains(path)))
             });
             let valid_album_ids: HashSet<_> = library
                 .tracks
@@ -152,6 +221,19 @@ impl LibraryService {
             library
                 .albums
                 .retain(|album| valid_album_ids.contains(&album.id));
+
+            // Upsert albums BEFORE tracks (matching run_remote_sync) so ensure_album
+            // sees derived = 0 and avoids O(T^2) per-track album-artist recomputation.
+            for chunk in library.albums.chunks(100) {
+                if ctx.cancelled() {
+                    return Ok(());
+                }
+                self.db
+                    .upsert_albums(&source, chunk)
+                    .await
+                    .map_err(db_error)?;
+            }
+            self.invalidate(Table::Albums);
 
             let total = library.tracks.len() as u64;
             let mut done = 0u64;
@@ -164,21 +246,31 @@ impl LibraryService {
                     .await
                     .map_err(db_error)?;
 
-                if let Err(error) = self
-                    .db
-                    .stamp_added_at(&source, &added_at_stamps(chunk))
-                    .await
-                {
+                let stamps = added_at_stamps_async(chunk).await;
+                if let Err(error) = self.db.stamp_added_at(&source, &stamps).await {
                     tracing::warn!(%error, "could not stamp when tracks were added");
                 }
                 done += chunk.len() as u64;
                 ctx.progress("persisting", Some(done), Some(total), None);
                 self.invalidate(Table::Tracks);
             }
-            self.db
-                .upsert_albums(&source, &library.albums)
+            // Finalize album-artist links now that track credits exist, so composite album
+            // bylines link to their first shared track credit on the very first scan.
+            if !ctx.cancelled() {
+                for chunk in library.albums.chunks(100) {
+                    self.db
+                        .finalize_album_artists(&source, chunk)
+                        .await
+                        .map_err(db_error)?;
+                }
+            }
+            if let Err(error) = self
+                .db
+                .set_local_file_stamps(&source, &all_fresh_stamps)
                 .await
-                .map_err(db_error)?;
+            {
+                tracing::warn!(%error, "could not save local file stamps");
+            }
             let keep_keys: Vec<String> = library
                 .tracks
                 .iter()
@@ -210,20 +302,36 @@ impl LibraryService {
                     .await;
             }
             if let Ok((_, photos)) = self.db.artist_images().await {
-                for ((photo_source, key), photo) in photos {
-                    if let reader::ArtistImageRef::Local(path) = photo
-                        && photo_source == source.as_str()
-                        && !path.exists()
-                    {
-                        let _ = self.db.set_artist_image(&source, &key, "local", None).await;
-                    }
+                let local_photos: Vec<(String, PathBuf)> = photos
+                    .into_iter()
+                    .filter_map(|((photo_source, key), photo)| {
+                        if let reader::ArtistImageRef::Local(path) = photo
+                            && photo_source == source.as_str()
+                        {
+                            Some((key, path))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                let gone_keys: Vec<String> = tokio::task::spawn_blocking(move || {
+                    local_photos
+                        .into_iter()
+                        .filter(|(_, path)| !path.exists())
+                        .map(|(key, _)| key)
+                        .collect()
+                })
+                .await
+                .unwrap_or_default();
+                for key in gone_keys {
+                    let _ = self.db.set_artist_image(&source, &key, "local", None).await;
                 }
             }
             self.invalidate(Table::Tracks);
             self.invalidate(Table::Albums);
 
             ctx.progress("indexing covers", None, None, None);
-            let missing_local = reader::missing_cover_ids(&library);
+            let missing_local = reader::missing_cover_ids_async(&library).await;
             let _ = reader::index_local_covers(
                 &mut library,
                 self.cover_cache.clone(),
@@ -239,11 +347,20 @@ impl LibraryService {
                     self.cover_cache.clone(),
                     progress.clone(),
                 );
-                let missing_before = reader::missing_cover_ids(&library);
+                let missing_before = reader::missing_cover_ids_async(&library).await;
                 let _ = fetcher.fetch_missing_covers(&mut library).await;
                 self.persist_resolved_covers(ctx, &source, &library.albums, &missing_before)
                     .await;
             }
+            if !scan_errors.is_empty() {
+                all_scan_errors.extend(scan_errors);
+            }
+        }
+        if !all_scan_errors.is_empty() {
+            return Err(ApiError::internal(format!(
+                "scan failed for {}",
+                all_scan_errors.join("; ")
+            )));
         }
         Ok(())
     }

@@ -28,7 +28,7 @@ pub struct LibraryService {
     sources_rx: OnceLock<watch::Receiver<Arc<server::sources::Sources>>>,
     session: OnceLock<SessionHandle>,
     catalog: OnceLock<Arc<dyn crate::catalog::CatalogQueue>>,
-    transient: std::sync::Mutex<TransientTracks>,
+    transient: std::sync::Mutex<BoundedCache<Track>>,
     /// Artists a photo lookup is out for, so a grid re-asking mid-batch does not send the same lookups again.
     artwork_in_flight: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     /// When each source's photos were last swept for, by source.
@@ -40,17 +40,52 @@ pub struct LibraryService {
     rating: tokio::sync::Mutex<()>,
 }
 
-/// Tracks that exist but the database has never seen: a browse shelf, a
-/// search hit from a remote catalog, a radio mix. Keeping them here is what
-/// lets the rest of the API stay key-addressed -- a client queues, hearts or
-/// asks for the artwork of a catalog row exactly as it would a library one.
-///
-/// Bounded and least-recently-registered-out, because the ceiling is however
-/// much browsing someone does in one session.
-#[derive(Default)]
-struct TransientTracks {
-    by_key: HashMap<String, Track>,
-    order: std::collections::VecDeque<String>,
+/// Bounded O(1)-amortized recency cache shared by transient tracks and catalog thumbnails.
+pub(crate) struct BoundedCache<V> {
+    by_key: HashMap<String, (u64, V)>,
+    order: std::collections::VecDeque<(u64, String)>,
+    seq: u64,
+    cap: usize,
+}
+
+impl<V> BoundedCache<V> {
+    pub(crate) fn new(cap: usize) -> Self {
+        Self {
+            by_key: HashMap::new(),
+            order: std::collections::VecDeque::new(),
+            seq: 0,
+            cap,
+        }
+    }
+
+    pub(crate) fn insert(&mut self, key: String, value: V) {
+        self.seq = self.seq.wrapping_add(1);
+        let stamp = self.seq;
+        self.by_key.insert(key.clone(), (stamp, value));
+        self.order.push_back((stamp, key));
+        while self.by_key.len() > self.cap {
+            let Some((old_stamp, old_key)) = self.order.pop_front() else {
+                break;
+            };
+            if self
+                .by_key
+                .get(&old_key)
+                .is_some_and(|(cur, _)| *cur == old_stamp)
+            {
+                self.by_key.remove(&old_key);
+            }
+        }
+        // Prevent stale duplicate queue entries from growing unbounded on hot keys.
+        if self.order.len() > self.cap.saturating_mul(2) {
+            let by_key = &self.by_key;
+            self.order
+                .retain(|(stamp, key)| by_key.get(key).is_some_and(|(cur, _)| cur == stamp));
+        }
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<&V> {
+        self.by_key.get(key).map(|(_, value)| value)
+    }
 }
 
 const MAX_TRANSIENT_TRACKS: usize = 4096;
@@ -229,7 +264,7 @@ impl LibraryService {
             sources_rx: OnceLock::new(),
             session: OnceLock::new(),
             catalog: OnceLock::new(),
-            transient: std::sync::Mutex::new(TransientTracks::default()),
+            transient: std::sync::Mutex::new(BoundedCache::new(MAX_TRANSIENT_TRACKS)),
             artwork_in_flight: Arc::default(),
             photo_sweeps: std::sync::Mutex::default(),
             plugins: OnceLock::new(),
@@ -244,20 +279,12 @@ impl LibraryService {
             return;
         };
         for track in tracks {
-            let key = track.id.key().into_owned();
-            cache.order.retain(|saved| saved != &key);
-            cache.order.push_back(key.clone());
-            cache.by_key.insert(key, track.clone());
-        }
-        while cache.order.len() > MAX_TRANSIENT_TRACKS {
-            if let Some(key) = cache.order.pop_front() {
-                cache.by_key.remove(&key);
-            }
+            cache.insert(track.id.key().into_owned(), track.clone());
         }
     }
 
     pub fn transient_track(&self, key: &str) -> Option<Track> {
-        self.transient.lock().ok()?.by_key.get(key).cloned()
+        self.transient.lock().ok()?.get(key).cloned()
     }
 
     /// Resolve a single key from the active library or transient cache without hitting the network.
@@ -523,21 +550,7 @@ impl LibraryService {
 
     pub async fn stats(&self) -> Result<api::StatsView, ApiError> {
         let source = self.query_source();
-        let own = source.listen_count_key("");
-        let listen_counts = self
-            .db
-            .listen_counts()
-            .await
-            .map_err(db_error)?
-            .into_iter()
-            .filter_map(|(key, count)| {
-                if own.is_empty() {
-                    (!key.starts_with("local:")).then_some((key, count))
-                } else {
-                    key.strip_prefix(&own).map(|uid| (uid.to_owned(), count))
-                }
-            })
-            .collect();
+        let listen_counts = self.db.listen_counts_for(&source).await.map_err(db_error)?;
         let ratings = self.db.server_ratings(&source).await.map_err(db_error)?;
         Ok(api::StatsView {
             listen_counts,
@@ -600,7 +613,13 @@ impl LibraryService {
             if server.service == config::MusicService::AppleMusic
                 && !self.offline().offline_mode()
                 && let Some(token) = server.access_token.clone()
-                && let Some(catalog_id) = key.strip_prefix("applemusic:")
+                && let Some(catalog_id) = match &track.id {
+                    reader::TrackId::Server {
+                        service: config::MusicService::AppleMusic,
+                        item_id,
+                    } if !item_id.is_empty() => Some(item_id.as_str()),
+                    _ => key.strip_prefix("applemusic:").filter(|id| !id.is_empty()),
+                }
             {
                 let bearer_token = server::applemusic::auth::get_bearer_token()
                     .await
@@ -845,12 +864,16 @@ impl QueueMaterializer for LibraryService {
                     .collect())
             }
             QueueContext::Album { id } => {
-                let tracks = self
+                let mut tracks = self
                     .db
                     .album_tracks(&self.query_source(), id)
                     .await
                     .map_err(db_error)?;
                 if !tracks.is_empty() {
+                    self.keep_offline(&mut tracks);
+                    if tracks.is_empty() {
+                        return Err(crate::session::offline_refusal());
+                    }
                     return Ok(tracks);
                 }
                 let catalog = self.catalog_service().map_err(|_| no_such("album"))?;
@@ -858,16 +881,33 @@ impl QueueMaterializer for LibraryService {
             }
             QueueContext::Artist { artist } => {
                 let row = self.artist_row(artist).await?;
-                self.db
+                let mut tracks = self
+                    .db
                     .artist_tracks(&self.query_source(), &row.key, None)
                     .await
-                    .map_err(db_error)
+                    .map_err(db_error)?;
+                if !tracks.is_empty() {
+                    self.keep_offline(&mut tracks);
+                    if tracks.is_empty() {
+                        return Err(crate::session::offline_refusal());
+                    }
+                }
+                Ok(tracks)
             }
-            QueueContext::Genre { name } => self
-                .db
-                .genre_tracks(&self.query_source(), name)
-                .await
-                .map_err(db_error),
+            QueueContext::Genre { name } => {
+                let mut tracks = self
+                    .db
+                    .genre_tracks(&self.query_source(), name)
+                    .await
+                    .map_err(db_error)?;
+                if !tracks.is_empty() {
+                    self.keep_offline(&mut tracks);
+                    if tracks.is_empty() {
+                        return Err(crate::session::offline_refusal());
+                    }
+                }
+                Ok(tracks)
+            }
             QueueContext::Playlist { id } => {
                 let store = self
                     .db
@@ -1895,5 +1935,166 @@ mod tests {
             Some(download)
         );
         assert_eq!(library.audio_file("unknown").await.expect("read"), None);
+    }
+
+    #[tokio::test]
+    async fn offline_mode_materialize_filters_album_artist_and_genre() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("offline_mat.db"))
+            .await
+            .expect("db");
+        let yt = config::Source::Server("yt".into());
+        let mut online_only = remote("online-1");
+        online_only.album_id = "alb-1".into();
+        online_only.artist = "Ada".into();
+        online_only.artists = vec!["Ada".into()];
+        let mut downloaded = remote("dl-1");
+        downloaded.album_id = "alb-1".into();
+        downloaded.artist = "Ada".into();
+        downloaded.artists = vec!["Ada".into()];
+        let mut remote_only_album = remote("online-2");
+        remote_only_album.album_id = "alb-2".into();
+        remote_only_album.artist = "Boris".into();
+        remote_only_album.artists = vec!["Boris".into()];
+
+        database
+            .upsert_albums(
+                &yt,
+                &[
+                    reader::Album {
+                        id: "alb-1".into(),
+                        title: "Mixed".into(),
+                        artist: "Ada".into(),
+                        genre: "Synth".into(),
+                        year: 2024,
+                        cover_path: None,
+                        manual_cover: false,
+                        artist_id: None,
+                        artist_key: None,
+                    },
+                    reader::Album {
+                        id: "alb-2".into(),
+                        title: "OnlineOnly".into(),
+                        artist: "Boris".into(),
+                        genre: "Jazz".into(),
+                        year: 2024,
+                        cover_path: None,
+                        manual_cover: false,
+                        artist_id: None,
+                        artist_key: None,
+                    },
+                ],
+            )
+            .await
+            .expect("albums");
+        database
+            .upsert_tracks(&yt, &[online_only, downloaded, remote_only_album])
+            .await
+            .expect("tracks");
+
+        let dl_file = dir.path().join("dl-1.webm");
+        std::fs::write(&dl_file, b"audio").expect("dl");
+        let offline = crate::OfflineIndex::load(&database).await.expect("index");
+        offline.set_active_source(yt.as_str());
+        offline
+            .set_for(
+                &database,
+                &yt,
+                "dl-1",
+                Some(dl_file.to_string_lossy().into_owned()),
+            )
+            .await
+            .expect("set dl");
+        offline.set_offline_mode(true);
+
+        let library = Arc::new(LibraryService::new(
+            database.clone(),
+            yt.clone(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let mut server = config::MusicServer::new_with_service(
+            "YouTube Music".into(),
+            "https://music.youtube.com".into(),
+            config::MusicService::YtMusic,
+        );
+        server.id = Some("yt".into());
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices {
+                sources: Arc::new(server::sources::Sources {
+                    active: yt.clone(),
+                    server: Some(server),
+                    ..Default::default()
+                }),
+                offline,
+                ..Default::default()
+            },
+        );
+        library.attach_session(session);
+
+        // Mixed album keeps only downloaded track.
+        let alb_tracks = library
+            .materialize(&QueueContext::Album { id: "alb-1".into() })
+            .await
+            .expect("mixed album");
+        assert_eq!(alb_tracks.len(), 1);
+        assert_eq!(alb_tracks[0].id.key(), "dl-1");
+
+        // Online-only album is refused in offline mode.
+        let err = library
+            .materialize(&QueueContext::Album { id: "alb-2".into() })
+            .await
+            .expect_err("online-only album refused");
+        assert_eq!(err.reason, Some(api::ErrorReason::OfflineMode));
+
+        // Artist and genre also filter to offline copies and refuse when none remain.
+        let ada_key = database
+            .artists(&yt)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|a| a.name == "Ada")
+            .unwrap()
+            .key;
+        let boris_key = database
+            .artists(&yt)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|a| a.name == "Boris")
+            .unwrap()
+            .key;
+        let artist_tracks = library
+            .materialize(&QueueContext::Artist { artist: ada_key })
+            .await
+            .expect("ada");
+        assert_eq!(artist_tracks.len(), 1);
+        assert_eq!(artist_tracks[0].id.key(), "dl-1");
+        let err = library
+            .materialize(&QueueContext::Artist { artist: boris_key })
+            .await
+            .expect_err("boris refused");
+        assert_eq!(err.reason, Some(api::ErrorReason::OfflineMode));
+
+        let genre_tracks = library
+            .materialize(&QueueContext::Genre {
+                name: "Synth".into(),
+            })
+            .await
+            .expect("synth");
+        assert_eq!(genre_tracks.len(), 1);
+        assert_eq!(genre_tracks[0].id.key(), "dl-1");
+        let err = library
+            .materialize(&QueueContext::Genre {
+                name: "Jazz".into(),
+            })
+            .await
+            .expect_err("jazz refused");
+        assert_eq!(err.reason, Some(api::ErrorReason::OfflineMode));
     }
 }

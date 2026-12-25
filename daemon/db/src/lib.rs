@@ -228,6 +228,17 @@ pub const MAX_PLUGIN_VALUE_BYTES: usize = 64 * 1024;
 /// The most one plugin's store may hold, keys and values.
 pub const MAX_PLUGIN_STORE_BYTES: usize = 16 * 1024 * 1024;
 
+/// Atomic diff of source/server/folder/device mutations written in one transaction.
+#[derive(Clone, Debug, Default)]
+pub struct SourceChanges {
+    pub save_servers: Vec<config::SavedServer>,
+    pub save_active_server: Option<config::MusicServer>,
+    pub server_folders: Vec<(String, Vec<String>)>,
+    pub active_source: Option<Source>,
+    pub device_id: Option<String>,
+    pub delete_servers: Vec<String>,
+}
+
 /// One track kept from its own stream for offline listening; a download is an `offline_tracks` row instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CachedTrackRow {
@@ -395,6 +406,9 @@ pub trait ReadStore: Send + Sync {
     /// This source's recently-played track keys, newest first (capped).
     async fn recently_played(&self, source: &Source, limit: u32) -> Result<Vec<String>, DbError>;
 
+    /// Total recently-played rows for `source`.
+    async fn recently_played_count(&self, source: &Source) -> Result<u32, DbError>;
+
     async fn listening(
         &self,
         source: &Source,
@@ -413,6 +427,13 @@ pub trait ReadStore: Send + Sync {
         source: &Source,
         limit: u32,
     ) -> Result<Vec<reader::Track>, DbError>;
+
+    /// One window of [`ReadStore::artist_sample_tracks`] with total distinct billed artist count.
+    async fn artist_sample_tracks_page(
+        &self,
+        source: &Source,
+        page: Page,
+    ) -> Result<Listing<reader::Track>, DbError>;
 
     /// The genre with the highest summed play count for a source, if any.
     async fn top_genre(&self, source: &Source) -> Result<Option<String>, DbError>;
@@ -449,6 +470,28 @@ pub trait ReadStore: Send + Sync {
         &self,
         source: &Source,
     ) -> Result<std::collections::HashMap<String, reader::CoverRef>, DbError>;
+
+    /// Scoped subset of [`ReadStore::artist_fallback_covers`] for just the requested artist keys.
+    async fn artist_fallback_covers_for(
+        &self,
+        source: &Source,
+        keys: &[String],
+    ) -> Result<std::collections::HashMap<String, reader::CoverRef>, DbError>;
+
+    /// Whether any album, artist image, playlist, or track cover override references `path`.
+    async fn artwork_path_in_use(&self, path: &str) -> Result<bool, DbError>;
+
+    /// Explicit per-track cover overrides stored on `tracks.cover_path`.
+    async fn track_cover_overrides(
+        &self,
+        source: &Source,
+    ) -> Result<std::collections::HashMap<String, String>, DbError>;
+
+    /// Stored `(file_mtime, file_size)` per local track key in `source`.
+    async fn local_file_stamps(
+        &self,
+        source: &Source,
+    ) -> Result<std::collections::HashMap<String, (i64, i64)>, DbError>;
 
     /// One artist's entry of [`ReadStore::artist_fallback_covers`].
     async fn artist_fallback_cover(
@@ -565,6 +608,12 @@ pub trait ReadStore: Send + Sync {
     /// Every play count, keyed by [`Source::listen_count_key`] over the track's uid.
     async fn listen_counts(&self) -> Result<std::collections::HashMap<String, u64>, DbError>;
 
+    /// One source's play counts, keyed by each track's uid without cross-source collisions.
+    async fn listen_counts_for(
+        &self,
+        source: &Source,
+    ) -> Result<std::collections::HashMap<String, u64>, DbError>;
+
     /// Every played track of `source`, most played first.
     async fn play_history(&self, source: &Source) -> Result<Vec<PlayRecord>, DbError>;
 
@@ -582,6 +631,9 @@ pub trait ReadStore: Send + Sync {
 
     /// Every downloaded copy, item id to file path.
     async fn offline_tracks(&self) -> Result<std::collections::HashMap<String, String>, DbError>;
+
+    /// Every downloaded copy as `(source, item_id, path)`.
+    async fn offline_tracks_scoped(&self) -> Result<Vec<(String, String, String)>, DbError>;
 
     /// Every cached copy, least recently played first.
     async fn offline_cache(&self) -> Result<Vec<CachedTrackRow>, DbError>;
@@ -611,6 +663,9 @@ pub trait Storage: ReadStore {
 
     /// Forget a server and everything it left behind.
     async fn delete_server(&self, id: &str) -> Result<(), DbError>;
+
+    /// Apply a batch of source/server/folder/device mutations in one atomic transaction.
+    async fn persist_source_changes(&self, changes: &SourceChanges) -> Result<(), DbError>;
 
     async fn set_active_source(&self, source: &Source) -> Result<(), DbError>;
 
@@ -705,6 +760,14 @@ pub trait Storage: ReadStore {
         album_id: &str,
         cover_path: &str,
     ) -> Result<bool, DbError>;
+
+    /// Rename one playlist without touching its cover_path or image_tag.
+    async fn rename_playlist(
+        &self,
+        source: &Source,
+        pl_id: &str,
+        name: &str,
+    ) -> Result<(), DbError>;
 
     /// Upsert one playlist's metadata (name/cover/image_tag), keeping membership.
     async fn upsert_playlist_meta(
@@ -804,6 +867,12 @@ pub trait Storage: ReadStore {
         source: &Source,
     ) -> Result<std::collections::HashMap<String, i64>, DbError>;
 
+    /// kopuz's own play counts and stored `last_played_at` timestamps per track key.
+    async fn local_play_records(
+        &self,
+        source: &Source,
+    ) -> Result<Vec<(String, i64, Option<i64>)>, DbError>;
+
     /// Replace everything `source`'s server reported, as a sync does. `fetched_at` is when
     /// the report was read, in unix seconds; a rating set since stays. `local_plays` is
     /// [`Self::local_play_counts`] as of that read: the report holds plays up to it, so
@@ -837,14 +906,58 @@ pub trait Storage: ReadStore {
     /// Register (`Some`) or forget (`None`) one track's downloaded copy.
     async fn set_offline_track(&self, id: &str, path: Option<&str>) -> Result<(), DbError>;
 
-    /// Register a cached copy, replacing one already kept under its key.
+    /// Register (`Some`) or forget (`None`) one track's downloaded copy scoped to `source`.
+    async fn set_offline_track_for(
+        &self,
+        source: &Source,
+        id: &str,
+        path: Option<&str>,
+    ) -> Result<(), DbError>;
+
+    /// Recompute `artist_pk` for albums without an explicit `artist_id` once track credits are stored.
+    async fn finalize_album_artists(
+        &self,
+        source: &Source,
+        albums: &[reader::Album],
+    ) -> Result<(), DbError>;
+
+    /// Forget every downloaded copy belonging to `source`.
+    async fn purge_offline_tracks(&self, source: &Source) -> Result<(), DbError>;
+
+    /// Atomically delete offline_track registrations for `id` in `source` (and optionally legacy `''`).
+    async fn delete_offline_track_entries(
+        &self,
+        source: &Source,
+        id: &str,
+        include_legacy: bool,
+    ) -> Result<(), DbError>;
+
+    /// Register a cached copy, replacing one already kept under its `(source, track_key)`.
     async fn put_offline_cache(&self, row: &CachedTrackRow) -> Result<(), DbError>;
 
     /// Stamp a cached copy as played at `at`, Unix seconds.
     async fn touch_offline_cache(&self, track_key: &str, at: i64) -> Result<(), DbError>;
 
+    /// Stamp a source-scoped cached copy as played at `at`, Unix seconds.
+    async fn touch_offline_cache_for(
+        &self,
+        source: &str,
+        track_key: &str,
+        at: i64,
+    ) -> Result<(), DbError>;
+
     /// Forget these cached copies; their files are the caller's.
     async fn remove_offline_cache(&self, track_keys: &[String]) -> Result<(), DbError>;
+
+    /// Forget these `(source, track_key)` cached copies; their files are the caller's.
+    async fn remove_offline_cache_for(&self, keys: &[(String, String)]) -> Result<(), DbError>;
+
+    /// Persist `(mtime, size)` stamps for local tracks so rescans can skip unchanged files.
+    async fn set_local_file_stamps(
+        &self,
+        source: &Source,
+        stamps: &[(String, i64, i64)],
+    ) -> Result<(), DbError>;
 
     /// What `plugin_id` kept under `key`; reading it counts as a use.
     async fn plugin_store_get(

@@ -27,22 +27,16 @@ pub struct CoreArgs {
     pub offline: bool,
 }
 
-/// Everything a running daemon owns. The services are public because a host
-/// that runs the core in-process still reaches some of them directly.
+/// Everything a running daemon owns.
 pub struct Core {
     pub api: Arc<LocalApi>,
     pub session: SessionHandle,
     pub artwork: Arc<crate::ArtworkService>,
     pub db: db::Db,
-    pub settings: config::Settings,
-    /// The authority on the running settings, as opposed to the `settings` snapshot above.
+    /// The authority on the running settings.
     pub config_service: Arc<ConfigService>,
-    pub library: Arc<LibraryService>,
-    pub jobs: Arc<JobRunner>,
-    pub favorites: Arc<FavoritesService>,
-    pub scrobbler: Arc<crate::Scrobbler>,
-    pub station_registry: Arc<radio::registry::StationRegistry>,
     pub spotify: Arc<crate::SpotifySink>,
+    plugin_tasks: Vec<tokio::task::JoinHandle<()>>,
     _lease: crate::DatabaseLease,
 }
 
@@ -414,9 +408,11 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     )));
     // Only now, so nothing a plugin hears before it can reach kopuz is lost to an integration
     // opened without the bridge.
-    crate::plugin_listeners::spawn(&session, Arc::clone(&plugin_integrations));
-    crate::plugin_audio::spawn(session.audio_meter(), Arc::clone(&plugin_integrations));
-    crate::plugin_ticks::spawn(Arc::clone(&plugin_integrations));
+    let plugin_tasks = vec![
+        crate::plugin_listeners::spawn(&session, Arc::clone(&plugin_integrations)),
+        crate::plugin_audio::spawn(session.audio_meter(), Arc::clone(&plugin_integrations)),
+        crate::plugin_ticks::spawn(Arc::clone(&plugin_integrations)),
+    ];
     crate::log_collector::spawn(config_service.clone(), session.settings_watch());
     #[cfg(target_os = "android")]
     crate::android_auto::spawn(api.clone());
@@ -426,14 +422,9 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
         session,
         artwork,
         db: database,
-        settings,
         config_service,
-        library,
-        jobs,
-        favorites,
-        scrobbler,
-        station_registry,
         spotify,
+        plugin_tasks,
         _lease: lease,
     })
 }
@@ -494,6 +485,9 @@ pub async fn flush_playback_state(session: &SessionHandle, database: &db::Db) {
 
 /// Flush what the core owns. Callers that bound a socket unlink it themselves.
 pub async fn shutdown(core: Core) {
+    for task in &core.plugin_tasks {
+        task.abort();
+    }
     flush_playback_state(&core.session, &core.db).await;
     core.session.persist_now().await;
     core.spotify.close().await;

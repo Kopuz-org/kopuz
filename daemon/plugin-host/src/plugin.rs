@@ -1,7 +1,9 @@
 //! One loaded plugin: its manifest, its code, and fresh instances of it.
 
 use std::borrow::Cow;
-use std::sync::{Arc, OnceLock};
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use tokio::sync::OnceCell;
 use wasmtime::component::{Component, HasSelf, Linker};
@@ -61,7 +63,6 @@ impl std::fmt::Debug for Plugin {
 
 pub(crate) enum Source {
     Current(SourcePlugin),
-    Legacy(crate::legacy::LegacySource),
     V01(crate::v01::SourcePlugin),
 }
 
@@ -74,16 +75,6 @@ fn built_for_v01(component: &Component) -> bool {
     component
         .get_export_index(None, crate::v01::SOURCE)
         .is_some()
-}
-
-fn legacy_uploads(component: &Component) -> bool {
-    let Some(source) = component.get_export_index(None, "kopuz:plugin/source@0.2.0") else {
-        return false;
-    };
-    let has = |method| component.get_export_index(Some(&source), method).is_some();
-    has("[method]session.upload-track")
-        && !has("[method]session.upload-album")
-        && !has("[method]session.upload-targets")
 }
 
 struct Runtime {
@@ -125,8 +116,104 @@ fn runtime() -> Result<&'static Runtime, PluginError> {
         .map_err(|error| PluginError::Runtime(error.clone()))
 }
 
+fn engine_compat_hex(engine: &Engine) -> String {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    engine.precompile_compatibility_hash().hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn wasm_cache_dir() -> Option<PathBuf> {
+    let dir = if let Some(explicit) = std::env::var_os("KOPUZ_PLUGIN_CACHE_DIR") {
+        PathBuf::from(explicit)
+    } else if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+        PathBuf::from(xdg).join("kopuz").join("wasm-cache")
+    } else if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        PathBuf::from(home)
+            .join(".cache")
+            .join("kopuz")
+            .join("wasm-cache")
+    } else if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        PathBuf::from(local).join("kopuz").join("wasm-cache")
+    } else {
+        return None;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if std::fs::create_dir_all(&dir).is_err() {
+            return None;
+        }
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        // Only trust a user-private directory before deserializing precompiled machine code.
+        let Ok(meta) = std::fs::symlink_metadata(&dir) else {
+            return None;
+        };
+        if !meta.is_dir() || (meta.permissions().mode() & 0o077) != 0 {
+            return None;
+        }
+    }
+    #[cfg(not(unix))]
+    if std::fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    Some(dir)
+}
+
 fn compile(engine: &Engine, wasm: &[u8]) -> Result<Component, PluginError> {
-    Component::new(engine, wasm).map_err(|error| PluginError::Invalid(format!("{error:#}")))
+    let cache_path = wasm_cache_dir().map(|dir| {
+        let sha = crate::market::sha256_hex(wasm);
+        let compat = engine_compat_hex(engine);
+        dir.join(format!("{sha}-{compat}.cwasm"))
+    });
+    if let Some(ref path) = cache_path
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        // SAFETY: `path` lives inside a user-private 0o700 directory written atomically by
+        // this binary, and its filename embeds both the WASM SHA-256 and Wasmtime's
+        // `precompile_compatibility_hash`.
+        match unsafe { Component::deserialize(engine, &bytes) } {
+            Ok(component) => return Ok(component),
+            Err(error) => {
+                tracing::debug!(path = %path.display(), %error, "discarding stale wasm cache entry");
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    let component =
+        Component::new(engine, wasm).map_err(|error| PluginError::Invalid(format!("{error:#}")))?;
+    if let Some(ref path) = cache_path
+        && let Ok(bytes) = component.serialize()
+    {
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let pid = std::process::id();
+        for _ in 0..16 {
+            let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp = path.with_extension(format!("cwasm.tmp.{pid}.{seq}"));
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                opts.mode(0o600);
+            }
+            match opts.open(&tmp) {
+                Ok(mut file) => {
+                    let wrote = file.write_all(&bytes).and_then(|()| file.flush());
+                    drop(file);
+                    if wrote.is_err() || std::fs::rename(&tmp, path).is_err() {
+                        let _ = std::fs::remove_file(&tmp);
+                    }
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => break,
+            }
+        }
+    }
+    Ok(component)
 }
 
 const EPOCH_TICK: std::time::Duration = std::time::Duration::from_millis(10);
@@ -139,16 +226,73 @@ const STARTUP_LIMIT: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_secs(60)
 };
 
-/// Plugin code yields every tick, so one spinning in a loop costs CPU, not a
-/// runtime worker.
+struct EpochState {
+    active: Mutex<usize>,
+    wake: Condvar,
+}
+
+fn epoch_state() -> &'static EpochState {
+    static STATE: OnceLock<EpochState> = OnceLock::new();
+    STATE.get_or_init(|| EpochState {
+        active: Mutex::new(0),
+        wake: Condvar::new(),
+    })
+}
+
+/// Keeps the epoch ticker awake while at least one WASM call or instantiation is running;
+/// when zero guards exist the ticker thread parks with zero CPU wakeups.
+pub(crate) struct EpochGuard;
+
+pub(crate) fn enter_epoch() -> EpochGuard {
+    let state = epoch_state();
+    let mut count = state
+        .active
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *count += 1;
+    if *count == 1 {
+        state.wake.notify_one();
+    }
+    EpochGuard
+}
+
+impl Drop for EpochGuard {
+    fn drop(&mut self) {
+        let state = epoch_state();
+        let mut count = state
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *count = count.saturating_sub(1);
+    }
+}
+
+/// Plugin code yields every tick while active, and parks completely when idle.
 fn tick(engine: &Engine) {
     let engine = engine.clone();
     let spawned = std::thread::Builder::new()
         .name("plugin-epoch".into())
         .spawn(move || {
+            let state = epoch_state();
+            let mut count = state
+                .active
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             loop {
-                std::thread::sleep(EPOCH_TICK);
-                engine.increment_epoch();
+                while *count == 0 {
+                    count = state
+                        .wake
+                        .wait(count)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                }
+                let (next, _) = state
+                    .wake
+                    .wait_timeout(count, EPOCH_TICK)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                count = next;
+                if *count > 0 {
+                    engine.increment_epoch();
+                }
             }
         });
     if let Err(error) = spawned {
@@ -228,6 +372,7 @@ impl Plugin {
     ) -> Result<Instance, PluginError> {
         let component = self.component().await?;
         let runtime = runtime()?;
+        let _epoch = enter_epoch();
         let mut store = self.store(runtime, server_url, folders);
         let started = self
             .starting("instantiating", async {
@@ -239,14 +384,6 @@ impl Plugin {
                     )
                     .await
                     .map(Source::V01)
-                } else if legacy_uploads(component) {
-                    crate::legacy::LegacySource::instantiate_async(
-                        &mut store,
-                        component,
-                        &runtime.linker,
-                    )
-                    .await
-                    .map(Source::Legacy)
                 } else {
                     SourcePlugin::instantiate_async(&mut store, component, &runtime.linker)
                         .await
@@ -272,7 +409,9 @@ impl Plugin {
         }
         let component = self.component().await?;
         let runtime = runtime()?;
+        let _epoch = enter_epoch();
         let mut store = self.store(runtime, server_url, &[]);
+        store.data_mut().set_integration_limits();
         if let Some(bridge) = bridge {
             store.data_mut().bridge_to(bridge);
         }
@@ -329,17 +468,12 @@ impl Plugin {
             .instantiate(&connection.url, &connection.folders)
             .await
             .map_err(PluginError::into_source_error)?;
+        let _epoch = enter_epoch();
         instance.store.data_mut().allow_sign_in(browser);
         let guest = self.guest_connection(&connection);
         let login = async {
             match &instance.bindings {
                 Source::Current(source) => {
-                    source
-                        .kopuz_plugin_source()
-                        .call_login(&mut instance.store, &guest, username, password)
-                        .await
-                }
-                Source::Legacy(source) => {
                     source
                         .kopuz_plugin_source()
                         .call_login(&mut instance.store, &guest, username, password)
@@ -411,7 +545,7 @@ mod tests {
         let component = plugin.component().await.unwrap();
         let v01 = built_for_v01(component);
         assert_eq!(v01, plugin.manifest().api == "0.1");
-        let older = v01 || legacy_uploads(component);
+        let older = v01;
         let session = crate::Session::new(plugin, connection);
         let targets = session.upload_targets().await.unwrap().unwrap();
         if older {

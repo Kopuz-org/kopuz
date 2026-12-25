@@ -584,9 +584,19 @@ impl HubJamService {
                 return;
             }
 
+            let started = std::time::Instant::now();
             match self.connect_once(&room_id).await {
                 Ok(()) => {
-                    backoff = Duration::from_secs(2);
+                    self.with_state(|s| {
+                        s.connected = false;
+                        s.outbound = None;
+                    });
+                    self.session.invalidate(Table::Hub);
+                    if started.elapsed() >= Duration::from_secs(30) {
+                        backoff = Duration::from_secs(2);
+                    }
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(Duration::from_secs(20));
                 }
                 Err(error) => {
                     tracing::debug!(%error, "JamStream disconnected");
@@ -750,7 +760,7 @@ impl HubJamService {
         if needs_load {
             match self.resolve_jam_track(track).await {
                 Some(key) => {
-                    if self
+                    if let Err(error) = self
                         .session
                         .set_queue(SetQueueRequest {
                             mode: QueueMode::Replace,
@@ -759,12 +769,14 @@ impl HubJamService {
                             shuffle: None,
                         })
                         .await
-                        .is_ok()
                     {
-                        self.with_state(|state| {
-                            state.loaded_entry_id = Some(track.entry_id.clone());
-                        });
+                        self.with_state(|state| state.last_error = Some(error.message));
+                        self.session.invalidate(Table::Hub);
+                        return;
                     }
+                    self.with_state(|state| {
+                        state.loaded_entry_id = Some(track.entry_id.clone());
+                    });
                 }
                 None => {
                     let msg = format!(
@@ -935,29 +947,38 @@ fn pick_best_track(candidates: &[api::TrackInfo], target: &JamTrackInfo) -> Opti
     let want_artist = target.artist.trim().to_ascii_lowercase();
     candidates
         .iter()
-        .max_by_key(|track| {
-            let mut score = 0i32;
+        .filter_map(|track| {
+            let mut text_score = 0i32;
             let title = track.title.trim().to_ascii_lowercase();
             let artist = track.artist.trim().to_ascii_lowercase();
-            if !want_title.is_empty() && title == want_title {
-                score += 4;
-            } else if !want_title.is_empty() && title.contains(&want_title) {
-                score += 2;
+            if !want_title.is_empty() && !title.is_empty() {
+                if title == want_title {
+                    text_score += 4;
+                } else if title.contains(&want_title) {
+                    text_score += 2;
+                }
             }
-            if !want_artist.is_empty() && artist == want_artist {
-                score += 4;
-            } else if !want_artist.is_empty() && artist.contains(&want_artist) {
-                score += 2;
+            if !want_artist.is_empty() && !artist.is_empty() {
+                if artist == want_artist {
+                    text_score += 4;
+                } else if artist.contains(&want_artist) {
+                    text_score += 2;
+                }
             }
+            if text_score == 0 {
+                return None;
+            }
+            let mut score = text_score;
             if target.duration_ms > 0
                 && let Some(dur) = track.duration_ms
                 && dur.abs_diff(target.duration_ms) <= 5_000
             {
                 score += 2;
             }
-            score
+            Some((track.key.clone(), score))
         })
-        .map(|track| track.key.clone())
+        .max_by_key(|(_, score)| *score)
+        .map(|(key, _)| key)
 }
 
 #[cfg(test)]
@@ -968,7 +989,7 @@ mod tests {
     use hub_proto::tonic::transport::Server;
     use hub_proto::tonic::{Request, Response, Status, Streaming};
     use hub_proto::v1::jam_service_server::{JamService, JamServiceServer};
-    use hub_proto::v1::{GetRoomRequest, JamClockPong, JamServerFrame, LeaveRoomResponse};
+    use hub_proto::v1::{JamClockPong, JamServerFrame, LeaveRoomResponse};
     use tokio::net::TcpListener;
     use tokio::sync::Mutex as AsyncMutex;
     use tokio_stream::Stream;
@@ -1086,13 +1107,6 @@ mod tests {
             Ok(Response::new(LeaveRoomResponse {}))
         }
 
-        async fn get_room(
-            &self,
-            _request: Request<GetRoomRequest>,
-        ) -> Result<Response<JamRoom>, Status> {
-            Ok(Response::new(Self::sample_room()))
-        }
-
         async fn jam_stream(
             &self,
             request: Request<Streaming<JamClientFrame>>,
@@ -1181,7 +1195,6 @@ mod tests {
                 c.hub.user_id = "user-42".into();
                 c.hub.device_id = "device-local".into();
                 c.hub.device_public_key = "cHVibGlj".into();
-                c.hub.device_secret_key = "c2VjcmV0".into();
                 c.hub.url = url.clone();
             })
             .await
@@ -1291,5 +1304,29 @@ mod tests {
                 .code,
             ErrorCode::Unsupported
         );
+    }
+
+    #[test]
+    fn pick_best_track_rejects_unrelated_candidates() {
+        let unrelated = api::TrackInfo {
+            key: "wrong".into(),
+            title: "Completely Different".into(),
+            artist: "Nobody".into(),
+            duration_ms: Some(180_000),
+            ..Default::default()
+        };
+        let target = JamTrackInfo {
+            entry_id: "e1".into(),
+            title: "Target Song".into(),
+            artist: "Target Artist".into(),
+            album: String::new(),
+            duration_ms: 180_000,
+            musicbrainz_recording_id: String::new(),
+            isrc: String::new(),
+            source_hints: Vec::new(),
+            added_by_user_id: String::new(),
+            added_by_name: String::new(),
+        };
+        assert_eq!(pick_best_track(&[unrelated], &target), None);
     }
 }

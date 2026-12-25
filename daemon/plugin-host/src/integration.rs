@@ -150,6 +150,7 @@ impl Integration {
         let mut instance = plugin
             .instantiate_integration(&server_url, self.bridge.clone())
             .await?;
+        let _epoch = crate::plugin::enter_epoch();
         let settings: Vec<wit::Setting> = self
             .settings
             .iter()
@@ -181,6 +182,7 @@ impl Integration {
     /// Put each remembered control back. A plugin that refuses one, such as a
     /// device that is gone, is logged and the value kept for the next open.
     async fn replay(&self, live: &mut Live) -> Result<(), PluginError> {
+        let _epoch = crate::plugin::enter_epoch();
         let setpoints = self
             .restore
             .read()
@@ -218,6 +220,45 @@ impl Integration {
     }
 }
 
+/// Run `call` within `limit`, pausing the countdown only while the guest is
+/// actively blocked inside `browser::Host::sign_in` (bounded by `SIGN_IN_LIMIT`).
+async fn run_with_sign_in_pause<T, F>(
+    limit: Duration,
+    in_sign_in: Arc<AtomicBool>,
+    sign_in_changed: Arc<tokio::sync::Notify>,
+    call: F,
+) -> Result<T, ()>
+where
+    F: std::future::Future<Output = T>,
+{
+    tokio::pin!(call);
+    let mut remaining = limit;
+    let mut sign_in_remaining = crate::host::SIGN_IN_LIMIT.saturating_add(Duration::from_secs(5));
+    loop {
+        if in_sign_in.load(Ordering::Acquire) {
+            let started = tokio::time::Instant::now();
+            tokio::select! {
+                biased;
+                value = &mut call => return Ok(value),
+                _ = sign_in_changed.notified() => {
+                    sign_in_remaining = sign_in_remaining.saturating_sub(started.elapsed());
+                }
+                _ = tokio::time::sleep(sign_in_remaining) => return Err(()),
+            }
+        } else {
+            let started = tokio::time::Instant::now();
+            tokio::select! {
+                biased;
+                value = &mut call => return Ok(value),
+                _ = sign_in_changed.notified() => {
+                    remaining = remaining.saturating_sub(started.elapsed());
+                }
+                _ = tokio::time::sleep(remaining) => return Err(()),
+            }
+        }
+    }
+}
+
 /// One method per instance call. The instance is taken out of `live` for the
 /// call and put back only once it returns: one that trapped, timed out or was
 /// dropped mid-call goes with it, since its memory may be half-written and a
@@ -246,22 +287,29 @@ macro_rules! calls {
                         return Err(PluginError::Runtime("the integration was closed".into()));
                     }
                     let browser = if false $( || $signs )? { self.browser.clone() } else { None };
-                    let limit = match browser {
-                        Some(_) => CALL_LIMIT.saturating_add(crate::host::SIGN_IN_LIMIT),
-                        None => CALL_LIMIT $( .min($limit) )?,
-                    };
+                    let limit = CALL_LIMIT $( .min($limit) )?;
+                    let (in_sign_in, sign_in_changed) = live.instance.store.data().sign_in_signals();
                     live.instance.store.data_mut().allow_sign_in(browser);
+                    let _epoch = crate::plugin::enter_epoch();
                     let guest = live.instance.bindings.kopuz_plugin_integration().instance();
                     let call = guest.$call(&mut live.instance.store, live.handle, $( $pass ),*);
-                    let answer = tokio::time::timeout(limit, call).await;
+                    let answer = run_with_sign_in_pause(
+                        limit,
+                        in_sign_in,
+                        sign_in_changed,
+                        call,
+                    )
+                    .await;
                     live.instance.store.data_mut().allow_sign_in(None);
                     match answer {
                         Ok(Ok(value)) => {
-                            *held = Some(live);
+                            if Arc::ptr_eq(&live.plugin, &self.plugin()) && !self.is_closed() {
+                                *held = Some(live);
+                            }
                             Ok(value)
                         }
                         Ok(Err(error)) => Err(live.plugin.trapped(error)),
-                        Err(_) => {
+                        Err(()) => {
                             tracing::error!(plugin = %live.plugin.id(), "integration call timed out");
                             Err(PluginError::TimedOut)
                         }

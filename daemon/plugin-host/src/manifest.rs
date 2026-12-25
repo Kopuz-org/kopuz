@@ -440,7 +440,9 @@ pub enum ManifestError {
     NoServerField(String),
     #[error("the integration's choice field `{0}` has no options")]
     NoOptions(String),
-    #[error("the id `{0}` may only hold letters, digits, `-`, `_` and `.`, and not start with `.`")]
+    #[error(
+        "the id `{0}` must be 1..=64 lowercase ASCII letters, digits, `-` or `_`, not starting with `-` or `_`"
+    )]
     BadId(String),
     #[error("an integration field has a blank key or label")]
     BlankField,
@@ -484,6 +486,20 @@ pub enum ManifestError {
     BlankPanel(String),
 }
 
+/// Maximum length of a plugin identifier.
+pub const MAX_ID_LEN: usize = 64;
+
+/// Shared plugin identifier validator used by manifest parsing, marketplace
+/// listings, and install directory naming so every valid manifest installs cleanly.
+pub fn is_valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_LEN
+        && !id.starts_with(['-', '_'])
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, ManifestError> {
         let manifest: Manifest = toml::from_str(text)?;
@@ -491,12 +507,7 @@ impl Manifest {
             return Err(ManifestError::MissingId);
         }
         // The id names the plugin's directory and keys its answers in the database.
-        if manifest.id.starts_with('.')
-            || !manifest
-                .id
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character))
-        {
+        if !is_valid_id(&manifest.id) {
             return Err(ManifestError::BadId(manifest.id));
         }
         if !SUPPORTED_API.contains(&manifest.api.as_str()) {
@@ -531,7 +542,7 @@ impl Manifest {
                     .permissions
                     .network
                     .iter()
-                    .any(|host| host == "$server")
+                    .any(|host| host.trim() == SERVER_HOST)
             {
                 return Err(ManifestError::NoServer);
             }
@@ -680,7 +691,7 @@ impl Integration {
 }
 
 /// The one `$` entry a network list may hold.
-const SERVER_HOST: &str = "$server";
+pub(crate) const SERVER_HOST: &str = "$server";
 
 /// `$server` names the configured server, whatever its address. A host the
 /// manifest lists is checked where it resolves; an address is not resolved, so
@@ -728,12 +739,14 @@ impl Permissions {
                 .trim()
                 .trim_start_matches('[')
                 .trim_end_matches(']')
+                .trim_end_matches('.')
                 .to_ascii_lowercase();
             if pattern == "$server" {
                 return server_host.is_some_and(|server| {
                     server
                         .trim_start_matches('[')
                         .trim_end_matches(']')
+                        .trim_end_matches('.')
                         .eq_ignore_ascii_case(&host)
                 });
             }
@@ -1197,7 +1210,18 @@ mod tests {
 
     #[test]
     fn an_id_that_could_name_another_path_is_refused() {
-        for id in ["../up", "a/b", ".hidden", "with space"] {
+        let overlong = "a".repeat(MAX_ID_LEN + 1);
+        for id in [
+            "../up",
+            "a/b",
+            ".hidden",
+            "with space",
+            "com.example.foo",
+            "LastFM",
+            "-leading",
+            "_leading",
+            overlong.as_str(),
+        ] {
             let text = integration_with("", "key = \"note\"\nlabel = \"Note\"")
                 .replace("id = \"lights\"", &format!("id = \"{id}\""));
             assert!(
@@ -1205,5 +1229,13 @@ mod tests {
                 "{id}"
             );
         }
+        // Whitespace-padded "$server" must still trigger NoServer.
+        let padded_server = integration_with("", "key = \"note\"\nlabel = \"Note\"")
+            .replace("server = \"url\"\n", "")
+            .replace("\"$server\"", "\" $server \"");
+        assert!(matches!(
+            Manifest::parse(&padded_server),
+            Err(ManifestError::NoServer)
+        ));
     }
 }

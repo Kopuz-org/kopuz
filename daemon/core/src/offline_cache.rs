@@ -3,14 +3,17 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use api::ApiError;
 use server::playback_ref::ResolvedStreamRef;
 use server::stream::stream_buffer::{Captured, CompleteSink};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast, watch};
+
+type CacheKey = (String, String);
 
 /// How long a prefetch may take before it is given up.
 const PREFETCH_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -49,9 +52,9 @@ pub struct CachedCopy {
 }
 
 impl CachedCopy {
-    fn of(row: db::CachedTrackRow) -> (String, Self) {
+    fn of(row: db::CachedTrackRow) -> (CacheKey, Self) {
         (
-            row.track_key,
+            (row.source.clone(), row.track_key),
             Self {
                 source: row.source,
                 path: PathBuf::from(row.path),
@@ -89,6 +92,14 @@ pub struct PrefetchRequest {
 #[async_trait::async_trait]
 pub trait Fetch: Send + Sync {
     async fn fetch(&self, request: &PrefetchRequest) -> Result<Captured, String>;
+
+    async fn fetch_cancellable(
+        &self,
+        request: &PrefetchRequest,
+        _cancel: Arc<AtomicBool>,
+    ) -> Result<Captured, String> {
+        self.fetch(request).await
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,18 +117,25 @@ impl Limits {
     }
 }
 
+struct ActivePrefetch {
+    key: CacheKey,
+    cancel: Arc<AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
 struct Inner {
     /// `None` keeps nothing, as a session built without a home for its cache has.
     dir: Option<PathBuf>,
     db: Option<db::Db>,
     runtime: Option<tokio::runtime::Handle>,
-    entries: RwLock<HashMap<String, CachedCopy>>,
+    entries: RwLock<HashMap<CacheKey, CachedCopy>>,
+    active_source: RwLock<Option<String>>,
     limits: RwLock<Limits>,
     /// Songs a stream or a prefetch is filling a copy of now, so none is fetched twice.
-    filling: Mutex<HashSet<String>>,
+    filling: Mutex<HashSet<CacheKey>>,
     /// How many of those are the playing song's own stream, which a prefetch waits out.
     foreground: watch::Sender<usize>,
-    prefetch: Mutex<Option<(String, tokio::task::JoinHandle<()>)>>,
+    prefetch: Mutex<Option<ActivePrefetch>>,
     fetcher: Arc<dyn Fetch>,
     /// Held across a row write and the map update that follows it.
     writer: tokio::sync::Mutex<()>,
@@ -133,6 +151,7 @@ impl Default for Inner {
             db: None,
             runtime: None,
             entries: RwLock::default(),
+            active_source: RwLock::default(),
             limits: RwLock::new(Limits::of(&config::Settings::default())),
             filling: Mutex::default(),
             foreground: watch::channel(0).0,
@@ -153,13 +172,13 @@ pub struct OfflineCache {
 /// Keeps a song marked as filling until it is stored or given up.
 struct Filling {
     cache: OfflineCache,
-    item_id: String,
+    key: CacheKey,
     foreground: bool,
 }
 
 impl Drop for Filling {
     fn drop(&mut self) {
-        lock(&self.cache.inner.filling).remove(&self.item_id);
+        lock(&self.cache.inner.filling).remove(&self.key);
         if self.foreground {
             self.cache
                 .inner
@@ -173,9 +192,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn file_name(item_id: &str, extension: &str) -> String {
+fn file_name(source_id: &str, item_id: &str, extension: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(source_id.as_bytes());
+    hasher.update([0]);
+    hasher.update(item_id.as_bytes());
     let mut name = String::with_capacity(72);
-    for byte in Sha256::digest(item_id.as_bytes()) {
+    for byte in hasher.finalize() {
         let _ = write!(name, "{byte:02x}");
     }
     name.push('.');
@@ -199,25 +222,32 @@ impl OfflineCache {
         settings: &config::Settings,
         fetcher: Arc<dyn Fetch>,
     ) -> Result<Self, db::DbError> {
-        let mut entries = HashMap::new();
-        let mut gone = Vec::new();
-        for row in db.offline_cache().await? {
-            let (key, copy) = CachedCopy::of(row);
-            match copy.path.is_file() {
-                true => {
-                    entries.insert(key, copy);
+        let rows = db.offline_cache().await?;
+        let dir_for_scan = dir.clone();
+        let (entries, gone) = tokio::task::spawn_blocking(move || {
+            let mut entries = HashMap::new();
+            let mut gone = Vec::new();
+            for row in rows {
+                let (key, copy) = CachedCopy::of(row);
+                match copy.path.is_file() {
+                    true => {
+                        entries.insert(key, copy);
+                    }
+                    false => gone.push(key),
                 }
-                false => gone.push(key),
             }
-        }
+            sweep_strays(&dir_for_scan, &entries);
+            (entries, gone)
+        })
+        .await
+        .unwrap_or_default();
         if !gone.is_empty() {
-            db.remove_offline_cache(&gone).await?;
+            db.remove_offline_cache_for(&gone).await?;
             tracing::info!(
                 count = gone.len(),
                 "forgot cached songs whose files are gone"
             );
         }
-        sweep_strays(&dir, &entries);
         let cache = Self {
             inner: Arc::new(Inner {
                 dir: Some(dir),
@@ -233,18 +263,46 @@ impl OfflineCache {
         Ok(cache)
     }
 
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<String, CachedCopy>> {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<CacheKey, CachedCopy>> {
         self.inner
             .entries
             .read()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<String, CachedCopy>> {
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<CacheKey, CachedCopy>> {
         self.inner
             .entries
             .write()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_active_source(&self, source: &str) {
+        *self
+            .inner
+            .active_source
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(source.to_string());
+    }
+
+    fn active_source(&self) -> Option<String> {
+        self.inner
+            .active_source
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn resolve_key(
+        entries: &HashMap<CacheKey, CachedCopy>,
+        source: Option<&str>,
+        item_id: &str,
+    ) -> Option<CacheKey> {
+        if let Some(src) = source {
+            let key = (src.to_string(), item_id.to_string());
+            return entries.contains_key(&key).then_some(key);
+        }
+        entries.keys().find(|(_, id)| id == item_id).cloned()
     }
 
     fn limits(&self) -> Limits {
@@ -301,19 +359,38 @@ impl OfflineCache {
     }
 
     pub fn contains(&self, item_id: &str) -> bool {
-        self.read().contains_key(item_id)
+        let active = self.active_source();
+        Self::resolve_key(&self.read(), active.as_deref(), item_id).is_some()
     }
 
-    /// The cached file of `item_id` if it is still there; one that is gone is forgotten.
+    pub fn contains_for(&self, source_id: &str, item_id: &str) -> bool {
+        Self::resolve_key(&self.read(), Some(source_id), item_id).is_some()
+    }
+
+    /// The cached file of `item_id` in the active source if it is still there; one that is gone is forgotten.
     pub fn path(&self, item_id: &str) -> Option<PathBuf> {
-        let path = self.read().get(item_id)?.path.clone();
+        let active = self.active_source();
+        self.path_matching(active.as_deref(), item_id)
+    }
+
+    /// The cached file of `(source_id, item_id)` if it is still there.
+    pub fn path_for(&self, source_id: &str, item_id: &str) -> Option<PathBuf> {
+        self.path_matching(Some(source_id), item_id)
+    }
+
+    fn path_matching(&self, source: Option<&str>, item_id: &str) -> Option<PathBuf> {
+        let (key, path) = {
+            let entries = self.read();
+            let key = Self::resolve_key(&entries, source, item_id)?;
+            let path = entries.get(&key)?.path.clone();
+            (key, path)
+        };
         if path.is_file() {
             return Some(path);
         }
         if let Some(runtime) = self.inner.runtime.clone() {
             let cache = self.clone();
-            let item_id = item_id.to_string();
-            runtime.spawn(async move { cache.forget(&[item_id]).await });
+            runtime.spawn(async move { cache.forget(&[key]).await });
         }
         None
     }
@@ -324,23 +401,30 @@ impl OfflineCache {
     }
 
     fn played_at(&self, item_id: &str, at: i64) {
-        match self.write().get_mut(item_id) {
-            Some(copy) => copy.last_played_at = at,
-            None => return,
-        }
+        let active = self.active_source();
+        let key = {
+            let mut entries = self.write();
+            let Some(key) = Self::resolve_key(&entries, active.as_deref(), item_id) else {
+                return;
+            };
+            if let Some(copy) = entries.get_mut(&key) {
+                copy.last_played_at = at;
+            }
+            key
+        };
         let (Some(db), Some(runtime)) = (self.inner.db.clone(), self.inner.runtime.clone()) else {
             return;
         };
-        let item_id = item_id.to_string();
         runtime.spawn(async move {
-            if let Err(error) = db.touch_offline_cache(&item_id, at).await {
+            if let Err(error) = db.touch_offline_cache_for(&key.0, &key.1, at).await {
                 tracing::warn!(%error, "stamping a cached song as played failed");
             }
         });
     }
 
-    fn begin_fill(&self, item_id: &str, foreground: bool) -> Option<Filling> {
-        if !lock(&self.inner.filling).insert(item_id.to_string()) {
+    fn begin_fill(&self, source_id: &str, item_id: &str, foreground: bool) -> Option<Filling> {
+        let key = (source_id.to_string(), item_id.to_string());
+        if !lock(&self.inner.filling).insert(key.clone()) {
             return None;
         }
         if foreground {
@@ -348,23 +432,22 @@ impl OfflineCache {
         }
         Some(Filling {
             cache: self.clone(),
-            item_id: item_id.to_string(),
+            key,
             foreground,
         })
     }
 
     /// A sink for the playing song's stream that keeps its whole file once it has arrived; `None` when there is nothing to keep it for.
     pub fn capture(&self, item_id: &str, source_id: &str) -> Option<CompleteSink> {
-        if !self.enabled() || self.contains(item_id) {
+        if !self.enabled() || self.contains_for(source_id, item_id) {
             return None;
         }
         let runtime = self.inner.runtime.clone()?;
-        let filling = self.begin_fill(item_id, true)?;
-        let source_id = source_id.to_string();
+        let filling = self.begin_fill(source_id, item_id, true)?;
         Some(Box::new(move |captured: Captured| {
             runtime.spawn(async move {
                 let cache = filling.cache.clone();
-                if let Err(error) = cache.store(&filling.item_id, &source_id, captured).await {
+                if let Err(error) = cache.store(&filling.key.1, &filling.key.0, captured).await {
                     tracing::warn!(%error, "keeping a streamed song for offline listening failed");
                 }
                 drop(filling);
@@ -372,7 +455,7 @@ impl OfflineCache {
         }))
     }
 
-    /// Keep `captured` as `item_id`'s copy, then evict past the cap.
+    /// Keep `captured` as `(source_id, item_id)`'s copy, then evict past the cap.
     pub async fn store(
         &self,
         item_id: &str,
@@ -393,7 +476,19 @@ impl OfflineCache {
         let Some(dir) = self.inner.dir.clone() else {
             return Ok(());
         };
-        if !self.limits().enabled || captured.bytes.is_empty() {
+        let limits = self.limits();
+        if !limits.enabled || captured.bytes.is_empty() {
+            return Ok(());
+        }
+        let size = captured.bytes.len() as u64;
+        if size > limits.max_bytes {
+            tracing::debug!(
+                item = item_id,
+                source = source_id,
+                bytes = size,
+                max_bytes = limits.max_bytes,
+                "skipping offline cache for track larger than cache cap"
+            );
             return Ok(());
         }
         let content_type = captured
@@ -401,8 +496,7 @@ impl OfflineCache {
             .clone()
             .unwrap_or_else(|| "application/octet-stream".to_string());
         let extension = crate::downloads::content_type_to_ext(&content_type).unwrap_or("bin");
-        let path = dir.join(file_name(item_id, extension));
-        let size = captured.bytes.len() as u64;
+        let path = dir.join(file_name(source_id, item_id, extension));
         let written = path.clone();
         tokio::task::spawn_blocking(move || publish(&written, &captured.bytes))
             .await
@@ -416,6 +510,7 @@ impl OfflineCache {
             cached_at: at,
             last_played_at: at,
         };
+        let key = (source_id.to_string(), item_id.to_string());
         let replaced = {
             let _writing = self.inner.writer.lock().await;
             if let Some(db) = &self.inner.db {
@@ -425,12 +520,13 @@ impl OfflineCache {
                         ApiError::internal(format!("cache registration failed: {error}"))
                     })?;
             }
-            self.write().insert(item_id.to_string(), copy.clone())
+            self.write().insert(key, copy.clone())
         };
         if let Some(old) = replaced.filter(|old| old.path != copy.path) {
             remove_file(&dir, &old.path);
         }
         tracing::info!(
+            source = source_id,
             item = item_id,
             bytes = size,
             "kept a song for offline listening"
@@ -444,13 +540,13 @@ impl OfflineCache {
     /// Delete the least recently played songs until what is left fits the cap.
     async fn evict(&self) {
         let max_bytes = self.limits().max_bytes;
-        let victims: Vec<String> = {
+        let victims: Vec<CacheKey> = {
             let entries = self.read();
             let mut used: u64 = entries.values().map(|copy| copy.size).sum();
             if used <= max_bytes {
                 return;
             }
-            let mut order: Vec<(&String, &CachedCopy)> = entries.iter().collect();
+            let mut order: Vec<(&CacheKey, &CachedCopy)> = entries.iter().collect();
             order.sort_by(|(a_key, a), (b_key, b)| {
                 (a.last_played_at, a.cached_at, a_key).cmp(&(b.last_played_at, b.cached_at, b_key))
             });
@@ -472,23 +568,20 @@ impl OfflineCache {
     }
 
     /// Drop these songs from the index and delete their files.
-    async fn forget(&self, item_ids: &[String]) {
-        if item_ids.is_empty() {
+    async fn forget(&self, keys: &[CacheKey]) {
+        if keys.is_empty() {
             return;
         }
         let removed: Vec<CachedCopy> = {
             let _writing = self.inner.writer.lock().await;
             if let Some(db) = &self.inner.db
-                && let Err(error) = db.remove_offline_cache(item_ids).await
+                && let Err(error) = db.remove_offline_cache_for(keys).await
             {
                 tracing::warn!(%error, "forgetting cached songs failed");
                 return;
             }
             let mut entries = self.write();
-            item_ids
-                .iter()
-                .filter_map(|item_id| entries.remove(item_id))
-                .collect()
+            keys.iter().filter_map(|key| entries.remove(key)).collect()
         };
         if let Some(dir) = &self.inner.dir {
             for copy in &removed {
@@ -500,7 +593,7 @@ impl OfflineCache {
 
     /// Delete every cached song; downloads are another store and stay.
     pub async fn clear(&self) -> Result<(), ApiError> {
-        let all: Vec<String> = self.read().keys().cloned().collect();
+        let all: Vec<CacheKey> = self.read().keys().cloned().collect();
         self.forget(&all).await;
         if self.read().is_empty() {
             return Ok(());
@@ -510,31 +603,48 @@ impl OfflineCache {
 
     /// Every song kept from `source_id`, for a source that is being deleted.
     pub async fn forget_source(&self, source_id: &str) {
-        let theirs: Vec<String> = self
+        let theirs: Vec<CacheKey> = self
             .read()
-            .iter()
-            .filter(|(_, copy)| copy.source == source_id)
-            .map(|(key, _)| key.clone())
+            .keys()
+            .filter(|(src, _)| src == source_id)
+            .cloned()
             .collect();
         self.forget(&theirs).await;
     }
 
-    /// Hand `item_id`'s copy over, as a download of it does: the index forgets it and the file is the caller's to move.
+    /// Hand `item_id`'s copy in the active source over, as a download of it does: the index forgets it and the file is the caller's to move.
     pub async fn take(&self, item_id: &str) -> Option<CachedCopy> {
-        let copy = self.read().get(item_id).cloned()?;
+        let active = self.active_source();
+        self.take_matching(active.as_deref(), item_id).await
+    }
+
+    /// Hand `(source_id, item_id)`'s copy over to downloads.
+    pub async fn take_for(&self, source_id: &str, item_id: &str) -> Option<CachedCopy> {
+        self.take_matching(Some(source_id), item_id).await
+    }
+
+    async fn take_matching(&self, source: Option<&str>, item_id: &str) -> Option<CachedCopy> {
+        let (key, copy) = {
+            let entries = self.read();
+            let key = Self::resolve_key(&entries, source, item_id)?;
+            let copy = entries.get(&key)?.clone();
+            (key, copy)
+        };
         if !copy.path.is_file() {
-            self.forget(&[item_id.to_string()]).await;
+            self.forget(&[key]).await;
             return None;
         }
         {
             let _writing = self.inner.writer.lock().await;
             if let Some(db) = &self.inner.db
-                && let Err(error) = db.remove_offline_cache(&[item_id.to_string()]).await
+                && let Err(error) = db
+                    .remove_offline_cache_for(std::slice::from_ref(&key))
+                    .await
             {
                 tracing::warn!(%error, "handing a cached song over failed");
                 return None;
             }
-            self.write().remove(item_id);
+            self.write().remove(&key);
         }
         self.inner.changed.notify_one();
         Some(copy)
@@ -542,32 +652,47 @@ impl OfflineCache {
 
     /// Fetch the next song into the cache once the playing one's stream is in; a newer request replaces one still waiting.
     pub fn prefetch(&self, request: PrefetchRequest) {
-        if !self.enabled() || self.contains(&request.item_id) {
+        if !self.enabled() || self.contains_for(&request.source_id, &request.item_id) {
             return;
         }
         let Some(runtime) = self.inner.runtime.clone() else {
             return;
         };
+        let key = (request.source_id.clone(), request.item_id.clone());
         let mut slot = lock(&self.inner.prefetch);
-        if let Some((item_id, task)) = slot.as_ref() {
-            if *item_id == request.item_id && !task.is_finished() {
+        if let Some(active) = slot.as_ref() {
+            if active.key == key && !active.task.is_finished() {
                 return;
             }
-            task.abort();
+            active.cancel.store(true, Ordering::SeqCst);
+            active.task.abort();
         }
-        let Some(filling) = self.begin_fill(&request.item_id, false) else {
+        let Some(filling) = self.begin_fill(&request.source_id, &request.item_id, false) else {
             return;
         };
         let cache = self.clone();
-        let item_id = request.item_id.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_for_task = cancel.clone();
         let task = runtime.spawn(async move {
             let mut streams = cache.inner.foreground.subscribe();
             if streams.wait_for(|streams| *streams == 0).await.is_err() {
                 return;
             }
-            tracing::debug!(item = %request.item_id, "prefetching the next song");
-            let fetched =
-                tokio::time::timeout(PREFETCH_TIMEOUT, cache.inner.fetcher.fetch(&request)).await;
+            if cancel_for_task.load(Ordering::Relaxed) {
+                return;
+            }
+            tracing::debug!(source = %request.source_id, item = %request.item_id, "prefetching the next song");
+            let fetched = tokio::time::timeout(
+                PREFETCH_TIMEOUT,
+                cache
+                    .inner
+                    .fetcher
+                    .fetch_cancellable(&request, cancel_for_task.clone()),
+            )
+            .await;
+            if cancel_for_task.load(Ordering::Relaxed) {
+                return;
+            }
             match fetched {
                 Ok(Ok(captured)) => {
                     if let Err(error) = cache
@@ -578,18 +703,21 @@ impl OfflineCache {
                     }
                 }
                 Ok(Err(error)) => tracing::debug!(%error, "prefetching the next song failed"),
-                Err(_) => tracing::debug!("prefetching the next song timed out"),
+                Err(_) => {
+                    cancel_for_task.store(true, Ordering::SeqCst);
+                    tracing::debug!("prefetching the next song timed out");
+                }
             }
             drop(filling);
         });
-        *slot = Some((item_id, task));
+        *slot = Some(ActivePrefetch { key, cancel, task });
     }
 
     /// The song a prefetch was last asked for, whether or not it has landed.
     pub fn prefetching(&self) -> Option<String> {
         lock(&self.inner.prefetch)
             .as_ref()
-            .map(|(item_id, _)| item_id.clone())
+            .map(|active| active.key.1.clone())
     }
 }
 
@@ -628,7 +756,7 @@ fn remove_file(dir: &Path, path: &Path) {
 }
 
 /// Files the index does not name are left from a crash or a cleared index, and take room nothing counts.
-fn sweep_strays(dir: &Path, entries: &HashMap<String, CachedCopy>) {
+fn sweep_strays(dir: &Path, entries: &HashMap<CacheKey, CachedCopy>) {
     let Ok(listing) = std::fs::read_dir(dir) else {
         return;
     };
@@ -650,26 +778,45 @@ pub(crate) struct StreamFetch;
 #[async_trait::async_trait]
 impl Fetch for StreamFetch {
     async fn fetch(&self, request: &PrefetchRequest) -> Result<Captured, String> {
+        self.fetch_cancellable(request, Arc::new(AtomicBool::new(false)))
+            .await
+    }
+
+    async fn fetch_cancellable(
+        &self,
+        request: &PrefetchRequest,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Captured, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("prefetch cancelled".into());
+        }
         let source = request
             .source
             .clone()
             .ok_or_else(|| "no active source to fetch from".to_string())?;
         match source.download_track(&request.item_id, None).await {
             Ok(bytes) => {
+                let (_, content_type) = crate::downloads::sniff_audio_format(&bytes);
                 return Ok(Captured {
                     bytes,
-                    content_type: Some("audio/mp4".into()),
+                    content_type: Some(content_type.into()),
                 });
             }
             Err(server::source::SourceError::Unsupported(_)) => {}
             Err(error) => return Err(error.to_string()),
         }
+        if cancel.load(Ordering::Relaxed) {
+            return Err("prefetch cancelled".into());
+        }
         let info = source
             .resolve_stream(&request.item_id, request.quality)
             .await
             .map_err(|error| error.to_string())?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("prefetch cancelled".into());
+        }
         let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || whole_stream(info, runtime))
+        tokio::task::spawn_blocking(move || whole_stream(info, runtime, cancel))
             .await
             .map_err(|error| error.to_string())?
     }
@@ -679,7 +826,11 @@ impl Fetch for StreamFetch {
 fn whole_stream(
     info: server::source::StreamInfo,
     runtime: tokio::runtime::Handle,
+    cancel: Arc<AtomicBool>,
 ) -> Result<Captured, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("prefetch cancelled".into());
+    }
     let url = match ResolvedStreamRef::parse(&info.url) {
         ResolvedStreamRef::SoundCloudHls(url) => {
             let bytes = server::stream::hls_source::assemble(
@@ -688,9 +839,10 @@ fn whole_stream(
                 info.guard.clone(),
             )
             .map_err(|error| error.to_string())?;
+            let (_, content_type) = crate::downloads::sniff_audio_format(&bytes);
             return Ok(Captured {
                 bytes,
-                content_type: Some("audio/mp4".into()),
+                content_type: Some(content_type.into()),
             });
         }
         ResolvedStreamRef::Direct(url) => url.to_string(),
@@ -719,8 +871,24 @@ fn whole_stream(
         .ok(),
     };
     let wait = |rx: std::sync::mpsc::Receiver<Captured>| {
-        rx.recv_timeout(PREFETCH_TIMEOUT)
-            .map_err(|_| "the stream stopped before it was whole".to_string())
+        let deadline = Instant::now() + PREFETCH_TIMEOUT;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("prefetch cancelled".to_string());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("the stream stopped before it was whole".to_string());
+            }
+            let slice = remaining.min(Duration::from_millis(100));
+            match rx.recv_timeout(slice) {
+                Ok(captured) => return Ok(captured),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("the stream stopped before it was whole".to_string());
+                }
+            }
+        }
     };
     match ranged {
         Some(mut range) => {
@@ -1030,5 +1198,55 @@ mod tests {
         .expect("both kept");
         assert_eq!(*lock(&fetcher.0), ["next"]);
         assert_eq!(fixture.cache.prefetching().as_deref(), Some("next"));
+    }
+
+    #[tokio::test]
+    async fn same_item_id_on_two_sources_never_collides_and_oversized_track_preserves_cache() {
+        let fixture = fixture(settings(true, 2 * MB), Arc::new(NoFetch)).await;
+        fixture
+            .cache
+            .store(
+                "42",
+                "srv-a",
+                Captured {
+                    bytes: b"audio-from-a".to_vec(),
+                    content_type: Some("audio/flac".into()),
+                },
+            )
+            .await
+            .expect("store a");
+        fixture
+            .cache
+            .store(
+                "42",
+                "srv-b",
+                Captured {
+                    bytes: b"audio-from-b".to_vec(),
+                    content_type: Some("audio/flac".into()),
+                },
+            )
+            .await
+            .expect("store b");
+
+        let path_a = fixture.cache.path_for("srv-a", "42").expect("a");
+        let path_b = fixture.cache.path_for("srv-b", "42").expect("b");
+        assert_ne!(path_a, path_b);
+        assert_eq!(std::fs::read(&path_a).unwrap(), b"audio-from-a");
+        assert_eq!(std::fs::read(&path_b).unwrap(), b"audio-from-b");
+
+        fixture.cache.set_active_source("srv-a");
+        assert_eq!(fixture.cache.path("42"), Some(path_a.clone()));
+        fixture.cache.set_active_source("srv-b");
+        assert_eq!(fixture.cache.path("42"), Some(path_b.clone()));
+
+        // A track larger than max_bytes is skipped rather than wiping existing entries.
+        fixture
+            .cache
+            .store("huge", "srv-a", song(3 * MB as usize))
+            .await
+            .expect("skip huge");
+        assert!(!fixture.cache.contains_for("srv-a", "huge"));
+        assert!(fixture.cache.contains_for("srv-a", "42"));
+        assert!(fixture.cache.contains_for("srv-b", "42"));
     }
 }

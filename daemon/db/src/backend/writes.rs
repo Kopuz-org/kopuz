@@ -3,24 +3,8 @@
 use reader::models::{Album, Track};
 use sqlx::SqlitePool;
 
+use super::rows::service_str;
 use crate::{DbError, QueueSnapshot, Source};
-
-pub(crate) fn service_str(s: config::MusicService) -> &'static str {
-    match s {
-        config::MusicService::Jellyfin => "Jellyfin",
-        config::MusicService::Subsonic => "Subsonic",
-        config::MusicService::Custom => "Custom",
-        config::MusicService::YtMusic => "YtMusic",
-        config::MusicService::SoundCloud => "SoundCloud",
-        config::MusicService::AppleMusic => "AppleMusic",
-        config::MusicService::Spotify => "Spotify",
-        config::MusicService::Nextcloud => "Nextcloud",
-        config::MusicService::Clippsly => "Clippsly",
-        config::MusicService::Smb => "Smb",
-        config::MusicService::AudioCd => "AudioCd",
-        config::MusicService::Plugin => "Plugin",
-    }
-}
 
 /// Insert or refresh tracks.
 #[tracing::instrument(skip_all, fields(count = tracks.len(), source = %source.as_str()))]
@@ -412,23 +396,36 @@ async fn credited_album_artist(
 
 /// `credits` are `(track_pk, artist_pk)` rows in track then credit order.
 fn album_artist_among(credits: &[(i64, i64)]) -> Option<i64> {
+    use std::collections::{HashMap, HashSet};
+
     let first_track = credits.first()?.0;
-    let mut tracks: Vec<i64> = credits.iter().map(|(track, _)| *track).collect();
-    tracks.dedup();
-    let shared: Vec<i64> = credits
-        .iter()
-        .filter(|(track, _)| *track == first_track)
-        .map(|(_, artist)| *artist)
-        .filter(|artist| {
-            tracks.iter().all(|track| {
-                credits
-                    .iter()
-                    .any(|(other, credited)| other == track && credited == artist)
-            })
-        })
-        .collect();
+    let mut first_artists = Vec::new();
+    let mut first_seen = HashSet::new();
+    let mut track_count: usize = 0;
+    let mut last_track: Option<i64> = None;
+    let mut per_track_seen = HashSet::new();
+    let mut appearances: HashMap<i64, usize> = HashMap::new();
+
+    for &(track, artist) in credits {
+        if last_track != Some(track) {
+            track_count += 1;
+            last_track = Some(track);
+            per_track_seen.clear();
+        }
+        if track == first_track && first_seen.insert(artist) {
+            first_artists.push(artist);
+        }
+        if per_track_seen.insert(artist) {
+            *appearances.entry(artist).or_insert(0) += 1;
+        }
+    }
+
+    let mut shared = first_artists
+        .into_iter()
+        .filter(|artist| appearances.get(artist).copied().unwrap_or(0) == track_count);
+    let first = shared.next()?;
     // A single shared artist may sit under someone else's byline (Various Artists over one track); several are the byline itself.
-    (shared.len() > 1).then(|| shared[0])
+    shared.next().map(|_| first)
 }
 
 async fn upsert_album(
@@ -477,6 +474,40 @@ async fn upsert_album(
         )
         .execute(conn)
         .await?;
+    Ok(())
+}
+
+/// Recompute `artist_pk` for albums without an explicit `artist_id` once their tracks'
+/// credits have been persisted, so composite album bylines link to their first shared
+/// track credit on the first scan.
+pub async fn finalize_album_artists(
+    pool: &SqlitePool,
+    source: &Source,
+    albums: &[Album],
+) -> Result<(), DbError> {
+    let src = source.as_str();
+    let mut tx = super::begin_immediate(pool).await?;
+    for a in albums {
+        let billed = a.artist.trim();
+        let has_artist_id = a
+            .artist_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty());
+        if billed.is_empty() || has_artist_id {
+            continue;
+        }
+        if let Some(pk) = credited_album_artist(&mut tx, src, &a.id).await? {
+            sqlx::query(
+                "UPDATE albums SET artist_pk = ?3 WHERE source = ?1 AND source_album_id = ?2",
+            )
+            .bind(src)
+            .bind(&a.id)
+            .bind(pk)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -876,6 +907,25 @@ pub async fn update_album_cover_if_not_manual(
 }
 
 #[tracing::instrument(skip_all, fields(pl_id = %pl_id, source = %source.as_str()))]
+pub async fn rename_playlist(
+    pool: &SqlitePool,
+    source: &Source,
+    pl_id: &str,
+    name: &str,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO playlists (source, source_pl_id, name) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(source, source_pl_id) DO UPDATE SET name = ?3",
+    )
+    .bind(source.as_str())
+    .bind(pl_id)
+    .bind(name)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all, fields(pl_id = %pl_id, source = %source.as_str()))]
 pub async fn upsert_playlist_meta(
     pool: &SqlitePool,
     source: &Source,
@@ -1234,30 +1284,114 @@ pub async fn set_playlist_folder(
     Ok(())
 }
 
-/// Register (`Some`) or forget (`None`) one track's downloaded copy.
+/// Register (`Some`) or forget (`None`) one track's downloaded copy under the legacy unscoped partition.
 #[tracing::instrument(skip_all, fields(item_id = %item_id))]
 pub async fn set_offline_track(
     pool: &SqlitePool,
     item_id: &str,
     path: Option<&str>,
 ) -> Result<(), DbError> {
+    set_offline_track_in(pool, "", item_id, path).await
+}
+
+/// Register (`Some`) or forget (`None`) one track's downloaded copy scoped to `source`.
+#[tracing::instrument(skip_all, fields(source = %source.as_str(), item_id = %item_id))]
+pub async fn set_offline_track_for(
+    pool: &SqlitePool,
+    source: &Source,
+    item_id: &str,
+    path: Option<&str>,
+) -> Result<(), DbError> {
+    set_offline_track_in(pool, source.as_str(), item_id, path).await
+}
+
+/// Atomically remove offline_track registrations for `item_id` in `source` (and optionally
+/// the legacy unscoped `''` bucket) in one SQL statement.
+pub async fn delete_offline_track_entries(
+    pool: &SqlitePool,
+    source: &Source,
+    item_id: &str,
+    include_legacy: bool,
+) -> Result<(), DbError> {
+    if include_legacy {
+        sqlx::query(
+            "DELETE FROM offline_tracks WHERE item_id = ?2 AND (source = ?1 OR source = '')",
+        )
+        .bind(source.as_str())
+        .bind(item_id)
+        .execute(pool)
+        .await?;
+    } else {
+        sqlx::query("DELETE FROM offline_tracks WHERE source = ?1 AND item_id = ?2")
+            .bind(source.as_str())
+            .bind(item_id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn set_offline_track_in(
+    pool: &SqlitePool,
+    source: &str,
+    item_id: &str,
+    path: Option<&str>,
+) -> Result<(), DbError> {
     match path {
         Some(path) => {
-            sqlx::query!(
-                "INSERT INTO offline_tracks (item_id, path) VALUES (?1, ?2) \
-                 ON CONFLICT(item_id) DO UPDATE SET path = ?2",
-                item_id,
-                path
+            sqlx::query(
+                "INSERT INTO offline_tracks (source, item_id, path) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(source, item_id) DO UPDATE SET path = ?3",
             )
+            .bind(source)
+            .bind(item_id)
+            .bind(path)
             .execute(pool)
             .await?;
         }
         None => {
-            sqlx::query!("DELETE FROM offline_tracks WHERE item_id = ?1", item_id)
+            sqlx::query("DELETE FROM offline_tracks WHERE source = ?1 AND item_id = ?2")
+                .bind(source)
+                .bind(item_id)
                 .execute(pool)
                 .await?;
         }
     }
+    Ok(())
+}
+
+pub async fn purge_offline_tracks(pool: &SqlitePool, source: &Source) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM offline_tracks WHERE source = ?1")
+        .bind(source.as_str())
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Persist `(mtime, size)` stamps for scanned local tracks so unchanged files can be skipped on rescan.
+pub async fn set_local_file_stamps(
+    pool: &SqlitePool,
+    source: &Source,
+    stamps: &[(String, i64, i64)],
+) -> Result<(), DbError> {
+    if stamps.is_empty() {
+        return Ok(());
+    }
+    let src = source.as_str();
+    let mut tx = pool.begin().await?;
+    for (track_key, mtime, size) in stamps {
+        sqlx::query(
+            "UPDATE tracks SET file_mtime = ?3, file_size = ?4 \
+              WHERE source = ?1 AND track_key = ?2",
+        )
+        .bind(src)
+        .bind(track_key)
+        .bind(mtime)
+        .bind(size)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -1458,41 +1592,43 @@ async fn write_queue_rows(
         let rg_album_peak = t.replay_gain.album_peak.map(f64::from);
         let explicit = i64::from(t.explicit);
         let bit_depth = i64::from(t.bit_depth);
-        sqlx::query!(
+        let bpm = t.bpm.map(f64::from);
+        sqlx::query(
             "INSERT INTO queue_tracks (source, position, track_key, service, source_album_id, title, \
                artist, album, duration, khz, bitrate, track_number, disc_number, cover_path, \
                mb_release_id, mb_recording_id, mb_track_id, playlist_item_id, \
                rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, explicit, plays, station, \
-               bit_depth) \
+               bit_depth, bpm) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-                     ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
-            source,
-            position,
-            track_key,
-            service,
-            t.album_id,
-            t.title,
-            t.artist,
-            t.album,
-            duration,
-            khz,
-            bitrate,
-            track_number,
-            disc_number,
-            t.cover,
-            t.musicbrainz_release_id,
-            t.musicbrainz_recording_id,
-            t.musicbrainz_track_id,
-            t.playlist_item_id,
-            rg_track_gain,
-            rg_track_peak,
-            rg_album_gain,
-            rg_album_peak,
-            explicit,
-            t.plays,
-            station,
-            bit_depth
+                     ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
         )
+        .bind(source)
+        .bind(position)
+        .bind(track_key)
+        .bind(service)
+        .bind(&t.album_id)
+        .bind(&t.title)
+        .bind(&t.artist)
+        .bind(&t.album)
+        .bind(duration)
+        .bind(khz)
+        .bind(bitrate)
+        .bind(track_number)
+        .bind(disc_number)
+        .bind(&t.cover)
+        .bind(&t.musicbrainz_release_id)
+        .bind(&t.musicbrainz_recording_id)
+        .bind(&t.musicbrainz_track_id)
+        .bind(&t.playlist_item_id)
+        .bind(rg_track_gain)
+        .bind(rg_track_peak)
+        .bind(rg_album_gain)
+        .bind(rg_album_peak)
+        .bind(explicit)
+        .bind(&t.plays)
+        .bind(station)
+        .bind(bit_depth)
+        .bind(bpm)
         .execute(&mut *conn)
         .await?;
 
