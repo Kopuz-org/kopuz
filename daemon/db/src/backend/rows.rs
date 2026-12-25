@@ -143,6 +143,7 @@ pub struct QueueTrackRow {
     pub khz: i64,
     pub bitrate: i64,
     pub bit_depth: i64,
+    pub bpm: Option<f64>,
     pub track_number: Option<i64>,
     pub disc_number: Option<i64>,
     pub cover_path: Option<String>,
@@ -172,7 +173,7 @@ impl QueueTrackRow {
             khz: self.khz.max(0) as u32,
             bitrate: self.bitrate.clamp(0, u16::MAX as i64) as u16,
             bit_depth: self.bit_depth.clamp(0, i64::from(u8::MAX)) as u8,
-            bpm: None,
+            bpm: self.bpm.map(|bpm| bpm as f32),
             track_number: self.track_number.map(|n| n as u32),
             disc_number: self.disc_number.map(|n| n as u32),
             musicbrainz_release_id: self.mb_release_id,
@@ -215,6 +216,23 @@ impl From<QueueCreditRow> for ArtistCredit {
     }
 }
 
+pub(crate) fn service_str(s: config::MusicService) -> &'static str {
+    match s {
+        config::MusicService::Jellyfin => "Jellyfin",
+        config::MusicService::Subsonic => "Subsonic",
+        config::MusicService::Custom => "Custom",
+        config::MusicService::YtMusic => "YtMusic",
+        config::MusicService::SoundCloud => "SoundCloud",
+        config::MusicService::AppleMusic => "AppleMusic",
+        config::MusicService::Spotify => "Spotify",
+        config::MusicService::Nextcloud => "Nextcloud",
+        config::MusicService::Clippsly => "Clippsly",
+        config::MusicService::Smb => "Smb",
+        config::MusicService::AudioCd => "AudioCd",
+        config::MusicService::Plugin => "Plugin",
+    }
+}
+
 /// The inverse of `service_str`. Every variant needs an arm: a missing one
 /// reads that service's tracks back as Jellyfin, and their covers then resolve
 /// against the wrong server.
@@ -245,9 +263,9 @@ mod tests {
 
         for service in [
             Jellyfin, Subsonic, Custom, YtMusic, AppleMusic, SoundCloud, Spotify, Nextcloud,
-            Clippsly, Smb, AudioCd,
+            Clippsly, Smb, AudioCd, Plugin,
         ] {
-            let stored = crate::backend::writes::service_str(service);
+            let stored = service_str(service);
             assert_eq!(parse_service(stored), service, "{stored} did not survive");
         }
     }

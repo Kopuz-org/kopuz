@@ -746,8 +746,12 @@ async fn the_offline_filter_takes_downloads_and_cached_copies_alike() {
         .set_offline_track("/b2.flac", Some("/offline/b2"))
         .await
         .unwrap();
+    let mut own_cached = cached("/e1.flac", 20);
+    own_cached.source = source.as_str().to_string();
+    database.put_offline_cache(&own_cached).await.unwrap();
+    // A cached copy belonging to another source must not mark this source's track offline.
     database
-        .put_offline_cache(&cached("/e1.flac", 20))
+        .put_offline_cache(&cached("/a1.flac", 25))
         .await
         .unwrap();
 

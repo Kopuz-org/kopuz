@@ -44,7 +44,7 @@ impl Native {
         let pool = open_pool(path).await?;
         // Read once on the pool that applies them, so a boot with nothing pending opens no second pool and runs no fill.
         let pending = migrations::Pending::read(&pool).await?;
-        migrations::snapshot_if_pending(path, &pending);
+        migrations::snapshot_if_pending(&pool, path, &pending).await;
         let db_dir = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
@@ -62,9 +62,9 @@ impl Native {
         self.pool.load_full()
     }
 
-    /// Rebind to a different pool (debug "load release DB" / "reset"). Live.
-    pub fn swap_pool(&self, pool: SqlitePool) {
-        self.pool.store(Arc::new(pool));
+    /// Rebind to a different pool (debug "load release DB" / "reset"). Live, returning the previous pool so callers can close it after swapping.
+    pub fn swap_pool(&self, pool: SqlitePool) -> Arc<SqlitePool> {
+        self.pool.swap(Arc::new(pool))
     }
 }
 
@@ -236,6 +236,10 @@ impl ReadStore for Native {
         cfg_store::recently_played(&self.pool(), source, limit).await
     }
 
+    async fn recently_played_count(&self, source: &crate::Source) -> Result<u32, DbError> {
+        cfg_store::recently_played_count(&self.pool(), source).await
+    }
+
     async fn artist_keys_by_name(
         &self,
         source: &crate::Source,
@@ -257,6 +261,14 @@ impl ReadStore for Native {
         limit: u32,
     ) -> Result<Vec<reader::Track>, DbError> {
         queries::artist_sample_tracks(&self.pool(), source, limit).await
+    }
+
+    async fn artist_sample_tracks_page(
+        &self,
+        source: &crate::Source,
+        page: crate::Page,
+    ) -> Result<crate::Listing<reader::Track>, DbError> {
+        queries::artist_sample_tracks_page(&self.pool(), source, page).await
     }
 
     async fn top_genre(&self, source: &crate::Source) -> Result<Option<String>, DbError> {
@@ -296,6 +308,25 @@ impl ReadStore for Native {
         source: &crate::Source,
     ) -> Result<std::collections::HashMap<String, reader::CoverRef>, DbError> {
         queries::artist_fallback_covers(&self.pool(), source, None).await
+    }
+
+    async fn artist_fallback_covers_for(
+        &self,
+        source: &crate::Source,
+        keys: &[String],
+    ) -> Result<std::collections::HashMap<String, reader::CoverRef>, DbError> {
+        queries::artist_fallback_covers_for(&self.pool(), source, keys).await
+    }
+
+    async fn artwork_path_in_use(&self, path: &str) -> Result<bool, DbError> {
+        queries::artwork_path_in_use(&self.pool(), path).await
+    }
+
+    async fn local_file_stamps(
+        &self,
+        source: &crate::Source,
+    ) -> Result<std::collections::HashMap<String, (i64, i64)>, DbError> {
+        queries::local_file_stamps(&self.pool(), source).await
     }
 
     async fn artist_fallback_cover(
@@ -439,6 +470,13 @@ impl ReadStore for Native {
         cfg_store::listen_counts(&self.pool()).await
     }
 
+    async fn listen_counts_for(
+        &self,
+        source: &crate::Source,
+    ) -> Result<std::collections::HashMap<String, u64>, DbError> {
+        cfg_store::listen_counts_for(&self.pool(), source).await
+    }
+
     async fn play_history(
         &self,
         source: &crate::Source,
@@ -463,6 +501,10 @@ impl ReadStore for Native {
 
     async fn offline_tracks(&self) -> Result<std::collections::HashMap<String, String>, DbError> {
         cfg_store::offline_tracks(&self.pool()).await
+    }
+
+    async fn offline_tracks_scoped(&self) -> Result<Vec<(String, String, String)>, DbError> {
+        cfg_store::offline_tracks_scoped(&self.pool()).await
     }
 
     async fn offline_cache(&self) -> Result<Vec<crate::CachedTrackRow>, DbError> {
@@ -501,6 +543,10 @@ impl Storage for Native {
 
     async fn delete_server(&self, id: &str) -> Result<(), DbError> {
         cfg_store::delete_server(&self.pool(), id).await
+    }
+
+    async fn persist_source_changes(&self, changes: &crate::SourceChanges) -> Result<(), DbError> {
+        cfg_store::persist_source_changes(&self.pool(), changes).await
     }
 
     async fn set_active_source(&self, source: &crate::Source) -> Result<(), DbError> {
@@ -617,6 +663,15 @@ impl Storage for Native {
         cover_path: &str,
     ) -> Result<bool, DbError> {
         writes::update_album_cover_if_not_manual(&self.pool(), source, album_id, cover_path).await
+    }
+
+    async fn rename_playlist(
+        &self,
+        source: &crate::Source,
+        pl_id: &str,
+        name: &str,
+    ) -> Result<(), DbError> {
+        writes::rename_playlist(&self.pool(), source, pl_id, name).await
     }
 
     async fn upsert_playlist_meta(
@@ -768,6 +823,19 @@ impl Storage for Native {
         writes::set_offline_track(&self.pool(), id, path).await
     }
 
+    async fn set_offline_track_for(
+        &self,
+        source: &crate::Source,
+        id: &str,
+        path: Option<&str>,
+    ) -> Result<(), DbError> {
+        writes::set_offline_track_for(&self.pool(), source, id, path).await
+    }
+
+    async fn purge_offline_tracks(&self, source: &crate::Source) -> Result<(), DbError> {
+        writes::purge_offline_tracks(&self.pool(), source).await
+    }
+
     async fn put_offline_cache(&self, row: &crate::CachedTrackRow) -> Result<(), DbError> {
         offline_cache::put(&self.pool(), row).await
     }
@@ -776,8 +844,29 @@ impl Storage for Native {
         offline_cache::touch(&self.pool(), track_key, at).await
     }
 
+    async fn touch_offline_cache_for(
+        &self,
+        source: &str,
+        track_key: &str,
+        at: i64,
+    ) -> Result<(), DbError> {
+        offline_cache::touch_for(&self.pool(), source, track_key, at).await
+    }
+
     async fn remove_offline_cache(&self, track_keys: &[String]) -> Result<(), DbError> {
         offline_cache::remove(&self.pool(), track_keys).await
+    }
+
+    async fn remove_offline_cache_for(&self, keys: &[(String, String)]) -> Result<(), DbError> {
+        offline_cache::remove_for(&self.pool(), keys).await
+    }
+
+    async fn set_local_file_stamps(
+        &self,
+        source: &crate::Source,
+        stamps: &[(String, i64, i64)],
+    ) -> Result<(), DbError> {
+        writes::set_local_file_stamps(&self.pool(), source, stamps).await
     }
 
     async fn plugin_store_get(
@@ -1021,13 +1110,18 @@ impl Storage for Native {
     }
 
     async fn debug_reset(&self, db_path: &Path) -> Result<(), DbError> {
+        #[cfg(windows)]
         self.pool().close().await;
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(with_ext(db_path, ext));
         }
         let pool = open_pool(db_path).await?;
         migrations::run_migrations(&pool, Some(&self.settings_path)).await?;
-        self.swap_pool(pool);
+        let old = self.swap_pool(pool);
+        #[cfg(not(windows))]
+        old.close().await;
+        #[cfg(windows)]
+        let _ = old;
         Ok(())
     }
 
@@ -1038,6 +1132,7 @@ impl Storage for Native {
                 release_path.display()
             )));
         }
+        #[cfg(windows)]
         self.pool().close().await;
         for ext in ["", "-wal", "-shm"] {
             let src = with_ext(release_path, ext);
@@ -1049,7 +1144,11 @@ impl Storage for Native {
         }
         let pool = open_pool(db_path).await?;
         migrations::run_migrations(&pool, Some(&self.settings_path)).await?;
-        self.swap_pool(pool);
+        let old = self.swap_pool(pool);
+        #[cfg(not(windows))]
+        old.close().await;
+        #[cfg(windows)]
+        let _ = old;
         Ok(())
     }
 
