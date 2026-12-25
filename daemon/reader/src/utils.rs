@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Keep `album_id` strictly within `cache_dir`: preserve normal alphanumeric/slug ids,
-/// and replace any path separator, traversal, or control characters.
+/// Keep `album_id` strictly within `cache_dir`: preserve pure ASCII alphanumeric/slug ids,
+/// and append a digest whenever sanitization alters any character so distinct Unicode album
+/// identities cannot collide.
 fn sanitize_cover_stem(album_id: &str) -> String {
     let clean: String = album_id
         .chars()
@@ -17,14 +18,18 @@ fn sanitize_cover_stem(album_id: &str) -> String {
             }
         })
         .collect();
-    if clean.is_empty() || clean.chars().all(|c| c == '_') {
-        let hash = album_id
+    let digest = || {
+        album_id
             .as_bytes()
             .iter()
             .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
                 (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-            });
-        format!("cover_{hash:016x}")
+            })
+    };
+    if clean.is_empty() || clean.chars().all(|c| c == '_') {
+        format!("cover_{:016x}", digest())
+    } else if clean != album_id {
+        format!("{clean}_{:016x}", digest())
     } else {
         clean
     }
@@ -284,6 +289,11 @@ mod tests {
         let saved =
             save_cover("../../etc/evil", b"\x89PNG\r\n\x1a\n1234", None, &cache_dir).expect("save");
         assert_eq!(saved.parent(), Some(cache_dir.as_path()));
+        // Distinct Unicode album IDs must not collide after filename sanitization.
+        assert_ne!(
+            sanitize_cover_stem("alb3_1_x_é"),
+            sanitize_cover_stem("alb3_1_x_ö")
+        );
         assert_eq!(saved.extension().and_then(|e| e.to_str()), Some("png"));
         assert_eq!(std::fs::read(&saved).unwrap(), b"\x89PNG\r\n\x1a\n1234");
         let _ = std::fs::remove_dir_all(&cache_dir);

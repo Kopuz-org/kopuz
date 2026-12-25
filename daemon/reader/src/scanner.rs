@@ -24,12 +24,14 @@ fn normalize_artist_key(value: &str) -> Option<String> {
 
 fn file_stamp(path: &Path) -> Option<(i64, i64)> {
     let meta = std::fs::metadata(path).ok()?;
-    let mtime = meta
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs() as i64;
+    let mtime = i64::try_from(
+        meta.modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos(),
+    )
+    .unwrap_or(i64::MAX);
     let size = i64::try_from(meta.len()).unwrap_or(i64::MAX);
     Some((mtime, size))
 }
@@ -107,11 +109,15 @@ pub async fn scan_directory_with_stamps(
                     let unchanged = stamp.is_some()
                         && existing_tracks.contains(&key)
                         && known_stamps.get(&key).copied() == stamp;
-                    if let Some((mtime, size)) = stamp {
-                        stamps.push((key, mtime, size));
-                    }
-                    if !unchanged {
-                        scanned.extend(read_metadata(&path));
+                    if unchanged {
+                        if let Some((mtime, size)) = stamp {
+                            stamps.push((key, mtime, size));
+                        }
+                    } else if let Some(track) = read_metadata(&path) {
+                        scanned.push(track);
+                        if let Some((mtime, size)) = stamp {
+                            stamps.push((key, mtime, size));
+                        }
                     }
                     let count = completed.fetch_add(1, Ordering::Relaxed) + 1;
                     if (count.is_multiple_of(PROGRESS_INTERVAL) || count == total)
