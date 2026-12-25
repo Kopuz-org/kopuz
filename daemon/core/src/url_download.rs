@@ -156,6 +156,48 @@ impl Target {
     }
 }
 
+/// Probe the login shell's PATH with a short timeout so a slow/interactive shell rc
+/// cannot wedge binary discovery.
+fn login_shell_path(shell: &std::ffi::OsStr) -> Option<String> {
+    let mut child = std::process::Command::new(shell)
+        .arg("-lc")
+        .arg("printf %s \"$PATH\"")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout = String::new();
+                if let Some(mut pipe) = child.stdout.take() {
+                    use std::io::Read as _;
+                    let _ = pipe.read_to_string(&mut stdout);
+                }
+                return Some(stdout);
+            }
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
 /// Where to look for ffmpeg: the inherited PATH, the login shell's PATH, and
 /// next to our own binary.
 ///
@@ -168,13 +210,8 @@ fn search_dirs() -> &'static [PathBuf] {
         let mut dirs: Vec<PathBuf> =
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
         if let Some(shell) = std::env::var_os("SHELL")
-            && let Ok(out) = std::process::Command::new(shell)
-                .arg("-lc")
-                .arg("printf %s \"$PATH\"")
-                .output()
-            && out.status.success()
+            && let Some(path) = login_shell_path(&shell)
         {
-            let path = String::from_utf8_lossy(&out.stdout);
             for dir in std::env::split_paths(path.trim()) {
                 if !dirs.contains(&dir) {
                     dirs.push(dir);
@@ -202,6 +239,13 @@ pub(crate) fn find_binary(name: &str) -> Option<String> {
         .map(|dir| dir.join(&exe))
         .find(|candidate| candidate.is_file())
         .map(|path| path.to_string_lossy().into_owned())
+}
+
+async fn find_binary_async(name: &'static str) -> Option<String> {
+    tokio::task::spawn_blocking(move || find_binary(name))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// The configured folder, else the system music folder, else home.
@@ -316,6 +360,7 @@ async fn run_ffmpeg(
     source: &Path,
     target: Target,
     output: &Path,
+    ctx: &JobCtx,
 ) -> Result<(), String> {
     let mut command = tokio::process::Command::new(ffmpeg);
     command
@@ -331,20 +376,48 @@ async fn run_ffmpeg(
         }
         Target::Keep(_) => return Err("nothing for ffmpeg to do".to_string()),
     }
-    command.arg(output).kill_on_drop(true);
+    command
+        .arg(output)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
     #[cfg(target_os = "windows")]
     command.creation_flags(0x0800_0000);
 
-    let output = command
-        .output()
-        .await
+    let mut child = command
+        .spawn()
         .map_err(|error| format!("ffmpeg would not start: {error}"))?;
-    if output.status.success() {
+    let mut stderr_pipe = child.stderr.take();
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe.take() {
+            use tokio::io::AsyncReadExt as _;
+            let _ = pipe.read_to_end(&mut buf).await;
+        }
+        buf
+    });
+
+    let status = loop {
+        if ctx.cancelled() {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            stderr_task.abort();
+            return Err("download cancelled".to_string());
+        }
+        tokio::select! {
+            res = child.wait() => {
+                break res.map_err(|error| format!("ffmpeg wait failed: {error}"))?;
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+        }
+    };
+    if status.success() {
         return Ok(());
     }
-    let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stderr_bytes = stderr_task.await.unwrap_or_default();
+    let message = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
     Err(if message.is_empty() {
-        format!("ffmpeg exited with {}", output.status)
+        format!("ffmpeg exited with {status}")
     } else {
         format!("ffmpeg: {message}")
     })
@@ -437,13 +510,18 @@ impl UrlDownloadService {
         let Some(format) = Format::from_id(&format) else {
             return Err(ApiError::invalid_input("no such download format"));
         };
-        let ffmpeg = find_binary("ffmpeg");
+        let ffmpeg = find_binary_async("ffmpeg").await;
         if ffmpeg.is_none() && format.needs_encoder() {
             return Err(ApiError::unsupported("ffmpeg is not installed"));
         }
         let config = self.config.snapshot().await;
         let output_dir = output_root(&config.downloads.downloader_output_dir);
-        prepare_output(&output_dir)?;
+        let dir_to_prepare = output_dir.clone();
+        tokio::task::spawn_blocking(move || prepare_output(&dir_to_prepare))
+            .await
+            .map_err(|error| {
+                ApiError::internal(format!("output folder check failed: {error}"))
+            })??;
         let request = Request {
             link,
             output_dir,
@@ -662,20 +740,30 @@ impl UrlDownloadService {
             .map_err(|error| format!("cannot create {}: {error}", folder.display()))?;
         let stem = sanitize_component(&display_name(track));
         let wanted = folder.join(format!("{stem}.{}", target.extension()));
-        let output = destination(wanted, request.options.overwrite_existing);
+        let overwrite = request.options.overwrite_existing;
+        let output = tokio::task::spawn_blocking(move || destination(wanted, overwrite))
+            .await
+            .map_err(|error| format!("destination check failed: {error}"))?;
         let partial = folder.join(format!(".{}.part", uuid::Uuid::new_v4()));
+        // Keep the target extension on the staging file so ffmpeg infers the muxer and lofty can tag it,
+        // and only atomically replace `output` after every step succeeds.
+        let staging = folder.join(format!(
+            ".{}.staging.{}",
+            uuid::Uuid::new_v4(),
+            target.extension()
+        ));
 
         let result = self
-            .produce(request, track, &stream, target, &partial, &output, step)
+            .produce(
+                request, track, &stream, target, &partial, &staging, &output, step,
+            )
             .await;
         let _ = tokio::fs::remove_file(&partial).await;
-        if result.is_err() {
-            let _ = tokio::fs::remove_file(&output).await;
-        }
+        let _ = tokio::fs::remove_file(&staging).await;
         result.map(|()| output)
     }
 
-    /// Fetch, convert if asked, then tag, landing on `output`.
+    /// Fetch, convert if asked, tag in `staging`, then atomically publish to `output`.
     #[allow(clippy::too_many_arguments)]
     async fn produce(
         &self,
@@ -684,6 +772,7 @@ impl UrlDownloadService {
         stream: &YtStreamInfo,
         target: Target,
         partial: &Path,
+        staging: &Path,
         output: &Path,
         step: &Step<'_>,
     ) -> Result<(), String> {
@@ -704,10 +793,10 @@ impl UrlDownloadService {
 
         step.report("processing", 100);
         match (target, request.ffmpeg.as_deref()) {
-            (Target::Keep(_), _) => tokio::fs::rename(partial, output)
+            (Target::Keep(_), _) => tokio::fs::rename(partial, staging)
                 .await
-                .map_err(|error| format!("cannot move the download into place: {error}"))?,
-            (_, Some(ffmpeg)) => run_ffmpeg(ffmpeg, partial, target, output).await?,
+                .map_err(|error| format!("cannot stage the download: {error}"))?,
+            (_, Some(ffmpeg)) => run_ffmpeg(ffmpeg, partial, target, staging, step.ctx).await?,
             (_, None) => return Err("ffmpeg is not installed".to_string()),
         }
 
@@ -715,18 +804,36 @@ impl UrlDownloadService {
         if target.taggable()
             && (options.embed_metadata || embedded_cover.is_some())
             && let Err(error) =
-                write_tags(output, track, options.embed_metadata, embedded_cover).await
+                write_tags(staging, track, options.embed_metadata, embedded_cover).await
         {
             tracing::warn!(%error, path = %output.display(), "the download kept no tags");
         }
+        if step.ctx.cancelled() {
+            return Err("download cancelled".to_string());
+        }
+        tokio::fs::rename(staging, output)
+            .await
+            .map_err(|error| format!("cannot move the download into place: {error}"))?;
+
         let sidecar_wanted =
             options.write_thumbnail || (options.embed_thumbnail && !target.taggable());
-        let sidecar = output.with_extension("jpg");
-        if let Some(cover) = cover.filter(|_| sidecar_wanted)
-            && (options.overwrite_existing || !sidecar.exists())
-            && let Err(error) = tokio::fs::write(&sidecar, cover).await
-        {
-            tracing::warn!(%error, "the cover could not be saved beside the download");
+        if let Some(cover) = cover.filter(|_| sidecar_wanted) {
+            let ext = reader::utils::detect_image_extension(&cover);
+            let sidecar = output.with_extension(ext);
+            let exists = tokio::fs::try_exists(&sidecar).await.unwrap_or(false);
+            if options.overwrite_existing || !exists {
+                let sidecar_part =
+                    sidecar.with_extension(format!("{ext}.part-{}", uuid::Uuid::new_v4()));
+                let write_res = async {
+                    tokio::fs::write(&sidecar_part, &cover).await?;
+                    tokio::fs::rename(&sidecar_part, &sidecar).await
+                }
+                .await;
+                if let Err(error) = write_res {
+                    let _ = tokio::fs::remove_file(&sidecar_part).await;
+                    tracing::warn!(%error, "the cover could not be saved beside the download");
+                }
+            }
         }
         Ok(())
     }
