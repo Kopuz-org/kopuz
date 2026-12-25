@@ -14,6 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use symphonia::core::audio::GenericAudioBufferRef;
+use symphonia::core::codecs::audio::well_known::{
+    CODEC_ID_FLAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3,
+};
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track, TrackType};
@@ -268,12 +271,14 @@ struct OpenedPipeline {
     format: Box<dyn FormatReader>,
     track_id: u32,
     time_base: Option<TimeBase>,
+    track_duration: Option<u64>,
     audio_params: AudioCodecParameters,
     source_sample_rate: Option<u32>,
     decoder: Box<dyn AudioDecoder>,
     kind: crate::decoder::DecoderKind,
 }
 
+#[derive(Debug)]
 struct ProbeFailure {
     message: String,
     try_ffmpeg: bool,
@@ -309,6 +314,7 @@ fn probe_and_open(
     };
     let track_id = track.id;
     let time_base = track.time_base;
+    let track_duration = track.num_frames;
 
     let Some(audio_params) = audio_params_for_track(track) else {
         return Err(ProbeFailure {
@@ -332,6 +338,7 @@ fn probe_and_open(
         format,
         track_id,
         time_base,
+        track_duration,
         audio_params,
         source_sample_rate,
         decoder,
@@ -422,6 +429,7 @@ fn run(
         mut format,
         mut track_id,
         mut time_base,
+        track_duration,
         audio_params,
         source_sample_rate,
         mut decoder,
@@ -433,18 +441,10 @@ fn run(
             opus_output_gain(audio_params.extra_data.as_deref())
         }
     };
-    // RFC 7845 §4.6: Opus needs pre-roll decoded after a reset so its
-    // predictor/MDCT state converges before audible playback resumes.
-    let seek_preroll = match kind {
-        crate::decoder::DecoderKind::Libopus => OPUS_SEEK_PREROLL,
-        crate::decoder::DecoderKind::Symphonia => Duration::ZERO,
-    };
+    let seek_policy = SeekPolicy::from_parts(time_base, track_duration, &audio_params, kind);
 
     let probed_rg = replaygain::from_format(format.as_mut());
-    let replay_gain = if probed_rg.track_gain_db.is_some()
-        || probed_rg.album_gain_db.is_some()
-        || probed_rg.loudness_db.is_some()
-    {
+    let replay_gain = if has_replay_gain(&probed_rg) {
         probed_rg
     } else {
         fallback_replay_gain
@@ -480,13 +480,13 @@ fn run(
                     track_id,
                     time_base,
                     target,
-                    seek_preroll,
+                    seek_policy,
+                    None,
                 );
                 let landed = match outcome {
                     SeekOutcome::Done(actual) => actual,
                     SeekOutcome::NeedsReprobe(t) => {
-                        match reprobe_from_buffer(format, &hint, decoder.as_mut(), t, seek_preroll)
-                        {
+                        match reprobe_from_buffer(format, &hint, decoder.as_mut(), t, seek_policy) {
                             Ok((f, tid, tb, actual)) => {
                                 format = f;
                                 track_id = tid;
@@ -542,7 +542,7 @@ fn run(
 
     macro_rules! reprobe_or_fail {
         ($target:expr) => {
-            match reprobe_from_buffer(format, &hint, decoder.as_mut(), $target, seek_preroll) {
+            match reprobe_from_buffer(format, &hint, decoder.as_mut(), $target, seek_policy) {
                 Ok((f, tid, tb, actual)) => {
                     format = f;
                     track_id = tid;
@@ -567,7 +567,7 @@ fn run(
                 decoder.as_mut(),
                 track_id,
                 time_base,
-                seek_preroll,
+                seek_policy,
             );
             match outcome {
                 ParkOutcome::Resume => continue,
@@ -597,7 +597,7 @@ fn run(
                     decoder.as_mut(),
                     track_id,
                     time_base,
-                    seek_preroll,
+                    seek_policy,
                 );
                 match change {
                     None => {}
@@ -625,7 +625,7 @@ fn run(
             decoder.as_mut(),
             track_id,
             time_base,
-            seek_preroll,
+            seek_policy,
         );
         match change {
             None => {}
@@ -709,7 +709,7 @@ fn run(
             decoder.as_mut(),
             track_id,
             time_base,
-            seek_preroll,
+            seek_policy,
         )
         .or_else(|| {
             write_all(
@@ -723,7 +723,7 @@ fn run(
                 decoder.as_mut(),
                 track_id,
                 time_base,
-                seek_preroll,
+                seek_policy,
             )
         });
         match change {
@@ -912,7 +912,7 @@ fn park_at_eof(
     decoder: &mut dyn AudioDecoder,
     track_id: u32,
     time_base: Option<TimeBase>,
-    seek_preroll: Duration,
+    seek_policy: SeekPolicy,
 ) -> ParkOutcome {
     loop {
         match cmd_rx.recv() {
@@ -925,6 +925,7 @@ fn park_at_eof(
                 sample_rate,
                 epoch,
             }) => {
+                let prev_clock = output.clock;
                 resampler.reset();
                 *output = Output {
                     producer,
@@ -939,8 +940,15 @@ fn park_at_eof(
                     drift_frames: 0.0,
                     drift,
                 };
-                return match seek_reader(format, decoder, track_id, time_base, target, seek_preroll)
-                {
+                return match seek_reader(
+                    format,
+                    decoder,
+                    track_id,
+                    time_base,
+                    target,
+                    seek_policy,
+                    Some(prev_clock),
+                ) {
                     SeekOutcome::Done(actual) => {
                         apply_seek_landing(token, epoch, target, actual, output, msg_tx);
                         ParkOutcome::Resume
@@ -972,7 +980,7 @@ fn apply_command(
     decoder: &mut dyn AudioDecoder,
     track_id: u32,
     time_base: Option<TimeBase>,
-    seek_preroll: Duration,
+    seek_policy: SeekPolicy,
     seeked: &mut bool,
 ) -> Option<FlowChange> {
     match cmd {
@@ -985,6 +993,7 @@ fn apply_command(
             sample_rate,
             epoch,
         } => {
+            let prev_clock = output.clock;
             resampler.reset();
             *output = Output {
                 producer,
@@ -999,7 +1008,15 @@ fn apply_command(
                 drift_frames: 0.0,
                 drift,
             };
-            match seek_reader(format, decoder, track_id, time_base, target, seek_preroll) {
+            match seek_reader(
+                format,
+                decoder,
+                track_id,
+                time_base,
+                target,
+                seek_policy,
+                Some(prev_clock),
+            ) {
                 SeekOutcome::Done(actual) => {
                     apply_seek_landing(token, epoch, target, actual, output, msg_tx);
                     *seeked = true;
@@ -1036,7 +1053,7 @@ fn drain_commands(
     decoder: &mut dyn AudioDecoder,
     track_id: u32,
     time_base: Option<TimeBase>,
-    seek_preroll: Duration,
+    seek_policy: SeekPolicy,
 ) -> Option<FlowChange> {
     let mut seeked = false;
     loop {
@@ -1052,7 +1069,7 @@ fn drain_commands(
                     decoder,
                     track_id,
                     time_base,
-                    seek_preroll,
+                    seek_policy,
                     &mut seeked,
                 ) {
                     return Some(change);
@@ -1143,7 +1160,7 @@ fn write_all(
     decoder: &mut dyn AudioDecoder,
     track_id: u32,
     time_base: Option<TimeBase>,
-    seek_preroll: Duration,
+    seek_policy: SeekPolicy,
 ) -> Option<FlowChange> {
     let mut offset = 0;
     while offset < samples.len() {
@@ -1157,7 +1174,7 @@ fn write_all(
             decoder,
             track_id,
             time_base,
-            seek_preroll,
+            seek_policy,
         ) {
             return Some(change);
         }
@@ -1177,7 +1194,7 @@ fn write_all(
                         decoder,
                         track_id,
                         time_base,
-                        seek_preroll,
+                        seek_policy,
                         &mut seeked,
                     ) {
                         return Some(change);
@@ -1209,6 +1226,92 @@ const ACCURATE_SEEK_TRIM: Duration = Duration::from_secs(15);
 /// RFC 7845 §4.6 pre-roll decoded before the seek target on Opus streams.
 const OPUS_SEEK_PREROLL: Duration = Duration::from_millis(160);
 
+/// Seek threshold near the beginning of FLAC/MPEG tracks where rewinding and
+/// re-probing from byte 0 avoids Symphonia 0.6 demuxer bugs (`FlacReader`
+/// skipping `soft_reset` and `MpaReader::preseek_coarse` seeking into ID3v2).
+const EARLY_REPROBE_THRESHOLD: Duration = Duration::from_secs(2);
+
+/// Window at the start of MPEG tracks where `SeekMode::Accurate` prevents
+/// `MpaReader::preseek_coarse` from stepping before `first_packet_pos`.
+const MPEG_ACCURATE_SEEK_WINDOW: Duration = Duration::from_secs(5);
+
+/// Fallback sanity ceiling for demuxer-reported seek timestamps when container
+/// duration metadata is unavailable (rejects wrapped u64 underflow).
+const FALLBACK_MAX_SEEK_TS: Duration = Duration::from_secs(86_400 * 30);
+
+#[derive(Clone, Copy)]
+struct SeekPolicy {
+    preroll: Duration,
+    is_flac: bool,
+    is_mpeg: bool,
+    max_sane_ts: Duration,
+}
+
+impl SeekPolicy {
+    fn from_parts(
+        time_base: Option<TimeBase>,
+        track_duration: Option<u64>,
+        audio_params: &AudioCodecParameters,
+        kind: crate::decoder::DecoderKind,
+    ) -> Self {
+        // RFC 7845 §4.6: Opus needs pre-roll decoded after a reset so its
+        // predictor/MDCT state converges before audible playback resumes.
+        let preroll = match kind {
+            crate::decoder::DecoderKind::Libopus => OPUS_SEEK_PREROLL,
+            crate::decoder::DecoderKind::Symphonia => Duration::ZERO,
+        };
+        let is_flac = audio_params.codec == CODEC_ID_FLAC;
+        let is_mpeg = matches!(
+            audio_params.codec,
+            CODEC_ID_MP1 | CODEC_ID_MP2 | CODEC_ID_MP3
+        );
+        let max_sane_ts = track_duration
+            .and_then(|d| time_base?.calc_time(d.try_into().ok()?))
+            .and_then(|t| {
+                let nanos = t.as_nanos();
+                (nanos > 0).then(|| {
+                    Duration::new(
+                        (nanos / 1_000_000_000).min(u64::MAX as i128) as u64,
+                        (nanos % 1_000_000_000) as u32,
+                    )
+                })
+            })
+            .map(|d| d.saturating_add(Duration::from_secs(600)))
+            .unwrap_or(FALLBACK_MAX_SEEK_TS);
+        Self {
+            preroll,
+            is_flac,
+            is_mpeg,
+            max_sane_ts,
+        }
+    }
+
+    fn starts_from_zero(&self, target: Duration) -> bool {
+        target.saturating_sub(self.preroll).is_zero()
+            || ((self.is_flac || self.is_mpeg) && target < EARLY_REPROBE_THRESHOLD)
+    }
+}
+
+fn has_replay_gain(rg: &config::ReplayGainInfo) -> bool {
+    rg.track_gain_db.is_some()
+        || rg.album_gain_db.is_some()
+        || rg.loudness_db.is_some()
+        || rg.track_peak.is_some()
+        || rg.album_peak.is_some()
+}
+
+fn time_to_duration(t: Time, target: Duration, max_sane_ts: Duration) -> Option<Duration> {
+    let nanos = t.as_nanos();
+    if nanos <= 0 {
+        return Some(Duration::ZERO);
+    }
+    let secs = u64::try_from(nanos / 1_000_000_000).ok()?;
+    let subsec_nanos = (nanos % 1_000_000_000) as u32;
+    let dur = Duration::new(secs, subsec_nanos);
+    let ceiling = max_sane_ts.max(target.saturating_add(Duration::from_secs(600)));
+    (dur <= ceiling).then_some(dur)
+}
+
 fn apply_seek_landing(
     token: u64,
     epoch: u64,
@@ -1238,27 +1341,48 @@ fn seek_reader(
     track_id: u32,
     time_base: Option<TimeBase>,
     target: Duration,
-    preroll: Duration,
+    policy: SeekPolicy,
+    current_clock: Option<f64>,
 ) -> SeekOutcome {
-    let seek_target = target.saturating_sub(preroll);
+    if policy.starts_from_zero(target) {
+        return if current_clock.is_none() {
+            decoder.reset();
+            SeekOutcome::Done(Some(Duration::ZERO))
+        } else {
+            SeekOutcome::NeedsReprobe(target)
+        };
+    }
+
+    // Symphonia 0.6's FlacReader skips `soft_reset()` when a seek lands on a
+    // frame boundary, leaving the pre-seek `last_seq` intact so backward seeks
+    // reject frames and jump forward. Re-probing gives a clean parser state.
+    if policy.is_flac && current_clock.is_some_and(|clock| target.as_secs_f64() < clock) {
+        return SeekOutcome::NeedsReprobe(target);
+    }
+
+    let seek_target = target.saturating_sub(policy.preroll);
     let time = Time::try_from_secs_f64(seek_target.as_secs_f64()).unwrap_or_default();
     let seek_to = SeekTo::Time {
         time,
         track_id: Some(track_id),
     };
+    let mode = if policy.is_mpeg && seek_target < MPEG_ACCURATE_SEEK_WINDOW {
+        SeekMode::Accurate
+    } else {
+        SeekMode::Coarse
+    };
 
-    let seek_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        format.seek(SeekMode::Coarse, seek_to)
-    }));
+    let seek_result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| format.seek(mode, seek_to)));
     match seek_result {
         Ok(Ok(seeked_to)) => {
             decoder.reset();
             let actual = time_base
                 .and_then(|tb| tb.calc_time(seeked_to.actual_ts))
-                .map(|t| {
-                    let (secs, nanos) = t.parts();
-                    Duration::new(secs.max(0) as u64, nanos)
-                });
+                .and_then(|t| time_to_duration(t, target, policy.max_sane_ts));
+            if policy.is_flac && current_clock.is_some() && actual == Some(Duration::ZERO) {
+                return SeekOutcome::NeedsReprobe(target);
+            }
             SeekOutcome::Done(actual)
         }
 
@@ -1267,25 +1391,27 @@ fn seek_reader(
             SeekOutcome::NeedsReprobe(target)
         }
         Err(_) => {
-            tracing::warn!("seek panicked inside symphonia demuxer; continuing playback");
+            tracing::warn!(
+                "seek panicked inside symphonia demuxer; re-probing from buffered source"
+            );
             decoder.reset();
-            SeekOutcome::Done(None)
+            SeekOutcome::NeedsReprobe(target)
         }
     }
 }
 
 /// Rebuild the format reader from its own (rewound) source so it can seek
-/// again. symphonia's Matroska demuxer can't seek past EOF; re-probing the
-/// same bytes yields a reader positioned back inside the Segment. Reuses the
-/// buffered source (`StreamBuffer` keeps the downloaded bytes) — no re-download
-/// or re-resolve. Returns the fresh reader and its audio track id.
+/// again. symphonia's Matroska demuxer can't seek past EOF, and FlacReader /
+/// MpaReader have seek bugs near byte 0; re-probing the same bytes yields a
+/// fresh reader positioned at the start. Reuses the buffered source
+/// (`StreamBuffer` keeps the downloaded bytes) — no re-download or re-resolve.
 #[allow(clippy::type_complexity)]
 fn reprobe_from_buffer(
     format: Box<dyn FormatReader>,
     hint: &Hint,
     decoder: &mut dyn AudioDecoder,
     target: Duration,
-    preroll: Duration,
+    policy: SeekPolicy,
 ) -> Result<
     (
         Box<dyn FormatReader>,
@@ -1311,13 +1437,19 @@ fn reprobe_from_buffer(
         .map(|t| (t.id, t.time_base))
         .ok_or_else(|| "no audio track after re-probe".to_string())?;
 
+    if policy.starts_from_zero(target) {
+        decoder.reset();
+        return Ok((format, track_id, time_base, Some(Duration::ZERO)));
+    }
+
     match seek_reader(
         format.as_mut(),
         decoder,
         track_id,
         time_base,
         target,
-        preroll,
+        policy,
+        None,
     ) {
         SeekOutcome::Done(actual) => Ok((format, track_id, time_base, actual)),
         SeekOutcome::NeedsReprobe(_) => Err("seek after re-probe failed".to_string()),
@@ -1512,9 +1644,10 @@ fn convert_channels(samples: &[f32], src_channels: usize, dst_channels: usize, o
     }
 }
 
-const RESAMPLE_HALF_TAPS: usize = 16;
+const RESAMPLE_HALF_TAPS: usize = 8;
 const RESAMPLE_TAPS: usize = RESAMPLE_HALF_TAPS * 2;
 const RESAMPLE_PHASES: usize = 256;
+const RESAMPLE_COMPACT_FRAMES: usize = 4096;
 
 /// Stateful polyphase windowed-sinc resampler with continuous fractional phase
 /// across packets and low-pass anti-aliasing on downsampling.
@@ -1527,8 +1660,10 @@ struct SincResampler {
     seg_in_start: f64,
     /// Output frames emitted within the current rate segment (exact integer counter).
     seg_out_frames: u64,
-    /// Input frames already drained from the front of `history`.
+    /// Input frames already logically consumed from the front of `history`.
     consumed_frames: u64,
+    /// Consumed frames still sitting at the front of `history` awaiting amortized compaction.
+    head_frames: usize,
     history: Vec<f32>,
     table: Vec<[f32; RESAMPLE_TAPS]>,
     table_cutoff: f64,
@@ -1542,6 +1677,7 @@ impl SincResampler {
 
     fn reset(&mut self) {
         self.history.clear();
+        self.head_frames = 0;
         self.seg_in_start = 0.0;
         self.seg_out_frames = 0;
         self.consumed_frames = 0;
@@ -1570,10 +1706,10 @@ impl SincResampler {
             for (k, slot) in taps.iter_mut().enumerate() {
                 let t = (k as f64 - (RESAMPLE_HALF_TAPS - 1) as f64) - frac;
                 let u = ((t + half) / width).clamp(0.0, 1.0);
-                // 4-term Blackman-Harris window (~92 dB stopband attenuation).
+                // 3-term Blackman window: narrower transition than 4-term BH at 16 taps
+                // while keeping >58 dB stopband rejection.
                 let a = 2.0 * std::f64::consts::PI * u;
-                let window = 0.358_75 - 0.488_29 * a.cos() + 0.141_28 * (2.0 * a).cos()
-                    - 0.011_68 * (3.0 * a).cos();
+                let window = 0.42 - 0.5 * a.cos() + 0.08 * (2.0 * a).cos();
                 let x = 2.0 * cutoff * t;
                 let sinc = if x.abs() < 1e-12 {
                     1.0
@@ -1617,6 +1753,7 @@ impl SincResampler {
         if self.channels != channels || !self.active {
             self.channels = channels;
             self.history.clear();
+            self.head_frames = 0;
             self.history
                 .resize((RESAMPLE_HALF_TAPS - 1) * channels, 0.0);
             self.seg_in_start = (RESAMPLE_HALF_TAPS - 1) as f64;
@@ -1632,7 +1769,7 @@ impl SincResampler {
             self.dst_rate = dst_rate;
         }
 
-        let cutoff = (0.475 * ratio.min(1.0)).max(0.01);
+        let cutoff = (0.45 * ratio.min(1.0)).max(0.01);
         if self.table.is_empty() || (self.table_cutoff - cutoff).abs() > 1e-6 {
             self.rebuild_table(cutoff);
         }
@@ -1657,7 +1794,8 @@ impl SincResampler {
 
     fn drain_available(&mut self, out: &mut Vec<f32>) {
         let chs = self.channels;
-        let avail = self.history.len() / chs;
+        let total_frames = self.history.len() / chs;
+        let avail = total_frames.saturating_sub(self.head_frames);
         if avail <= RESAMPLE_HALF_TAPS {
             return;
         }
@@ -1679,24 +1817,55 @@ impl SincResampler {
             let alpha = (pos - p0 as f64) as f32;
             let t0 = &self.table[p0];
             let t1 = &self.table[p0 + 1];
-            let base_frame = center - (RESAMPLE_HALF_TAPS - 1);
+            let mut taps = [0.0_f32; RESAMPLE_TAPS];
+            for k in 0..RESAMPLE_TAPS {
+                taps[k] = t0[k] + (t1[k] - t0[k]) * alpha;
+            }
+            let base_frame = self.head_frames + center - (RESAMPLE_HALF_TAPS - 1);
 
-            for ch in 0..chs {
-                let mut acc = 0.0_f32;
-                for k in 0..RESAMPLE_TAPS {
-                    let tap = t0[k] + (t1[k] - t0[k]) * alpha;
-                    acc += self.history[(base_frame + k) * chs + ch] * tap;
+            match chs {
+                2 => {
+                    let slice = &self.history[base_frame * 2..(base_frame + RESAMPLE_TAPS) * 2];
+                    let (mut acc_l, mut acc_r) = (0.0_f32, 0.0_f32);
+                    for (k, &tap) in taps.iter().enumerate() {
+                        acc_l += slice[k * 2] * tap;
+                        acc_r += slice[k * 2 + 1] * tap;
+                    }
+                    out.push(acc_l);
+                    out.push(acc_r);
                 }
-                out.push(acc);
+                1 => {
+                    let slice = &self.history[base_frame..base_frame + RESAMPLE_TAPS];
+                    let mut acc = 0.0_f32;
+                    for (k, &tap) in taps.iter().enumerate() {
+                        acc += slice[k] * tap;
+                    }
+                    out.push(acc);
+                }
+                _ => {
+                    for ch in 0..chs {
+                        let mut acc = 0.0_f32;
+                        for (k, &tap) in taps.iter().enumerate() {
+                            acc += self.history[(base_frame + k) * chs + ch] * tap;
+                        }
+                        out.push(acc);
+                    }
+                }
             }
             self.seg_out_frames += 1;
         }
 
         let phase_after = self.abs_phase() - self.consumed_frames as f64;
-        let drop_frames = (phase_after.floor() as usize).saturating_sub(RESAMPLE_HALF_TAPS - 1);
+        let drop_frames = (phase_after.floor() as usize)
+            .saturating_sub(RESAMPLE_HALF_TAPS - 1)
+            .min(avail);
         if drop_frames > 0 {
-            self.history.drain(..drop_frames * chs);
+            self.head_frames += drop_frames;
             self.consumed_frames += drop_frames as u64;
+            if self.head_frames >= RESAMPLE_COMPACT_FRAMES {
+                self.history.drain(..self.head_frames * chs);
+                self.head_frames = 0;
+            }
         }
     }
 }
@@ -1862,5 +2031,344 @@ mod tests {
         // Pure right surround (SR=1) lands only on right channel.
         convert_channels(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0], 6, 2, &mut out);
         assert!(out[1] > 0.25 && out[0].abs() < 1e-6, "{out:?}");
+    }
+
+    #[test]
+    fn time_to_duration_clamps_negative_and_rejects_overflow() {
+        use super::{FALLBACK_MAX_SEEK_TS, time_to_duration};
+        use symphonia::core::units::Time;
+
+        // Negative Time (e.g. MP3 LAME delay / Vorbis pre-roll) must clamp to 0,
+        // not turn into +25ms via Time::parts() magnitude nanos.
+        let neg = Time::try_from_nanos_i128(-25_056_689).expect("negative time");
+        assert_eq!(
+            time_to_duration(neg, Duration::ZERO, FALLBACK_MAX_SEEK_TS),
+            Some(Duration::ZERO)
+        );
+
+        let zero = Time::default();
+        assert_eq!(
+            time_to_duration(zero, Duration::ZERO, FALLBACK_MAX_SEEK_TS),
+            Some(Duration::ZERO)
+        );
+
+        let normal = Time::try_from_secs_f64(12.5).expect("normal time");
+        assert_eq!(
+            time_to_duration(normal, Duration::from_secs(12), Duration::from_secs(300)),
+            Some(Duration::from_millis(12_500))
+        );
+
+        // Wrapped u64 underflow (~42.8 trillion seconds) must be rejected.
+        let overflow = Time::try_from_secs_f64(4.28e13).expect("overflow time");
+        assert_eq!(
+            time_to_duration(overflow, Duration::ZERO, Duration::from_secs(300)),
+            None
+        );
+    }
+
+    /// Build a valid mono 44.1 kHz 16-bit FLAC stream with constant subframes and a
+    /// dense SeekTable (every 10 blocks) that reproduces Symphonia 0.6's
+    /// `FlacReader::seek` `soft_reset` bug on backward seeks to 0:00 / 0:01.
+    fn synthetic_flac_bytes(num_blocks: usize) -> Vec<u8> {
+        fn crc8(data: &[u8]) -> u8 {
+            let mut crc = 0u8;
+            for &b in data {
+                crc ^= b;
+                for _ in 0..8 {
+                    crc = if (crc & 0x80) != 0 {
+                        (crc << 1) ^ 0x07
+                    } else {
+                        crc << 1
+                    };
+                }
+            }
+            crc
+        }
+
+        fn crc16(data: &[u8]) -> u16 {
+            let mut crc = 0u16;
+            for &b in data {
+                crc ^= u16::from(b) << 8;
+                for _ in 0..8 {
+                    crc = if (crc & 0x8000) != 0 {
+                        (crc << 1) ^ 0x8005
+                    } else {
+                        crc << 1
+                    };
+                }
+            }
+            crc
+        }
+
+        fn utf8_varint(val: u64, out: &mut Vec<u8>) {
+            if val < 0x80 {
+                out.push(val as u8);
+            } else if val < 0x800 {
+                out.push(0xC0 | ((val >> 6) as u8));
+                out.push(0x80 | ((val & 0x3F) as u8));
+            } else if val < 0x10000 {
+                out.push(0xE0 | ((val >> 12) as u8));
+                out.push(0x80 | (((val >> 6) & 0x3F) as u8));
+                out.push(0x80 | ((val & 0x3F) as u8));
+            } else {
+                out.push(0xF0 | ((val >> 18) as u8));
+                out.push(0x80 | (((val >> 12) & 0x3F) as u8));
+                out.push(0x80 | (((val >> 6) & 0x3F) as u8));
+                out.push(0x80 | ((val & 0x3F) as u8));
+            }
+        }
+
+        let block_size: u16 = 4096;
+        let sample_rate: u32 = 44_100;
+        let total_samples = (num_blocks as u64) * u64::from(block_size);
+
+        // Pre-build frames so we know exact relative byte offsets for SEEKTABLE.
+        let mut frames_buf = Vec::new();
+        let mut frame_offsets = Vec::with_capacity(num_blocks);
+        for block_idx in 0..num_blocks {
+            frame_offsets.push(frames_buf.len() as u64);
+            let frame_start = frames_buf.len();
+            // Fixed-blocksize sync code 0xFFF8
+            frames_buf.push(0xFF);
+            frames_buf.push(0xF8);
+            // Block size 0b1100 = 4096, sample rate 0b1001 = 44.1 kHz
+            frames_buf.push(0xC9);
+            // Channels 0b0000 = 1ch (mono), sample size 0b100 = 16-bit, reserved 0
+            frames_buf.push(0x08);
+            // Frame number (fixed block size)
+            utf8_varint(block_idx as u64, &mut frames_buf);
+            let hdr_crc = crc8(&frames_buf[frame_start..]);
+            frames_buf.push(hdr_crc);
+            // Subframe: 0 (pad) | 000000 (CONSTANT) | 0 (no wasted bits) = 0x00,
+            // followed by 16-bit signed constant sample value (unique per block).
+            frames_buf.push(0x00);
+            let val = ((block_idx as i16).wrapping_mul(17)).to_be_bytes();
+            frames_buf.extend_from_slice(&val);
+            let frame_crc = crc16(&frames_buf[frame_start..]);
+            frames_buf.extend_from_slice(&frame_crc.to_be_bytes());
+        }
+
+        // Dense seekpoints every 10 blocks (~0.93s), triggering narrow byte ranges.
+        let seekpoints: Vec<(u64, u64, u16)> = (0..num_blocks)
+            .step_by(10)
+            .map(|i| {
+                (
+                    (i as u64) * u64::from(block_size),
+                    frame_offsets[i],
+                    block_size,
+                )
+            })
+            .collect();
+        let seektable_len = (seekpoints.len() * 18) as u32;
+
+        let mut out = Vec::new();
+        out.extend_from_slice(b"fLaC");
+
+        // STREAMINFO (type 0, not last, length 34)
+        out.push(0x00);
+        out.extend_from_slice(&34u32.to_be_bytes()[1..]);
+        out.extend_from_slice(&block_size.to_be_bytes()); // min block size
+        out.extend_from_slice(&block_size.to_be_bytes()); // max block size
+        out.extend_from_slice(&[0, 0, 0]); // min frame size (unknown)
+        out.extend_from_slice(&[0, 0, 0]); // max frame size (unknown)
+        // 20-bit sample_rate | 3-bit (channels-1 = 0) | 5-bit (bps-1 = 15) | 36-bit total_samples
+        let packed: u64 =
+            (u64::from(sample_rate) << 44) | (15u64 << 36) | (total_samples & ((1u64 << 36) - 1));
+        out.extend_from_slice(&packed.to_be_bytes());
+        out.extend_from_slice(&[0u8; 16]); // MD5 (0 = unset)
+
+        // SEEKTABLE (type 3, last block = 0x83)
+        out.push(0x83);
+        out.extend_from_slice(&seektable_len.to_be_bytes()[1..]);
+        for (sample, offset, samples) in seekpoints {
+            out.extend_from_slice(&sample.to_be_bytes());
+            out.extend_from_slice(&offset.to_be_bytes());
+            out.extend_from_slice(&samples.to_be_bytes());
+        }
+
+        out.extend_from_slice(&frames_buf);
+        out
+    }
+
+    #[test]
+    fn flac_seek_to_zero_and_early_never_teleports_back() {
+        use super::{SeekOutcome, SeekPolicy, probe_and_open, reprobe_from_buffer, seek_reader};
+        use symphonia::core::formats::probe::Hint;
+
+        let bytes = synthetic_flac_bytes(100); // ~9.3s at 44.1 kHz
+        let (source, _) = crate::decoder::from_stream(std::io::Cursor::new(bytes));
+        let mut hint = Hint::new();
+        hint.with_extension("flac");
+        let opened = probe_and_open(source, &hint).expect("probe synthetic FLAC");
+        let policy = SeekPolicy::from_parts(
+            opened.time_base,
+            opened.track_duration,
+            &opened.audio_params,
+            opened.kind,
+        );
+        assert!(policy.is_flac);
+
+        let mut format = opened.format;
+        let mut decoder = opened.decoder;
+        let mut track_id = opened.track_id;
+        let mut time_base = opened.time_base;
+
+        // Advance well past 4s (~50 blocks = 204,800 samples ≈ 4.64s) so FlacReader's
+        // internal `last_header` holds a high `last_seq`.
+        let mut last_ts = 0i64;
+        for _ in 0..50 {
+            let pkt = format.next_packet().expect("next packet").expect("packet");
+            last_ts = pkt.pts.get();
+        }
+        let clock_before_seek = last_ts as f64 / 44_100.0;
+        assert!(clock_before_seek > 4.0);
+
+        // Seek back to 0:00 -> must request reprobe and land at packet ts 0,
+        // and the *subsequent* packets must stay at 4096, 8192 (never teleport to ~204,800!).
+        for target in [Duration::ZERO, Duration::from_secs(1)] {
+            let outcome = seek_reader(
+                format.as_mut(),
+                decoder.as_mut(),
+                track_id,
+                time_base,
+                target,
+                policy,
+                Some(clock_before_seek),
+            );
+            let reprobe_target = match outcome {
+                SeekOutcome::NeedsReprobe(t) => t,
+                SeekOutcome::Done(actual) => {
+                    panic!(
+                        "expected NeedsReprobe for FLAC seek to {target:?}, got Done({actual:?})"
+                    )
+                }
+            };
+            let (f, tid, tb, actual) =
+                reprobe_from_buffer(format, &hint, decoder.as_mut(), reprobe_target, policy)
+                    .expect("reprobe FLAC");
+            format = f;
+            track_id = tid;
+            time_base = tb;
+            assert_eq!(actual, Some(Duration::ZERO));
+
+            let p0 = format.next_packet().expect("p0").expect("p0 some");
+            let p1 = format.next_packet().expect("p1").expect("p1 some");
+            let p2 = format.next_packet().expect("p2").expect("p2 some");
+            assert_eq!(p0.pts.get(), 0, "first packet after seek to {target:?}");
+            assert_eq!(
+                p1.pts.get(),
+                4096,
+                "second packet must not teleport past pre-seek last_seq"
+            );
+            assert_eq!(p2.pts.get(), 8192);
+        }
+    }
+
+    /// Build a valid MPEG-1 Layer III (44.1 kHz, 128 kbps, stereo) stream prefixed
+    /// with an ID3v2.3 tag containing a valid-looking MPEG sync header right before
+    /// `first_packet_pos`, reproducing Symphonia 0.6's `MpaReader::preseek_coarse`
+    /// underflow bug.
+    fn synthetic_mp3_with_id3v2_bytes(num_frames: usize) -> Vec<u8> {
+        // 128 kbps, 44.1 kHz, MPEG-1 Layer III, stereo, no padding:
+        // frame_size = 144 * 128000 / 44100 = 417 bytes.
+        let mut frame = vec![0u8; 417];
+        frame[0] = 0xFF;
+        frame[1] = 0xFB; // MPEG-1, Layer III, no CRC
+        frame[2] = 0x90; // 128 kbps (0x9), 44.1 kHz (0x0), no padding
+        frame[3] = 0x00; // Stereo
+
+        // ID3v2.3 tag of 4096 bytes with an embedded MPEG sync frame inside the tag
+        // payload (within 2881 bytes of `first_packet_pos`).
+        let mut tag_body = vec![0u8; 4096];
+        // Place two valid-looking MPEG frames inside the end of the ID3v2 tag so
+        // `read_mpeg_frame_strict` would match them if coarse seek steps backwards.
+        let trap_offset = tag_body.len() - 417 * 2;
+        tag_body[trap_offset..trap_offset + 417].copy_from_slice(&frame);
+        tag_body[trap_offset + 417..trap_offset + 417 * 2].copy_from_slice(&frame);
+
+        let mut out = Vec::with_capacity(10 + tag_body.len() + num_frames * frame.len());
+        out.extend_from_slice(b"ID3");
+        out.extend_from_slice(&[3, 0, 0]); // ID3v2.3, flags 0
+        // Syncsafe 28-bit size for 4096 = 0x00002000
+        let size = tag_body.len() as u32;
+        out.push(((size >> 21) & 0x7F) as u8);
+        out.push(((size >> 14) & 0x7F) as u8);
+        out.push(((size >> 7) & 0x7F) as u8);
+        out.push((size & 0x7F) as u8);
+        out.extend_from_slice(&tag_body);
+
+        for _ in 0..num_frames {
+            out.extend_from_slice(&frame);
+        }
+        out
+    }
+
+    #[test]
+    fn mp3_with_id3v2_seek_to_zero_and_early_never_panics_or_underflows() {
+        use super::{SeekOutcome, SeekPolicy, probe_and_open, reprobe_from_buffer, seek_reader};
+        use symphonia::core::formats::probe::Hint;
+
+        let bytes = synthetic_mp3_with_id3v2_bytes(160); // ~4.18s at 44.1 kHz
+        let (source, _) = crate::decoder::from_stream(std::io::Cursor::new(bytes));
+        let mut hint = Hint::new();
+        hint.with_extension("mp3");
+        let opened = probe_and_open(source, &hint).expect("probe synthetic MP3");
+        let policy = SeekPolicy::from_parts(
+            opened.time_base,
+            opened.track_duration,
+            &opened.audio_params,
+            opened.kind,
+        );
+        assert!(policy.is_mpeg);
+
+        let mut format = opened.format;
+        let mut decoder = opened.decoder;
+        let mut track_id = opened.track_id;
+        let mut time_base = opened.time_base;
+
+        // Read ~2.5s of frames first.
+        for _ in 0..95 {
+            let _ = format.next_packet().expect("next packet").expect("packet");
+        }
+
+        // Seeking to 0:00 and 0:01 must reprobe cleanly without panicking or
+        // producing an overflowed timestamp; seeking to 0:02.5 uses Accurate mode.
+        for target in [
+            Duration::ZERO,
+            Duration::from_secs(1),
+            Duration::from_millis(2500),
+        ] {
+            let outcome = seek_reader(
+                format.as_mut(),
+                decoder.as_mut(),
+                track_id,
+                time_base,
+                target,
+                policy,
+                Some(2.5),
+            );
+            let actual = match outcome {
+                SeekOutcome::Done(actual) => actual,
+                SeekOutcome::NeedsReprobe(t) => {
+                    let (f, tid, tb, actual) =
+                        reprobe_from_buffer(format, &hint, decoder.as_mut(), t, policy)
+                            .expect("reprobe MP3");
+                    format = f;
+                    track_id = tid;
+                    time_base = tb;
+                    actual
+                }
+            };
+            let actual = actual.expect("valid actual seek position");
+            assert!(
+                actual <= target + Duration::from_millis(100),
+                "MP3 seek to {target:?} landed at absurd position {actual:?}"
+            );
+            let pkt = format
+                .next_packet()
+                .expect("packet after seek")
+                .expect("some");
+            assert!(pkt.pts.get() >= 0);
+        }
     }
 }
