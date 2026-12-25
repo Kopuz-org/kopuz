@@ -1205,6 +1205,103 @@ fn default_scrobble_threshold_percent() -> u8 {
     DEFAULT_SCROBBLE_THRESHOLD_PERCENT
 }
 
+/// How the top activity header ("Listening to …") is formatted on Discord.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DiscordNameTemplate {
+    #[default]
+    Kopuz,
+    Provider,
+    Music,
+    TrackTitle,
+    Artist,
+    AlbumArtist,
+    ArtistTitle,
+}
+
+impl DiscordNameTemplate {
+    pub const ALL: &'static [Self] = &[
+        Self::Kopuz,
+        Self::Provider,
+        Self::Music,
+        Self::TrackTitle,
+        Self::Artist,
+        Self::AlbumArtist,
+        Self::ArtistTitle,
+    ];
+
+    pub const fn value_str(self) -> &'static str {
+        match self {
+            Self::Kopuz => "kopuz",
+            Self::Provider => "provider",
+            Self::Music => "music",
+            Self::TrackTitle => "track_title",
+            Self::Artist => "artist",
+            Self::AlbumArtist => "album_artist",
+            Self::ArtistTitle => "artist_title",
+        }
+    }
+
+    pub fn from_value_str(value: &str) -> Self {
+        match value {
+            "provider" => Self::Provider,
+            "music" => Self::Music,
+            "track_title" => Self::TrackTitle,
+            "artist" => Self::Artist,
+            "album_artist" => Self::AlbumArtist,
+            "artist_title" => Self::ArtistTitle,
+            _ => Self::Kopuz,
+        }
+    }
+}
+
+/// Which small badge icon is overlaid on the Discord activity cover.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DiscordSmallBadge {
+    #[default]
+    Off,
+    ProviderIcon,
+    ArtistPhoto,
+    KopuzIcon,
+}
+
+impl DiscordSmallBadge {
+    pub const ALL: &'static [Self] = &[
+        Self::Off,
+        Self::ProviderIcon,
+        Self::ArtistPhoto,
+        Self::KopuzIcon,
+    ];
+
+    pub const fn value_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::ProviderIcon => "provider",
+            Self::ArtistPhoto => "artist",
+            Self::KopuzIcon => "kopuz",
+        }
+    }
+
+    pub fn from_value_str(value: &str) -> Self {
+        match value {
+            "provider" => Self::ProviderIcon,
+            "artist" => Self::ArtistPhoto,
+            "kopuz" => Self::KopuzIcon,
+            _ => Self::Off,
+        }
+    }
+}
+
+fn optional_http_urls(value: &str, ctx: &()) -> garde::Result {
+    for entry in value
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+    {
+        http_url(entry, ctx)?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, garde::Validate)]
 #[serde(default)]
 pub struct Integrations {
@@ -1222,6 +1319,38 @@ pub struct Integrations {
     #[serde(default = "default_discord_presence_listen_button")]
     #[garde(skip)]
     pub discord_presence_listen_button: Option<bool>,
+    /// Activity name template ("Listening to …") shown on Discord.
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_name_template: DiscordNameTemplate,
+    /// Small badge overlaid on the Discord activity artwork.
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_small_badge: DiscordSmallBadge,
+    /// Show the album name on the Discord presence card.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub discord_presence_show_album: bool,
+    /// Hide song title, artist, and artwork details on Discord.
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_hide_details: bool,
+    /// Hide Discord presence while steering a Connect or remote playback device.
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_hide_remote: bool,
+    /// Add a direct link button to open the playing track on its streaming provider.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub discord_presence_provider_links: bool,
+    /// Skip MusicBrainz and iTunes lookup and upload only the track's own cover art when cover upload is enabled.
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_own_cover_only: bool,
+    /// Optional comma- or whitespace-separated custom image upload URLs tried in order before built-in temporary hosts.
+    #[serde(default)]
+    #[garde(custom(optional_http_urls))]
+    pub discord_presence_cover_server: String,
     #[serde(default = "default_radio_registries")]
     #[garde(skip)]
     pub radio_registries: Vec<RegistryEntry>,
@@ -1249,6 +1378,14 @@ impl Default for Integrations {
             discord_presence_source: Some(true),
             discord_presence_upload_cover: Some(false),
             discord_presence_listen_button: Some(true),
+            discord_presence_name_template: DiscordNameTemplate::default(),
+            discord_presence_small_badge: DiscordSmallBadge::default(),
+            discord_presence_show_album: true,
+            discord_presence_hide_details: false,
+            discord_presence_hide_remote: false,
+            discord_presence_provider_links: true,
+            discord_presence_own_cover_only: false,
+            discord_presence_cover_server: String::new(),
             radio_registries: default_radio_registries(),
             scrobble_threshold_percent: default_scrobble_threshold_percent(),
             scrobble_four_minute_rule: true,

@@ -20,6 +20,21 @@ const RECONNECT_INTERVAL: Duration = Duration::from_secs(10);
 #[cfg(not(target_os = "android"))]
 const LISTEN_LABEL: &str = "Listen on Kopuz";
 
+/// All fields of a Discord Listening activity update.
+#[derive(Debug, Clone, Default)]
+pub struct ActivityUpdate<'a> {
+    pub details: &'a str,
+    pub state: &'a str,
+    pub name: Option<&'a str>,
+    pub timestamps: Option<(i64, Option<i64>)>,
+    pub large_image: Option<&'a str>,
+    pub large_text: Option<&'a str>,
+    pub small_image: Option<&'a str>,
+    pub small_text: Option<&'a str>,
+    /// Up to 2 clickable buttons `(label, url)`.
+    pub buttons: Vec<(&'a str, &'a str)>,
+}
+
 #[cfg(not(target_os = "android"))]
 #[derive(Debug, Clone)]
 struct StoredActivity {
@@ -27,22 +42,63 @@ struct StoredActivity {
     state: String,
     name: Option<String>,
     timestamps: Option<(i64, Option<i64>)>,
-    /// Cover URL and the album it belongs to. Discord wants `large_text`
-    /// between 2 and 128 characters, and rejects the whole assets object over
-    /// an empty one, so a track with no album (a YouTube video, say) carries
-    /// the image alone.
-    assets: Option<(String, String)>,
-    /// A "Listen on Kopuz" link for anyone watching the card.
-    listen_url: Option<String>,
+    large_image: Option<String>,
+    large_text: Option<String>,
+    small_image: Option<String>,
+    small_text: Option<String>,
+    buttons: Vec<(String, String)>,
+}
+
+#[cfg(not(target_os = "android"))]
+fn clamp_asset_text(text: &str) -> Option<&str> {
+    let char_count = text.chars().count();
+    if char_count < 2 {
+        return None;
+    }
+    if char_count > 128 {
+        let end = text
+            .char_indices()
+            .nth(128)
+            .map_or(text.len(), |(idx, _)| idx);
+        Some(&text[..end])
+    } else {
+        Some(text)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn clamp_rpc_text<'a>(text: &'a str, fallback: &'a str) -> &'a str {
+    let trimmed = text.trim();
+    let count = trimmed.chars().count();
+    if count < 2 {
+        return fallback;
+    }
+    if count > 128 {
+        let end = trimmed
+            .char_indices()
+            .nth(128)
+            .map_or(trimmed.len(), |(idx, _)| idx);
+        &trimmed[..end]
+    } else {
+        trimmed
+    }
 }
 
 #[cfg(not(target_os = "android"))]
 impl StoredActivity {
     fn as_activity(&self) -> activity::Activity<'_> {
+        let details = clamp_rpc_text(&self.details, "Listening to music");
+        let state = clamp_rpc_text(&self.state, "Kopuz");
+        let name = self.name.as_deref().and_then(clamp_asset_text);
+        let display_type = if name.is_some() {
+            activity::StatusDisplayType::Name
+        } else {
+            activity::StatusDisplayType::State
+        };
         let mut act = activity::Activity::new()
-            .details(&self.details)
-            .state(&self.state)
-            .status_display_type(activity::StatusDisplayType::State)
+            .details(details)
+            .state(state)
+            .status_display_type(display_type)
             .activity_type(activity::ActivityType::Listening);
 
         if let Some((start, end)) = self.timestamps {
@@ -53,28 +109,33 @@ impl StoredActivity {
             act = act.timestamps(timestamps);
         }
 
-        if let Some(ref name) = self.name {
+        if let Some(name) = name {
             act = act.name(name);
         }
 
-        if let Some(ref url) = self.listen_url {
-            act = act.buttons(vec![Button::new(LISTEN_LABEL, url)]);
+        if !self.buttons.is_empty() {
+            let buttons: Vec<Button<'_>> = self
+                .buttons
+                .iter()
+                .take(2)
+                .map(|(label, url)| Button::new(label.as_str(), url.as_str()))
+                .collect();
+            act = act.buttons(buttons);
         }
 
-        if let Some((ref image, ref text)) = self.assets {
-            let mut assets = Assets::new().large_image(image);
-            let char_count = text.chars().count();
-            if char_count >= 2 {
-                let text = if char_count > 128 {
-                    let end = text
-                        .char_indices()
-                        .nth(128)
-                        .map_or(text.len(), |(idx, _)| idx);
-                    &text[..end]
-                } else {
-                    text.as_str()
-                };
+        if self.large_image.is_some() || self.small_image.is_some() {
+            let mut assets = Assets::new();
+            if let Some(ref image) = self.large_image {
+                assets = assets.large_image(image);
+            }
+            if let Some(text) = self.large_text.as_deref().and_then(clamp_asset_text) {
                 assets = assets.large_text(text);
+            }
+            if let Some(ref image) = self.small_image {
+                assets = assets.small_image(image);
+            }
+            if let Some(text) = self.small_text.as_deref().and_then(clamp_asset_text) {
+                assets = assets.small_text(text);
             }
             act = act.assets(assets);
         }
@@ -163,6 +224,12 @@ impl Presence {
         inner.last_activity = Some(stored);
 
         if inner.client.is_none() {
+            if inner
+                .next_retry
+                .is_some_and(|retry_at| Instant::now() < retry_at)
+            {
+                return Err("Discord IPC reconnect cooling down".into());
+            }
             if !self.try_connect(&mut inner) {
                 return Err("Discord IPC unavailable".into());
             }
@@ -212,6 +279,28 @@ impl Presence {
         Ok(())
     }
 
+    pub fn set_activity(
+        &self,
+        update: ActivityUpdate<'_>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.set_and_deliver(StoredActivity {
+            details: update.details.to_owned(),
+            state: update.state.to_owned(),
+            name: update.name.map(str::to_owned),
+            timestamps: update.timestamps,
+            large_image: update.large_image.map(str::to_owned),
+            large_text: update.large_text.map(str::to_owned),
+            small_image: update.small_image.map(str::to_owned),
+            small_text: update.small_text.map(str::to_owned),
+            buttons: update
+                .buttons
+                .into_iter()
+                .take(2)
+                .map(|(label, url)| (label.to_owned(), url.to_owned()))
+                .collect(),
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn set_now_playing(
         &self,
@@ -235,13 +324,20 @@ impl Presence {
             (start_time, Some(end_time))
         };
 
-        self.set_and_deliver(StoredActivity {
-            details: title.to_owned(),
-            state: artist.to_owned(),
-            name: source.map(|s| format!("Kopuz - on {s}")),
+        let name = source.map(|s| format!("Kopuz - on {s}"));
+        let buttons = listen_url
+            .map(|url| vec![(LISTEN_LABEL, url)])
+            .unwrap_or_default();
+        self.set_activity(ActivityUpdate {
+            details: title,
+            state: artist,
+            name: name.as_deref(),
             timestamps: Some(timestamps),
-            assets: cover_url.map(|url| (url.to_owned(), album.to_owned())),
-            listen_url: listen_url.map(str::to_owned),
+            large_image: cover_url,
+            large_text: cover_url.map(|_| album),
+            small_image: None,
+            small_text: None,
+            buttons,
         })
     }
 
@@ -255,13 +351,21 @@ impl Presence {
         listen_url: Option<&str>,
         source: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        self.set_and_deliver(StoredActivity {
-            details: title.to_owned(),
-            state: format!("{artist} • Paused"),
-            name: source.map(|s| format!("Kopuz - on {s}")),
+        let state = format!("{artist} • Paused");
+        let name = source.map(|s| format!("Kopuz - on {s}"));
+        let buttons = listen_url
+            .map(|url| vec![(LISTEN_LABEL, url)])
+            .unwrap_or_default();
+        self.set_activity(ActivityUpdate {
+            details: title,
+            state: &state,
+            name: name.as_deref(),
             timestamps: None,
-            assets: cover_url.map(|url| (url.to_owned(), album.to_owned())),
-            listen_url: listen_url.map(str::to_owned),
+            large_image: cover_url,
+            large_text: cover_url.map(|_| album),
+            small_image: None,
+            small_text: None,
+            buttons,
         })
     }
 
@@ -300,6 +404,13 @@ impl Presence {
     }
 
     pub fn tick(&self) {}
+
+    pub fn set_activity(
+        &self,
+        _update: ActivityUpdate<'_>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        Ok(())
+    }
 
     #[allow(clippy::too_many_arguments)]
     pub fn set_now_playing(
