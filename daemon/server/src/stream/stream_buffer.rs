@@ -1,16 +1,23 @@
 use std::cmp::min;
+use std::collections::VecDeque;
 use std::io::{Error as IoError, ErrorKind, Read, Result as IoResult, Seek, SeekFrom};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
-use tokio::sync::{Mutex, Notify};
 use tracing::Instrument;
 
 const MIN_PREBUFFER_BYTES: usize = 256 * 1024;
+const RADIO_PREBUFFER_BYTES: usize = 16 * 1024;
 
 const MIN_BUFFER_AHEAD: usize = 128 * 1024;
 
 const MAX_BUFFER_SIZE: usize = 1024 * 1024 * 1024;
+/// Upper bound on unread bytes buffered for a live radio stream so a paused or
+/// slow reader never grows memory without limit.
+const RADIO_MAX_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 const PROGRESS_REPORT_STEP: usize = 64 * 1024;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Reports one downloaded byte range as `[start, end)` plus the total length
 /// when the server exposes it.
@@ -26,17 +33,143 @@ pub struct Captured {
 /// Takes a stream's whole file once every byte has arrived; a stream dropped or cut short first drops it uncalled.
 pub type CompleteSink = Box<dyn FnOnce(Captured) + Send>;
 
+enum BufferStorage {
+    Track(Vec<u8>),
+    Radio {
+        ring: VecDeque<u8>,
+        base_offset: u64,
+        max_bytes: usize,
+    },
+}
+
+impl BufferStorage {
+    fn base_offset(&self) -> u64 {
+        match self {
+            Self::Track(_) => 0,
+            Self::Radio { base_offset, .. } => *base_offset,
+        }
+    }
+
+    fn end_offset(&self) -> u64 {
+        match self {
+            Self::Track(buf) => buf.len() as u64,
+            Self::Radio {
+                ring, base_offset, ..
+            } => base_offset.saturating_add(ring.len() as u64),
+        }
+    }
+
+    fn ahead_threshold(&self, configured: usize) -> usize {
+        match self {
+            Self::Track(_) => configured,
+            Self::Radio { max_bytes, .. } => configured.min(*max_bytes),
+        }
+    }
+
+    /// Append bytes from the network. Track storage fails if the 1 GiB cap
+    /// would be exceeded; radio storage stays bounded by evicting the oldest
+    /// bytes when unread data outruns `max_bytes`.
+    fn push(&mut self, data: &[u8]) -> Result<(), ()> {
+        match self {
+            Self::Track(buf) => {
+                if buf.len().saturating_add(data.len()) > MAX_BUFFER_SIZE {
+                    return Err(());
+                }
+                buf.extend_from_slice(data);
+                Ok(())
+            }
+            Self::Radio {
+                ring,
+                base_offset,
+                max_bytes,
+            } => {
+                let cap = (*max_bytes).max(1);
+                if data.len() >= cap {
+                    let dropped = ring.len() + (data.len() - cap);
+                    ring.clear();
+                    ring.extend(&data[data.len() - cap..]);
+                    *base_offset = base_offset.saturating_add(dropped as u64);
+                } else {
+                    let overflow = ring.len().saturating_add(data.len()).saturating_sub(cap);
+                    if overflow > 0 {
+                        ring.drain(..overflow);
+                        *base_offset = base_offset.saturating_add(overflow as u64);
+                    }
+                    ring.extend(data);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn read_at(&mut self, pos: &mut u64, buf: &mut [u8]) -> usize {
+        match self {
+            Self::Track(data) => {
+                let len = data.len() as u64;
+                if *pos >= len {
+                    return 0;
+                }
+                let available = (len - *pos) as usize;
+                let to_read = min(buf.len(), available);
+                let start = *pos as usize;
+                buf[..to_read].copy_from_slice(&data[start..start + to_read]);
+                *pos += to_read as u64;
+                to_read
+            }
+            Self::Radio {
+                ring, base_offset, ..
+            } => {
+                if *pos < *base_offset {
+                    *pos = *base_offset;
+                }
+                let offset = (*pos - *base_offset) as usize;
+                if offset >= ring.len() {
+                    return 0;
+                }
+                let available = ring.len() - offset;
+                let to_read = min(buf.len(), available);
+
+                let (first, second) = ring.as_slices();
+                if offset < first.len() {
+                    let from_first = min(to_read, first.len() - offset);
+                    buf[..from_first].copy_from_slice(&first[offset..offset + from_first]);
+                    let rem = to_read - from_first;
+                    if rem > 0 {
+                        buf[from_first..to_read].copy_from_slice(&second[..rem]);
+                    }
+                } else {
+                    let second_offset = offset - first.len();
+                    buf[..to_read].copy_from_slice(&second[second_offset..second_offset + to_read]);
+                }
+
+                *pos += to_read as u64;
+                let consumed = (*pos - *base_offset) as usize;
+                ring.drain(..consumed);
+                *base_offset += consumed as u64;
+                to_read
+            }
+        }
+    }
+
+    fn clone_track_bytes(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Track(buf) => Some(buf.clone()),
+            Self::Radio { .. } => None,
+        }
+    }
+}
+
 /// Shared state between the async downloader and sync readers.
 ///
 /// Fields:
-/// - `buffer`: accumulated audio bytes
+/// - `storage`: accumulated audio bytes (full `Vec` for tracks, bounded ring for radio)
 /// - `done`: HTTP stream finished (success or error)
 /// - `error`: reason for failure, if any
 /// - `total_size`: Content-Length header value (may be unknown for radio/streams)
 /// - `response_ready`: response headers arrived, even when no Content-Length exists
 /// - `prebuffer_ready`: enough data buffered to start playback safely
 struct SharedState {
-    buffer: Vec<u8>,
+    storage: BufferStorage,
     done: bool,
     error: Option<(ErrorKind, String)>,
     total_size: Option<u64>,
@@ -45,8 +178,18 @@ struct SharedState {
 }
 
 pub struct StreamBuffer {
-    state: Arc<(Mutex<SharedState>, Notify)>,
+    state: Arc<(Mutex<SharedState>, Condvar)>,
     pos: u64,
+    ahead_threshold: usize,
+    download_task: Option<tokio::task::AbortHandle>,
+}
+
+impl Drop for StreamBuffer {
+    fn drop(&mut self) {
+        if let Some(handle) = self.download_task.take() {
+            handle.abort();
+        }
+    }
 }
 
 fn configured(
@@ -54,7 +197,12 @@ fn configured(
     user_agent: Option<String>,
 ) -> reqwest::Result<reqwest::Client> {
     let ua = user_agent.unwrap_or_else(|| concat!("Kopuz/", env!("CARGO_PKG_VERSION")).to_string());
-    builder.tcp_nodelay(true).user_agent(ua).build()
+    builder
+        .tcp_nodelay(true)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .user_agent(ua)
+        .build()
 }
 
 /// The client a progressive stream of a track is fetched with.
@@ -101,7 +249,7 @@ impl StreamBuffer {
     /// `runtime` is the handle the background download runs on. It's passed in
     /// (not `Handle::current()`) because construction happens on the engine's
     /// decode worker — a plain thread with no runtime in scope. The sync reader
-    /// side uses `blocking_lock()` and needs no runtime.
+    /// side uses `std::sync::Mutex` + `Condvar` and needs no runtime.
     ///
     /// `icy_tx`: when set, ICY metadata is requested, stripped from the
     /// audio, and published on the channel.
@@ -162,27 +310,39 @@ impl StreamBuffer {
         progress: Option<BufferProgressCallback>,
         complete: Option<CompleteSink>,
     ) -> Self {
-        let prebuffer_size = if is_radio {
-            16 * 1024
+        let (prebuffer_size, ahead_threshold, storage) = if is_radio {
+            (
+                RADIO_PREBUFFER_BYTES,
+                RADIO_PREBUFFER_BYTES,
+                BufferStorage::Radio {
+                    ring: VecDeque::with_capacity(RADIO_PREBUFFER_BYTES * 4),
+                    base_offset: 0,
+                    max_bytes: RADIO_MAX_BUFFER_BYTES,
+                },
+            )
         } else {
-            MIN_PREBUFFER_BYTES
+            (
+                MIN_PREBUFFER_BYTES,
+                MIN_BUFFER_AHEAD,
+                BufferStorage::Track(Vec::with_capacity(MIN_PREBUFFER_BYTES * 4)),
+            )
         };
 
         let state = Arc::new((
             Mutex::new(SharedState {
-                buffer: Vec::with_capacity(prebuffer_size * 4),
+                storage,
                 done: false,
                 error: None,
                 total_size: None,
                 response_ready: false,
                 prebuffer_ready: false,
             }),
-            Notify::new(),
+            Condvar::new(),
         ));
 
         let state_clone = state.clone();
 
-        runtime.spawn(
+        let join_handle = runtime.spawn(
             async move {
                 // Radio directories often hand out a playlist (.pls/.m3u)
                 // instead of the stream; follow it to its first entry.
@@ -279,11 +439,11 @@ impl StreamBuffer {
                             .and_then(|value| value.to_str().ok())
                             .map(str::to_string);
                         {
-                            let (lock, notify) = &*state_clone;
-                            let mut state = lock.lock().await;
+                            let (lock, condvar) = &*state_clone;
+                            let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
                             state.total_size = total_size;
                             state.response_ready = true;
-                            notify.notify_waiters();
+                            condvar.notify_all();
                         }
 
                         let mut icy = icy_tx.and_then(|tx| {
@@ -297,8 +457,8 @@ impl StreamBuffer {
                             Some((super::icy::IcyDeinterleaver::new(metaint), tx))
                         });
 
-                        let mut total_buffered = 0usize;
-                        let mut last_progress_report = 0usize;
+                        let mut total_received = 0u64;
+                        let mut last_progress_report = 0u64;
                         let mut audio_scratch = Vec::new();
                         let mut whole = false;
 
@@ -310,12 +470,14 @@ impl StreamBuffer {
                                     break;
                                 }
                                 Err(error) => {
-                                    let (lock, _) = &*state_clone;
-                                    let mut state = lock.lock().await;
+                                    let (lock, condvar) = &*state_clone;
+                                    let mut state =
+                                        lock.lock().unwrap_or_else(PoisonError::into_inner);
                                     state.error = Some((
                                         request_kind(&error),
                                         error.without_url().to_string(),
                                     ));
+                                    condvar.notify_all();
                                     break;
                                 }
                             };
@@ -334,62 +496,62 @@ impl StreamBuffer {
                                 }
                                 None => &chunk,
                             };
-                            let chunk_len = data.len();
-
-                            if total_buffered + chunk_len > MAX_BUFFER_SIZE {
-                                let (lock, notify) = &*state_clone;
-                                let mut state = lock.lock().await;
-                                state.error = Some((
-                                    ErrorKind::Other,
-                                    "Buffer limit exceeded (1GB)".to_string(),
-                                ));
-                                state.done = true;
-                                state.prebuffer_ready = true;
-                                notify.notify_waiters();
-                                break;
-                            }
+                            let chunk_len = data.len() as u64;
 
                             {
-                                let (lock, notify) = &*state_clone;
-                                let mut state = lock.lock().await;
-                                state.buffer.extend_from_slice(data);
-                                total_buffered += chunk_len;
+                                let (lock, condvar) = &*state_clone;
+                                let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                                if state.storage.push(data).is_err() {
+                                    state.error = Some((
+                                        ErrorKind::Other,
+                                        "Buffer limit exceeded (1GB)".to_string(),
+                                    ));
+                                    state.done = true;
+                                    state.prebuffer_ready = true;
+                                    condvar.notify_all();
+                                    break;
+                                }
+                                total_received = total_received.saturating_add(chunk_len);
 
                                 if !state.prebuffer_ready {
                                     let is_small_file = state
                                         .total_size
                                         .is_some_and(|s| s <= prebuffer_size as u64);
 
-                                    if total_buffered >= prebuffer_size || is_small_file {
+                                    if total_received >= prebuffer_size as u64 || is_small_file {
                                         state.prebuffer_ready = true;
                                     }
                                 }
 
-                                notify.notify_waiters();
+                                condvar.notify_all();
                             }
 
-                            if total_buffered.saturating_sub(last_progress_report)
-                                >= PROGRESS_REPORT_STEP
+                            if total_received.saturating_sub(last_progress_report)
+                                >= PROGRESS_REPORT_STEP as u64
                             {
                                 if let Some(progress) = &progress {
-                                    progress(0, total_buffered as u64, total_size);
+                                    progress(0, total_received, total_size);
                                 }
-                                last_progress_report = total_buffered;
+                                last_progress_report = total_received;
                             }
                         }
 
-                        let (lock, notify) = &*state_clone;
-                        let mut state = lock.lock().await;
-                        state.done = true;
-                        state.prebuffer_ready = true;
-                        notify.notify_waiters();
-                        let whole = whole
-                            && total_buffered > 0
-                            && total_size.is_none_or(|size| size == total_buffered as u64);
-                        let captured = complete
-                            .filter(|_| whole)
-                            .map(|complete| (complete, state.buffer.clone()));
-                        drop(state);
+                        let captured = {
+                            let (lock, condvar) = &*state_clone;
+                            let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                            state.done = true;
+                            state.prebuffer_ready = true;
+                            condvar.notify_all();
+                            let whole = whole
+                                && total_received > 0
+                                && total_size.is_none_or(|size| size == total_received);
+                            complete.filter(|_| whole).and_then(|complete| {
+                                state
+                                    .storage
+                                    .clone_track_bytes()
+                                    .map(|bytes| (complete, bytes))
+                            })
+                        };
                         if let Some((complete, bytes)) = captured {
                             tokio::task::spawn_blocking(move || {
                                 complete(Captured {
@@ -398,41 +560,38 @@ impl StreamBuffer {
                                 })
                             });
                         }
-                        if total_buffered > 0
+                        if total_received > 0
                             && let Some(progress) = &progress
                         {
-                            progress(
-                                0,
-                                total_buffered as u64,
-                                total_size.or(Some(total_buffered as u64)),
-                            );
+                            progress(0, total_received, total_size.or(Some(total_received)));
                         }
                     }
                     Err(e) => {
-                        let (lock, notify) = &*state_clone;
-                        let mut state = lock.lock().await;
+                        let (lock, condvar) = &*state_clone;
+                        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
                         state.error = Some(e);
                         state.done = true;
                         state.prebuffer_ready = true;
-                        notify.notify_waiters();
+                        condvar.notify_all();
                     }
                 }
             }
             .instrument(tracing::info_span!("player.stream_buffer")),
         );
 
-        Self { state, pos: 0 }
+        Self {
+            state,
+            pos: 0,
+            ahead_threshold,
+            download_task: Some(join_handle.abort_handle()),
+        }
     }
 
     fn wait_for_prebuffer(&self) {
-        let (lock, _notify) = &*self.state;
-        loop {
-            let state = lock.blocking_lock();
-            if state.prebuffer_ready || state.done {
-                return;
-            }
-            drop(state);
-            std::thread::sleep(Duration::from_millis(5));
+        let (lock, condvar) = &*self.state;
+        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        while !state.prebuffer_ready && !state.done {
+            state = condvar.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
@@ -440,21 +599,17 @@ impl StreamBuffer {
     /// available. A chunked response has no Content-Length, so it must not wait
     /// for the body to finish downloading.
     pub fn wait_for_response_headers(&self) {
-        let (lock, _notify) = &*self.state;
-        loop {
-            let state = lock.blocking_lock();
-            if state.response_ready || state.done {
-                return;
-            }
-            drop(state);
-            std::thread::sleep(Duration::from_millis(5));
+        let (lock, condvar) = &*self.state;
+        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        while !state.response_ready && !state.done {
+            state = condvar.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
     /// Why the request got no response, once [`Self::wait_for_response_headers`] returned; a source that failed here has nothing to probe.
     pub fn response_error(&self) -> Option<IoError> {
         let (lock, _) = &*self.state;
-        let state = lock.blocking_lock();
+        let state = lock.lock().unwrap_or_else(PoisonError::into_inner);
         if state.response_ready {
             return None;
         }
@@ -464,23 +619,8 @@ impl StreamBuffer {
 
     pub fn known_total_size(&self) -> Option<u64> {
         let (lock, _) = &*self.state;
-        let state = lock.blocking_lock();
+        let state = lock.lock().unwrap_or_else(PoisonError::into_inner);
         state.total_size
-    }
-
-    fn wait_for_buffer_ahead(&self, min_ahead: usize) {
-        let (lock, _notify) = &*self.state;
-        loop {
-            let state = lock.blocking_lock();
-            let buffer_len = state.buffer.len() as u64;
-            let buffered_ahead = buffer_len.saturating_sub(self.pos) as usize;
-
-            if buffered_ahead >= min_ahead || state.done || state.error.is_some() {
-                return;
-            }
-            drop(state);
-            std::thread::sleep(Duration::from_millis(5));
-        }
     }
 }
 
@@ -504,34 +644,28 @@ fn status_kind(status: reqwest::StatusCode) -> ErrorKind {
 
 impl Read for StreamBuffer {
     fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
         if self.pos == 0 {
             self.wait_for_prebuffer();
         }
 
-        {
-            let (lock, _) = &*self.state;
-            let state = lock.blocking_lock();
-            let buffer_len = state.buffer.len() as u64;
-            let buffered_ahead = buffer_len.saturating_sub(self.pos) as usize;
-
-            if buffered_ahead < MIN_BUFFER_AHEAD && !state.done && state.error.is_none() {
-                drop(state);
-                self.wait_for_buffer_ahead(MIN_BUFFER_AHEAD);
+        let (lock, condvar) = &*self.state;
+        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let min_ahead = state.storage.ahead_threshold(self.ahead_threshold);
+        loop {
+            let effective_pos = self.pos.max(state.storage.base_offset());
+            let buffered_ahead = state.storage.end_offset().saturating_sub(effective_pos) as usize;
+            if buffered_ahead >= min_ahead || state.done || state.error.is_some() {
+                break;
             }
+            state = condvar.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
 
-        let (lock, _notify) = &*self.state;
         loop {
-            let state = lock.blocking_lock();
-            let current_len = state.buffer.len() as u64;
-
-            if self.pos < current_len {
-                let available = (current_len - self.pos) as usize;
-                let to_read = min(buf.len(), available);
-                buf[0..to_read].copy_from_slice(
-                    &state.buffer[self.pos as usize..(self.pos as usize + to_read)],
-                );
-                self.pos += to_read as u64;
+            let to_read = state.storage.read_at(&mut self.pos, buf);
+            if to_read > 0 {
                 return Ok(to_read);
             }
 
@@ -543,18 +677,17 @@ impl Read for StreamBuffer {
                 return Ok(0);
             }
 
-            drop(state);
-            std::thread::sleep(Duration::from_millis(5));
+            state = condvar.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
 
 impl Seek for StreamBuffer {
     fn seek(&mut self, pos: SeekFrom) -> IoResult<u64> {
-        let (lock, _notify) = &*self.state;
-        let state = lock.blocking_lock();
+        let (lock, _) = &*self.state;
+        let state = lock.lock().unwrap_or_else(PoisonError::into_inner);
 
-        let len = state.buffer.len() as u64;
+        let len = state.storage.end_offset();
         let total = state.total_size.unwrap_or(len);
 
         let new_pos = match pos {
@@ -584,18 +717,20 @@ mod tests {
     fn missing_length_is_known_once_response_headers_arrive() {
         let state = Arc::new((
             Mutex::new(SharedState {
-                buffer: Vec::new(),
+                storage: BufferStorage::Track(Vec::new()),
                 done: false,
                 error: None,
                 total_size: None,
                 response_ready: false,
                 prebuffer_ready: false,
             }),
-            Notify::new(),
+            Condvar::new(),
         ));
         let stream = StreamBuffer {
             state: state.clone(),
             pos: 0,
+            ahead_threshold: MIN_BUFFER_AHEAD,
+            download_task: None,
         };
         let (result_tx, result_rx) = mpsc::channel();
         let waiter = std::thread::spawn(move || {
@@ -606,10 +741,10 @@ mod tests {
         });
 
         {
-            let (lock, notify) = &*state;
-            let mut state = lock.blocking_lock();
+            let (lock, condvar) = &*state;
+            let mut state = lock.lock().unwrap();
             state.response_ready = true;
-            notify.notify_waiters();
+            condvar.notify_all();
         }
 
         let result = result_rx
@@ -618,6 +753,143 @@ mod tests {
         waiter.join().expect("join header waiter");
 
         assert_eq!(result, None);
+    }
+
+    #[test]
+    fn radio_ring_evicts_consumed_bytes_and_caps_unread_memory() {
+        let mut storage = BufferStorage::Radio {
+            ring: VecDeque::new(),
+            base_offset: 0,
+            max_bytes: 32,
+        };
+        let mut pos = 0u64;
+
+        // Pushing 20 bytes and reading 12 evicts the 12 consumed bytes immediately.
+        storage.push(&[1u8; 20]).expect("push");
+        let mut buf = [0u8; 12];
+        assert_eq!(storage.read_at(&mut pos, &mut buf), 12);
+        assert_eq!(pos, 12);
+        assert_eq!(storage.base_offset(), 12);
+        assert_eq!(storage.end_offset(), 20);
+        if let BufferStorage::Radio { ring, .. } = &storage {
+            assert_eq!(ring.len(), 8);
+        }
+
+        // Pushing more than max_bytes keeps only the most recent `max_bytes`
+        // and snaps a lagging reader forward to the live window.
+        let payload: Vec<u8> = (0u8..50).collect();
+        storage.push(&payload).expect("push overflow");
+        if let BufferStorage::Radio {
+            ring, base_offset, ..
+        } = &storage
+        {
+            assert_eq!(ring.len(), 32);
+            assert_eq!(*base_offset, 20 + 50 - 32);
+        }
+        let mut out = [0u8; 32];
+        let n = storage.read_at(&mut pos, &mut out);
+        assert_eq!(n, 32);
+        assert_eq!(&out[..], &payload[18..50]);
+        assert_eq!(pos, 70);
+        if let BufferStorage::Radio { ring, .. } = &storage {
+            assert!(ring.is_empty());
+        }
+    }
+
+    #[test]
+    fn radio_read_honors_prebuffer_threshold_and_wakes_via_condvar() {
+        let state = Arc::new((
+            Mutex::new(SharedState {
+                storage: BufferStorage::Radio {
+                    ring: VecDeque::new(),
+                    base_offset: 0,
+                    max_bytes: RADIO_MAX_BUFFER_BYTES,
+                },
+                done: false,
+                error: None,
+                total_size: None,
+                response_ready: true,
+                prebuffer_ready: false,
+            }),
+            Condvar::new(),
+        ));
+        let mut stream = StreamBuffer {
+            state: state.clone(),
+            pos: 0,
+            ahead_threshold: RADIO_PREBUFFER_BYTES,
+            download_task: None,
+        };
+        let (done_tx, done_rx) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).expect("radio read");
+            done_tx.send((n, buf[0])).expect("send read result");
+        });
+
+        // Push 16 KiB (well below MIN_BUFFER_AHEAD = 128 KiB) without closing the stream.
+        std::thread::sleep(Duration::from_millis(20));
+        {
+            let (lock, condvar) = &*state;
+            let mut s = lock.lock().unwrap();
+            s.storage.push(&vec![0xAB; RADIO_PREBUFFER_BYTES]).unwrap();
+            s.prebuffer_ready = true;
+            condvar.notify_all();
+        }
+
+        let (n, byte) = done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("radio read must return once 16 KiB arrives, not wait for 128 KiB");
+        reader.join().expect("join reader");
+        assert_eq!(n, 4096);
+        assert_eq!(byte, 0xAB);
+
+        // Consumed bytes were evicted from the radio ring.
+        let (lock, _) = &*state;
+        let s = lock.lock().unwrap();
+        assert_eq!(s.storage.base_offset(), 4096);
+        assert_eq!(s.storage.end_offset(), RADIO_PREBUFFER_BYTES as u64);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dropping_stalled_stream_buffer_aborts_download_task() {
+        use std::io::Read as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let (connected_tx, connected_rx) = mpsc::channel();
+        let (closed_tx, closed_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept");
+            let mut req = [0u8; 1024];
+            let _ = socket.read(&mut req);
+            let _ = connected_tx.send(());
+            // Stall forever without answering headers; dropping the client must close the socket.
+            let _ = socket.set_read_timeout(Some(Duration::from_secs(3)));
+            let mut drain = [0u8; 16];
+            let res = socket.read(&mut drain);
+            let _ = closed_tx.send(res.is_ok_and(|n| n == 0));
+        });
+
+        let stream = StreamBuffer::radio(
+            format!("http://127.0.0.1:{port}/live"),
+            radio_client(None),
+            None,
+            None,
+            tokio::runtime::Handle::current(),
+        );
+        connected_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("client connected");
+        let state = stream.state.clone();
+        drop(stream);
+
+        let peer_saw_eof = closed_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("stalled socket closes promptly on drop");
+        server.join().expect("server");
+        assert!(peer_saw_eof, "aborting download task must close the socket");
+        // Once the aborted task finishes unwinding, only our local Arc remains.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(Arc::strong_count(&state), 1);
     }
 
     /// Reaches 127.0.0.1 and nothing else.
