@@ -347,7 +347,7 @@ impl MediaSource for YtSource {
     }
 
     async fn discover_home(&self) -> Result<crate::ytmusic::discover::DiscoverHome, SourceError> {
-        self.client.discover_home().await.map_err(SourceError::from)
+        self.client.discover_home().await.map_err(session_error)
     }
 
     async fn discover_continuation(
@@ -357,7 +357,7 @@ impl MediaSource for YtSource {
         self.client
             .discover_continuation(token)
             .await
-            .map_err(SourceError::from)
+            .map_err(session_error)
     }
 
     fn catalog_pages(&self) -> Vec<CatalogPageEntry> {

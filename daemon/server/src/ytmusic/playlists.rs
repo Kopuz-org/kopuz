@@ -22,6 +22,8 @@ pub struct YtPlaylistSummary {
     pub thumbnail_url: Option<String>,
 }
 
+const MAX_PLAYLIST_PAGES: usize = 100;
+
 /// List the signed-in user's playlists (everything under
 /// "Library → Playlists"). Returns just metadata — call
 /// [`get_playlist_entries`] to fetch each one's tracks lazily.
@@ -32,33 +34,119 @@ pub async fn list_playlists(cookies: &str) -> Result<Vec<YtPlaylistSummary>, Str
         return Err(innertube::SIGNED_OUT.to_string());
     }
 
-    let items = resp
-        .pointer(
-            "/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/gridRenderer/items",
-        )
-        .or_else(|| {
-            resp.pointer(
-                "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/gridRenderer/items",
-            )
-        })
-        .and_then(|v| v.as_array());
-    let Some(items) = items else {
-        return Ok(Vec::new());
-    };
-
+    let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
+    let (first, mut next) = parse_playlist_grid(&resp);
+    for pl in first {
+        if seen.insert(pl.id.clone()) {
+            out.push(pl);
+        }
+    }
+
+    let mut pages = 1usize;
+    while let Some(token) = next.take() {
+        if pages >= MAX_PLAYLIST_PAGES {
+            break;
+        }
+        let resp = innertube::browse_continuation(&token, cookies).await?;
+        let (more, next_token) = parse_playlist_grid_continuation(&resp);
+        let before = out.len();
+        for pl in more {
+            if seen.insert(pl.id.clone()) {
+                out.push(pl);
+            }
+        }
+        if out.len() == before || next_token.as_deref() == Some(token.as_str()) {
+            break;
+        }
+        pages += 1;
+        next = next_token;
+    }
+    Ok(out)
+}
+
+fn parse_playlist_grid(resp: &Value) -> (Vec<YtPlaylistSummary>, Option<String>) {
+    let section_list = resp
+        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer")
+        .or_else(|| {
+            resp.pointer("/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer")
+        });
+    let Some(section_list) = section_list else {
+        return (Vec::new(), None);
+    };
+    let Some(grid) = section_list["contents"]
+        .as_array()
+        .and_then(|arr| arr.iter().find_map(|entry| entry.get("gridRenderer")))
+    else {
+        return (Vec::new(), None);
+    };
+    let (playlists, mut cont) = parse_playlist_items(grid["items"].as_array());
+    if cont.is_none() {
+        cont = grid_continuation_token(grid).or_else(|| grid_continuation_token(section_list));
+    }
+    (playlists, cont)
+}
+
+fn parse_playlist_grid_continuation(resp: &Value) -> (Vec<YtPlaylistSummary>, Option<String>) {
+    if let Some(grid) = resp.pointer("/continuationContents/gridContinuation") {
+        let (playlists, mut cont) = parse_playlist_items(grid["items"].as_array());
+        if cont.is_none() {
+            cont = grid_continuation_token(grid);
+        }
+        return (playlists, cont);
+    }
+    if let Some(actions) = resp
+        .pointer("/onResponseReceivedActions")
+        .and_then(|v| v.as_array())
+    {
+        let mut out = Vec::new();
+        let mut cont = None;
+        for action in actions {
+            let items = action
+                .pointer("/appendContinuationItemsAction/continuationItems")
+                .or_else(|| action.pointer("/reloadContinuationItemsCommand/continuationItems"))
+                .and_then(|v| v.as_array());
+            let (page, page_cont) = parse_playlist_items(items);
+            out.extend(page);
+            if cont.is_none() {
+                cont = page_cont;
+            }
+        }
+        return (out, cont);
+    }
+    (Vec::new(), None)
+}
+
+fn parse_playlist_items(items: Option<&Vec<Value>>) -> (Vec<YtPlaylistSummary>, Option<String>) {
+    let Some(items) = items else {
+        return (Vec::new(), None);
+    };
+    let mut out = Vec::new();
+    let mut cont = None;
     for item in items {
-        let row = match item.get("musicTwoRowItemRenderer") {
-            Some(r) => r,
-            None => continue,
+        if let Some(renderer) = item.get("continuationItemRenderer") {
+            if cont.is_none() {
+                cont = renderer
+                    .pointer("/continuationEndpoint/continuationCommand/token")
+                    .or_else(|| {
+                        renderer.pointer("/button/buttonRenderer/command/continuationCommand/token")
+                    })
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+            }
+            continue;
+        }
+        let Some(row) = item.get("musicTwoRowItemRenderer") else {
+            continue;
         };
-
-        let raw = row
+        let Some(raw) = row
             .pointer("/navigationEndpoint/browseEndpoint/browseId")
-            .and_then(|v| v.as_str());
-        let Some(raw) = raw else { continue };
+            .and_then(|v| v.as_str())
+        else {
+            continue;
+        };
         let id = raw.strip_prefix("VL").unwrap_or(raw).to_string();
-
         if id.is_empty() || raw == "FEmusic_offline_storage" {
             continue;
         }
@@ -84,7 +172,21 @@ pub async fn list_playlists(cookies: &str) -> Result<Vec<YtPlaylistSummary>, Str
             thumbnail_url,
         });
     }
-    Ok(out)
+    (out, cont)
+}
+
+fn grid_continuation_token(container: &Value) -> Option<String> {
+    container["continuations"]
+        .as_array()?
+        .iter()
+        .find_map(|entry| {
+            entry
+                .as_object()?
+                .values()
+                .find_map(|data| data["continuation"].as_str())
+        })
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 /// Fetch every track inside a given playlist. `playlist_id` is the bare
@@ -218,4 +320,83 @@ fn has_sign_in_endpoint(v: &Value) -> bool {
 fn keep_unique(t: &Track, seen: &mut std::collections::HashSet<String>) -> bool {
     let id = t.id.key().to_string();
     !id.is_empty() && seen.insert(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tile(browse_id: &str, title: &str) -> Value {
+        json!({
+            "musicTwoRowItemRenderer": {
+                "title": { "runs": [{ "text": title }] },
+                "navigationEndpoint": { "browseEndpoint": { "browseId": browse_id } }
+            }
+        })
+    }
+
+    #[test]
+    fn parses_playlist_grid_and_continuation_tokens() {
+        let page1 = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "gridRenderer": {
+                                            "items": [
+                                                tile("VLPL1", "First"),
+                                                tile("FEmusic_offline_storage", "Downloads"),
+                                                {
+                                                    "continuationItemRenderer": {
+                                                        "continuationEndpoint": {
+                                                            "continuationCommand": { "token": "TOK_PAGE_2" }
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let (list1, next1) = parse_playlist_grid(&page1);
+        assert_eq!(list1.len(), 1);
+        assert_eq!(list1[0].id, "PL1");
+        assert_eq!(next1.as_deref(), Some("TOK_PAGE_2"));
+
+        let page2 = json!({
+            "continuationContents": {
+                "gridContinuation": {
+                    "items": [tile("VLPL2", "Second")],
+                    "continuations": [
+                        { "nextContinuationData": { "continuation": "TOK_PAGE_3" } }
+                    ]
+                }
+            }
+        });
+        let (list2, next2) = parse_playlist_grid_continuation(&page2);
+        assert_eq!(list2.len(), 1);
+        assert_eq!(list2[0].id, "PL2");
+        assert_eq!(next2.as_deref(), Some("TOK_PAGE_3"));
+
+        let page3 = json!({
+            "onResponseReceivedActions": [{
+                "appendContinuationItemsAction": {
+                    "continuationItems": [tile("VLPL3", "Third")]
+                }
+            }]
+        });
+        let (list3, next3) = parse_playlist_grid_continuation(&page3);
+        assert_eq!(list3.len(), 1);
+        assert_eq!(list3[0].id, "PL3");
+        assert_eq!(next3, None);
+    }
 }

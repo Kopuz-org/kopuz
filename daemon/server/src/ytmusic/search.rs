@@ -59,10 +59,42 @@ pub async fn music_search_tracks(
         do_search(query, Some(SONGS_FILTER), cookies),
         do_search(query, Some(VIDEOS_FILTER), cookies),
     );
+    merge_search_results(top, songs, videos)
+}
 
-    let top = top?;
-    let mut songs = songs?.into_iter();
-    let mut videos = videos?.into_iter();
+fn merge_search_results(
+    top: Result<Vec<Track>, SourceError>,
+    songs: Result<Vec<Track>, SourceError>,
+    videos: Result<Vec<Track>, SourceError>,
+) -> Result<Vec<Track>, SourceError> {
+    let mut any_ok = false;
+    let mut first_err: Option<SourceError> = None;
+
+    let mut unwrap_or_record =
+        |kind: &str, res: Result<Vec<Track>, SourceError>| -> Result<Vec<Track>, SourceError> {
+            match res {
+                Ok(tracks) => {
+                    any_ok = true;
+                    Ok(tracks)
+                }
+                Err(SourceError::Auth) => Err(SourceError::Auth),
+                Err(err) => {
+                    tracing::warn!(%err, kind, "partial YouTube Music search failure");
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                    Ok(Vec::new())
+                }
+            }
+        };
+
+    let top = unwrap_or_record("top", top)?;
+    let mut songs = unwrap_or_record("songs", songs)?.into_iter();
+    let mut videos = unwrap_or_record("videos", videos)?.into_iter();
+
+    if !any_ok && let Some(err) = first_err {
+        return Err(err);
+    }
 
     let mut out: Vec<Track> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -666,9 +698,51 @@ fn parse_mm_ss(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod credit_tests {
     use super::{
-        ParsedRow, parse_card_shelf, parse_playlist_track, parse_search_row, parsed_to_track,
+        ParsedRow, merge_search_results, parse_card_shelf, parse_playlist_track, parse_search_row,
+        parsed_to_track,
     };
+    use crate::source::SourceError;
     use serde_json::{Value, json};
+
+    fn dummy_track(video_id: &str) -> reader::models::Track {
+        parsed_to_track(ParsedRow {
+            video_id: video_id.to_string(),
+            title: video_id.to_string(),
+            artists: Vec::new(),
+            album: None,
+            album_browse_id: None,
+            duration: 0,
+            thumbnail_url: None,
+            explicit: false,
+            plays: None,
+        })
+    }
+
+    #[test]
+    fn merge_search_results_tolerates_partial_failures_and_propagates_auth() {
+        let merged = merge_search_results(
+            Ok(vec![dummy_track("top1")]),
+            Ok(vec![dummy_track("song1"), dummy_track("top1")]),
+            Err(SourceError::Backend("videos timed out".into())),
+        )
+        .expect("2 of 3 succeeded");
+        let ids: Vec<String> = merged.iter().map(|t| t.id.key().into_owned()).collect();
+        assert_eq!(ids, ["top1", "song1"]);
+
+        let auth = merge_search_results(
+            Ok(vec![dummy_track("top1")]),
+            Err(SourceError::Auth),
+            Ok(vec![]),
+        );
+        assert!(matches!(auth, Err(SourceError::Auth)));
+
+        let all_failed = merge_search_results(
+            Err(SourceError::Backend("e1".into())),
+            Err(SourceError::Backend("e2".into())),
+            Err(SourceError::Backend("e3".into())),
+        );
+        assert!(all_failed.is_err());
+    }
 
     fn column(runs: &[(&str, Option<&str>)]) -> Value {
         let runs: Vec<Value> = runs

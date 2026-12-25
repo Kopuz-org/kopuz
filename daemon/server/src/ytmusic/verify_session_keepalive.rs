@@ -78,25 +78,70 @@ fn serialize_jar(jar: &BTreeMap<String, String>) -> String {
 }
 
 /// Returns `(name, value, is_tombstone)` for one Set-Cookie line. A
-/// cookie is a tombstone if `Expires=` parses to a past instant — YT
-/// uses that pattern to delete cookies it considers invalid.
+/// cookie is a tombstone if `Max-Age <= 0` or (when `Max-Age` is absent)
+/// `Expires=` parses to a past instant — YT uses either pattern to delete
+/// cookies it considers invalid.
 fn parse_set_cookie(raw: &str, now: SystemTime) -> Option<(String, String, bool)> {
     let mut parts = raw.split(';');
     let (name, value) = parts.next()?.trim().split_once('=')?;
-    let mut expired = false;
+    let mut max_age_expired: Option<bool> = None;
+    let mut expires_expired = false;
     for attr in parts {
-        let attr = attr.trim();
-        let Some(exp) = attr
-            .strip_prefix("Expires=")
-            .or_else(|| attr.strip_prefix("expires="))
-        else {
+        let Some((k, v)) = attr.trim().split_once('=') else {
             continue;
         };
-        if let Ok(t) = httpdate::parse_http_date(exp.trim())
+        let key = k.trim();
+        let val = v.trim();
+        if key.eq_ignore_ascii_case("max-age") {
+            if let Ok(secs) = val.parse::<i64>() {
+                max_age_expired = Some(secs <= 0);
+            }
+        } else if key.eq_ignore_ascii_case("expires")
+            && let Ok(t) = httpdate::parse_http_date(val)
             && t < now
         {
-            expired = true;
+            expires_expired = true;
         }
     }
+    let expired = max_age_expired.unwrap_or(expires_expired);
     Some((name.trim().to_string(), value.trim().to_string(), expired))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn parse_set_cookie_handles_max_age_tombstones_case_insensitively() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+
+        assert_eq!(
+            parse_set_cookie("SIDCC=; Max-Age=0; Path=/; Secure", now),
+            Some(("SIDCC".into(), "".into(), true))
+        );
+        assert_eq!(
+            parse_set_cookie("SIDCC=gone; max-age=-5; Path=/", now),
+            Some(("SIDCC".into(), "gone".into(), true))
+        );
+        assert_eq!(
+            parse_set_cookie("SIDCC=live; MAX-AGE=3600; Path=/", now),
+            Some(("SIDCC".into(), "live".into(), false))
+        );
+        // RFC 6265: Max-Age takes precedence over Expires.
+        assert_eq!(
+            parse_set_cookie(
+                "SIDCC=live; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=60",
+                now
+            ),
+            Some(("SIDCC".into(), "live".into(), false))
+        );
+        assert_eq!(
+            parse_set_cookie(
+                "SIDCC=deleted; EXPIRES=Thu, 01 Jan 1970 00:00:00 GMT; Path=/",
+                now
+            ),
+            Some(("SIDCC".into(), "deleted".into(), true))
+        );
+    }
 }

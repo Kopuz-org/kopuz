@@ -218,8 +218,12 @@ pub enum DiscoverItem {
 
 #[tracing::instrument(name = "yt.discover_home", skip(cookies))]
 pub async fn fetch_home(cookies: &str) -> Result<DiscoverHome, String> {
-    let resp = browse_public(HOME, cookies).await?;
-    Ok(parse_initial(&resp))
+    let auth = (!cookies.is_empty()).then_some(cookies);
+    let page = super::browse::fetch_page(HOME, auth).await?;
+    Ok(DiscoverHome {
+        shelves: page.shelves,
+        continuation: page.continuation,
+    })
 }
 
 /// YT InnerTube returns polymorphic arrays where each entry is keyed by
@@ -985,92 +989,34 @@ async fn browse_public(browse_id: &str, cookies: &str) -> Result<Value, String> 
 }
 
 pub async fn fetch_continuation(token: &str, cookies: &str) -> Result<DiscoverHome, String> {
-    let decoded = super::browse::decode_percent(token);
-    let resp = innertube::send_post(innertube::PostRequest {
-        client: WEB_REMIX,
-        host: super::clients::ORIGIN_YOUTUBE_MUSIC,
-        endpoint: "browse",
-        query: &[
-            ("ctoken", decoded.as_str()),
-            ("continuation", decoded.as_str()),
-        ],
-        payload: json!({}),
-        cookies: Some(cookies),
-        visitor: None,
-        allow_anon_fallback: true,
-        third_party_embed_url: None,
+    let auth = (!cookies.is_empty()).then_some(cookies);
+    let page = super::browse::fetch_continuation(token, auth).await?;
+    Ok(DiscoverHome {
+        shelves: page.shelves,
+        continuation: page.continuation,
     })
-    .await
-    .map_err(innertube::TransportError::into_string)?;
-    Ok(parse_continuation(&resp))
 }
 
+#[cfg(test)]
 pub(super) fn parse_initial(resp: &Value) -> DiscoverHome {
-    let sections = tab_section_contents(resp, "/contents/singleColumnBrowseResultsRenderer/tabs");
-    let continuation = resp
-        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs")
-        .and_then(|v| v.as_array())
-        .and_then(|tabs| {
-            tabs.iter().find_map(|tab| {
-                first_continuation(
-                    tab,
-                    "/tabRenderer/content/sectionListRenderer/continuations",
-                )
-            })
-        });
-    DiscoverHome {
-        shelves: sections.iter().filter_map(|s| parse_shelf(s)).collect(),
-        continuation,
-    }
+    super::browse::parse_page(resp)
+        .map(|page| DiscoverHome {
+            shelves: page.shelves,
+            continuation: page.continuation,
+        })
+        .unwrap_or(DiscoverHome {
+            shelves: Vec::new(),
+            continuation: None,
+        })
 }
 
+#[cfg(test)]
 pub(super) fn parse_continuation(resp: &Value) -> DiscoverHome {
-    let contents = resp
-        .pointer("/continuationContents/sectionListContinuation/contents")
-        .and_then(|v| v.as_array());
-    let continuation = first_continuation(
-        resp,
-        "/continuationContents/sectionListContinuation/continuations",
-    );
+    let page = super::browse::parse_continuation(resp);
     DiscoverHome {
-        shelves: contents
-            .map(|arr| arr.iter().filter_map(parse_shelf).collect())
-            .unwrap_or_default(),
-        continuation,
+        shelves: page.shelves,
+        continuation: page.continuation,
     }
-}
-
-fn parse_shelf(section: &Value) -> Option<DiscoverShelf> {
-    let shelf = section.get("musicCarouselShelfRenderer")?;
-    let header = shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer");
-    let title = header
-        .and_then(|h| runs_text(h, "/title/runs"))
-        .unwrap_or_default();
-    if title.is_empty() {
-        return None;
-    }
-    let strapline = header.and_then(|h| runs_text(h, "/strapline/runs"));
-    let more = header.and_then(more_button);
-
-    let items: Vec<DiscoverItem> = shelf
-        .get("contents")
-        .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(parse_tile).collect())
-        .unwrap_or_default();
-
-    if items.is_empty() {
-        return None;
-    }
-
-    Some(DiscoverShelf {
-        title,
-        strapline,
-        more,
-        items,
-        layout: ShelfLayout::Carousel,
-        continuation: None,
-        search_filter: None,
-    })
 }
 
 fn parse_tile(item: &Value) -> Option<DiscoverItem> {
@@ -1226,43 +1172,6 @@ fn runs_text(v: &Value, pointer: &str) -> Option<String> {
         .filter_map(|r| r.get("text").and_then(|t| t.as_str()))
         .collect();
     (!joined.is_empty()).then_some(joined)
-}
-
-/// Scan a continuations array for any `nextContinuationData.continuation`
-/// token. Replaces `…/continuations/0/nextContinuationData/continuation`.
-fn first_continuation(v: &Value, pointer: &str) -> Option<String> {
-    let arr = v.pointer(pointer).and_then(|x| x.as_array())?;
-    for c in arr {
-        if let Some(t) = c
-            .pointer("/nextContinuationData/continuation")
-            .and_then(|v| v.as_str())
-        {
-            return Some(t.to_string());
-        }
-    }
-    None
-}
-
-/// Iterate every `tabs[].tabRenderer.content.sectionListRenderer.contents`
-/// reachable from a tabs root. Replaces `tabs/0/tabRenderer/…`.
-fn tab_section_contents<'a>(resp: &'a Value, tabs_pointer: &str) -> Vec<&'a Value> {
-    let mut out = Vec::new();
-    let Some(tabs) = resp.pointer(tabs_pointer).and_then(|v| v.as_array()) else {
-        return out;
-    };
-    for tab in tabs {
-        let Some(contents) = tab
-            .get("tabRenderer")
-            .and_then(|t| t.get("content"))
-            .and_then(|c| c.get("sectionListRenderer"))
-            .and_then(|s| s.get("contents"))
-            .and_then(|v| v.as_array())
-        else {
-            continue;
-        };
-        out.extend(contents.iter());
-    }
-    out
 }
 
 #[derive(Debug, Clone)]
