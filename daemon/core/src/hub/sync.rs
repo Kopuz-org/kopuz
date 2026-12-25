@@ -33,6 +33,8 @@ const PERIODIC_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 
 const NS_FAVORITES: &str = "favorites";
 const NS_PLAY_COUNTS: &str = "play_counts";
+const NS_LISTENS: &str = "listens";
+const LISTEN_CURSOR_KIND: &str = "hub_sync_listen_cursor";
 
 fn unix_now_secs() -> i64 {
     SystemTime::now()
@@ -66,6 +68,24 @@ enum SyncOpPayload {
         count: u64,
         last_played_at: Option<i64>,
     },
+    ListenRecorded {
+        source: String,
+        #[serde(default)]
+        source_service: String,
+        #[serde(default)]
+        source_name: String,
+        track_key: String,
+        played_at: i64,
+        utc_offset: i64,
+        duration_ms: u64,
+        title: String,
+        artist: String,
+        artist_key: Option<String>,
+        album: String,
+        #[serde(default)]
+        album_artist: String,
+        album_id: String,
+    },
 }
 
 #[derive(Default)]
@@ -79,6 +99,8 @@ struct SyncRuntime {
     known_favorites: HashMap<String, HashSet<String>>,
     /// Last observed local play counts per source key.
     known_plays: HashMap<String, HashMap<String, u64>>,
+    /// Highest `listens.id` already enqueued for this account.
+    last_listen_id: HashMap<String, i64>,
 }
 
 pub struct HubSyncService {
@@ -309,6 +331,95 @@ impl HubSyncService {
                 *held = (*held).max(count);
             });
             enqueued += 1;
+        }
+
+        // Capture new local listens across all sources for E2EE Kopuzer sync.
+        let cursor_key = format!("{user_id}@{hub_url}");
+        let mut after_id = self
+            .with_state(|state| state.last_listen_id.get(&cursor_key).copied())
+            .unwrap_or(-1);
+        if after_id < 0 {
+            after_id = self
+                .db
+                .meta_get(&cursor_key, LISTEN_CURSOR_KIND)
+                .await
+                .map_err(|e| ApiError::internal(format!("reading listen sync cursor: {e}")))?
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0);
+            self.with_state(|state| {
+                state.last_listen_id.insert(cursor_key.clone(), after_id);
+            });
+        }
+        let sources_snap = self.session.sources();
+        let local_sources = self
+            .session
+            .settings_watch()
+            .borrow()
+            .library
+            .local_sources
+            .clone();
+        loop {
+            let new_listens = self
+                .db
+                .listens_since_id(after_id, PUSH_BATCH_LIMIT)
+                .await
+                .map_err(|e| ApiError::internal(format!("reading listens for sync: {e}")))?;
+            if new_listens.is_empty() {
+                break;
+            }
+            let batch_len = new_listens.len();
+            let mut max_id = after_id;
+            let mut payloads = Vec::with_capacity(batch_len);
+            for row in new_listens {
+                max_id = max_id.max(row.id);
+                let (source_service, source_name) = describe_sync_source(
+                    &sources_snap,
+                    &local_sources,
+                    &row.source,
+                    &row.source_label,
+                );
+                let payload = serde_json::to_string(&SyncOpPayload::ListenRecorded {
+                    source: row.source,
+                    source_service,
+                    source_name,
+                    track_key: row.track_key,
+                    played_at: row.played_at,
+                    utc_offset: row.utc_offset,
+                    duration_ms: row.duration_ms,
+                    title: row.title,
+                    artist: row.artist,
+                    artist_key: None,
+                    album: row.album,
+                    album_artist: row.album_artist,
+                    album_id: row.album_id,
+                })
+                .map_err(|e| ApiError::internal(format!("encoding listen op: {e}")))?;
+                payloads.push(payload);
+            }
+            let queued = self
+                .db
+                .hub_sync_enqueue_ops_with_meta(
+                    &user_id,
+                    &hub_url,
+                    NS_LISTENS,
+                    now_ms,
+                    &payloads,
+                    now_secs,
+                    &key_fingerprint,
+                    &cursor_key,
+                    LISTEN_CURSOR_KIND,
+                    &max_id.to_string(),
+                )
+                .await
+                .map_err(|e| ApiError::internal(format!("queuing listen ops: {e}")))?;
+            after_id = max_id;
+            self.with_state(|state| {
+                state.last_listen_id.insert(cursor_key.clone(), max_id);
+            });
+            enqueued += queued;
+            if (batch_len as u32) < PUSH_BATCH_LIMIT {
+                break;
+            }
         }
 
         Ok(enqueued)
@@ -605,6 +716,53 @@ impl HubSyncService {
                 self.record_lww(NS_PLAY_COUNTS, &entity, op, false).await?;
                 self.session.invalidate(Table::Recents);
             }
+            SyncOpPayload::ListenRecorded {
+                source,
+                source_service,
+                source_name,
+                track_key,
+                played_at,
+                utc_offset,
+                duration_ms,
+                title,
+                artist,
+                artist_key: _,
+                album,
+                album_artist,
+                album_id,
+            } => {
+                if !(1..253_402_300_800).contains(&played_at) {
+                    return Ok(());
+                }
+                let sources_snap = self.session.sources();
+                let (mapped_source, source_label) =
+                    map_synced_source(&sources_snap, &source, &source_service, &source_name);
+                let inserted = self
+                    .db
+                    .import_listens(&[db::ListenRow {
+                        id: 0,
+                        source: mapped_source,
+                        track_key,
+                        played_at,
+                        utc_offset: utc_offset.clamp(-64_800, 64_800),
+                        duration_ms,
+                        title,
+                        artist,
+                        // Peer-device `artists.key` values are random local DB IDs.
+                        artist_key: None,
+                        album,
+                        album_artist,
+                        album_id,
+                        origin: "sync".to_string(),
+                        source_label,
+                        undated: false,
+                    }])
+                    .await
+                    .map_err(|e| ApiError::internal(format!("applying synced listen: {e}")))?;
+                if inserted > 0 {
+                    self.session.invalidate(Table::Recents);
+                }
+            }
         }
         Ok(())
     }
@@ -838,6 +996,90 @@ async fn wait_for_sync_wake(
             }
         }
     }
+}
+
+fn service_key(service: config::MusicService) -> String {
+    format!("{service:?}")
+}
+
+/// Global-catalog cloud services whose track/album IDs are identical across devices,
+/// so a synced listen can safely remap to the local device's server entry for the same service.
+fn is_global_catalog_service(service: config::MusicService) -> bool {
+    matches!(
+        service,
+        config::MusicService::Spotify
+            | config::MusicService::YtMusic
+            | config::MusicService::AppleMusic
+            | config::MusicService::SoundCloud
+            | config::MusicService::Clippsly
+    )
+}
+
+fn describe_sync_source(
+    sources: &server::sources::Sources,
+    local_sources: &[config::SavedLocalSource],
+    source: &str,
+    existing_label: &str,
+) -> (String, String) {
+    if source == config::Source::default().as_str() {
+        return ("Local".to_string(), "Local".to_string());
+    }
+    if source.starts_with("local:") {
+        let name = local_sources
+            .iter()
+            .find(|ls| ls.id == source)
+            .map(|ls| ls.name.trim())
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Local");
+        return ("Local".to_string(), name.to_string());
+    }
+    if let Some(srv) = sources.servers.iter().find(|s| s.id == source) {
+        let svc = service_key(srv.service);
+        let name = if !srv.name.trim().is_empty() {
+            srv.name.clone()
+        } else {
+            srv.service.display_name().to_string()
+        };
+        return (svc, name);
+    }
+    (String::new(), existing_label.to_string())
+}
+
+fn map_synced_source(
+    sources: &server::sources::Sources,
+    source: &str,
+    source_service: &str,
+    source_name: &str,
+) -> (String, String) {
+    if source == config::Source::default().as_str() {
+        return (source.to_string(), String::new());
+    }
+    if !source.starts_with("local:") {
+        if sources.servers.iter().any(|s| s.id == source) {
+            return (source.to_string(), String::new());
+        }
+        if !source_service.is_empty()
+            && let Some(matched) = sources.servers.iter().find(|s| {
+                is_global_catalog_service(s.service)
+                    && service_key(s.service).eq_ignore_ascii_case(source_service)
+            })
+        {
+            return (
+                config::Source::Server(matched.id.clone())
+                    .as_str()
+                    .to_string(),
+                String::new(),
+            );
+        }
+    }
+    let fallback = if !source_name.trim().is_empty() {
+        source_name.trim().to_string()
+    } else if !source_service.trim().is_empty() {
+        source_service.trim().to_string()
+    } else {
+        String::new()
+    };
+    (source.to_string(), fallback)
 }
 
 #[cfg(test)]
@@ -1284,6 +1526,47 @@ mod tests {
         let remaining = db.hub_sync_pending_ops(&user, &url, 10).await.unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].key_fingerprint, "another-key");
+    }
+
+    #[test]
+    fn synced_source_mapping_matches_real_server_ids_and_remaps_only_global_cloud_services() {
+        let mut sources = server::sources::Sources::default();
+        let mut sp = config::SavedServer::new(
+            "My Spotify".into(),
+            String::new(),
+            config::MusicService::Spotify,
+        );
+        sp.id = "sp-local-uuid".into();
+        let mut jf = config::SavedServer::new(
+            "Work Jellyfin".into(),
+            "https://work.example".into(),
+            config::MusicService::Jellyfin,
+        );
+        jf.id = "jf-work-uuid".into();
+        sources.servers.push(sp);
+        sources.servers.push(jf);
+
+        // Describing uses real server UUIDs (no `server:` prefix).
+        let (svc, name) = describe_sync_source(&sources, &[], "sp-local-uuid", "");
+        assert_eq!((svc.as_str(), name.as_str()), ("Spotify", "My Spotify"));
+
+        // Exact server UUID match keeps ID and needs no fallback label.
+        assert_eq!(
+            map_synced_source(&sources, "sp-local-uuid", "Spotify", "My Spotify"),
+            ("sp-local-uuid".into(), String::new())
+        );
+
+        // Unmatched global cloud service remaps to the local device's Spotify entry.
+        assert_eq!(
+            map_synced_source(&sources, "sp-peer-uuid", "Spotify", "Peer Spotify"),
+            ("sp-local-uuid".into(), String::new())
+        );
+
+        // Unmatched self-hosted Jellyfin does NOT remap to a different Jellyfin instance.
+        assert_eq!(
+            map_synced_source(&sources, "jf-home-uuid", "Jellyfin", "Home Jellyfin"),
+            ("jf-home-uuid".into(), "Home Jellyfin".into())
+        );
     }
 
     #[tokio::test]

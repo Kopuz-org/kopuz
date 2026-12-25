@@ -273,6 +273,41 @@ impl AppleMusicApi {
         Ok(resp)
     }
 
+    /// Recently played tracks directly from the signed-in Apple Music account
+    /// (paginating through available history pages).
+    pub async fn get_recent_played_tracks(&self) -> Result<Vec<serde_json::Value>, String> {
+        if self.media_user_token.is_none() {
+            return Ok(Vec::new());
+        }
+        let initial = format!("/v1/me/recent/played/tracks?limit=30&l={}", self.language);
+        let mut next = Some(initial.clone());
+        let mut out = Vec::new();
+        for _ in 0..4 {
+            let Some(path) = next.take() else {
+                break;
+            };
+            let resp = self.get(&path).await?;
+            if !resp.status().is_success() {
+                if out.is_empty() {
+                    return Err(format!("recent/played/tracks: HTTP {}", resp.status()));
+                }
+                break;
+            }
+            let body: serde_json::Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("parse recent/played/tracks: {e}"))?;
+            if let Some(items) = body["data"].as_array() {
+                out.extend(items.iter().cloned());
+            }
+            next = body["next"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(|cursor| carry_query_forward(cursor, &initial));
+        }
+        Ok(out)
+    }
+
     pub async fn get_song(&self, id: &str) -> Result<TrackData, String> {
         let path = format!(
             "/v1/catalog/{}/songs/{}?include=albums,artists&extend=extendedAssetUrls&l={}",

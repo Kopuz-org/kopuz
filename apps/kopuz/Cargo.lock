@@ -4381,6 +4381,7 @@ dependencies = [
  "image",
  "jni",
  "kopuz-config",
+ "libc",
  "ndk-context",
  "objc2-foundation 0.3.2",
  "percent-encoding",

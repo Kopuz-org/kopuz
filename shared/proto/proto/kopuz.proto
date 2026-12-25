@@ -91,6 +91,8 @@ service Kopuz {
   rpc DeletePlaylistFolder(PlaylistFolderId) returns (Unit);
   rpc MovePlaylist(MovePlaylistRequest) returns (Unit);
   rpc GetStats(GetStatsRequest) returns (Stats);
+  rpc GetListeningLog(ListeningLogRequest) returns (ListeningLog);
+  rpc ImportListeningHistory(ImportListeningHistoryRequest) returns (ImportListeningHistoryResult);
   rpc GetListeningStats(ListeningStatsRequest) returns (ListeningStats);
   rpc GetLyrics(TrackRef) returns (Lyrics);
   rpc GetFavorites(GetFavoritesRequest) returns (Favorites);
@@ -2006,6 +2008,42 @@ message Stats {
   map<string, uint32> ratings = 2;
 }
 
+message ListeningLogRequest {
+  bool all_sources = 1;
+  uint32 limit = 2;
+  uint32 offset = 3;
+  optional string source = 4;
+}
+
+message ListenLogEntry {
+  int64 id = 1;
+  string source = 2;
+  string source_name = 3;
+  string track_key = 4;
+  string title = 5;
+  string artist = 6;
+  string album = 7;
+  string album_id = 8;
+  uint64 duration_ms = 9;
+  int64 played_at = 10;
+  string origin = 11;
+  optional ArtworkRef artwork = 12;
+  int64 utc_offset = 13;
+  bool undated = 14;
+}
+
+message ListeningLog {
+  repeated ListenLogEntry entries = 1;
+}
+
+message ImportListeningHistoryRequest {
+  string path = 1;
+}
+
+message ImportListeningHistoryResult {
+  uint64 imported = 1;
+}
+
 message Lyrics {
   optional string plain = 1;
   repeated LyricLine synced = 2;
@@ -3475,4 +3513,3 @@ message HubAccountKeyStatus {
 message HubRecoveryCode {
   string recovery_code = 1;
 }
-
