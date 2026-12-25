@@ -220,7 +220,7 @@ ColumnLayout {
         })
     }
 
-    function save(request, reply, attempt) {
+    function save(request, reply, attempt = revision) {
         if (attempt !== revision) return
         if (guided) {
             busy = false
