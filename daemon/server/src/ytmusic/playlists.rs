@@ -49,6 +49,9 @@ pub async fn list_playlists(cookies: &str) -> Result<Vec<YtPlaylistSummary>, Str
             break;
         }
         let resp = innertube::browse_continuation(&token, cookies).await?;
+        if has_sign_in_endpoint(&resp) {
+            return Err(innertube::SIGNED_OUT.to_string());
+        }
         let (more, next_token) = parse_playlist_grid_continuation(&resp);
         let before = out.len();
         for pl in more {

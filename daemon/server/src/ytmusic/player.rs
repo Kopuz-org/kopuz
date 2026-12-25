@@ -81,11 +81,12 @@ pub struct YtStreamInfo {
 /// presents. The anonymous path and the signed-in one are different
 /// identities, so each keeps its own.
 static VISITOR_DATA: OnceCell<String> = OnceCell::const_new();
-static VISITOR_DATA_SIGNED_IN: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+static VISITOR_DATA_SIGNED_IN: OnceLock<Mutex<HashMap<String, std::sync::Arc<OnceCell<String>>>>> =
+    OnceLock::new();
 
 const VISITOR_META_KIND: &str = "yt_visitor";
 
-fn signed_in_visitor_cache() -> &'static Mutex<HashMap<String, String>> {
+fn signed_in_visitor_cache() -> &'static Mutex<HashMap<String, std::sync::Arc<OnceCell<String>>>> {
     VISITOR_DATA_SIGNED_IN.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -117,16 +118,16 @@ async fn load_or_fetch_visitor(key: &str, cookies: Option<&str>) -> Result<Strin
 
 async fn visitor_data(cookies: Option<&str>) -> Result<String, String> {
     if let Some(user) = cookies.and_then(super::derive_user_id) {
-        if let Ok(cache) = signed_in_visitor_cache().lock()
-            && let Some(cached) = cache.get(&user)
-        {
-            return Ok(cached.clone());
-        }
-        let fresh = load_or_fetch_visitor(&user, cookies).await?;
-        if let Ok(mut cache) = signed_in_visitor_cache().lock() {
-            return Ok(cache.entry(user).or_insert(fresh).clone());
-        }
-        return Ok(fresh);
+        let cell = signed_in_visitor_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(user.clone())
+            .or_insert_with(|| std::sync::Arc::new(OnceCell::new()))
+            .clone();
+        return cell
+            .get_or_try_init(|| load_or_fetch_visitor(&user, cookies))
+            .await
+            .cloned();
     }
     VISITOR_DATA
         .get_or_try_init(|| load_or_fetch_visitor("anon", None))
@@ -1396,8 +1397,14 @@ mod tests {
         let user_b = super::super::derive_user_id("SAPISID=visitor-cache-b").unwrap();
         {
             let mut cache = signed_in_visitor_cache().lock().unwrap();
-            cache.insert(user_a.clone(), "VISITOR_A".to_string());
-            cache.insert(user_b.clone(), "VISITOR_B".to_string());
+            cache.insert(
+                user_a.clone(),
+                std::sync::Arc::new(OnceCell::from("VISITOR_A".to_string())),
+            );
+            cache.insert(
+                user_b.clone(),
+                std::sync::Arc::new(OnceCell::from("VISITOR_B".to_string())),
+            );
         }
         assert_eq!(
             visitor_data(Some("SAPISID=visitor-cache-a")).await.unwrap(),
