@@ -8,7 +8,7 @@
 //! Not a cache: a copy lives only while its song is the playing or the next
 //! one, and the directory is emptied at startup.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -60,6 +60,8 @@ struct Inner {
     dir: Option<PathBuf>,
     runtime: Option<Handle>,
     fetcher: Arc<dyn Fetch>,
+    /// Published copies on disk, keyed by item_id, so `path()` avoids sync fs I/O on the actor loop.
+    files: Mutex<HashMap<String, PathBuf>>,
     /// The one download or wait in flight, and the song it is for. It stays
     /// after it ends, so a song that failed is not tried again.
     task: Mutex<Slot>,
@@ -79,6 +81,7 @@ impl Default for MixAhead {
                 dir: None,
                 runtime: None,
                 fetcher: Arc::new(StreamFetch),
+                files: Mutex::default(),
                 task: Mutex::default(),
                 playing: Mutex::default(),
             }),
@@ -99,30 +102,28 @@ impl MixAhead {
                 dir: Some(dir),
                 runtime: Handle::try_current().ok(),
                 fetcher,
+                files: Mutex::default(),
                 task: Mutex::default(),
                 playing: Mutex::default(),
             }),
         }
     }
 
-    /// The copy of `item_id`, if its file is there.
+    /// The copy of `item_id`, if its file is there. Reads the in-memory index
+    /// without blocking on filesystem I/O.
     pub fn path(&self, item_id: &str) -> Option<PathBuf> {
-        let dir = self.inner.dir.as_deref()?;
-        let wanted = stem(item_id);
-        std::fs::read_dir(dir)
-            .ok()?
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|path| {
-                path.is_file()
-                    && path.file_stem().is_some_and(|name| *name == *wanted)
-                    && path.extension().is_some_and(|ext| ext != STAGING_EXTENSION)
-            })
+        let _dir = self.inner.dir.as_deref()?;
+        self.inner
+            .files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(item_id)
+            .cloned()
     }
 
     /// Delete every copy but these songs', and stop a download for any other.
     pub fn keep(&self, item_ids: &[&str]) {
-        let Some(dir) = self.inner.dir.as_deref() else {
+        let Some(dir) = self.inner.dir.clone() else {
             return;
         };
         for slot in [&self.inner.task, &self.inner.playing] {
@@ -134,9 +135,21 @@ impl MixAhead {
                 *slot = None;
             }
         }
+        {
+            let mut files = self
+                .inner
+                .files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            files.retain(|id, _| item_ids.contains(&id.as_str()));
+        }
 
         let stems: HashSet<String> = item_ids.iter().map(|item_id| stem(item_id)).collect();
-        sweep(dir, &stems);
+        if let Some(runtime) = self.inner.runtime.as_ref() {
+            runtime.spawn_blocking(move || sweep(&dir, &stems));
+        } else {
+            sweep(&dir, &stems);
+        }
     }
 
     /// Download `request`'s song whole, then call `ready`. One download runs at
@@ -146,6 +159,7 @@ impl MixAhead {
             return;
         };
         let fetcher = self.inner.fetcher.clone();
+        let inner = self.inner.clone();
         let item_id = request.item_id.clone();
         self.run(&self.inner.task, &item_id, async move {
             let fetched = tokio::time::timeout(FETCH_TIMEOUT, fetcher.fetch(&request)).await;
@@ -154,7 +168,7 @@ impl MixAhead {
                 Ok(Err(error)) => return tracing::debug!(%error, "fetching a song ahead failed"),
                 Err(_) => return tracing::debug!("fetching a song ahead timed out"),
             };
-            keep_copy(dir, request.item_id, captured, ready).await;
+            keep_copy(inner, dir, request.item_id, captured, ready).await;
         });
     }
 
@@ -166,9 +180,10 @@ impl MixAhead {
         if self.path(item_id).is_some() {
             return None;
         }
+        let inner = self.inner.clone();
         let item_id = item_id.to_string();
         Some(Box::new(move |captured| {
-            runtime.spawn(keep_copy(dir, item_id, captured, ready));
+            runtime.spawn(keep_copy(inner, dir, item_id, captured, ready));
         }))
     }
 
@@ -236,7 +251,13 @@ async fn cache_wait(cache: OfflineCache, item_id: String, ready: Ready) {
 }
 
 /// Write `captured` as `item_id`'s copy in `dir`, then call `ready`.
-async fn keep_copy(dir: PathBuf, item_id: String, captured: Captured, ready: Ready) {
+async fn keep_copy(
+    inner: Arc<Inner>,
+    dir: PathBuf,
+    item_id: String,
+    captured: Captured,
+    ready: Ready,
+) {
     if captured.bytes.is_empty() {
         return tracing::debug!("a song kept ahead came back empty");
     }
@@ -246,7 +267,14 @@ async fn keep_copy(dir: PathBuf, item_id: String, captured: Captured, ready: Rea
     let written =
         tokio::task::spawn_blocking(move || publish(&dir, &stem, extension, &captured.bytes)).await;
     match written {
-        Ok(Ok(())) => ready(),
+        Ok(Ok(path)) => {
+            inner
+                .files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(item_id, path);
+            ready();
+        }
         Ok(Err(error)) => tracing::warn!(%error, "keeping a song fetched ahead failed"),
         Err(error) => tracing::warn!(%error, "keeping a song fetched ahead failed"),
     }
@@ -263,16 +291,18 @@ fn staging_path(dir: &Path, stem: &str) -> PathBuf {
 }
 
 /// Write through a staging file and rename, so a half-written copy is never read.
-fn publish(dir: &Path, stem: &str, extension: &str, bytes: &[u8]) -> std::io::Result<()> {
+fn publish(dir: &Path, stem: &str, extension: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let staging = staging_path(dir, stem);
     if let Err(error) = std::fs::write(&staging, bytes) {
         let _ = std::fs::remove_file(&staging);
         return Err(error);
     }
-    std::fs::rename(&staging, dir.join(format!("{stem}.{extension}"))).inspect_err(|_| {
+    let final_path = dir.join(format!("{stem}.{extension}"));
+    std::fs::rename(&staging, &final_path).inspect_err(|_| {
         let _ = std::fs::remove_file(&staging);
-    })
+    })?;
+    Ok(final_path)
 }
 
 /// Delete the files in `dir` whose stem is not in `kept`.
