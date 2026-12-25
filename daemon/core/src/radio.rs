@@ -13,6 +13,50 @@ use crate::config_service::ConfigService;
 use crate::library::LibraryService;
 use crate::session::SessionHandle;
 
+/// Connection fields of the active server that affect its station listing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActiveServerKey {
+    service: config::MusicService,
+    service_id: String,
+    url: String,
+    user_id: Option<String>,
+    access_token: Option<String>,
+    account: Option<String>,
+    folders: Vec<String>,
+}
+
+/// Fingerprint of the active source and its backend connection config so
+/// in-place edits (e.g. changing a server URL or credentials) invalidate cached
+/// stations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActiveSourceKey {
+    source: config::Source,
+    server: Option<ActiveServerKey>,
+}
+
+impl ActiveSourceKey {
+    fn from_sources(sources: &server::sources::Sources) -> Self {
+        let folders = sources
+            .active
+            .server_id()
+            .map(|id| sources.folders_for(id))
+            .unwrap_or_default();
+        let server = sources.server.as_ref().map(|server| ActiveServerKey {
+            service: server.service,
+            service_id: server.service_id().to_string(),
+            url: server.url.clone(),
+            user_id: server.user_id.clone(),
+            access_token: server.access_token.clone(),
+            account: server.account.clone(),
+            folders,
+        });
+        Self {
+            source: sources.active.clone(),
+            server,
+        }
+    }
+}
+
 pub struct RadioService {
     registry: RwLock<StationRegistry>,
     db: db::Db,
@@ -26,9 +70,12 @@ pub struct RadioService {
     /// Station ids pinned in the database, tracked separately from curated
     /// registry membership so unpinning never corrupts `runtime_ids`.
     db_pinned: Mutex<HashSet<String>>,
-    /// Which `(source, offline_reads)` pair the cached source stations reflect,
-    /// so `stations()` avoids hitting the network on every read.
-    source_cache_key: Mutex<Option<(config::Source, bool)>>,
+    /// Which `(active_source_config, offline_reads)` pair the cached source
+    /// stations reflect, so `stations()` avoids hitting the network on every read.
+    source_cache_key: Mutex<Option<(ActiveSourceKey, bool)>>,
+    /// Serializes source-station check/fetch/adopt so concurrent reads cannot
+    /// race a failed listing over a newer successful one.
+    source_fetch_lock: tokio::sync::Mutex<()>,
 }
 
 /// Whether `station_id` names one of the active source's own stations.
@@ -78,21 +125,22 @@ fn source_manifest(
 /// What one source listed.
 struct SourceListing {
     source: config::Source,
+    source_key: ActiveSourceKey,
     stations: Vec<StationManifest>,
     /// False when fetching failed transiently, so the next `stations()` retries.
     cacheable: bool,
 }
 
 /// Replace the source stations `held` in `registry` with `listed`, unless
-/// another source became active while it was fetched: the call after the
-/// switch lists that one.
+/// another source (or updated backend config) became active while it was
+/// fetched: the call after the switch lists that one.
 fn swap_source_stations(
     registry: &mut StationRegistry,
     held: &mut HashSet<String>,
     listed: SourceListing,
-    active: &config::Source,
+    active: &ActiveSourceKey,
 ) -> bool {
-    if listed.source != *active {
+    if listed.source_key != *active {
         return false;
     }
     let cacheable = listed.cacheable;
@@ -183,6 +231,7 @@ impl RadioService {
             from_source: Mutex::default(),
             db_pinned: Mutex::default(),
             source_cache_key: Mutex::default(),
+            source_fetch_lock: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -229,7 +278,7 @@ impl RadioService {
         let mut sources_open = true;
         tokio::spawn(async move {
             let mut current = registry_key(&config.borrow());
-            let mut current_source = sources.borrow().active.clone();
+            let mut current_source = ActiveSourceKey::from_sources(&sources.borrow());
             loop {
                 tokio::select! {
                     changed = config.changed() => {
@@ -247,7 +296,7 @@ impl RadioService {
                             sources_open = false;
                             continue;
                         }
-                        let next_source = sources.borrow().active.clone();
+                        let next_source = ActiveSourceKey::from_sources(&sources.borrow());
                         if next_source != current_source {
                             current_source = next_source;
                             *service
@@ -330,8 +379,10 @@ impl RadioService {
     /// What the active source lists; a source without stations, one offline or one failing lists none.
     async fn source_stations(&self) -> SourceListing {
         let sources = self.session.sources();
+        let source_key = ActiveSourceKey::from_sources(&sources);
         let mut listing = SourceListing {
             source: sources.active.clone(),
+            source_key,
             stations: Vec::new(),
             cacheable: true,
         };
@@ -358,10 +409,11 @@ impl RadioService {
     }
 
     /// Fetch and adopt the active source's stations only when the active source
-    /// or offline state changed since the last successful fetch.
+    /// config or offline state changed since the last successful fetch.
     async fn adopt_source_stations_if_needed(&self) {
+        let _fetch_guard = self.source_fetch_lock.lock().await;
         let desired_key = (
-            self.session.sources().active.clone(),
+            ActiveSourceKey::from_sources(&self.session.sources()),
             self.library.offline_reads(),
         );
         {
@@ -374,21 +426,25 @@ impl RadioService {
             }
         }
         let listed = self.source_stations().await;
-        let listed_source = listed.source.clone();
+        let listed_key = listed.source_key.clone();
         let mut registry = self.registry.write().await;
         let mut held = self
             .from_source
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let active = self.session.sources().active.clone();
-        let cacheable = swap_source_stations(&mut registry, &mut held, listed, &active);
+        let active_key = ActiveSourceKey::from_sources(&self.session.sources());
+        let cacheable = swap_source_stations(&mut registry, &mut held, listed, &active_key);
         drop(held);
-        if cacheable && listed_source == desired_key.0 {
-            *self
-                .source_cache_key
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(desired_key);
+        let mut cache_slot = self
+            .source_cache_key
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cacheable && listed_key == desired_key.0 && active_key == desired_key.0 {
+            *cache_slot = Some(desired_key);
+        } else {
+            *cache_slot = None;
         }
+        drop(cache_slot);
         self.library
             .set_station_registry(Arc::new(registry.clone()));
     }
@@ -500,14 +556,34 @@ fn registry_key(config: &config::Settings) -> String {
 mod tests {
     use super::*;
 
+    fn key(source: &config::Source, url: &str) -> ActiveSourceKey {
+        ActiveSourceKey {
+            source: source.clone(),
+            server: Some(ActiveServerKey {
+                service: config::MusicService::Subsonic,
+                service_id: "subsonic".to_string(),
+                url: url.to_string(),
+                user_id: None,
+                access_token: None,
+                account: None,
+                folders: Vec::new(),
+            }),
+        }
+    }
+
     fn listing(source: &config::Source, id: &str) -> SourceListing {
+        listing_for(source, "http://radio.test", id)
+    }
+
+    fn listing_for(source: &config::Source, url: &str, id: &str) -> SourceListing {
         SourceListing {
             source: source.clone(),
+            source_key: key(source, url),
             stations: vec![source_manifest(
                 server::source::RadioStation {
                     id: id.into(),
                     name: id.into(),
-                    stream_url: format!("http://radio.test/{id}"),
+                    stream_url: format!("{url}/{id}"),
                     homepage: None,
                 },
                 source,
@@ -559,13 +635,20 @@ mod tests {
             &mut registry,
             &mut held,
             listing(&new, "n-1"),
-            &new
+            &key(&new, "http://radio.test")
         ));
         assert!(!swap_source_stations(
             &mut registry,
             &mut held,
             listing(&old, "o-1"),
-            &new
+            &key(&new, "http://radio.test")
+        ));
+        // An in-place URL edit on the same source ID rejects listings from the old URL.
+        assert!(!swap_source_stations(
+            &mut registry,
+            &mut held,
+            listing_for(&new, "http://old.radio.test", "stale-1"),
+            &key(&new, "http://radio.test")
         ));
 
         let id = |raw: &str| format!("{}{raw}", owned_prefix(&new));
@@ -588,7 +671,12 @@ mod tests {
         // Curated station, runtime search station, active source station, and stale source station.
         previous.pin_manifest(dummy_manifest("curated"));
         previous.insert_manifest(dummy_manifest("browser-hit"));
-        swap_source_stations(&mut previous, &mut held, listing(&active, "live"), &active);
+        swap_source_stations(
+            &mut previous,
+            &mut held,
+            listing(&active, "live"),
+            &key(&active, "http://radio.test"),
+        );
         let stale_manifest = listing(&stale, "gone").stations.remove(0);
         held.insert(stale_manifest.id.clone());
         previous.insert_manifest(stale_manifest);
