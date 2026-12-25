@@ -533,7 +533,9 @@ impl Actor {
                 self.drop_queued();
                 self.publish();
             }
-            Command::Seek { position, token } => self.handle_seek(position, token, EndGuard::Keep),
+            Command::Seek { position, token } => {
+                self.handle_seek(position, token, EndGuard::Keep, true);
+            }
             Command::PlanOutgoing { token, at, mix } => self.handle_plan(token, at, mix),
             Command::CancelPlan { token } => self.cancel_plan(token),
             Command::Pause => {
@@ -551,6 +553,9 @@ impl Actor {
             }
             Command::Stop { pause_device } => self.handle_stop(pause_device),
             Command::SetVolume(volume) => {
+                if !volume.is_finite() {
+                    return;
+                }
                 let gain = volume_gain(volume);
                 self.volume
                     .store(super::rt::volume_bits(gain), Ordering::Relaxed);
@@ -647,12 +652,6 @@ impl Actor {
             },
             Command::PlayOn { target, sink } => self.play_on(target, sink),
             Command::PlayHere => self.play_here(),
-            Command::SetDuration(duration) => {
-                if let Some(current) = &mut self.current {
-                    current.duration = duration;
-                }
-                self.publish();
-            }
             Command::Subscribe(tx) => {
                 // The route was announced when the output first opened, which can precede any subscriber.
                 if self.output.is_some() {
@@ -778,6 +777,27 @@ impl Actor {
                         token,
                         message: "the queued track contained no audio".to_owned().into(),
                     });
+                    self.publish();
+                }
+            }
+            WorkerMsg::Seeked {
+                token,
+                epoch,
+                position,
+            } => {
+                let updated = [
+                    self.current.as_mut(),
+                    self.queued.as_mut(),
+                    self.fading.as_mut(),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|session| session.token == token && session.ring_epoch == epoch)
+                .map(|session| {
+                    session.base_micros = position.as_micros() as u64;
+                })
+                .is_some();
+                if updated {
                     self.publish();
                 }
             }
@@ -1320,9 +1340,18 @@ impl Actor {
         if self.speed.load(Ordering::Relaxed) == permille {
             return;
         }
-        let active = self.fading.as_ref().or(self.current.as_ref());
+        // Changing speed during a crossfade or after natural end must neither
+        // abort the fade silently nor revive an ended track.
+        if self.fading.is_some() {
+            self.speed.store(permille, Ordering::Relaxed);
+            self.publish();
+            return;
+        }
         if let Some(config) = self.sink.config()
-            && active.is_some_and(|session| session.seekable)
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|session| session.seekable && !session.ended)
         {
             self.seek_from_audible(config, None, permille);
         } else {
@@ -1360,7 +1389,7 @@ impl Actor {
             session.duration,
         );
         self.speed.store(next_speed, Ordering::Relaxed);
-        self.handle_seek(position, token, EndGuard::Off);
+        self.handle_seek(position, token, EndGuard::Off, false);
         if resume && let Err(error) = self.sink.play() {
             tracing::warn!(%error, "failed to resume output after internal seek");
         }
@@ -1368,7 +1397,13 @@ impl Actor {
         self.publish();
     }
 
-    fn handle_seek(&mut self, target: Duration, expect_token: Option<u64>, guard: EndGuard) {
+    fn handle_seek(
+        &mut self,
+        target: Duration,
+        expect_token: Option<u64>,
+        guard: EndGuard,
+        allow_revive: bool,
+    ) {
         let Some(config) = self.sink.config() else {
             return;
         };
@@ -1414,20 +1449,21 @@ impl Actor {
             return;
         };
         // Captured before the latch is cleared below; drives the resume rule.
-        let revive_from_ended = current.ended;
+        let revive_from_ended = allow_revive && current.ended;
         // The worker drops a planned mix with the old ring.
         let dropped_plan = current.mix_start.take().map(|_| current.token);
         current.cancelled_plan = None;
 
         // Keep a guard gap before the end so a seek can't land past the last
-        // packet. A recovery resumes where
-        // playback is, so clamping would replay what was already heard.
+        // packet. A recovery resumes where playback is, so clamping would
+        // replay what was already heard; zero duration means unknown length.
         let target = match guard {
             EndGuard::Off => target,
             EndGuard::Keep if current.duration > SEEK_END_GUARD => {
                 target.min(current.duration - SEEK_END_GUARD)
             }
-            EndGuard::Keep => Duration::ZERO,
+            EndGuard::Keep if !current.duration.is_zero() => target.min(current.duration),
+            EndGuard::Keep => target,
         };
 
         // Fresh ring: pre-seek samples die with the old one, no drain races. Bump
@@ -1490,13 +1526,10 @@ impl Actor {
             self.retire_session(current);
         }
         self.stop_fading();
-        if self.paused.load(Ordering::Relaxed) {
+        if self.paused.load(Ordering::Relaxed) || pause_device {
             self.close_output();
         } else {
             self.send_rt(RtCmd::DropAll);
-            if pause_device {
-                self.sink.pause();
-            }
         }
         self.paused.store(false, Ordering::Relaxed);
         self.publish();
@@ -1626,7 +1659,7 @@ impl Actor {
                 let resumable = self.current.as_ref().is_some_and(|c| c.seekable);
                 if resumable {
                     tracing::info!(device_lost, "output stream rebuilt; reseeking in place");
-                    self.handle_seek(position, None, EndGuard::Off);
+                    self.handle_seek(position, None, EndGuard::Off, false);
                 } else if let Some(current) = self.current.take() {
                     // Non-seekable (radio): the controller has to re-load.
                     let token = current.token;
@@ -2076,7 +2109,7 @@ impl Actor {
         if delivered && !is_position {
             // Waking tokio isn't enough on platforms where the app main loop
             // itself may be parked (tao/CFRunLoop).
-            #[cfg(any(target_os = "android", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             systemint::wake_run_loop();
         }
     }
@@ -2209,6 +2242,9 @@ fn drained(session: &Session) -> bool {
 /// normalized logarithmic (dB) taper across a 30 dB range so low levels
 /// (5%..20%) stay audible instead of dropping to near-silence like a cubic curve.
 fn volume_gain(volume: f32) -> f32 {
+    if !volume.is_finite() {
+        return 0.0;
+    }
     let v = volume.clamp(0.0, 1.0);
     if v <= 0.0 {
         return 0.0;

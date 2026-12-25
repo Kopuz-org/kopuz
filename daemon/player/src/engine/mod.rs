@@ -225,7 +225,6 @@ pub enum Command {
     },
     /// Bring the output back to this machine's device.
     PlayHere,
-    SetDuration(Duration),
     Subscribe(tokio::sync::mpsc::UnboundedSender<Event>),
     Shutdown,
 }
@@ -458,12 +457,6 @@ impl EngineStatus {
     /// Output buffer plus device latency, zero when the backend won't say.
     pub fn output_latency(&self) -> Duration {
         Duration::from_micros(self.output_latency_micros.load(Ordering::Relaxed))
-    }
-
-    /// True while a load is resolving or a crossfade is mixing out — the single
-    /// source of truth the UI gates its transition handling on.
-    pub fn transition_in_flight(&self) -> bool {
-        self.pending_token.is_some() || self.fading.is_some()
     }
 
     pub fn position(&self) -> Duration {

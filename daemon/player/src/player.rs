@@ -227,8 +227,8 @@ impl Player {
         const END_GUARD: Duration = Duration::from_millis(2000);
         match &self.now_playing {
             Some(meta) if meta.duration > END_GUARD => time.min(meta.duration - END_GUARD),
-            Some(_) => Duration::ZERO,
-            None => time,
+            Some(meta) if !meta.duration.is_zero() => time.min(meta.duration),
+            _ => time,
         }
     }
 
@@ -239,6 +239,8 @@ impl Player {
             token: None,
         });
         self.push_now_playing(time, !self.is_paused());
+        #[cfg(target_os = "linux")]
+        systemint::notify_seeked(time.as_secs_f64());
     }
 
     pub fn is_paused(&self) -> bool {
@@ -271,6 +273,10 @@ impl Player {
     }
 
     pub fn set_speed(&self, speed: f32) {
+        if !speed.is_finite() {
+            return;
+        }
+        let speed = speed.clamp(0.5, 2.0);
         self.engine.send(Command::SetSpeed(speed));
         self.speed
             .store(speed.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -414,6 +420,8 @@ impl Player {
         });
         if matches {
             self.push_now_playing(time, !self.is_paused());
+            #[cfg(target_os = "linux")]
+            systemint::notify_seeked(time.as_secs_f64());
         }
     }
 
