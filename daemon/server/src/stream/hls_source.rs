@@ -103,13 +103,14 @@ pub fn assemble_cancellable(
     let first_error: Mutex<Option<Error>> = Mutex::new(None);
 
     let record_error = |err: Error| {
-        abort.store(true, Ordering::Release);
         let mut slot = first_error
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if slot.is_none() {
             *slot = Some(err);
         }
+        drop(slot);
+        abort.store(true, Ordering::Release);
     };
 
     std::thread::scope(|scope| {
