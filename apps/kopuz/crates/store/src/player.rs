@@ -261,9 +261,17 @@ impl PlayerModel {
     }
 
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.optimistic_playing = Some(!self.is_playing());
+        let target = !self.is_playing();
+        self.optimistic_playing = Some(target);
         crate::notify(cx);
-        self.command(PlayerCommand::Toggle, cx);
+        self.command(
+            if target {
+                PlayerCommand::Play
+            } else {
+                PlayerCommand::Pause
+            },
+            cx,
+        );
     }
 
     pub fn play(&mut self, cx: &mut Context<Self>) {
@@ -443,10 +451,11 @@ impl PlayerModel {
         })
     }
 
-    fn now_playing(&self) -> (Option<String>, bool) {
+    fn now_playing(&self) -> (Option<String>, bool, bool) {
         (
             self.track().map(|track| track.key.clone()),
             self.is_playing(),
+            self.is_loading(),
         )
     }
 }

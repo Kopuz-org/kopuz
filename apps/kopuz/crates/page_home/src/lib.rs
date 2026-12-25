@@ -139,6 +139,7 @@ pub struct Home {
     shared: Shared,
     frozen: bool,
     playing: bool,
+    loading: bool,
     track: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -256,9 +257,11 @@ impl Home {
             cx.observe(&PlayerModel::global(cx), |this: &mut Self, player, cx| {
                 let player = player.read(cx);
                 let playing = player.is_playing();
+                let loading = player.is_loading();
                 let track = player.track().map(|track| track.key.clone());
-                if playing != this.playing || track != this.track {
+                if playing != this.playing || loading != this.loading || track != this.track {
                     this.playing = playing;
+                    this.loading = loading;
                     this.track = track;
                     cx.notify();
                 }
@@ -292,6 +295,7 @@ impl Home {
             shared: Shared::default(),
             frozen: false,
             playing: PlayerModel::global(cx).read(cx).is_playing(),
+            loading: PlayerModel::global(cx).read(cx).is_loading(),
             track: PlayerModel::global(cx)
                 .read(cx)
                 .track()

@@ -136,6 +136,11 @@ impl PlayPauseButton {
         self
     }
 
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
     pub fn size(mut self, size: Pixels, glyph: Pixels) -> Self {
         self.size = size;
         self.glyph = glyph;
@@ -236,6 +241,7 @@ impl RenderOnce for PlayPauseButton {
                 .font_weight(FontWeight::BOLD)
                 .icon(icons::icon(glyph))
                 .label(word)
+                .loading(self.loading)
                 .disabled(self.disabled)
                 .when_some(click, |button, click| {
                     button.on_click(move |event, window, cx| {
@@ -289,6 +295,7 @@ impl RenderOnce for PlayPauseButton {
                 ))
             })
             .disabled(self.disabled)
+            .loading(self.loading)
             .stop_propagation(self.stop)
             .tooltip(word)
             .when_some(click, |button, click| {
@@ -385,6 +392,7 @@ pub struct Transport {
     filled: bool,
     soft: bool,
     playing: bool,
+    loading: bool,
     loaded: bool,
     shuffle: Option<bool>,
     repeat: Option<LoopMode>,
@@ -405,6 +413,7 @@ impl Transport {
             filled: false,
             soft: false,
             playing: false,
+            loading: false,
             loaded: false,
             shuffle: None,
             repeat: None,
@@ -435,6 +444,11 @@ impl Transport {
 
     pub fn playing(mut self, playing: bool) -> Self {
         self.playing = playing;
+        self
+    }
+
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
         self
     }
 
@@ -544,6 +558,7 @@ impl RenderOnce for Transport {
             .child(
                 PlayPauseButton::new(key("play-pause"))
                     .playing(self.playing)
+                    .loading(self.loading)
                     .size(metrics.play, metrics.play_glyph)
                     .filled(self.filled)
                     .soft(self.soft)

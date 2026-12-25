@@ -114,9 +114,13 @@ impl NowPlaying {
         let track = self.track(cx);
         let swap = self.swap_frame(track.as_ref(), window, cx);
         let cover = self.cover_slot(BAR_COVER, track.as_ref(), &swap, cx);
-        let (playing, loaded) = {
+        let (playing, loading, loaded) = {
             let player = PlayerModel::global(cx).read(cx);
-            (player.is_playing(), player.track().is_some())
+            (
+                player.is_playing(),
+                player.is_loading(),
+                player.track().is_some(),
+            )
         };
         let muted = cx.theme().muted_foreground;
         let drag = self.bar_drag;
@@ -150,6 +154,7 @@ impl NowPlaying {
             .child(
                 PlayPauseButton::new("bar-compact-play")
                     .playing(playing)
+                    .loading(loading)
                     .size(TOUCH_TARGET, BAR_GLYPH)
                     .disabled(!loaded)
                     .stop_propagation(true)
