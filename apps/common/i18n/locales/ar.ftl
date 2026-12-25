@@ -1693,3 +1693,11 @@ log_collection_prompt_title = Help improve Kopuz with diagnostic logs?
 log_collection_prompt_body = Kopuz can optionally send recent warning and error logs plus crash reports over HTTPS to help diagnose bugs. This is off by default, and credentials, tokens, emails, home-directory paths, and private LAN IPs are automatically redacted before anything leaves your device. You can change this anytime in Settings.
 log_collection_enable = Enable log collection
 log_collection_keep_disabled = Keep disabled
+
+settings_scrobbling = Scrobbling
+scrobble_threshold = Scrobble threshold
+scrobble_threshold_help = Minimum percentage of a track that must play before external scrobblers submit it.
+scrobble_four_minute_rule = 4-minute rule
+scrobble_four_minute_rule_help = Scrobble tracks longer than 4 minutes once 4 minutes have played, even before reaching the percentage threshold.
+scrobble_skip_source = Skip external scrobbling for { $name }
+scrobble_skip_source_help = Do not send plays from this source to external scrobblers (useful when the server scrobbles on its own).
