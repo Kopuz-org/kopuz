@@ -1,0 +1,15 @@
+# Exercise the QML controls and the local HTTP bridge against a disposable library.
+test:
+    #!/usr/bin/env bash
+    set -eu
+    if [[ -z "${KOPUZ_TEST_DAEMON:-}" ]]; then
+        cd ../..
+        SQLX_OFFLINE=true cargo build --locked --release -p kopuz-kopuzd
+        export KOPUZ_TEST_DAEMON="$(cd "${CARGO_TARGET_DIR:-target}/release" && pwd)/kopuzd"
+        cd apps/qt
+    fi
+    test -x "$KOPUZ_TEST_DAEMON"
+    export QMAKE="${QMAKE:-$(command -v qmake6 || command -v qmake)}"
+    export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+    ./tests/run-qml.sh
+    cargo test --locked -- --include-ignored
