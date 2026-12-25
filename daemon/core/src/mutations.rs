@@ -129,14 +129,16 @@ impl MutationService {
         } else {
             patch.disc_number.or(track.disc_number)
         };
-        let cover = match patch.cover {
-            ArtworkChange::Keep => reader::CoverChange::Keep,
-            ArtworkChange::Remove => reader::CoverChange::Remove,
+        let (cover_action, uploaded_cover_bytes) = match patch.cover {
+            ArtworkChange::Keep => (reader::CoverChange::Keep, None),
+            ArtworkChange::Remove => (reader::CoverChange::Remove, None),
             ArtworkChange::Set(bytes) => {
-                validate_image(&bytes)?;
-                reader::CoverChange::Set(bytes)
+                validate_image_async(bytes.clone()).await?;
+                (reader::CoverChange::Set(bytes.clone()), Some(bytes))
             }
         };
+        let cover_changed = !matches!(cover_action, reader::CoverChange::Keep);
+        let cover_removed = matches!(cover_action, reader::CoverChange::Remove);
 
         let edits = reader::TrackEdits {
             title: title.clone(),
@@ -144,7 +146,7 @@ impl MutationService {
             album: album.clone(),
             track_number,
             disc_number,
-            cover,
+            cover: cover_action,
         };
         let written = path.clone();
         tokio::task::spawn_blocking(move || reader::write_tags(&written, &edits))
@@ -159,7 +161,27 @@ impl MutationService {
             .await
             .map_err(|error| ApiError::internal(format!("tag reader task failed: {error}")))?
             .ok_or_else(|| ApiError::internal("the edited file could not be read back"))?;
-        scanned.cover = track.cover.clone();
+        let previous_album = self
+            .db
+            .album(&active, &scanned_album.id)
+            .await
+            .map_err(db_error)?;
+        let previous_track_cover = track.cover.as_deref().map(PathBuf::from);
+        let mut new_cover_path: Option<PathBuf> = None;
+        if let Some(bytes) = uploaded_cover_bytes {
+            let ext = reader::utils::detect_image_extension(&bytes);
+            let saved_path = self.write_upload(&bytes, ext).await?;
+            let saved_str = saved_path.to_string_lossy().into_owned();
+            scanned.cover = Some(saved_str);
+            if previous_album.as_ref().is_none_or(|a| !a.manual_cover) {
+                scanned_album.cover_path = Some(saved_path.clone());
+            }
+            new_cover_path = Some(saved_path);
+        } else if cover_removed {
+            scanned.cover = None;
+        } else {
+            scanned.cover = track.cover.clone();
+        }
         // One file names only its own artist; the album's credit comes from every track it holds.
         let siblings = self
             .db
@@ -175,6 +197,38 @@ impl MutationService {
             .refile_track(&active, &scanned, &scanned_album, &track.album_id)
             .await
             .map_err(db_error)?;
+        if cover_changed {
+            if let Some(new_path) = &new_cover_path {
+                let stored = new_path.to_string_lossy().into_owned();
+                if self
+                    .db
+                    .update_album_cover_if_not_manual(&active, &scanned_album.id, &stored)
+                    .await
+                    .unwrap_or(false)
+                {
+                    self.session
+                        .update_album_covers(&active, std::slice::from_ref(&scanned_album));
+                }
+                self.forget_upload(previous_track_cover, new_path).await;
+            } else if cover_removed {
+                if let Some(existing) = &previous_album
+                    && !existing.manual_cover
+                    && existing.cover_path.is_some()
+                {
+                    let _ = self
+                        .source()
+                        .update_album_cover(&scanned_album.id, None, false)
+                        .await;
+                    let mut cleared = scanned_album.clone();
+                    cleared.cover_path = None;
+                    self.session.update_album_covers(&active, &[cleared]);
+                    self.forget_upload(existing.cover_path.clone(), Path::new(""))
+                        .await;
+                }
+                self.forget_upload(previous_track_cover, Path::new(""))
+                    .await;
+            }
+        }
         self.session.invalidate(Table::Tracks);
         self.session.invalidate(Table::Albums);
 
@@ -236,8 +290,30 @@ impl MutationService {
         Ok(())
     }
 
+    async fn write_upload(&self, bytes: &[u8], extension: &str) -> Result<PathBuf, ApiError> {
+        let mut name = String::with_capacity(72);
+        for byte in Sha256::digest(bytes) {
+            use std::fmt::Write as _;
+            let _ = write!(name, "{byte:02x}");
+        }
+        let path = self.uploads.join(format!("{name}.{extension}"));
+        tokio::fs::create_dir_all(&self.uploads)
+            .await
+            .map_err(|error| ApiError::internal(format!("artwork directory failed: {error}")))?;
+        let staging = path.with_extension(format!("{extension}.part-{}", uuid::Uuid::new_v4()));
+        if let Err(error) = tokio::fs::write(&staging, bytes).await {
+            let _ = tokio::fs::remove_file(&staging).await;
+            return Err(ApiError::internal(format!("artwork write failed: {error}")));
+        }
+        if let Err(error) = tokio::fs::rename(&staging, &path).await {
+            let _ = tokio::fs::remove_file(&staging).await;
+            return Err(ApiError::internal(format!("artwork write failed: {error}")));
+        }
+        Ok(path)
+    }
+
     pub async fn upload_artwork(&self, upload: ArtworkUpload) -> Result<(), ApiError> {
-        validate_image(&upload.bytes)?;
+        validate_image_async(upload.bytes.clone()).await?;
         if let ArtworkTarget::Track(key) = &upload.target {
             return self
                 .set_track_cover(key, ArtworkChange::Set(upload.bytes))
@@ -254,19 +330,7 @@ impl MutationService {
             }
         };
         let previous = self.current_artwork_path(&upload.target).await?;
-
-        let mut name = String::with_capacity(72);
-        for byte in Sha256::digest(&upload.bytes) {
-            use std::fmt::Write as _;
-            let _ = write!(name, "{byte:02x}");
-        }
-        let path = self.uploads.join(format!("{name}.{extension}"));
-        tokio::fs::create_dir_all(&self.uploads)
-            .await
-            .map_err(|error| ApiError::internal(format!("artwork directory failed: {error}")))?;
-        tokio::fs::write(&path, &upload.bytes)
-            .await
-            .map_err(|error| ApiError::internal(format!("artwork write failed: {error}")))?;
+        let path = self.write_upload(&upload.bytes, extension).await?;
         let stored = path.to_string_lossy().into_owned();
 
         let result = match &upload.target {
@@ -282,7 +346,7 @@ impl MutationService {
                     .set_artist_image(&source, &key, "custom", Some(&stored))
                     .await
                     .map_err(db_error)
-                    .map(|_| Table::Tracks),
+                    .map(|_| Table::Artists),
                 Err(error) => Err(error),
             },
             ArtworkTarget::Playlist(id) => {
@@ -307,7 +371,10 @@ impl MutationService {
                 Ok(())
             }
             Err(error) => {
-                let _ = tokio::fs::remove_file(&path).await;
+                // Only remove the content-addressed file if no other entity already references it.
+                if !self.db.artwork_path_in_use(&stored).await.unwrap_or(true) {
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
                 Err(error)
             }
         }
@@ -332,7 +399,7 @@ impl MutationService {
                     .set_artist_image(&source, &key, "custom", None)
                     .await
                     .map_err(db_error)?;
-                Table::Tracks
+                Table::Artists
             }
             ArtworkTarget::Playlist(id) => {
                 let playlist = self.playlist(id).await?;
@@ -417,15 +484,30 @@ impl MutationService {
 
     /// Delete a picture this daemon uploaded once nothing points at it.
     /// Anything outside the upload directory belongs to the library and is
-    /// left alone.
+    /// left alone; content-addressed files still referenced by another album,
+    /// artist, or playlist are kept.
     async fn forget_upload(&self, previous: Option<PathBuf>, keep: &Path) {
         if let Some(previous) = previous
             && previous.starts_with(&self.uploads)
             && previous != keep
         {
-            let _ = tokio::fs::remove_file(previous).await;
+            let previous_str = previous.to_string_lossy();
+            if !self
+                .db
+                .artwork_path_in_use(&previous_str)
+                .await
+                .unwrap_or(true)
+            {
+                let _ = tokio::fs::remove_file(previous).await;
+            }
         }
     }
+}
+
+async fn validate_image_async(bytes: Vec<u8>) -> Result<(), ApiError> {
+    tokio::task::spawn_blocking(move || validate_image(&bytes))
+        .await
+        .map_err(|error| ApiError::internal(format!("artwork decode task failed: {error}")))?
 }
 
 /// Decode the image before storing it, with bounds, so a malformed or

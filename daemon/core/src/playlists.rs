@@ -232,10 +232,10 @@ impl PlaylistService {
                 .await
                 .map_err(source_error)?;
         }
-        source
-            .upsert_playlist_meta(id, name, None, None)
+        self.db
+            .rename_playlist(&self.active(), id, name)
             .await
-            .map_err(source_error)?;
+            .map_err(db_error)?;
         self.session.invalidate(Table::Playlists);
         Ok(())
     }
@@ -262,10 +262,10 @@ impl PlaylistService {
                 .await
                 .map_err(source_error)?;
             if let Some(name) = edit.name {
-                source
-                    .upsert_playlist_meta(id, &name, None, None)
+                self.db
+                    .rename_playlist(&self.active(), id, &name)
                     .await
-                    .map_err(source_error)?;
+                    .map_err(db_error)?;
             }
             self.session.invalidate(Table::Playlists);
             return Ok(());
@@ -382,11 +382,32 @@ impl PlaylistService {
         let mut position: i64 = 0;
         let mut cursors = std::collections::HashSet::new();
 
+        let started_source = source.source().clone();
         loop {
-            let page = source
-                .fetch_playlist_entries_page(id, cursor.clone())
-                .await
-                .map_err(source_error)?;
+            let mut retry = false;
+            let page = crate::sources::recovering_through(&self.recovery, || {
+                let current = if std::mem::replace(&mut retry, true) {
+                    let fresh = self.active_source();
+                    if fresh.source() == &started_source {
+                        Ok(fresh)
+                    } else {
+                        Err(ApiError::new(
+                            api::ErrorCode::Conflict,
+                            "the active source changed during playlist refresh",
+                        ))
+                    }
+                } else {
+                    Ok(source.clone())
+                };
+                let cursor = cursor.clone();
+                async move {
+                    current?
+                        .fetch_playlist_entries_page(id, cursor)
+                        .await
+                        .map_err(source_error)
+                }
+            })
+            .await?;
             let next = page.next.clone();
             let page_refs: Vec<reader::PlaylistEntry> = page
                 .tracks

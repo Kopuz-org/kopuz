@@ -208,12 +208,13 @@ impl super::FavoritesService {
         }
         keep_albums.sort();
         keep_albums.dedup();
+        // Sweep removed favorites before pruning so remotely unliked tracks are not protected from prune.
         source
-            .prune(&ids, &keep_albums)
+            .sweep_favorites(epoch)
             .await
             .map_err(super::source_error)?;
         source
-            .sweep_favorites(epoch)
+            .prune(&ids, &keep_albums)
             .await
             .map_err(super::source_error)?;
         self.bump(Table::Favorites);
