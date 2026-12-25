@@ -58,12 +58,14 @@ pub fn set_background_handler(handler: impl Fn(SystemEvent) + Send + Sync + 'sta
     *guard = Some(Box::new(handler));
 }
 
-fn dispatch_event(event: SystemEvent) {
+fn dispatch_event(event: SystemEvent) -> bool {
     if let Ok(guard) = get_bg_handler().lock()
         && let Some(ref handler) = *guard
     {
         handler(event);
+        return true;
     }
+    false
 }
 
 /// Borrow the Android `Context` from `ndk_context`, returning `None` if null.
@@ -530,14 +532,20 @@ pub extern "system" fn Java_moe_kopuz_kopuz_MediaReceiver_nativeOnAction(
     mut env: JNIEnv,
     _class: JClass,
     action: JString,
-) {
+) -> jni::sys::jboolean {
     let action_str: String = match env.get_string(&action) {
         Ok(s) => s.into(),
-        Err(_) => return,
+        Err(_) => return 0,
     };
-    match action_str.as_str() {
-        "duck" => crate::engine::DUCKING.store(true, Ordering::Relaxed),
-        "unduck" => crate::engine::DUCKING.store(false, Ordering::Relaxed),
+    let handled = match action_str.as_str() {
+        "duck" => {
+            crate::engine::DUCKING.store(true, Ordering::Relaxed);
+            true
+        }
+        "unduck" => {
+            crate::engine::DUCKING.store(false, Ordering::Relaxed);
+            true
+        }
         "play" => dispatch_event(SystemEvent::Play),
         "pause" => dispatch_event(SystemEvent::Pause),
         "toggle" => dispatch_event(SystemEvent::Toggle),
@@ -546,23 +554,32 @@ pub extern "system" fn Java_moe_kopuz_kopuz_MediaReceiver_nativeOnAction(
         "stop" => dispatch_event(SystemEvent::Stop),
         "shuffle" => dispatch_event(SystemEvent::ToggleShuffle),
         "loop" => dispatch_event(SystemEvent::CycleRepeat),
-        "folder-cancelled" => finish_folder_pick(None),
+        "folder-cancelled" => {
+            finish_folder_pick(None);
+            true
+        }
         "folder-unsupported" => {
             tracing::warn!("picked folder has no filesystem path (not on device storage)");
             finish_folder_pick(None);
+            true
         }
-        "media-granted" => {}
+        "media-granted" => true,
         "media-denied" => {
             tracing::warn!("media permission denied — the library scan cannot read shared storage");
+            true
         }
         other => {
             if let Some(path) = other.strip_prefix("folder-picked:") {
                 finish_folder_pick(Some(path.to_owned()));
+                true
             } else if let Some(seconds) = parse_seek(other) {
-                dispatch_event(SystemEvent::Seek(seconds));
+                dispatch_event(SystemEvent::Seek(seconds))
+            } else {
+                false
             }
         }
-    }
+    };
+    handled.into()
 }
 
 /// Open the in-app sign-in browser (`LoginActivity`) at `url`, wiping WebView

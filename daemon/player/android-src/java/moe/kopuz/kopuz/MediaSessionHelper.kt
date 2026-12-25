@@ -54,16 +54,19 @@ object MediaSessionHelper {
     @Volatile var transportDispatcher: ((Context, String) -> Unit)? = null
 
     /**
-     * Deliver transport actions directly when the native library is already
-     * loaded (so running sessions with empty metadata never drop pause/stop).
-     * Only on a cold-start UnsatisfiedLinkError delegate to the registered
-     * host dispatcher or reflectively boot KopuzCore without adding a
-     * compile-time dependency from daemon/ to apps/android/.
+     * Deliver transport actions directly when the native library is loaded and
+     * the Rust background handler is registered (so running sessions with empty
+     * metadata never drop pause/stop). When the library is not loaded yet
+     * (UnsatisfiedLinkError) or the handler is not registered yet during cold
+     * start (nativeOnAction returns false), delegate to the registered host
+     * dispatcher or reflectively boot KopuzCore without adding a compile-time
+     * dependency from daemon/ to apps/android/.
      */
     private fun dispatchAction(action: String) {
         try {
-            MediaReceiver.nativeOnAction(action)
-            return
+            if (MediaReceiver.nativeOnAction(action)) {
+                return
+            }
         } catch (_: UnsatisfiedLinkError) {
             // Native library not loaded yet — cold-start path below.
         }
