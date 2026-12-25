@@ -111,8 +111,16 @@ pub trait AudioSink: Send {
     fn flush(&mut self) {}
     /// The device the next `open` lands on, as a cpal device id; `None` is the system default.
     fn set_device(&mut self, _device: Option<String>) {}
+    /// The configured preferred device id, for rollback initialization.
+    fn preferred_device(&self) -> Option<String> {
+        None
+    }
     /// Whether the next `open` should hold its device alone.
     fn set_exclusive(&mut self, _exclusive: bool) {}
+    /// Whether exclusive mode was requested in configuration, for rollback initialization.
+    fn exclusive_requested(&self) -> bool {
+        self.exclusive()
+    }
     /// The next `open` holds a hardware device alone, so it must run at the source's rate.
     fn exclusive(&self) -> bool {
         false
@@ -628,8 +636,16 @@ impl AudioSink for CpalSink {
         self.preferred = device;
     }
 
+    fn preferred_device(&self) -> Option<String> {
+        self.preferred.clone()
+    }
+
     fn set_exclusive(&mut self, exclusive: bool) {
         self.exclusive = exclusive;
+    }
+
+    fn exclusive_requested(&self) -> bool {
+        self.exclusive
     }
 
     fn exclusive(&self) -> bool {

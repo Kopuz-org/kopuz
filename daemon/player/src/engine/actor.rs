@@ -212,6 +212,7 @@ struct Session {
     /// gain under `ReplayGainMode::Auto`.
     album_context: bool,
     base_micros: u64,
+    base_samples: u64,
     duration: Duration,
     seekable: bool,
     source_sample_rate: Option<u32>,
@@ -397,6 +398,8 @@ impl Actor {
         status: Arc<ArcSwap<EngineStatus>>,
         meter: Arc<crate::meter::AudioMeter>,
     ) -> Self {
+        let preferred_device = sink.preferred_device();
+        let exclusive_output = sink.exclusive_requested();
         Self {
             meter,
             rx,
@@ -414,8 +417,8 @@ impl Actor {
             channel_mode: ChannelMode::Stereo,
             device_change_behavior: config::DeviceChangeBehavior::Resume,
             sample_rate_mode: config::SampleRateMode::System,
-            preferred_device: None,
-            exclusive_output: false,
+            preferred_device,
+            exclusive_output,
             rt_tx: None,
             retire_rx: None,
             current: None,
@@ -806,6 +809,11 @@ impl Actor {
                 epoch,
                 position,
             } => {
+                let visible_token = self
+                    .fading
+                    .as_ref()
+                    .or(self.current.as_ref())
+                    .map(|s| s.token);
                 let updated = [
                     self.current.as_mut(),
                     self.queued.as_mut(),
@@ -816,10 +824,14 @@ impl Actor {
                 .find(|session| session.token == token && session.ring_epoch == epoch)
                 .map(|session| {
                     session.base_micros = position.as_micros() as u64;
+                    session.base_samples = session.played.load(Ordering::Acquire);
                 })
                 .is_some();
                 if updated {
                     self.publish();
+                    if visible_token == Some(token) {
+                        self.emit(Event::Seeked { token, position });
+                    }
                 }
             }
             WorkerMsg::Failed { token, error } => {
@@ -1049,9 +1061,35 @@ impl Actor {
                 Ok(config) => config,
                 Err(e) => return Err(self.abort_start(worker, e)),
             };
-            if (paused || self.sink.config() != Some(desired_config) || self.rt_tx.is_none())
+            let prev_config = self.sink.config();
+            if (paused || prev_config != Some(desired_config) || self.rt_tx.is_none())
                 && let Err(e) = self.open_output(desired_rate)
             {
+                // `CpalSink::open` tears down the old stream before opening the
+                // new rate to avoid ALSA EBUSY; if the new rate fails while a
+                // prior session was playing, restore the previous output so
+                // `abort_start` does not stop the prior track.
+                if let Some(prev) = prev_config
+                    && self.current.is_some()
+                    && self.open_output(Some(prev.sample_rate)).is_ok()
+                {
+                    let was_playing = !self.paused.load(Ordering::Relaxed);
+                    let resumable = self.current.as_ref().is_some_and(|c| c.seekable);
+                    if resumable {
+                        let pos = self.status.load().position();
+                        self.handle_seek(pos, None, EndGuard::Off, false);
+                        if !was_playing {
+                            self.sink.pause();
+                        }
+                    } else if let Some(current) = self.current.take() {
+                        let prev_token = current.token;
+                        self.retire_session(current);
+                        self.emit(Event::Interrupted {
+                            token: prev_token,
+                            resume: was_playing,
+                        });
+                    }
+                }
                 return Err(self.abort_start(worker, e));
             }
             let Some(config) = self.sink.config() else {
@@ -1119,6 +1157,7 @@ impl Actor {
             service_replay_gain,
             album_context,
             base_micros: start_at.unwrap_or(Duration::ZERO).as_micros() as u64,
+            base_samples: 0,
             duration,
             seekable,
             source_sample_rate,
@@ -1353,17 +1392,45 @@ impl Actor {
         }
     }
 
+    fn rebase_sessions_for_speed(&mut self, old_speed: u32) {
+        let Some(config) = self.sink.config() else {
+            return;
+        };
+        let denom = u64::from(config.channels as u32) * u64::from(config.sample_rate);
+        if denom == 0 {
+            return;
+        }
+        for session in [self.current.as_mut(), self.fading.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            let played = session.played.load(Ordering::Acquire);
+            let delta = played.saturating_sub(session.base_samples);
+            let elapsed_micros = (delta * 1_000 * u64::from(old_speed.max(1))) / denom;
+            let next_base = session.base_micros.saturating_add(elapsed_micros);
+            session.base_micros = if session.duration > Duration::ZERO {
+                next_base.min(session.duration.as_micros() as u64)
+            } else {
+                next_base
+            };
+            session.base_samples = played;
+        }
+    }
+
     fn handle_speed(&mut self, speed: f32) {
         if !speed.is_finite() {
             return;
         }
         let permille = (speed.clamp(0.5, 2.0) * 1_000.).round() as u32;
-        if self.speed.load(Ordering::Relaxed) == permille {
+        let old_speed = self.speed.load(Ordering::Relaxed);
+        if old_speed == permille {
             return;
         }
         // Changing speed during a crossfade or after natural end must neither
-        // abort the fade silently nor revive an ended track.
+        // abort the fade silently nor revive an ended track; anchor elapsed
+        // samples first so the reported position does not jump.
         if self.fading.is_some() {
+            self.rebase_sessions_for_speed(old_speed);
             self.speed.store(permille, Ordering::Relaxed);
             self.publish();
             return;
@@ -1376,6 +1443,7 @@ impl Actor {
         {
             self.seek_from_audible(config, None, permille);
         } else {
+            self.rebase_sessions_for_speed(old_speed);
             self.speed.store(permille, Ordering::Relaxed);
             self.publish();
         }
@@ -1402,6 +1470,7 @@ impl Actor {
             .saturating_sub(buffered_samples);
         let position = super::position_from(
             session.base_micros,
+            session.base_samples,
             audible,
             &session.drift,
             config.channels as u32,
@@ -1515,7 +1584,9 @@ impl Actor {
         current.silence_reported = false;
         current.stalled_at = current.stalled_at.map(|_| 0);
         current.base_micros = target.as_micros() as u64;
+        current.base_samples = 0;
         current.eof = false;
+        let seeked_token = current.token;
         // Seeking an ended session revives its parked worker.
         current.ended = false;
 
@@ -1538,6 +1609,12 @@ impl Actor {
             }
         }
         self.publish();
+        if allow_revive {
+            self.emit(Event::Seeked {
+                token: seeked_token,
+                position: target,
+            });
+        }
     }
 
     fn handle_stop(&mut self, pause_device: bool) {
@@ -2080,6 +2157,7 @@ impl Actor {
             token: f.token,
             duration: f.duration,
             base_micros: f.base_micros,
+            base_samples: f.base_samples,
             played_samples: f.played.clone(),
             drift_micros: f.drift.clone(),
         });
@@ -2090,16 +2168,18 @@ impl Actor {
             self.output = route.map(Arc::new);
         }
         let output = self.output.clone();
+        let visible_seekable = self.fading.as_ref().map(|f| f.seekable);
         let status = match &self.current {
             Some(current) => EngineStatus {
                 token: current.token,
                 phase,
                 paused,
-                seekable: current.seekable,
+                seekable: visible_seekable.unwrap_or(current.seekable),
                 duration: current.duration,
                 pending_token,
                 fading,
                 base_micros: current.base_micros,
+                base_samples: current.base_samples,
                 played_samples: current.played.clone(),
                 drift_micros: current.drift.clone(),
                 channels,
@@ -2117,6 +2197,7 @@ impl Actor {
                 pending_token,
                 fading,
                 base_micros: 0,
+                base_samples: 0,
                 played_samples: Arc::new(AtomicU64::new(0)),
                 drift_micros: Arc::default(),
                 channels: 0,

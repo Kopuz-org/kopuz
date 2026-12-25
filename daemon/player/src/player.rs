@@ -239,8 +239,6 @@ impl Player {
             token: None,
         });
         self.push_now_playing(time, !self.is_paused());
-        #[cfg(target_os = "linux")]
-        systemint::notify_seeked(time.as_secs_f64());
     }
 
     pub fn is_paused(&self) -> bool {
@@ -424,8 +422,6 @@ impl Player {
         });
         if matches {
             self.push_now_playing(time, !self.is_paused());
-            #[cfg(target_os = "linux")]
-            systemint::notify_seeked(time.as_secs_f64());
         }
     }
 

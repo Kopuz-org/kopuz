@@ -586,25 +586,55 @@ fn run(
                         *sample *= output_gain;
                     }
                 }
+                let speed_permille = speed.load(std::sync::atomic::Ordering::Relaxed);
+                let frames_out = scratch.resampled.len() / output.channels.max(1);
+                let tail_src_secs = (frames_out as f64 / f64::from(output.sample_rate.max(1)))
+                    * (f64::from(speed_permille) / 1_000.0);
+                let flush_start = (output.clock - tail_src_secs).max(0.0);
+                let decoded_len = scratch.resampled.len();
+                let samples = trim_lead(&mut output, &scratch.resampled);
+                let samples = trim_to_entry(&mut output, samples, flush_start, speed_permille);
+                let at = MixAt {
+                    packet_start: flush_start,
+                    skipped: decoded_len - samples.len(),
+                    speed_permille,
+                };
+                let (head, tail) = mix_packet(&mut output, samples, at, &mut lead, &mut mixed);
                 let change = write_all(
                     token,
                     msg_tx,
                     cmd_rx,
                     &mut output,
                     &mut resampler,
-                    &scratch.resampled,
+                    head,
                     format.as_mut(),
                     decoder.as_mut(),
                     track_id,
                     time_base,
                     seek_policy,
-                );
+                )
+                .or_else(|| {
+                    write_all(
+                        token,
+                        msg_tx,
+                        cmd_rx,
+                        &mut output,
+                        &mut resampler,
+                        tail,
+                        format.as_mut(),
+                        decoder.as_mut(),
+                        track_id,
+                        time_base,
+                        seek_policy,
+                    )
+                });
                 match change {
                     None => {}
                     Some(FlowChange::Seeked) => continue,
                     Some(FlowChange::Reprobe(t)) => reprobe_or_fail!(t),
                     Some(FlowChange::Exit) => return,
                 }
+                publish_drift(&output, speed_permille);
             }
             send(WorkerMsg::Eof {
                 token,
@@ -2014,6 +2044,26 @@ mod tests {
             peak < 0.01,
             "anti-aliasing filter should reject 36 kHz when downsampling to 48 kHz (peak={peak})"
         );
+    }
+
+    #[test]
+    fn resampler_handles_extreme_downsample_across_packets() {
+        // 384 kHz -> 8 kHz (48x downsample) across multiple 4096-frame packets
+        // must never panic on history removal and must preserve finite output.
+        let mut r = SincResampler::default();
+        let pkt = vec![0.25_f32; 4096 * 2];
+        let mut out = Vec::new();
+        let mut total_frames = 0usize;
+        for _ in 0..3 {
+            r.process(&pkt, 2, 384_000, 8_000, &mut out);
+            assert!(out.iter().all(|s| s.is_finite()));
+            total_frames += out.len() / 2;
+        }
+        r.flush(&mut out);
+        assert!(out.iter().all(|s| s.is_finite()));
+        total_frames += out.len() / 2;
+        // 3 * 4096 / 48 = 256 frames
+        assert_eq!(total_frames, 256);
     }
 
     #[test]
