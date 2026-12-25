@@ -203,10 +203,11 @@ impl SoundCloud {
     fn scrape_client_id(&self) -> Result<String> {
         let response = self.http.get(WEB_HOST).send()?;
         if !response.is_success() {
-            return Err(SourceError::from_status(
-                response.status(),
-                "SoundCloud homepage",
-            ));
+            // Homepage requests are unauthenticated; a 403/429 here is not an expired user token.
+            return Err(backend(format!(
+                "SoundCloud homepage returned HTTP {}",
+                response.status()
+            )));
         }
         let html = response.text();
         let scripts: Vec<&str> = html
@@ -401,12 +402,16 @@ impl Source for SoundCloud {
             let page = self.fetch_favorites_page(cursor.as_deref())?;
             ids.extend(page.tracks.into_iter().map(|track| track.item_id));
             match page.next {
+                None => return Ok(ids),
                 Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
-                _ => return Ok(ids),
+                Some(_) => {
+                    return Err(backend("SoundCloud likes pagination repeated a cursor"));
+                }
             }
         }
-        kopuz_plugin_sdk::warn!("SoundCloud likes pagination cap hit; list is partial");
-        Ok(ids)
+        Err(backend(
+            "SoundCloud likes pagination exceeded page limit; refusing partial result",
+        ))
     }
 
     /// The `/me/likes/tracks` route 404s, so the web player's

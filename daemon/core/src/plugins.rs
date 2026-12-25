@@ -194,11 +194,17 @@ impl PluginService {
     /// anything beyond them is refused.
     pub async fn install(&self, id: &str, network: &[String]) -> Result<PluginInfo, ApiError> {
         let _changing = self.changing.lock().await;
-        if server::plugins::registry()
+        let registry = server::plugins::registry();
+        if registry
             .pending()
             .iter()
             .any(|waiting| waiting.plugin.id() == id)
         {
+            if registry.is_approved_corrupt() {
+                return Err(ApiError::internal(
+                    "cannot approve plugin while .approved-hosts.toml is unreadable; repair or remove it and restart",
+                ));
+            }
             return match server::plugins::approve(id, network).await {
                 Some(()) => {
                     tracing::info!(plugin = %id, "plugin update allowed its new hosts");
@@ -455,12 +461,17 @@ where
         return;
     };
     tokio::spawn(async move {
-        // Seed `loaded` from the initial snapshot so boot does not re-hash every
-        // installed `.wasm` two seconds later when nothing changed on disk.
+        // When no plugins are installed on disk, seed `loaded` as empty so idle boot
+        // stays quiet. When plugin files already exist, leave `loaded` empty so one
+        // settled reconciliation catches any change that raced with startup load.
         let initial = tokio::task::spawn_blocking(move || stamps(dir))
             .await
             .unwrap_or_default();
-        let mut loaded = initial.clone();
+        let mut loaded = if initial.is_empty() {
+            initial.clone()
+        } else {
+            Stamps::new()
+        };
         let mut last = initial;
         loop {
             // Back off when no plugin directory / plugins exist yet to avoid idle 0.5 Hz disk polls.

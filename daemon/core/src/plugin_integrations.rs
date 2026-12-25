@@ -32,6 +32,10 @@ const MAX_LYRICS_CACHE: usize = 256;
 /// `$panel/<section>/<control>`; a manifest cannot name a field with a `$`.
 const PANEL_PREFIX: &str = "$panel/";
 
+/// Durable marker stored under `credentials.plugins[id]` when `forget()` could not
+/// clear `plugin_store` rows, so the next enable/forget retries before running the plugin.
+const PENDING_STORE_CLEAR: &str = "$pending-store-clear";
+
 const FALLBACK_ICON: &str = "fa-solid fa-puzzle-piece";
 
 /// The plugin an integration id names, if one is loaded.
@@ -406,10 +410,19 @@ impl LyricsCache {
 }
 
 /// Keeps a plugin id marked as validating so `running()` will not re-open an
-/// instance on old settings while `set()` awaits `check.validate()`.
+/// instance on old settings while `set()` awaits `check.validate()`. Notifies
+/// listeners on drop unless disarmed after the caller publishes its own update.
 struct ValidatingGuard<'a> {
     set: &'a Mutex<HashSet<String>>,
+    changed: &'a tokio::sync::watch::Sender<u64>,
     id: String,
+    notify_on_drop: bool,
+}
+
+impl ValidatingGuard<'_> {
+    fn disarm(&mut self) {
+        self.notify_on_drop = false;
+    }
 }
 
 impl Drop for ValidatingGuard<'_> {
@@ -418,6 +431,9 @@ impl Drop for ValidatingGuard<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
+        if self.notify_on_drop {
+            self.changed.send_modify(|v| *v = v.wrapping_add(1));
+        }
     }
 }
 
@@ -516,11 +532,39 @@ impl PluginIntegrations {
         let _edit = self.edit_lock(plugin.id()).await;
         let integration = spec(plugin.manifest());
         let stored = self.credentials.snapshot().plugin(plugin.id());
+        // If a previous `forget()` could not clear `plugin_store`, complete that cleanup
+        // before opening or validating the plugin again.
+        if stored.contains_key(PENDING_STORE_CLEAR) {
+            let bridge = self
+                .bridge
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(bridge) = bridge {
+                bridge
+                    .store_trim(plugin.id().to_string(), 0)
+                    .await
+                    .map_err(|error| {
+                        ApiError::internal(format!(
+                            "could not finish clearing previous plugin store: {error}"
+                        ))
+                    })?;
+            }
+            let pid = plugin.id().to_string();
+            let _ = self
+                .credentials
+                .update(move |credentials| {
+                    if let Some(entry) = credentials.plugins.get_mut(&pid) {
+                        entry.remove(PENDING_STORE_CLEAR);
+                    }
+                })
+                .await;
+        }
         let answers = merge(integration, stored.clone(), values)?;
         let wanted = settings(integration, &answers);
         let unchanged = runs(integration, &stored) && settings(integration, &stored) == wanted;
         let mut checked = None;
-        let mut _validating_guard = None;
+        let mut validating_guard = None;
         if runs(integration, &answers) && !unchanged {
             // Mark validating BEFORE dropping `old` so concurrent `running()` calls cannot
             // re-instantiate the old copy while single-client hubs are validating.
@@ -528,9 +572,11 @@ impl PluginIntegrations {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(plugin.id().to_string());
-            _validating_guard = Some(ValidatingGuard {
+            validating_guard = Some(ValidatingGuard {
                 set: &self.validating,
+                changed: &self.changed,
                 id: plugin.id().to_string(),
+                notify_on_drop: true,
             });
             // A hub that takes one client at a time is busy while the copy on the old answers runs.
             let old = self.lock().remove(plugin.id());
@@ -544,13 +590,9 @@ impl PluginIntegrations {
             match check.validate().await {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
-                    drop(_validating_guard);
-                    self.notify_changed();
                     return Err(rejected(&error));
                 }
                 Err(error) => {
-                    drop(_validating_guard);
-                    self.notify_changed();
                     return Err(ApiError::internal(error.to_string()));
                 }
             }
@@ -559,7 +601,7 @@ impl PluginIntegrations {
         let plugin_id = plugin.id().to_string();
         let non_panel: Vec<(String, String)> = answers
             .into_iter()
-            .filter(|(k, _)| !k.starts_with(PANEL_PREFIX))
+            .filter(|(k, _)| !k.starts_with(PANEL_PREFIX) && k != PENDING_STORE_CLEAR)
             .collect();
         let held = self
             .credentials
@@ -578,7 +620,9 @@ impl PluginIntegrations {
             check.restore(setpoints(&held.plugin(plugin.id())));
             self.lock().insert(plugin.id().to_string(), check);
         }
-        drop(_validating_guard);
+        if let Some(mut guard) = validating_guard {
+            guard.disarm();
+        }
         self.running();
         self.notify_changed();
         Ok(info(&plugin, &held))
@@ -744,6 +788,12 @@ impl PluginIntegrations {
     /// starts turned off.
     pub async fn forget(&self, id: &str) -> Result<(), ApiError> {
         let _edit = self.edit_lock(id).await;
+        // Take the live integration out of the running map and await its close BEFORE
+        // clearing `plugin_store` so no in-flight plugin call can write rows afterwards.
+        let retired = self.lock().remove(id);
+        if let Some(live) = retired {
+            live.close().await;
+        }
         let plugin_id = id.to_string();
         self.credentials
             .update(move |credentials| {
@@ -756,14 +806,32 @@ impl PluginIntegrations {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let mut store_err = None;
         if let Some(bridge) = bridge
             && let Err(error) = bridge.store_trim(id.to_string(), 0).await
         {
             tracing::warn!(plugin = %id, %error, "could not clear plugin_store rows on forget");
+            let pid = id.to_string();
+            let _ = self
+                .credentials
+                .update(move |credentials| {
+                    credentials
+                        .plugins
+                        .entry(pid)
+                        .or_default()
+                        .insert(PENDING_STORE_CLEAR.to_string(), "1".to_string());
+                })
+                .await;
+            store_err = Some(error);
         }
         self.forget_found();
         self.running();
         self.notify_changed();
+        if let Some(error) = store_err {
+            return Err(ApiError::internal(format!(
+                "could not clear plugin store for {id}: {error}"
+            )));
+        }
         Ok(())
     }
 

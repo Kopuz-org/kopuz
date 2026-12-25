@@ -192,7 +192,6 @@ impl Window {
         }
 
         let decoded_secs = self.frames as f64 / f64::from(self.input_rate);
-        let kept_secs = self.kept.len() as f64 * self.factor as f64 / f64::from(self.input_rate);
         let duration = match (known_duration, seeked_offset_secs) {
             (Some(known), Some(seeked)) => known.max(seeked + decoded_secs),
             (Some(known), None) => known.max(decoded_secs),
@@ -201,13 +200,11 @@ impl Window {
         };
         let offset = match self.end {
             End::Head => 0.0,
-            End::Tail => match seeked_offset_secs {
-                Some(_) => (duration - kept_secs).max(0.0),
-                None => {
-                    let first = self.produced.saturating_sub(self.kept.len() as u64);
-                    first as f64 * self.factor as f64 / f64::from(self.input_rate)
-                }
-            },
+            End::Tail => {
+                let first = self.produced.saturating_sub(self.kept.len() as u64);
+                let local_offset = first as f64 * self.factor as f64 / f64::from(self.input_rate);
+                (seeked_offset_secs.unwrap_or(0.0) + local_offset).max(0.0)
+            }
         };
         Some(Clip {
             rate: self.rate,

@@ -349,8 +349,13 @@ impl ClippslyClient {
                 }
             }
             offset += count;
-            if count < PAGE || added == 0 {
+            if count < PAGE {
                 return Ok(tracks);
+            }
+            if added == 0 {
+                return Err(SourceError::Backend(
+                    "Clippsly track pagination repeated without making progress".into(),
+                ));
             }
         }
     }
