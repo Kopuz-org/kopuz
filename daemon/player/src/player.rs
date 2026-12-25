@@ -251,6 +251,10 @@ impl Player {
         matches!(self.status().phase, Phase::Playing | Phase::Paused)
     }
 
+    pub fn is_seekable(&self) -> bool {
+        self.status().seekable
+    }
+
     pub fn stop(&mut self) {
         self.engine.send(Command::Stop { pause_device: true });
         self.now_playing = None;

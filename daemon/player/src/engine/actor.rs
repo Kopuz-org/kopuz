@@ -34,13 +34,15 @@ enum EndGuard {
 }
 
 /// Ring buffer length between the decode worker and the audio callback.
-/// - Desktop: 2s — plenty of headroom for big seeks and metadata stalls.
+/// - Desktop: 4s — ample headroom to absorb CPU spikes and network jitter.
 /// - Android: 1s — smaller heap footprint matters on phones with 2-3GB RAM,
 ///   and a smaller buffer recovers from underruns faster.
 #[cfg(target_os = "android")]
 const RING_BUF_SECONDS: usize = 1;
+// 3s of decoded headroom on desktop (~50% above the original 2s) stays under
+// the 3.5s planned-mix arming threshold while absorbing decode-thread jitter.
 #[cfg(not(target_os = "android"))]
-const RING_BUF_SECONDS: usize = 2;
+const RING_BUF_SECONDS: usize = 3;
 
 pub(crate) enum ActorMsg {
     Cmd(Command),
@@ -264,8 +266,16 @@ struct BufferedAdvance {
 }
 
 enum OutputRebuild {
-    Device { lost: bool },
-    Move { frozen_latency: Option<Duration> },
+    Device {
+        lost: bool,
+    },
+    ManualSwitch {
+        prev_device: Option<String>,
+        prev_exclusive: bool,
+    },
+    Move {
+        frozen_latency: Option<Duration>,
+    },
 }
 
 /// Producer/consumer halves of a fresh session ring plus its counters.
@@ -336,6 +346,9 @@ struct Actor {
     channel_mode: ChannelMode,
     device_change_behavior: config::DeviceChangeBehavior,
     sample_rate_mode: config::SampleRateMode,
+    /// Last configured local output device/exclusivity, for rollback on failed manual switch.
+    preferred_device: Option<String>,
+    exclusive_output: bool,
 
     rt_tx: Option<Sender<RtCmd>>,
     retire_rx: Option<Receiver<Retired>>,
@@ -401,6 +414,8 @@ impl Actor {
             channel_mode: ChannelMode::Stereo,
             device_change_behavior: config::DeviceChangeBehavior::Resume,
             sample_rate_mode: config::SampleRateMode::System,
+            preferred_device: None,
+            exclusive_output: false,
             rt_tx: None,
             retire_rx: None,
             current: None,
@@ -512,14 +527,6 @@ impl Actor {
             }
             ActorMsg::DefaultDeviceChanged if self.target.is_some() => {}
             ActorMsg::DefaultDeviceChanged => {
-                // Radio can't re-seek onto a rebuilt stream; playing on the old
-                // (still-working) device beats stopping.
-                if self.current.as_ref().is_some_and(|c| !c.seekable) {
-                    tracing::info!(
-                        "default output changed during a live stream; staying on the old device"
-                    );
-                    return;
-                }
                 self.rebuild_output(OutputRebuild::Device { lost: true });
             }
         }
@@ -633,23 +640,37 @@ impl Actor {
                 self.sample_rate_mode = mode;
             }
             Command::SetOutputDevice(device) => {
+                let prev_device = std::mem::replace(&mut self.preferred_device, device.clone());
+                let prev_exclusive = self.exclusive_output;
                 // Picking one of this machine's outputs brings the output home from a target.
                 if let Some(parked) = &mut self.parked {
                     parked.set_device(device);
                     self.play_here();
                 } else {
                     self.sink.set_device(device);
-                    // The user picked it, so this is not a device change to hold paused on.
-                    self.rebuild_output(OutputRebuild::Device { lost: false });
+                    // A deliberate switch is not an error burst to debounce.
+                    self.last_output_rebuild = None;
+                    self.rebuild_output(OutputRebuild::ManualSwitch {
+                        prev_device,
+                        prev_exclusive,
+                    });
                 }
             }
-            Command::SetExclusiveOutput(exclusive) => match &mut self.parked {
-                Some(parked) => parked.set_exclusive(exclusive),
-                None => {
-                    self.sink.set_exclusive(exclusive);
-                    self.rebuild_output(OutputRebuild::Device { lost: false });
+            Command::SetExclusiveOutput(exclusive) => {
+                let prev_device = self.preferred_device.clone();
+                let prev_exclusive = std::mem::replace(&mut self.exclusive_output, exclusive);
+                match &mut self.parked {
+                    Some(parked) => parked.set_exclusive(exclusive),
+                    None => {
+                        self.sink.set_exclusive(exclusive);
+                        self.last_output_rebuild = None;
+                        self.rebuild_output(OutputRebuild::ManualSwitch {
+                            prev_device,
+                            prev_exclusive,
+                        });
+                    }
                 }
-            },
+            }
             Command::PlayOn { target, sink } => self.play_on(target, sink),
             Command::PlayHere => self.play_here(),
             Command::Subscribe(tx) => {
@@ -1602,9 +1623,13 @@ impl Actor {
     /// position via the seek protocol. False when a target refused to open,
     /// with the session left untouched for `play_on` to hand back.
     fn rebuild_output(&mut self, reason: OutputRebuild) -> bool {
-        let (device_lost, moving, frozen_latency) = match reason {
-            OutputRebuild::Device { lost } => (lost, false, None),
-            OutputRebuild::Move { frozen_latency } => (false, true, frozen_latency),
+        let (device_lost, moving, frozen_latency, rollback) = match reason {
+            OutputRebuild::Device { lost } => (lost, false, None, None),
+            OutputRebuild::ManualSwitch {
+                prev_device,
+                prev_exclusive,
+            } => (false, false, None, Some((prev_device, prev_exclusive))),
+            OutputRebuild::Move { frozen_latency } => (false, true, frozen_latency, None),
         };
         // The dead stream's callback can emit a burst of errors; rebuild once.
         // Coalesce rather than drop: a genuine device change arriving inside
@@ -1630,7 +1655,7 @@ impl Actor {
             self.desired_output_rate(self.current.as_ref().and_then(|c| c.source_sample_rate));
 
         // Opened first, so a target that refuses finds the crossfade and queue as they were.
-        let opened = self.open_output(source_rate);
+        let mut opened = self.open_output(source_rate);
         if held {
             self.paused.store(false, Ordering::Relaxed);
         }
@@ -1640,6 +1665,32 @@ impl Actor {
         {
             tracing::warn!(error = %e, "the target refused the output");
             return false;
+        }
+        // On a manual output switch failure, roll back to the previous working
+        // device (or system default) so playback survives instead of dying.
+        if let Err(ref switch_err) = opened
+            && let Some((prev_device, prev_exclusive)) = rollback
+        {
+            tracing::warn!(
+                error = %switch_err,
+                "failed to open selected output device; rolling back"
+            );
+            self.preferred_device = prev_device.clone();
+            self.exclusive_output = prev_exclusive;
+            self.sink.set_device(prev_device.clone());
+            self.sink.set_exclusive(prev_exclusive);
+            let fallback_rate =
+                self.desired_output_rate(self.current.as_ref().and_then(|c| c.source_sample_rate));
+            opened = self.open_output(fallback_rate);
+            if opened.is_err() && prev_device.is_some() {
+                self.preferred_device = None;
+                self.exclusive_output = false;
+                self.sink.set_device(None);
+                self.sink.set_exclusive(false);
+                let default_rate = self
+                    .desired_output_rate(self.current.as_ref().and_then(|c| c.source_sample_rate));
+                opened = self.open_output(default_rate);
+            }
         }
         let retired_fading = self.fading.take().map(|fading| {
             let from_token = fading.token;
@@ -1661,21 +1712,15 @@ impl Actor {
                     tracing::info!(device_lost, "output stream rebuilt; reseeking in place");
                     self.handle_seek(position, None, EndGuard::Off, false);
                 } else if let Some(current) = self.current.take() {
-                    // Non-seekable (radio): the controller has to re-load.
+                    // Non-seekable streams (Jellyfin transcodes, radio) cannot
+                    // re-seek in place: emit Interrupted so the session reloads
+                    // them cleanly on the new output instead of failing.
                     let token = current.token;
                     self.retire_session(current);
-                    if moving {
-                        // Before the publish reports it idle, so the session still sees what it intended.
-                        self.emit(Event::Interrupted {
-                            token,
-                            resume: was_playing,
-                        });
-                    } else {
-                        self.emit(Event::Error {
-                            token,
-                            message: "output stream lost".to_string().into(),
-                        });
-                    }
+                    let resume = was_playing
+                        && !(device_lost
+                            && self.device_change_behavior == config::DeviceChangeBehavior::Pause);
+                    self.emit(Event::Interrupted { token, resume });
                 }
                 // The user chooses whether a device CHANGE keeps playing on the
                 // new output or holds paused there (unplugged headphones
@@ -2050,6 +2095,7 @@ impl Actor {
                 token: current.token,
                 phase,
                 paused,
+                seekable: current.seekable,
                 duration: current.duration,
                 pending_token,
                 fading,
@@ -2066,6 +2112,7 @@ impl Actor {
                 token: self.last_token,
                 phase,
                 paused,
+                seekable: true,
                 duration: Duration::ZERO,
                 pending_token,
                 fading,

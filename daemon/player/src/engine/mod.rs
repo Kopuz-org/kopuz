@@ -379,6 +379,7 @@ pub struct EngineStatus {
     pub token: u64,
     pub phase: Phase,
     pub paused: bool,
+    pub seekable: bool,
     pub duration: Duration,
     /// A load is resolving (probe/network); its token. The current session
     /// keeps playing until it lands.
@@ -435,6 +436,7 @@ impl EngineStatus {
             token: 0,
             phase: Phase::Idle,
             paused: false,
+            seekable: true,
             duration: Duration::ZERO,
             pending_token: None,
             fading: None,
