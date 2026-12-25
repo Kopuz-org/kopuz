@@ -385,7 +385,11 @@ fn parse_encrypted_playlist(
     asset_url: &str,
     m3u8_body: &[u8],
 ) -> Result<Option<WebPlaybackInfo>, String> {
-    let Ok((_, media_playlist)) = m3u8_rs::parse_media_playlist(m3u8_body) else {
+    let body = m3u8_body
+        .strip_prefix(UTF8_BOM)
+        .unwrap_or(m3u8_body)
+        .trim_ascii_start();
+    let Ok((_, media_playlist)) = m3u8_rs::parse_media_playlist(body) else {
         tracing::debug!("am.webplayback: asset is not a media playlist");
         return Ok(None);
     };
@@ -772,8 +776,10 @@ async fn resolve_and_decrypt_inner(
             let bytes_for_cache = bytes.clone();
             let mark_plain = cache_policy() == CachePolicy::Ciphertext;
             let _ = tokio::task::spawn_blocking(move || {
-                store_decrypted_blocking(&path_for_cache, &bytes_for_cache);
-                if mark_plain && let Err(e) = write_plain_sidecar(&path_for_cache) {
+                if store_decrypted_blocking(&path_for_cache, &bytes_for_cache)
+                    && mark_plain
+                    && let Err(e) = write_plain_sidecar(&path_for_cache)
+                {
                     tracing::debug!("am.stream: could not write plain cache sidecar ({e})");
                 }
             })
@@ -1447,20 +1453,23 @@ fn decrypted_cache_path(adam_id: &str) -> std::path::PathBuf {
 /// can't leave a truncated file that later reads back as a valid cache hit.
 ///
 /// Blocking: it runs on the decrypt thread or a `spawn_blocking` task.
-fn store_decrypted_blocking(path: &std::path::Path, bytes: &[u8]) {
-    let Some(dir) = path.parent() else { return };
+fn store_decrypted_blocking(path: &std::path::Path, bytes: &[u8]) -> bool {
+    let Some(dir) = path.parent() else {
+        return false;
+    };
     if let Err(e) = std::fs::create_dir_all(dir) {
         tracing::debug!("am.stream: cache dir {}: {e}", dir.display());
-        return;
+        return false;
     }
     let staging = path.with_extension("part");
     if let Err(e) = std::fs::write(&staging, bytes) {
         tracing::debug!("am.stream: cache write {}: {e}", staging.display());
-        return;
+        return false;
     }
     if let Err(e) = std::fs::rename(&staging, path) {
         tracing::debug!("am.stream: cache publish {}: {e}", path.display());
         let _ = std::fs::remove_file(&staging);
+        false
     } else {
         tracing::info!(
             "am.stream: cached {} bytes → {}",
@@ -1468,6 +1477,7 @@ fn store_decrypted_blocking(path: &std::path::Path, bytes: &[u8]) {
             path.display()
         );
         enforce_cache_limit(dir, MAX_CACHE_BYTES, Some(path));
+        true
     }
 }
 
@@ -1659,6 +1669,20 @@ seg.m4s\n\
             .expect("encrypted");
         assert_eq!(info.file_url, "https://cdn.example/dir/track.mp4");
         assert_eq!(info.kid_base64, "AAAA");
+
+        let mut bom_valid = UTF8_BOM.to_vec();
+        bom_valid.extend_from_slice(valid);
+        let bom_info = parse_encrypted_playlist("https://cdn.example/dir/index.m3u8", &bom_valid)
+            .expect("BOM M3U8")
+            .expect("encrypted");
+        assert_eq!(bom_info.file_url, "https://cdn.example/dir/track.mp4");
+
+        let mut ws_valid = b"  \r\n\t".to_vec();
+        ws_valid.extend_from_slice(valid);
+        let ws_info = parse_encrypted_playlist("https://cdn.example/dir/index.m3u8", &ws_valid)
+            .expect("whitespace-prefixed M3U8")
+            .expect("encrypted");
+        assert_eq!(ws_info.file_url, "https://cdn.example/dir/track.mp4");
 
         assert!(looks_like_m3u8_prefix(b"#EXTM3U\n"));
         assert!(looks_like_m3u8_prefix(b"\xEF\xBB\xBF  #EXTM3U\n"));
