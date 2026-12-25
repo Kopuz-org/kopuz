@@ -211,6 +211,7 @@ struct Session {
     /// Whether this track was loaded as part of an album run; picks the album
     /// gain under `ReplayGainMode::Auto`.
     album_context: bool,
+    ring_start_micros: u64,
     base_micros: u64,
     base_samples: u64,
     duration: Duration,
@@ -823,8 +824,14 @@ impl Actor {
                 .flatten()
                 .find(|session| session.token == token && session.ring_epoch == epoch)
                 .map(|session| {
-                    session.base_micros = position.as_micros() as u64;
-                    session.base_samples = session.played.load(Ordering::Acquire);
+                    // The worker reports the landing timestamp for sample 0 of
+                    // the fresh ring; shift `base_micros` by the delta from the
+                    // expected ring start so samples already consumed from this
+                    // ring (and any intervening speed rebase) stay counted.
+                    let new_start = position.as_micros() as u64;
+                    let delta = i128::from(new_start) - i128::from(session.ring_start_micros);
+                    session.ring_start_micros = new_start;
+                    session.base_micros = (i128::from(session.base_micros) + delta).max(0) as u64;
                 })
                 .is_some();
                 if updated {
@@ -963,7 +970,7 @@ impl Actor {
     /// Stop and detach a worker whose session never started.
     fn abort_start(&mut self, worker: WorkerHandle, error: String) -> String {
         self.retire_worker(worker);
-        if self.current.is_some() && self.sink.config().is_none() {
+        if (self.current.is_some() || self.fading.is_some()) && self.sink.config().is_none() {
             self.handle_stop(false);
         }
         error
@@ -1069,21 +1076,40 @@ impl Actor {
                 // new rate to avoid ALSA EBUSY; if the new rate fails while a
                 // prior session was playing, restore the previous output so
                 // `abort_start` does not stop the prior track.
+                let recovery = self
+                    .fading
+                    .as_ref()
+                    .map(|f| {
+                        let status = self.status.load();
+                        let pos = status
+                            .fading_position()
+                            .unwrap_or_else(|| status.position());
+                        (f.token, f.seekable, pos)
+                    })
+                    .or_else(|| {
+                        self.current
+                            .as_ref()
+                            .map(|c| (c.token, c.seekable, self.status.load().position()))
+                    });
                 if let Some(prev) = prev_config
-                    && self.current.is_some()
+                    && let Some((prev_token, resumable, pos)) = recovery
                     && self.open_output(Some(prev.sample_rate)).is_ok()
                 {
                     let was_playing = !self.paused.load(Ordering::Relaxed);
-                    let resumable = self.current.as_ref().is_some_and(|c| c.seekable);
                     if resumable {
-                        let pos = self.status.load().position();
-                        self.handle_seek(pos, None, EndGuard::Off, false);
+                        self.handle_seek(pos, Some(prev_token), EndGuard::Off, false);
                         if !was_playing {
                             self.sink.pause();
                         }
-                    } else if let Some(current) = self.current.take() {
-                        let prev_token = current.token;
-                        self.retire_session(current);
+                    } else {
+                        if let Some(fading) = self.fading.take() {
+                            self.retire_session(fading);
+                        }
+                        if let Some(current) = self.current.take() {
+                            self.retire_session(current);
+                        }
+                        self.last_token = prev_token;
+                        self.publish();
                         self.emit(Event::Interrupted {
                             token: prev_token,
                             resume: was_playing,
@@ -1156,6 +1182,7 @@ impl Actor {
             replay_gain,
             service_replay_gain,
             album_context,
+            ring_start_micros: start_at.unwrap_or(Duration::ZERO).as_micros() as u64,
             base_micros: start_at.unwrap_or(Duration::ZERO).as_micros() as u64,
             base_samples: 0,
             duration,
@@ -1583,6 +1610,7 @@ impl Actor {
         current.loud_seen = 0;
         current.silence_reported = false;
         current.stalled_at = current.stalled_at.map(|_| 0);
+        current.ring_start_micros = target.as_micros() as u64;
         current.base_micros = target.as_micros() as u64;
         current.base_samples = 0;
         current.eof = false;
