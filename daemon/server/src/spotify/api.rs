@@ -678,7 +678,9 @@ pub async fn transfer_playback(
     loop {
         if attempt > 0 && TRANSPORT_COMMAND_GEN.load(std::sync::atomic::Ordering::Acquire) != seq {
             tracing::debug!("spotify transfer_playback retry superseded by newer command");
-            return Ok(());
+            return Err(SourceError::Backend(
+                "transfer playback superseded by newer command".into(),
+            ));
         }
         let resp = client()
             .put(format!("{API}/me/player"))
