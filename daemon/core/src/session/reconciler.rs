@@ -167,7 +167,10 @@ impl Session {
                         position_ms: position.ms,
                     });
                 }
-                self.start_load(self.model.current_position(), false);
+                let idx = self.model.current_position();
+                if !self.start_load(idx, false) {
+                    self.fail_unresolvable(idx);
+                }
                 self.publish(state_tx, false);
             }
             EngineEvent::Loaded { token }
@@ -231,7 +234,10 @@ impl Session {
                     let _ = self.revert_transition();
                 }
                 if resume && matches!(self.phase, ApiPhase::Playing | ApiPhase::Ended) {
-                    self.start_load(self.model.current_position(), false);
+                    let idx = self.model.current_position();
+                    if !self.start_load(idx, false) {
+                        self.fail_unresolvable(idx);
+                    }
                 }
                 self.publish(state_tx, false);
             }

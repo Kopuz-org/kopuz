@@ -4218,6 +4218,7 @@ async fn a_remote_queue_push_counts_only_once_the_server_takes_it() {
     let writer_store: Arc<dyn crate::persistence::QueueStore> = store.clone();
     tokio::spawn(write_remote_queue(rx, synced.clone(), Some(writer_store)));
     let mark = RemoteQueueMark {
+        source: config::Source::default(),
         tracks: 1,
         current_key: Some("a".into()),
         playing: false,
@@ -7084,4 +7085,87 @@ async fn leaving_devices_with_nothing_to_leave_is_no_error() {
         .select_external_device("local".into(), None)
         .await
         .expect("going home from home is fine");
+}
+
+#[tokio::test]
+async fn failed_non_deferred_load_stops_engine_and_sets_idle() {
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(StubLibrary),
+        player,
+        PlaybackServices::default(),
+        Arc::new(|track| {
+            if track.title == "bad" {
+                Some(Box::new(|| Err(std::io::Error::other("corrupt stream"))))
+            } else {
+                Some(wav_factory(track.duration.min(6)))
+            }
+        }),
+    );
+    let api = LocalApi::new(session.clone());
+    api.set_queue(replace(&["good", "bad"]))
+        .await
+        .expect("set queue");
+    wait_committed(&api).await;
+
+    api.queue_edit(QueueEdit::Jump { index: 1 })
+        .await
+        .expect("jump to failing track");
+    let state = wait_state(&api, "failed load settles to idle", |state| {
+        state.error.is_some() && state.intent == Intent::Stopped
+    })
+    .await;
+    assert_eq!(state.phase, ApiPhase::Idle);
+    assert!(
+        state.position.is_none_or(|p| !p.playing),
+        "anchor must not advertise playing after failed load"
+    );
+}
+
+#[tokio::test]
+async fn slow_queue_materialization_does_not_block_transport_commands() {
+    struct SlowMaterializer(Arc<tokio::sync::Notify>);
+    #[async_trait::async_trait]
+    impl QueueMaterializer for SlowMaterializer {
+        async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+            let QueueContext::Tracks { keys } = context else {
+                return Ok(Vec::new());
+            };
+            if keys.iter().any(|k| k == "slow") {
+                self.0.notified().await;
+            }
+            Ok(keys.iter().map(test_track).collect())
+        }
+    }
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(SlowMaterializer(gate.clone())),
+        player,
+        PlaybackServices::default(),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+    let api = LocalApi::new(session.clone());
+    api.set_queue(replace(&["first"])).await.expect("initial");
+    wait_committed(&api).await;
+
+    let session_slow = session.clone();
+    let slow_task = tokio::spawn(async move { session_slow.set_queue(replace(&["slow"])).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // Transport commands must complete immediately while materialize() is suspended.
+    tokio::time::timeout(
+        Duration::from_millis(500),
+        api.player_command(PlayerCommand::Pause),
+    )
+    .await
+    .expect("pause must not block behind materialize")
+    .expect("pause ok");
+    assert_eq!(session.state().phase, ApiPhase::Paused);
+
+    gate.notify_one();
+    slow_task.await.expect("join").expect("slow set_queue");
 }

@@ -5,14 +5,121 @@ use super::*;
 use server::source::Opened;
 
 impl Session {
-    /// Two-phase load pipeline. Classification is mutation-free except stale
-    /// offline-cache eviction; only after every early bail do we cancel the
-    /// old load, allocate a token, and publish Loading intent.
+    /// Whether `track` has a playable source right now (offline-admitted and
+    /// resolvable to a file, cache copy, radio stream, active server, or sink).
+    /// Completely mutation-free.
+    pub(super) fn track_resolvable(&self, track: &Track) -> bool {
+        if self.sink_for(track).is_some() {
+            return true;
+        }
+        if self
+            .factory_override
+            .as_ref()
+            .is_some_and(|p| p(track).is_some())
+        {
+            return true;
+        }
+        let item_ref = PlaybackItemRef::from_id(&track.id);
+        let is_radio = item_ref.is_radio();
+        let is_server = item_ref.is_server();
+        let item_id = item_ref.primary_id().unwrap_or_default();
+        let stream_id = item_ref.stream_id().unwrap_or_default();
+
+        if self.offline.offline_mode()
+            && (is_radio
+                || (is_server
+                    && !self.offline.has_copy(item_id)
+                    && crate::network::needs_internet(&self.sources)))
+        {
+            return false;
+        }
+        if is_server {
+            let has_local_copy = self
+                .offline
+                .present(item_id)
+                .map(PathBuf::from)
+                .is_some_and(|path| {
+                    !matches!(
+                        path.extension().and_then(|ext| ext.to_str()),
+                        Some("audio") | Some("bin")
+                    )
+                })
+                || self.offline.cache().path(item_id).is_some()
+                || self.offline.mix_ahead().path(item_id).is_some();
+            has_local_copy || (self.sources.server.is_some() && self.active_source.is_some())
+        } else if is_radio {
+            self.station(item_id)
+                .filter(|_| crate::radio::plays_under(item_id, &self.sources.active))
+                .is_some_and(|station| station.streams.iter().any(|s| s.id == stream_id))
+        } else {
+            track.id.local_path().is_some()
+        }
+    }
+
+    /// Record an unresolvable-track failure and quiesce playback for callers
+    /// that already committed to playing `idx` (e.g. `resume`, natural advance).
+    pub(super) fn fail_unresolvable(&mut self, idx: usize) {
+        let Some(track) = self.model.track_at(idx) else {
+            return;
+        };
+        let item_ref = PlaybackItemRef::from_id(&track.id);
+        let is_radio = item_ref.is_radio();
+        let is_server = item_ref.is_server();
+        let item_id = item_ref.primary_id().unwrap_or_default();
+        let offline_refused = self.offline.offline_mode()
+            && (is_radio
+                || (is_server
+                    && !self.offline.has_copy(item_id)
+                    && crate::network::needs_internet(&self.sources)));
+        tracing::warn!(
+            queue_index = idx,
+            title = %track.title,
+            radio = is_radio,
+            "no source can play this track"
+        );
+        self.cancel_load_task();
+        self.cancel_radio_task();
+        self.pending_transition = None;
+        self.player.stop_for_transition();
+        self.engine_released = true;
+        self.set_intent(PlaybackIntent::Stopped);
+        self.phase = ApiPhase::Idle;
+        self.buffered.clear();
+        self.position = Some(PositionAnchor {
+            ms: 0,
+            at_ms: self.now_ms(),
+            playing: false,
+        });
+        let (message, reason) = if offline_refused {
+            (
+                "couldn't load this track: offline mode is on, and it has no copy here",
+                Some(api::ErrorReason::OfflineMode),
+            )
+        } else if is_radio {
+            (
+                "couldn't load this track: the radio station or stream is unknown",
+                None,
+            )
+        } else {
+            (
+                "couldn't load this track: no connected source can provide it",
+                None,
+            )
+        };
+        self.error = Some(api::ErrorBody {
+            code: api::ErrorCode::SourceUnreachable,
+            message: message.to_string(),
+            reason,
+        });
+    }
+
+    /// Two-phase load pipeline. Classification is mutation-free; only after
+    /// every early bail do we cancel the old load, allocate a token, and
+    /// publish Loading intent.
     /// `idx` is a logical position in the live queue; `allow_crossfade` marks it
     /// as a transition candidate, which means the pointer stays on the outgoing
     /// track until the engine reports the switch.
     pub(super) fn start_load(&mut self, idx: usize, allow_crossfade: bool) -> bool {
-        self.engine_released = false;
         let Some(track) = self.model.track_at(idx).cloned() else {
             return false;
         };
@@ -20,10 +127,9 @@ impl Session {
         // cannot hands playback back. Both directions run through here, so
         // every way of reaching a track -- next, previous, a jump, a new queue
         // -- switches sides the same way.
-        match self.sink_for(&track) {
-            Some(sink) => return self.start_external_load(track, sink),
-            None if self.external.is_some() => self.release_external(),
-            None => {}
+        if let Some(sink) = self.sink_for(&track) {
+            self.engine_released = false;
+            return self.start_external_load(track, sink);
         }
         let track_key = track.id.uid();
         let (restore_seek, clear_pending_resume) = self.pending_resume_seek(&track);
@@ -39,15 +145,6 @@ impl Session {
             } else {
                 Transition::Immediate
             };
-        // A planned mix fades for its own length; the engine refuses it rather
-        // than start it otherwise.
-        let staged = self
-            .mixes
-            .take_staged(&track.id.key())
-            .filter(|_| matches!(transition, Transition::Crossfade(_)));
-        let transition = staged
-            .as_ref()
-            .map_or(transition, |staged| Transition::Crossfade(staged.length));
         let deferred = transition != Transition::Immediate;
         let item_ref = PlaybackItemRef::from_id(&track.id);
         let is_radio = item_ref.is_radio();
@@ -128,56 +225,25 @@ impl Session {
                 && local_path.is_none()
                 && remote_ref.is_none())
         {
-            // A crossfade candidate that cannot resolve is dropped whole; the
-            // end-of-track advance retries on the committed model and reports
-            // through the branch below.
-            if allow_crossfade {
-                return false;
-            }
-            // The caller already moved the queue pointer and will publish, so
-            // a silent return would present the new track as playing while the
-            // old audio continues. Fail the way a resolve failure would.
-            tracing::warn!(
-                queue_index = idx,
-                title = %track.title,
-                radio = is_radio,
-                "no source can play this track"
-            );
-            self.cancel_load_task();
-            self.cancel_radio_task();
-            self.pending_transition = None;
-            self.player.stop_for_transition();
-            self.set_intent(PlaybackIntent::Stopped);
-            self.phase = ApiPhase::Idle;
-            self.buffered.clear();
-            self.position = Some(PositionAnchor {
-                ms: 0,
-                at_ms: self.now_ms(),
-                playing: false,
-            });
-            let (message, reason) = if offline_refused {
-                (
-                    "couldn't load this track: offline mode is on, and it has no copy here",
-                    Some(api::ErrorReason::OfflineMode),
-                )
-            } else if is_radio {
-                (
-                    "couldn't load this track: the radio station or stream is unknown",
-                    None,
-                )
-            } else {
-                (
-                    "couldn't load this track: no connected source can provide it",
-                    None,
-                )
-            };
-            self.error = Some(api::ErrorBody {
-                code: api::ErrorCode::SourceUnreachable,
-                message: message.to_string(),
-                reason,
-            });
+            // Keep early bail completely mutation-free so callers that roll back
+            // `self.model` (e.g. rejected Jump/SetQueue/SetVersion) never kill
+            // live playback or desync published state.
             return false;
         }
+        // Only now that resolution is guaranteed do we mutate session/engine state.
+        self.engine_released = false;
+        if self.external.is_some() {
+            self.release_external();
+        }
+        // A planned mix fades for its own length; the engine refuses it rather
+        // than start it otherwise.
+        let staged = self
+            .mixes
+            .take_staged(&track.id.key())
+            .filter(|_| matches!(transition, Transition::Crossfade(_)));
+        let transition = staged
+            .as_ref()
+            .map_or(transition, |staged| Transition::Crossfade(staged.length));
         let capture =
             if is_server && remote_ref.is_some() && crate::network::cacheable(&self.sources) {
                 self.stream_capture(&item_id)
@@ -193,6 +259,7 @@ impl Session {
         self.cancel_radio_task();
         if !deferred {
             self.pending_transition = None;
+            self.buffered.clear();
         }
         let from_token = self.intent.token();
         let token = self.allocate_token();
@@ -213,7 +280,6 @@ impl Session {
             deferred,
             from_token,
         });
-        self.buffered.clear();
 
         if is_radio
             && let Some(station) = self
@@ -289,6 +355,7 @@ impl Session {
             remote_ref,
             capture,
             active_source: self.active_source.clone(),
+            offline_mode: self.offline.offline_mode(),
             stream_quality: self.settings.playback.stream_quality,
             artwork,
             transition,
@@ -555,9 +622,11 @@ impl Session {
         }
         let artwork = server::cover::track(self.sources.server.as_ref(), &track, 800)
             .map(|cover| cover.as_ref().to_string());
+        let tx = self.cmd_tx.clone();
         tokio::spawn(async move {
             if let Err(error) = sink.load(&track, artwork).await {
                 tracing::warn!(%error, "external playback could not start");
+                let _ = tx.send(SessionCmd::ExternalLoadFailed(error.to_string()));
             }
         });
         true
@@ -628,6 +697,11 @@ pub(super) fn temp_cover_key(track: &Track, url: &str) -> String {
     }
 }
 
+/// The app-owned cache directory for temporary cover art files.
+fn temp_cover_dir() -> PathBuf {
+    crate::offline_cache::default_dir().with_file_name("covers-temp")
+}
+
 /// The temp file for the cover named by `key`: a hash of it, so any key makes a file name.
 fn temp_cover_path(key: &str) -> PathBuf {
     use sha2::{Digest as _, Sha256};
@@ -640,12 +714,12 @@ fn temp_cover_path(key: &str) -> PathBuf {
         let _ = write!(name, "{byte:02x}");
     }
     name.push_str(".jpg");
-    std::env::temp_dir().join(name)
+    temp_cover_dir().join(name)
 }
 
-/// Download a cover to a temp file named by a hash of `key`, so repeated plays
-/// of the same album reuse the file instead of growing the temp dir. MPRIS
-/// `mpris:artUrl` wants a file too, not just macOS Now Playing.
+/// Download a cover to an app-owned cache file atomically, so repeated plays
+/// of the same album reuse the file without exposing truncated writes or
+/// colliding in a shared `/tmp`.
 pub(super) async fn fetch_cover_to_temp(
     url: &str,
     key: &str,
@@ -674,7 +748,18 @@ pub(super) async fn fetch_cover_to_temp(
     let bytes = tokio::time::timeout(Duration::from_secs(30), fetch)
         .await
         .ok()??;
-    tokio::fs::write(&path, &bytes).await.ok()?;
+    if let Some(parent) = path.parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+    let staging = path.with_extension(format!("part.{}", uuid::Uuid::new_v4().simple()));
+    if tokio::fs::write(&staging, &bytes).await.is_err() {
+        let _ = tokio::fs::remove_file(&staging).await;
+        return None;
+    }
+    if tokio::fs::rename(&staging, &path).await.is_err() {
+        let _ = tokio::fs::remove_file(&staging).await;
+        return None;
+    }
     Some(path.to_string_lossy().to_string())
 }
 
@@ -706,6 +791,7 @@ pub(super) struct ClassifiedLoad {
     /// Keeps the stream's whole file in the offline cache once it has arrived.
     capture: Option<server::stream::stream_buffer::CompleteSink>,
     active_source: Option<server::source::ActiveSource>,
+    offline_mode: bool,
     stream_quality: config::StreamQuality,
     artwork: Option<String>,
     transition: Transition,
@@ -817,10 +903,17 @@ impl ClassifiedLoad {
                 // this closure executes on the runtime-less decode worker.
                 let rt_handle = tokio::runtime::Handle::current();
                 let quality = self.stream_quality;
+                let offline_mode = self.offline_mode;
                 Box::new(move || match player::decoder::open_file(&path) {
                     Ok(parts) => Ok(parts),
                     Err(error) => {
-                        tracing::warn!(error = %error, "cached file failed to open; falling back to the server stream");
+                        tracing::warn!(error = %error, "cached file failed to open; removing corrupt copy");
+                        let _ = std::fs::remove_file(&path);
+                        if offline_mode {
+                            return Err(std::io::Error::other(
+                                "cached file unreadable while offline mode is enabled",
+                            ));
+                        }
                         let source = source.as_ref().ok_or_else(|| {
                             std::io::Error::other("no active source for cache fallback")
                         })?;
@@ -918,7 +1011,9 @@ impl ClassifiedLoad {
         if let Some(bits_per_second) = bitrate {
             self.track.bitrate = (bits_per_second / 1000) as u16;
         }
-        self.track.replay_gain.loudness_db = loudness_db;
+        if let Some(loudness) = loudness_db {
+            self.track.replay_gain.loudness_db = Some(loudness);
+        }
 
         Ok(PreparedLoad {
             token: self.token,
@@ -1030,6 +1125,9 @@ mod tests {
         let url = serve(r#"{"subsonic-response":{"status":"failed"}}"#).await;
         let key = format!("stale-error-{url}");
         let path = temp_cover_path(&key);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
         std::fs::write(&path, br#"{"subsonic-response":{"status":"failed"}}"#).unwrap();
 
         let fetched = fetch_cover_to_temp(&url, &key, None).await;

@@ -7,13 +7,23 @@ pub(super) struct TargetRoute {
     /// The target picked last, by the id of its link; `None` once the output
     /// was sent home.
     wanted: Option<u64>,
+    /// Monotonic generation of the latest pick/home decision, preventing an
+    /// out-of-order older pick from overwriting a newer one.
+    pick_gen: u64,
     /// The target the engine was last told to play on.
     sent: Option<u64>,
 }
 
 impl TargetRoute {
-    pub(super) fn pick(&mut self, link: u64) {
+    pub(super) fn pick(&mut self, link: u64, pick_gen: u64) -> bool {
+        if pick_gen != 0 && pick_gen < self.pick_gen {
+            return false;
+        }
+        if pick_gen != 0 {
+            self.pick_gen = pick_gen;
+        }
         self.wanted = Some(link);
+        true
     }
 
     pub(super) fn home(&mut self) {
@@ -59,16 +69,25 @@ mod tests {
     #[test]
     fn a_slow_connect_does_not_override_a_later_pick() {
         let mut route = TargetRoute::default();
-        route.pick(1);
-        route.pick(2);
+        assert!(route.pick(1, 1));
+        assert!(route.pick(2, 2));
         assert!(route.connected(2));
         assert!(!route.connected(1), "the older pick finished last");
     }
 
     #[test]
+    fn a_stale_pick_cannot_overwrite_a_newer_pick() {
+        let mut route = TargetRoute::default();
+        assert!(route.pick(2, 2));
+        assert!(!route.pick(1, 1));
+        assert!(route.connected(2));
+        assert!(!route.connected(1));
+    }
+
+    #[test]
     fn a_connect_after_going_home_is_dropped() {
         let mut route = TargetRoute::default();
-        route.pick(1);
+        route.pick(1, 1);
         route.home();
         assert!(!route.connected(1));
     }
@@ -76,9 +95,9 @@ mod tests {
     #[test]
     fn a_loss_reported_after_a_newer_target_took_over_is_stale() {
         let mut route = TargetRoute::default();
-        route.pick(1);
+        route.pick(1, 1);
         assert!(route.connected(1));
-        route.pick(2);
+        route.pick(2, 2);
         assert!(route.connected(2));
         assert!(!route.lost(1));
         assert!(route.lost(2));
@@ -88,9 +107,9 @@ mod tests {
     #[test]
     fn a_loss_keeps_a_pick_still_connecting() {
         let mut route = TargetRoute::default();
-        route.pick(1);
+        route.pick(1, 1);
         assert!(route.connected(1));
-        route.pick(2);
+        route.pick(2, 2);
         assert!(route.lost(1));
         assert!(route.connected(2));
     }
@@ -98,9 +117,9 @@ mod tests {
     #[test]
     fn a_refusal_leaves_the_output_on_the_target_it_was_on() {
         let mut route = TargetRoute::default();
-        route.pick(1);
+        route.pick(1, 1);
         assert!(route.connected(1));
-        route.pick(2);
+        route.pick(2, 2);
         assert!(route.connected(2));
         assert!(route.refused(2, Some(1)));
         assert!(route.lost(1), "the target still playing can be lost");
