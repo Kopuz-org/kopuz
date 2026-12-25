@@ -248,15 +248,21 @@ impl Scrobbler {
         };
         let uid = track.id.uid();
         let item_ref = PlaybackItemRef::from_id(&track.id);
-        if item_ref.is_radio() || !scrobble_eligible(&track) {
+        if item_ref.is_radio() {
             return;
         }
         let is_server = item_ref.is_server();
+        let external_eligible = scrobble_eligible(&track);
+        if !is_server && !external_eligible {
+            return;
+        }
         let item_id = is_server.then(|| item_ref.primary_id().unwrap_or_default().to_string());
         let source = is_server.then(|| server::source::active(self.db.clone(), &session.sources()));
         let include_ids = !is_server;
 
-        self.spawn_playing_now_heartbeat(&session, &track, token, include_ids);
+        if external_eligible {
+            self.spawn_playing_now_heartbeat(&session, &track, token, include_ids);
+        }
 
         let scrobbler = self.clone();
         let span = tracing::info_span!(
@@ -282,9 +288,7 @@ impl Scrobbler {
         include_ids: bool,
         source: Option<Box<dyn server::source::MediaSource>>,
     ) {
-        if !scrobble_eligible(&track) {
-            return;
-        }
+        let external_eligible = scrobble_eligible(&track);
         let threshold = listen_threshold(track.duration);
         let started_at = utils::unix_now();
         let offline = session.offline().offline_mode() || utils::http::offline();
@@ -297,7 +301,7 @@ impl Scrobbler {
         }
 
         let initial_creds = self.credentials.snapshot();
-        if !initial_creds.librefm_session_key.is_empty() && !offline {
+        if external_eligible && !initial_creds.librefm_session_key.is_empty() && !offline {
             let playing_now = scrobble::librefm::make_playing_now(
                 &track.artist,
                 &track.title,
@@ -344,6 +348,10 @@ impl Scrobbler {
                 Ok(_) => tracing::info!("scrobbled: {} - {}", track.artist, track.title),
                 Err(error) => tracing::warn!(%error, "scrobble failed"),
             }
+        }
+
+        if !external_eligible {
+            return;
         }
 
         let mut scrobble_ok = false;
