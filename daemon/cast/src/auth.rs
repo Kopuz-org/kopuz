@@ -193,9 +193,12 @@ impl Challenge {
         let hash = response
             .hash_algorithm
             .unwrap_or(HashAlgorithm::Sha1 as i32);
+        let sig_alg = response
+            .signature_algorithm
+            .unwrap_or(SignatureAlgorithm::RsassaPkcs1v15 as i32);
         let mut signed = self.nonce.to_vec();
         signed.extend_from_slice(peer);
-        signed_by(&device, hash, &signed, &response.signature)
+        signed_by(&device, sig_alg, hash, &signed, &response.signature)
     }
 }
 
@@ -206,14 +209,15 @@ fn tls_lifetime(peer: &CertificateDer<'_>, now: UnixTime) -> Result<(), String> 
         .map_err(|error| format!("its TLS certificate does not parse ({error})"))?;
     let validity = &cert.tbs_certificate.validity;
     let now = now.as_secs();
-    if now < validity.not_before.to_unix_duration().as_secs() {
+    let not_before = validity.not_before.to_unix_duration().as_secs();
+    if now < not_before {
         return Err("its TLS certificate is not valid yet".to_string());
     }
     let not_after = validity.not_after.to_unix_duration().as_secs();
     if not_after < now {
         return Err("its TLS certificate has expired".to_string());
     }
-    if not_after > now + MAX_TLS_LIFETIME.as_secs() {
+    if not_after.saturating_sub(not_before) > MAX_TLS_LIFETIME.as_secs() {
         return Err("its TLS certificate is valid for too long".to_string());
     }
     Ok(())
@@ -306,17 +310,33 @@ pub(crate) fn device_cert<'a>(
     Ok(device)
 }
 
-/// Whether `device` signed `message`, with RSA PKCS#1 v1.5 as Open Screen verifies it.
+/// Whether `device` signed `message` using the advertised signature & hash algorithm.
 pub(crate) fn signed_by(
     device: &EndEntityCert<'_>,
+    sig_alg: i32,
     hash: i32,
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), String> {
-    let algorithm = match HashAlgorithm::try_from(hash) {
-        Ok(HashAlgorithm::Sha1) => RSA_PKCS1_2048_8192_SHA1,
-        Ok(HashAlgorithm::Sha256) => webpki::ring::RSA_PKCS1_2048_8192_SHA256,
-        Err(_) => return Err(format!("it signed with unknown hash {hash}")),
+    let sig_alg = SignatureAlgorithm::try_from(sig_alg)
+        .map_err(|_| format!("it signed with unknown signature algorithm {sig_alg}"))?;
+    let hash =
+        HashAlgorithm::try_from(hash).map_err(|_| format!("it signed with unknown hash {hash}"))?;
+    let algorithm = match (sig_alg, hash) {
+        (
+            SignatureAlgorithm::Unspecified | SignatureAlgorithm::RsassaPkcs1v15,
+            HashAlgorithm::Sha1,
+        ) => RSA_PKCS1_2048_8192_SHA1,
+        (
+            SignatureAlgorithm::Unspecified | SignatureAlgorithm::RsassaPkcs1v15,
+            HashAlgorithm::Sha256,
+        ) => webpki::ring::RSA_PKCS1_2048_8192_SHA256,
+        (SignatureAlgorithm::RsassaPss, HashAlgorithm::Sha256) => {
+            webpki::ring::RSA_PSS_2048_8192_SHA256_LEGACY_KEY
+        }
+        (SignatureAlgorithm::RsassaPss, HashAlgorithm::Sha1) => {
+            return Err("RSA-PSS with SHA-1 is not supported".to_string());
+        }
     };
     device
         .verify_signature(algorithm, message, signature)
@@ -465,13 +485,38 @@ pub(crate) mod tests {
             .unwrap_err();
         assert!(error.contains("expired"), "{error}");
 
-        // A twenty-year certificate as the TLS one.
+        // A twenty-year certificate as the TLS one — even if checked near its expiry.
         let long = CertificateDer::from(TRUSTED[0]);
         let answer = reply(&TRUSTED, TRUSTED_KEY, &nonce_of(&challenge), TRUSTED[0]);
         let error = challenge
             .verify(&answer, &long, &Trust::only(ROOT, test_time()))
             .unwrap_err();
         assert!(error.contains("too long"), "{error}");
+
+        let cert = Certificate::from_der(TRUSTED[0]).unwrap();
+        let near_expiry = UnixTime::since_unix_epoch(Duration::from_secs(
+            cert.tbs_certificate
+                .validity
+                .not_after
+                .to_unix_duration()
+                .as_secs()
+                - 3600,
+        ));
+        let error = tls_lifetime(&long, near_expiry).unwrap_err();
+        assert!(error.contains("too long"), "{error}");
+    }
+
+    #[test]
+    fn unknown_signature_algorithm_is_refused() {
+        let challenge = Challenge::new().unwrap();
+        let nonce = nonce_of(&challenge);
+        let mut msg: DeviceAuthMessage =
+            prost::Message::decode(reply(&TRUSTED, TRUSTED_KEY, &nonce, RECEIVER_TLS).as_slice())
+                .unwrap();
+        msg.response.as_mut().unwrap().signature_algorithm = Some(99);
+        let encoded = prost::Message::encode_to_vec(&msg);
+        let error = check(&encoded, &challenge).unwrap_err();
+        assert!(error.contains("signature algorithm"), "{error}");
     }
 
     #[test]
@@ -569,7 +614,13 @@ pub(crate) mod tests {
                 ),
             ] {
                 assert_eq!(
-                    signed_by(&device, hash as i32, message, signature),
+                    signed_by(
+                        &device,
+                        SignatureAlgorithm::RsassaPkcs1v15 as i32,
+                        hash as i32,
+                        message,
+                        signature,
+                    ),
                     Ok(()),
                     "{hash:?}"
                 );
@@ -577,6 +628,7 @@ pub(crate) mod tests {
             assert!(
                 signed_by(
                     &device,
+                    SignatureAlgorithm::RsassaPkcs1v15 as i32,
                     HashAlgorithm::Sha256 as i32,
                     b"other",
                     include_bytes!("testdata/openscreen/gen1-signature-sha256.bin"),

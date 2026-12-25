@@ -36,6 +36,8 @@ fn local_address(to: SocketAddr) -> std::io::Result<SocketAddr> {
 struct Feed {
     callback: Mutex<Option<DataCallback>>,
     playing: AtomicBool,
+    /// Armed once `Session::start()` finishes TLS, auth and receiver app launch.
+    started: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -92,6 +94,7 @@ impl CastSink {
         let feed = Arc::new(Feed {
             callback: Mutex::new(None),
             playing: AtomicBool::new(false),
+            started: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         });
         // Running before the load, so the receiver's first fetch has something to read.
@@ -120,6 +123,7 @@ impl CastSink {
             timing,
         )
         .await?;
+        feed.started.store(true, Ordering::Release);
         Ok(Self {
             feed,
             _feeder: feeder,
@@ -149,17 +153,21 @@ fn run_feed(
     let mut samples = vec![0.0f32; CHUNK_FRAMES * usize::from(CHANNELS)];
     let period = Duration::from_secs_f64(CHUNK_FRAMES as f64 / f64::from(RATE));
     let mut due = Instant::now();
-    let mut unread_since = Some(Instant::now());
+    let mut unread_since: Option<Instant> = None;
     while !feed.stop.load(Ordering::Relaxed) {
         let read = readers.any();
-        match (read, unread_since) {
-            (true, _) => unread_since = None,
-            (false, None) => unread_since = Some(Instant::now()),
-            (false, Some(since)) if since.elapsed() >= reader_timeout => {
-                link.lost("the receiver stopped fetching the stream");
-                return;
+        if feed.started.load(Ordering::Acquire) {
+            match (read, unread_since) {
+                (true, _) => unread_since = None,
+                (false, None) => unread_since = Some(Instant::now()),
+                (false, Some(since)) if since.elapsed() >= reader_timeout => {
+                    link.lost("the receiver stopped fetching the stream");
+                    return;
+                }
+                (false, Some(_)) => {}
             }
-            (false, Some(_)) => {}
+        } else if read {
+            unread_since = None;
         }
         let playing = read && feed.playing.load(Ordering::Relaxed);
         match feed.callback.lock() {
@@ -236,5 +244,48 @@ impl AudioSink for CastSink {
 
     fn route(&self) -> Option<OutputRoute> {
         Some(self.route.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reader_timeout_does_not_fire_before_session_starts() {
+        let feed = Arc::new(Feed {
+            callback: Mutex::new(None),
+            playing: AtomicBool::new(false),
+            started: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+        });
+        let (chunks, _) = broadcast::channel(16);
+        let readers = Arc::new(Readers::default());
+        let link = TargetLink::detached();
+
+        let (fed, ch, rd, lnk) = (feed.clone(), chunks, readers, link.clone());
+        let handle = std::thread::spawn(move || {
+            run_feed(&fed, &ch, &rd, &lnk, Duration::from_millis(60));
+        });
+
+        // Wait longer than reader_timeout while `started` is still false: link must stay alive.
+        std::thread::sleep(Duration::from_millis(140));
+        assert!(
+            !link.is_lost(),
+            "reader_timeout must not fire before Session::start() completes"
+        );
+
+        // Once started, an unread stream must report lost after reader_timeout.
+        feed.started.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !link.is_lost() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            link.is_lost(),
+            "link must report lost once started without readers"
+        );
+        feed.stop.store(true, Ordering::Relaxed);
+        let _ = handle.join();
     }
 }
