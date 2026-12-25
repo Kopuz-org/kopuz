@@ -327,10 +327,12 @@ impl LibraryService {
     /// An album's songs. One the library knows only from saved songs is listed whole by its
     /// source, or keeps to those songs when the source cannot answer.
     async fn album_rows(&self, id: &str) -> Result<Vec<Track>, ApiError> {
-        let source = self.query_source();
+        let sources = self.current_sources();
+        let source = sources.active.clone();
+        let offline = self.offline().offline_mode() && crate::network::needs_internet(&sources);
         let held = self.db.album_tracks(&source, id).await.map_err(db_error)?;
         if held.is_empty()
-            || self.offline_reads()
+            || offline
             || !self
                 .db
                 .album_is_derived(&source, id)
@@ -353,7 +355,11 @@ impl LibraryService {
         if let Some(listed) = known {
             return Ok(whole_album(listed, held));
         }
-        let answer = tokio::time::timeout(ALBUM_LISTING_TIMEOUT, catalog.album_tracks(id)).await;
+        let answer = tokio::time::timeout(
+            ALBUM_LISTING_TIMEOUT,
+            catalog.album_tracks_for(&sources, id),
+        )
+        .await;
         // The session is being renewed, so the next ask may well be answered.
         if matches!(&answer, Ok(Err(error)) if error.code == api::ErrorCode::SourceAuthExpired) {
             return Ok(held);

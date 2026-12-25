@@ -20,6 +20,8 @@ use crate::timeline::{LATENCY, Packet, Timeline};
 
 /// Sent packets kept for resending, about eight seconds.
 const BACKLOG: usize = 1024;
+/// Upper bound on packets resent in answer to a single retransmit request.
+const MAX_RETRANSMIT: u16 = 128;
 /// A socket wait, so the threads notice they should stop.
 const POLL: Duration = Duration::from_millis(200);
 /// Ticks a packet waits for a gapless successor's first audio before it goes out padded.
@@ -183,13 +185,14 @@ impl AirPlaySink {
         };
         // Answering timing requests from the start: the receiver measures the clock before it
         // answers the stream's SETUP.
+        let receiver = device.address.ip();
         threads.joins.push(spawn("kopuz-airplay-timing", {
             let feed = feed.clone();
-            Box::new(move || answer_timing(&feed, &timing_socket, clock))
+            Box::new(move || answer_timing(&feed, &timing_socket, clock, receiver))
         })?);
         threads.joins.push(spawn("kopuz-airplay-control", {
             let (feed, backlog) = (feed.clone(), backlog.clone());
-            Box::new(move || resend_lost(&feed, &control, &backlog))
+            Box::new(move || resend_lost(&feed, &control, &backlog, receiver))
         })?);
         let playing_at_connect = link.now_playing();
         let pump_link = link.clone();
@@ -255,12 +258,15 @@ impl AirPlaySink {
     }
 }
 
-fn answer_timing(feed: &Feed, socket: &UdpSocket, clock: Clock) {
+fn answer_timing(feed: &Feed, socket: &UdpSocket, clock: Clock, receiver: IpAddr) {
     let mut request = [0u8; 64];
     while !feed.stop.load(Ordering::Relaxed) {
         let Ok((read, from)) = socket.recv_from(&mut request) else {
             continue;
         };
+        if from.ip() != receiver {
+            continue;
+        }
         match rtp::timing_reply(&request[..read], clock.now()) {
             Some(reply) => {
                 let _ = socket.send_to(&reply, from);
@@ -271,22 +277,28 @@ fn answer_timing(feed: &Feed, socket: &UdpSocket, clock: Clock) {
     }
 }
 
-fn resend_lost(feed: &Feed, socket: &UdpSocket, backlog: &Mutex<Backlog>) {
+fn resend_lost(feed: &Feed, socket: &UdpSocket, backlog: &Mutex<Backlog>, receiver: IpAddr) {
     let mut request = [0u8; 64];
     while !feed.stop.load(Ordering::Relaxed) {
         let Ok((read, from)) = socket.recv_from(&mut request) else {
             continue;
         };
+        if from.ip() != receiver {
+            continue;
+        }
         let Some((first, count)) = rtp::retransmit_request(&request[..read]) else {
             continue;
         };
-        let Ok(backlog) = backlog.lock() else { return };
-        let mut resent = 0;
-        for sequence in (0..count).map(|i| first.wrapping_add(i)) {
-            if let Some(packet) = backlog.get(sequence) {
-                let _ = socket.send_to(&rtp::resend(packet), from);
-                resent += 1;
-            }
+        let bounded = count.min(MAX_RETRANSMIT);
+        let packets: Vec<Vec<u8>> = {
+            let Ok(backlog) = backlog.lock() else { return };
+            (0..bounded)
+                .filter_map(|i| backlog.get(first.wrapping_add(i)).map(rtp::resend))
+                .collect()
+        };
+        let resent = packets.len();
+        for packet in packets {
+            let _ = socket.send_to(&packet, from);
         }
         tracing::debug!(
             first,
@@ -540,6 +552,7 @@ impl Pump {
     }
 
     fn publish(&self, timeline: &mut Timeline, frame: u64, frozen: Option<Freeze>) {
+        timeline.prune(frame);
         let reached = timeline.newly_audible(frame);
         *self
             .clocked

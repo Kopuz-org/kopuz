@@ -110,13 +110,15 @@ impl<R: Receivers> AirPlay<R> {
         }
     }
 
-    fn stored(&self, receiver: &str) -> Option<Credentials> {
+    fn stored(&self, receiver: &str) -> Option<(String, Credentials)> {
         let text = self.credentials.snapshot().airplay.remove(receiver)?;
-        text.parse()
+        let parsed = text
+            .parse()
             .inspect_err(|error| {
                 tracing::warn!(%receiver, %error, "a stored AirPlay pairing does not parse");
             })
-            .ok()
+            .ok()?;
+        Some((text, parsed))
     }
 
     fn device(&self, id: &str) -> Result<Device, ApiError> {
@@ -257,22 +259,25 @@ impl<R: Receivers> TargetBackend for AirPlay<R> {
 
     async fn connect(&self, id: &str, link: TargetLink) -> Result<Box<dyn AudioSink>, ApiError> {
         let device = self.device(id)?;
-        let credentials = self.stored(&device.id);
+        let stored = self.stored(&device.id);
+        let credentials = stored.as_ref().map(|(_, parsed)| parsed);
         let connected = self
             .receivers
-            .connect(&device, credentials.as_ref(), link, id.to_string())
+            .connect(&device, credentials, link, id.to_string())
             .await;
         match connected {
             Ok(sink) => Ok(sink),
             // The receiver forgot this computer, or a reset gave it a new identity this
             // computer must not trust: either way the stored pairing is dead weight.
             Err(reason)
-                if credentials.is_some()
+                if let Some((used, _)) = stored.as_ref()
                     && (airplay::refused(&reason) || airplay::changed(&reason)) =>
             {
                 self.credentials
                     .update(|held| {
-                        held.airplay.remove(&device.id);
+                        if held.airplay.get(&device.id) == Some(used) {
+                            held.airplay.remove(&device.id);
+                        }
                     })
                     .await
                     .map_err(|error| {

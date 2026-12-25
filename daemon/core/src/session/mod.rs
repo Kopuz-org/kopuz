@@ -3195,6 +3195,10 @@ impl Session {
             .model
             .peek_skip_where(|track| playable(track) && !broken.contains(&track.id.uid()))
         else {
+            if self.radio_feed.is_some() {
+                self.moving_on = Some(broken);
+                self.resume_radio_when_extended();
+            }
             return;
         };
         if broken.len() <= SKIP_NOTICES {
@@ -3277,6 +3281,7 @@ impl Session {
             && track.duration == 0
         {
             track.duration = secs;
+            self.player.set_duration(token, duration);
         }
     }
 

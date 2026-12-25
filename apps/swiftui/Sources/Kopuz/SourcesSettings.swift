@@ -69,7 +69,7 @@ struct SourcesSettings: View {
     private func remove(_ source: Source) {
         let alert = NSAlert()
         alert.messageText = String(localized: "Remove \u{201C}\(source.name)\u{201D}?")
-        alert.informativeText = String(localized: "Its library goes with it. Music files on disk and accounts on the service stay as they are.")
+        alert.informativeText = String(localized: "Its library and any offline downloads from it go with it. Local music files and accounts on the service stay as they are.")
         alert.addButton(withTitle: String(localized: "Remove"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.buttons.first?.hasDestructiveAction = true

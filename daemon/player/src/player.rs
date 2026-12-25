@@ -362,12 +362,15 @@ impl Player {
         self.engine.send(Command::SetExclusiveOutput(exclusive));
     }
 
-    pub fn update_metadata(&mut self, token: u64, meta: NowPlayingMeta) {
+    pub fn update_metadata(&mut self, token: u64, mut meta: NowPlayingMeta) {
         if let Some((_, incoming)) = self
             .incoming
             .as_mut()
             .filter(|(incoming, _)| *incoming == token)
         {
+            if meta.duration.is_zero() && !incoming.duration.is_zero() {
+                meta.duration = incoming.duration;
+            }
             *incoming = meta;
             return;
         }
@@ -375,8 +378,40 @@ impl Player {
             return;
         }
         // Artwork can arrive after the engine switches, so keep its duration untouched.
+        if meta.duration.is_zero()
+            && let Some(existing) = &self.now_playing
+            && !existing.duration.is_zero()
+        {
+            meta.duration = existing.duration;
+        }
         self.now_playing = Some(meta);
         self.update_now_playing_system();
+    }
+
+    /// Fill in a decoded duration when the track's listing had none.
+    pub fn set_duration(&mut self, token: u64, duration: Duration) {
+        if duration.is_zero() {
+            return;
+        }
+        if let Some((_, incoming)) = self
+            .incoming
+            .as_mut()
+            .filter(|(incoming, _)| *incoming == token)
+        {
+            if incoming.duration.is_zero() {
+                incoming.duration = duration;
+            }
+            return;
+        }
+        if self.metadata_token != Some(token) {
+            return;
+        }
+        if let Some(meta) = &mut self.now_playing
+            && meta.duration.is_zero()
+        {
+            meta.duration = duration;
+            self.update_now_playing_system();
+        }
     }
 
     /// Update stored artwork; `commit_now_playing` publishes it when the track is visible.

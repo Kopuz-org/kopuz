@@ -109,7 +109,8 @@ pub async fn downloads_only_of(pool: &SqlitePool, source: &Source) -> Result<Vec
              UNION ALL SELECT pt.track_ref FROM playlist_tracks pt \
                JOIN playlists p ON p.rowid_pk = pt.playlist_pk WHERE p.source {by} ?1 \
              UNION ALL SELECT ref FROM favorites WHERE server_id {by} ?1 \
-             UNION ALL SELECT track_key FROM recently_played WHERE source {by} ?1"
+             UNION ALL SELECT track_key FROM recently_played WHERE source {by} ?1 \
+             UNION ALL SELECT track_key FROM queue_tracks WHERE source {by} ?1"
         )
     };
     let sql = format!(

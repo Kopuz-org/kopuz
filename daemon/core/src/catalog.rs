@@ -519,6 +519,23 @@ impl CatalogService {
         }
     }
 
+    pub async fn album_tracks_for(
+        &self,
+        sources: &server::sources::Sources,
+        id: &str,
+    ) -> Result<Vec<reader::Track>, ApiError> {
+        if self.session.offline().offline_mode() && crate::network::needs_internet(sources) {
+            return Err(offline_refusal());
+        }
+        let source: server::source::ActiveSource =
+            Arc::from(server::source::active(self.db.clone(), sources));
+        let tracks = self.remote_album(&*source, id).await?.tracks;
+        match tracks.is_empty() {
+            true => Err(ApiError::not_found("that album has no tracks to play")),
+            false => Ok(tracks),
+        }
+    }
+
     /// A page with nothing new past its seam, or a token handed out before,
     /// ends the walk.
     pub async fn playlist_tracks(&self, id: &str) -> Result<Vec<reader::Track>, ApiError> {
@@ -1212,6 +1229,13 @@ where
 #[async_trait::async_trait]
 pub trait CatalogQueue: Send + Sync {
     async fn album_tracks(&self, id: &str) -> Result<Vec<reader::Track>, ApiError>;
+    async fn album_tracks_for(
+        &self,
+        _sources: &server::sources::Sources,
+        id: &str,
+    ) -> Result<Vec<reader::Track>, ApiError> {
+        self.album_tracks(id).await
+    }
     async fn playlist_tracks(&self, id: &str) -> Result<Vec<reader::Track>, ApiError>;
     async fn track(&self, key: &str) -> Result<Option<reader::Track>, ApiError>;
     async fn track_radio(&self, key: &str) -> Result<RadioPage, ApiError>;
@@ -1227,6 +1251,14 @@ pub trait CatalogQueue: Send + Sync {
 impl CatalogQueue for CatalogService {
     async fn album_tracks(&self, id: &str) -> Result<Vec<reader::Track>, ApiError> {
         CatalogService::album_tracks(self, id).await
+    }
+
+    async fn album_tracks_for(
+        &self,
+        sources: &server::sources::Sources,
+        id: &str,
+    ) -> Result<Vec<reader::Track>, ApiError> {
+        CatalogService::album_tracks_for(self, sources, id).await
     }
 
     async fn playlist_tracks(&self, id: &str) -> Result<Vec<reader::Track>, ApiError> {

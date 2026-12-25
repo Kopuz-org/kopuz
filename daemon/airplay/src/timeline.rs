@@ -174,7 +174,7 @@ impl Timeline {
             .chain(&self.held)
     }
 
-    fn prune(&mut self, now: u64) {
+    pub(crate) fn prune(&mut self, now: u64) {
         let heard = heard(now);
         while self.sent.front().is_some_and(|sent| sent.frame < heard) {
             self.sent.pop_front();
@@ -408,6 +408,25 @@ mod tests {
         }
         assert_eq!(timeline.newly_audible(LATE + at(resumed)), None);
         assert_eq!(timeline.newly_audible(LATE + at(resumed + 1)), Some(7));
+    }
+
+    #[test]
+    fn pruning_during_playback_bounds_sent_history_and_keeps_handoff() {
+        let mut timeline = Timeline::default();
+        timeline.boundary(9);
+        for number in 0..400u64 {
+            let successor = (number == 200).then_some(9);
+            timeline.send(at(number), numbered(number as i16, successor));
+            timeline.prune(at(number));
+        }
+        assert!(
+            timeline.sent.len() <= (LATE / FRAMES as u64) as usize + 2,
+            "sent queue grew unbounded: {}",
+            timeline.sent.len()
+        );
+        // Packet 200 was already pruned before its audio reached the listener if
+        // LATE < at(200), yet the recorded handoff timestamp still fires cleanly.
+        assert_eq!(timeline.newly_audible(LATE + at(200)), Some(9));
     }
 
     #[test]

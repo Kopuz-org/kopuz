@@ -9,7 +9,7 @@ use std::time::Duration;
 use player::engine::Artwork;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 pub(crate) const CONTENT_TYPE: &str = "audio/wav";
 pub(crate) const RATE: u32 = 48_000;
@@ -93,14 +93,18 @@ pub(crate) struct Paths {
     base: String,
     /// Bumped with each new stream path, so a reader knows when its load is over.
     generation: AtomicU64,
+    /// Wakes open connections from older generations as soon as a new load starts.
+    generation_tx: watch::Sender<u64>,
     served: Mutex<Served>,
 }
 
 impl Paths {
     fn new(base: String) -> Self {
+        let (generation_tx, _) = watch::channel(0);
         Self {
             base,
             generation: AtomicU64::new(0),
+            generation_tx,
             served: Mutex::new(Served {
                 stream: stream_path(),
                 artwork: None,
@@ -110,6 +114,10 @@ impl Paths {
 
     pub(crate) fn generation(&self) -> u64 {
         self.generation.load(Ordering::Relaxed)
+    }
+
+    fn subscribe_generation(&self) -> watch::Receiver<u64> {
+        self.generation_tx.subscribe()
     }
 
     pub(crate) fn stream_url(&self) -> String {
@@ -128,7 +136,9 @@ impl Paths {
         let generation = match self.served.lock() {
             Ok(mut served) => {
                 served.stream = path.clone();
-                self.generation.fetch_add(1, Ordering::Relaxed) + 1
+                let next = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+                self.generation_tx.send_replace(next);
+                next
             }
             Err(_) => self.generation(),
         };
@@ -373,26 +383,39 @@ async fn answer(
     if method == "HEAD" {
         return Ok(());
     }
+    let mut gen_rx = counts.paths.subscribe_generation();
+    if *gen_rx.borrow_and_update() > generation {
+        return Ok(());
+    }
     let reader = counts.readers.join(generation);
     counts.streamed.store(0, Ordering::Relaxed);
     connection.write_all(&wav_header()).await?;
     let mut sent = 0;
     loop {
-        match chunks.recv().await {
-            Ok(packet) if packet.generation < generation => {}
-            Ok(packet) if packet.generation > generation => return Ok(()),
-            Ok(packet) => {
-                connection.write_all(&packet.pcm).await?;
-                sent += packet.pcm.len() as u64 / BYTES_PER_FRAME;
-                // A load that is over no longer counts, even while its backlog drains.
-                if reader.newest() && counts.paths.generation() == generation {
-                    counts.streamed.store(sent, Ordering::Relaxed);
+        let packet = tokio::select! {
+            biased;
+            changed = gen_rx.changed() => {
+                if changed.is_err() || *gen_rx.borrow_and_update() > generation {
+                    return Ok(());
                 }
+                continue;
             }
-            Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                tracing::debug!(skipped, "cast receiver fell behind the stream");
+            received = chunks.recv() => match received {
+                Ok(packet) if packet.generation < generation => continue,
+                Ok(packet) if packet.generation > generation => return Ok(()),
+                Ok(packet) => packet,
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    tracing::debug!(skipped, "cast receiver fell behind the stream");
+                    continue;
+                }
+                Err(broadcast::error::RecvError::Closed) => return Ok(()),
             }
-            Err(broadcast::error::RecvError::Closed) => return Ok(()),
+        };
+        connection.write_all(&packet.pcm).await?;
+        sent += packet.pcm.len() as u64 / BYTES_PER_FRAME;
+        // A load that is over no longer counts, even while its backlog drains.
+        if reader.newest() && counts.paths.generation() == generation {
+            counts.streamed.store(sent, Ordering::Relaxed);
         }
     }
 }
@@ -671,5 +694,34 @@ mod tests {
             .await
             .unwrap();
         assert!(gone.starts_with("HTTP/1.1 404"));
+    }
+
+    #[tokio::test]
+    async fn advancing_generation_retires_old_connections_at_capacity() {
+        let loopback = IpAddr::from([127, 0, 0, 1]);
+        let stream = Stream::open(SocketAddr::new(loopback, 0), loopback)
+            .await
+            .unwrap();
+        let first = stream.paths().stream_url();
+        let mut olds = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            let mut conn = get(&first, &path_of(&first)).await;
+            read_header(&mut conn).await;
+            olds.push(conn);
+        }
+        assert!(stream.readers().any(0));
+
+        // Bump generation without sending any new PCM packets; old bodies must close
+        // immediately so the replacement GET is not rejected by MAX_CONNECTIONS.
+        let (generation, second) = stream.paths().next_stream();
+        assert_eq!(generation, 1);
+        for mut old in olds {
+            let mut rest = Vec::new();
+            old.read_to_end(&mut rest).await.unwrap();
+            assert!(rest.is_empty());
+        }
+        let mut replacement = get(&second, &path_of(&second)).await;
+        read_header(&mut replacement).await;
+        assert!(stream.readers().any(1) && !stream.readers().any(0));
     }
 }
