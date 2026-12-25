@@ -322,6 +322,13 @@ impl ReadStore for Native {
         queries::artwork_path_in_use(&self.pool(), path).await
     }
 
+    async fn track_cover_overrides(
+        &self,
+        source: &crate::Source,
+    ) -> Result<std::collections::HashMap<String, String>, DbError> {
+        queries::track_cover_overrides(&self.pool(), source).await
+    }
+
     async fn local_file_stamps(
         &self,
         source: &crate::Source,
@@ -788,6 +795,13 @@ impl Storage for Native {
         server_stats::local_counts(&self.pool(), source).await
     }
 
+    async fn local_play_records(
+        &self,
+        source: &crate::Source,
+    ) -> Result<Vec<(String, i64, Option<i64>)>, DbError> {
+        server_stats::local_records(&self.pool(), source).await
+    }
+
     async fn replace_server_track_stats(
         &self,
         source: &crate::Source,
@@ -832,8 +846,25 @@ impl Storage for Native {
         writes::set_offline_track_for(&self.pool(), source, id, path).await
     }
 
+    async fn finalize_album_artists(
+        &self,
+        source: &crate::Source,
+        albums: &[reader::Album],
+    ) -> Result<(), DbError> {
+        writes::finalize_album_artists(&self.pool(), source, albums).await
+    }
+
     async fn purge_offline_tracks(&self, source: &crate::Source) -> Result<(), DbError> {
         writes::purge_offline_tracks(&self.pool(), source).await
+    }
+
+    async fn delete_offline_track_entries(
+        &self,
+        source: &crate::Source,
+        id: &str,
+        include_legacy: bool,
+    ) -> Result<(), DbError> {
+        writes::delete_offline_track_entries(&self.pool(), source, id, include_legacy).await
     }
 
     async fn put_offline_cache(&self, row: &crate::CachedTrackRow) -> Result<(), DbError> {

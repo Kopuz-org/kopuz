@@ -478,8 +478,14 @@ pub trait ReadStore: Send + Sync {
         keys: &[String],
     ) -> Result<std::collections::HashMap<String, reader::CoverRef>, DbError>;
 
-    /// Whether any album, artist image, or playlist references `path`.
+    /// Whether any album, artist image, playlist, or track cover override references `path`.
     async fn artwork_path_in_use(&self, path: &str) -> Result<bool, DbError>;
+
+    /// Explicit per-track cover overrides stored on `tracks.cover_path`.
+    async fn track_cover_overrides(
+        &self,
+        source: &Source,
+    ) -> Result<std::collections::HashMap<String, String>, DbError>;
 
     /// Stored `(file_mtime, file_size)` per local track key in `source`.
     async fn local_file_stamps(
@@ -861,6 +867,12 @@ pub trait Storage: ReadStore {
         source: &Source,
     ) -> Result<std::collections::HashMap<String, i64>, DbError>;
 
+    /// kopuz's own play counts and stored `last_played_at` timestamps per track key.
+    async fn local_play_records(
+        &self,
+        source: &Source,
+    ) -> Result<Vec<(String, i64, Option<i64>)>, DbError>;
+
     /// Replace everything `source`'s server reported, as a sync does. `fetched_at` is when
     /// the report was read, in unix seconds; a rating set since stays. `local_plays` is
     /// [`Self::local_play_counts`] as of that read: the report holds plays up to it, so
@@ -902,8 +914,23 @@ pub trait Storage: ReadStore {
         path: Option<&str>,
     ) -> Result<(), DbError>;
 
+    /// Recompute `artist_pk` for albums without an explicit `artist_id` once track credits are stored.
+    async fn finalize_album_artists(
+        &self,
+        source: &Source,
+        albums: &[reader::Album],
+    ) -> Result<(), DbError>;
+
     /// Forget every downloaded copy belonging to `source`.
     async fn purge_offline_tracks(&self, source: &Source) -> Result<(), DbError>;
+
+    /// Atomically delete offline_track registrations for `id` in `source` (and optionally legacy `''`).
+    async fn delete_offline_track_entries(
+        &self,
+        source: &Source,
+        id: &str,
+        include_legacy: bool,
+    ) -> Result<(), DbError>;
 
     /// Register a cached copy, replacing one already kept under its `(source, track_key)`.
     async fn put_offline_cache(&self, row: &CachedTrackRow) -> Result<(), DbError>;

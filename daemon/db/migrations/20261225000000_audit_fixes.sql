@@ -28,15 +28,11 @@ CREATE TABLE offline_tracks_new (
     PRIMARY KEY (source, item_id)
 );
 
+-- Keep legacy unscoped rows under source = '' so migration runs in O(N) without
+-- scanning tracks and never assigns deletion authority over a legacy file to a
+-- different source that happens to share the item_id.
 INSERT OR REPLACE INTO offline_tracks_new (source, item_id, path)
-SELECT COALESCE(
-           (SELECT CASE WHEN COUNT(DISTINCT t.source) = 1 THEN MIN(t.source) ELSE '' END
-              FROM tracks t
-             WHERE t.track_key = o.item_id),
-           ''
-       ),
-       o.item_id,
-       o.path
+SELECT '', o.item_id, o.path
   FROM offline_tracks o;
 
 DROP TABLE offline_tracks;

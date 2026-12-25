@@ -895,7 +895,7 @@ pub async fn artist_fallback_covers_for(
     Ok(covers)
 }
 
-/// Whether any album, artist image, or playlist references `path`.
+/// Whether any album, artist image, playlist, or track cover override references `path`.
 pub async fn artwork_path_in_use(pool: &SqlitePool, path: &str) -> Result<bool, DbError> {
     let used: i64 = sqlx::query_scalar(
         "SELECT EXISTS ( \
@@ -904,12 +904,29 @@ pub async fn artwork_path_in_use(pool: &SqlitePool, path: &str) -> Result<bool, 
             SELECT 1 FROM artist_images WHERE image_ref = ?1 \
             UNION ALL \
             SELECT 1 FROM playlists WHERE cover_path = ?1 \
+            UNION ALL \
+            SELECT 1 FROM tracks WHERE cover_path = ?1 \
         )",
     )
     .bind(path)
     .fetch_one(pool)
     .await?;
     Ok(used != 0)
+}
+
+/// Explicit per-track cover overrides stored on `tracks.cover_path` (excluding inherited album covers).
+pub async fn track_cover_overrides(
+    pool: &SqlitePool,
+    source: &Source,
+) -> Result<std::collections::HashMap<String, String>, DbError> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT track_key, cover_path FROM tracks \
+          WHERE source = ?1 AND cover_path IS NOT NULL AND cover_path != ''",
+    )
+    .bind(source.as_str())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// Stored `(file_mtime, file_size)` per local track key in `source`.

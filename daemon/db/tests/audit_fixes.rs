@@ -283,6 +283,18 @@ async fn artwork_path_in_use_tracks_albums_artists_and_playlists() {
         .await
         .unwrap();
     assert!(!db.artwork_path_in_use(shared).await.unwrap());
+
+    // Track-level cover overrides must also keep uploaded artwork alive.
+    let mut track = server_track(
+        config::MusicService::Subsonic,
+        "trk-cover",
+        "Covered",
+        "alb-1",
+        "One",
+    );
+    track.cover = Some(shared.to_string());
+    db.upsert_tracks(&src, &[track]).await.unwrap();
+    assert!(db.artwork_path_in_use(shared).await.unwrap());
 }
 
 #[tokio::test]

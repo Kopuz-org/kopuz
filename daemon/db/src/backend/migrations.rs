@@ -616,25 +616,33 @@ pub(super) async fn snapshot_if_pending(pool: &SqlitePool, path: &Path, pending:
     let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
         .execute(pool)
         .await;
+    let mut complete = true;
     if path.exists() {
         let dst = backup_name(path, stamp, "");
         if let Err(e) = std::fs::copy(path, &dst) {
+            complete = false;
+            let _ = std::fs::remove_file(&dst);
             tracing::warn!(error = %e, src = %path.display(), "db: pre-migration snapshot failed");
         }
     }
     // Copy -wal only if non-empty (checkpoint could have been blocked by another reader); never copy transient -shm.
     let wal = with_ext(path, "-wal");
-    if std::fs::metadata(&wal).is_ok_and(|meta| meta.len() > 0) {
+    if complete && std::fs::metadata(&wal).is_ok_and(|meta| meta.len() > 0) {
         let dst = backup_name(path, stamp, "-wal");
         if let Err(e) = std::fs::copy(&wal, &dst) {
+            complete = false;
+            let _ = std::fs::remove_file(&dst);
+            let _ = std::fs::remove_file(backup_name(path, stamp, ""));
             tracing::warn!(error = %e, src = %wal.display(), "db: pre-migration WAL snapshot failed");
         }
     }
-    prune_old_snapshots(path, MAX_PRE_MIGRATION_SNAPSHOTS);
-    tracing::info!(
-        applied = stamp,
-        "db: snapshotted before applying pending migrations"
-    );
+    if complete {
+        prune_old_snapshots(path, MAX_PRE_MIGRATION_SNAPSHOTS);
+        tracing::info!(
+            applied = stamp,
+            "db: snapshotted before applying pending migrations"
+        );
+    }
 }
 
 fn prune_old_snapshots(path: &Path, keep: usize) {
@@ -2893,7 +2901,9 @@ mod last_played_tests {
 
         super::run_migrations(&pool, None).await.unwrap();
 
-        // Unambiguous track_key is backfilled with its source; ambiguous stays '' for legacy fallback.
+        // Legacy unscoped offline_tracks rows remain under source = '' so migration avoids
+        // scanning tracks and never assigns deletion authority over a legacy file to a
+        // different source that happens to share the item_id.
         let rows: Vec<(String, String, String)> =
             sqlx::query_as("SELECT source, item_id, path FROM offline_tracks ORDER BY item_id")
                 .fetch_all(&pool)
@@ -2908,7 +2918,7 @@ mod last_played_tests {
                     "/dl/s.flac".to_string()
                 ),
                 (
-                    "srv-a".to_string(),
+                    "".to_string(),
                     "unique-id".to_string(),
                     "/dl/u.flac".to_string()
                 ),

@@ -116,6 +116,19 @@ pub async fn local_counts(
     Ok(rows.into_iter().collect())
 }
 
+pub async fn local_records(
+    pool: &SqlitePool,
+    source: &Source,
+) -> Result<Vec<(String, i64, Option<i64>)>, DbError> {
+    let rows: Vec<(String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT track_key, count, last_played_at FROM listen_counts WHERE source = ?1",
+    )
+    .bind(source.as_str())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 pub async fn set_rating(
     pool: &SqlitePool,
     source: &Source,

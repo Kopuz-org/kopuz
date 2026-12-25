@@ -477,6 +477,40 @@ async fn upsert_album(
     Ok(())
 }
 
+/// Recompute `artist_pk` for albums without an explicit `artist_id` once their tracks'
+/// credits have been persisted, so composite album bylines link to their first shared
+/// track credit on the first scan.
+pub async fn finalize_album_artists(
+    pool: &SqlitePool,
+    source: &Source,
+    albums: &[Album],
+) -> Result<(), DbError> {
+    let src = source.as_str();
+    let mut tx = super::begin_immediate(pool).await?;
+    for a in albums {
+        let billed = a.artist.trim();
+        let has_artist_id = a
+            .artist_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty());
+        if billed.is_empty() || has_artist_id {
+            continue;
+        }
+        if let Some(pk) = credited_album_artist(&mut tx, src, &a.id).await? {
+            sqlx::query(
+                "UPDATE albums SET artist_pk = ?3 WHERE source = ?1 AND source_album_id = ?2",
+            )
+            .bind(src)
+            .bind(&a.id)
+            .bind(pk)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 #[tracing::instrument(skip_all, fields(server_id = %server_id, on))]
 pub async fn set_favorite(
     pool: &SqlitePool,
@@ -1269,6 +1303,32 @@ pub async fn set_offline_track_for(
     path: Option<&str>,
 ) -> Result<(), DbError> {
     set_offline_track_in(pool, source.as_str(), item_id, path).await
+}
+
+/// Atomically remove offline_track registrations for `item_id` in `source` (and optionally
+/// the legacy unscoped `''` bucket) in one SQL statement.
+pub async fn delete_offline_track_entries(
+    pool: &SqlitePool,
+    source: &Source,
+    item_id: &str,
+    include_legacy: bool,
+) -> Result<(), DbError> {
+    if include_legacy {
+        sqlx::query(
+            "DELETE FROM offline_tracks WHERE item_id = ?2 AND (source = ?1 OR source = '')",
+        )
+        .bind(source.as_str())
+        .bind(item_id)
+        .execute(pool)
+        .await?;
+    } else {
+        sqlx::query("DELETE FROM offline_tracks WHERE source = ?1 AND item_id = ?2")
+            .bind(source.as_str())
+            .bind(item_id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn set_offline_track_in(

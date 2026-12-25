@@ -28,12 +28,14 @@ pub async fn get(
         return Ok(None);
     };
     if at > used_at {
-        sqlx::query("UPDATE plugin_store SET used_at = ?3 WHERE plugin_id = ?1 AND key = ?2")
-            .bind(plugin_id)
-            .bind(key)
-            .bind(at)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "UPDATE plugin_store SET used_at = ?3 WHERE plugin_id = ?1 AND key = ?2 AND used_at < ?3",
+        )
+        .bind(plugin_id)
+        .bind(key)
+        .bind(at)
+        .execute(pool)
+        .await?;
     }
     Ok(Some(value))
 }
