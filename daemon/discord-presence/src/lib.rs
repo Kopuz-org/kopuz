@@ -114,13 +114,13 @@ enum IpcCommand {
     Tick,
     Disconnect,
     Shutdown,
-    #[cfg(test)]
+    #[cfg(all(test, target_family = "unix"))]
     ResetRetry(std::sync::mpsc::Sender<()>),
-    #[cfg(test)]
+    #[cfg(all(test, target_family = "unix"))]
     Inspect(std::sync::mpsc::Sender<WorkerSnapshot>),
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(all(test, not(target_os = "android"), target_family = "unix"))]
 #[derive(Debug)]
 struct WorkerSnapshot {
     connected: bool,
@@ -265,12 +265,12 @@ impl IpcWorker {
                     self.disconnect();
                     return;
                 }
-                #[cfg(test)]
+                #[cfg(all(test, target_family = "unix"))]
                 IpcCommand::ResetRetry(reply) => {
                     self.next_retry = None;
                     let _ = reply.send(());
                 }
-                #[cfg(test)]
+                #[cfg(all(test, target_family = "unix"))]
                 IpcCommand::Inspect(reply) => {
                     let _ = reply.send(WorkerSnapshot {
                         connected: self.client.is_some(),
