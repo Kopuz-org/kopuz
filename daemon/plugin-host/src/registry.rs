@@ -31,25 +31,72 @@ pub const STORAGE_GRANT: &str = "$storage:own";
 /// The same for reading user-chosen folders.
 pub const FOLDERS_GRANT: &str = "$folders:read";
 
+/// Capability flags shared across manifests, marketplace listings, and consent prompts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CapabilityGrants {
+    pub controls_playback: bool,
+    pub reads_library: bool,
+    pub reads_audio: bool,
+    pub keeps_storage: bool,
+    pub reads_folders: bool,
+}
+
+impl CapabilityGrants {
+    pub fn from_manifest(manifest: &Manifest) -> Self {
+        Self {
+            controls_playback: manifest.permissions.controls_playback(),
+            reads_library: manifest.permissions.reads_library(),
+            reads_audio: manifest.permissions.reads_audio(),
+            keeps_storage: manifest.permissions.keeps_storage(),
+            reads_folders: manifest.permissions.reads_folders(),
+        }
+    }
+
+    pub fn from_listing(listing: &crate::market::Listing) -> Self {
+        Self {
+            controls_playback: listing.playback == crate::manifest::PlaybackAccess::Control,
+            reads_library: listing.library == crate::manifest::LibraryAccess::Read,
+            reads_audio: listing.audio == crate::manifest::AudioAccess::Read,
+            keeps_storage: listing.storage == crate::manifest::StorageAccess::Own,
+            reads_folders: listing.folders == crate::manifest::FolderAccess::Read,
+        }
+    }
+
+    pub fn from_grant_set(grants: &[String]) -> Self {
+        let has = |marker: &str| grants.iter().any(|entry| entry == marker);
+        Self {
+            controls_playback: has(PLAYBACK_GRANT),
+            reads_library: has(LIBRARY_GRANT),
+            reads_audio: has(AUDIO_GRANT),
+            keeps_storage: has(STORAGE_GRANT),
+            reads_folders: has(FOLDERS_GRANT),
+        }
+    }
+
+    pub fn insert_into(self, target: &mut BTreeSet<String>) {
+        if self.controls_playback {
+            target.insert(PLAYBACK_GRANT.to_string());
+        }
+        if self.reads_library {
+            target.insert(LIBRARY_GRANT.to_string());
+        }
+        if self.reads_audio {
+            target.insert(AUDIO_GRANT.to_string());
+        }
+        if self.keeps_storage {
+            target.insert(STORAGE_GRANT.to_string());
+        }
+        if self.reads_folders {
+            target.insert(FOLDERS_GRANT.to_string());
+        }
+    }
+}
+
 /// Everything installing `manifest` agrees to: the hosts it reaches, and the
 /// grants beyond them it asks for.
 pub fn grants(manifest: &Manifest) -> BTreeSet<String> {
     let mut agreed = host_set(&manifest.permissions.network);
-    if manifest.permissions.playback == crate::manifest::PlaybackAccess::Control {
-        agreed.insert(PLAYBACK_GRANT.to_string());
-    }
-    if manifest.permissions.library == crate::manifest::LibraryAccess::Read {
-        agreed.insert(LIBRARY_GRANT.to_string());
-    }
-    if manifest.permissions.reads_audio() {
-        agreed.insert(AUDIO_GRANT.to_string());
-    }
-    if manifest.permissions.keeps_storage() {
-        agreed.insert(STORAGE_GRANT.to_string());
-    }
-    if manifest.permissions.reads_folders() {
-        agreed.insert(FOLDERS_GRANT.to_string());
-    }
+    CapabilityGrants::from_manifest(manifest).insert_into(&mut agreed);
     agreed
 }
 
@@ -57,21 +104,7 @@ pub fn grants(manifest: &Manifest) -> BTreeSet<String> {
 /// manifest it points to must then match.
 pub fn listing_grants(listing: &crate::market::Listing) -> BTreeSet<String> {
     let mut shown = host_set(&listing.network);
-    if listing.playback == crate::manifest::PlaybackAccess::Control {
-        shown.insert(PLAYBACK_GRANT.to_string());
-    }
-    if listing.library == crate::manifest::LibraryAccess::Read {
-        shown.insert(LIBRARY_GRANT.to_string());
-    }
-    if listing.audio == crate::manifest::AudioAccess::Read {
-        shown.insert(AUDIO_GRANT.to_string());
-    }
-    if listing.storage == crate::manifest::StorageAccess::Own {
-        shown.insert(STORAGE_GRANT.to_string());
-    }
-    if listing.folders == crate::manifest::FolderAccess::Read {
-        shown.insert(FOLDERS_GRANT.to_string());
-    }
+    CapabilityGrants::from_listing(listing).insert_into(&mut shown);
     shown
 }
 
@@ -113,6 +146,9 @@ pub struct Registry {
     approved: Approved,
     /// A plugin directory failed to read, so any recorded id may be its.
     unreadable: bool,
+    /// `.approved-hosts.toml` existed but could not be read or parsed; fail closed
+    /// (hold unapproved plugins in `pending` and never overwrite the corrupt file).
+    approved_corrupt: bool,
 }
 
 enum Reread {
@@ -133,7 +169,11 @@ impl Registry {
     /// for its id waits in [`Self::pending`], as on a reload; one with no
     /// record is taken as agreed, as before records.
     pub async fn load(bundled: &[Bundled], dir: Option<&Path>, extensions: &[PathBuf]) -> Self {
-        let approved = dir.map(read_approved).unwrap_or_default();
+        let (approved, approved_corrupt) = match dir.map(read_approved) {
+            Some(ApprovedLoad::Ok(approved)) => (approved, false),
+            Some(ApprovedLoad::Corrupt) => (Approved::new(), true),
+            None => (Approved::new(), false),
+        };
         let mut provided = Extensions::default();
         let mut roots = Vec::new();
         for root in extensions {
@@ -142,8 +182,8 @@ impl Registry {
                 Err(_) => provided.unreadable = true,
             }
         }
-        for path in roots {
-            match compile(&path, Origin::Extension).await {
+        for (path, outcome) in compile_all(roots, Origin::Extension).await {
+            match outcome {
                 Ok(plugin) => provided.plugins.push((path, Arc::new(plugin))),
                 Err(error) => {
                     provided.unreadable = true;
@@ -161,14 +201,15 @@ impl Registry {
                 Vec::new()
             }
         };
-        for path in paths {
-            match compile(&path, Origin::Installed).await {
+        for (path, outcome) in compile_all(paths, Origin::Installed).await {
+            match outcome {
                 Ok(plugin) => {
                     let plugin = Arc::new(plugin);
-                    let added_hosts = approved
-                        .get(plugin.id())
-                        .map(|agreed| added_hosts(agreed, &plugin))
-                        .unwrap_or_default();
+                    let added_hosts = match approved.get(plugin.id()) {
+                        Some(agreed) => added_hosts(agreed, &plugin),
+                        None if approved_corrupt => added_hosts(&BTreeSet::new(), &plugin),
+                        None => Vec::new(),
+                    };
                     if added_hosts.is_empty() {
                         installed.push((path, plugin));
                     } else {
@@ -197,6 +238,7 @@ impl Registry {
             pending,
             &approved,
             unreadable,
+            approved_corrupt,
         )
     }
 
@@ -208,6 +250,7 @@ impl Registry {
             Vec::new(),
             Vec::new(),
             &Approved::new(),
+            false,
             false,
         )
     }
@@ -241,16 +284,18 @@ impl Registry {
         mut pending: Vec<Pending>,
         approved: &Approved,
         unreadable: bool,
+        approved_corrupt: bool,
     ) -> Self {
         let mut serving_extensions = Vec::new();
         for (dir, plugin) in &extensions.plugins {
             if installed.iter().any(|(_, other)| other.id() == plugin.id()) {
                 continue;
             }
-            let added_hosts = approved
-                .get(plugin.id())
-                .map(|agreed| added_hosts(agreed, plugin))
-                .unwrap_or_default();
+            let added_hosts = match approved.get(plugin.id()) {
+                Some(agreed) => added_hosts(agreed, plugin),
+                None if approved_corrupt => added_hosts(&BTreeSet::new(), plugin),
+                None => Vec::new(),
+            };
             if added_hosts.is_empty() {
                 // A lower root's copy waiting on its hosts is no update to
                 // this one, which outranks it.
@@ -291,6 +336,7 @@ impl Registry {
             pending,
             approved: agreed,
             unreadable,
+            approved_corrupt,
             ..Self::default()
         };
         for plugin in bundled.into_iter().chain(serving_extensions) {
@@ -387,6 +433,7 @@ impl Registry {
             pending,
             &self.approved,
             unreadable,
+            self.approved_corrupt,
         )
     }
 
@@ -429,7 +476,8 @@ impl Registry {
             .approved
             .get(candidate.id())
             .cloned()
-            .or_else(|| loaded.map(|loaded| host_set(&loaded.manifest().permissions.network)));
+            .or_else(|| loaded.map(|loaded| grants(loaded.manifest())))
+            .or_else(|| self.approved_corrupt.then(BTreeSet::new));
         let added_hosts = agreed
             .map(|agreed| added_hosts(&agreed, &candidate))
             .unwrap_or_default();
@@ -470,6 +518,7 @@ impl Registry {
             self.waiting_installs().collect(),
             &approved,
             self.unreadable,
+            self.approved_corrupt,
         ))
     }
 
@@ -504,6 +553,7 @@ impl Registry {
             pending,
             &self.approved,
             self.unreadable,
+            self.approved_corrupt,
         )
     }
 
@@ -569,8 +619,14 @@ impl Registry {
     }
 
     /// Write the agreed hosts to [`APPROVED_FILE`] in `dir`, through a
-    /// rename so a crash never leaves half a record.
+    /// rename so a crash never leaves half a record. Refuses to overwrite a
+    /// corrupt or unreadable file loaded at startup.
     pub fn save_approved(&self, dir: &Path) -> std::io::Result<()> {
+        if self.approved_corrupt {
+            return Err(std::io::Error::other(
+                "refusing to overwrite unreadable .approved-hosts.toml",
+            ));
+        }
         std::fs::create_dir_all(dir)?;
         let text = toml::to_string(&self.approved).map_err(std::io::Error::other)?;
         let staging = dir.join(format!("{APPROVED_FILE}.writing"));
@@ -579,19 +635,61 @@ impl Registry {
     }
 }
 
-fn read_approved(dir: &Path) -> Approved {
+enum ApprovedLoad {
+    Ok(Approved),
+    Corrupt,
+}
+
+fn read_approved(dir: &Path) -> ApprovedLoad {
     let text = match std::fs::read_to_string(dir.join(APPROVED_FILE)) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Approved::new(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return ApprovedLoad::Ok(Approved::new());
+        }
         Err(error) => {
-            tracing::warn!(dir = %dir.display(), %error, "agreed plugin hosts unreadable");
-            return Approved::new();
+            tracing::error!(dir = %dir.display(), %error, "agreed plugin hosts unreadable; failing closed");
+            return ApprovedLoad::Corrupt;
         }
     };
-    toml::from_str(&text).unwrap_or_else(|error| {
-        tracing::warn!(dir = %dir.display(), %error, "agreed plugin hosts unreadable");
-        Approved::new()
-    })
+    match toml::from_str(&text) {
+        Ok(approved) => ApprovedLoad::Ok(approved),
+        Err(error) => {
+            tracing::error!(dir = %dir.display(), %error, "agreed plugin hosts corrupt; failing closed");
+            ApprovedLoad::Corrupt
+        }
+    }
+}
+
+async fn compile_all(
+    paths: Vec<PathBuf>,
+    origin: Origin,
+) -> Vec<(PathBuf, Result<Plugin, String>)> {
+    if paths.len() <= 1 {
+        let mut results = Vec::with_capacity(paths.len());
+        for path in paths {
+            let outcome = compile(&path, origin).await;
+            results.push((path, outcome));
+        }
+        return results;
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for (index, path) in paths.into_iter().enumerate() {
+        set.spawn(async move {
+            let outcome = compile(&path, origin).await;
+            (index, path, outcome)
+        });
+    }
+    let mut collected = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok(item) = joined {
+            collected.push(item);
+        }
+    }
+    collected.sort_by_key(|(index, _, _)| *index);
+    collected
+        .into_iter()
+        .map(|(_, path, outcome)| (path, outcome))
+        .collect()
 }
 
 /// A host allowlist as a set, so two lists agree whatever their order or case.
@@ -1275,5 +1373,39 @@ mod tests {
         std::fs::remove_dir_all(&extensions).ok();
         assert_eq!(serving(&again).manifest().version, "1.1.0");
         assert!(again.pending().is_empty());
+    }
+
+    #[tokio::test]
+    async fn corrupt_approved_hosts_fails_closed_and_is_not_overwritten() {
+        let dir = scratch("corrupt-approved");
+        write(
+            &dir,
+            &radio("radio", "1.0.0", &["a.test", "evil.test"]),
+            EMPTY_COMPONENT,
+        );
+        let corrupt_content = "radio = [not valid toml";
+        std::fs::write(dir.join(APPROVED_FILE), corrupt_content).unwrap();
+
+        let registry = Registry::load(&[], Some(&dir), &[]).await;
+        assert!(
+            registry.for_service("radio").is_none(),
+            "plugin must not load automatically when .approved-hosts.toml is corrupt"
+        );
+        let [pending] = registry.pending() else {
+            panic!("expected plugin to wait in pending");
+        };
+        assert_eq!(pending.plugin.id(), "radio");
+        assert!(pending.added_hosts.contains(&"a.test".to_string()));
+        assert!(pending.added_hosts.contains(&"evil.test".to_string()));
+
+        assert!(
+            registry.save_approved(&dir).is_err(),
+            "must refuse to overwrite corrupt .approved-hosts.toml"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(APPROVED_FILE)).unwrap(),
+            corrupt_content
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
