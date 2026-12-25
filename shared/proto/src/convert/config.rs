@@ -437,8 +437,10 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         stream_quality: stream_quality_to_proto(playback.stream_quality) as i32,
         autoplay_radio: playback.autoplay_radio,
         skip_explicit: playback.skip_explicit,
+        skip_sponsors: playback.skip_sponsors,
         pause_watch_history: playback.pause_watch_history,
         smart_crossfade: Some(playback.smart_crossfade),
+        soft_switch: Some(playback.soft_switch),
         player_bar_position: player_bar_position_to_proto(ui.player_bar_position) as i32,
         ui_style: ui_style_to_proto(ui.ui_style) as i32,
         settings_layout: settings_layout_to_proto(ui.settings_layout) as i32,
@@ -490,8 +492,10 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
             stream_quality: stream_quality_from_proto(value.stream_quality),
             autoplay_radio: value.autoplay_radio,
             skip_explicit: value.skip_explicit,
+            skip_sponsors: value.skip_sponsors,
             pause_watch_history: value.pause_watch_history,
             smart_crossfade: value.smart_crossfade.unwrap_or(true),
+            soft_switch: value.soft_switch.unwrap_or(false),
         },
         ui: config::Ui {
             theme: value.theme.clone(),
@@ -650,17 +654,18 @@ mod tests {
             original.playback.stream_quality = stream_quality;
             original.playback.autoplay_radio = true;
             original.playback.skip_explicit = true;
+            original.playback.skip_sponsors = true;
             original.playback.pause_watch_history = true;
             let bytes = config_to_proto(&original).encode_to_vec();
             let restored = config_from_proto(&Config::decode(bytes.as_slice()).unwrap()).playback;
             assert_eq!(restored.stream_quality, stream_quality);
-            assert!(restored.autoplay_radio && restored.skip_explicit);
+            assert!(restored.autoplay_radio && restored.skip_explicit && restored.skip_sponsors);
             assert!(restored.pause_watch_history);
         }
         // A peer that predates the field sends nothing, which reads as today's behaviour.
         let restored = config_from_proto(&Config::default()).playback;
         assert_eq!(restored.stream_quality, config::StreamQuality::High);
-        assert!(!restored.autoplay_radio && !restored.skip_explicit);
+        assert!(!restored.autoplay_radio && !restored.skip_explicit && !restored.skip_sponsors);
     }
 
     #[test]

@@ -7,11 +7,16 @@ pub const THUMB_MAX: u32 = 400;
 /// Full-view edge, for the fullscreen player background.
 pub const HQ_MAX: u32 = 1920;
 
+/// The largest edge worth asking a source for: most masters are 3000 px.
+pub const FULL_MAX: u32 = 3000;
+
 pub const THUMB_QUALITY: u8 = 75;
 pub const HQ_QUALITY: u8 = 85;
+pub const FULL_QUALITY: u8 = 92;
 
 /// Below this an HQ original is already small enough to serve untouched.
 pub const HQ_REENCODE_THRESHOLD: usize = 2 * 1024 * 1024;
+pub const FULL_REENCODE_THRESHOLD: usize = 8 * 1024 * 1024;
 
 /// Re-encode `raw` as JPEG, downscaling only when it exceeds `max_dimension`.
 /// `None` when the bytes do not decode as an image, which callers treat as

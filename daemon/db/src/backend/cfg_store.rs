@@ -101,6 +101,29 @@ pub async fn offline_tracks(pool: &SqlitePool) -> Result<HashMap<String, String>
     Ok(offline.into_iter().map(|r| (r.item_id, r.path)).collect())
 }
 
+/// A download's row names no source, so whose it is comes from the rows that hold its item.
+pub async fn downloads_only_of(pool: &SqlitePool, source: &Source) -> Result<Vec<String>, DbError> {
+    let known = |by: &str| {
+        format!(
+            "SELECT track_key FROM tracks WHERE source {by} ?1 \
+             UNION ALL SELECT pt.track_ref FROM playlist_tracks pt \
+               JOIN playlists p ON p.rowid_pk = pt.playlist_pk WHERE p.source {by} ?1 \
+             UNION ALL SELECT ref FROM favorites WHERE server_id {by} ?1 \
+             UNION ALL SELECT track_key FROM recently_played WHERE source {by} ?1 \
+             UNION ALL SELECT track_key FROM queue_tracks WHERE source {by} ?1"
+        )
+    };
+    let sql = format!(
+        "SELECT item_id FROM offline_tracks WHERE item_id IN ({}) AND item_id NOT IN ({})",
+        known("="),
+        known("<>")
+    );
+    Ok(sqlx::query_scalar(&sql)
+        .bind(source.as_str())
+        .fetch_all(pool)
+        .await?)
+}
+
 pub async fn pinned_stations(pool: &SqlitePool) -> Result<Vec<String>, DbError> {
     sqlx::query_scalar!("SELECT manifest FROM pinned_stations ORDER BY position")
         .fetch_all(pool)

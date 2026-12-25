@@ -1,24 +1,8 @@
 //! Wallpaper-driven themes from [matugen](https://github.com/InioX/matugen) and
 //! [pywal](https://github.com/dylanaraps/pywal).
 //!
-//! Both tools rewrite their output every time the wallpaper changes, so Kopuz
-//! polls that file while the theme is selected and recolours in place. No
-//! restart, and nothing to wire up on the generator's side.
-//!
-//! Two file shapes are accepted. Pywal's own `colors.json` is read directly, so
-//! pywal users only have to point Kopuz at it. Matugen has no fixed output, so
-//! it renders a template: a flat object keyed the way `assets/themes.json` keys
-//! a theme.
-//!
-//! ```json
-//! {
-//!   "bg":   "{{colors.surface.default.hex}}",
-//!   "text": "{{colors.on_surface.default.hex}}"
-//! }
-//! ```
-//!
-//! Keys Kopuz doesn't know are ignored and missing ones keep the built-in
-//! default, so a partial palette is fine.
+//! A generator can replace its file or rewrite it in place. Readers should
+//! retain the last successful palette until the next complete write.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -55,11 +39,16 @@ pub fn resolve_path(configured: &str) -> PathBuf {
     if !configured.is_empty() {
         return PathBuf::from(configured);
     }
-    let matugen = kopuz_config_dir().join(MATUGEN_FILE);
+    let (matugen, wal) = default_paths();
     if matugen.exists() {
         return matugen;
     }
-    pywal_path().filter(|p| p.exists()).unwrap_or(matugen)
+    wal.filter(|p| p.exists()).unwrap_or(matugen)
+}
+
+/// Watch both locations even when one generator has not written its file yet.
+pub fn default_paths() -> (PathBuf, Option<PathBuf>) {
+    (kopuz_config_dir().join(MATUGEN_FILE), pywal_path())
 }
 
 /// Where matugen writes for kopuz. A live theme is a desktop palette generator
@@ -98,11 +87,148 @@ pub fn read(path: &Path) -> Option<String> {
     }
 }
 
+/// Material and Kopuz use "surface" for different purposes. Keep the original
+/// roles separate from the mapped theme so a look can use either set directly.
+#[derive(Debug, serde::Serialize)]
+pub struct Palette {
+    pub vars: HashMap<String, String>,
+    pub roles: HashMap<String, String>,
+}
+
+const MATERIAL_MAP: &[(&str, &str)] = &[
+    ("bg", "surface"),
+    ("text", "onSurface"),
+    ("text-muted", "onSurfaceVariant"),
+    ("surface", "outline"),
+    ("progress", "primary"),
+    ("accent-soft", "onPrimaryContainer"),
+    ("accent", "primary"),
+    ("accent-alt", "inversePrimary"),
+    ("accent-deep", "primaryContainer"),
+    ("highlight", "tertiary"),
+    ("highlight-dark", "tertiaryContainer"),
+    ("danger", "error"),
+    ("raised", "surfaceContainer"),
+];
+
+fn valid_hex(hex: &str) -> bool {
+    hex.strip_prefix('#')
+        .is_some_and(|s| matches!(s.len(), 3 | 6) && s.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn role_name(name: &str) -> String {
+    let mut parts = name.split('_');
+    let mut role = parts.next().unwrap_or_default().to_owned();
+    for word in parts {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            role.push(first.to_ascii_uppercase());
+            role.push_str(chars.as_str());
+        }
+    }
+    role
+}
+
+const MATERIAL_ROLES: &[&str] = &[
+    "primary",
+    "onPrimary",
+    "primaryContainer",
+    "onPrimaryContainer",
+    "secondary",
+    "onSecondary",
+    "secondaryContainer",
+    "onSecondaryContainer",
+    "tertiary",
+    "onTertiary",
+    "tertiaryContainer",
+    "onTertiaryContainer",
+    "error",
+    "onError",
+    "errorContainer",
+    "onErrorContainer",
+    "surface",
+    "surfaceBright",
+    "surfaceDim",
+    "onSurface",
+    "onSurfaceVariant",
+    "surfaceContainerLowest",
+    "surfaceContainerLow",
+    "surfaceContainer",
+    "surfaceContainerHigh",
+    "surfaceContainerHighest",
+    "outline",
+    "outlineVariant",
+    "inverseSurface",
+    "inverseOnSurface",
+    "inversePrimary",
+    "scrim",
+    "shadow",
+];
+
+/// Parse matugen dumps, rendered templates and pywal without logging. The caller
+/// can distinguish an incomplete write from a valid JSON file with no colours.
+pub fn decode(raw: &str, dark: bool) -> serde_json::Result<Palette> {
+    let value: serde_json::Value = serde_json::from_str(raw)?;
+    let mut roles = HashMap::new();
+    let mut vars = if let Some(vars) = pywal_vars(&value) {
+        vars
+    } else {
+        let mode = if dark { "dark" } else { "light" };
+        let colors = value
+            .get("colors")
+            .filter(|v| v.is_object())
+            .unwrap_or(&value);
+        let scheme = colors
+            .get(mode)
+            .or_else(|| colors.get("default"))
+            .unwrap_or(colors);
+        let mut vars = HashMap::new();
+        for (key, color) in scheme.as_object().into_iter().flatten() {
+            let color = color
+                .get(mode)
+                .or_else(|| color.get("default"))
+                .unwrap_or(color);
+            let Some(hex) = color
+                .get("color")
+                .or_else(|| color.get("hex"))
+                .unwrap_or(color)
+                .as_str()
+                .filter(|s| valid_hex(s))
+            else {
+                continue;
+            };
+            let role = role_name(key);
+            if MATERIAL_ROLES.contains(&role.as_str()) {
+                roles.insert(role, hex.to_owned());
+            }
+            if MATERIAL_MAP.iter().any(|(token, _)| token == key) {
+                vars.insert(key.clone(), hex.to_owned());
+            }
+        }
+        if roles.keys().any(|key| key != "surface") {
+            if !vars.contains_key("bg") {
+                vars.remove("surface");
+            }
+            for &(token, role) in MATERIAL_MAP {
+                if let Some(color) = roles.get(role) {
+                    vars.entry(token.to_owned())
+                        .or_insert_with(|| color.clone());
+                }
+            }
+        } else {
+            roles.clear();
+        }
+        vars
+    };
+    vars.retain(|_, value| valid_hex(value));
+    Ok(Palette { vars, roles })
+}
+
 /// Theme vars from palette text. Malformed JSON means the user's template is
 /// wrong, so it warns and leaves the current colours up.
 pub fn parse(raw: &str, source: &Path) -> Option<HashMap<String, String>> {
-    match serde_json::from_str::<serde_json::Value>(raw) {
-        Ok(value) => Some(pywal_vars(&value).unwrap_or_else(|| flat_vars(&value))),
+    match decode(raw, true) {
+        Ok(palette) => Some(palette.vars),
         Err(e) => {
             tracing::warn!("live palette {} is malformed: {e}", source.display());
             None
@@ -126,19 +252,6 @@ fn pywal_vars(value: &serde_json::Value) -> Option<HashMap<String, String>> {
             })
             .collect(),
     )
-}
-
-/// A rendered template. Non-string values are dropped instead of failing the
-/// whole file, so a template can carry extras Kopuz has no use for.
-fn flat_vars(value: &serde_json::Value) -> HashMap<String, String> {
-    value
-        .as_object()
-        .map(|obj| {
-            obj.iter()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// CSS for the palette, empty when there is nothing usable to inject.
@@ -202,6 +315,52 @@ mod tests {
         assert_eq!(vars.get("text").map(String::as_str), Some("#d4be98"));
         assert_eq!(vars.get("danger").map(String::as_str), Some("#ea6962"));
         assert!(!vars.contains_key("wallpaper"));
+    }
+
+    #[test]
+    fn material_templates_keep_the_surface_and_outline_distinct() {
+        let raw = r##"{"surface":"#111111","on_surface":"#eeeeee","primaryContainer":"#302224",
+            "outline":"#868686","primary":{"dark":{"hex":"#ff8888"},"light":"#781111"}}"##;
+        let palette = decode(raw, true).unwrap();
+        assert_eq!(palette.vars["surface"], "#868686");
+        assert_eq!(palette.vars["bg"], "#111111");
+        assert_eq!(palette.vars["accent"], "#ff8888");
+        assert_eq!(palette.roles["primaryContainer"], "#302224");
+        assert_eq!(palette.roles["onSurface"], "#eeeeee");
+        assert_eq!(decode(raw, false).unwrap().vars["accent"], "#781111");
+        let flat = decode(r##"{"bg":"#111","surface":"#eee"}"##, false).unwrap();
+        assert!(flat.roles.is_empty());
+        assert_eq!(flat.vars["surface"], "#eee");
+    }
+
+    #[test]
+    fn generator_outputs() {
+        // matugen 4.2.0 color hex "#7961b9" --json hex and pywal16 wal -i wallpaper.png.
+        let raw = include_str!("../tests/fixtures/matugen.json");
+        let light = decode(raw, false).unwrap();
+        let dark = decode(raw, true).unwrap();
+        assert_eq!(light.roles["primary"], "#65558f");
+        assert_eq!(light.vars["bg"], "#fdf7ff");
+        assert_eq!(dark.roles["surfaceContainerHigh"], "#2b292f");
+        assert_eq!(dark.vars["accent"], "#cfbdfe");
+        let wal = decode(include_str!("../tests/fixtures/pywal.json"), true).unwrap();
+        assert_eq!(wal.vars["bg"], "#2c662c");
+        assert_eq!(wal.vars["accent"], "#2C2A48");
+        assert!(wal.roles.is_empty());
+    }
+
+    #[test]
+    fn schemes_can_also_be_keyed_by_mode() {
+        let raw = r##"{"colors":{"dark":{"primary":"#deafbe"},"light":{"primary":"#234567"}}}"##;
+        assert_eq!(decode(raw, false).unwrap().vars["accent"], "#234567");
+        assert_eq!(decode(raw, true).unwrap().vars["accent"], "#deafbe");
+    }
+
+    #[test]
+    fn invalid_or_unknown_colours_are_not_a_palette() {
+        let empty = decode(r##"{"primary":"#zzzzzz","other":"#ababab"}"##, true).unwrap();
+        assert!(empty.vars.is_empty() && empty.roles.is_empty());
+        assert!(decode("{", true).is_err());
     }
 
     #[test]

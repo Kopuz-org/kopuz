@@ -24,7 +24,7 @@ use symphonia::core::units::{Time, TimeBase};
 
 use super::deck::{Deck, Side};
 use super::mix::{DeckMix, MixDrift, MixStart};
-use super::{ActorMsg, Failure, SourceFactory};
+use super::{ActorMsg, Failure, FailureKind, SourceFactory};
 use crate::replaygain;
 
 pub(crate) enum WorkerCmd {
@@ -79,6 +79,8 @@ pub(crate) enum WorkerMsg {
         token: u64,
         source_sample_rate: Option<u32>,
         seekable: bool,
+        /// The length the container declares, for a track whose listing had none.
+        duration: Option<Duration>,
         /// Read off the probed container, so a service that transcodes and
         /// drops the tags reports no gain rather than a stale one.
         replay_gain: config::ReplayGainInfo,
@@ -200,6 +202,8 @@ type SharedMediaSource = Arc<Mutex<Option<Box<dyn MediaSource>>>>;
 
 struct ReclaimableSource {
     inner: SharedMediaSource,
+    /// The last read that failed, which the probe swallows and calls an unsupported format.
+    read_failure: Arc<Mutex<Option<FailureKind>>>,
     seekable: bool,
     byte_len: Option<u64>,
 }
@@ -213,6 +217,7 @@ impl ReclaimableSource {
         (
             Self {
                 inner,
+                read_failure: Arc::default(),
                 seekable,
                 byte_len,
             },
@@ -228,7 +233,13 @@ impl Read for ReclaimableSource {
             .lock()
             .map_err(|_| std::io::Error::other("media source lock poisoned"))?;
         match guard.as_mut() {
-            Some(src) => src.read(buf),
+            Some(src) => src.read(buf).inspect_err(|error| {
+                if error.kind() != std::io::ErrorKind::Interrupted
+                    && let Ok(mut failure) = self.read_failure.lock()
+                {
+                    *failure = Some(Failure::opening(error).kind);
+                }
+            }),
             None => Err(std::io::Error::other("media source reclaimed")),
         }
     }
@@ -263,6 +274,7 @@ struct OpenedPipeline {
     time_base: Option<TimeBase>,
     audio_params: AudioCodecParameters,
     source_sample_rate: Option<u32>,
+    duration: Option<Duration>,
     decoder: Box<dyn AudioDecoder>,
     kind: crate::decoder::DecoderKind,
 }
@@ -305,6 +317,7 @@ fn probe_and_open(
         });
     };
     let source_sample_rate = audio_params.sample_rate;
+    let duration = track_duration(track, source_sample_rate);
 
     let (decoder, kind) =
         crate::decoder::audio_decoder(&audio_params, &AudioDecoderOptions::default()).map_err(
@@ -320,9 +333,22 @@ fn probe_and_open(
         time_base,
         audio_params,
         source_sample_rate,
+        duration,
         decoder,
         kind,
     })
+}
+
+/// The container's declared length: its duration in time-base ticks, else its
+/// playable frame count at the sample rate.
+fn track_duration(track: &Track, sample_rate: Option<u32>) -> Option<Duration> {
+    let seconds = match (track.duration, track.time_base) {
+        (Some(ticks), Some(time_base)) => {
+            ticks.get() as f64 * f64::from(time_base.numer.get()) / f64::from(time_base.denom.get())
+        }
+        _ => track.num_frames? as f64 / f64::from(sample_rate.filter(|rate| *rate > 0)?),
+    };
+    (seconds.is_finite() && seconds > 0.0).then(|| Duration::from_secs_f64(seconds))
 }
 
 fn run(
@@ -346,22 +372,27 @@ fn run(
     };
     let seekable = source.is_seekable();
 
-    let (probe_source, reclaim) = if seekable {
-        let (wrapped, handle) = ReclaimableSource::new(source);
-        (Box::new(wrapped) as Box<dyn MediaSource>, Some(handle))
-    } else {
-        (source, None)
-    };
+    let (wrapped, handle) = ReclaimableSource::new(source);
+    let read_failure = Arc::clone(&wrapped.read_failure);
+    let reclaim = seekable.then_some(handle);
 
-    let opened = match probe_and_open(probe_source, &hint) {
+    let undecodable = |message: String| Failure {
+        kind: read_failure
+            .lock()
+            .ok()
+            .and_then(|failure| *failure)
+            .unwrap_or(FailureKind::Undecodable),
+        message,
+    };
+    let opened = match probe_and_open(Box::new(wrapped), &hint) {
         Ok(opened) => opened,
         Err(primary_err) => {
             if !primary_err.try_ffmpeg {
-                return fail(Failure::from(primary_err.message));
+                return fail(undecodable(primary_err.message));
             }
             let reclaimed = reclaim.and_then(|handle| handle.lock().ok()?.take());
             let Some(original_source) = reclaimed else {
-                return fail(Failure::from(primary_err.message));
+                return fail(undecodable(primary_err.message));
             };
             // A discarded load drops the command sender; stop converting then.
             let cancelled = || {
@@ -379,7 +410,7 @@ fn run(
                             opened
                         }
                         Err(wav_err) => {
-                            return fail(Failure::from(format!(
+                            return fail(undecodable(format!(
                                 "{} (ffmpeg fallback probe failed: {})",
                                 primary_err.message, wav_err.message
                             )));
@@ -392,11 +423,11 @@ fn run(
                 }
                 Err(crate::ffmpeg::FallbackError::NotAvailable) => {
                     tracing::debug!(token, "ffmpeg not found for decode fallback");
-                    return fail(Failure::from(primary_err.message));
+                    return fail(undecodable(primary_err.message));
                 }
                 Err(crate::ffmpeg::FallbackError::Failed(ffmpeg_err)) => {
                     tracing::warn!(token, error = %ffmpeg_err, "ffmpeg decode fallback failed");
-                    return fail(Failure::from(primary_err.message));
+                    return fail(undecodable(primary_err.message));
                 }
             }
         }
@@ -408,6 +439,7 @@ fn run(
         time_base,
         audio_params,
         source_sample_rate,
+        duration,
         mut decoder,
         kind,
     } = opened;
@@ -422,6 +454,7 @@ fn run(
         token,
         source_sample_rate,
         seekable,
+        duration,
         replay_gain: replaygain::from_format(format.as_mut()),
     });
 

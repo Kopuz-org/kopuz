@@ -688,3 +688,63 @@ async fn a_tracks_bpm_is_stored_and_a_rescan_rewrites_it() {
 
     let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
 }
+
+#[tokio::test]
+async fn deleting_an_albums_last_track_drops_the_album_and_no_other() {
+    let db_path = unique_db();
+    let db = db::init(&db_path).await.unwrap();
+    let source = Source::default();
+    let other = Source::Server("srv".into());
+    let track = |path: &str, album: &str| Track {
+        album_id: album.into(),
+        ..local(path, path)
+    };
+    let album = |id: &str| Album {
+        id: id.into(),
+        title: id.into(),
+        artist: "Artist".into(),
+        genre: String::new(),
+        year: 2000,
+        cover_path: None,
+        manual_cover: false,
+        artist_id: None,
+        artist_key: None,
+    };
+    db.upsert_albums(&source, &[album("gone"), album("kept"), album("trackless")])
+        .await
+        .unwrap();
+    db.upsert_albums(&other, &[album("gone")]).await.unwrap();
+    db.upsert_tracks(
+        &source,
+        &[
+            track("/m/g1.flac", "gone"),
+            track("/m/g2.flac", "gone"),
+            track("/m/k1.flac", "kept"),
+            track("/m/k2.flac", "kept"),
+        ],
+    )
+    .await
+    .unwrap();
+
+    let first = ["/m/g1.flac".to_string(), "/m/k1.flac".to_string()];
+    assert_eq!(db.delete_tracks(&source, &first).await.unwrap(), 2);
+    assert!(
+        db.album(&source, "gone").await.unwrap().is_some(),
+        "one track is left"
+    );
+
+    let last = ["/m/g2.flac".to_string()];
+    assert_eq!(db.delete_tracks(&source, &last).await.unwrap(), 1);
+    assert!(db.album(&source, "gone").await.unwrap().is_none());
+    assert!(db.album(&source, "kept").await.unwrap().is_some());
+    assert!(
+        db.album(&source, "trackless").await.unwrap().is_some(),
+        "an album that never had tracks is not this delete's to remove"
+    );
+    assert!(
+        db.album(&other, "gone").await.unwrap().is_some(),
+        "another source's album of the same id stays"
+    );
+
+    let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+}

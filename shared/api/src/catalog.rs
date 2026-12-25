@@ -217,3 +217,17 @@ pub enum ForYouUnavailable {
     /// Nothing is liked on the source yet.
     NoLikes,
 }
+
+/// One square in the Home "Quick dial" grid.
+#[derive(Debug, Clone, PartialEq)]
+pub enum QuickDialItem {
+    Album(AlbumInfo),
+    Track(Box<TrackInfo>),
+    Catalog(Box<CatalogItem>),
+}
+
+/// The active source's Home "Quick dial" picks: recent albums and tracks, leading catalog items, and recent additions.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QuickDial {
+    pub items: Vec<QuickDialItem>,
+}

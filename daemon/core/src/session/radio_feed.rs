@@ -1,7 +1,5 @@
 //! Tops a radio queue up from its source once few tracks follow the current one.
 
-use std::collections::HashSet;
-
 use super::*;
 
 pub(super) const RADIO_LOW_WATER: usize = 5;
@@ -109,6 +107,7 @@ impl Session {
             Err(error) => {
                 tracing::warn!(%error, "radio top-up failed; the radio ends here");
                 self.set_radio_feed(None);
+                self.moving_on = None;
                 self.queue_dirty = true;
                 return;
             }
@@ -128,15 +127,30 @@ impl Session {
             _ => self.set_radio_feed(None),
         }
         if fresh.is_empty() {
+            self.moving_on = None;
             self.queue_dirty = true;
             return;
         }
         self.model.add(fresh);
-        if resume
-            && self.intent == PlaybackIntent::Stopped
-            && let Err(error) = self.play_next(false, state_tx)
-        {
-            tracing::warn!(%error, "radio could not play on after topping up");
+        if resume && self.intent == PlaybackIntent::Stopped {
+            if let Some(broken) = self.moving_on.take() {
+                let gate = self.offline_gate();
+                let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
+                if let NextOutcome::Play(idx) = self
+                    .model
+                    .peek_skip_where(|track| playable(track) && !broken.contains(&track.id.uid()))
+                {
+                    self.model.step_over_to(idx);
+                    if self.start_load(idx, false) {
+                        self.moving_on = Some(broken);
+                    }
+                } else if self.radio_feed.is_some() {
+                    self.moving_on = Some(broken);
+                    self.resume_radio_when_extended();
+                }
+            } else if let Err(error) = self.play_next(false, state_tx) {
+                tracing::warn!(%error, "radio could not play on after topping up");
+            }
         }
         self.publish(state_tx, true);
     }

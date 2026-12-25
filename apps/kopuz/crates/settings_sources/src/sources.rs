@@ -472,17 +472,23 @@ impl Sources {
                         .on_click(cx.listener({
                             let id = id.clone();
                             let name = SharedString::from(source.name.clone());
+                            let downloads = source.capabilities.downloads;
                             // This takes the source's stored sign-in and library with it.
                             move |_: &mut Self, _, window, cx| {
                                 let id = id.clone();
                                 let entity = cx.entity();
+                                let mut body = t_with(
+                                    "source_delete_body",
+                                    &[("name", name.to_string().into())],
+                                );
+                                if downloads {
+                                    body =
+                                        format!("{body} {}", t("source_downloads_deleted")).into();
+                                }
                                 components::dialogs::confirm(
                                     components::dialogs::ConfirmKind::Delete,
                                     t("delete"),
-                                    t_with(
-                                        "source_delete_body",
-                                        &[("name", name.to_string().into())],
-                                    ),
+                                    body,
                                     move |_, cx| {
                                         let id = id.clone();
                                         entity.update(cx, |this, cx| this.delete(id, cx));

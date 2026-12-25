@@ -7,7 +7,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use api::{ApiError, JobKind, JobRef, Page, QueueContext, Table, TrackFilter, TrackPage};
 use reader::Track;
@@ -38,6 +39,45 @@ pub struct LibraryService {
     plugins: OnceLock<std::sync::Weak<crate::plugin_integrations::PluginIntegrations>>,
     /// Held across a rating's source and store writes; see `rate_track`.
     rating: tokio::sync::Mutex<()>,
+    /// The last album asked for whole, so its page and its queue share one answer and agree on the order.
+    listed_album: std::sync::Mutex<Option<ListedAlbum>>,
+}
+
+struct ListedAlbum {
+    source: config::Source,
+    id: String,
+    tracks: Vec<Track>,
+    /// Set when the source did not answer and `tracks` is empty for it.
+    retry_at: Option<Instant>,
+}
+
+/// How long an album waits for its source before it settles for the saved songs.
+const ALBUM_LISTING_TIMEOUT: Duration = Duration::from_secs(8);
+const ALBUM_LISTING_RETRY: Duration = Duration::from_secs(60);
+
+/// The source's listing with the library's own rows in place, and any the listing lacks at the end.
+fn whole_album(listed: Vec<Track>, held: Vec<Track>) -> Vec<Track> {
+    let (mut same, mut other): (Vec<Track>, Vec<Track>) = held
+        .into_iter()
+        .partition(|row| listed.iter().any(|track| track.id == row.id));
+    let mut tracks: Vec<Track> = listed
+        .into_iter()
+        .map(|track| {
+            if let Some(index) = same.iter().position(|row| row.id == track.id) {
+                return same.remove(index);
+            }
+            // The same song saved from another pressing has an id of its own.
+            match other
+                .iter()
+                .position(|row| row.title.eq_ignore_ascii_case(&track.title))
+            {
+                Some(index) => other.remove(index),
+                None => track,
+            }
+        })
+        .collect();
+    tracks.append(&mut other);
+    tracks
 }
 
 /// Tracks that exist but the database has never seen: a browse shelf, a
@@ -234,6 +274,7 @@ impl LibraryService {
             photo_sweeps: std::sync::Mutex::default(),
             plugins: OnceLock::new(),
             rating: tokio::sync::Mutex::default(),
+            listed_album: std::sync::Mutex::default(),
         }
     }
 
@@ -281,6 +322,73 @@ impl LibraryService {
             .get()
             .map(Arc::as_ref)
             .ok_or_else(|| ApiError::unsupported("this daemon runs without a catalog service"))
+    }
+
+    /// An album's songs. One the library knows only from saved songs is listed whole by its
+    /// source, or keeps to those songs when the source cannot answer.
+    async fn album_rows(&self, id: &str) -> Result<Vec<Track>, ApiError> {
+        let sources = self.current_sources();
+        let source = sources.active.clone();
+        let offline = self.offline().offline_mode() && crate::network::needs_internet(&sources);
+        let held = self.db.album_tracks(&source, id).await.map_err(db_error)?;
+        if held.is_empty()
+            || offline
+            || !self
+                .db
+                .album_is_derived(&source, id)
+                .await
+                .map_err(db_error)?
+        {
+            return Ok(held);
+        }
+        let Ok(catalog) = self.catalog_service() else {
+            return Ok(held);
+        };
+        let known = self
+            .listed_album
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|album| album.source == source && album.id == id)
+            .filter(|album| album.retry_at.is_none_or(|at| Instant::now() < at))
+            .map(|album| album.tracks.clone());
+        if let Some(listed) = known {
+            return Ok(whole_album(listed, held));
+        }
+        let answer = tokio::time::timeout(
+            ALBUM_LISTING_TIMEOUT,
+            catalog.album_tracks_for(&sources, id),
+        )
+        .await;
+        // The session is being renewed, so the next ask may well be answered.
+        if matches!(&answer, Ok(Err(error)) if error.code == api::ErrorCode::SourceAuthExpired) {
+            return Ok(held);
+        }
+        let listed = match answer {
+            Ok(Ok(tracks)) => Some(tracks),
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "the source did not list the album; only its saved songs are");
+                None
+            }
+            Err(_) => {
+                tracing::debug!("listing the album timed out; only its saved songs are");
+                None
+            }
+        };
+        let retry_at = listed
+            .is_none()
+            .then(|| Instant::now() + ALBUM_LISTING_RETRY);
+        let tracks = listed.unwrap_or_default();
+        *self
+            .listed_album
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(ListedAlbum {
+            source,
+            id: id.to_string(),
+            tracks: tracks.clone(),
+            retry_at,
+        });
+        Ok(whole_album(tracks, held))
     }
 
     /// The library's own rows for `keys`, in their order, each once, leaving out any it does
@@ -845,11 +953,7 @@ impl QueueMaterializer for LibraryService {
                     .collect())
             }
             QueueContext::Album { id } => {
-                let tracks = self
-                    .db
-                    .album_tracks(&self.query_source(), id)
-                    .await
-                    .map_err(db_error)?;
+                let tracks = self.album_rows(id).await?;
                 if !tracks.is_empty() {
                     return Ok(tracks);
                 }
@@ -990,7 +1094,7 @@ impl QueueMaterializer for LibraryService {
             .is_some_and(|plugins| plugins.transitions_read_audio())
     }
 
-    fn register_restored(&self, tracks: &[Track]) {
+    fn register_unlisted(&self, tracks: &[Track]) {
         self.register_transient(tracks);
     }
 }
@@ -1486,6 +1590,38 @@ mod tests {
         }
     }
 
+    /// A song played from the catalog is recorded in the history but never stored as a library
+    /// row; the history still lists it while the transient cache holds it.
+    #[tokio::test]
+    async fn recent_tracks_lists_a_catalog_song_the_library_never_stored() {
+        let (_dir, library) = seeded_library().await;
+        let source = config::Source::default();
+        let first = track(0, "Ada");
+        for key in [first.id.key().into_owned(), "vid-1".to_owned()] {
+            library
+                .db
+                .push_recent(&source, &key)
+                .await
+                .expect("record play");
+        }
+        let page = Page {
+            offset: 0,
+            limit: 10,
+        };
+
+        let before = library.recent_tracks(page).await.expect("recents");
+        assert_eq!(before.items.len(), 1, "an unknown key has nothing to show");
+
+        library.register_transient(&[remote("vid-1")]);
+        let after = library.recent_tracks(page).await.expect("recents");
+        let titles: Vec<_> = after
+            .items
+            .iter()
+            .map(|track| track.title.as_str())
+            .collect();
+        assert_eq!(titles, ["remote vid-1", first.title.as_str()]);
+    }
+
     /// Holds one album, playlist and track the library has never seen, and nothing else.
     struct FakeCatalog;
 
@@ -1566,13 +1702,74 @@ mod tests {
             })
             .await
             .expect("album the library holds");
-        assert_eq!(held.len(), 2, "the library's own album is not looked up");
+        assert_eq!(
+            held.len(),
+            2,
+            "an album its source cannot list keeps its own songs"
+        );
 
         let missing = library
             .materialize(&QueueContext::Album { id: "nope".into() })
             .await
             .expect_err("a source that cannot look it up has no such album");
         assert_eq!(missing.code, api::ErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn an_album_known_from_one_saved_song_plays_whole() {
+        let (_dir, library) = library_with_catalog().await;
+        let saved = Track {
+            title: "remote a2, saved".into(),
+            album_id: "MPREalbum".into(),
+            ..remote("a2")
+        };
+        library
+            .db
+            .upsert_tracks(&library.query_source(), &[saved])
+            .await
+            .expect("save one song");
+
+        let queued = library
+            .materialize(&QueueContext::Album {
+                id: "MPREalbum".into(),
+            })
+            .await
+            .expect("album");
+        assert_eq!(titles(&queued), ["remote a1", "remote a2, saved"]);
+
+        let page = Page {
+            offset: 0,
+            limit: 10,
+        };
+        let shown = library
+            .album_tracks("MPREalbum", page)
+            .await
+            .expect("album page");
+        assert_eq!(shown.total, 2, "the page lists what the queue plays");
+    }
+
+    #[test]
+    fn a_saved_song_under_another_id_is_not_listed_twice() {
+        let saved = Track {
+            title: "REMOTE a1".into(),
+            ..remote("other-pressing")
+        };
+        let tracks = whole_album(vec![remote("a1"), remote("a2")], vec![saved, remote("a3")]);
+        assert_eq!(titles(&tracks), ["REMOTE a1", "remote a2", "remote a3"]);
+    }
+
+    #[test]
+    fn a_saved_song_never_stands_in_for_another_of_the_same_title() {
+        let interlude = |id: &str| Track {
+            title: "Interlude".into(),
+            ..remote(id)
+        };
+        let tracks = whole_album(
+            vec![interlude("x1"), interlude("x2")],
+            vec![interlude("x2")],
+        );
+        let keys: Vec<_> = tracks.iter().map(|track| track.id.key()).collect();
+        assert_eq!(keys, ["x1", "x2"]);
     }
 
     #[tokio::test]
@@ -1648,10 +1845,11 @@ mod tests {
         let player =
             player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
                 .expect("headless player");
-        let session = SessionHandle::spawn_with_player(
+        let session = SessionHandle::spawn_with_factory(
             library.clone(),
             player,
             crate::PlaybackServices::default(),
+            Arc::new(|_| Some(crate::session::tests::wav_factory(6))),
         );
         session
             .set_queue(api::SetQueueRequest {

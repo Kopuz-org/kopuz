@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use api::{ApiError, ArtworkRef, ArtworkTarget};
+use api::{ApiError, ArtworkRef, ArtworkSize, ArtworkTarget};
 use reader::CoverRef;
 use server::cover::Located;
 use sha2::{Digest, Sha256};
@@ -26,7 +26,8 @@ use sha2::{Digest, Sha256};
 use crate::session::SessionHandle;
 
 use utils::artwork_image::{
-    HQ_MAX, HQ_QUALITY, HQ_REENCODE_THRESHOLD, THUMB_MAX, THUMB_QUALITY, shrink_jpeg,
+    FULL_MAX, FULL_QUALITY, FULL_REENCODE_THRESHOLD, HQ_MAX, HQ_QUALITY, HQ_REENCODE_THRESHOLD,
+    THUMB_MAX, THUMB_QUALITY, shrink_jpeg,
 };
 const MAX_REMOTE_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
 const REMOTE_ARTWORK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -213,24 +214,49 @@ fn remote_cache_name(server: Option<&config::MusicServer>, cover: &CoverRef, url
 /// Applies the shared resize policy to a fetched remote cover, the way
 /// `local_payload` does to one off disk. A cover that will not decode is
 /// served as it arrived, which is what the local path does too.
-async fn resize_remote(raw: Vec<u8>, hq: bool) -> (Vec<u8>, &'static str) {
-    if hq && raw.len() <= HQ_REENCODE_THRESHOLD {
+async fn resize_remote(raw: Vec<u8>, size: ArtworkSize) -> (Vec<u8>, &'static str) {
+    if raw.len() <= untouched_below(size) {
         let sniffed = sniff_content_type(&raw);
         return (raw, sniffed);
     }
-    let max = if hq { HQ_MAX } else { THUMB_MAX };
-    let quality = if hq { HQ_QUALITY } else { THUMB_QUALITY };
     let for_shrink = raw.clone();
-    match tokio::task::spawn_blocking(move || shrink_jpeg(&for_shrink, max, quality))
-        .await
-        .ok()
-        .flatten()
+    match tokio::task::spawn_blocking(move || {
+        shrink_jpeg(&for_shrink, max_edge(size), quality(size))
+    })
+    .await
+    .ok()
+    .flatten()
     {
         Some(shrunk) => (shrunk, "image/jpeg"),
         None => {
             let sniffed = sniff_content_type(&raw);
             (raw, sniffed)
         }
+    }
+}
+
+fn max_edge(size: ArtworkSize) -> u32 {
+    match size {
+        ArtworkSize::Thumb => THUMB_MAX,
+        ArtworkSize::Hq => HQ_MAX,
+        ArtworkSize::Full => FULL_MAX,
+    }
+}
+
+fn quality(size: ArtworkSize) -> u8 {
+    match size {
+        ArtworkSize::Thumb => THUMB_QUALITY,
+        ArtworkSize::Hq => HQ_QUALITY,
+        ArtworkSize::Full => FULL_QUALITY,
+    }
+}
+
+/// An original no larger than this is served as it came.
+fn untouched_below(size: ArtworkSize) -> usize {
+    match size {
+        ArtworkSize::Thumb => 0,
+        ArtworkSize::Hq => HQ_REENCODE_THRESHOLD,
+        ArtworkSize::Full => FULL_REENCODE_THRESHOLD,
     }
 }
 
@@ -265,27 +291,27 @@ impl ArtworkService {
     pub async fn fetch(
         &self,
         target: &ArtworkTarget,
-        hq: bool,
+        size: ArtworkSize,
     ) -> Result<ArtworkPayload, ApiError> {
         let sources = self.session.sources();
         let cover = self.cover_for(target, &sources).await?;
-        self.fetch_cover(sources.server.as_ref(), cover, hq).await
+        self.fetch_cover(sources.server.as_ref(), cover, size).await
     }
 
     pub(crate) async fn fetch_cover(
         &self,
         server: Option<&config::MusicServer>,
         cover: CoverRef,
-        hq: bool,
+        size: ArtworkSize,
     ) -> Result<ArtworkPayload, ApiError> {
-        let width = if hq { HQ_MAX } else { THUMB_MAX };
+        let width = max_edge(size);
         let missing = || ApiError::not_found("no artwork for this entity");
         match server::cover::locate(server, cover.clone(), width).ok_or_else(missing)? {
-            Located::File(path) => self.local_payload(&path.to_string_lossy(), hq).await,
+            Located::File(path) => self.local_payload(&path.to_string_lossy(), size).await,
             Located::Url(url) => {
                 let cache_name = remote_cache_name(server, &cover, &url);
                 let reach = server.and_then(server::plugins::Reach::of_installed);
-                self.proxied_payload(&url, &cache_name, hq, reach.as_ref())
+                self.proxied_payload(&url, &cache_name, size, reach.as_ref())
                     .await
             }
         }
@@ -406,11 +432,19 @@ impl ArtworkService {
     }
 
     /// Resized by the shared policy in `utils::artwork_image`, then cached on
-    /// disk; an HQ original under the re-encode threshold is served as-is.
-    async fn local_payload(&self, path: &str, hq: bool) -> Result<ArtworkPayload, ApiError> {
+    /// disk; an original under the size's re-encode threshold is served as-is.
+    async fn local_payload(
+        &self,
+        path: &str,
+        size: ArtworkSize,
+    ) -> Result<ArtworkPayload, ApiError> {
         let cache_path = self.cache_dir.join(format!(
             "{}_{}.jpg",
-            if hq { "hq" } else { "thumb" },
+            match size {
+                ArtworkSize::Thumb => "thumb",
+                ArtworkSize::Hq => "hq",
+                ArtworkSize::Full => "full",
+            },
             hash_name(path)
         ));
         if let Ok(bytes) = tokio::fs::read(&cache_path).await {
@@ -419,17 +453,17 @@ impl ArtworkService {
         let raw = tokio::fs::read(path)
             .await
             .map_err(|_| ApiError::not_found("artwork file missing"))?;
-        let (bytes, content_type) = if hq && raw.len() <= HQ_REENCODE_THRESHOLD {
+        let (bytes, content_type) = if raw.len() <= untouched_below(size) {
             let sniffed = sniff_content_type(&raw);
             (raw, sniffed)
         } else {
-            let max = if hq { HQ_MAX } else { THUMB_MAX };
-            let quality = if hq { HQ_QUALITY } else { THUMB_QUALITY };
             let raw_for_shrink = raw.clone();
-            match tokio::task::spawn_blocking(move || shrink_jpeg(&raw_for_shrink, max, quality))
-                .await
-                .ok()
-                .flatten()
+            match tokio::task::spawn_blocking(move || {
+                shrink_jpeg(&raw_for_shrink, max_edge(size), quality(size))
+            })
+            .await
+            .ok()
+            .flatten()
             {
                 Some(shrunk) => {
                     if let Some(parent) = cache_path.parent() {
@@ -456,12 +490,27 @@ impl ArtworkService {
         &self,
         url: &str,
         cache_name: &str,
-        hq: bool,
+        size: ArtworkSize,
         reach: Option<&server::plugins::Reach>,
     ) -> Result<ArtworkPayload, ApiError> {
+        // A megabyte for each song opened full-window would soon outgrow every other cover.
+        let size = match size {
+            ArtworkSize::Full => match self.download(url, size, reach).await {
+                Ok((bytes, content_type)) => return Ok(self.payload(bytes, content_type)),
+                Err(error) => {
+                    tracing::debug!(%error, "no full-size cover; the cached one will do");
+                    ArtworkSize::Hq
+                }
+            },
+            size => size,
+        };
         let cache_path = self.cache_dir.join(format!(
             "remote_{}_{cache_name}",
-            if hq { "hq2" } else { "thumb" },
+            if size == ArtworkSize::Hq {
+                "hq2"
+            } else {
+                "thumb"
+            },
         ));
         let cached = read_cached(&cache_path).await;
         let fresh = tokio::fs::metadata(&cache_path)
@@ -474,7 +523,7 @@ impl ArtworkService {
             let content_type = sniff_content_type(bytes);
             return Ok(self.payload(bytes.clone(), content_type));
         }
-        match self.download(url, hq, reach).await {
+        match self.download(url, size, reach).await {
             Ok((bytes, content_type)) => {
                 if let Some(parent) = cache_path.parent() {
                     let _ = tokio::fs::create_dir_all(parent).await;
@@ -496,7 +545,7 @@ impl ArtworkService {
     async fn download(
         &self,
         url: &str,
-        hq: bool,
+        size: ArtworkSize,
         reach: Option<&server::plugins::Reach>,
     ) -> Result<(Vec<u8>, &'static str), ApiError> {
         let _permit = self
@@ -504,10 +553,10 @@ impl ArtworkService {
             .acquire()
             .await
             .map_err(|_| ApiError::internal("artwork downloads have shut down"))?;
-        let candidates = hq_candidates(url, hq);
+        let candidates = candidates(url, size);
         let mut last_error = None;
         for candidate in &candidates {
-            match self.download_one(candidate, hq, reach).await {
+            match self.download_one(candidate, size, reach).await {
                 Ok(image) => return Ok(image),
                 Err(error) => last_error = Some(error),
             }
@@ -518,7 +567,7 @@ impl ArtworkService {
     async fn download_one(
         &self,
         url: &str,
-        hq: bool,
+        size: ArtworkSize,
         reach: Option<&server::plugins::Reach>,
     ) -> Result<(Vec<u8>, &'static str), ApiError> {
         let mut response = get(&self.http, url, reach)
@@ -545,7 +594,7 @@ impl ArtworkService {
                 "the server answered with an error, not artwork",
             ));
         }
-        Ok(resize_remote(bytes, hq).await)
+        Ok(resize_remote(bytes, size).await)
     }
 
     fn payload(&self, bytes: Vec<u8>, content_type: &'static str) -> ArtworkPayload {
@@ -556,36 +605,99 @@ impl ArtworkService {
     }
 }
 
-/// Ordered artwork URLs to try when `hq` is requested: highest quality first, falling back to `url`.
-fn hq_candidates(url: &str, hq: bool) -> Vec<String> {
-    if !hq {
-        return vec![url.to_string()];
-    }
-    let mut out = Vec::new();
-    if let Ok(parsed) = reqwest::Url::parse(url) {
-        let host = parsed.host_str().unwrap_or_default();
-        if matches!(
-            host,
-            "lh3.googleusercontent.com" | "yt3.googleusercontent.com"
-        ) && let Some(index) = url.rfind('=')
-            && (url[index..].starts_with("=w") || url[index..].starts_with("=s"))
-        {
-            out.push(format!("{}=w1200-h1200-l90-rj", &url[..index]));
-        } else if matches!(host, "i.ytimg.com" | "i9.ytimg.com")
-            && let Some(mut segments) = parsed.path_segments()
-            && matches!(segments.next(), Some("vi" | "vi_webp"))
-            && let Some(video_id) = segments.next().filter(|id| !id.is_empty())
-        {
-            out.push(format!(
-                "https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg"
-            ));
-            out.push(format!("https://i.ytimg.com/vi/{video_id}/sddefault.jpg"));
-        }
-    }
-    if !out.iter().any(|candidate| candidate == url) {
-        out.push(url.to_string());
-    }
+/// Ordered artwork URLs to try: the largest rendition worth having for `size` first, `url` last.
+///
+/// Sources store the cover their API listed, which is sized for a list. Their
+/// image hosts serve larger renditions of it under a predictable name.
+fn candidates(url: &str, size: ArtworkSize) -> Vec<String> {
+    let mut out = match size {
+        ArtworkSize::Thumb => Vec::new(),
+        ArtworkSize::Hq => hq_renditions(url).unwrap_or_default(),
+        ArtworkSize::Full => full_renditions(url)
+            .or_else(|| hq_renditions(url))
+            .unwrap_or_default(),
+    };
+    out.retain(|candidate| candidate != url);
+    out.push(url.to_string());
     out
+}
+
+fn hq_renditions(url: &str) -> Option<Vec<String>> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    match parsed.host_str()? {
+        "lh3.googleusercontent.com" | "yt3.googleusercontent.com" | "yt3.ggpht.com" => {
+            Some(vec![google_rendition(url, 1200)?])
+        }
+        "i.ytimg.com" | "i9.ytimg.com" => {
+            let mut segments = parsed.path_segments()?;
+            if !matches!(segments.next(), Some("vi" | "vi_webp")) {
+                return None;
+            }
+            let video = segments.next().filter(|id| !id.is_empty())?;
+            Some(
+                ["maxresdefault", "sddefault"]
+                    .map(|name| format!("https://i.ytimg.com/vi/{video}/{name}.jpg"))
+                    .to_vec(),
+            )
+        }
+        _ => None,
+    }
+}
+
+fn full_renditions(url: &str) -> Option<Vec<String>> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host = parsed.host_str()?;
+    let (folder, file) = url.rsplit_once('/')?;
+    if matches!(
+        host,
+        "lh3.googleusercontent.com" | "yt3.googleusercontent.com" | "yt3.ggpht.com"
+    ) {
+        Some(vec![
+            google_rendition(url, FULL_MAX)?,
+            google_rendition(url, 1200)?,
+        ])
+    } else if host == "i.scdn.co" {
+        // An album cover id starts with its size: 64, 300 and 640 px, then the original.
+        let id = ["ab67616d00004851", "ab67616d00001e02", "ab67616d0000b273"]
+            .iter()
+            .find_map(|size| file.strip_prefix(size))?;
+        Some(
+            ["ab67616d000082c1", "ab67616d0000b273"]
+                .map(|size| format!("{folder}/{size}{id}"))
+                .to_vec(),
+        )
+    } else if host.ends_with(".mzstatic.com") || host.ends_with(".dzcdn.net") {
+        // `600x600bb.jpg` and `1000x1000-000000-80-0-0.jpg`; both cap at the original.
+        let (width, rest) = file.split_once('x')?;
+        let suffix = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        if width.parse::<u32>().is_err() || suffix.len() == rest.len() {
+            return None;
+        }
+        let edge = if host.ends_with(".dzcdn.net") {
+            1900
+        } else {
+            FULL_MAX
+        };
+        Some(vec![format!("{folder}/{edge}x{edge}{suffix}")])
+    } else if host.ends_with(".sndcdn.com") {
+        let (name, extension) = file.rsplit_once('.')?;
+        let (name, _) = name.rsplit_once('-')?;
+        Some(vec![
+            format!("{folder}/{name}-original.{extension}"),
+            format!("{folder}/{name}-original.png"),
+            format!("{folder}/{name}-t1080x1080.{extension}"),
+        ])
+    } else {
+        None
+    }
+}
+
+/// Google's image hosts take the size as a suffix, and never enlarge.
+fn google_rendition(url: &str, edge: u32) -> Option<String> {
+    let (image, options) = url.rsplit_once('=')?;
+    options
+        .starts_with(['w', 's'])
+        .then(|| format!("{image}=w{edge}-h{edge}-l90-rj"))
 }
 
 /// A cached remote cover. Bytes that are no picture, e.g. an error answer
@@ -796,7 +908,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_remote_thumbnail_is_capped_like_a_local_one() {
-        let (bytes, content_type) = resize_remote(jpeg_of(THUMB_MAX * 3), false).await;
+        let (bytes, content_type) = resize_remote(jpeg_of(THUMB_MAX * 3), ArtworkSize::Thumb).await;
         assert_eq!(edge_of(&bytes), THUMB_MAX, "a proxied cover is resized too");
         assert_eq!(content_type, "image/jpeg");
     }
@@ -804,7 +916,7 @@ mod tests {
     #[tokio::test]
     async fn a_remote_cover_already_small_is_left_alone() {
         let small = THUMB_MAX / 4;
-        let (bytes, _) = resize_remote(jpeg_of(small), false).await;
+        let (bytes, _) = resize_remote(jpeg_of(small), ArtworkSize::Thumb).await;
         assert_eq!(edge_of(&bytes), small, "shrinking only ever goes down");
     }
 
@@ -867,7 +979,9 @@ mod tests {
             .map(|index| {
                 let service = service.clone();
                 let cover = CoverRef::EmbeddedUrl(format!("http://{address}/{index}.jpg"));
-                tokio::spawn(async move { service.fetch_cover(None, cover, false).await })
+                tokio::spawn(
+                    async move { service.fetch_cover(None, cover, ArtworkSize::Thumb).await },
+                )
             })
             .collect();
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -941,7 +1055,7 @@ mod tests {
     #[tokio::test]
     async fn a_remote_cover_that_will_not_decode_is_served_as_it_arrived() {
         let raw = b"\x89PNG\r\n\x1a\nnot an image".to_vec();
-        let (bytes, _) = resize_remote(raw.clone(), false).await;
+        let (bytes, _) = resize_remote(raw.clone(), ArtworkSize::Thumb).await;
         assert_eq!(bytes, raw, "an undecodable cover still reaches the client");
     }
 
@@ -1138,6 +1252,7 @@ pub mod settings {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use api::ArtworkSize;
 
         #[test]
         fn missing_covers_have_one_provider_and_no_provider_picker() {
@@ -1153,26 +1268,63 @@ pub mod settings {
         }
 
         #[test]
-        fn hq_candidates_upgrade_youtube_and_google_thumbnails_with_fallback() {
+        fn candidates_upgrade_each_host_and_fall_back_to_the_stored_cover() {
             let yt = "https://i.ytimg.com/vi/7pY2y3ABo_Y/hqdefault.jpg?sqp=abc";
             assert_eq!(
-                super::super::hq_candidates(yt, true),
+                super::super::candidates(yt, ArtworkSize::Hq),
                 vec![
                     "https://i.ytimg.com/vi/7pY2y3ABo_Y/maxresdefault.jpg",
                     "https://i.ytimg.com/vi/7pY2y3ABo_Y/sddefault.jpg",
                     yt,
                 ]
             );
-            assert_eq!(super::super::hq_candidates(yt, false), vec![yt]);
+            assert_eq!(super::super::candidates(yt, ArtworkSize::Thumb), vec![yt]);
 
             let lh3 = "https://lh3.googleusercontent.com/abc=w226-h226-l90-rj";
             assert_eq!(
-                super::super::hq_candidates(lh3, true),
+                super::super::candidates(lh3, ArtworkSize::Hq),
                 vec![
                     "https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj",
                     lh3,
                 ]
             );
+
+            for (stored, largest) in [
+                (
+                    lh3,
+                    "https://lh3.googleusercontent.com/abc=w3000-h3000-l90-rj",
+                ),
+                (
+                    "https://i.scdn.co/image/ab67616d0000b2731234",
+                    "https://i.scdn.co/image/ab67616d000082c11234",
+                ),
+                (
+                    "https://is1-ssl.mzstatic.com/image/thumb/a/b.jpg/600x600bb.jpg",
+                    "https://is1-ssl.mzstatic.com/image/thumb/a/b.jpg/3000x3000bb.jpg",
+                ),
+                (
+                    "https://cdn-images.dzcdn.net/images/artist/a/1000x1000-000000-80-0-0.jpg",
+                    "https://cdn-images.dzcdn.net/images/artist/a/1900x1900-000000-80-0-0.jpg",
+                ),
+                (
+                    "https://i1.sndcdn.com/artworks-a-b-t500x500.jpg",
+                    "https://i1.sndcdn.com/artworks-a-b-original.jpg",
+                ),
+            ] {
+                let tried = super::super::candidates(stored, ArtworkSize::Full);
+                assert_eq!(tried.first().map(String::as_str), Some(largest));
+                assert_eq!(tried.last().map(String::as_str), Some(stored));
+            }
+            // An artist photo or a server's own cover has no rendition to guess.
+            for stored in [
+                "https://i.scdn.co/image/ab6761610000e5eb1234",
+                "https://music.example.com/rest/getCoverArt.view?id=1&size=3000",
+            ] {
+                assert_eq!(
+                    super::super::candidates(stored, ArtworkSize::Full),
+                    vec![stored]
+                );
+            }
         }
     }
 }

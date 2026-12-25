@@ -31,11 +31,11 @@ pub use sources::{
     UploadTargets,
 };
 
-pub use artwork::{ArtworkData, ArtworkRef, ArtworkRequest, ArtworkTarget};
+pub use artwork::{ArtworkData, ArtworkRef, ArtworkRequest, ArtworkSize, ArtworkTarget};
 pub use catalog::{
     CatalogActions, CatalogChip, CatalogDetail, CatalogDetailRequest, CatalogHeader, CatalogItem,
-    CatalogItemKind, CatalogPage, CatalogShelf, DiscoverRows, ForYou, ForYouUnavailable, Rating,
-    ReleaseKind, ShelfLayout,
+    CatalogItemKind, CatalogPage, CatalogShelf, DiscoverRows, ForYou, ForYouUnavailable, QuickDial,
+    QuickDialItem, Rating, ReleaseKind, ShelfLayout,
 };
 pub use error::{ApiError, ErrorBody, ErrorCode, ErrorReason};
 pub use events::{
@@ -130,7 +130,7 @@ pub struct EditReport {
 }
 
 /// What this build speaks: bump it with any wire change a mismatched peer would misread, never for an added field.
-pub const WIRE_REVISION: u32 = 3;
+pub const WIRE_REVISION: u32 = 4;
 
 /// What a daemon says it is, for a frontend that was not built beside it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -221,6 +221,16 @@ pub trait PlayerApi: Send + Sync {
         &self,
         source_id: String,
         device_id: Option<String>,
+    ) -> Result<(), ApiError>;
+
+    /// Pair with a target that shows [`ExternalDevice::pairing`]: with no
+    /// `code` it shows one on its screen, and that code finishes pairing.
+    /// Only the latest start can be finished. A wrong code is `InvalidInput`,
+    /// and pairing starts over.
+    async fn pair_external_device(
+        &self,
+        device_id: String,
+        code: Option<String>,
     ) -> Result<(), ApiError>;
 
     /// The audio outputs the daemon's player can be pointed at with `Playback::output_device`.
@@ -327,6 +337,9 @@ pub trait LibraryApi: Send + Sync {
 
     /// Throw the rows away and build them again: the source's mixes fetched anew, the play-stat rows picked afresh.
     async fn refresh_discover_rows(&self) -> Result<DiscoverRows, ApiError>;
+
+    /// The active source's Home "Quick dial" grid: recent listens, leading catalog items, and recent additions.
+    async fn quick_dial(&self, limit: u32) -> Result<QuickDial, ApiError>;
 
     /// Every station the configured registries hold, pinned ones marked.
     async fn radio_stations(&self) -> Result<Vec<RadioStationInfo>, ApiError>;

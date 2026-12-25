@@ -54,6 +54,22 @@ impl FreezeResult {
     }
 }
 
+/// The track a listener hears, for a sink whose far end shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NowPlaying {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub artwork: Option<Artwork>,
+}
+
+/// A cover image, as the bytes of its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Artwork {
+    pub bytes: std::sync::Arc<[u8]>,
+    pub mime: &'static str,
+}
+
 /// Minimal seam over the audio backend so the actor's state machine can run
 /// headless in tests. The real implementation is [`CpalSink`].
 pub trait AudioSink: Send {
@@ -109,6 +125,8 @@ pub trait AudioSink: Send {
     fn close(&mut self);
     /// Drop audio queued ahead of the speakers, so what the callback hands over next is heard at once.
     fn flush(&mut self) {}
+    /// The audible track changed, or this sink just took the output over mid-track.
+    fn now_playing(&mut self, _info: &NowPlaying) {}
     /// The device the next `open` lands on, as a cpal device id; `None` is the system default.
     fn set_device(&mut self, _device: Option<String>) {}
     /// Whether the next `open` should hold its device alone.

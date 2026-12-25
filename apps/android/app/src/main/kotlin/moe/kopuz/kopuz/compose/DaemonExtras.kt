@@ -179,6 +179,10 @@ suspend fun Daemon.movePlaylist(playlist: String, folder: String?) {
 suspend fun Daemon.externalDevices(source: String): List<K.ExternalDevice> =
     stub.getExternalDevices(K.ExternalDevicesRequest.newBuilder().setSourceId(source).build()).devicesList
 
+suspend fun Daemon.pairDevice(device: String, code: String?) {
+    stub.pairExternalDevice(K.PairExternalDeviceRequest.newBuilder().setDeviceId(device).apply { code?.let(::setCode) }.build())
+}
+
 suspend fun Daemon.selectDevice(source: String, device: String?) {
     stub.selectExternalDevice(K.SelectExternalDeviceRequest.newBuilder().setSourceId(source).apply { device?.let(::setDeviceId) }.build())
 }

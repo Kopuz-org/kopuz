@@ -9,12 +9,13 @@ use std::sync::{Condvar, Mutex};
 use api::prelude::*;
 use api::{ErrorCode, LoopMode, TrackKind};
 use futures_util::StreamExt;
-use player::engine::{AudioSink, DataCallback, DataCallbackFactory, SinkConfig};
+use player::engine::{AudioSink, DataCallback, DataCallbackFactory, NowPlaying, SinkConfig};
 
 use super::*;
 use crate::wire::track_info;
 
 mod ahead;
+mod moving_on;
 
 const TEST_CONFIG: SinkConfig = SinkConfig {
     channels: 2,
@@ -27,6 +28,9 @@ struct FakeSinkState {
     config: Option<SinkConfig>,
     playing: bool,
     pause_calls: usize,
+    now_playing: Vec<NowPlaying>,
+    /// The device takes no stream.
+    refuses: bool,
 }
 
 #[derive(Clone, Default)]
@@ -47,12 +51,34 @@ impl FakeSinkHandle {
     fn pause_calls(&self) -> usize {
         self.0.lock().expect("sink lock").pause_calls
     }
+
+    /// Each track the sink was told of, and whether it came with its cover.
+    fn told(&self) -> Vec<(String, bool)> {
+        let state = self.0.lock().expect("sink lock");
+        state
+            .now_playing
+            .iter()
+            .map(|info| (info.title.clone(), info.artwork.is_some()))
+            .collect()
+    }
+
+    fn shown(&self) -> Vec<String> {
+        let state = self.0.lock().expect("sink lock");
+        state
+            .now_playing
+            .iter()
+            .map(|info| info.title.clone())
+            .collect()
+    }
 }
 
 struct FakeSink(FakeSinkHandle);
 
 impl AudioSink for FakeSink {
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
+        if self.0.0.lock().expect("sink lock").refuses {
+            return Err("the device is gone".into());
+        }
         Ok(SinkConfig {
             channels: TEST_CONFIG.channels,
             sample_rate: desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
@@ -92,6 +118,15 @@ impl AudioSink for FakeSink {
         state.callback = None;
         state.config = None;
         state.playing = false;
+    }
+
+    fn now_playing(&mut self, info: &NowPlaying) {
+        self.0
+            .0
+            .lock()
+            .expect("sink lock")
+            .now_playing
+            .push(info.clone());
     }
 }
 
@@ -142,6 +177,10 @@ impl QueueMaterializer for StubLibrary {
     }
 }
 
+pub(crate) fn song(key: &str) -> Track {
+    test_track(&key.to_string())
+}
+
 fn test_track(key: &String) -> Track {
     let duration = if key.starts_with("radio:") {
         u64::MAX
@@ -149,6 +188,8 @@ fn test_track(key: &String) -> Track {
         1
     } else if key.contains("long") {
         60
+    } else if key.contains("unlisted") {
+        0
     } else {
         6
     };
@@ -178,7 +219,11 @@ fn test_track(key: &String) -> Track {
         },
         cover: None,
         album_id: String::new(),
-        title: key.clone(),
+        title: if key.contains("untitled") {
+            String::new()
+        } else {
+            key.clone()
+        },
         artist: String::new(),
         album: String::new(),
         duration,
@@ -337,7 +382,10 @@ fn gated_failing_factory(gate: Arc<(Mutex<bool>, Condvar)>) -> SourceFactory {
         while *blocked {
             blocked = ready.wait(blocked).expect("gate wait");
         }
-        Err(std::io::Error::other("synthetic source failure"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotConnected,
+            "synthetic source failure",
+        ))
     })
 }
 
@@ -756,6 +804,183 @@ async fn next_and_previous_load_the_selected_track() {
         state.track.as_ref().map(|track| track.title.as_str()),
         Some("track-0")
     );
+}
+
+#[tokio::test]
+async fn the_output_is_told_each_track_it_plays_once() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .set_queue(replace(&["track-0", "track-1"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    drive_shown(&harness, &["track-0"]).await;
+
+    harness
+        .api
+        .player_command(PlayerCommand::Next)
+        .await
+        .expect("next");
+    drive_shown(&harness, &["track-0", "track-1"]).await;
+    harness
+        .api
+        .player_command(PlayerCommand::Pause)
+        .await
+        .expect("pause");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(harness.sink.shown(), ["track-0", "track-1"]);
+}
+
+#[tokio::test]
+async fn stopping_forgets_what_the_output_was_told() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .set_queue(replace(&["track-0"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    drive_shown(&harness, &["track-0"]).await;
+    let link = harness.api.session.target_link().await.expect("link");
+    assert!(link.now_playing().is_some());
+
+    harness
+        .api
+        .player_command(PlayerCommand::Stop)
+        .await
+        .expect("stop");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while link.now_playing().is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "a target connecting now would show the stopped track"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Serves a PNG cover, each answer held until `release` is notified; counts the requests.
+async fn held_cover(release: Arc<tokio::sync::Notify>, asked: Arc<AtomicUsize>) -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            asked.fetch_add(1, Ordering::Relaxed);
+            let release = release.clone();
+            tokio::spawn(async move {
+                let mut request = vec![0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                release.notified().await;
+                let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    png.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(png).await;
+            });
+        }
+    });
+    format!("http://{address}/cover.png")
+}
+
+#[tokio::test]
+async fn a_cover_is_read_once_for_a_target_and_never_shown_after_a_stop() {
+    struct CoverLibrary(String);
+    #[async_trait::async_trait]
+    impl QueueMaterializer for CoverLibrary {
+        async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+            let mut tracks = StubLibrary.materialize(context).await?;
+            for track in &mut tracks {
+                track.cover = Some(self.0.clone());
+            }
+            Ok(tracks)
+        }
+    }
+    let release = Arc::new(tokio::sync::Notify::new());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let cover = held_cover(release.clone(), asked.clone()).await;
+    let sink = FakeSinkHandle::default();
+    let player = Player::try_with_sink(Box::new(FakeSink(sink.clone()))).expect("player");
+    let engine_events = player.subscribe();
+    let mut services = PlaybackServices::default();
+    services.settings.playback.crossfade_seconds = 0;
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(CoverLibrary(cover)),
+        player,
+        services,
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+    let mut harness = Harness {
+        api: LocalApi::new(session),
+        sink,
+        engine_events,
+    };
+    let gate = Arc::new(Gate::default());
+    harness.api.targets = crate::targets::Targets::new(vec![Arc::new(Speakers(gate.clone()))]);
+    harness
+        .api
+        .set_queue(replace(&["track-0"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    drive_shown(&harness, &["track-0"]).await;
+    // macOS fetches the cover to a file for its own display; nothing else does here.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let system = usize::from(cfg!(target_os = "macos"));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        system,
+        "playing here reads no cover for the output"
+    );
+
+    harness
+        .api
+        .select_external_device("local".into(), Some("cast:fast".into()))
+        .await
+        .expect("target");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while asked.load(Ordering::Relaxed) == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the target's cover was never read"
+        );
+        gate.sink.pull(4096);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(asked.load(Ordering::Relaxed), 1, "one read of the cover");
+
+    harness
+        .api
+        .player_command(PlayerCommand::Stop)
+        .await
+        .expect("stop");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    release.notify_waiters();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        gate.sink.told().iter().all(|(_, cover)| !cover),
+        "the cover arrived after the stop and was shown: {:?}",
+        gate.sink.told()
+    );
+}
+
+async fn drive_shown(harness: &Harness, titles: &[&str]) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while harness.sink.shown() != titles {
+        assert!(
+            Instant::now() < deadline,
+            "the output was told {:?}",
+            harness.sink.shown()
+        );
+        harness.sink.pull(4096);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[tokio::test]
@@ -1708,6 +1933,19 @@ fn an_unknown_duration_goes_out_as_none() {
     assert_eq!(now.duration_secs(), None);
 }
 
+#[tokio::test]
+async fn a_track_listed_without_a_length_plays_with_the_decoded_one() {
+    let harness = harness_with_provider(|_| {}, Arc::new(|_| Some(wav_factory(6))));
+    harness
+        .api
+        .set_queue(replace(&["unlisted-0"]))
+        .await
+        .expect("set queue");
+    let state = wait_committed(&harness.api).await;
+    let track = state.track.expect("track");
+    assert_eq!(track.duration_ms, Some(6_000));
+}
+
 /// A server track's key and uid are different strings, and a consumer that
 /// matches the wrong one silently works on local tracks (where they are
 /// equal) while missing every server track.
@@ -2117,10 +2355,11 @@ async fn failed_crossfade_preparation_can_retry_and_counts_the_outgoing_track_on
         *failure_gate.0.lock().expect("gate lock") = false;
         failure_gate.1.notify_all();
     }
-    wait_state(&harness.api, "failed crossfade restored", |state| {
-        matches!(state.intent, Intent::Committed { token: 1 }) && state.error.is_some()
+    let restored = wait_state(&harness.api, "failed crossfade restored", |state| {
+        matches!(state.intent, Intent::Committed { token: 1 })
     })
     .await;
+    assert_eq!(restored.error, None, "track-0 plays on");
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
         recorder.listens.lock().expect("lock").as_slice(),
@@ -2568,6 +2807,12 @@ impl crate::external::ExternalPlayer for StubExternal {
         self.record("stop");
         Ok(())
     }
+
+    fn picks(&self) -> Vec<Track> {
+        ["remote", "picked-1", "picked-2"]
+            .map(external_track)
+            .into()
+    }
 }
 
 fn external_track(title: &str) -> Track {
@@ -2755,6 +3000,188 @@ async fn playing_after_an_integration_finished_starts_the_queues_track_again() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(loads(), before);
     assert!(stub.calls().iter().any(|call| call == "resume"));
+}
+
+#[tokio::test]
+async fn a_run_out_queue_goes_on_with_what_the_integration_would_play() {
+    let harness = harness(|config| config.playback.autoplay_radio = true);
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    let report = |completed: bool| crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: !completed,
+        completed,
+        ..Default::default()
+    };
+    harness.api.session.report_external(report(false));
+    let state = wait_state(&harness.api, "the picks up next", |state| {
+        state.queue.length == 3
+    })
+    .await;
+    assert_eq!(state.queue.index, Some(0), "the song keeps playing");
+    assert_eq!(
+        queue_titles(&harness.api).await,
+        ["remote", "picked-1", "picked-2"],
+        "the playing song is not queued again"
+    );
+    assert!(!stub.calls().iter().any(|call| call == "load:picked-1"));
+
+    harness.api.session.report_external(report(true));
+    wait_state(&harness.api, "the first pick", |state| {
+        state.queue.index == Some(1)
+    })
+    .await;
+    assert!(stub.calls().iter().any(|call| call == "load:picked-1"));
+}
+
+#[tokio::test]
+async fn picks_cleared_from_up_next_stay_cleared_while_the_song_plays() {
+    let harness = harness(|config| config.playback.autoplay_radio = true);
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    let playing = |position_ms| crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms,
+        playing: true,
+        ..Default::default()
+    };
+    harness.api.session.report_external(playing(1000));
+    wait_state(&harness.api, "the picks up next", |state| {
+        state.queue.length == 3
+    })
+    .await;
+    harness
+        .api
+        .queue_edit(QueueEdit::ClearUpcoming)
+        .await
+        .expect("cleared");
+    harness.api.session.report_external(playing(2000));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(queue_titles(&harness.api).await, ["remote"]);
+}
+
+/// The same track reported again leaves the intent as its end left it, which must not read as ended.
+#[tokio::test]
+async fn picks_queued_behind_a_replayed_song_do_not_cut_it_off() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    let report = |completed: bool| crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: !completed,
+        completed,
+        ..Default::default()
+    };
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    harness.api.session.report_external(report(false));
+    harness.api.session.report_external(report(true));
+    wait_state(&harness.api, "the queue ended", |state| {
+        state.phase == ApiPhase::Paused
+    })
+    .await;
+
+    let mut config = harness.api.session.settings_watch().borrow().clone();
+    config.playback.autoplay_radio = true;
+    harness.api.session.set_settings(
+        config,
+        vec![config::SettingKey::Playback(
+            config::PlaybackKey::AutoplayRadio,
+        )],
+        1,
+    );
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    harness.api.session.report_external(report(false));
+    let state = wait_state(&harness.api, "the picks up next", |state| {
+        state.queue.length == 3
+    })
+    .await;
+    assert_eq!(state.queue.index, Some(0));
+    assert!(!stub.calls().iter().any(|call| call == "load:picked-1"));
+}
+
+#[tokio::test]
+async fn skipping_the_last_song_pauses_the_integration() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    harness.api.session.report_external(crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: true,
+        ..Default::default()
+    });
+    wait_state(&harness.api, "playing", |state| {
+        state.phase == ApiPhase::Playing
+    })
+    .await;
+    harness
+        .api
+        .player_command(PlayerCommand::Next)
+        .await
+        .expect("command accepted");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(stub.calls().iter().any(|call| call == "pause"));
 }
 
 /// An integration has no mute of its own: muting sends volume zero, unmuting the level back.
@@ -3508,10 +3935,18 @@ async fn failed_gapless_preload_retries_only_after_the_outgoing_track_ends() {
         .set_queue(replace(&["track-a", "track-b"]))
         .await
         .unwrap();
-    wait_state(&harness.api, "preload failed", |state| {
-        state.error.is_some() && state.intent == Intent::Committed { token: 1 }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while attempts.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the preload is tried");
+    let state = wait_state(&harness.api, "preload failed", |state| {
+        state.intent == Intent::Committed { token: 1 }
     })
     .await;
+    assert_eq!(state.error, None, "track-a plays on");
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             harness.sink.pull(2048);
@@ -3536,7 +3971,7 @@ async fn failed_gapless_preload_retries_only_after_the_outgoing_track_ends() {
 }
 
 #[tokio::test]
-async fn late_failed_gapless_preload_stops_and_can_retry_the_next_track() {
+async fn late_unreachable_gapless_preload_stops_and_can_retry_the_next_track() {
     let gate = Arc::new((Mutex::new(true), Condvar::new()));
     let provider_gate = gate.clone();
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -4735,10 +5170,18 @@ impl server::source::MediaSource for RadioSource {
     }
     async fn open_stream(
         &self,
-        _: &str,
+        item_id: &str,
         _: config::StreamQuality,
         _: Option<server::stream::stream_buffer::BufferProgressCallback>,
     ) -> Result<server::source::Opened, server::source::SourceError> {
+        use server::source::{Refusal, SourceError};
+        match item_id {
+            "ytm-unavailable" => {
+                return Err(SourceError::Refused(Refusal::Unavailable, "removed".into()));
+            }
+            "ytm-signed-out" => return Err(SourceError::Auth),
+            _ => {}
+        }
         Ok(match self.stream {
             Some(ahead::TestStream::Native) => {
                 server::source::Opened::Native(Box::new(std::io::Cursor::new(wav_bytes(6))))
@@ -6764,6 +7207,10 @@ impl AudioSink for RouteSink {
 
     fn close(&mut self) {
         self.0.close();
+    }
+
+    fn now_playing(&mut self, info: &NowPlaying) {
+        self.0.now_playing(info);
     }
 
     fn route(&self) -> Option<player::OutputRoute> {

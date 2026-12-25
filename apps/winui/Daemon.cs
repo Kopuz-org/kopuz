@@ -28,7 +28,7 @@ public enum DaemonConnectionPhase
 public sealed class Daemon : INotifyPropertyChanged, IDisposable
 {
     private const int StartTries = 3;
-    private const uint WireRevision = 3;
+    private const uint WireRevision = 4;
 
     private readonly DispatcherQueue _ui;
     private readonly CancellationTokenSource _stop = new();

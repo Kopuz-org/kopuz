@@ -169,9 +169,51 @@ impl EventSubscription {
     }
 }
 
+/// How often a silent stream looks for new audio instead of drawing frames.
+const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(80);
+
+struct SpectrumSubscription {
+    guard: player::spectrum::SpectrumGuard,
+    analyzer: player::spectrum::SpectrumAnalyzer,
+    ticker: tokio::time::Interval,
+    sent_idle: bool,
+    idle_pos: u64,
+}
+
+impl SpectrumSubscription {
+    async fn next(mut self) -> Option<(Result<proto::SpectrumFrame, Status>, Self)> {
+        loop {
+            if self.sent_idle {
+                tokio::time::sleep(IDLE_POLL).await;
+                if self.guard.spectrum().write_pos() == self.idle_pos {
+                    continue;
+                }
+            } else {
+                self.ticker.tick().await;
+            }
+            self.idle_pos = self.guard.spectrum().write_pos();
+            let snap = self.analyzer.step(self.guard.spectrum());
+            let was_idle = std::mem::replace(&mut self.sent_idle, !snap.active);
+            if was_idle {
+                if self.sent_idle {
+                    continue;
+                }
+                self.ticker.reset();
+            }
+            let frame = proto::SpectrumFrame {
+                bands: snap.bands,
+                waveform: snap.waveform,
+                active: snap.active,
+            };
+            return Some((Ok(frame), self));
+        }
+    }
+}
+
 #[tonic::async_trait]
 impl Kopuz for KopuzGrpc {
     type SubscribeStream = ServerStream<proto::EventEnvelope>;
+    type WatchSpectrumStream = ServerStream<proto::SpectrumFrame>;
     type GetArtworkStream = ServerStream<proto::ArtworkChunk>;
 
     async fn subscribe(
@@ -183,6 +225,37 @@ impl Kopuz for KopuzGrpc {
             greeting: Some(resync_message()),
             live,
             _client: self.0.clients.join(),
+        };
+        let stream = futures_util::stream::unfold(subscription, |subscription| subscription.next());
+        Ok(Response::new(Box::pin(stream)))
+    }
+
+    async fn watch_spectrum(
+        &self,
+        request: Request<proto::WatchSpectrumRequest>,
+    ) -> Result<Response<Self::WatchSpectrumStream>, Status> {
+        let req = request.into_inner();
+        let bands = if req.bands == 0 {
+            player::spectrum::DEFAULT_BANDS
+        } else {
+            req.bands as usize
+        };
+        let fps = if req.fps == 0 {
+            45
+        } else {
+            req.fps.clamp(10, 60)
+        };
+        let guard = self.0.session.audio_spectrum().watch();
+        let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
+            (1000 / u64::from(fps)).max(16),
+        ));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let subscription = SpectrumSubscription {
+            analyzer: player::spectrum::SpectrumAnalyzer::new(bands, guard.spectrum()),
+            guard,
+            ticker,
+            sent_idle: false,
+            idle_pos: 0,
         };
         let stream = futures_util::stream::unfold(subscription, |subscription| subscription.next());
         Ok(Response::new(Box::pin(stream)))
@@ -727,6 +800,19 @@ impl Kopuz for KopuzGrpc {
     ) -> Result<Response<proto::DiscoverRows>, Status> {
         let rows = self.0.api.discover_rows().await.map_err(failed)?;
         Ok(Response::new(convert::discover_rows_to_proto(&rows)))
+    }
+
+    async fn get_quick_dial(
+        &self,
+        request: Request<proto::GetQuickDialRequest>,
+    ) -> Result<Response<proto::QuickDial>, Status> {
+        let dial = self
+            .0
+            .api
+            .quick_dial(request.into_inner().limit)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::quick_dial_to_proto(&dial)))
     }
 
     async fn refresh_discover_rows(
@@ -1280,6 +1366,19 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::Unit {}))
     }
 
+    async fn pair_external_device(
+        &self,
+        request: Request<proto::PairExternalDeviceRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let request = request.into_inner();
+        self.0
+            .api
+            .pair_external_device(request.device_id, request.code)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
     async fn set_favorite(
         &self,
         request: Request<proto::FavoriteRequest>,
@@ -1817,7 +1916,7 @@ impl Kopuz for KopuzGrpc {
             Status::invalid_argument("pass one of track, album, artist, playlist, catalog, station")
         })?;
         let payload = service
-            .fetch(&request.target, request.hq)
+            .fetch(&request.target, request.size)
             .await
             .map_err(failed)?;
         let content_type = payload.content_type.to_string();

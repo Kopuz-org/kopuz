@@ -4,7 +4,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use api::{ArtworkRef, ArtworkRequest, ArtworkTarget};
+use api::{ArtworkRef, ArtworkRequest, ArtworkSize, ArtworkTarget};
 use gpui_kit::{
     App, Asset, Image, ImageCacheError, ImageFormat, ImageSource, Pixels, RenderImage, Window,
 };
@@ -44,7 +44,11 @@ impl Asset for ArtworkBytes {
         let call = Link::global(cx).call(move |api| async move {
             api.artwork(ArtworkRequest {
                 target: source.target,
-                hq: source.hq,
+                size: if source.hq {
+                    ArtworkSize::Hq
+                } else {
+                    ArtworkSize::Thumb
+                },
             })
             .await
         });
@@ -78,8 +82,13 @@ pub(crate) fn thumbnail_bytes(
         .map(|image| image.bytes.clone());
     let call = resident.is_none().then(|| {
         let target = key.target.clone();
-        Link::global(cx)
-            .call(move |api| async move { api.artwork(ArtworkRequest { target, hq: false }).await })
+        Link::global(cx).call(move |api| async move {
+            api.artwork(ArtworkRequest {
+                target,
+                size: ArtworkSize::Thumb,
+            })
+            .await
+        })
     });
     async move {
         match resident {

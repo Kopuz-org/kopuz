@@ -18,6 +18,11 @@ service Kopuz {
   // fetch the snapshots again when you see it.
   rpc Subscribe(SubscribeRequest) returns (stream EventEnvelope);
 
+  // Streams real-time audio spectrum bands and waveform samples for optional
+  // visualizers. The player captures PCM only while at least one client holds
+  // this stream open.
+  rpc WatchSpectrum(WatchSpectrumRequest) returns (stream SpectrumFrame);
+
   rpc Play(PlayRequest) returns (MutationResult);
   rpc Pause(PauseRequest) returns (MutationResult);
   rpc Toggle(ToggleRequest) returns (MutationResult);
@@ -70,6 +75,7 @@ service Kopuz {
   rpc RefreshForYou(RefreshForYouRequest) returns (ForYou);
   rpc GetDiscoverRows(GetDiscoverRowsRequest) returns (DiscoverRows);
   rpc RefreshDiscoverRows(RefreshDiscoverRowsRequest) returns (DiscoverRows);
+  rpc GetQuickDial(GetQuickDialRequest) returns (QuickDial);
   rpc GetRadioStations(GetRadioStationsRequest) returns (RadioStationList);
   rpc SearchRadio(SearchRadioRequest) returns (RadioStationList);
   rpc PinRadioStation(PinRadioStationRequest) returns (Unit);
@@ -103,6 +109,7 @@ service Kopuz {
   rpc GetExternalDevices(ExternalDevicesRequest) returns (ExternalDeviceList);
   rpc GetOutputDevices(GetOutputDevicesRequest) returns (OutputDeviceList);
   rpc SelectExternalDevice(SelectExternalDeviceRequest) returns (Unit);
+  rpc PairExternalDevice(PairExternalDeviceRequest) returns (Unit);
   rpc OpenListenLink(OpenListenLinkRequest) returns (Unit);
   rpc SetFavorite(FavoriteRequest) returns (SetFavoriteResponse);
   rpc SetStarRating(StarRatingRequest) returns (Unit);
@@ -264,6 +271,22 @@ message SubscribeRequest {
 message EventEnvelope {
   reserved 1; // was sequence, from the replay-cursor design
   Event event = 2;
+}
+
+message WatchSpectrumRequest {
+  // Requested frequency band count (clamped to 8..64, defaults to 32).
+  uint32 bands = 1;
+  // Requested frame rate in Hz (clamped to 10..60, defaults to 45).
+  uint32 fps = 2;
+}
+
+message SpectrumFrame {
+  // Normalized 0..1 logarithmic spectrum band magnitudes.
+  repeated float bands = 1;
+  // Normalized -1..1 downsampled time-domain waveform points.
+  repeated float waveform = 2;
+  // True while audio energy is flowing or decaying.
+  bool active = 3;
 }
 
 message Seek {
@@ -570,8 +593,9 @@ message ExternalDevice {
   bool active = 4;
   // Set on a target the daemon's own player sends its output to, rather than a device a service plays on.
   optional OutputKind output = 6;
-  // The AirPlay output context id a frontend binds the system AirPlay picker to.
-  optional string picker = 7;
+  reserved 7; // was the macOS output context id
+  // It plays only once paired with a code its own screen shows: see PairExternalDevice.
+  bool pairing = 8;
 }
 
 message ExternalDeviceList {
@@ -630,6 +654,12 @@ message OpenListenLinkRequest {
 message SelectExternalDeviceRequest {
   string source_id = 1;
   optional string device_id = 2;
+}
+
+// Absent code has the device show one; a code finishes the pairing it started.
+message PairExternalDeviceRequest {
+  string device_id = 1;
+  optional string code = 2;
 }
 
 message QueueSummary {
@@ -1775,6 +1805,23 @@ message ForYou {
 message GetDiscoverRowsRequest {}
 message RefreshDiscoverRowsRequest {}
 
+message GetQuickDialRequest {
+  // Maximum number of entries to return; 0 uses the daemon default (36).
+  uint32 limit = 1;
+}
+
+message QuickDial {
+  repeated QuickDialItem items = 1;
+}
+
+message QuickDialItem {
+  oneof target {
+    AlbumInfo album = 1;
+    TrackInfo track = 2;
+    CatalogItem catalog = 3;
+  }
+}
+
 // The active source's Discover rows; a row the source cannot fill is empty.
 message DiscoverRows {
   repeated CatalogItem mixes = 1;
@@ -2220,6 +2267,7 @@ message ConfigEdit {
     float volume_scroll_step = 40;
     uint32 crossfade_seconds = 41;
     bool smart_crossfade = 93;
+    bool soft_switch = 101;
     BackBehavior back_behavior = 43;
     ChannelMode channel_mode = 44;
     EqualizerSettings equalizer = 45;
@@ -2232,6 +2280,7 @@ message ConfigEdit {
     StreamQuality stream_quality = 72;
     bool autoplay_radio = 73;
     bool skip_explicit = 74;
+    bool skip_sponsors = 100;
     bool pause_watch_history = 75;
     string theme = 8;
     string live_theme_path = 9;
@@ -2396,8 +2445,10 @@ enum SettingKey {
   SETTING_KEY_STREAM_QUALITY = 72;
   SETTING_KEY_AUTOPLAY_RADIO = 73;
   SETTING_KEY_SKIP_EXPLICIT = 74;
+  SETTING_KEY_SKIP_SPONSORS = 100;
   SETTING_KEY_PAUSE_WATCH_HISTORY = 75;
   SETTING_KEY_SMART_CROSSFADE = 93;
+  SETTING_KEY_SOFT_SWITCH = 101;
   SETTING_KEY_SYNC_INTERVAL_MINUTES = 78;
   SETTING_KEY_DISCORD_PRESENCE = 79;
   SETTING_KEY_DISCORD_PRESENCE_SOURCE = 80;
@@ -2731,8 +2782,10 @@ message Config {
   StreamQuality stream_quality = 72;
   bool autoplay_radio = 73;
   bool skip_explicit = 74;
+  bool skip_sponsors = 100;
   bool pause_watch_history = 75;
   optional bool smart_crossfade = 93;
+  optional bool soft_switch = 101;
   // Absent from a peer that predates it, which must not read as 0 (never).
   optional uint32 sync_interval_minutes = 78;
   optional bool discord_presence = 79;
@@ -2938,6 +2991,8 @@ message ArtworkRequest {
     string account = 9;
   }
   bool hq = 4;
+  // The largest picture the source has, for a view that fills the window. Send hq with it.
+  bool full = 10;
 }
 
 // The picture follows the playing cut's position anchor one to one.

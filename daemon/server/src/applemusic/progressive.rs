@@ -179,8 +179,15 @@ pub struct ProgressiveTrack {
     state: Arc<Mutex<State>>,
     /// Where the decoder has read to, so the filler knows how far ahead it is.
     read_pos: Arc<AtomicUsize>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
     total: u64,
     pos: u64,
+}
+
+impl Drop for ProgressiveTrack {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
 }
 
 impl ProgressiveTrack {
@@ -208,6 +215,7 @@ impl ProgressiveTrack {
         let track = Self {
             state: state.clone(),
             read_pos: Arc::new(AtomicUsize::new(0)),
+            cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             total,
             pos: 0,
         };
@@ -236,6 +244,7 @@ impl ProgressiveTrack {
                 fill_done: true,
             })),
             read_pos: Arc::new(AtomicUsize::new(0)),
+            cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             total,
             pos: 0,
         }
@@ -330,10 +339,21 @@ impl ProgressiveTrack {
 
         let state = self.state.clone();
         let read_pos = self.read_pos.clone();
+        let cancelled = self.cancelled.clone();
         let total = self.total;
         std::thread::Builder::new()
             .name("am-decrypt".into())
-            .spawn(move || fill(state, read_pos, total, prebuffer_end, progress, on_complete))
+            .spawn(move || {
+                fill(
+                    state,
+                    read_pos,
+                    cancelled,
+                    total,
+                    prebuffer_end,
+                    progress,
+                    on_complete,
+                )
+            })
             .map_err(|e| format!("spawn decrypt worker: {e}"))?;
         Ok(())
     }
@@ -590,6 +610,7 @@ impl Drop for FillGuard {
 fn fill(
     state: Arc<Mutex<State>>,
     read_pos: Arc<AtomicUsize>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
     total: u64,
     prebuffer_end: usize,
     progress: Option<BufferProgressCallback>,
@@ -601,6 +622,13 @@ fn fill(
     let mut stalled_since: Option<Instant> = None;
 
     loop {
+        if cancelled.load(Ordering::Acquire) {
+            if let Ok(mut s) = state.lock() {
+                s.cdm = None;
+                s.session = None;
+            }
+            return;
+        }
         let next = {
             let Ok(mut s) = state.lock() else { return };
             if s.error.is_some() {
@@ -633,6 +661,13 @@ fn fill(
         stalled_since = None;
 
         while sample_start > read_pos.load(Ordering::Relaxed) + LOOKAHEAD_BYTES {
+            if cancelled.load(Ordering::Acquire) {
+                if let Ok(mut s) = state.lock() {
+                    s.cdm = None;
+                    s.session = None;
+                }
+                return;
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
         if index.is_multiple_of(FILL_BATCH) {

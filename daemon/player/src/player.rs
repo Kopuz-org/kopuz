@@ -137,6 +137,11 @@ impl Player {
         self.engine.meter()
     }
 
+    /// Lock-free PCM tap for audio visualizers; see [`crate::spectrum`].
+    pub fn audio_spectrum(&self) -> std::sync::Arc<crate::spectrum::AudioSpectrum> {
+        self.engine.spectrum()
+    }
+
     /// Subscribe to the engine's event stream. Multiple subscribers are
     /// supported — each receives every event; a subscriber whose receiver is
     /// dropped is pruned on the next emit.
@@ -251,6 +256,7 @@ impl Player {
 
     pub fn stop(&mut self) {
         self.engine.send(Command::Stop { pause_device: true });
+        self.engine.send(Command::ClearNowPlaying);
         self.now_playing = None;
         self.metadata_token = None;
         self.incoming = None;
@@ -336,17 +342,35 @@ impl Player {
         self.engine.send(Command::PlayHere);
     }
 
+    /// The track the OS display shows: the audible one, switched at a crossfade or gapless boundary.
+    pub fn now_playing(&self) -> Option<&NowPlayingMeta> {
+        self.now_playing.as_ref()
+    }
+
+    /// Whether a target sink holds the output, the only kind that shows now-playing artwork itself.
+    pub fn on_target(&self) -> bool {
+        self.status().on_target()
+    }
+
+    /// Tell the output what is audible; see [`crate::engine::AudioSink::now_playing`].
+    pub fn set_now_playing(&self, info: crate::engine::NowPlaying) {
+        self.engine.send(Command::NowPlaying(info));
+    }
+
     /// Hold the chosen ALSA device's hardware path alone at each track's rate, or share it again.
     pub fn set_exclusive_output(&self, exclusive: bool) {
         self.engine.send(Command::SetExclusiveOutput(exclusive));
     }
 
-    pub fn update_metadata(&mut self, token: u64, meta: NowPlayingMeta) {
+    pub fn update_metadata(&mut self, token: u64, mut meta: NowPlayingMeta) {
         if let Some((_, incoming)) = self
             .incoming
             .as_mut()
             .filter(|(incoming, _)| *incoming == token)
         {
+            if meta.duration.is_zero() && !incoming.duration.is_zero() {
+                meta.duration = incoming.duration;
+            }
             *incoming = meta;
             return;
         }
@@ -354,8 +378,40 @@ impl Player {
             return;
         }
         // Artwork can arrive after the engine switches, so keep its duration untouched.
+        if meta.duration.is_zero()
+            && let Some(existing) = &self.now_playing
+            && !existing.duration.is_zero()
+        {
+            meta.duration = existing.duration;
+        }
         self.now_playing = Some(meta);
         self.update_now_playing_system();
+    }
+
+    /// Fill in a decoded duration when the track's listing had none.
+    pub fn set_duration(&mut self, token: u64, duration: Duration) {
+        if duration.is_zero() {
+            return;
+        }
+        if let Some((_, incoming)) = self
+            .incoming
+            .as_mut()
+            .filter(|(incoming, _)| *incoming == token)
+        {
+            if incoming.duration.is_zero() {
+                incoming.duration = duration;
+            }
+            return;
+        }
+        if self.metadata_token != Some(token) {
+            return;
+        }
+        if let Some(meta) = &mut self.now_playing
+            && meta.duration.is_zero()
+        {
+            meta.duration = duration;
+            self.update_now_playing_system();
+        }
     }
 
     /// Update stored artwork; `commit_now_playing` publishes it when the track is visible.

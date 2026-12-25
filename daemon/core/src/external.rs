@@ -65,6 +65,11 @@ pub trait ExternalPlayer: Send + Sync {
         Ok(())
     }
 
+    /// What the service would play after its current track, for autoplay to queue.
+    fn picks(&self) -> Vec<Track> {
+        Vec::new()
+    }
+
     /// Give up playback: the queue moved to something the engine plays.
     async fn stop(&self) -> Result<(), ApiError>;
 

@@ -8,8 +8,7 @@
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use sha2::Digest as _;
@@ -29,27 +28,55 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// A failed fetch is tried again on a later Japanese song, but no sooner than this.
 const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    LoadingLocal,
+    Downloading,
+}
+
 static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 static TOKENIZER: OnceLock<Tokenizer> = OnceLock::new();
-static PREPARING: AtomicBool = AtomicBool::new(false);
+static PHASE: Mutex<Phase> = Mutex::new(Phase::Idle);
+static PHASE_CHANGED: Condvar = Condvar::new();
 static LAST_FAILURE: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn set_phase(phase: Phase) {
+    *PHASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = phase;
+    PHASE_CHANGED.notify_all();
+}
 
 /// Where the dictionary is kept; until this is called no download is ever started.
 pub fn set_dictionary_dir(dir: PathBuf) {
+    let has_compiled = dir.join(COMPILED).is_file();
     if DIRECTORY.set(dir).is_err() {
         tracing::debug!("japanese dictionary directory was already set");
+        return;
+    }
+    // Warm a compiled dictionary already on disk so the first Japanese song reads kanji right away.
+    if has_compiled {
+        prepare();
     }
 }
 
-/// The line's reading once the dictionary is ready; `None` before then, which starts it getting ready.
+/// The line's reading once the dictionary is ready; `None` while a network download is still running.
 pub(super) fn read(text: &str) -> Option<String> {
-    match TOKENIZER.get() {
-        Some(tokenizer) => Some(read_with(tokenizer, text)),
-        None => {
-            prepare();
-            None
-        }
+    if let Some(tokenizer) = TOKENIZER.get() {
+        return Some(read_with(tokenizer, text));
     }
+    prepare();
+    let mut phase = PHASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    while *phase == Phase::LoadingLocal {
+        phase = PHASE_CHANGED
+            .wait(phase)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    drop(phase);
+    TOKENIZER.get().map(|tokenizer| read_with(tokenizer, text))
 }
 
 fn read_with(tokenizer: &Tokenizer, text: &str) -> String {
@@ -124,6 +151,9 @@ fn join(words: impl Iterator<Item = Word>) -> String {
 
 /// Start loading or fetching the dictionary on its own thread, unless that is already under way or failed lately.
 fn prepare() {
+    if TOKENIZER.get().is_some() {
+        return;
+    }
     let Some(dir) = DIRECTORY.get() else {
         return;
     };
@@ -131,9 +161,22 @@ fn prepare() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .is_some_and(|at| at.elapsed() < RETRY_AFTER);
-    if recently_failed || PREPARING.swap(true, Ordering::AcqRel) {
+    if recently_failed {
         return;
     }
+    let mut phase = PHASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *phase != Phase::Idle {
+        return;
+    }
+    *phase = if dir.join(COMPILED).is_file() {
+        Phase::LoadingLocal
+    } else {
+        Phase::Downloading
+    };
+    drop(phase);
+
     let dir = dir.clone();
     let spawned = std::thread::Builder::new()
         .name("kopuz-japanese-dictionary".into())
@@ -151,11 +194,11 @@ fn prepare() {
                         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
                 }
             }
-            PREPARING.store(false, Ordering::Release);
+            set_phase(Phase::Idle);
         });
     if let Err(error) = spawned {
         tracing::warn!(%error, "could not start loading the japanese dictionary");
-        PREPARING.store(false, Ordering::Release);
+        set_phase(Phase::Idle);
     }
 }
 
@@ -189,6 +232,7 @@ fn load_or_build(dir: &Path) -> Result<Tokenizer, DictionaryError> {
             }
         }
     }
+    set_phase(Phase::Downloading);
     tracing::info!(
         url = SOURCE_URL,
         "downloading the japanese dictionary for lyric readings"

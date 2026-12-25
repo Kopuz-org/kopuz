@@ -1,4 +1,5 @@
-//! The scrobbling and metadata accounts' credentials, which only the daemon ever holds.
+//! The scrobbling and metadata accounts' credentials, and the AirPlay pairings, which only
+//! the daemon ever holds.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -7,6 +8,8 @@ const MUSICBRAINZ_TOKEN: &str = "musicbrainz_token";
 const LIBREFM_SESSION_KEY: &str = "librefm_session_key";
 /// An integration plugin's answers are stored as `plugin/<id>/<field>`.
 const PLUGIN_PREFIX: &str = "plugin/";
+/// An AirPlay receiver's pairing is stored as `airplay/<receiver id>`.
+const AIRPLAY_PREFIX: &str = "airplay/";
 const HUB_ACCESS_TOKEN: &str = "hub/access_token";
 const HUB_REFRESH_TOKEN: &str = "hub/refresh_token";
 const HUB_ACCESS_EXPIRES_AT: &str = "hub/access_expires_at";
@@ -65,6 +68,9 @@ pub struct Credentials {
     /// Every answer an integration plugin was given, secret or not, by plugin id.
     /// None of it belongs in a settings file, since a secret may sit beside it.
     pub plugins: BTreeMap<String, PluginAnswers>,
+    /// The pairing with each AirPlay receiver that asked for a code, as `airplay::Credentials`
+    /// text, by receiver id.
+    pub airplay: BTreeMap<String, String>,
 }
 
 impl Credentials {
@@ -87,7 +93,12 @@ impl Credentials {
             account_key_user_id: take(HUB_ACCOUNT_KEY_USER_ID),
         };
         let mut plugins: BTreeMap<String, PluginAnswers> = BTreeMap::new();
+        let mut airplay = BTreeMap::new();
         for (key, value) in rows {
+            if let Some(receiver) = key.strip_prefix(AIRPLAY_PREFIX) {
+                airplay.insert(receiver.to_string(), value);
+                continue;
+            }
             let Some((id, field)) = key
                 .strip_prefix(PLUGIN_PREFIX)
                 .and_then(|rest| rest.split_once('/'))
@@ -104,6 +115,7 @@ impl Credentials {
             librefm_session_key,
             hub,
             plugins,
+            airplay,
         }
     }
 
@@ -154,6 +166,9 @@ impl Credentials {
             for (field, value) in answers {
                 rows.insert(format!("{PLUGIN_PREFIX}{id}/{field}"), value.clone());
             }
+        }
+        for (receiver, pairing) in &self.airplay {
+            rows.insert(format!("{AIRPLAY_PREFIX}{receiver}"), pairing.clone());
         }
         rows
     }
@@ -342,6 +357,44 @@ mod tests {
             rows.get("musicbrainz_token").map(String::as_str),
             Some("key")
         );
+    }
+
+    #[tokio::test]
+    async fn airplay_pairings_survive_a_reload_and_drop_with_their_receiver() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("creds.db")).await.expect("db");
+        let store = CredentialStore::load(&database).await.expect("load");
+        store
+            .update(|held| {
+                held.airplay
+                    .insert("AA:BB:CC:00:11:22".into(), "kitchen-pairing".into());
+                held.airplay
+                    .insert("7E:97:5C:5B:5C:2A".into(), "office-pairing".into());
+            })
+            .await
+            .expect("set");
+
+        let reloaded = CredentialStore::load(&database).await.expect("reload");
+        assert_eq!(reloaded.snapshot(), store.snapshot());
+        assert_eq!(
+            reloaded
+                .snapshot()
+                .airplay
+                .get("AA:BB:CC:00:11:22")
+                .map(String::as_str),
+            Some("kitchen-pairing")
+        );
+        assert!(reloaded.snapshot().plugins.is_empty());
+
+        store
+            .update(|held| {
+                held.airplay.remove("AA:BB:CC:00:11:22");
+            })
+            .await
+            .expect("forget");
+        let rows = database.integration_credentials().await.expect("rows");
+        assert!(!rows.contains_key("airplay/AA:BB:CC:00:11:22"), "{rows:?}");
+        assert!(rows.contains_key("airplay/7E:97:5C:5B:5C:2A"));
     }
 
     #[test]

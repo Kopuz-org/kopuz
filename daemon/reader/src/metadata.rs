@@ -237,7 +237,8 @@ pub fn extract_metadata(
         .map(|s| s.to_string());
 
     let sample_rate = properties.sample_rate().unwrap_or(0);
-    let duration_secs = properties.duration().as_secs().max(1);
+    let length = properties.duration();
+    let duration_secs = length.as_secs().max(1);
     let bitrate_kbps =
         (file_size.saturating_mul(8) / duration_secs / 1000).min(u16::MAX as u64) as u16;
 
@@ -258,8 +259,12 @@ pub fn extract_metadata(
         bitrate: bitrate_kbps,
         bit_depth: properties.bit_depth().unwrap_or(0),
         bpm: tag.and_then(tagged_bpm),
-        duration: properties.duration().as_secs()
-            + u64::from(properties.duration().subsec_nanos() > 0),
+        // Encoder padding leaves an MP3 slightly over its real length, so rounding up shows a second too many.
+        duration: if length.is_zero() {
+            0
+        } else {
+            (length.as_secs_f64().round() as u64).max(1)
+        },
         track_number: tag.and_then(|t| t.track()),
         disc_number: tag
             .and_then(|t| t.disk())
@@ -795,6 +800,28 @@ mod tests {
         let untagged =
             extract_metadata(None, &FileProperties::default(), Path::new("/m/a.flac"), 0);
         assert_eq!(untagged.bpm, None);
+    }
+
+    #[test]
+    fn a_length_is_rounded_to_the_nearest_second_but_never_down_to_nothing() {
+        let seconds = |millis: u64| {
+            let properties = FileProperties::new(
+                std::time::Duration::from_millis(millis),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            );
+            extract_metadata(None, &properties, Path::new("/m/a.mp3"), 0).duration
+        };
+        assert_eq!(seconds(0), 0);
+        assert_eq!(seconds(100), 1);
+        assert_eq!(seconds(180_000), 180);
+        assert_eq!(seconds(180_048), 180, "encoder padding adds no second");
+        assert_eq!(seconds(180_499), 180);
+        assert_eq!(seconds(180_500), 181);
     }
 
     /// A mono 16-bit PCM WAV with no tags.

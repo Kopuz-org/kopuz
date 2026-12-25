@@ -20,6 +20,7 @@ pub enum PlaybackEdit {
     VolumeScrollStep(f32),
     CrossfadeSeconds(u8),
     SmartCrossfade(bool),
+    SoftSwitch(bool),
     BackBehavior(BackBehavior),
     ChannelMode(ChannelMode),
     Equalizer(EqualizerSettings),
@@ -31,6 +32,7 @@ pub enum PlaybackEdit {
     StreamQuality(StreamQuality),
     AutoplayRadio(bool),
     SkipExplicit(bool),
+    SkipSponsors(bool),
     PauseWatchHistory(bool),
 }
 
@@ -381,6 +383,7 @@ impl Playback {
             PlaybackEdit::VolumeScrollStep(value) => self.volume_scroll_step = value,
             PlaybackEdit::CrossfadeSeconds(value) => self.crossfade_seconds = value,
             PlaybackEdit::SmartCrossfade(value) => self.smart_crossfade = value,
+            PlaybackEdit::SoftSwitch(value) => self.soft_switch = value,
             PlaybackEdit::BackBehavior(value) => self.back_behavior = value,
             PlaybackEdit::ChannelMode(value) => self.channel_mode = value,
             PlaybackEdit::Equalizer(value) => self.equalizer = value,
@@ -392,6 +395,7 @@ impl Playback {
             PlaybackEdit::StreamQuality(value) => self.stream_quality = value,
             PlaybackEdit::AutoplayRadio(value) => self.autoplay_radio = value,
             PlaybackEdit::SkipExplicit(value) => self.skip_explicit = value,
+            PlaybackEdit::SkipSponsors(value) => self.skip_sponsors = value,
             PlaybackEdit::PauseWatchHistory(value) => self.pause_watch_history = value,
         }
     }
@@ -563,6 +567,7 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Playback(PlaybackEdit::VolumeScrollStep(0.1)),
         SettingsEdit::Playback(PlaybackEdit::CrossfadeSeconds(6)),
         SettingsEdit::Playback(PlaybackEdit::SmartCrossfade(false)),
+        SettingsEdit::Playback(PlaybackEdit::SoftSwitch(true)),
         SettingsEdit::Playback(PlaybackEdit::BackBehavior(BackBehavior::AlwaysPrev)),
         SettingsEdit::Playback(PlaybackEdit::ChannelMode(ChannelMode::Mono)),
         SettingsEdit::Playback(PlaybackEdit::Equalizer(equalizer)),
@@ -578,6 +583,7 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Playback(PlaybackEdit::StreamQuality(StreamQuality::Low)),
         SettingsEdit::Playback(PlaybackEdit::AutoplayRadio(true)),
         SettingsEdit::Playback(PlaybackEdit::SkipExplicit(true)),
+        SettingsEdit::Playback(PlaybackEdit::SkipSponsors(true)),
         SettingsEdit::Playback(PlaybackEdit::PauseWatchHistory(true)),
         SettingsEdit::Ui(UiEdit::Theme("nord".into())),
         SettingsEdit::Ui(UiEdit::LiveThemePath("/tmp/palette.json".into())),

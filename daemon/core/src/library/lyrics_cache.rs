@@ -50,9 +50,12 @@ impl LibraryService {
         else {
             return;
         };
-        let fresh = upgrade_tried()
-            .lock()
-            .is_ok_and(|mut tried| tried.insert(cache_key.to_string()));
+        let fresh = upgrade_tried().lock().is_ok_and(|mut tried| {
+            if tried.len() >= 1024 {
+                tried.clear();
+            }
+            tried.insert(cache_key.to_string())
+        });
         if !fresh {
             return;
         }
