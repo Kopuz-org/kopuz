@@ -85,6 +85,14 @@
   "lyrics_depth_blur_strength": 80,
   "lyrics_offset_auto": true,
   "lyrics_offset_ms": 1000,
+  "lyrics_providers": [
+    "paxsenix",
+    "unison",
+    "netease",
+    "kugou",
+    "lrclib",
+    "genius"
+  ],
   "minimize_to_tray": false,
   "offline_cache_enabled": true,
   "offline_cache_max_bytes": 5000000000,
@@ -114,6 +122,15 @@
     "prevent_clipping": true
   },
   "romanize_lyrics": false,
+  "romanize_scripts": {
+    "arabic": true,
+    "chinese": true,
+    "cyrillic": true,
+    "greek": true,
+    "japanese": true,
+    "korean": true,
+    "other": true
+  },
   "prefer_word_synced_lyrics": false,
   "sample_rate_mode": "System",
   "scrobble_four_minute_rule": true,
