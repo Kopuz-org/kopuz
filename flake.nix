@@ -38,6 +38,8 @@
         );
     in
     {
+      hjemModules.kopuz-qt = import ./packaging/nix/hjem-qt.nix self;
+
       devShells = forAllSystems (
         system:
         let
@@ -62,6 +64,10 @@
         }
         // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           kopuz = pkgs.callPackage ./packaging/nix/kopuz.nix {
+            inherit craneLib gitRev;
+            inherit (self.packages.${system}) kopuzd;
+          };
+          kopuz-qt = pkgs.callPackage ./packaging/nix/kopuz-qt.nix {
             inherit craneLib gitRev;
             inherit (self.packages.${system}) kopuzd;
           };
