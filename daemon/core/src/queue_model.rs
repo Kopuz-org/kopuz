@@ -50,6 +50,10 @@ pub struct QueueModel {
     /// Pre-dealt permutation for the next shuffled repeat-queue round so
     /// read-only peeks on the last track never mutate live queue order.
     next_round: Option<Vec<usize>>,
+    /// Round owned by an active deferred wraparound transition; kept separate
+    /// from the invalidatable `next_round` prefetch cache so queue edits mid-fade
+    /// preserve the order already entered by the audible transition.
+    transition_round: Option<Vec<usize>>,
     current: usize,
     loop_mode: LoopMode,
     rounds: u64,
@@ -96,6 +100,23 @@ impl QueueModel {
 
     pub fn set_loop_mode(&mut self, mode: LoopMode) {
         self.loop_mode = mode;
+        if mode != LoopMode::Queue {
+            self.next_round = None;
+            self.transition_round = None;
+        }
+    }
+
+    /// Pin any pre-dealt wraparound round to the active deferred transition so
+    /// queue edits (such as appending tracks) do not discard it mid-fade.
+    pub fn lock_transition_round(&mut self) {
+        if self.next_round.is_some() {
+            self.transition_round = self.next_round.take();
+        }
+    }
+
+    /// Release any pinned wraparound round when a deferred transition is cancelled.
+    pub fn clear_transition_round(&mut self) {
+        self.transition_round = None;
     }
 
     /// Map a logical position to a physical index. Without shuffle, bounds
@@ -287,14 +308,27 @@ impl QueueModel {
         } else {
             self.items.len()
         };
+        let pinned = self.transition_round.take();
+        let wrap_round = pinned.or_else(|| {
+            (self.current + 1 >= queue_len)
+                .then(|| self.next_round.take())
+                .flatten()
+        });
         if self.shuffle
             && self.loop_mode == LoopMode::Queue
-            && self.current + 1 >= queue_len
             && queue_len >= 3
-            && self.next_round.is_some()
+            && let Some(round) = wrap_round
         {
             let target_phys = self.physical_index_of(position)?;
-            self.install_next_round();
+            let round = if round.len() == queue_len {
+                round
+            } else {
+                Self::repaired_order(&round, queue_len)
+            };
+            self.shuffle_order = round;
+            self.current = 0;
+            self.history.clear();
+            self.rounds += 1;
             let new_pos = self.shuffle_order.iter().position(|&p| p == target_phys)?;
             self.push_history_dedup();
             self.current = new_pos;
@@ -428,6 +462,9 @@ impl QueueModel {
             let q_len = self.items.len();
             let start_idx = q_len - count;
             self.shuffle_order.extend(start_idx..q_len);
+            if let Some(round) = self.transition_round.as_mut() {
+                round.extend(start_idx..q_len);
+            }
         }
     }
 
@@ -451,6 +488,9 @@ impl QueueModel {
             for offset in 0..count {
                 self.shuffle_order
                     .insert(insert_at + offset, start_idx + offset);
+            }
+            if let Some(round) = self.transition_round.as_mut() {
+                round.extend(start_idx..start_idx + count);
             }
             Self::shift_indices_at_or_after(&mut self.history, insert_at, count);
         } else {
@@ -490,6 +530,14 @@ impl QueueModel {
                 if *idx >= physical_insert {
                     *idx += count;
                 }
+            }
+            if let Some(round) = self.transition_round.as_mut() {
+                for idx in round.iter_mut() {
+                    if *idx >= physical_insert {
+                        *idx += count;
+                    }
+                }
+                round.extend(physical_insert..physical_insert + count);
             }
             for offset in 0..count {
                 self.shuffle_order
@@ -531,7 +579,14 @@ impl QueueModel {
             for idx in &mut self.shuffle_order {
                 *idx = remap[*idx];
             }
+            if let Some(round) = self.transition_round.as_mut() {
+                round.retain(|idx| !dropped.contains(idx));
+                for idx in round.iter_mut() {
+                    *idx = remap[*idx];
+                }
+            }
         } else {
+            self.transition_round = None;
             self.items.truncate(from);
             let len = self.items.len();
             self.shuffle_order.retain(|&idx| idx < len);
@@ -602,6 +657,7 @@ impl QueueModel {
     pub fn toggle_shuffle(&mut self) {
         self.shuffle = !self.shuffle;
         self.next_round = None;
+        self.transition_round = None;
         if self.shuffle {
             let physical_history = std::mem::take(&mut self.history);
             self.rebuild_shuffle_order();
@@ -630,6 +686,7 @@ impl QueueModel {
     pub fn rebuild_shuffle_order(&mut self) {
         use rand::seq::SliceRandom;
         self.next_round = None;
+        self.transition_round = None;
         let queue_len = self.items.len();
 
         if queue_len == 0 {
@@ -811,6 +868,14 @@ impl QueueModel {
                 *idx -= 1;
             }
         }
+        if let Some(round) = self.transition_round.as_mut() {
+            round.retain(|&idx| idx != physical);
+            for idx in round.iter_mut() {
+                if *idx > physical {
+                    *idx -= 1;
+                }
+            }
+        }
 
         self.history.retain(|&idx| idx != position);
         for idx in self.history.iter_mut() {
@@ -837,6 +902,7 @@ impl QueueModel {
         self.history.clear();
         self.shuffle_order.clear();
         self.next_round = None;
+        self.transition_round = None;
         self.current = 0;
     }
 
@@ -1444,5 +1510,41 @@ mod tests {
                 assert_eq!(before[*old], after[*new]);
             }
         }
+    }
+
+    #[test]
+    fn append_during_wraparound_transition_preserves_pinned_round() {
+        let mut m = QueueModel::default();
+        m.replace((0..4).map(track).collect());
+        m.set_shuffle(true);
+        m.set_loop_mode(LoopMode::Queue);
+        // Move to the tail of the shuffled round so peek deals a fresh next round.
+        m.jump_to_position(3);
+        let rounds_before = m.rounds();
+
+        let NextOutcome::Play(target_pos) = m.peek_next_where(|_| true) else {
+            panic!("expected wraparound target");
+        };
+        let target_key = m.track_at(target_pos).expect("target").id.uid();
+        m.lock_transition_round();
+
+        // Append a new track mid-fade; this clears `next_round` and moves the tail,
+        // but must preserve the pinned transition round.
+        m.add(vec![track(4)]);
+        assert_eq!(m.len(), 5);
+
+        let committed_pos = m
+            .commit_transition_to(target_pos)
+            .expect("commit transition");
+        assert_eq!(
+            m.rounds(),
+            rounds_before + 1,
+            "commit must install the pinned round rather than falling back to the old order"
+        );
+        assert_eq!(
+            m.track_at(committed_pos).expect("committed").id.uid(),
+            target_key
+        );
+        assert_eq!(m.shuffle_order().len(), 5);
     }
 }

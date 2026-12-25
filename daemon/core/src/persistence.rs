@@ -6,7 +6,7 @@ use async_trait::async_trait;
 pub trait QueueStore: Send + Sync {
     /// The queue `source` was left with, empty when it has none; an error is a queue that could not be read.
     async fn load(&self, source: &config::Source) -> Result<db::QueueSnapshot, db::DbError>;
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot);
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool;
     /// Drop the queue stored for `source`.
     async fn forget(&self, source: &config::Source);
     /// The [`queue_fingerprint`] of what `source`'s server last accepted from this install.
@@ -91,9 +91,9 @@ impl QueueStore for DbQueueStore {
         }
     }
 
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) {
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool {
         if source.as_str().starts_with("removable:") {
-            return;
+            return true;
         }
         // Held across the write, so two saves never interleave their rows.
         let mut written = self.written.lock().await;
@@ -117,11 +117,13 @@ impl QueueStore for DbQueueStore {
                     snapshot.shuffle_order,
                     snapshot.stations,
                 ));
+                true
             }
-            Ok(()) => {}
+            Ok(()) => true,
             Err(error) => {
                 *written = None;
                 tracing::warn!(%error, "queue snapshot save failed");
+                false
             }
         }
     }

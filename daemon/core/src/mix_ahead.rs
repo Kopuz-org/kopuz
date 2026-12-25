@@ -62,6 +62,10 @@ struct Inner {
     fetcher: Arc<dyn Fetch>,
     /// Published copies on disk, keyed by item_id, so `path()` avoids sync fs I/O on the actor loop.
     files: Mutex<HashMap<String, PathBuf>>,
+    /// Live set of retained file stems; read under `fs_lock` so older sweeps never delete newer copies.
+    kept: Mutex<HashSet<String>>,
+    /// Serializes `publish` and `sweep` off the actor thread.
+    fs_lock: Mutex<()>,
     /// The one download or wait in flight, and the song it is for. It stays
     /// after it ends, so a song that failed is not tried again.
     task: Mutex<Slot>,
@@ -82,6 +86,8 @@ impl Default for MixAhead {
                 runtime: None,
                 fetcher: Arc::new(StreamFetch),
                 files: Mutex::default(),
+                kept: Mutex::default(),
+                fs_lock: Mutex::default(),
                 task: Mutex::default(),
                 playing: Mutex::default(),
             }),
@@ -103,6 +109,8 @@ impl MixAhead {
                 runtime: Handle::try_current().ok(),
                 fetcher,
                 files: Mutex::default(),
+                kept: Mutex::default(),
+                fs_lock: Mutex::default(),
                 task: Mutex::default(),
                 playing: Mutex::default(),
             }),
@@ -121,6 +129,16 @@ impl MixAhead {
             .cloned()
     }
 
+    /// Remove `item_id` from the in-memory index when its copy can no longer be opened
+    /// so subsequent captures or prefetches can replace it.
+    pub fn invalidate(&self, item_id: &str) {
+        self.inner
+            .files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(item_id);
+    }
+
     /// Delete every copy but these songs', and stop a download for any other.
     pub fn keep(&self, item_ids: &[&str]) {
         let Some(dir) = self.inner.dir.clone() else {
@@ -135,6 +153,15 @@ impl MixAhead {
                 *slot = None;
             }
         }
+        let stems: HashSet<String> = item_ids.iter().map(|item_id| stem(item_id)).collect();
+        {
+            let mut kept = self
+                .inner
+                .kept
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *kept = stems;
+        }
         {
             let mut files = self
                 .inner
@@ -144,11 +171,22 @@ impl MixAhead {
             files.retain(|id, _| item_ids.contains(&id.as_str()));
         }
 
-        let stems: HashSet<String> = item_ids.iter().map(|item_id| stem(item_id)).collect();
+        let inner = Arc::clone(&self.inner);
+        let run_sweep = move || {
+            let _fs = inner.fs_lock.lock().unwrap_or_else(PoisonError::into_inner);
+            // Always read the live retained set under `fs_lock` so an older
+            // sweep cannot delete a copy retained or published by a later `keep`.
+            let live_kept = inner
+                .kept
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            sweep(&dir, &live_kept);
+        };
         if let Some(runtime) = self.inner.runtime.as_ref() {
-            runtime.spawn_blocking(move || sweep(&dir, &stems));
+            runtime.spawn_blocking(run_sweep);
         } else {
-            sweep(&dir, &stems);
+            run_sweep();
         }
     }
 
@@ -264,17 +302,35 @@ async fn keep_copy(
     let content_type = captured.content_type.unwrap_or_default();
     let extension = crate::downloads::content_type_to_ext(&content_type).unwrap_or("bin");
     let stem = stem(&item_id);
-    let written =
-        tokio::task::spawn_blocking(move || publish(&dir, &stem, extension, &captured.bytes)).await;
-    match written {
-        Ok(Ok(path)) => {
-            inner
-                .files
+    let inner_pub = Arc::clone(&inner);
+    let item_id_pub = item_id.clone();
+    let written = tokio::task::spawn_blocking(move || {
+        let _fs = inner_pub
+            .fs_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let still_wanted = {
+            let kept = inner_pub
+                .kept
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(item_id, path);
-            ready();
+                .unwrap_or_else(PoisonError::into_inner);
+            kept.is_empty() || kept.contains(&stem)
+        };
+        if !still_wanted {
+            return Ok(None);
         }
+        let path = publish(&dir, &stem, extension, &captured.bytes)?;
+        inner_pub
+            .files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(item_id_pub, path.clone());
+        Ok::<Option<PathBuf>, std::io::Error>(Some(path))
+    })
+    .await;
+    match written {
+        Ok(Ok(Some(_))) => ready(),
+        Ok(Ok(None)) => {}
         Ok(Err(error)) => tracing::warn!(%error, "keeping a song fetched ahead failed"),
         Err(error) => tracing::warn!(%error, "keeping a song fetched ahead failed"),
     }
@@ -524,5 +580,32 @@ mod tests {
         cache.store("ytm-a", "yt", captured).await.expect("store");
 
         called(&mut rx).await;
+    }
+
+    #[tokio::test]
+    async fn invalidate_clears_index_and_late_keep_preserves_retained_copy() {
+        let dir = tempfile::tempdir().expect("dir");
+        let ahead = MixAhead::open(dir.path().to_path_buf());
+        ahead.keep(&["track-a", "track-c"]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = ahead
+            .capture(
+                "track-c",
+                Box::new(move || {
+                    let _ = tx.send(());
+                }),
+            )
+            .expect("capture sink");
+        sink(Captured {
+            bytes: b"audio-c".to_vec(),
+            content_type: Some("audio/mpeg".into()),
+        });
+        called(&mut rx).await;
+
+        let path = ahead.path("track-c").expect("indexed copy");
+        assert!(path.exists());
+
+        ahead.invalidate("track-c");
+        assert!(ahead.path("track-c").is_none());
     }
 }
