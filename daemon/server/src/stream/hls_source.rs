@@ -6,23 +6,30 @@
 //! init segment (`#EXT-X-MAP`) followed by media fragments — concatenating them
 //! in order yields a single valid fMP4 byte stream the `isomp4` reader decodes.
 //!
-//! This downloads the playlist and all its segments synchronously and returns
-//! the assembled bytes. It's blocking (built for the player's `spawn_blocking`
-//! decode thread, beside `range_source`) and trades a short up-front download
-//! for dead-simple, fully-seekable in-memory playback.
+//! This downloads the playlist and fetches its segments with bounded
+//! concurrency, per-segment retry with backoff, and cancellation support,
+//! returning the assembled bytes in segment order.
 
 use std::io::{Error, ErrorKind, Result};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Upper bound on the assembled stream size. A single track's AAC stream is a
 /// few tens of MiB; this 1 GiB cap guards against a malformed/malicious
 /// playlist driving unbounded in-memory growth.
 const MAX_TOTAL_BYTES: usize = 1024 * 1024 * 1024;
+const MAX_CONCURRENT_SEGMENTS: usize = 6;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const RETRY_BACKOFFS: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(600)];
+const CANCEL_POLL_STEP: Duration = Duration::from_millis(25);
 
 /// A client that fails to build is no reason to fetch unguarded.
 fn client(guard: Option<utils::http::Guard>) -> Result<reqwest::blocking::Client> {
     utils::http::guarded_blocking_builder(guard)
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|e| Error::other(format!("HLS client: {e}")))
 }
@@ -35,6 +42,21 @@ pub fn assemble(
     user_agent: Option<&str>,
     guard: Option<utils::http::Guard>,
 ) -> Result<Vec<u8>> {
+    let cancel = AtomicBool::new(false);
+    assemble_cancellable(playlist_url, user_agent, guard, &cancel)
+}
+
+/// Same as [`assemble`], aborting promptly if `cancel` becomes `true`.
+pub fn assemble_cancellable(
+    playlist_url: &str,
+    user_agent: Option<&str>,
+    guard: Option<utils::http::Guard>,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
+    }
+
     let http = client(guard.clone())?;
 
     let mut playlist_req = http.get(playlist_url);
@@ -45,7 +67,11 @@ pub fn assemble(
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.text())
-        .map_err(|e| Error::other(format!("HLS playlist fetch: {e}")))?;
+        .map_err(|e| Error::other(format!("HLS playlist fetch: {}", e.without_url())))?;
+
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
+    }
 
     let segments = parse_segment_urls(&playlist, playlist_url);
     if segments.is_empty() {
@@ -55,26 +81,101 @@ pub fn assemble(
         ));
     }
 
-    let mut out = Vec::new();
-    for url in segments {
-        let off_reach = guard.as_ref().is_some_and(|guard| {
-            !reqwest::Url::parse(&url).is_ok_and(|url| utils::http::within(guard.as_ref(), &url))
-        });
-        if off_reach {
+    if let Some(guard) = &guard {
+        for url in &segments {
+            let allowed = reqwest::Url::parse(url)
+                .is_ok_and(|parsed| utils::http::within(guard.as_ref(), &parsed));
+            if !allowed {
+                return Err(Error::new(
+                    ErrorKind::PermissionDenied,
+                    "an HLS segment is on a host its plugin may not reach",
+                ));
+            }
+        }
+    }
+
+    let count = segments.len();
+    let workers = count.min(MAX_CONCURRENT_SEGMENTS);
+    let next_idx = AtomicUsize::new(0);
+    let total_bytes = AtomicUsize::new(0);
+    let abort = AtomicBool::new(false);
+    let slots: Mutex<Vec<Option<Vec<u8>>>> = Mutex::new(vec![None; count]);
+    let first_error: Mutex<Option<Error>> = Mutex::new(None);
+
+    let record_error = |err: Error| {
+        abort.store(true, Ordering::Release);
+        let mut slot = first_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.is_none() {
+            *slot = Some(err);
+        }
+    };
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    if abort.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
+                        return;
+                    }
+                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if idx >= count {
+                        return;
+                    }
+                    match fetch_segment_with_retry(
+                        &http,
+                        &segments[idx],
+                        user_agent,
+                        &abort,
+                        cancel,
+                    ) {
+                        Ok(bytes) => {
+                            let prev = total_bytes.fetch_add(bytes.len(), Ordering::AcqRel);
+                            if prev.saturating_add(bytes.len()) > MAX_TOTAL_BYTES {
+                                record_error(Error::new(
+                                    ErrorKind::InvalidData,
+                                    "HLS stream exceeds maximum allowed size",
+                                ));
+                                return;
+                            }
+                            let mut guard = slots
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            guard[idx] = Some(bytes);
+                        }
+                        Err(err) => {
+                            record_error(err);
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    if let Some(err) = first_error
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        return Err(err);
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
+    }
+
+    let parts = slots
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let capacity = total_bytes.load(Ordering::Acquire).min(MAX_TOTAL_BYTES);
+    let mut out = Vec::with_capacity(capacity);
+    for part in parts {
+        let Some(bytes) = part else {
             return Err(Error::new(
-                ErrorKind::PermissionDenied,
-                "an HLS segment is on a host its plugin may not reach",
+                ErrorKind::UnexpectedEof,
+                "HLS segment missing after download",
             ));
-        }
-        let mut seg_req = http.get(&url);
-        if let Some(ua) = user_agent {
-            seg_req = seg_req.header("User-Agent", ua);
-        }
-        let bytes = seg_req
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes())
-            .map_err(|e| Error::other(format!("HLS segment fetch: {e}")))?;
+        };
         if out.len().saturating_add(bytes.len()) > MAX_TOTAL_BYTES {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -84,6 +185,75 @@ pub fn assemble(
         out.extend_from_slice(&bytes);
     }
     Ok(out)
+}
+
+fn fetch_segment_with_retry(
+    http: &reqwest::blocking::Client,
+    url: &str,
+    user_agent: Option<&str>,
+    abort: &AtomicBool,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>> {
+    let mut attempt = 0usize;
+    loop {
+        if abort.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
+            return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
+        }
+        let mut req = http.get(url);
+        if let Some(ua) = user_agent {
+            req = req.header("User-Agent", ua);
+        }
+        let result = req
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(|r| r.bytes());
+        match result {
+            Ok(bytes) => return Ok(bytes.to_vec()),
+            Err(err) => {
+                let retryable = is_retryable(&err);
+                if retryable && attempt < RETRY_BACKOFFS.len() {
+                    let delay = RETRY_BACKOFFS[attempt];
+                    attempt += 1;
+                    tracing::debug!(
+                        attempt,
+                        ?delay,
+                        error = %err.without_url(),
+                        "retrying HLS segment"
+                    );
+                    if !sleep_cancellable(delay, abort, cancel) {
+                        return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
+                    }
+                    continue;
+                }
+                return Err(Error::other(format!(
+                    "HLS segment fetch: {}",
+                    err.without_url()
+                )));
+            }
+        }
+    }
+}
+
+fn is_retryable(err: &reqwest::Error) -> bool {
+    match err.status() {
+        Some(status) => {
+            status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+        }
+        None => err.is_timeout() || err.is_connect() || err.is_request() || err.is_body(),
+    }
+}
+
+fn sleep_cancellable(delay: Duration, abort: &AtomicBool, cancel: &AtomicBool) -> bool {
+    let mut remaining = delay;
+    while !remaining.is_zero() {
+        if abort.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
+            return false;
+        }
+        let step = remaining.min(CANCEL_POLL_STEP);
+        std::thread::sleep(step);
+        remaining = remaining.saturating_sub(step);
+    }
+    !(abort.load(Ordering::Acquire) || cancel.load(Ordering::Acquire))
 }
 
 /// Extract the ordered list of absolute segment URLs from a media playlist: the
@@ -129,6 +299,9 @@ fn resolve_url(base: &str, reference: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
 
     #[test]
     fn parses_map_and_segments_in_order() {
@@ -174,5 +347,76 @@ mod tests {
             resolve_url("https://host.com?token=z", "seg.mp4"),
             "https://host.com/seg.mp4"
         );
+    }
+
+    fn read_path(stream: &std::net::TcpStream) -> String {
+        let mut reader = BufReader::new(stream);
+        let mut first = String::new();
+        let _ = reader.read_line(&mut first);
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+        }
+        first.split_whitespace().nth(1).unwrap_or("/").to_string()
+    }
+
+    #[test]
+    fn concurrent_segments_preserve_order_and_retry_transient_failures() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let seg1_attempts = Arc::new(AtomicUsize::new(0));
+        let seg1_attempts_srv = seg1_attempts.clone();
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let seg1_attempts = seg1_attempts_srv.clone();
+                std::thread::spawn(move || {
+                    let mut stream = stream;
+                    let path = read_path(&stream);
+                    let (status, body): (&str, Vec<u8>) = match path.as_str() {
+                        "/playlist.m3u8" => (
+                            "200 OK",
+                            b"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\nseg0.mp4\nseg1.mp4\nseg2.mp4\n"
+                                .to_vec(),
+                        ),
+                        "/init.mp4" => {
+                            std::thread::sleep(Duration::from_millis(40));
+                            ("200 OK", b"[INIT]".to_vec())
+                        }
+                        "/seg0.mp4" => ("200 OK", b"[SEG0]".to_vec()),
+                        "/seg1.mp4" => {
+                            if seg1_attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                                ("503 Service Unavailable", b"retry".to_vec())
+                            } else {
+                                ("200 OK", b"[SEG1]".to_vec())
+                            }
+                        }
+                        "/seg2.mp4" => ("200 OK", b"[SEG2]".to_vec()),
+                        _ => ("404 Not Found", Vec::new()),
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(&body);
+                });
+            }
+        });
+
+        let bytes = assemble(&format!("http://{addr}/playlist.m3u8"), None, None)
+            .expect("HLS assemble succeeds with retry");
+        assert_eq!(bytes, b"[INIT][SEG0][SEG1][SEG2]");
+        assert_eq!(seg1_attempts.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn cancellation_aborts_hls_assembly() {
+        let cancel = AtomicBool::new(true);
+        let err = assemble_cancellable("http://127.0.0.1:1/playlist.m3u8", None, None, &cancel)
+            .expect_err("cancelled");
+        assert_eq!(err.kind(), ErrorKind::Interrupted);
     }
 }

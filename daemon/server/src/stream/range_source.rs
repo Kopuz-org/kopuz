@@ -37,6 +37,8 @@ struct Fill {
     cursor: usize,
     /// A chunk a reader asked for whose fetch failed, for that reader to hear.
     failed: Option<(usize, ErrorKind, String)>,
+    /// Terminal error if the fill thread fails to spawn or terminates unexpectedly.
+    fatal: Option<(ErrorKind, String)>,
     background_failures: u32,
     retry_at: Option<Instant>,
     closed: bool,
@@ -66,6 +68,15 @@ enum Step {
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Fill> {
         self.fill.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_fatal(&self, kind: ErrorKind, message: String) {
+        let mut fill = self.lock();
+        if fill.fatal.is_none() {
+            fill.fatal = Some((kind, message));
+        }
+        fill.closed = true;
+        self.changed.notify_all();
     }
 
     fn next_step(&self) -> Step {
@@ -292,11 +303,36 @@ impl RangeStreamSource {
             .spawn(move || run_fill(shared, job, total_size));
         if let Err(error) = spawned {
             tracing::warn!(%error, "the range fill thread failed to start");
+            self.shared.set_fatal(
+                error.kind(),
+                format!("range fill thread failed to start: {error}"),
+            );
+        }
+    }
+}
+
+/// Ensures blocked readers wake with a terminal error if the fill thread panics.
+struct FillGuard {
+    shared: Arc<Shared>,
+    finished: bool,
+}
+
+impl Drop for FillGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.shared.set_fatal(
+                ErrorKind::Other,
+                "range fill thread terminated unexpectedly".to_string(),
+            );
         }
     }
 }
 
 fn run_fill(shared: Arc<Shared>, job: FillJob, total_size: u64) {
+    let mut guard = FillGuard {
+        shared: shared.clone(),
+        finished: false,
+    };
     let FillJob {
         client,
         url,
@@ -306,7 +342,10 @@ fn run_fill(shared: Arc<Shared>, job: FillJob, total_size: u64) {
     } = job;
     loop {
         match shared.next_step() {
-            Step::Closed => return,
+            Step::Closed => {
+                guard.finished = true;
+                return;
+            }
             Step::Complete => break,
             Step::Fetch { chunk, demanded } => {
                 let start = chunk as u64 * CHUNK as u64;
@@ -319,6 +358,7 @@ fn run_fill(shared: Arc<Shared>, job: FillJob, total_size: u64) {
             }
         }
     }
+    guard.finished = true;
     let Some(complete) = complete else {
         return;
     };
@@ -453,6 +493,9 @@ impl Read for RangeStreamSource {
                 && failed == chunk
             {
                 return Err(IoError::new(kind, message));
+            }
+            if let Some((kind, message)) = &fill.fatal {
+                return Err(IoError::new(*kind, message.clone()));
             }
             if fill.in_flight != Some(chunk) && fill.demand != Some(chunk) {
                 fill.demand = Some(chunk);
@@ -698,5 +741,49 @@ mod tests {
             captured.recv_timeout(Duration::from_secs(2)).is_err(),
             "a skipped track is not kept"
         );
+    }
+
+    #[test]
+    fn reader_wakes_with_error_if_fill_thread_panics() {
+        let shared = Arc::new(Shared {
+            fill: Mutex::new(Fill {
+                data: vec![0; 1024],
+                have: vec![false],
+                missing: 1,
+                ..Fill::default()
+            }),
+            changed: Condvar::new(),
+        });
+        let client = utils::http::blocking_builder().build().expect("client");
+        let mut source = RangeStreamSource {
+            shared: shared.clone(),
+            total_size: 1024,
+            pos: 0,
+            url: "http://127.0.0.1:1/unused".to_string(),
+            client,
+            pending: Mutex::new(None),
+        };
+
+        let (tx, rx) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut buf = [0u8; 64];
+            let _ = tx.send(source.read(&mut buf));
+        });
+
+        std::thread::sleep(Duration::from_millis(20));
+        let panicker = std::thread::spawn(move || {
+            let _guard = FillGuard {
+                shared,
+                finished: false,
+            };
+            panic!("simulated fill panic");
+        });
+        assert!(panicker.join().is_err());
+
+        let result = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("read must not wait forever after fill panic");
+        reader.join().expect("join reader");
+        assert!(result.is_err());
     }
 }
