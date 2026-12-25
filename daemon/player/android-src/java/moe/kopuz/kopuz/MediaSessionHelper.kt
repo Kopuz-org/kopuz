@@ -83,9 +83,10 @@ object MediaSessionHelper {
                 "dispatch",
                 Context::class.java,
                 String::class.java,
-                Function0::class.java,
+                kotlin.jvm.functions.Function0::class.java,
             )
-            method.invoke(instance, ctx, action, { Unit })
+            val noop: () -> Unit = {}
+            method.invoke(instance, ctx, action, noop)
         } catch (_: Throwable) {
             // Host app dispatcher unavailable.
         }
