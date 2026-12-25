@@ -94,7 +94,7 @@ async fn get(
     query: &[(&str, &str)],
     reach: &ProviderReach,
 ) -> Option<serde_json::Value> {
-    let response = utils::http::client()
+    let response = super::shared_http()
         .get(url)
         .query(query)
         .header("User-Agent", USER_AGENT)
@@ -107,6 +107,9 @@ async fn get(
             reach.unreachable();
         })
         .ok()?;
+    if !super::check_provider_status(response.status(), reach) {
+        return None;
+    }
     let value = response
         .json::<serde_json::Value>()
         .await

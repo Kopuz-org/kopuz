@@ -5,6 +5,7 @@ use percent_encoding::NON_ALPHANUMERIC;
 use serde::Deserialize;
 use std::collections::{HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 mod apple_music;
@@ -16,7 +17,7 @@ pub mod romanize;
 mod server;
 
 pub use cache::prime;
-use cache::{LyricsInflightGuard, lyrics_cache, remember_lyrics, try_begin_lyrics_fetch};
+use cache::{InflightEntry, begin_or_join_lyrics_fetch, lyrics_cache, remember_lyrics};
 use local::fetch_local_lrc;
 use lrc::{extract_line_timestamps, parse_enhanced_words, parse_lrc};
 pub use request::{AppleMusicLyricsAuth, LyricsRequest, LyricsServerAuth};
@@ -25,8 +26,27 @@ pub use utils::lyrics::{LyricChunk, LyricLine, Lyrics};
 
 const LRCLIB_TIMEOUT: Duration = Duration::from_secs(5);
 const SERVER_LYRICS_TIMEOUT: Duration = Duration::from_secs(5);
-const LYRICS_INFLIGHT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const LYRICS_INFLIGHT_WAIT_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn shared_http() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        utils::http::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_else(|_| utils::http::client())
+    })
+}
+
+/// Treat HTTP 429 / 5xx responses as transient provider failures so they do not
+/// poison the negative-miss cache.
+fn check_provider_status(status: reqwest::StatusCode, reach: &ProviderReach) -> bool {
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        reach.unreachable();
+        return false;
+    }
+    status.is_success()
+}
 
 /// Whether every provider in a run got as far as an answer.
 ///
@@ -73,6 +93,12 @@ use paxsenix::fetch_from_paxsenix_apple_music;
 
 #[derive(Debug, Deserialize)]
 struct LrcLibResponse {
+    #[serde(default, rename = "trackName")]
+    track_name: Option<String>,
+    #[serde(default, rename = "artistName")]
+    artist_name: Option<String>,
+    #[serde(default)]
+    duration: Option<f64>,
     #[serde(rename = "syncedLyrics")]
     synced_lyrics: Option<String>,
     #[serde(rename = "plainLyrics")]
@@ -194,23 +220,6 @@ fn is_lrc_tag(inner: &str, square: bool) -> bool {
 /// the concurrent Apple Music, NetEase and LRCLIB fallbacks.
 #[tracing::instrument(name = "lyrics.fetch", skip_all, fields(artist = %request.artist, title = %request.title))]
 pub async fn fetch_lyrics_for_request(request: &LyricsRequest) -> LyricsFetch {
-    let reach = ProviderReach::default();
-    let lyrics = fetch_lyrics_with_progress(request, true, &reach, |_| {}).await;
-    LyricsFetch {
-        conclusive: lyrics.is_some() || reach.every_provider_answered(),
-        lyrics,
-    }
-}
-
-async fn fetch_lyrics_with_progress<F>(
-    request: &LyricsRequest,
-    allow_lrclib: bool,
-    reach: &ProviderReach,
-    mut on_progress: F,
-) -> Option<Lyrics>
-where
-    F: FnMut(Lyrics),
-{
     let cache_key = request.cache_key();
     let artist = request.artist.as_str();
     let title = request.title.as_str();
@@ -254,70 +263,58 @@ where
             cache_key_hash,
             lyrics_kind(cached.as_ref())
         );
-        return cached;
+        return LyricsFetch {
+            lyrics: cached,
+            conclusive: true,
+        };
     }
 
-    let _inflight_guard = if try_begin_lyrics_fetch(&cache_key) {
-        lyrics_debug!("inflight acquired key_hash={}", cache_key_hash);
-        Some(LyricsInflightGuard {
-            key: cache_key.clone(),
-        })
-    } else {
-        lyrics_debug!(
-            "inflight wait key_hash={} timeout_ms={}",
-            cache_key_hash,
-            LYRICS_INFLIGHT_WAIT_TIMEOUT.as_millis()
-        );
-        let wait_start = Instant::now();
-        while wait_start.elapsed() < LYRICS_INFLIGHT_WAIT_TIMEOUT {
-            tokio::time::sleep(LYRICS_INFLIGHT_POLL_INTERVAL).await;
-            if let Some(cached) = lyrics_cache()
-                .lock()
-                .ok()
-                .and_then(|mut cache| cache.get_cloned(&cache_key))
-            {
-                lyrics_debug!(
-                    "inflight resolved from cache key_hash={} elapsed_ms={} kind={}",
-                    cache_key_hash,
-                    wait_start.elapsed().as_millis(),
-                    lyrics_kind(cached.as_ref())
-                );
-                return cached;
-            }
+    let inflight_guard = match begin_or_join_lyrics_fetch(&cache_key) {
+        InflightEntry::Leader(guard) => {
+            lyrics_debug!("inflight acquired key_hash={}", cache_key_hash);
+            guard
         }
-
-        if try_begin_lyrics_fetch(&cache_key) {
+        InflightEntry::Waiter(slot) => {
             lyrics_debug!(
-                "inflight timed out, acquired retry key_hash={} waited_ms={}",
+                "inflight wait key_hash={} timeout_ms={}",
                 cache_key_hash,
-                wait_start.elapsed().as_millis()
+                LYRICS_INFLIGHT_WAIT_TIMEOUT.as_millis()
             );
-            Some(LyricsInflightGuard {
-                key: cache_key.clone(),
-            })
-        } else {
-            if let Some(cached) = lyrics_cache()
-                .lock()
-                .ok()
-                .and_then(|mut cache| cache.get_cloned(&cache_key))
-            {
+            if let Some(result) = slot.wait(LYRICS_INFLIGHT_WAIT_TIMEOUT).await {
                 lyrics_debug!(
-                    "inflight final cache hit key_hash={} kind={}",
+                    "inflight resolved key_hash={} elapsed_ms={} kind={} conclusive={}",
                     cache_key_hash,
-                    lyrics_kind(cached.as_ref())
+                    total_start.elapsed().as_millis(),
+                    lyrics_kind(result.lyrics.as_ref()),
+                    result.conclusive
                 );
-                return cached;
+                return result;
             }
-            lyrics_debug!(
-                "inflight unresolved key_hash={} waited_ms={}",
-                cache_key_hash,
-                wait_start.elapsed().as_millis()
-            );
-            reach.unreachable();
-            return None;
+            match begin_or_join_lyrics_fetch(&cache_key) {
+                InflightEntry::Leader(guard) => {
+                    lyrics_debug!(
+                        "inflight timed out, acquired retry key_hash={} waited_ms={}",
+                        cache_key_hash,
+                        total_start.elapsed().as_millis()
+                    );
+                    guard
+                }
+                InflightEntry::Waiter(_) => {
+                    lyrics_debug!(
+                        "inflight unresolved key_hash={} waited_ms={}",
+                        cache_key_hash,
+                        total_start.elapsed().as_millis()
+                    );
+                    return LyricsFetch {
+                        lyrics: None,
+                        conclusive: false,
+                    };
+                }
+            }
         }
     };
 
+    let reach = ProviderReach::default();
     let is_server = is_remote_track(track_path);
     let mut fallback: Option<Lyrics> = None;
 
@@ -339,6 +336,7 @@ where
         if let Some(lyrics) = local {
             if has_word_timestamps(&lyrics) {
                 remember_lyrics(&cache_key, &Some(lyrics.clone()));
+                inflight_guard.finish(Some(lyrics.clone()), true);
                 tracing::info!(
                     target: "kopuz::lyrics",
                     "selected key_hash={} source=local_lrc kind={} total_ms={}",
@@ -352,7 +350,10 @@ where
                     lyrics_kind(Some(&lyrics)),
                     total_start.elapsed().as_millis()
                 );
-                return Some(lyrics);
+                return LyricsFetch {
+                    lyrics: Some(lyrics),
+                    conclusive: true,
+                };
             }
             fallback = Some(lyrics);
         }
@@ -360,6 +361,7 @@ where
 
     if prefer_local && !is_server {
         remember_lyrics(&cache_key, &fallback);
+        inflight_guard.finish(fallback.clone(), true);
         tracing::info!(
             target: "kopuz::lyrics",
             "selected key_hash={} source=prefer_local kind={} total_ms={}",
@@ -373,7 +375,10 @@ where
             lyrics_kind(fallback.as_ref()),
             total_start.elapsed().as_millis()
         );
-        return fallback;
+        return LyricsFetch {
+            lyrics: fallback,
+            conclusive: true,
+        };
     }
 
     if let Some(server_url) = server_url {
@@ -382,7 +387,8 @@ where
                 (extract_server_id(track_path, "jellyfin:"), server_token)
             {
                 let started = Instant::now();
-                let server_lyrics = fetch_jellyfin_lyrics(&item_id, server_url, token, reach).await;
+                let server_lyrics =
+                    fetch_jellyfin_lyrics(&item_id, server_url, token, &reach).await;
                 tracing::info!(
                     target: "kopuz::lyrics",
                     "server_jellyfin key_hash={} elapsed_ms={} kind={}",
@@ -398,6 +404,7 @@ where
                 if let Some(lyrics) = server_lyrics {
                     if has_word_timestamps(&lyrics) {
                         remember_lyrics(&cache_key, &Some(lyrics.clone()));
+                        inflight_guard.finish(Some(lyrics.clone()), true);
                         tracing::info!(
                             target: "kopuz::lyrics",
                             "selected key_hash={} source=jellyfin kind={} total_ms={}",
@@ -411,7 +418,10 @@ where
                             lyrics_kind(Some(&lyrics)),
                             total_start.elapsed().as_millis()
                         );
-                        return Some(lyrics);
+                        return LyricsFetch {
+                            lyrics: Some(lyrics),
+                            conclusive: true,
+                        };
                     }
                     fallback.get_or_insert(lyrics);
                 }
@@ -429,7 +439,7 @@ where
             ) {
                 let started = Instant::now();
                 let server_lyrics = fetch_subsonic_lyrics(
-                    &song_id, server_url, username, password, artist, title, reach,
+                    &song_id, server_url, username, password, artist, title, &reach,
                 )
                 .await;
                 tracing::info!(
@@ -447,6 +457,7 @@ where
                 if let Some(lyrics) = server_lyrics {
                     if has_word_timestamps(&lyrics) {
                         remember_lyrics(&cache_key, &Some(lyrics.clone()));
+                        inflight_guard.finish(Some(lyrics.clone()), true);
                         tracing::info!(
                             target: "kopuz::lyrics",
                             "selected key_hash={} source=subsonic kind={} total_ms={}",
@@ -460,7 +471,10 @@ where
                             lyrics_kind(Some(&lyrics)),
                             total_start.elapsed().as_millis()
                         );
-                        return Some(lyrics);
+                        return LyricsFetch {
+                            lyrics: Some(lyrics),
+                            conclusive: true,
+                        };
                     }
                     fallback.get_or_insert(lyrics);
                 }
@@ -472,7 +486,7 @@ where
         && track_path.starts_with("applemusic:")
     {
         let started = Instant::now();
-        let am_lyrics = apple_music::fetch_apple_music_lyrics(am_auth, reach).await;
+        let am_lyrics = apple_music::fetch_apple_music_lyrics(am_auth, &reach).await;
         tracing::info!(
             target: "kopuz::lyrics",
             "apple_music key_hash={} elapsed_ms={} kind={}",
@@ -488,6 +502,7 @@ where
         if let Some(lyrics) = am_lyrics {
             if has_word_timestamps(&lyrics) {
                 remember_lyrics(&cache_key, &Some(lyrics.clone()));
+                inflight_guard.finish(Some(lyrics.clone()), true);
                 tracing::info!(
                     target: "kopuz::lyrics",
                     "selected key_hash={} source=apple_music kind={} total_ms={}",
@@ -501,7 +516,10 @@ where
                     lyrics_kind(Some(&lyrics)),
                     total_start.elapsed().as_millis()
                 );
-                return Some(lyrics);
+                return LyricsFetch {
+                    lyrics: Some(lyrics),
+                    conclusive: true,
+                };
             }
             fallback.get_or_insert(lyrics);
         }
@@ -512,22 +530,18 @@ where
     let apple_started = Instant::now();
     let lrclib_started = Instant::now();
     let netease_started = Instant::now();
-    let apple = fetch_from_paxsenix_apple_music(artist, title, duration, reach);
-    let lrclib = fetch_from_lrclib(artist, title, album, duration, reach);
-    let netease = fetch_from_netease(artist, title, duration, reach);
+    let apple = fetch_from_paxsenix_apple_music(artist, title, duration, &reach);
+    let lrclib = fetch_from_lrclib(artist, title, album, duration, &reach);
+    let netease = fetch_from_netease(artist, title, duration, &reach);
     tokio::pin!(apple);
     tokio::pin!(lrclib);
     tokio::pin!(netease);
 
     let mut apple_done = false;
-    let mut lrclib_done = !allow_lrclib;
+    let mut lrclib_done = false;
     let mut netease_done = false;
-    let mut progressed: Option<Lyrics> = None;
     let mut primary_quality = 0;
     let mut netease_candidate: Option<Lyrics> = None;
-    if !allow_lrclib {
-        lyrics_debug!("provider=lrclib skipped reason=disabled");
-    }
 
     while !apple_done
         || (!netease_done && primary_quality < 2)
@@ -552,22 +566,15 @@ where
                     lyrics_kind(result.as_ref())
                 );
                 if let Some(lyrics) = result {
+                    let quality = lyrics_quality(&lyrics);
                     let should_replace = fallback
                         .as_ref()
-                        .map(|current| lyrics_quality(&lyrics) > lyrics_quality(current))
+                        .map(|current| quality > lyrics_quality(current))
                         .unwrap_or(true);
                     if should_replace {
-                        fallback = Some(lyrics.clone());
+                        fallback = Some(lyrics);
                     }
-                    primary_quality = primary_quality.max(lyrics_quality(&lyrics));
-                    let should_progress = progressed
-                        .as_ref()
-                        .map(|current| lyrics_quality(&lyrics) >= lyrics_quality(current))
-                        .unwrap_or(true);
-                    if should_progress {
-                        progressed = Some(lyrics.clone());
-                        on_progress(lyrics);
-                    }
+                    primary_quality = primary_quality.max(quality);
                 }
             }
             result = &mut netease, if !netease_done && primary_quality < 2 => {
@@ -608,8 +615,7 @@ where
                         .map(|current| lyrics_quality(&lyrics) > lyrics_quality(current))
                         .unwrap_or(true)
                 {
-                    fallback = Some(lyrics.clone());
-                    on_progress(lyrics);
+                    fallback = Some(lyrics);
                 }
             }
         }
@@ -621,18 +627,19 @@ where
             .map(|current| lyrics_quality(&lyrics) > lyrics_quality(current))
             .unwrap_or(true)
     {
-        fallback = Some(lyrics.clone());
-        on_progress(lyrics);
+        fallback = Some(lyrics);
     }
 
-    if allow_lrclib && !lrclib_done {
+    if !lrclib_done {
         lyrics_debug!("provider=lrclib skipped reason=current_quality");
     }
 
     let fetched = fallback;
-    if fetched.is_some() || reach.every_provider_answered() {
+    let conclusive = fetched.is_some() || reach.every_provider_answered();
+    if conclusive {
         remember_lyrics(&cache_key, &fetched);
     }
+    inflight_guard.finish(fetched.clone(), conclusive);
     tracing::info!(
         target: "kopuz::lyrics",
         "selected key_hash={} source=final kind={} total_ms={}",
@@ -646,7 +653,10 @@ where
         lyrics_kind(fetched.as_ref()),
         total_start.elapsed().as_millis()
     );
-    fetched
+    LyricsFetch {
+        lyrics: fetched,
+        conclusive,
+    }
 }
 
 pub fn cached_lyrics_for_request(request: &LyricsRequest) -> Option<Option<Lyrics>> {
@@ -842,7 +852,7 @@ async fn fetch_from_lrclib(
         url.push_str(&format!("&duration={}", duration));
     }
 
-    let client = utils::http::client();
+    let client = shared_http();
     let res = match client
         .get(&url)
         .header("User-Agent", concat!("Kopuz/", env!("CARGO_PKG_VERSION")))
@@ -863,11 +873,11 @@ async fn fetch_from_lrclib(
 
     let mut fallback = None;
 
-    if res.status().is_success()
+    if check_provider_status(res.status(), reach)
         && let Ok(data) = res.json::<LrcLibResponse>().await
         && let Some(lyrics) = extract_from_lrclib_response(&data)
     {
-        if has_word_timestamps(&lyrics) {
+        if matches!(lyrics, Lyrics::Synced(_)) {
             return Some(lyrics);
         }
         fallback = Some(lyrics);
@@ -896,20 +906,67 @@ async fn fetch_from_lrclib(
         }
     };
 
-    if search_res.status().is_success()
+    if check_provider_status(search_res.status(), reach)
         && let Ok(results) = search_res.json::<Vec<LrcLibResponse>>().await
+        && let Some(best) = best_lrclib_search_match(&results, artist, title, duration)
+        && fallback
+            .as_ref()
+            .is_none_or(|current| lyrics_quality(&best) > lyrics_quality(current))
     {
-        for data in results {
-            if let Some(lyrics) = extract_from_lrclib_response(&data) {
-                if has_word_timestamps(&lyrics) {
-                    return Some(lyrics);
-                }
-                fallback.get_or_insert(lyrics);
-            }
-        }
+        return Some(best);
     }
 
     fallback
+}
+
+fn best_lrclib_search_match(
+    results: &[LrcLibResponse],
+    artist: &str,
+    title: &str,
+    duration: u64,
+) -> Option<Lyrics> {
+    let query = format!("{title} {artist}");
+    let query = query.trim();
+    let mut best: Option<(u8, f64, Lyrics)> = None;
+    for data in results {
+        if duration > 0
+            && let Some(cand_dur) = data.duration
+            && cand_dur.is_finite()
+            && cand_dur > 0.0
+            && (cand_dur - duration as f64).abs() > 5.0
+        {
+            continue;
+        }
+        let cand_title = data.track_name.as_deref().unwrap_or_default();
+        let cand_artist = data.artist_name.as_deref().unwrap_or_default();
+        if !query.is_empty() && (!cand_title.is_empty() || !cand_artist.is_empty()) {
+            let title_score = if title.trim().is_empty() {
+                100.0
+            } else {
+                lyrics_match_score(cand_title, title)
+            };
+            let combined_score = lyrics_match_score(&format!("{cand_title} {cand_artist}"), query);
+            if title_score < 60.0 || combined_score < 60.0 {
+                continue;
+            }
+            let Some(lyrics) = extract_from_lrclib_response(data) else {
+                continue;
+            };
+            let quality = lyrics_quality(&lyrics);
+            let better = best
+                .as_ref()
+                .is_none_or(|(best_q, best_s, _)| (quality, combined_score) > (*best_q, *best_s));
+            if better {
+                best = Some((quality, combined_score, lyrics));
+            }
+        } else if let Some(lyrics) = extract_from_lrclib_response(data) {
+            let quality = lyrics_quality(&lyrics);
+            if best.as_ref().is_none_or(|(best_q, _, _)| quality > *best_q) {
+                best = Some((quality, 0.0, lyrics));
+            }
+        }
+    }
+    best.map(|(_, _, lyrics)| lyrics)
 }
 
 fn extract_from_lrclib_response(data: &LrcLibResponse) -> Option<Lyrics> {
@@ -940,6 +997,63 @@ mod tests {
         reach.unreachable();
 
         assert!(!reach.every_provider_answered());
+    }
+
+    #[test]
+    fn http_429_and_5xx_mark_provider_unreachable() {
+        let reach = ProviderReach::default();
+        assert!(!check_provider_status(
+            reqwest::StatusCode::NOT_FOUND,
+            &reach
+        ));
+        assert!(reach.every_provider_answered());
+
+        assert!(!check_provider_status(
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            &reach
+        ));
+        assert!(!reach.every_provider_answered());
+
+        let reach_5xx = ProviderReach::default();
+        assert!(!check_provider_status(
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            &reach_5xx
+        ));
+        assert!(!reach_5xx.every_provider_answered());
+    }
+
+    #[test]
+    fn lrclib_search_validates_title_artist_and_duration() {
+        let results = vec![
+            LrcLibResponse {
+                track_name: Some("Wrong Song".into()),
+                artist_name: Some("Someone Else".into()),
+                duration: Some(200.0),
+                synced_lyrics: Some("[00:01.00]Wrong\n[00:02.00]Words".into()),
+                plain_lyrics: None,
+            },
+            LrcLibResponse {
+                track_name: Some("Right Song".into()),
+                artist_name: Some("Target Artist".into()),
+                duration: Some(400.0), // wrong duration (>5s off)
+                synced_lyrics: Some("[00:01.00]Long\n[00:02.00]Cut".into()),
+                plain_lyrics: None,
+            },
+            LrcLibResponse {
+                track_name: Some("Right Song".into()),
+                artist_name: Some("Target Artist".into()),
+                duration: Some(201.0),
+                synced_lyrics: Some("[00:01.00]Match\n[00:02.00]Found".into()),
+                plain_lyrics: None,
+            },
+        ];
+        let Lyrics::Synced(lines) =
+            best_lrclib_search_match(&results, "Target Artist", "Right Song", 200)
+                .expect("matched")
+        else {
+            panic!("expected synced");
+        };
+        assert_eq!(lines[0].text, "Match");
     }
 
     #[test]
@@ -1038,6 +1152,9 @@ mod tests {
     #[test]
     fn lrclib_falls_back_to_plain_when_synced_lrc_has_no_progressing_timestamps() {
         let response = LrcLibResponse {
+            track_name: None,
+            artist_name: None,
+            duration: None,
             synced_lyrics: Some("[00:00.00]First\n[00:00.00]Second".to_string()),
             plain_lyrics: Some("First\nSecond".to_string()),
         };
