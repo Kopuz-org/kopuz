@@ -294,11 +294,16 @@ impl Shell {
                     let Some(at) = queue.position().map(|at| at as usize) else {
                         return;
                     };
-                    [at.checked_sub(1), Some(at), at.checked_add(1)]
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|index| queue.items().get(index)?.artwork.clone())
-                        .collect()
+                    [
+                        at.checked_sub(1),
+                        Some(at),
+                        at.checked_add(1),
+                        at.checked_add(2),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|index| queue.items().get(index)?.artwork.clone())
+                    .collect()
                 };
                 for artwork in &neighbours {
                     store::palette::warm(artwork, cx);
