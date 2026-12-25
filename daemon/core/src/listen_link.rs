@@ -85,7 +85,7 @@ impl ListenLink {
         let mut keys = keys.into_iter();
         let first = keys.next().filter(|key| is_key(key))?;
         url.push_str(first);
-        for key in keys.filter(|key| is_key(key)) {
+        for key in keys.filter(|key| is_key(key)).take(MAX_KEYS - 1) {
             if url.len() + 1 + key.len() > MAX_URL {
                 break;
             }

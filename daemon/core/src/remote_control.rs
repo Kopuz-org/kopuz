@@ -653,6 +653,7 @@ pub fn spawn_jellyfin_remote(
                     }
                 }) => Some(res),
                 changed = sources.changed() => {
+                    play_gen.fetch_add(1, Ordering::AcqRel);
                     if changed.is_err() {
                         return;
                     }
@@ -722,6 +723,16 @@ async fn dispatch_jellyfin_command(
     command: JellyfinRemoteCommand,
 ) {
     match command {
+        play @ JellyfinRemoteCommand::Play {
+            play_command: JellyfinPlayCommand::PlayNext | JellyfinPlayCommand::PlayLast,
+            ..
+        } => {
+            let generation = play_gen.load(Ordering::Acquire);
+            tokio::spawn(async move {
+                apply_jellyfin_command(&session, &library, &client, &play_gen, generation, play)
+                    .await;
+            });
+        }
         play @ JellyfinRemoteCommand::Play { .. } => {
             let generation = play_gen.fetch_add(1, Ordering::AcqRel) + 1;
             tokio::spawn(async move {
@@ -730,6 +741,15 @@ async fn dispatch_jellyfin_command(
             });
         }
         other => {
+            if matches!(
+                other,
+                JellyfinRemoteCommand::Playstate {
+                    command: JellyfinPlaystateCommand::Stop,
+                    ..
+                }
+            ) {
+                play_gen.fetch_add(1, Ordering::AcqRel);
+            }
             let generation = play_gen.load(Ordering::Acquire);
             apply_jellyfin_command(&session, &library, &client, &play_gen, generation, other).await;
         }

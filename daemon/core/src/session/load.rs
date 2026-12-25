@@ -907,8 +907,7 @@ impl ClassifiedLoad {
                 Box::new(move || match player::decoder::open_file(&path) {
                     Ok(parts) => Ok(parts),
                     Err(error) => {
-                        tracing::warn!(error = %error, "cached file failed to open; removing corrupt copy");
-                        let _ = std::fs::remove_file(&path);
+                        tracing::warn!(error = %error, "cached file failed to open; falling back to stream");
                         if offline_mode {
                             return Err(std::io::Error::other(
                                 "cached file unreadable while offline mode is enabled",
