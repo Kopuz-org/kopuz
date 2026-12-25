@@ -187,7 +187,9 @@ pub enum ManifestError {
     EmptyName,
     #[error("Manifest description cannot be empty")]
     EmptyDescription,
-    #[error("Stream URLs must use https:// or wss:// scheme. Invalid URL: {0}")]
+    #[error(
+        "URL uses an unsupported or insecure scheme (streams must use http:// or https://, REST metadata https://, WebSocket metadata wss://). Invalid URL: {0}"
+    )]
     InsecureUrl(String),
     #[error("Manifest must contain at least one stream")]
     NoStreams,
@@ -242,10 +244,7 @@ impl StationManifest {
             if !seen_stream_ids.insert(stream.id.clone()) {
                 return Err(ManifestError::DuplicateStreamId(stream.id.clone()));
             }
-            if !stream.url.starts_with("https://")
-                && !stream.url.starts_with("http://")
-                && !stream.url.starts_with("wss://")
-            {
+            if !stream.url.starts_with("https://") && !stream.url.starts_with("http://") {
                 return Err(ManifestError::InsecureUrl(stream.url.clone()));
             }
         }
@@ -414,6 +413,41 @@ mod tests {
             manifest.validate(),
             Err(ManifestError::InsecureUrl(_))
         ));
+
+        let wss_stream = r#"{
+            "schema_version": "1.0",
+            "id": "test",
+            "name": "Test",
+            "description": "Test",
+            "streams": [
+                {
+                    "id": "main",
+                    "name": "Main",
+                    "url": "wss://example.com/stream"
+                }
+            ]
+        }"#;
+        let manifest: StationManifest = serde_json::from_str(wss_stream).unwrap();
+        assert!(matches!(
+            manifest.validate(),
+            Err(ManifestError::InsecureUrl(_))
+        ));
+
+        let http_stream = r#"{
+            "schema_version": "1.0",
+            "id": "test",
+            "name": "Test",
+            "description": "Test",
+            "streams": [
+                {
+                    "id": "main",
+                    "name": "Main",
+                    "url": "http://example.com/stream"
+                }
+            ]
+        }"#;
+        let manifest: StationManifest = serde_json::from_str(http_stream).unwrap();
+        assert!(manifest.validate().is_ok());
     }
 
     #[test]
