@@ -1030,8 +1030,17 @@ impl SubsonicClient {
                 "Subsonic createPlaylist did not return a playlist id".to_string(),
             ));
         };
-        if !rest.is_empty() {
-            self.add_to_playlist(&playlist.id, rest).await?;
+        if !rest.is_empty()
+            && let Err(err) = self.add_to_playlist(&playlist.id, rest).await
+        {
+            if let Err(cleanup_err) = self.delete_playlist(&playlist.id).await {
+                tracing::warn!(
+                    playlist_id = %playlist.id,
+                    %cleanup_err,
+                    "failed to remove partially created Subsonic playlist"
+                );
+            }
+            return Err(err);
         }
         Ok(playlist.id)
     }
@@ -1108,6 +1117,30 @@ impl SubsonicClient {
         .map(|_| ())
     }
 
+    async fn remove_playlist_index_range(
+        &self,
+        playlist_id: &str,
+        start_index: usize,
+        end_index: usize,
+    ) -> Result<(), SourceError> {
+        // Remove tail batches first so earlier indices never shift mid-loop.
+        for start in (start_index..end_index).step_by(PLAYLIST_ADD_BATCH).rev() {
+            let end = (start + PLAYLIST_ADD_BATCH).min(end_index);
+            let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
+            for i in start..end {
+                params.push(("songIndexToRemove".to_string(), i.to_string()));
+            }
+            self.call_with_method::<EmptyData>(
+                "updatePlaylist.view",
+                params,
+                DEFAULT_TIMEOUT,
+                false,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     pub async fn reorder_playlist(
         &self,
         playlist_id: &str,
@@ -1116,34 +1149,44 @@ impl SubsonicClient {
     ) -> Result<(), SourceError> {
         let use_post = self.extensions().await.form_post;
         if !use_post && total_tracks + ordered_song_ids.len() > PLAYLIST_ADD_BATCH {
-            // Remove tail batches first so earlier indices never shift mid-loop.
-            for start in (0..total_tracks).step_by(PLAYLIST_ADD_BATCH).rev() {
-                let end = (start + PLAYLIST_ADD_BATCH).min(total_tracks);
-                let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
-                for i in start..end {
-                    params.push(("songIndexToRemove".to_string(), i.to_string()));
-                }
-                self.call_with_method::<EmptyData>(
-                    "updatePlaylist.view",
-                    params,
-                    DEFAULT_TIMEOUT,
-                    false,
-                )
-                .await?;
-            }
+            // Append all replacement entries BEFORE removing the old prefix so
+            // a network failure mid-reorder can never leave the playlist empty.
+            let mut appended = 0usize;
             for chunk in ordered_song_ids.chunks(PLAYLIST_ADD_BATCH) {
                 let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
                 for id in chunk {
                     params.push(("songIdToAdd".to_string(), (*id).to_string()));
                 }
-                self.call_with_method::<EmptyData>(
-                    "updatePlaylist.view",
-                    params,
-                    DEFAULT_TIMEOUT,
-                    false,
-                )
-                .await?;
+                if let Err(err) = self
+                    .call_with_method::<EmptyData>(
+                        "updatePlaylist.view",
+                        params,
+                        DEFAULT_TIMEOUT,
+                        false,
+                    )
+                    .await
+                {
+                    if appended > 0
+                        && let Err(rollback_err) = self
+                            .remove_playlist_index_range(
+                                playlist_id,
+                                total_tracks,
+                                total_tracks + appended,
+                            )
+                            .await
+                    {
+                        tracing::warn!(
+                            playlist_id,
+                            %rollback_err,
+                            "failed to roll back appended entries after Subsonic reorder error"
+                        );
+                    }
+                    return Err(err);
+                }
+                appended += chunk.len();
             }
+            self.remove_playlist_index_range(playlist_id, 0, total_tracks)
+                .await?;
             return Ok(());
         }
 
@@ -1877,5 +1920,122 @@ mod tests {
         assert_eq!(gain.album_gain_db, Some(-4.2));
         assert_eq!(gain.track_peak, Some(0.95));
         assert_eq!(gain.album_peak, Some(1.0));
+    }
+
+    #[tokio::test]
+    async fn reorder_playlist_without_form_post_appends_before_removing_and_rolls_back_on_error() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn serve_requests(
+            fail_on_update_call: Option<usize>,
+        ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            let recorded = Arc::new(Mutex::new(Vec::<String>::new()));
+            let recorded_clone = recorded.clone();
+            let handle = tokio::spawn(async move {
+                let mut update_calls = 0usize;
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or_default().to_string();
+                    let path = first_line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .to_string();
+                    recorded_clone.lock().unwrap().push(path.clone());
+
+                    let (status, body) = if path.contains("getOpenSubsonicExtensions") {
+                        ("404 Not Found", "not found".to_string())
+                    } else if path.contains("updatePlaylist.view") {
+                        update_calls += 1;
+                        if fail_on_update_call == Some(update_calls) {
+                            ("500 Internal Server Error", "boom".to_string())
+                        } else {
+                            (
+                                "200 OK",
+                                r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#
+                                    .to_string(),
+                            )
+                        }
+                    } else {
+                        (
+                            "200 OK",
+                            r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#
+                                .to_string(),
+                        )
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                }
+            });
+            (format!("http://{addr}"), recorded, handle)
+        }
+
+        // Case 1: Happy path with 60 tracks (total + ordered = 120 > PLAYLIST_ADD_BATCH).
+        // Must append new entries BEFORE removing 0..60.
+        let (base_url, recorded, server) = serve_requests(None).await;
+        let client = SubsonicClient::new(&base_url, "alice", "pw");
+        let ids: Vec<String> = (0..60).map(|i| format!("s{i}")).collect();
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        client
+            .reorder_playlist("pl-1", &refs, 60)
+            .await
+            .expect("batched reorder succeeds");
+        server.abort();
+        let updates: Vec<String> = recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.contains("updatePlaylist.view"))
+            .cloned()
+            .collect();
+        assert_eq!(updates.len(), 2);
+        assert!(
+            updates[0].contains("songIdToAdd=") && !updates[0].contains("songIndexToRemove="),
+            "first request must append new songs: {}",
+            updates[0]
+        );
+        assert!(
+            updates[1].contains("songIndexToRemove=") && !updates[1].contains("songIdToAdd="),
+            "second request must remove old prefix: {}",
+            updates[1]
+        );
+
+        // Case 2: Second append batch fails (120 new tracks -> 2 append batches).
+        // Must roll back appended indices 60..160 and NEVER delete 0..60.
+        let (base_url, recorded, server) = serve_requests(Some(2)).await;
+        let client = SubsonicClient::new(&base_url, "alice", "pw");
+        let many_ids: Vec<String> = (0..120).map(|i| format!("m{i}")).collect();
+        let many_refs: Vec<&str> = many_ids.iter().map(String::as_str).collect();
+        assert!(
+            client
+                .reorder_playlist("pl-1", &many_refs, 60)
+                .await
+                .is_err()
+        );
+        server.abort();
+        let updates: Vec<String> = recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.contains("updatePlaylist.view"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            updates.len(),
+            3,
+            "add batch 1, failed add batch 2, rollback"
+        );
+        assert!(updates[2].contains("songIndexToRemove=60"));
+        assert!(!updates[2].contains("songIndexToRemove=0&"));
     }
 }
