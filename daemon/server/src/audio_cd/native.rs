@@ -32,7 +32,7 @@ struct Bindings {
     media_changed: unsafe extern "C" fn(Handle) -> c_int,
     identify: unsafe extern "C" fn(Handle, c_int, *mut *mut c_char) -> Handle,
     cdda_open: unsafe extern "C" fn(Handle) -> c_int,
-    cdda_close: unsafe extern "C" fn(Handle) -> c_int,
+    cdda_close: unsafe extern "C" fn(Handle) -> bool,
     audio_end: unsafe extern "C" fn(Handle) -> i32,
     channels: unsafe extern "C" fn(Handle, u8) -> c_int,
     preemphasis: unsafe extern "C" fn(Handle, u8) -> c_int,
