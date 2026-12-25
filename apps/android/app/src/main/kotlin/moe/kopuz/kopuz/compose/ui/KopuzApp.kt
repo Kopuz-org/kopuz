@@ -133,7 +133,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -145,7 +144,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -834,11 +832,11 @@ private fun LibraryScreen(
     var openFolders by rememberSaveable { mutableStateOf(setOf<String>()) }
     var folderMenu by remember { mutableStateOf<kopuz.v1.KopuzOuterClass.PlaylistFolderInfo?>(null) }
     folderMenu?.let { folder -> FolderDialog(folder, viewModel) { folderMenu = null } }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = pageScrollBehavior()
     val classic = kopuzLook()
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.pageNestedScroll(scroll),
         contentWindowInsets = pageInsets(outer),
         topBar = {
             Column {
@@ -1050,9 +1048,9 @@ fun DetailScreen(
     below: LazyListScope.() -> Unit = {},
 ) {
     val tracks by produceState<List<TrackInfo>?>(null, art, reloadKey) { value = load() }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = pageScrollBehavior()
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.pageNestedScroll(scroll),
         contentWindowInsets = pageInsets(outer),
         topBar = {
             PageBar(
