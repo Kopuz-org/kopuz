@@ -176,9 +176,7 @@ fn build_context(client: YouTubeClient) -> Value {
 
 /// Optional extras for `/player`: content-bound PO token (goes in
 /// `serviceIntegrityDimensions.poToken`) and visitor_data (goes in
-/// `context.client.visitorData`). ANDROID_VR + both of these is what
-/// unlocks plain (non-signature-cipher) URLs that aren't rate-capped at
-/// the first MiB.
+/// `context.client.visitorData`).
 #[derive(Default, Clone, Copy)]
 pub struct PlayerExtras<'a> {
     pub content_pot: Option<&'a str>,
