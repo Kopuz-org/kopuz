@@ -271,22 +271,33 @@ pub async fn list_playlists(access: &str) -> Result<Vec<PlaylistSummary>, String
 
 /// All tracks in a playlist, in order.
 ///
-/// Newer Spotify apps get the renamed API surface: entries live at
-/// `/playlists/{id}/items` (each wrapping its track under `item`), and the old
-/// `/tracks` path returns 403 Forbidden. Older apps still serve `/tracks` with
-/// the track under `track`, so parse accepts both wrapper keys.
+/// Newer Spotify apps use the renamed `/playlists/{id}/items` endpoint (with
+/// each entry wrapping its track under `item`), while older apps may only
+/// expose `/playlists/{id}/tracks` (wrapping under `track`). Calls `/items`
+/// first, falls back to `/tracks` on HTTP 404, and accepts either wrapper key.
 pub async fn playlist_entries(access: &str, playlist_id: &str) -> Result<Vec<Track>, String> {
     let mut out = Vec::new();
     let mut offset: u32 = 0;
+    let mut segment = "items";
     loop {
-        let body = get_json(
+        let mut res = get_json(
             access,
-            &format!("{API}/playlists/{playlist_id}/items"),
+            &format!("{API}/playlists/{playlist_id}/{segment}"),
             &[("limit", "50".to_string()), ("offset", offset.to_string())],
             "playlist entries",
         )
-        .await
-        .map_err(|e| {
+        .await;
+        if offset == 0 && segment == "items" && res.as_ref().is_err_and(|e| e.contains("404")) {
+            segment = "tracks";
+            res = get_json(
+                access,
+                &format!("{API}/playlists/{playlist_id}/{segment}"),
+                &[("limit", "50".to_string()), ("offset", offset.to_string())],
+                "playlist entries",
+            )
+            .await;
+        }
+        let body = res.map_err(|e| {
             if e.contains("403") {
                 "Spotify only exposes playlist tracks for playlists you own or collaborate on"
                     .to_string()
@@ -415,19 +426,27 @@ pub async fn discover_home(access: &str) -> Result<crate::ytmusic::discover::Dis
         search_filter: None,
     };
 
+    let top_url = format!("{API}/me/top/tracks");
+    let recent_url = format!("{API}/me/player/recently-played");
+    let short_query = [
+        ("limit", "20".to_string()),
+        ("time_range", "short_term".to_string()),
+    ];
+    let recent_query = [("limit", "50".to_string())];
+    let long_query = [
+        ("limit", "20".to_string()),
+        ("time_range", "long_term".to_string()),
+    ];
+
+    let (short_res, recent_res, long_res) = tokio::join!(
+        get_json(access, &top_url, &short_query, "top tracks"),
+        get_json(access, &recent_url, &recent_query, "recently played"),
+        get_json(access, &top_url, &long_query, "top tracks (all time)"),
+    );
+
     let mut shelves = Vec::new();
 
-    match get_json(
-        access,
-        &format!("{API}/me/top/tracks"),
-        &[
-            ("limit", "20".to_string()),
-            ("time_range", "short_term".to_string()),
-        ],
-        "top tracks",
-    )
-    .await
-    {
+    match short_res {
         Ok(body) => {
             let tracks: Vec<Track> = body["items"]
                 .as_array()
@@ -440,14 +459,7 @@ pub async fn discover_home(access: &str) -> Result<crate::ytmusic::discover::Dis
         Err(e) => tracing::warn!(error = %e, "spotify discover: top tracks unavailable"),
     }
 
-    match get_json(
-        access,
-        &format!("{API}/me/player/recently-played"),
-        &[("limit", "50".to_string())],
-        "recently played",
-    )
-    .await
-    {
+    match recent_res {
         Ok(body) => {
             let mut seen = std::collections::HashSet::new();
             let tracks: Vec<Track> = body["items"]
@@ -468,17 +480,7 @@ pub async fn discover_home(access: &str) -> Result<crate::ytmusic::discover::Dis
         Err(e) => tracing::warn!(error = %e, "spotify discover: recently played unavailable"),
     }
 
-    match get_json(
-        access,
-        &format!("{API}/me/top/tracks"),
-        &[
-            ("limit", "20".to_string()),
-            ("time_range", "long_term".to_string()),
-        ],
-        "top tracks (all time)",
-    )
-    .await
-    {
+    match long_res {
         Ok(body) => {
             let tracks: Vec<Track> = body["items"]
                 .as_array()
@@ -526,7 +528,9 @@ pub async fn saved_albums(access: &str) -> Result<(Vec<reader::Album>, Vec<Track
             if let Some(a) = parse_album(album) {
                 let cover = first_image(&album["images"]);
                 let mut album_tracks = Vec::new();
+                let mut fetched = 0u64;
                 if let Some(entries) = album["tracks"]["items"].as_array() {
+                    fetched = entries.len() as u64;
                     for entry in entries {
                         if let Some(mut track) = parse_track(entry) {
                             track.album = a.title.clone();
@@ -539,11 +543,41 @@ pub async fn saved_albums(access: &str) -> Result<(Vec<reader::Album>, Vec<Track
                     }
                 }
                 let total = album["tracks"]["total"].as_u64().unwrap_or(0);
-                if (album_tracks.len() as u64) < total
-                    && let Ok(full) = album_tracks_full(access, &a.id).await
-                    && !full.is_empty()
-                {
-                    album_tracks = full;
+                while fetched < total {
+                    match get_json(
+                        access,
+                        &format!("{API}/albums/{}/tracks", a.id),
+                        &[("limit", PAGE.to_string()), ("offset", fetched.to_string())],
+                        "album tracks",
+                    )
+                    .await
+                    {
+                        Ok(page) => {
+                            let entries = page["items"].as_array().cloned().unwrap_or_default();
+                            if entries.is_empty() {
+                                break;
+                            }
+                            fetched += entries.len() as u64;
+                            for entry in &entries {
+                                if let Some(mut track) = parse_track(entry) {
+                                    track.album = a.title.clone();
+                                    track.album_id = a.id.clone();
+                                    if track.cover.is_none() {
+                                        track.cover = cover.clone();
+                                    }
+                                    album_tracks.push(track);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                album_id = %a.id,
+                                error = %e,
+                                "spotify saved_albums: failed to paginate remaining tracks"
+                            );
+                            break;
+                        }
+                    }
                 }
                 tracks.extend(album_tracks);
                 albums.push(a);
@@ -625,26 +659,58 @@ pub async fn transfer_playback(
     device_id: &str,
     play: bool,
 ) -> Result<(), SourceError> {
-    let resp = client()
-        .put(format!("{API}/me/player"))
-        .bearer_auth(access)
-        .json(&serde_json::json!({ "device_ids": [device_id], "play": play }))
-        .send()
-        .await
-        .map_err(SourceError::from_request)?;
-    checked_json(resp, "transfer playback").await.map(|_| ())
+    const MAX_RETRIES: u32 = 4;
+    let payload = serde_json::json!({ "device_ids": [device_id], "play": play });
+    let mut attempt = 0;
+    loop {
+        let resp = client()
+            .put(format!("{API}/me/player"))
+            .bearer_auth(access)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(SourceError::from_request)?;
+        if resp.status().as_u16() == 429 && attempt < MAX_RETRIES {
+            let wait = retry_after(&resp);
+            attempt += 1;
+            tracing::warn!(
+                wait_secs = wait,
+                attempt,
+                "spotify transfer_playback rate limited; backing off"
+            );
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            continue;
+        }
+        return checked_json(resp, "transfer playback").await.map(|_| ());
+    }
 }
 
 async fn player_put(access: &str, path: &str, query: &[(&str, String)]) -> Result<(), String> {
-    let resp = client()
-        .put(format!("{API}/me/player/{path}"))
-        .query(query)
-        .header(reqwest::header::CONTENT_LENGTH, 0)
-        .bearer_auth(access)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    ok_json(resp, path).await.map(|_| ())
+    const MAX_RETRIES: u32 = 4;
+    let mut attempt = 0;
+    loop {
+        let resp = client()
+            .put(format!("{API}/me/player/{path}"))
+            .query(query)
+            .header(reqwest::header::CONTENT_LENGTH, 0)
+            .bearer_auth(access)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if resp.status().as_u16() == 429 && attempt < MAX_RETRIES {
+            let wait = retry_after(&resp);
+            attempt += 1;
+            tracing::warn!(
+                path,
+                wait_secs = wait,
+                attempt,
+                "spotify player command rate limited; backing off"
+            );
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            continue;
+        }
+        return ok_json(resp, path).await.map(|_| ());
+    }
 }
 
 /// Web-API transport for playback on a foreign Connect device (the in-app SDK
