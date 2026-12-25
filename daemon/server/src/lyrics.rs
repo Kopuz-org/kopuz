@@ -877,7 +877,7 @@ async fn fetch_from_lrclib(
         && let Ok(data) = res.json::<LrcLibResponse>().await
         && let Some(lyrics) = extract_from_lrclib_response(&data)
     {
-        if matches!(lyrics, Lyrics::Synced(_)) {
+        if has_word_timestamps(&lyrics) {
             return Some(lyrics);
         }
         fallback = Some(lyrics);

@@ -363,6 +363,7 @@ struct SpanFrame {
     begin: Option<String>,
     end: Option<String>,
     text: String,
+    has_child_span: bool,
 }
 
 fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
@@ -396,12 +397,16 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                     bg_end = None;
                     bg_pending_space = false;
                 } else if qname_local_eq(e.name(), b"span") && in_p {
+                    if let Some(parent) = span_stack.last_mut() {
+                        parent.has_child_span = true;
+                    }
                     let role = span_role(get_attr_value(e, b"role").as_deref());
                     span_stack.push(SpanFrame {
                         role,
                         begin: get_attr_value(e, b"begin"),
                         end: get_attr_value(e, b"end"),
                         text: String::new(),
+                        has_child_span: false,
                     });
                 }
             }
@@ -417,10 +422,18 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                     buf.clear();
                     continue;
                 }
+                let in_bg = span_stack
+                    .iter()
+                    .any(|frame| frame.role == SpanRole::Background);
                 if let Some(top) = span_stack.last_mut() {
-                    if top.begin.is_none() && top.role == SpanRole::Background {
-                        if t.chars().any(char::is_whitespace) {
-                            bg_pending_space = true;
+                    let is_wrapper = top.begin.is_none() || top.has_child_span;
+                    if is_wrapper && t.chars().all(char::is_whitespace) {
+                        if !t.is_empty() {
+                            if in_bg {
+                                bg_pending_space = true;
+                            } else {
+                                pending_space = true;
+                            }
                         }
                     } else {
                         top.text.push_str(&t);
@@ -790,5 +803,32 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text, "After empty");
         assert!((lines[0].start_time - 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn timed_wrapper_spans_preserve_spaces_between_children_and_join_adjacent_syllables() {
+        let ttml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word">
+            <body><div>
+                <p begin="00:01.00" end="00:05.00">
+                    <span begin="00:01.00" end="00:03.00"><span begin="00:01.00" end="00:01.50">hel</span><span begin="00:01.50" end="00:02.00">lo</span> <span begin="00:02.00" end="00:03.00">world</span></span>
+                    <span ttm:role="x-bg" begin="00:03.00" end="00:05.00"><span begin="00:03.00" end="00:04.00">back</span> <span begin="00:04.00" end="00:05.00">vocals</span></span>
+                </p>
+            </div></body>
+        </tt>"#;
+        let Lyrics::Synced(lines) = parse_ttml(ttml).expect("parsed ttml") else {
+            panic!("expected synced lyrics");
+        };
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "hello world");
+        assert_eq!(lines[0].chunks.len(), 3);
+        assert_eq!(lines[0].chunks[0].text, "hel");
+        assert_eq!(lines[0].chunks[1].text, "lo");
+        assert_eq!(lines[0].chunks[2].text, " world");
+
+        assert!(lines[1].background);
+        assert_eq!(lines[1].text, "back vocals");
+        assert_eq!(lines[1].chunks.len(), 2);
+        assert_eq!(lines[1].chunks[0].text, "back");
+        assert_eq!(lines[1].chunks[1].text, " vocals");
     }
 }
