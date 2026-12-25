@@ -340,6 +340,7 @@ private fun PlayerControls(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                SleepTimerButton(viewModel)
                 FilledTonalIconToggleButton(
                     checked = favorite,
                     onCheckedChange = { haptics.toggle(it); viewModel.toggleFavorite(track.key) },

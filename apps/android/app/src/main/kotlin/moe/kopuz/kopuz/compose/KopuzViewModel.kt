@@ -74,6 +74,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     val sponsorBlock = PhoneOption(app, "skip_sponsors")
     val hideGenerated = PhoneOption(app, "hide_generated")
     val clipRevision = androidx.compose.runtime.mutableIntStateOf(0)
+    val showSleepTimer = PhoneOption(app, "show_sleep_timer")
     val motionArtwork = PhoneOption(app, "motion_artwork")
     val christmasSnow = PhoneOption(app, "christmas_snow", default = true)
     internal val snowLaunch = moe.kopuz.kopuz.compose.ui.SnowLaunch()
