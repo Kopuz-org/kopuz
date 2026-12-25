@@ -507,30 +507,7 @@ pub struct Library {
     pub tracks: Vec<Track>,
     pub albums: Vec<Album>,
     #[serde(default)]
-    pub jellyfin_tracks: Vec<Track>,
-    #[serde(default)]
-    pub jellyfin_albums: Vec<Album>,
-    #[serde(default)]
-    pub jellyfin_genres: Vec<(String, String)>,
-    /// Unix timestamp (seconds) of the last successful YT library sync.
-    /// `None` means "never synced" → the Favorites page kicks off an
-    /// initial fetch on next mount. Cleared by the manual refresh
-    /// button to force a re-fetch.
-    #[serde(default)]
-    pub last_yt_sync_at: Option<u64>,
-    /// Companion to `last_yt_sync_at` for the YT playlists list.
-    /// Tracked separately because the favorites page and the playlists
-    /// page are independent — one synced doesn't imply the other.
-    #[serde(default)]
-    pub last_yt_playlists_sync_at: Option<u64>,
-    #[serde(default)]
-    pub server_artist_images: std::collections::HashMap<String, String>,
-    #[serde(default)]
     pub local_artist_images: std::collections::HashMap<String, PathBuf>,
-    /// User-set custom artist photos, keyed by normalized (trim+lowercase) artist name.
-    /// Overrides both local_artist_images and server_artist_images when present.
-    #[serde(default)]
-    pub custom_artist_images: std::collections::HashMap<String, PathBuf>,
 }
 
 fn deserialize_root_paths<'de, D>(deserializer: D) -> Result<Vec<PathBuf>, D::Error>
@@ -957,16 +934,6 @@ pub struct PlaylistStore {
     pub playlists: Vec<Playlist>,
     pub folders: Vec<PlaylistFolder>,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub struct FavoritesStore {
-    #[serde(default)]
-    pub local_favorites: Vec<PathBuf>,
-    #[serde(default)]
-    pub jellyfin_favorites: Vec<String>,
-}
-
-impl FavoritesStore {}
 
 #[cfg(test)]
 mod counterpart_tests {

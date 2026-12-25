@@ -238,8 +238,13 @@ pub fn extract_metadata(
 
     let sample_rate = properties.sample_rate().unwrap_or(0);
     let duration_secs = properties.duration().as_secs().max(1);
-    let bitrate_kbps =
-        (file_size.saturating_mul(8) / duration_secs / 1000).min(u16::MAX as u64) as u16;
+    let bitrate_kbps = properties
+        .audio_bitrate()
+        .filter(|&kbps| kbps > 0)
+        .map(|kbps| kbps.min(u32::from(u16::MAX)) as u16)
+        .unwrap_or_else(|| {
+            (file_size.saturating_mul(8) / duration_secs / 1000).min(u16::MAX as u64) as u16
+        });
 
     Track {
         id: TrackId::Local(track_path.to_path_buf()),
@@ -304,6 +309,7 @@ pub fn from_tagged_file(
     let track = extract_metadata(tag, properties, track_path, file_size);
     let album_artist = tag
         .and_then(|t| t.get_string(ItemKey::AlbumArtist))
+        .filter(|value| !value.trim().is_empty())
         .map(|s| s.to_string())
         .unwrap_or_else(|| track.artist.clone());
     let genre = tag
@@ -556,7 +562,8 @@ pub fn read_with_symphonia(
     })
     .unwrap_or_else(|| "Unknown Title".to_string());
 
-    let bitrate_kbps = (file_size * 8)
+    let bitrate_kbps = file_size
+        .saturating_mul(8)
         .checked_div(duration)
         .map(|bps| (bps / 1000).min(u16::MAX as u64) as u16)
         .unwrap_or(0);
