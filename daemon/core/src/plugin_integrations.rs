@@ -3,7 +3,7 @@
 //! running, one instance per plugin, until they are turned off, cleared or the
 //! plugin goes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::{
@@ -24,6 +24,9 @@ const ENABLED: &str = "$enabled";
 
 /// The most tracks one radio answer adds; the next is asked when they run out.
 const RADIO_MAX: usize = 100;
+
+/// Maximum entries kept in the per-session plugin lyrics cache.
+const MAX_LYRICS_CACHE: usize = 256;
 
 /// Where a panel control's last value is kept among a plugin's answers, as
 /// `$panel/<section>/<control>`; a manifest cannot name a field with a `$`.
@@ -92,21 +95,6 @@ fn complete(integration: &manifest::Integration, settings: &[(String, String)]) 
             settings
                 .iter()
                 .any(|(key, value)| *key == field.key && !value.trim().is_empty())
-        })
-}
-
-/// Whether every required secret field has one stored. A frontend reads an
-/// integration's `configured` as that, to show a blank secret box as kept; an
-/// optional secret left empty does not keep it from reading as set up.
-fn secrets_held(integration: &manifest::Integration, answers: &PluginAnswers) -> bool {
-    integration
-        .fields
-        .iter()
-        .filter(|field| field.kind == manifest::FieldKind::Secret && field.required)
-        .all(|field| {
-            answers
-                .get(&field.key)
-                .is_some_and(|value| !value.is_empty())
         })
 }
 
@@ -180,7 +168,7 @@ fn info(plugin: &Plugin, credentials: &Credentials) -> IntegrationInfo {
             .icon
             .clone()
             .map_or_else(|| Icon::Class(FALLBACK_ICON.into()), Icon::Svg),
-        configured: runs(integration, &answers) && secrets_held(integration, &answers),
+        configured: runs(integration, &answers),
         connect: ConnectKind::None,
         fields,
     }
@@ -385,29 +373,115 @@ fn plugin_error(error: plugin_host::PluginError) -> ApiError {
     ApiError::internal(error.to_string())
 }
 
+#[derive(Default)]
+struct LyricsCache {
+    map: HashMap<String, server::lyrics::Lyrics>,
+    order: VecDeque<String>,
+}
+
+impl LyricsCache {
+    fn get(&self, key: &str) -> Option<&server::lyrics::Lyrics> {
+        self.map.get(key)
+    }
+
+    fn insert(&mut self, key: String, value: server::lyrics::Lyrics) {
+        if let Some(slot) = self.map.get_mut(&key) {
+            *slot = value;
+            return;
+        }
+        while self.map.len() >= MAX_LYRICS_CACHE {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.map.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, value);
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+    }
+}
+
+/// Keeps a plugin id marked as validating so `running()` will not re-open an
+/// instance on old settings while `set()` awaits `check.validate()`.
+struct ValidatingGuard<'a> {
+    set: &'a Mutex<HashSet<String>>,
+    id: String,
+}
+
+impl Drop for ValidatingGuard<'_> {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+    }
+}
+
 /// The integration plugins turned on, each with one instance kept open.
 pub struct PluginIntegrations {
     credentials: CredentialStore,
     running: Mutex<HashMap<String, Arc<Integration>>>,
-    /// Held across an edit to the answers, from reading them to the running
-    /// copy being swapped, so two edits at once cannot interleave and leave
-    /// one's copy running on the other's answers.
-    edits: tokio::sync::Mutex<()>,
-    /// Lyrics plugins found this session, by track key.
-    lyrics_found: Mutex<HashMap<String, server::lyrics::Lyrics>>,
+    /// Per-plugin edit locks so validating one integration never blocks editing another.
+    edits: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Plugins currently mid-`validate()` in `set()`, skipped by `running()`.
+    validating: Mutex<HashSet<String>>,
+    /// Monotonic counter bumped whenever the running set or any plugin's settings/code changes.
+    changed: tokio::sync::watch::Sender<u64>,
+    /// Bounded lyrics cache found this session, by track key.
+    lyrics_found: Mutex<LyricsCache>,
     /// How an integration reaches kopuz, once the session exists.
     bridge: std::sync::RwLock<Option<Arc<dyn plugin_host::Bridge>>>,
 }
 
 impl PluginIntegrations {
     pub fn new(credentials: CredentialStore) -> Arc<Self> {
+        let (changed, _) = tokio::sync::watch::channel(0u64);
         Arc::new(Self {
             credentials,
             running: Mutex::new(HashMap::new()),
-            edits: tokio::sync::Mutex::new(()),
-            lyrics_found: Mutex::new(HashMap::new()),
+            edits: Mutex::new(HashMap::new()),
+            validating: Mutex::new(HashSet::new()),
+            changed,
+            lyrics_found: Mutex::new(LyricsCache::default()),
             bridge: std::sync::RwLock::new(None),
         })
+    }
+
+    pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    pub fn notify_changed(&self) {
+        self.changed.send_modify(|rev| *rev = rev.wrapping_add(1));
+    }
+
+    async fn edit_lock(&self, plugin_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let mutex = {
+            let mut map = self.edits.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(
+                map.entry(plugin_id.to_string())
+                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+            )
+        };
+        mutex.lock_owned().await
+    }
+
+    /// Whether `integration` listens to audio and its `audio-if` predicate (if any) currently holds.
+    pub fn wants_audio(integration: &Integration) -> bool {
+        let plugin = integration.plugin();
+        let manifest = plugin.manifest();
+        let Some(spec) = manifest.integration.as_ref() else {
+            return false;
+        };
+        spec.listens_to(manifest::Listen::Audio)
+            && spec
+                .audio_if
+                .as_ref()
+                .is_none_or(|audio_if| audio_if.holds(integration.settings()))
     }
 
     /// Let every integration opened from now on reach kopuz through `bridge`,
@@ -416,6 +490,7 @@ impl PluginIntegrations {
         *self.bridge.write().unwrap_or_else(PoisonError::into_inner) = Some(bridge);
         let retired: Vec<_> = self.lock().drain().map(|(_, live)| live).collect();
         retire(retired);
+        self.notify_changed();
     }
 
     fn open(&self, plugin: Arc<Plugin>, settings: Vec<(String, String)>) -> Integration {
@@ -437,15 +512,26 @@ impl PluginIntegrations {
     /// every required field filled, and change what it would run with, the
     /// plugin checks them first, and they are kept only if it accepts them.
     pub async fn set(&self, id: &str, values: &[FieldValue]) -> Result<IntegrationInfo, ApiError> {
-        let _edit = self.edits.lock().await;
         let plugin = plugin_of(id).ok_or_else(|| ApiError::not_found("no such integration"))?;
+        let _edit = self.edit_lock(plugin.id()).await;
         let integration = spec(plugin.manifest());
         let stored = self.credentials.snapshot().plugin(plugin.id());
         let answers = merge(integration, stored.clone(), values)?;
         let wanted = settings(integration, &answers);
         let unchanged = runs(integration, &stored) && settings(integration, &stored) == wanted;
         let mut checked = None;
+        let mut _validating_guard = None;
         if runs(integration, &answers) && !unchanged {
+            // Mark validating BEFORE dropping `old` so concurrent `running()` calls cannot
+            // re-instantiate the old copy while single-client hubs are validating.
+            self.validating
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(plugin.id().to_string());
+            _validating_guard = Some(ValidatingGuard {
+                set: &self.validating,
+                id: plugin.id().to_string(),
+            });
             // A hub that takes one client at a time is busy while the copy on the old answers runs.
             let old = self.lock().remove(plugin.id());
             if let Some(old) = old {
@@ -457,25 +543,44 @@ impl PluginIntegrations {
             let check = Arc::new(check);
             match check.validate().await {
                 Ok(Ok(())) => {}
-                Ok(Err(error)) => return Err(rejected(&error)),
-                Err(error) => return Err(ApiError::internal(error.to_string())),
+                Ok(Err(error)) => {
+                    drop(_validating_guard);
+                    self.notify_changed();
+                    return Err(rejected(&error));
+                }
+                Err(error) => {
+                    drop(_validating_guard);
+                    self.notify_changed();
+                    return Err(ApiError::internal(error.to_string()));
+                }
             }
             checked = Some(check);
         }
         let plugin_id = plugin.id().to_string();
+        let non_panel: Vec<(String, String)> = answers
+            .into_iter()
+            .filter(|(k, _)| !k.starts_with(PANEL_PREFIX))
+            .collect();
         let held = self
             .credentials
             .update(move |credentials| {
-                credentials.plugins.insert(plugin_id, answers);
+                let entry = credentials.plugins.entry(plugin_id).or_default();
+                entry.retain(|k, _| k.starts_with(PANEL_PREFIX));
+                for (k, v) in non_panel {
+                    entry.insert(k, v);
+                }
             })
             .await
             .map_err(|error| ApiError::internal(format!("database error: {error}")))?;
         self.forget_found();
         // The copy that checked stays connected and runs from here.
         if let Some(check) = checked {
+            check.restore(setpoints(&held.plugin(plugin.id())));
             self.lock().insert(plugin.id().to_string(), check);
         }
+        drop(_validating_guard);
         self.running();
+        self.notify_changed();
         Ok(info(&plugin, &held))
     }
 
@@ -635,10 +740,10 @@ impl PluginIntegrations {
     }
 
     /// Forget every answer for the plugin `id`, loaded or not, so an
-    /// uninstalled plugin leaves no secret behind and a reinstall starts
-    /// turned off.
+    /// uninstalled plugin leaves no secret or stored state behind and a reinstall
+    /// starts turned off.
     pub async fn forget(&self, id: &str) -> Result<(), ApiError> {
-        let _edit = self.edits.lock().await;
+        let _edit = self.edit_lock(id).await;
         let plugin_id = id.to_string();
         self.credentials
             .update(move |credentials| {
@@ -646,8 +751,19 @@ impl PluginIntegrations {
             })
             .await
             .map_err(|error| ApiError::internal(format!("database error: {error}")))?;
+        let bridge = self
+            .bridge
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(bridge) = bridge
+            && let Err(error) = bridge.store_trim(id.to_string(), 0).await
+        {
+            tracing::warn!(plugin = %id, %error, "could not clear plugin_store rows on forget");
+        }
         self.forget_found();
         self.running();
+        self.notify_changed();
         Ok(())
     }
 
@@ -819,8 +935,12 @@ impl PluginIntegrations {
             .filter(|live| has_panel(live))
             .map(|live| async move {
                 let id = format!("{ID_PREFIX}{}", live.plugin().id());
-                match self.controls(&id).await {
-                    Ok(panel) => Some(panel),
+                match live.panel().await {
+                    Ok(sections) => Some(IntegrationPanel {
+                        id,
+                        name: Text::Literal(live.plugin().manifest().name.clone()),
+                        sections: panel_sections(sections),
+                    }),
                     Err(error) => {
                         tracing::warn!(%id, %error, "an integration showed no panel");
                         None
@@ -847,40 +967,53 @@ impl PluginIntegrations {
         text: &str,
     ) -> Result<(), ApiError> {
         let live = self.running_one(id)?;
+        let plugin_id = live.plugin().id().to_string();
+        let _edit = self.edit_lock(&plugin_id).await;
         match live.act(section, control, value, text).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => return Err(rejected(&error)),
             Err(error) => return Err(plugin_error(error)),
         }
         let shown = live.panel().await.map_err(plugin_error)?;
-        let keeps = shown
+        let valid_panel_keys: HashSet<String> = shown
             .iter()
-            .filter(|shown| shown.key == section)
-            .flat_map(|shown| &shown.controls)
-            .any(|shown| shown.key == control && remembered(&shown.kind));
-        if !keeps {
-            return Ok(());
-        }
-        let kept = serde_json::to_string(&Remembered {
-            section: section.to_string(),
-            control: control.to_string(),
-            value,
-            text: text.to_string(),
-        })
-        .map_err(|error| ApiError::internal(error.to_string()))?;
-        let (plugin_id, key) = (live.plugin().id().to_string(), panel_key(section, control));
+            .flat_map(|shown_section| {
+                shown_section
+                    .controls
+                    .iter()
+                    .filter(|shown_ctrl| remembered(&shown_ctrl.kind))
+                    .map(move |shown_ctrl| panel_key(&shown_section.key, &shown_ctrl.key))
+            })
+            .collect();
+        let key = panel_key(section, control);
+        let keeps = valid_panel_keys.contains(&key);
+        let kept = if keeps {
+            Some(
+                serde_json::to_string(&Remembered {
+                    section: section.to_string(),
+                    control: control.to_string(),
+                    value,
+                    text: text.to_string(),
+                })
+                .map_err(|error| ApiError::internal(error.to_string()))?,
+            )
+        } else {
+            None
+        };
+        let pid = plugin_id.clone();
         let held = self
             .credentials
             .update(move |credentials| {
-                credentials
-                    .plugins
-                    .entry(plugin_id)
-                    .or_default()
-                    .insert(key, kept);
+                let entry = credentials.plugins.entry(pid).or_default();
+                // Prune dynamic $panel/* setpoints that no longer exist on the plugin's panel.
+                entry.retain(|k, _| !k.starts_with(PANEL_PREFIX) || valid_panel_keys.contains(k));
+                if let Some(kept) = kept {
+                    entry.insert(key, kept);
+                }
             })
             .await
             .map_err(|error| ApiError::internal(format!("database error: {error}")))?;
-        live.restore(setpoints(&held.plugin(live.plugin().id())));
+        live.restore(setpoints(&held.plugin(&plugin_id)));
         Ok(())
     }
 
@@ -889,10 +1022,20 @@ impl PluginIntegrations {
     /// reopen it, and one turned off or no longer loaded is closed.
     pub fn running(&self) -> Vec<Arc<Integration>> {
         let credentials = self.credentials.snapshot();
+        let validating = self
+            .validating
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let mut running = self.lock();
         let mut kept = HashMap::new();
         let mut retired = Vec::new();
+        let mut changed = false;
+        let mut swapped = false;
         for plugin in loaded() {
+            if validating.contains(plugin.id()) {
+                continue;
+            }
             let integration = spec(plugin.manifest());
             let answers = credentials.plugin(plugin.id());
             if !runs(integration, &answers) {
@@ -903,6 +1046,8 @@ impl PluginIntegrations {
                 Some(live) if live.settings() == wanted.as_slice() && !live.is_closed() => {
                     if !Arc::ptr_eq(&live.plugin(), &plugin) {
                         live.swap(Arc::clone(&plugin));
+                        changed = true;
+                        swapped = true;
                     }
                     live
                 }
@@ -910,12 +1055,16 @@ impl PluginIntegrations {
                     retired.extend(old);
                     let live = self.open(Arc::clone(&plugin), wanted);
                     live.restore(setpoints(&answers));
+                    changed = true;
                     Arc::new(live)
                 }
             };
             kept.insert(plugin.id().to_string(), live);
         }
-        retired.extend(running.drain().map(|(_, live)| live));
+        if !running.is_empty() {
+            changed = true;
+            retired.extend(running.drain().map(|(_, live)| live));
+        }
         *running = kept;
         // By id, so a plugin asked before another for lyrics or radio is always asked first.
         let mut current: Vec<(&String, &Arc<Integration>)> = running.iter().collect();
@@ -925,6 +1074,12 @@ impl PluginIntegrations {
             .map(|(_, live)| Arc::clone(live))
             .collect();
         drop(running);
+        if swapped {
+            self.forget_found();
+        }
+        if changed {
+            self.notify_changed();
+        }
         retire(retired);
         current
     }
@@ -1025,21 +1180,15 @@ mod tests {
     }
 
     #[test]
-    fn a_secret_reads_as_kept_only_once_one_is_stored() {
+    fn a_required_secret_gates_running_while_an_optional_secret_does_not() {
         let integration = lights();
-        assert!(!secrets_held(&integration, &PluginAnswers::new()));
-        let stored = PluginAnswers::from([("token".to_string(), "hunter2".to_string())]);
-        assert!(secrets_held(&integration, &stored));
-        let none = Manifest::parse(
-            "id = \"x\"\nname = \"X\"\nversion = \"0.1.0\"\napi = \"0.2\"\n[integration]\n",
-        )
-        .expect("manifest")
-        .integration
-        .expect("integration");
-        assert!(
-            secrets_held(&none, &PluginAnswers::new()),
-            "nothing to hold"
-        );
+        let on_without_secret = PluginAnswers::from([(ENABLED.to_string(), "true".to_string())]);
+        assert!(!runs(&integration, &on_without_secret));
+        let on_with_secret = PluginAnswers::from([
+            (ENABLED.to_string(), "true".to_string()),
+            ("token".to_string(), "hunter2".to_string()),
+        ]);
+        assert!(runs(&integration, &on_with_secret));
         let optional = Manifest::parse(
             "id = \"x\"\nname = \"X\"\nversion = \"0.1.0\"\napi = \"0.2\"\n[integration]\n\
              [[integration.field]]\nkey = \"token\"\nlabel = \"Token\"\nkind = \"secret\"\n",
@@ -1048,8 +1197,49 @@ mod tests {
         .integration
         .expect("integration");
         assert!(
-            secrets_held(&optional, &PluginAnswers::new()),
-            "an optional secret left empty still reads as set up"
+            runs(&optional, &on_without_secret),
+            "an optional secret left empty still allows running"
+        );
+    }
+
+    #[test]
+    fn wants_audio_respects_audio_if_predicate() {
+        let manifest = Manifest::parse(
+            "id = \"viz\"\nname = \"Viz\"\nversion = \"0.1.0\"\napi = \"0.2\"\n\
+             [permissions]\naudio = \"read\"\n\
+             [integration]\nlistens = [\"audio\"]\n\
+             [integration.audio-if]\nfield = \"mode\"\nvalues = [\"live\"]\n\
+             [[integration.field]]\nkey = \"mode\"\nlabel = \"Mode\"\nkind = \"choice\"\n\
+             [[integration.field.options]]\nvalue = \"off\"\nlabel = \"Off\"\n\
+             [[integration.field.options]]\nvalue = \"live\"\nlabel = \"Live\"\n",
+        )
+        .unwrap();
+        let plugin = Arc::new(Plugin::new(
+            manifest,
+            plugin_host::Code::Native,
+            plugin_host::Origin::Installed,
+        ));
+        let off = Integration::new(Arc::clone(&plugin), vec![("mode".into(), "off".into())]);
+        assert!(!PluginIntegrations::wants_audio(&off));
+        let live = Integration::new(plugin, vec![("mode".into(), "live".into())]);
+        assert!(PluginIntegrations::wants_audio(&live));
+    }
+
+    #[test]
+    fn lyrics_cache_evicts_oldest_entries_at_capacity() {
+        let mut cache = LyricsCache::default();
+        for i in 0..(MAX_LYRICS_CACHE + 5) {
+            cache.insert(
+                format!("track-{i}"),
+                server::lyrics::Lyrics::Plain(format!("words-{i}")),
+            );
+        }
+        assert_eq!(cache.map.len(), MAX_LYRICS_CACHE);
+        assert!(cache.get("track-0").is_none());
+        assert!(
+            cache
+                .get(&format!("track-{}", MAX_LYRICS_CACHE + 4))
+                .is_some()
         );
     }
 
