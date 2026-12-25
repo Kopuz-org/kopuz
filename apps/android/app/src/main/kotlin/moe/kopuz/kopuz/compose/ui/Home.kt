@@ -649,7 +649,17 @@ fun CatalogScreen(
             PageBar(
                 title = { Text(detail?.title ?: item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 subtitle = (detail?.takeIf { it.hasSubtitle() }?.subtitle ?: item.subtitle.takeIf { item.hasSubtitle() })
-                    ?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+                    ?.let { subtitle ->
+                        {
+                            val artistKey = detail?.artistKey?.takeIf { item.kind == CatalogItemKind.CATALOG_ITEM_ALBUM && it.isNotBlank() }
+                            Text(
+                                subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = if (artistKey == null) Modifier else Modifier.clickable {
+                                    onCatalog(CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_ARTIST).setId(artistKey).build())
+                                },
+                            )
+                        }
+                    },
                 navigationIcon = {
                     IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
                 },
