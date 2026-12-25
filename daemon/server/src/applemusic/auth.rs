@@ -1,4 +1,5 @@
 use std::sync::{OnceLock, RwLock};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -9,6 +10,8 @@ const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 /// Refresh a scraped developer JWT shortly before its `exp` claim elapses so
 /// in-flight requests do not race the expiry boundary.
 const EXPIRY_SKEW_SECS: u64 = 60;
+const SCRAPE_REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
+const SCRAPE_TOTAL_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug)]
 struct CachedToken {
@@ -33,6 +36,15 @@ impl TokenCache {
         let guard = self.current.read().ok()?;
         let cached = guard.as_ref()?;
         (!is_expired(cached.expires_at, now_secs)).then(|| cached.token.clone())
+    }
+
+    fn get_unexpired(&self, now_secs: u64) -> Option<String> {
+        let guard = self.current.read().ok()?;
+        let cached = guard.as_ref()?;
+        cached
+            .expires_at
+            .is_none_or(|exp| now_secs < exp)
+            .then(|| cached.token.clone())
     }
 
     fn store(&self, token: String) {
@@ -124,7 +136,18 @@ pub async fn get_bearer_token() -> Result<String, String> {
         return Ok(token);
     }
 
-    let token = scrape_bearer_token().await?;
+    let scraped = tokio::time::timeout(SCRAPE_TOTAL_TIMEOUT, scrape_bearer_token())
+        .await
+        .map_err(|_| "scrape Apple Music bearer token timed out".to_string())
+        .and_then(|res| res);
+    let token = match scraped {
+        Ok(token) => token,
+        Err(err) => {
+            // Keep using a cached token that has not yet reached its `exp` claim
+            // if a proactive refresh within the skew window fails.
+            return cache.get_unexpired(unix_now_u64()).ok_or(err);
+        }
+    };
     cache.store(token.clone());
     Ok(token)
 }
@@ -135,6 +158,7 @@ async fn scrape_bearer_token() -> Result<String, String> {
     let client = utils::http::client();
     let resp = client
         .get("https://music.apple.com")
+        .timeout(SCRAPE_REQUEST_TIMEOUT)
         .header("User-Agent", USER_AGENT)
         .send()
         .await
@@ -171,6 +195,7 @@ async fn scrape_bearer_token() -> Result<String, String> {
 
     let js_resp = client
         .get(format!("https://music.apple.com{js_path}"))
+        .timeout(SCRAPE_REQUEST_TIMEOUT)
         .header("User-Agent", USER_AGENT)
         .send()
         .await
@@ -252,6 +277,12 @@ mod tests {
             None,
             "within skew window counts as expired"
         );
+        assert_eq!(
+            cache.get_unexpired(1950),
+            Some(old.clone()),
+            "still usable as fallback until exp"
+        );
+        assert_eq!(cache.get_unexpired(2000), None, "past exp is not usable");
 
         // Invalidating a different token leaves the cached entry intact.
         cache.invalidate("some-other-token");

@@ -204,14 +204,14 @@ pub async fn ensure() -> Result<std::path::PathBuf, String> {
     let lock = DOWNLOAD_LOCK
         .get_or_init(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
         .clone();
-    let _guard = lock.lock().await;
+    let guard = lock.lock_owned().await;
 
     if let Some(path) = installed() {
         return Ok(path);
     }
 
     let release = resolve().await?;
-    install(&release).await
+    install(&release, guard).await
 }
 
 /// Whether a background prefetch is worth starting.
@@ -256,7 +256,14 @@ pub fn prefetch() {
 }
 
 /// Download, verify and unpack one release.
-async fn install(release: &CdmRelease) -> Result<std::path::PathBuf, String> {
+///
+/// Takes ownership of `guard` and moves it into the blocking installation task
+/// so cancelling the async caller cannot release `DOWNLOAD_LOCK` while staging
+/// or rename is still running on disk.
+async fn install(
+    release: &CdmRelease,
+    guard: tokio::sync::OwnedMutexGuard<()>,
+) -> Result<std::path::PathBuf, String> {
     let root = install_root().ok_or("no config directory to install a CDM into")?;
     tracing::info!(
         "am.widevine.fetch: downloading Widevine CDM {} ({} MiB)",
@@ -287,6 +294,7 @@ async fn install(release: &CdmRelease) -> Result<std::path::PathBuf, String> {
     let expected_sha512 = release.sha512.clone();
     let installed_path =
         tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
+            let _guard = guard;
             verify_sha512(&bytes, &expected_sha512)?;
             tracing::debug!("am.widevine.fetch: sha512 verified");
 

@@ -211,17 +211,55 @@ fn is_binary_audio_content_type(content_type: &str) -> bool {
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
+    if matches!(
+        mime.as_str(),
+        "audio/mpegurl"
+            | "audio/x-mpegurl"
+            | "application/vnd.apple.mpegurl"
+            | "application/x-mpegurl"
+    ) {
+        return false;
+    }
     mime.starts_with("audio/") || mime.starts_with("video/") || mime == "application/octet-stream"
 }
 
-fn looks_like_m3u8_prefix(bytes: &[u8]) -> bool {
-    let trimmed = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    let trimmed = trimmed
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum M3u8Prefix {
+    Match,
+    NoMatch,
+    NeedMore,
+}
+
+const M3U8_SIG: &[u8] = b"#EXTM3U";
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+const MAX_PREFIX_PROBE_BYTES: usize = 64;
+
+fn classify_m3u8_prefix(bytes: &[u8]) -> M3u8Prefix {
+    let after_bom = if bytes.starts_with(UTF8_BOM) {
+        &bytes[UTF8_BOM.len()..]
+    } else if bytes.len() < UTF8_BOM.len() && UTF8_BOM.starts_with(bytes) {
+        return M3u8Prefix::NeedMore;
+    } else {
+        bytes
+    };
+
+    let trimmed = after_bom
         .iter()
         .position(|b| !b.is_ascii_whitespace())
-        .map(|i| &trimmed[i..])
+        .map(|i| &after_bom[i..])
         .unwrap_or(&[]);
-    trimmed.starts_with(b"#EXTM3U")
+
+    if trimmed.starts_with(M3U8_SIG) {
+        M3u8Prefix::Match
+    } else if M3U8_SIG.starts_with(trimmed) {
+        M3u8Prefix::NeedMore
+    } else {
+        M3u8Prefix::NoMatch
+    }
+}
+
+fn looks_like_m3u8_prefix(bytes: &[u8]) -> bool {
+    classify_m3u8_prefix(bytes) == M3u8Prefix::Match
 }
 
 /// Probe an uploaded asset without downloading the entire binary audio file
@@ -270,20 +308,32 @@ async fn probe_uploaded_playlist(
         return read_encrypted_playlist(client, asset_url, Some(media_user_token)).await;
     }
 
-    // Server ignored Range and returned 200 OK: inspect only the first chunk
-    // before committing to buffer the body as an M3U8 playlist.
-    let Some(first) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("read uploaded asset header: {}", e.without_url()))?
-    else {
-        return Ok(None);
+    // Server ignored Range and returned 200 OK: accumulate a bounded prefix
+    // across chunks so split `#EXTM3U` signatures or split UTF-8 BOMs are
+    // still recognized without buffering full binary audio files.
+    let mut buf = Vec::with_capacity(MAX_PREFIX_PROBE_BYTES);
+    let matched = loop {
+        let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("read uploaded asset header: {}", e.without_url()))?
+        else {
+            break looks_like_m3u8_prefix(&buf);
+        };
+        if buf.len().saturating_add(chunk.len()) > MAX_M3U8_BYTES {
+            return Err("uploaded M3U8 playlist exceeds size limit".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+        match classify_m3u8_prefix(&buf) {
+            M3u8Prefix::Match => break true,
+            M3u8Prefix::NoMatch => break false,
+            M3u8Prefix::NeedMore if buf.len() >= MAX_PREFIX_PROBE_BYTES => break false,
+            M3u8Prefix::NeedMore => continue,
+        }
     };
-    if !looks_like_m3u8_prefix(&first) {
+    if !matched {
         return Ok(None);
     }
-    let mut buf = Vec::with_capacity(first.len());
-    buf.extend_from_slice(&first);
     while let Some(chunk) = resp
         .chunk()
         .await
@@ -1613,10 +1663,27 @@ seg.m4s\n\
         assert!(looks_like_m3u8_prefix(b"#EXTM3U\n"));
         assert!(looks_like_m3u8_prefix(b"\xEF\xBB\xBF  #EXTM3U\n"));
         assert!(!looks_like_m3u8_prefix(b"\x00\x00\x00\x18ftypM4A "));
+        assert_eq!(classify_m3u8_prefix(b"#EXT"), M3u8Prefix::NeedMore);
+        assert_eq!(classify_m3u8_prefix(b"\xEF\xBB"), M3u8Prefix::NeedMore);
+        assert_eq!(
+            classify_m3u8_prefix(b"\xEF\xBB\xBF  "),
+            M3u8Prefix::NeedMore
+        );
+        assert_eq!(
+            classify_m3u8_prefix(b"\xEF\xBB\xBF#EXT"),
+            M3u8Prefix::NeedMore
+        );
+        assert_eq!(
+            classify_m3u8_prefix(b"\xEF\xBB\xBF#EXTM3U"),
+            M3u8Prefix::Match
+        );
+        assert_eq!(classify_m3u8_prefix(b"\xEF\x00"), M3u8Prefix::NoMatch);
         assert!(is_binary_audio_content_type("audio/mp4; codecs=mp4a.40.2"));
         assert!(!is_binary_audio_content_type(
             "application/vnd.apple.mpegurl"
         ));
+        assert!(!is_binary_audio_content_type("audio/mpegurl"));
+        assert!(!is_binary_audio_content_type("audio/x-mpegurl"));
     }
 
     #[test]
